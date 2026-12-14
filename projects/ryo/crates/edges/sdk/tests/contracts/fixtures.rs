@@ -24,7 +24,7 @@ use ryo_language::{
 };
 use ryo_query::GlobSchema;
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
-use ryo_relations::{Description as _, DescriptionService, FileId, Provenance, RowWriter};
+use ryo_relations::{Description as _, DescriptionService, FileId, Provenance};
 use ryo_table::Count;
 use ryo_tree::FieldCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -640,7 +640,7 @@ impl ProjectEngine for NoopProjectEngine {
         &self,
         _request: &ProjectRequest<'_>,
         _symbols: &mut ryo_language::Symbols,
-        _out: &mut dyn RowWriter,
+        _out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }
@@ -702,7 +702,7 @@ impl ProjectEngine for ObservingProjectEngine {
         &self,
         request: &ProjectRequest<'_>,
         _symbols: &mut ryo_language::Symbols,
-        out: &mut dyn RowWriter,
+        out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         let receipt: Vec<EntryObservation> = request.observed_entries.as_slice().to_vec();
         let manifest_present = receipt.iter().any(|obs| {
@@ -824,7 +824,7 @@ impl ProjectEngine for ModuleIdProjectEngine {
         &self,
         request: &ProjectRequest<'_>,
         symbols: &mut ryo_language::Symbols,
-        out: &mut dyn RowWriter,
+        out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         use ryo_language::{ModuleIdentityRow, SymbolTable as _, SymbolTableService};
 

@@ -44,9 +44,7 @@ use ryo_query::{
 };
 use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
-use ryo_relations::{
-    CatalogService, Description as _, DescriptionService, FileId, Provenance, RowWriter,
-};
+use ryo_relations::{CatalogService, Description as _, DescriptionService, FileId, Provenance};
 use ryo_ryoql::{
     Attribution, ByteOffset, CheckService, QueryOrigin, QuerySourceId, QuerySpan, QueryText,
     QueryTrace, QueryTraceSite, QueryView, RefusalMessage, RefusedKind, RefusedQuery, RyoQlQuery,
@@ -1464,7 +1462,7 @@ impl ProjectEngine for MiniProjectEngine {
         &self,
         _request: &ProjectRequest<'_>,
         _symbols: &mut ryo_language::Symbols,
-        _out: &mut dyn RowWriter,
+        _out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }

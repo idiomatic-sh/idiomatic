@@ -263,11 +263,13 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     };
     check_project_selection(req)?;
     let mut proj_symbols = Symbols::default();
+    let mut rows = ryo_language::ProjectFileRows::new();
     let mut out = Collect::default();
     let resolved = linked
         .project()
-        .project(&req, &mut proj_symbols, &mut out)
+        .project(&req, &mut proj_symbols, &mut rows)
         .map_err(|err| format!("project spread failed: {err}"))?;
+    rows.drain_into(&mut out);
     assert!(
         resolved.refused.is_empty(),
         "demo workspace manifest must not be refused: {:?}",
@@ -795,11 +797,13 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
             wanted,
             ..request
         };
+        let mut rows = ryo_language::ProjectFileRows::new();
         let mut out = Collect::default();
         let result = linked
             .project()
-            .project(&req, &mut Symbols::default(), &mut out)
+            .project(&req, &mut Symbols::default(), &mut rows)
             .map_err(|err| format!("select project phases: {err}"))?;
+        rows.drain_into(&mut out);
         assert!(
             result.refused.is_empty(),
             "unexpected refusal: {:?}",

@@ -530,16 +530,18 @@ pub fn check_project_wanted_gate(
             wanted: wanted_slice,
             ..request
         };
-        let mut sink = CountingProjectSink::default();
+        let mut rows = ProjectFileRows::new();
         let resolved = linked
             .project()
-            .project(&probe, &mut symbols, &mut sink)
+            .project(&probe, &mut symbols, &mut rows)
             .map_err(ProjectContractError::UnrelatedProjectFailed)?;
         if !resolved.refused.is_empty() {
             return Err(ProjectContractError::UnrelatedProjectParsedManifest {
                 refused_count: Count::from(resolved.refused.len()),
             });
         }
+        let mut sink = CountingProjectSink::default();
+        rows.drain_into(&mut sink);
         if usize::from(sink.rows) != 0_usize || usize::from(sink.partials) != 0_usize {
             return Err(ProjectContractError::UnrelatedProjectEmittedOutput);
         }

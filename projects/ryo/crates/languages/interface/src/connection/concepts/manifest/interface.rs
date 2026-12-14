@@ -8,7 +8,7 @@ use crate::author::types::{
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
-use ryo_relations::{FileId, Relation, RowWriter};
+use ryo_relations::{FileId, Relation};
 
 /// Erased project engine stored inside `LanguageConnection`.
 pub trait ProjectEngine: Send + Sync {
@@ -51,7 +51,8 @@ pub trait ProjectEngine: Send + Sync {
     /// Classifies an explicitly requested primary file without IO.
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole;
 
-    /// Resolves manifests and emits all requested project relations into `out`.
+    /// Resolves manifests and appends requested rows and partial reports to `out` in order.
+    /// Use a fresh batch and drain it after validating the result and its observation receipt.
     ///
     /// # Errors
     ///
@@ -60,8 +61,7 @@ pub trait ProjectEngine: Send + Sync {
         &self,
         request: &ProjectRequest<'_>,
         symbols: &mut Symbols,
-        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-        out: &mut dyn RowWriter,
+        out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError>;
 
     /// Appends candidate entries needed for the whole project read.

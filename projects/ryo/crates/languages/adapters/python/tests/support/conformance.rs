@@ -945,12 +945,14 @@ fn check_workspace_manifest_fixture(
     base_request.observed_entries = &observed;
 
     let mut project_symbols = Symbols::default();
-    let mut out = CapturingManifestWriter::default();
-    let resolved = project_engine.project(&base_request, &mut project_symbols, &mut out);
+    let mut rows = ryo_language::ProjectFileRows::new();
+    let resolved = project_engine.project(&base_request, &mut project_symbols, &mut rows);
     assert!(
         resolved.is_ok(),
         "workspace project resolve failed: {resolved:?}"
     );
+    let mut out = CapturingManifestWriter::default();
+    rows.drain_into(&mut out);
     assert_workspace_package_and_module_rows(&files, &project_symbols, &out);
     assert_workspace_dependency_and_namespace_rows(&files, &project_symbols, &out);
 }
@@ -997,13 +999,15 @@ fn check_invalid_manifest_fixture(
         search_scope: &search_scope,
     };
     let mut invalid_symbols = Symbols::default();
-    let mut invalid_out = CapturingManifestWriter::default();
+    let mut rows = ryo_language::ProjectFileRows::new();
     let invalid_resolved =
-        project_engine.project(&invalid_request, &mut invalid_symbols, &mut invalid_out);
+        project_engine.project(&invalid_request, &mut invalid_symbols, &mut rows);
     assert!(
         invalid_resolved.is_ok(),
         "invalid-project resolve should emit diagnostics, not hard fail: {invalid_resolved:?}"
     );
+    let mut invalid_out = CapturingManifestWriter::default();
+    rows.drain_into(&mut invalid_out);
     let diags: Vec<(String, String, String)> = invalid_out
         .diagnostics
         .iter()

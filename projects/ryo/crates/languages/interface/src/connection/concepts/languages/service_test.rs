@@ -24,8 +24,7 @@ use crate::connection::types::{
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
 use ryo_relations::{
-    AbsenceCause, Expansions, FileId, LanguageName, OptionalCapability, Relation, RowWriter,
-    UnknownName,
+    AbsenceCause, Expansions, FileId, LanguageName, OptionalCapability, Relation, UnknownName,
 };
 use ryo_table::Count;
 use ryo_tree::{FileTree, KindBits};
@@ -153,7 +152,7 @@ impl ProjectEngine for EmptyProject {
         &self,
         _request: &ProjectRequest<'_>,
         _symbols: &mut Symbols,
-        _out: &mut dyn RowWriter,
+        _out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }

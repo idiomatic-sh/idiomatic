@@ -26,7 +26,7 @@ use ryo_language::{
     WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{ColumnSet, FileBuffers, HostedNumber};
-use ryo_relations::{FileId, RowWriter};
+use ryo_relations::FileId;
 use ryo_replay::ReplayError;
 use ryo_symbols::Dictionary;
 use ryo_table::{ByteSpan, ColumnNumber, Count, Offset, Position, Shape, TableError, Tables as _};
@@ -129,7 +129,7 @@ impl ProjectEngine for EmptyHost {
     fn primary_role(&self, _: SourcePath<'_>) -> PrimaryFileRole {
         PrimaryFileRole::Source
     }
-    fn project(&self, _: &ProjectRequest<'_>, _: &mut Symbols, _: &mut dyn RowWriter) -> ProjRes {
+    fn project(&self, _: &ProjectRequest<'_>, _: &mut Symbols, _: &mut ProjectFileRows) -> ProjRes {
         Ok(Resolved::default())
     }
     fn project_entries(&self, _: &ProjectRequest<'_>, _: &mut ProjectEntries) {}

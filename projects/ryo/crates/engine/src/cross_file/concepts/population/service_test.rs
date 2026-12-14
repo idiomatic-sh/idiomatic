@@ -24,7 +24,7 @@ use ryo_programs::programs;
 use ryo_relations::{
     Catalog, CatalogService, Column, ColumnKeyness, ColumnLookup, DescriptionService, Expansions,
     FactForm, FileId, HostKind, KindVocabularies, NameRef, NodeExtent, Relation, RelationLookup,
-    RowScope, RowWriter, TreeCoverage, TreeReading,
+    RowScope, TreeCoverage, TreeReading,
 };
 use ryo_symbols::Dictionaries as _;
 use ryo_symbols::DictionaryFactory;
@@ -446,7 +446,7 @@ impl ProjectEngine for PanicOnPerFileProjectEngine {
         &self,
         _request: &ProjectRequest<'_>,
         _symbols: &mut Symbols,
-        _out: &mut dyn RowWriter,
+        _out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }
@@ -643,7 +643,7 @@ impl ProjectEngine for PerFileNamespaceAndWholeAnalyzedProject {
         &self,
         _request: &ProjectRequest<'_>,
         _symbols: &mut Symbols,
-        _out: &mut dyn RowWriter,
+        _out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }

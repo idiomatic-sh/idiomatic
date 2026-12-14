@@ -583,7 +583,11 @@ macro_rules! note_read_case {
                     search_scope: &language::ProjectSearchScope::default(),
                 };
                 let mut $out = <$collector>::default();
-                match state.0.project().project(&request, &mut language::Symbols::default(), &mut $out) {
+                let mut rows = language::ProjectFileRows::new();
+                let result = state.0.project().project(&request, &mut language::Symbols::default(), &mut rows);
+                // Preserve the error oracle too. A refused read must not hide any emitted rows.
+                rows.drain_into(&mut $out);
+                match result {
                     Ok(resolved) if resolved.refused.is_empty() && $analyzed => Ok(format!("analyzed {}\n", $path)),
                     Err(language::ProjectError::Context { reason }) if $analyzed => Ok(format!("context {}\n", reason.as_ref())),
                     other => Err($crate::ReplayError::new(format!("unexpected analyzed-source result: {other:?}"))),
@@ -713,10 +717,12 @@ macro_rules! decoded_manifest_rows {
             };
             let mut symbols = Symbols::default();
             let mut out = Collect::default();
+            let mut rows = ryo_language::ProjectFileRows::new();
             let _resolved = linked
                 .project()
-                .project(&request, &mut symbols, &mut out)
+                .project(&request, &mut symbols, &mut rows)
                 .map_err(|error| error.to_string())?;
+            rows.drain_into(&mut out);
             let answer = decoded_collected_with_bytes(
                 &out,
                 &symbols,

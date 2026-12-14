@@ -19,7 +19,7 @@ use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsServic
 use ryo_plan::{LowerParts, LowerService};
 use ryo_relations::{
     CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
-    RelationName, RowWriter, TermsService,
+    RelationName, TermsService,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -321,7 +321,7 @@ impl ProjectEngine for CorpusProject {
         &self,
         _request: &ProjectRequest<'_>,
         _symbols: &mut Symbols,
-        _out: &mut dyn RowWriter,
+        _out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }

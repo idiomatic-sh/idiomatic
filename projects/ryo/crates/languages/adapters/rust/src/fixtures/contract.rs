@@ -563,7 +563,10 @@ pub(crate) fn read_project<P>(
 where
     P: ryo_language::ProjectEngine,
 {
-    project.project(request, symbols, out)
+    let mut rows = ryo_language::ProjectFileRows::new();
+    let resolved = project.project(request, symbols, &mut rows)?;
+    rows.drain_into(out);
+    Ok(resolved)
 }
 
 /// Simple columnar sink implementing `TableFill` for named/per-file fills.

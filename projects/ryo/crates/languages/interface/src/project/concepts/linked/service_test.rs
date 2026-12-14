@@ -342,10 +342,12 @@ fn resolves_empty_files_and_mixed_refusal_with_readable_rows() {
     let storage = sample_request();
     let request = storage.as_request();
     let mut symbols = Symbols::default();
+    let mut rows = ProjectFileRows::new();
     let mut sink = Sink::default();
     let resolved = engine
-        .project(&request, &mut symbols, &mut sink)
+        .project(&request, &mut symbols, &mut rows)
         .expect("resolve succeeds even with empty file list and refused manifest");
+    rows.drain_into(&mut sink);
     assert_eq!(resolved.refused.len(), 1_usize, "retains refused manifest");
     assert_eq!(
         sink.members.len(),
@@ -359,7 +361,9 @@ fn propagates_project_errors() {
     let storage = sample_request();
     let request = storage.as_request();
     let mut symbols = Symbols::default();
-    let mut sink = Sink::default();
+    let mut sink = ProjectFileRows::new();
+    Rows::<WorkspaceMemberRow>::partial(&mut sink, ReportText::from("prior"), Missing::Any);
+    let prior = sink.clone();
 
     let ctx_engine = LinkedProject::new(
         MockProjectUseCase {
@@ -368,6 +372,7 @@ fn propagates_project_errors() {
         Off,
     );
     let ctx_err = ctx_engine.project(&request, &mut symbols, &mut sink);
+    assert_eq!(sink, prior);
     assert!(
         matches!(
             &ctx_err,
@@ -388,6 +393,7 @@ fn propagates_project_errors() {
         Off,
     );
     let man_err = man_engine.project(&request, &mut symbols, &mut sink);
+    assert_eq!(sink, prior);
     assert!(
         matches!(
             &man_err,
@@ -533,10 +539,12 @@ fn unrelated_wanted_relations_short_circuit_before_resolve() {
         let storage = SampleRequestStorage::new(unrelated);
         let request = storage.as_request();
         let mut symbols = Symbols::default();
+        let mut rows = ProjectFileRows::new();
         let mut sink = Sink::default();
         let resolved = engine
-            .project(&request, &mut symbols, &mut sink)
+            .project(&request, &mut symbols, &mut rows)
             .expect("unrelated or empty wanted short-circuits without calling resolve");
+        rows.drain_into(&mut sink);
         assert_eq!(resolved.refused.len(), 0_usize);
         assert_eq!(sink.members.len(), 0_usize);
         assert_eq!(sink.partials.len(), 0_usize);
@@ -594,11 +602,13 @@ fn typed_plan_opens_one_scope_per_requested_reader_regardless_of_rows() {
         MemberProbe::default(),
     );
     let mut symbols = Symbols::default();
+    let mut rows = ProjectFileRows::new();
     let mut sink = Sink::default();
     let skipped = SampleRequestStorage::new(vec![Relation::PackageDependency]);
     let _skipped_result = engine
-        .project(&skipped.as_request(), &mut symbols, &mut sink)
+        .project(&skipped.as_request(), &mut symbols, &mut rows)
         .expect("unsupported request");
+    rows.drain_into(&mut sink);
     assert_eq!(sink.members.len(), 0);
     assert_eq!(
         engine
@@ -608,10 +618,17 @@ fn typed_plan_opens_one_scope_per_requested_reader_regardless_of_rows() {
             .load(std::sync::atomic::Ordering::Relaxed),
         0
     );
+    let prior = WorkspaceMemberRow {
+        workspace: FileId::from(8_u32),
+        package: FileId::from(9_u32),
+    };
+    rows.write(prior);
     let _resolved = engine
-        .project(&sample_request().as_request(), &mut symbols, &mut sink)
+        .project(&sample_request().as_request(), &mut symbols, &mut rows)
         .expect("read members");
-    assert_eq!(sink.members.len(), 2);
+    rows.drain_into(&mut sink);
+    assert_eq!(sink.members.len(), 3);
+    assert_eq!(sink.members.first(), Some(&prior));
     assert_eq!(
         engine
             .dispatcher
@@ -629,7 +646,7 @@ fn registered_and_typed_manifest_bodies_borrow_their_own_linked_worker() {
             .project(
                 &sample_request().as_request(),
                 &mut Symbols::default(),
-                &mut Sink::default(),
+                &mut ProjectFileRows::new(),
             )
             .expect("empty manifest");
     }

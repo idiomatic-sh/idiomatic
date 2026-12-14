@@ -20,8 +20,7 @@ use crate::connection::types::{
 };
 use ryo_operators::TextCarriage;
 use ryo_relations::{
-    AbsenceCause, Expansions, FileId, LanguageName, OptionalCapability, Relation, RowWriter,
-    UnknownName,
+    AbsenceCause, Expansions, FileId, LanguageName, OptionalCapability, Relation, UnknownName,
 };
 use ryo_table::Count;
 use ryo_tree::{FileTree, KindBits};
@@ -127,7 +126,7 @@ impl ProjectEngine for StubProject {
         &self,
         _: &ProjectRequest<'_>,
         _: &mut Symbols,
-        _: &mut dyn RowWriter,
+        _: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }

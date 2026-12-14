@@ -309,11 +309,13 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     };
     check_link_demand(&req)?;
     let mut proj_symbols = Symbols::default();
+    let mut rows = ryo_language::ProjectFileRows::new();
     let mut out = Collect::default();
     let resolved = linked
         .project()
-        .project(&req, &mut proj_symbols, &mut out)
+        .project(&req, &mut proj_symbols, &mut rows)
         .map_err(|err| format!("project resolution failed: {err}"))?;
+    rows.drain_into(&mut out);
     assert!(
         resolved.refused.is_empty(),
         "demo package.json must not be refused: {:?}",
@@ -600,11 +602,13 @@ fn check_link_demand(request: &ProjectRequest<'_>) -> Result<(), String> {
             wanted: &[relation],
             ..*request
         };
+        let mut rows = ryo_language::ProjectFileRows::new();
         let mut out = Collect::default();
         let resolved = linked
             .project()
-            .project(&req, &mut Symbols::default(), &mut out)
+            .project(&req, &mut Symbols::default(), &mut rows)
             .map_err(|err| format!("select {relation:?}: {err}"))?;
+        rows.drain_into(&mut out);
         assert!(
             resolved.refused.is_empty(),
             "unexpected project refusal for {relation:?}"

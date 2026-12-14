@@ -512,11 +512,13 @@ fn run_project_fixture(
         wanted: &wanted,
     };
     let mut symbols = Symbols::default();
+    let mut rows = ryo_language::ProjectFileRows::new();
     let mut out = Collect::default();
     let _resolved = linked
         .project()
-        .project(&req, &mut symbols, &mut out)
+        .project(&req, &mut symbols, &mut rows)
         .map_err(|err| format!("project fixture {} failed: {err}", root.display()))?;
+    rows.drain_into(&mut out);
     Ok((collected, out, symbols))
 }
 

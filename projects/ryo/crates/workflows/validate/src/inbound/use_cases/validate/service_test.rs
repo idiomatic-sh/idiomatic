@@ -15,7 +15,7 @@ use ryo_language::{
     Symbols, TextCarriage, UnknownName, VisitRequest, WalkEngine, WalkError, WalkVocabulary,
 };
 use ryo_language::{LanguagePortService, Languages};
-use ryo_relations::{LanguageName, RelationName, RowWriter};
+use ryo_relations::{LanguageName, RelationName};
 use ryo_ryoql::{
     Attribution, ByteOffset, CheckError, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace,
     QueryView, RefusalMessage, RefusedQuery,
@@ -124,7 +124,7 @@ impl ProjectEngine for StubProject {
         &self,
         _: &ProjectRequest<'_>,
         _: &mut Symbols,
-        _: &mut dyn RowWriter,
+        _: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }

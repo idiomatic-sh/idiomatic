@@ -22,7 +22,7 @@ use crate::project::interface::{
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_relations::{FileId, Relation, RowWriter};
+use ryo_relations::{FileId, Relation};
 
 /// Generates manifest coverage lookup and wanted-relation dispatch across the catalog.
 macro_rules! manifest_readings {
@@ -36,7 +36,7 @@ macro_rules! manifest_readings {
             language: &LinkedProject<P, I, D>,
             input: &ManifestInput<'_, P::Derived>,
             symbols: &mut Symbols,
-            out: &mut dyn RowWriter,
+            out: &mut ProjectFileRows,
         ) where
             P: ProjectUseCase,
             I: Instruments,
@@ -272,8 +272,7 @@ where
         &self,
         request: &ProjectRequest<'_>,
         symbols: &mut Symbols,
-        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-        out: &mut dyn RowWriter,
+        out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         let instruments = &self.dispatcher.instruments;
         let point = PointName::from(LanguagePoint::ProjectResolve);

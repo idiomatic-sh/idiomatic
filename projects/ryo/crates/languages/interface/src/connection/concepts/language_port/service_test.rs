@@ -37,7 +37,7 @@ use ryo_operators::TextCarriage;
 use ryo_relations::workspace_member::WorkspaceMemberRow;
 use ryo_relations::{
     AbsenceCause, Expansions, FileId, LanguageName, Missing, OptionalCapability, Relation,
-    ReportText, RowWriter, Rows, UnknownName,
+    ReportText, Rows, UnknownName,
 };
 use ryo_table::{Count, NameText};
 use ryo_tree::{FileTree, KindBits};
@@ -134,11 +134,11 @@ impl ProjectEngine for MockProject {
             entries.0.extend(self.entries.iter().cloned());
             self.candidate_buffer.store(entries.0.as_ptr().addr(), Ordering::Relaxed);
         }
-        fn project(&self, request: &ProjectRequest<'_>, _: &mut Symbols, out: &mut dyn RowWriter) -> Result<Resolved, ProjectError> {
+        fn project(&self, request: &ProjectRequest<'_>, _: &mut Symbols, out: &mut ProjectFileRows) -> Result<Resolved, ProjectError> {
             if let Ok(mut log) = self.seen_notes.lock() {
                 log.push(request.notes.iter().map(|note| <&[u8]>::from(*note).to_vec()).collect());
             }
-            let emit_sample = |sink: &mut dyn RowWriter, partial: bool| {
+            let emit_sample = |sink: &mut ProjectFileRows, partial: bool| {
                 Rows::<WorkspaceMemberRow>::write(sink, WorkspaceMemberRow { workspace: FileId::from(0_u32), package: FileId::from(1_u32) });
                 if partial {
                     Rows::<WorkspaceMemberRow>::partial(sink, ReportText::from("partial"), Missing::Any);

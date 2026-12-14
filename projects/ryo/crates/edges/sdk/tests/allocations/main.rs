@@ -26,7 +26,7 @@ use ryo_language::{
     TextCarriage, TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest,
     WalkVocabulary,
 };
-use ryo_relations::{Description as _, DescriptionService, FileId, Provenance, RowWriter};
+use ryo_relations::{Description as _, DescriptionService, FileId, Provenance};
 use ryo_table::Count;
 use ryo_tree::FieldCode;
 use std::collections::BTreeMap;
@@ -331,7 +331,7 @@ impl ProjectEngine for AllocProject {
         &self,
         _request: &ProjectRequest<'_>,
         _symbols: &mut ryo_language::Symbols,
-        _out: &mut dyn RowWriter,
+        _out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }

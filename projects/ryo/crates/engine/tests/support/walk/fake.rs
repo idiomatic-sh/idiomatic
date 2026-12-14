@@ -15,9 +15,7 @@ use ryo_language::{
     Symbol, SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _,
     UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
-use ryo_relations::{
-    Description as _, DescriptionService, FileId, LanguageName, Provenance, RowWriter,
-};
+use ryo_relations::{Description as _, DescriptionService, FileId, LanguageName, Provenance};
 use ryo_table::{ByteSpan, Count};
 use ryo_tree::FieldCode;
 use std::path::Path;
@@ -364,7 +362,7 @@ impl ProjectEngine for NoopProjectEngine {
         &self,
         _request: &ProjectRequest<'_>,
         _symbols: &mut ryo_language::Symbols,
-        _out: &mut dyn RowWriter,
+        _out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }

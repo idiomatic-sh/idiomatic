@@ -51,7 +51,7 @@ use ryo_programs::{
 };
 use ryo_relations::{
     Catalog as _, CatalogService, Description as _, DescriptionService, FileId, KindVocabularies,
-    LanguageName, Provenance, Relation, RelationName, RowWriter, TermsService,
+    LanguageName, Provenance, Relation, RelationName, TermsService,
 };
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
 use ryo_symbols::{FrozenDictionary, TextId};
@@ -540,7 +540,7 @@ impl ProjectEngine for NoopProjectEngine {
         &self,
         _request: &ProjectRequest<'_>,
         _symbols: &mut ryo_language::Symbols,
-        _out: &mut dyn RowWriter,
+        _out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }

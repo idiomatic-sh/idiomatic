@@ -534,11 +534,13 @@ fn check_link_demand(
             search_scope: &ryo_language::ProjectSearchScope::default(),
             observed_entries: &ryo_language::ObservedEntries::default(),
         };
+        let mut rows = ryo_language::ProjectFileRows::new();
         let mut out = super::tables_fake::Collect::default();
         let resolved = linked
             .project()
-            .project(&req, &mut Symbols::default(), &mut out)
+            .project(&req, &mut Symbols::default(), &mut rows)
             .map_err(|err| format!("select {relation:?}: {err}"))?;
+        rows.drain_into(&mut out);
         assert!(
             resolved.refused.is_empty(),
             "unexpected project refusal for {relation:?}"

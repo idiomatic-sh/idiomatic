@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-language
 
-This crate defines how language providers recognize files and report syntax and project data to Ryo. The walk takes its recognition policy from a provider so each language can decide which paths to read before opening a file. The factory supplies a file classifier and a project context that callers can select independently. The caller selects the registration policy that binds the checked walk to its project engine. The pending registration publishes the pair when the caller invokes `register()`. The language port appends validated rows to a `ProjectFileRows` buffer that the caller can drain into its own collector.
+This crate defines how language providers recognize files and report syntax and project data to Ryo. The walk takes its recognition policy from a provider so each language can decide which paths to read before opening a file. The factory supplies a file classifier and a project context that callers can select independently. The caller selects the registration policy that binds the checked walk to its project engine. The pending registration publishes the pair when the caller invokes `register()`. The project engine appends requested rows to a `ProjectFileRows` batch. The language port validates the observation receipt before publishing those rows for the caller to drain into its own collector.
 
 ## Usage example
 

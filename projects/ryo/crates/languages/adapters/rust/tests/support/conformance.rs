@@ -949,11 +949,13 @@ fn check_manifest_fixtures(
             wanted: &wanted,
         };
         let mut symbols = Symbols::default();
+        let mut rows = ryo_language::ProjectFileRows::new();
         let mut out = Collect::default();
         let resolved = linked
             .project()
-            .project(&req, &mut symbols, &mut out)
+            .project(&req, &mut symbols, &mut rows)
             .map_err(|err| format!("manifest fixture {case_name} failed: {err}"))?;
+        rows.drain_into(&mut out);
         let file_strs: Vec<&str> = loaded.files.iter().map(AsRef::<str>::as_ref).collect();
         let decode = |rel| {
             decoded_collected_with_bytes(&out, &symbols, &file_strs, &loaded.file_bytes, "", rel)

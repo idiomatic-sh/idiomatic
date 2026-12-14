@@ -139,12 +139,14 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
         }
 
         let mut symbols = Symbols::default();
-        let mut sink = ProjectRowCounter::default();
-        let refused = match state.engine.project(&request, &mut symbols, &mut sink) {
+        let mut rows = ProjectFileRows::new();
+        let refused = match state.engine.project(&request, &mut symbols, &mut rows) {
             Ok(resolved) => u64::try_from(resolved.refused.len()).unwrap_or(u64::MAX),
             Err(_) => u64::MAX,
         };
 
+        let mut sink = ProjectRowCounter::default();
+        rows.drain_into(&mut sink);
         let mut file_sink = ProjectRowCounter::default();
         assert_eq!(
             state.engine.per_file_support(),
@@ -276,8 +278,10 @@ pub(crate) fn resolve_manifests(bencher: Bencher<'_, '_>, count: u32) {
         let mut entries = ProjectEntries::default();
         engine.project_entries(&request, &mut entries);
         let mut symbols = Symbols::default();
+        let mut rows = ProjectFileRows::new();
+        let _resolved = engine.project(&request, &mut symbols, &mut rows);
         let mut sink = ProjectRowCounter::default();
-        let _resolved = engine.project(&request, &mut symbols, &mut sink);
+        rows.drain_into(&mut sink);
         let mut file_sink = ProjectRowCounter::default();
         let mut buffer = ProjectFileRows::new();
         for idx in 0_u32..count {
