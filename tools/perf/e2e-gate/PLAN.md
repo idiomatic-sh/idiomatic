@@ -12,10 +12,14 @@ The [nine-provider review](specs/language.md#provider-inventory) on #843 and the
 
 | Check | Result |
 |---|---|
-| Unexpected files | On the integrated local candidate, 573 of 576 paths failed closed placement. The remaining three were single-file relation modules lacking a matching local oracle. All three failed the owner rule. The check is a sample of placements across all 24 crates. |
+| Unexpected files | The final run rejected 1,762 of 1,762 Rust and text files across 24 crates. TM rejected 1,753 by placement and nine through the relation fixture ownership rule. The probe covered every existing provider source, test support and provider benchmark directory, and sampled the other 15 crates. It checks placement only. |
 | Real cases | Both Python and TypeScript have a placeholder unit expectation for `syntax_tree`. Their integration checks do not discharge the missing unit oracle. Migrate both and reconcile the 30 manifest gaps. |
 | Fresh provider | TM 0.1.6 scaffolded 101 files twice without an unexpected-file finding. Required data, implementation blanks, test wiring and template mismatches still fail checks. Opus identified the missing growth route and self-enabling split vocabulary. Both now have independent owners. |
-| Outstanding | Recheck the final integrated stack including the remaining generic Rust roles and the four fixed frozen files. Record the fresh workspace total and GitHub status before resuming source changes. |
+| Outstanding | Fix the nine legacy walk signatures, keep dependencies off per-file payloads, then verify the composed worker in production. The placement proof does not check what a visitor receives. |
+
+The [final inventory](specs/inventory.md) lists 14,210 findings and 52 suppressions. The same production files had 13,002 findings before [#843](https://github.com/idiomatic-sh/idiomatic/pull/843), [#844](https://github.com/idiomatic-sh/idiomatic/pull/844) and [#845](https://github.com/idiomatic-sh/idiomatic/pull/845). The stricter assets account for 1,263 additions and 55 removals. Of the 14,210 findings, 309 are for unexpected files.
+
+TM validated all 385 definitions. All six isolated scaffolds produced zero unexpected files and zero duplicate placements. One scenario reproduced conflicting ownership of the CLI license and now passes. The CLI license template owns that file. The four other Rust crate designs using the common package spec retain their package license placement. The repository checks, Ryo formatting and Clippy passed locally through Asymptote. Opus reviewed the changes. At 02:10 UTC the checks on #836–844 were running. The initial root jobs on #844 and #845 failed on the same TOML formatting error. The fix passed locally on both branches. Remote confirmation remains pending.
 
 ### Provider boundaries and static dispatch · 2026-12-14
 
