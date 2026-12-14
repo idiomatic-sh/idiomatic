@@ -1,6 +1,8 @@
 description = "Expose the fills factory and keep its service private."
 why = "The walk builder passes the fills factory to the caller. Each provider must supply this reader and the test for its dispatch behavior."
 content = '''
+//! Typed relation reads for a single worker.
+
 pub(crate) mod factory;
 pub(crate) mod interface;
 mod service;
@@ -16,6 +18,8 @@ file = 'readers/fills.rs'
 id = "present"
 scenario = "Expose the fills factory and keep its service private."
 given.files.'readers/fills.rs' = '''
+//! Typed relation reads for a single worker.
+
 pub(crate) mod factory;
 pub(crate) mod interface;
 mod service;

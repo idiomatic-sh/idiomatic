@@ -20,6 +20,7 @@ macro_rules! each_reader {
 }
 pub(crate) use each_reader;
 
+/// Expose each typed reader on the selected bundle.
 macro_rules! declare_reader {
     ($( $method:ident: $relation:ident; )*) => {
         $(
@@ -43,6 +44,7 @@ where
     each_reader!(declare_reader);
 }
 
+/// Store the selected reader for each relation.
 macro_rules! bundle {
     ($( $method:ident: $relation:ident; )*) => {
         /// The readers selected at the provider edge.
@@ -76,6 +78,7 @@ macro_rules! bundle {
 
 each_reader!(bundle);
 
+/// Declare the operations supported by this provider.
 macro_rules! declare_fill {
     ($( $method:ident: $relation:ident; )*) => {
         $(
@@ -128,6 +131,7 @@ macro_rules! each_reader {
 }
 pub(crate) use each_reader;
 
+/// Expose each typed reader on the selected bundle.
 macro_rules! declare_reader {
     ($( $method:ident: $relation:ident; )*) => {
         $(
@@ -151,6 +155,7 @@ where
     each_reader!(declare_reader);
 }
 
+/// Store the selected reader for each relation.
 macro_rules! bundle {
     ($( $method:ident: $relation:ident; )*) => {
         /// The readers selected at the provider edge.
@@ -184,6 +189,7 @@ macro_rules! bundle {
 
 each_reader!(bundle);
 
+/// Declare the operations supported by this provider.
 macro_rules! declare_fill {
     ($( $method:ident: $relation:ident; )*) => {
         $(
@@ -238,6 +244,7 @@ macro_rules! each_reader {
 }
 pub(crate) use each_reader;
 
+/// Expose each typed reader on the selected bundle.
 macro_rules! declare_reader {
     ($( $method:ident: $relation:ident; )*) => {
         $(
@@ -261,6 +268,7 @@ where
     each_reader!(declare_reader);
 }
 
+/// Store the selected reader for each relation.
 macro_rules! bundle {
     ($( $method:ident: $relation:ident; )*) => {
         /// The readers selected at the provider edge.
@@ -294,6 +302,7 @@ macro_rules! bundle {
 
 each_reader!(bundle);
 
+/// Declare the operations supported by this provider.
 macro_rules! declare_fill {
     ($( $method:ident: $relation:ident; )*) => {
         $(

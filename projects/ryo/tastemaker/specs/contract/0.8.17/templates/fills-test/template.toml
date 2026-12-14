@@ -37,7 +37,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn check<I: ryo_language::Instruments>(service: &impl FillsServicePort<I>) {
+fn check<I>(service: &impl FillsServicePort<I>)
+where
+    I: ryo_language::Instruments,
+{
     run(CASES, Word::Succeeds, |input| Ok(service.coverage(input)));
     assert_eq!(
         service.coverage(Relation::AnalyzedSource),
@@ -123,7 +126,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn check<I: ryo_language::Instruments>(service: &impl FillsServicePort<I>) {
+fn check<I>(service: &impl FillsServicePort<I>)
+where
+    I: ryo_language::Instruments,
+{
     run(CASES, Word::Succeeds, |input| Ok(service.coverage(input)));
     assert_eq!(
         service.coverage(Relation::AnalyzedSource),

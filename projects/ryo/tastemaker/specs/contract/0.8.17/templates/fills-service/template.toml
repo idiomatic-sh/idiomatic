@@ -28,6 +28,7 @@ impl<I, R> FillsService<I, R> {
     }
 }
 
+/// Read using the selected worker and its recorder.
 macro_rules! dispatch {
     ($( $method:ident: $relation:ident; )*) => {
         $(
@@ -96,6 +97,7 @@ impl<I, R> FillsService<I, R> {
     }
 }
 
+/// Read using the selected worker and its recorder.
 macro_rules! dispatch {
     ($( $method:ident: $relation:ident; )*) => {
         $(
@@ -171,6 +173,7 @@ impl<I, R> FillsService<I, R> {
     }
 }
 
+/// Read using the selected worker and its recorder.
 macro_rules! dispatch {
     ($( $method:ident: $relation:ident; )*) => {
         $(
