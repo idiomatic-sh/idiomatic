@@ -1,0 +1,257 @@
+description = "A pure domain crate organizes behavior and data by concept. Consumers depend on contracts. The crate factory wires contracts through private component factories."
+why = "Each directory under src names a domain concept. The file name identifies its role in every crate. A concept takes only the roles it owns. A declaration can stand alone, and written behavior has an adjacent proof. Collections under `src/<concept>/collections/<collection>/`, sibling `schema.rs` type-generating macros, and constructor-injected services in `service.rs` are verified structurally without mirroring them in `tastemaker.toml`."
+specs = [
+  { spec = "idiomatic.arch/crate-factory@0.1.3", include = ["."], description = "Expose construction through src/factory.rs with dependencies chosen by the edge." },
+  { spec = "idiomatic.arch/domain-collection@0.1.5", include = ["src/{concept}/collections/{collection}"], count = { min = 0 }, description = "Each collection owns its interface, entry modules and item proofs." },
+  { spec = "idiomatic.arch/concept@0.3.11", include = ["src/{concept}"], description = "Each concept contributes its own named responsibilities." },
+]
+templates = [
+  { template = "idiomatic.arch/concept-module@0.1.0", file = "src/{concept:dir}.rs", description = "The concept declares its role modules." },
+]
+rules = [
+  { rule = "idiomatic.arch/domain-service-module@0.1.1", include = ["src/*.rs", "src/*/service.rs", "src/*/interface.rs", "src/*/concepts/*.rs", "src/*/concepts/*/service.rs", "src/*/concepts/*/interface.rs"], description = "Each service declares its contract and constructor beside the private implementation." },
+  { rule = "idiomatic.arch/crate-public-surface@0.1.2", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures/**", "**/fixtures.rs"], params = { role = "domain" }, description = "Expose concept contracts, data, errors and construction. Keep services and nested concepts private." },
+  { rule = "idiomatic.arch/contract-type-ownership@0.1.1", include = ["src/*/interface.rs", "src/*/types.rs", "src/*/errors.rs", "src/*/schema.rs"], description = "Public concept contracts and their failures use caller-facing types." },
+  { rule = "root-declares", include = ["src/lib.rs"], description = "The crate root declares modules and private imports. The surface rule governs exports." },
+  { rule = "no-hex-folders", include = ["src/**"], description = "Each directory directly under src names a domain concept." },
+  { rule = "role-filenames", include = ["src/**"], description = "Every file under src/ uses a domain role filename; collections are recognized structurally under `collections/`." },
+  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "concept-module" }], params = { case-table = "refused" }, description = "Concept module files contain module declarations." },
+  { rule = "idiomatic.arch/collection-members@0.3.0", include = ["src/**/collections.rs", "src/**/collections/**"], params = { item-trait = [], generators = [] }, description = "Keep each collection list, module, local interface and member together." },
+  { rule = "collection-entry", include = ["src/**/item.rs", "src/**/item_test.rs"], description = "Collection item roles live only under `src/<concept>/collections/<collection>/<entry>/`." },
+  { rule = "role-definition", include = ["src/*/interface.rs", "src/*/types.rs", "src/*/schema.rs", "src/*/errors.rs", "src/*/constants.rs", "src/*/concepts/*/interface.rs", "src/*/concepts/*/types.rs", "src/*/concepts/*/schema.rs", "src/*/concepts/*/errors.rs", "src/*/concepts/*/constants.rs"], description = "A declaration role defines data, a contract or a constant of its stated kind." },
+  { rule = "domain-operations", include = ["src/*/interface.rs", "src/*/service.rs", "src/*/service/**/*.rs", "src/*/types.rs", "src/*/schema.rs", "src/*/errors.rs", "src/*/constants.rs", "src/*/concepts/*/interface.rs", "src/*/concepts/*/service.rs", "src/*/concepts/*/types.rs", "src/*/concepts/*/schema.rs", "src/*/concepts/*/errors.rs", "src/*/concepts/*/constants.rs", "src/*/collections/*/*/item.rs"], description = "Domain operations keep data passive, confine traits to interface.rs (except associated-type-only `*Env` traits in service.rs), and check constructor injection (DI) and dependency inversion (DIP) on service structs." },
+  { rule = "transparent-types", include = ["src/*/types.rs", "src/*/types/*.rs", "src/*/schema.rs", "src/*/concepts/*/types.rs", "src/*/concepts/*/types/conversions.rs", "src/*/concepts/*/schema.rs"], description = "Named data permits direct representation access, transparent conversions, and sibling `schema.rs` enum-generating macros." },
+  { rule = "behavior-proof", include = ["src/*/*.rs", "src/*/concepts/*/*.rs", "src/*/collections/*/*/item*.rs"], description = "Each role with written behavior has an adjacent proof." },
+  { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["src/*/interface.rs", "src/*/concepts/*/interface.rs"], description = "An interface declares its trait contract and the handles that contract uses." },
+  { rule = "idiomatic.arch/no-default-trait-methods@0.1.0", include = ["src/*/interface.rs", "src/*/concepts/*/interface.rs"], description = "An interface leaves implementation to its implementers." },
+  { rule = "idiomatic.arch/io-at-boundary@0.3.0", include = ["src/**"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production domain code has no external I/O." },
+  { rule = "idiomatic.arch/no-runtime-fixtures@0.2.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production code is independent of test fixtures." },
+  { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "All Rust files are reachable from a crate target." },
+  { rule = "idiomatic.arch/schema-shape@0.1.0", include = ["src/*/schema.rs", "src/*/concepts/*/schema.rs"], description = "A schema.rs defines at least one type (`struct`, `enum`, or `type` alias) and holds no free functions or inherent impl blocks." },
+  { rule = "idiomatic.arch/types-shape@0.1.1", include = ["src/*/types.rs", "src/*/concepts/*/types.rs"], description = "A types.rs holds data definitions and trait impls only, with no inherent impl blocks and no free functions." },
+  { rule = "idiomatic.arch/no-process-globals@0.2.1", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production domain source declares no `static` items and invokes no `thread_local!` macros." },
+  { rule = "idiomatic.arch/no-adapter-dependencies@0.1.1", include = ["Cargo.toml"], params = { adapter-packages = { param = "adapter-packages" } }, description = "A domain crate never depends on concrete adapter packages across normal, dev, or build dependencies." },
+  { rule = "idiomatic.arch/replay-covers-interface-methods@0.1.1", include = ["src/**/*.rs", "benches/**/*.rs"], description = "In any domain crate with `benches/`, every method of a service trait declared in `src/**/interface.rs` and implemented in `src/**/service.rs` is exercised in `benches/**/*.rs`." },
+]
+
+[params]
+adapter-packages = { type = "set<string>", description = "Exact internal package identities whose own role is a concrete adapter implementation; [] declares none." }
+
+[given]
+files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [{ spec = "idiomatic.arch/domain", include = ["engine"], params = { adapter-packages = ["store-adapter"] } }]
+templates = [
+  { template = "idiomatic.arch/unchecked", file = "engine/Cargo.toml" },
+  { template = "idiomatic.arch/unchecked", file = "engine/src/lib.rs" },
+]
+'''
+files.'Cargo.toml' = '''
+[workspace]
+members = ["engine"]
+resolver = "3"
+'''
+files.'engine/Cargo.toml' = '''
+[package]
+name = "engine"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'engine/src/factory.rs' = '''
+//! Bind the row_lookup service.
+use crate::row_lookup::{factory, interface::RowLookupServicePort};
+
+pub fn new(limit: usize) -> impl RowLookupServicePort { factory::new(limit) }
+'''
+files.'engine/src/lib.rs' = '''
+pub mod factory;
+mod table;
+pub mod row_lookup;
+mod store_factory;
+'''
+files.'engine/src/store_factory.rs' = 'pub mod interface;'
+files.'engine/src/store_factory/interface.rs' = '''
+//! Worker-local store construction.
+pub trait StoreFactoryServicePort { fn worker(&self) -> usize; }
+'''
+files.'engine/src/table.rs' = 'pub mod schema;'
+files.'engine/src/table/schema.rs' = '''
+//! Ordered table columns.
+pub struct Schema(pub Vec<String>);
+'''
+files.'engine/src/row_lookup/interface.rs' = '''
+pub trait RowLookupServicePort {
+    fn first(&self, rows: &[usize], key: usize) -> Option<usize>;
+}
+'''
+files.'engine/src/row_lookup.rs' = '''
+pub mod interface;
+pub(crate) mod factory;
+mod service;
+#[cfg(test)]
+mod service_test;
+'''
+files.'engine/src/row_lookup/factory.rs' = '''
+use super::{interface::RowLookupServicePort, service::RowLookupService};
+pub(crate) fn new(limit: usize) -> impl RowLookupServicePort { RowLookupService::new(limit) }
+'''
+files.'engine/src/row_lookup/service.rs' = '''
+pub(super) struct RowLookupService {
+    limit: usize,
+}
+impl RowLookupService {
+    pub(super) const fn new(limit: usize) -> Self {
+        Self { limit }
+    }
+}
+impl super::interface::RowLookupServicePort for RowLookupService {
+    fn first(&self, rows: &[usize], key: usize) -> Option<usize> {
+        rows.iter().take(self.limit).position(|row| *row == key)
+    }
+}
+'''
+files.'engine/src/row_lookup/service_test.rs' = '''
+//! Look up a row by key.
+#[test]
+fn first_matching_row() {
+    use super::interface::RowLookupServicePort;
+    assert_eq!(crate::factory::new(3).first(&[4, 8, 4], 4), Some(0));
+}
+'''
+
+[[scenarios]]
+id = "pure-domain-and-injected-service-pass"
+scenario = "A service implements a consumer contract with a private constructor-injected setting."
+
+[[scenarios]]
+id = "rejects-uninjected-service-field-adapter-dep-and-direct-item"
+scenario = "Concrete *Service fields, concrete adapter deps, and item.rs outside collections/ are all rejected."
+given.files.'engine/Cargo.toml' = '''
+[package]
+name = "engine"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+store-adapter = "0.1"
+'''
+given.files.'engine/src/row_lookup/service.rs' = '''
+pub struct BadService {
+    inner: HelperService,
+}
+'''
+given.files.'engine/src/table.rs' = '''
+pub mod schema;
+mod row_count;
+'''
+given.files.'engine/src/table/row_count.rs' = 'mod item;'
+given.files.'engine/src/table/row_count/item.rs' = 'pub struct RowCount(pub usize);'
+then.only = [
+  "idiomatic.arch/no-adapter-dependencies",
+  "idiomatic.arch/domain/domain-operations",
+  "idiomatic.arch/domain/collection-entry",
+]
+then.findings = [
+  { rule = "idiomatic.arch/no-adapter-dependencies", path = "engine/Cargo.toml", line = 1 },
+  { rule = "idiomatic.arch/domain/domain-operations", path = "engine/src/row_lookup/service.rs", line = 1 },
+  { rule = "idiomatic.arch/domain/domain-operations", path = "engine/src/row_lookup/service.rs", line = 2 },
+  { rule = "idiomatic.arch/domain/collection-entry", path = "engine/src/table/row_count/item.rs" },
+]
+
+[[scenarios]]
+id = "internal-error-payload"
+scenario = "A public failure cannot carry private service data."
+given.files.'engine/src/row_lookup/errors.rs' = 'pub enum Failure { Retry(super::service::RowLookupService) }'
+then.only = ["idiomatic.arch/contract-type-ownership"]
+then.findings = [
+  { rule = "idiomatic.arch/contract-type-ownership", path = "engine/src/row_lookup/errors.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "implementation-exposure"
+scenario = "A concept cannot publish its service module or forward an implementation under another name."
+given.files.'engine/src/row_lookup.rs' = '''
+pub mod interface;
+pub mod service;
+pub use service::RowLookupService as Facade;
+'''
+then.only = ["idiomatic.arch/crate-public-surface"]
+then.findings = [
+  { rule = "idiomatic.arch/crate-public-surface", path = "engine/src/row_lookup.rs", line = 2 },
+  { rule = "idiomatic.arch/crate-public-surface", path = "engine/src/row_lookup.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "unfilled-slot"
+scenario = "An unfinished role reports its own missing implementation."
+given.files.'engine/src/factory.rs' = 'compile_error!("TM: supply the implementation");'
+then.only = ["idiomatic.arch/unfilled-scaffold"]
+then.findings = [{ rule = "idiomatic.arch/unfilled-scaffold", path = "engine/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "collection-through-concept"
+scenario = "A domain discovers each nested collection role without a separate workspace registration."
+given.files.'engine/src/table.rs' = 'pub mod schema; pub(crate) mod collections;'
+given.files.'engine/src/table/collections.rs' = 'pub(crate) mod fees;'
+given.files.'engine/src/table/collections/fees.rs' = 'pub(crate) mod interface; pub(crate) mod flat;'
+given.files.'engine/src/table/collections/fees/interface.rs' = '''
+pub(crate) trait FeesItem {
+    type Request;
+    type Output;
+    fn apply(&self, request: Self::Request) -> Self::Output;
+}
+'''
+given.files.'engine/src/table/collections/fees/flat.rs' = '''
+pub(crate) mod factory;
+mod item;
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'engine/src/table/collections/fees/flat/factory.rs' = '''
+use super::super::interface::FeesItem;
+pub(crate) fn new(dependencies: impl Fn() -> u32) -> impl FeesItem<Request = u32, Output = u32> {
+    super::item::FlatItem::new(dependencies)
+}
+'''
+given.files.'engine/src/table/collections/fees/flat/item.rs' = '''
+pub(super) struct FlatItem<D> { dependencies: D }
+impl<D> FlatItem<D> {
+    pub(super) fn new(dependencies: D) -> Self { Self { dependencies } }
+}
+impl<D: Fn() -> u32> super::super::interface::FeesItem for FlatItem<D> {
+    type Request = u32;
+    type Output = u32;
+    fn apply(&self, request: Self::Request) -> Self::Output {
+        request.saturating_add((self.dependencies)())
+    }
+}
+'''
+given.files.'engine/src/table/collections/fees/flat/item_test.rs' = '''
+use super::super::interface::FeesItem;
+use super::factory;
+
+#[test]
+fn exercises_member_contract() {
+    assert_eq!(factory::new(|| 25).apply(120), 145);
+}
+'''
+
+[[scenarios]]
+id = "new-service-requires-local-factory"
+scenario = "The public crate factory cannot replace the constructor of a newly discovered service."
+given.files.'engine/src/debit.rs' = 'pub mod interface; mod service;'
+given.files.'engine/src/debit/interface.rs' = 'pub trait DebitServicePort { fn apply(&self, balance: Balance) -> Balance; }'
+given.files.'engine/src/debit/service.rs' = 'pub(super) struct DebitService(Amount);'
+then.only = ["idiomatic.arch/component-constructor(component-construction)#count"]
+then.findings = [{ rule = "idiomatic.arch/component-constructor(component-construction)#count", path = "engine/src/debit" }]
+
+[[scenarios]]
+id = "nested-service-requires-own-interface"
+scenario = "The parent service's contract cannot satisfy a newly discovered nested service."
+given.files.'engine/src/row_lookup/concepts.rs' = 'pub(crate) mod tint;'
+given.files.'engine/src/row_lookup/concepts/tint.rs' = 'pub(crate) mod interface; pub(crate) mod factory; mod service;'
+given.files.'engine/src/row_lookup/concepts/tint/service.rs' = 'pub(super) struct TintService(Shade);'
+given.files.'engine/src/row_lookup/concepts/tint/factory.rs' = 'pub(crate) fn new(shade: Shade) -> impl TintServicePort { super::service::TintService::new(shade) }'
+then.only = ["idiomatic.arch/domain-service-module"]
+then.findings = [{ rule = "idiomatic.arch/domain-service-module", path = "engine/src/row_lookup/concepts/tint/service.rs", line = 1 }]

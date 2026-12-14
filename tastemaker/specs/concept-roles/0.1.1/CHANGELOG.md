@@ -1,0 +1,9 @@
+## 0.1.1
+
+Use the service test scaffold that shows how to verify commands returning unit.
+
+## 0.1.0
+
+Restrict grouped proofs to directory modules with test.rs and optional fixtures.rs. Require each module to contain declarations only.
+
+Share service, data and nested roles across domain concepts and their adapters.

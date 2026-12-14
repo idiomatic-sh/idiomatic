@@ -1,0 +1,39 @@
+## 0.3.11
+
+Use the service test scaffold that shows how to verify commands returning unit.
+
+## 0.3.10
+
+Share private service roles while distinguishing locally owned contracts from contracts implemented by adapters.
+
+## 0.3.9
+
+Generate nested role modules and require a contract and local factory for every service.
+
+## 0.3.8
+
+Enforce one factory per injectable component, static dispatch and caller-selected dependencies.
+
+## 0.3.7
+
+Declare only the collection’s own data modules and link distinct captured entries.
+
+## 0.3.6
+
+Name required Rust inputs in the scaffold and check unfinished slots with Tastemaker.
+
+## 0.3.5
+
+Name required Rust inputs in the scaffold and check unfinished slots with Tastemaker.
+
+## 0.3.4
+
+Generate service contracts and implementations at the concept and nested levels.
+
+# concept 0.3.3
+
+- Place optional collection module files (`collections/{collection:dir}.rs`), collection item `types.rs`, and grouped `*_test/{*group}` unit test modules directly in the concept spec.
+
+# 0.3.2
+
+- Support optional private sub-concepts one level down under `concepts/{subconcept}` via `idiomatic.arch/subconcept@0.1.0`, keeping domain names strictly separated from design primitives at every directory tier.
