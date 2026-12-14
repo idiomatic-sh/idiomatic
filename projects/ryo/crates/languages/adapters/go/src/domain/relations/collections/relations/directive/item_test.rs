@@ -33,15 +33,13 @@ fn succeeds() {
         ".fill"
     ));
     let reader = reading::new(point.worker(), point.storage());
+    let path = "directive/input.go";
+    let input = include_str!("../../../../../../tests/fixtures/relations/directive/input.go");
+    let sample = point
+        .verify_once(|| reader.reading::<Directive>(path, input))
+        .expect("one worker fill");
     check(
-        &point
-            .verify_once(|| {
-                reader.fixture::<Directive>(
-                    "directive/input.go",
-                    include_str!("../../../../../../tests/fixtures/relations/directive/input.go"),
-                )
-            })
-            .expect("one worker fill"),
+        &reading::reading::<Directive>(&sample, path, input),
         "directive",
     );
     run(CASES, Word::Succeeds, |source| {

@@ -1,6 +1,5 @@
 //! Test fixtures for `walk` unit tests: demand builder and walk harness.
 
-use crate::domain::syntax::service::kinds;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
@@ -113,7 +112,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: ryo_language::Instrumen
         let mut file_tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
             self.storage.clone(),
         ));
-        let mut tree = writer(&mut file_tree, Count::from(kinds().count()));
+        let mut tree = writer(&mut file_tree, W::KIND_COUNT);
         let mut visitor = CaptureFill {
             worker: walk,
             storage: self.storage,

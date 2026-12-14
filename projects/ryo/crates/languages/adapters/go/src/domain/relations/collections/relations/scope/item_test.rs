@@ -33,17 +33,12 @@ fn succeeds() {
         ".fill"
     ));
     let reader = reading::new(point.worker(), point.storage());
-    check(
-        &point
-            .verify_once(|| {
-                reader.fixture::<Scope>(
-                    "scope/input.go",
-                    include_str!("../../../../../../tests/fixtures/relations/scope/input.go"),
-                )
-            })
-            .expect("one worker fill"),
-        "scope",
-    );
+    let path = "scope/input.go";
+    let input = include_str!("../../../../../../tests/fixtures/relations/scope/input.go");
+    let sample = point
+        .verify_once(|| reader.reading::<Scope>(path, input))
+        .expect("one worker fill");
+    check(&reading::reading::<Scope>(&sample, path, input), "scope");
     run(CASES, Word::Succeeds, |source| {
         Ok(usize::from(
             point

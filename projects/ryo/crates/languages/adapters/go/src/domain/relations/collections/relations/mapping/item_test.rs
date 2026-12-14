@@ -33,15 +33,13 @@ fn succeeds() {
         ".fill"
     ));
     let reader = reading::new(point.worker(), point.storage());
+    let path = "mapping/go.mod";
+    let input = include_str!("../../../../../../tests/fixtures/relations/mapping/input.go.mod");
+    let sample = point
+        .verify_once(|| reader.reading::<Mapping>(path, input))
+        .expect("one worker fill");
     check(
-        &point
-            .verify_once(|| {
-                reader.fixture::<Mapping>(
-                    "mapping/go.mod",
-                    include_str!("../../../../../../tests/fixtures/relations/mapping/input.go.mod"),
-                )
-            })
-            .expect("one worker fill"),
+        &reading::reading::<Mapping>(&sample, path, input),
         "mapping",
     );
     run(CASES, Word::Succeeds, |source| {

@@ -155,20 +155,6 @@ impl<W: WalkProviderServicePort> Reader<W> {
         }
         summary
     }
-
-    /// Decode every written cell using the same numbering as the pinned fixture.
-    pub(crate) fn fixture<R>(
-        &self,
-        path: &str,
-        source: &str,
-    ) -> Vec<Vec<crate::fixtures::decode::Cell>>
-    where
-        R: RelationsItem,
-        CatalogMembership: From<[R; 0]>,
-    {
-        let summary = self.reading::<R>(path, source);
-        crate::fixtures::reading::reading::<R>(&summary, path, source)
-    }
 }
 
 /// Visitor probing an unsupported named relation request.

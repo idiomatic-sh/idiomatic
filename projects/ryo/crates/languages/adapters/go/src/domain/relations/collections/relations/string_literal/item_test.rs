@@ -33,17 +33,13 @@ fn succeeds() {
         ".fill"
     ));
     let reader = reading::new(point.worker(), point.storage());
+    let path = "string_literal/input.go";
+    let input = include_str!("../../../../../../tests/fixtures/relations/string_literal/input.go");
+    let sample = point
+        .verify_once(|| reader.reading::<StringLiteral>(path, input))
+        .expect("one worker fill");
     check(
-        &point
-            .verify_once(|| {
-                reader.fixture::<StringLiteral>(
-                    "string_literal/input.go",
-                    include_str!(
-                        "../../../../../../tests/fixtures/relations/string_literal/input.go"
-                    ),
-                )
-            })
-            .expect("one worker fill"),
+        &reading::reading::<StringLiteral>(&sample, path, input),
         "string_literal",
     );
     run(CASES, Word::Succeeds, |source| {

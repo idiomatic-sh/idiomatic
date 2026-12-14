@@ -33,17 +33,13 @@ fn succeeds() {
         ".fill"
     ));
     let reader = reading::new(point.worker(), point.storage());
+    let path = "syntax_error/input.go";
+    let input = include_str!("../../../../../../tests/fixtures/relations/syntax_error/input.go");
+    let sample = point
+        .verify_once(|| reader.reading::<SyntaxError>(path, input))
+        .expect("one worker fill");
     check(
-        &point
-            .verify_once(|| {
-                reader.fixture::<SyntaxError>(
-                    "syntax_error/input.go",
-                    include_str!(
-                        "../../../../../../tests/fixtures/relations/syntax_error/input.go"
-                    ),
-                )
-            })
-            .expect("one worker fill"),
+        &reading::reading::<SyntaxError>(&sample, path, input),
         "syntax_error",
     );
     run(CASES, Word::Succeeds, |source| {

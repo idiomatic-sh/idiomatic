@@ -37,7 +37,9 @@ let bound = select t.owner as owner, t.call as call, t.name as name from targets
 let fields = select b.owner as owner, b.call as call, b.name as name, e.id as id from bound as b join edges as e on b.call = e.parent where e.kind = "name-ref";
 let tokens = axis(from=fields, relation="syntax-child", direction=descendant, domain=identifiers);
 let used = select t.owner as owner, t.call as call, t.name as name, i.text as method from tokens as t join identifiers as i on t.related = i.id;
-let instruments = select owner, name, method from used where glob_any(method, "{worker,storage}");
+let lists = select id from nodes where kind = "arg-list";
+let passed = select e.id as id from lists as a join edges as e on a.id = e.parent where e.kind = "method-call-expr";
+let instruments = select u.owner as owner, u.name as name, u.method as method from used as u join passed as p on u.call = p.id where glob_any(u.method, "{worker,storage}");
 let supplied = group-count(from=instruments, keys=["owner","name"], count="total", distinct="method");
 let checks = select u.owner as owner, u.call as call from used as u join supplied as s on u.owner = s.owner and u.name = s.name where u.method = "verify_once" and s.total = 2;
 let results = select c.call as call, e.parent as id from checks as c join edges as e on c.call = e.id;
@@ -49,8 +51,11 @@ let handled = union(left=asserted, right=propagated);
 let verified = select c.owner as owner, c.call as call from checks as c join handled as h on c.call = h.call;
 let arguments = select c.owner as owner, e.id as id from verified as c join edges as e on c.call = e.parent where e.kind = "arg-list";
 let closures = select a.owner as owner, e.id as id from arguments as a join edges as e on a.id = e.parent where e.kind = "closure-expr";
-let operations = union(left=calls, right=methods);
-let measured = axis(from=closures, relation="syntax-child", direction=descendant, domain=operations);
+let direct = select c.owner as owner, e.id as id from closures as c join edges as e on c.id = e.parent where glob_any(e.kind, "{call-expr,method-call-expr}");
+let blocks = select c.owner as owner, e.id as id from closures as c join edges as e on c.id = e.parent where e.kind = "block-expr";
+let bodies = select b.owner as owner, e.id as id from blocks as b join edges as e on b.id = e.parent where e.kind = "stmt-list";
+let tails = select b.owner as owner, e.id as id from bodies as b join edges as e on b.id = e.parent where glob_any(e.kind, "{call-expr,method-call-expr}");
+let measured = union(left=direct, right=tails);
 let covered = select p.file as file from proofs as p join measured as m on p.id = m.owner;
 let missing = antijoin(left=files, right=covered, left-on=["file"], right-on=["file"]);
 emit missing subject file key(file);
@@ -84,8 +89,7 @@ use ryo_replay::PointProbe;
 #[test] fn succeeds() {
     let meter = PointProbe::new(POINT);
     let mut item = super::factory::new(meter.worker());
-    let storage = meter.storage();
-    check(&mut item, storage);
+    check(&mut item, meter.storage());
     run(CASES, Word::Succeeds, |src| Ok(meter.verify_once(|| reading(&mut item, src)).expect("reader")));
 }
 '''
@@ -245,3 +249,41 @@ fn subject() {
 #[test] fn succeeds() { let _ = subject; read(); }
 '''
 then.findings = [{ path = "item_test.rs" }]
+
+
+[[scenarios]]
+id = "discarded-recorders"
+scenario = "Merely requesting recorders does not supply them to any collaborators."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let _ = p.worker();
+    let _ = p.storage();
+    let reader = build(QuietKit, QuietKit);
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "discarded-operation"
+scenario = "The measured closure must return the operation result, even in a block."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| { let _ = reader.read(); cached }).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "block-result"
+scenario = "A multi-line read can return the call directly from its block."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| { reader.read() }).expect("read");
+}
+'''
