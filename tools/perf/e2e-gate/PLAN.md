@@ -27,6 +27,20 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Inject declaration, definition and resolution services into the Python model · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [f1ab81730](https://github.com/idiomatic-sh/idiomatic/commit/f1ab81730) on [#961](https://github.com/idiomatic-sh/idiomatic/pull/961). The model builder, schedule, flow passes and readers share the selected lookups. Each service binds its direct dependencies and recorder once. The private model builder accepts a replacement lexical reader. |
+| Correction | Recording every inner lookup in the outer replay produced extra telemetry in fill.resolves and fill.resolves.key. The new points use the existing opt-in measure_leaf API. The separate all-points recorder checks the counts for loads, the augmented store and nonlocal redirection. Opus prompted a nested deletion test that checks both active recorders and the outer binding. |
+| Proof | The provider suite, strict Clippy and formatting passed. Its 192 component replays ran 2,448 checks. The shared reader probe covers the model builder, lexical facts and lookups. Public registration still fixes PythonSemantics::Builder. A different lexical reader cannot yet be substituted by a caller of that public registration. |
+| Remaining | Three factories still expose named types. The component rules also report three direct construction sites and twelve role selections. The shared model builder and reader types still constrain the public registration path. |
+| Review follow-up | Opus flagged nested leaf events, the worker binding and the possibility of mismatched lookup and fact inputs. Default instrumentation skips leaf recording. Named replay selects its own point. A recorder that enables all points still needs a single-recorder deletion probe and a trace-volume check. The type system does not prove separately supplied facts came from the same lookup graph. |
+| Workspace | TM found 8,882 violations (67 net cleared since #961, 6,369 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 85 findings and added 18. Suppressions moved from 30 to 30. |
+| Integration | Asymptote 0.2.4 passed cargo-fmt, cargo-clippy, operator-baseline, component-replays, replay-audit, port-contracts, collection-contracts and memory-allocation on the assembled code. All 12 allocation comparisons held. This selection excludes component timing, signature and external API gates. TM 0.1.7 still exits 1. The 30 suppressions cover 16 file lengths, 12 dynamic trait uses and two static interface violations. |
+| Local storage | Check free space between batches. Retire generated caches and obsolete binaries only when idle. Remove a scratch checkout only after verifying it is clean, unused and identical to its published branch. Preserve local changes, unpushed commits, captures and measurement evidence. |
+| Remote | [#961 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49406965835) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+
 ### Bind TypeScript package assembly and manifest policies · 2026-12-14
 
 | Evidence | Result |
