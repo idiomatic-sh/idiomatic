@@ -167,7 +167,7 @@ where
 pub(crate) fn build_walk<I, L, S>(
     instruments: I,
     language: impl Fn(I) -> L + Send + Sync + 'static,
-    reading: impl Fn() -> S + Send + Sync + 'static,
+    syntax_reader: impl Fn() -> S + Send + Sync + 'static,
 ) -> impl ryo_language::WalkFactoryServicePort<
     Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
 >
@@ -180,7 +180,7 @@ where
         build_worker(
             instruments.clone(),
             language(instruments.clone()),
-            reading(),
+            syntax_reader(),
         )
     }
 }
@@ -189,7 +189,7 @@ where
 fn build_worker<I>(
     instruments: I,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    reading: impl crate::domain::syntax_reading::interface::SyntaxReading,
+    syntax_reader: impl crate::domain::syntax_reading::interface::SyntaxReading,
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
 where
     I: Instruments,
@@ -209,7 +209,7 @@ where
                 svelte: svelte(instruments.clone()),
             },
             notes: WalkNotes {
-                facts: crate::domain::fact_notes::factory::new(reading, instruments.clone()),
+                facts: crate::domain::fact_notes::factory::new(syntax_reader, instruments.clone()),
                 codec: postcard(instruments.clone()),
             },
             instruments,

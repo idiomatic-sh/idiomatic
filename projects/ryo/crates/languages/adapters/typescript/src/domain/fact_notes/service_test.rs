@@ -379,7 +379,9 @@ where
         source: ByteSlice::from(&b"import './a'; const other = 'ignored';"[..]),
         fields: FieldRequest::Wanted,
     });
-    assert!(result.is_ok(), "walk failed {result:?}");
+    if let Err(error) = result {
+        panic!("walk failed {error:?}");
+    }
     let Ok(note) = postcard(QuietKit).note_in(capture.0.as_slice()) else {
         panic!("the encoded import note must round-trip")
     };
