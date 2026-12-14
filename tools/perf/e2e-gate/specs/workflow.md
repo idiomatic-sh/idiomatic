@@ -11,7 +11,7 @@ tm scaffold idiomatic.arch/use-case --at crates/workflows/atlas/src/inbound/use_
 tm scaffold idiomatic.arch/application-service --at crates/workflows/atlas/src/application/weigh
 ```
 
-The [candidate TM engine](https://github.com/idiomatic-sh/idiomatic/pull/854) wrote all 47 files with only the first command. Compared with the four-command tree, only blank lines differed in two parent modules. That change is pending release.
+The [candidate TM engine](https://github.com/idiomatic-sh/idiomatic/pull/854) wrote all 47 files with only the first command. Compared with the four-command tree, only blank lines differed in two parent modules. With `--set case=walk/input`, the same command wrote 48 files on [the candidate](https://github.com/idiomatic-sh/idiomatic/commit/fb28101d5) and 21 on hosted 0.1.6. [CI passed](https://github.com/idiomatic-sh/idiomatic/actions/runs/49208031519). That change is pending release.
 
 For a port with multiple adapters, add `--set adapter=positional` to request a nested replay for that implementation. A single implementation uses the flat port replay. If ports share ambiguous adapter names, complete the checked slot in the outbound index. A later scaffold preserves an existing index, including any manual edits.
 

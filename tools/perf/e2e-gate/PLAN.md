@@ -27,13 +27,26 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Provider relation contracts and scaffold verification · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Member cases](https://github.com/idiomatic-sh/idiomatic/commit/bb3fa0d8a), [worker and storage separation](https://github.com/idiomatic-sh/idiomatic/commit/bf89df29d) and [fixture cleanup](https://github.com/idiomatic-sh/idiomatic/commit/59c7d820c) follow [#891](https://github.com/idiomatic-sh/idiomatic/pull/891). |
+| Scope | Added 104 missing sibling tests. Upgraded 19 Go count checks and 20 Rust checks. All 143 readers across nine providers compare decoded cells against pinned rows. Multiplicity is checked. The comparison follows each provider’s normalization and does not establish emission order. |
+| Rejection | At `bf89df29d`, changed one expected file cell in each of 143 fixtures in a disposable checkout. Every corresponding test failed at the equality assertion with the altered value. Restored the fixtures and routed Rust worker events to storage. All 20 Rust checks failed on the named measurement point. No mutations shipped. |
+| Local | Strict Clippy, 1,390 unit tests, 45 provider suites, 72 integration checks and workspace check passed. Repeated Clippy and all 45 suites for nine providers after fixture cleanup. Selected Asymptote checks held 12 performance baselines. Corrected two Go imports and passed the format rerun. The separate saved replay audit passed 1,795 cases across 24 crates. |
+| TM | [Workspace scan](https://github.com/idiomatic-sh/idiomatic/commit/59c7d820c) before import formatting went from 13,741 to 13,513 findings with 50 suppressions and 0 undecided. 306 cleared and 78 appeared. New findings by rule include 42 `test-names-nothing-beside`, 26 `no-runtime-fixtures`, 5 `no-panicking-closure`, 3 `no-cell-copies`, 2 `language-fixtures-reading#template`. |
+| Scaffolding | Hosted TM 0.1.6 with an explicit replay selection wrote 21 workflow files. [TM #854](https://github.com/idiomatic-sh/idiomatic/pull/854) wrote all 48 in one command, with [green CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49208031519). All 280 candidate files across the six selections survived a second render including changes to 20 factories. The candidate remains unreleased. |
+| Remote | [#887](https://github.com/idiomatic-sh/idiomatic/actions/runs/49238971943/job/151480710428) failed with 3,437 public contract findings, 14 factory findings, 4,523 out-of-contract signature references and eight timing regressions across two Django query paths. The later PRs have independent checks. |
+| Review and next | Claude Opus reviewed the five provider groups and the follow-up. Moved the Python and TypeScript connections to fixture construction, bound distinct storage instruments and added an exact Rust function boundary. Finish reader identity and attribution outside Rust, reconcile fixture ownership with the language spec and validate the separate fixture-writing configuration. Keep the timing failures open. |
+
 ### Private factories for the remaining relations · 2026-12-14
 
 | Evidence | Result |
 |---|---|
 | Published | [Template fix](https://github.com/idiomatic-sh/idiomatic/commit/e6af1c1b8) and [worker changes](https://github.com/idiomatic-sh/idiomatic/commit/19e040f52) on top of [#890](https://github.com/idiomatic-sh/idiomatic/pull/890). The parent CI run is still in progress. |
 | Local TM | 88 new factories complete 143/143 collection members. The full scan went from 14,196 to 13,741 findings. 502 cleared and 47 appeared, including 39 about Rust test identity or shared cases. Suppressions remain at 50. No undecided results. |
-| Scaffold | TM 0.1.6 verified 390 asset versions from scratch. Six crate renders produced 274 files and six replay drafts. All 280 hashes survived a second render including edits to 20 factories. |
+| Scaffold | TM 0.1.6 verified 390 asset versions from scratch. The six initial crate commands produced 247 files. Three additional workflow commands brought the count to 274, then six capture selections added six replay drafts. All 280 hashes survived a second render including edits to 20 factories. |
 | Local verification | Strict Clippy and 534 unit tests passed on the interface and three changed providers. All 15 provider suites, 27 compiler cases, workspace check and the 1,795-case replay audit passed. Asymptote 0.2.4 selected format, docs, gate, memory, port and collection checks held all 12 performance baselines. |
 | Review and gaps | Claude Opus reviewed each provider patch. The 20 Rust fixtures check all sorted cells with multiplicity. They do not check order or prove recorder identity for every reader. Separate noncollection readers and fixture registration still need attention. Test the remaining 123 members with pinned answers, reconcile TM findings and verify failures on altered rows. |
 

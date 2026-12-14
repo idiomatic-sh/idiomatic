@@ -3,8 +3,8 @@
 
 use super::tables_fake::Collect;
 use ryo_language::{
-    Catalog as _, CatalogService, ColumnNumber, ColumnSet, Demand, KindBits,
-    LanguageConnection, MeasurementCount, OutcomeName, PointName, Relation, TextCarriage,
+    Catalog as _, CatalogService, ColumnNumber, ColumnSet, Demand, KindBits, LanguageConnection,
+    MeasurementCount, OutcomeName, PointName, Relation, TextCarriage,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
