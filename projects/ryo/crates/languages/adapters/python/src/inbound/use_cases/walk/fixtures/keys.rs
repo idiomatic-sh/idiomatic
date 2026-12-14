@@ -188,9 +188,7 @@ use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::{FileId, FrozenDictionary, Missing, NameText, PartialRows, SyntaxCompleteness};
 
 /// Dispatch through the real worker and keep every emitted column, including partial fills.
-fn class_fill<
-    U: crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
->(
+fn class_fill<U>(
     reader: &crate::types::PythonWalk<
         QuietKit,
         impl crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort<QuietKit>,
@@ -200,7 +198,10 @@ fn class_fill<
     relation: Relation,
     demand: &Demand,
     words: &mut Dictionary<QuietKit>,
-) -> (FactAnswer, ColumnSink) {
+) -> (FactAnswer, ColumnSink)
+where
+    U: crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
+{
     let mut sink = ColumnSink::default();
     let answer = ryo_language::connection::factory::new(reader, file)
         .fill(relation, demand, words, &mut sink);

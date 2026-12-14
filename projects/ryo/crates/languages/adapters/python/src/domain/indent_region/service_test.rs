@@ -197,6 +197,6 @@ fn check(service: &impl super::interface::IndentRegionServicePort) {
             "indentation regions require a complete balanced lexical stream".to_owned()
         ))
     );
-    assert!(sink.columns.is_empty());
-    assert!(regions.is_empty());
+    assert_eq!(sink.columns.len(), 0);
+    assert_eq!(regions.len(), 0);
 }

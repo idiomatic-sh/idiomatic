@@ -106,6 +106,6 @@ fn check(service: &impl TokenLinksServicePort) {
             .push(link)),
         Pairing::Lost
     );
-    assert!(links.is_empty());
-    assert!(stack.is_empty());
+    assert_eq!(links, Vec::<TokenLink>::new());
+    assert_eq!(stack, Vec::<super::types::Opener>::new());
 }

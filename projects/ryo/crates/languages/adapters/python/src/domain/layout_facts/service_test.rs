@@ -75,10 +75,10 @@ fn subject(source: Input) -> &'static str {
                 )
             }));
         }
-        let mut lines = FileLines::default();
-        layout.line_starts(file, &mut lines);
+        let mut starts = FileLines::default();
+        layout.line_starts(file, &mut starts);
         let last = layout.line_place(
-            &lines,
+            &starts,
             Offset::from(u32::try_from(source.len()).unwrap_or(u32::MAX)),
         );
         shown.push(format!(
@@ -121,12 +121,15 @@ impl<S: TokenLinksServicePort> TokenLinksServicePort for ObservedScanner<'_, S> 
         self.inner.link_kind(kind)
     }
 
-    fn scan<F: FnMut(TokenLink)>(
+    fn scan<F>(
         &self,
         tokens: impl Iterator<Item = TokenAt>,
         stack: &mut Vec<Opener>,
         each: &mut F,
-    ) -> Pairing {
+    ) -> Pairing
+    where
+        F: FnMut(TokenLink),
+    {
         self.scans.set(self.scans.get().saturating_add(1));
         self.inner.scan(tokens, stack, each)
     }
@@ -187,20 +190,20 @@ fn check(service: &impl LayoutFactsServicePort) {
         [edge]
     );
     assert_eq!(service.links_to(&index, last).collect::<Vec<_>>(), [edge]);
-    let mut lines = FileLines::default();
+    let mut starts = FileLines::default();
     let expected_lines = FileLines(vec![Offset::from(0), Offset::from(5)]);
-    assert_ne!(lines, expected_lines);
-    service.line_starts(&file, &mut lines);
-    assert_eq!(lines, expected_lines);
+    assert_ne!(starts, expected_lines);
+    service.line_starts(&file, &mut starts);
+    assert_eq!(starts, expected_lines);
     let place = LinePlace {
         line: Integer::from(2),
         column: Integer::from(0),
     };
     assert_eq!(
-        service.line_place_near(&lines, Offset::from(5), Count::from(1)),
+        service.line_place_near(&starts, Offset::from(5), Count::from(1)),
         place
     );
-    assert_eq!(service.line_place(&lines, Offset::from(5)), place);
+    assert_eq!(service.line_place(&starts, Offset::from(5)), place);
     let mut regions = Vec::new();
     let mut open = Vec::new();
     assert_eq!(

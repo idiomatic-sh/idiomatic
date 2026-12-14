@@ -48,6 +48,7 @@ use crate::outbound::manifest_reading::types::{AvailableManifests, Claim, Manife
 use crate::outbound::module_context::factory::filesystem;
 use crate::outbound::notes::factory::postcard;
 use fills::interface::{FillsServicePort, Readers, RelationReadersServicePort};
+use relations::annotation_evaluation;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{Instruments, ManifestFile, ManifestName};
 
@@ -270,10 +271,7 @@ where
             Arc::clone(&bindings),
         ),
         binding_use: relations::binding_use::factory::new(kit.clone(), Arc::clone(&bindings)),
-        annotation_evaluation: relations::annotation_evaluation::factory::new(
-            kit.clone(),
-            evaluation,
-        ),
+        annotation_evaluation: annotation_evaluation::factory::new(kit.clone(), evaluation),
         compiler_feature: relations::compiler_feature::factory::new(kit.clone()),
         defines: relations::defines::factory::new(kit.clone(), Arc::clone(&lexical)),
         embedded_expression: relations::embedded_expression::factory::new(kit.clone(), syntax),
