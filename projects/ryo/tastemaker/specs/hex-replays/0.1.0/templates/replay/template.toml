@@ -1,7 +1,8 @@
 description = "An independently selectable replay for a workflow component."
 why = "Exercise the public workflow with a recorder scoped to the selected component. Keep the implementation private and restore an independent answer before measurement."
 content = '''
-{% if scaffold | default(false) -%}
+{%- set split = adapter is defined -%}
+{% if scaffold | default(false) and (layout == "service" or (layout == "single" and not split) or (layout == "nested" and split)) -%}
 //! Replay {{ subject }} through the workflow with its own measurement point.
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError};
 
@@ -46,10 +47,11 @@ impl ReplayCase<RecordingKit> for {{ subject | pascal }}Replay {
 '''
 
 [params]
+layout = { type = "string", description = "A service, single adapter or nested adapter replay." }
 subject = { type = "identifier", description = "The selected workflow operation, service, port or adapter." }
 
 [given]
-params = { subject = "read" }
+params = { subject = "read", layout = "service" }
 file = "benches/application/read.rs"
 count = { min = 1 }
 

@@ -9,9 +9,27 @@ pub(crate) mod use_cases {
     pub(crate) mod {{ name }};
 {%- endfor %}
 }
+{% elif role == "port" and captures.port | length > 1 and captures.adapter | default([]) %}
+{#- Multiple ports share the adapter capture list. Only the explicitly selected pair is unambiguous. #}
+{% if port is defined and adapter is defined -%}
+pub(crate) mod {{ port }} {
+    pub(crate) mod {{ adapter }};
+}
+{% elif port is defined -%}
+pub(crate) mod {{ port }};
+{% endif -%}
+compile_error!("TM: declare the other outbound replay modules under their own ports");
 {% else %}
 {%- for name in captures[role] %}
+{%- if role == "port" and captures.adapter | default([]) %}
+pub(crate) mod {{ name }} {
+{%- for member in captures.adapter %}
+    pub(crate) mod {{ member }};
+{%- endfor %}
+}
+{%- else %}
 pub(crate) mod {{ name }};
+{%- endif %}
 {%- endfor %}
 {% endif -%}
 {% endif -%}
