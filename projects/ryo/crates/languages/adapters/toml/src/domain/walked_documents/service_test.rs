@@ -177,7 +177,7 @@ where
     let mut file = view.open(ryo_language::finished(&mut writer), &request, &mut scratch);
     let key = Position::from(3_u32);
     assert_eq!(file.modelled, Modelled::Waiting);
-    assert_eq!(service.key_text(&file.syntax, key), KeyText("a"));
+    assert_eq!(view.key_text(&file.syntax, key), KeyText("a"));
     assert_eq!(file.modelled, Modelled::Waiting);
     let expected = vec![EntryFact {
         occurrence: key,
@@ -207,16 +207,16 @@ fn succeeds() {
     );
     let point =
         ryo_replay::PointProbe::new("ryo_toml::domain::walked_documents::service::FileViews.build");
-    let measured_view = file_view::factory::new(point.storage(), ryo_language::CellsService);
+    let measured_view = file_view::factory::new(point.worker(), ryo_language::CellsService);
     point
         .verify_once(|| {
             check(
                 &super::factory::new(
                     point.worker(),
                     measured_view.clone(),
-                    documents::factory::new(point.storage(), measured_view),
+                    documents::factory::new(point.worker(), measured_view),
                     key_slots::service::KeySlotsService,
-                    model::service::ModelService::new(point.storage()),
+                    model::service::ModelService::new(point.worker()),
                 ),
                 point.storage(),
             );

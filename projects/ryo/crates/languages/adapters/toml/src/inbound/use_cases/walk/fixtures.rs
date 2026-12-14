@@ -63,7 +63,12 @@ where
     let views =
         crate::domain::file_view::factory::new(instruments.clone(), ryo_language::CellsService);
     let model = crate::domain::model::service::ModelService::new(instruments.clone());
-    let readers = crate::factory::build_readers(instruments.clone(), views.clone(), model.clone());
+    let readers = crate::factory::build_readers(
+        instruments.clone(),
+        views.clone(),
+        crate::domain::key_slots::service::KeySlotsService,
+        model.clone(),
+    );
     let fills = super::readers::fills::factory::new(instruments.clone(), readers);
 
     let language = crate::domain::language::factory::new(instruments.clone());

@@ -159,6 +159,10 @@ where
     };
     let root = Position::from(0_u32);
     let token = Position::from(1_u32);
+    assert_eq!(
+        service.key_text(syntax, token),
+        crate::domain::key_slots::types::KeyText("a\nb")
+    );
     assert_eq!(service.kind(syntax, token), Kind::Token(Token::BasicString));
     assert_eq!(service.children(syntax, root), &[token]);
     assert_eq!(service.parent(syntax, token), root);

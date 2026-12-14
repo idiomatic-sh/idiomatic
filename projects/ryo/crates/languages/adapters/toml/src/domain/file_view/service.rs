@@ -4,8 +4,10 @@ use super::interface::FileViewServicePort;
 use super::types::{
     DecodedSlice, Decodings, Modelled, TextSlice, TomlFile, TomlScratch, TomlSyntax, WrittenSlice,
 };
+use crate::domain::key_slots::types::KeyText;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
 use ryo_language::{
     ByteSpan, Count, Dictionary, Intern as _, NameText, NodeId, Offset, Position, Symbol,
     TextBytes, TreeRead as _,
@@ -32,6 +34,15 @@ where
     I: ryo_language::Instruments,
     C: ryo_language::Cells + Clone + Send + Sync + 'static,
 {
+    fn key_text<'a>(&self, tree: &TomlSyntax<'a, I>, at: Position) -> KeyText<'a> {
+        KeyText(if self.kind(tree, at) == Kind::Token(Token::UnquotedKey) {
+            self.written(tree, at).0
+        } else {
+            self.decoded(tree, at)
+                .map_or_else(|| self.written(tree, at).0, |slice| slice.0)
+        })
+    }
+
     fn kind(&self, syntax: &TomlSyntax<'_, I>, at: Position) -> Kind {
         kind_of(syntax.table.kind_of(at))
     }

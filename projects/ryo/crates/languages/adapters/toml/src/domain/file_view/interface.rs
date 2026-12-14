@@ -1,6 +1,7 @@
 //! Contract for reading a walked TOML file tree, decoding spans, and interning words.
 
 use super::types::{DecodedSlice, Decodings, TomlFile, TomlScratch, TomlSyntax, WrittenSlice};
+use crate::domain::key_slots::types::KeyText;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Offset, Position, Symbol};
 
@@ -8,6 +9,9 @@ use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Offset, Position, Sym
 pub(crate) trait FileViewServicePort<I: ryo_language::Instruments>:
     Clone + Send + Sync + 'static
 {
+    /// The text of the key the part at `at` says: a bare key is itself, a quoted one is what the library decoded.
+    fn key_text<'a>(&self, tree: &TomlSyntax<'a, I>, at: Position) -> KeyText<'a>;
+
     /// The kind of the element `at`.
     fn kind(&self, syntax: &TomlSyntax<'_, I>, at: Position) -> Kind;
 

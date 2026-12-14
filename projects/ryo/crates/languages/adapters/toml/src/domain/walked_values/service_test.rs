@@ -82,7 +82,7 @@ fn subject((token, raw, decoded): Input) -> Value {
         file: FileId::from(0_u32),
         decodings: &decodings,
     };
-    let values = super::factory::new(QuietKit, view.clone(), reader(QuietKit, view));
+    let values = super::factory::new(QuietKit, view);
     let pos = Some(Position::from(1_u32));
     (
         i64::from(values.integer(&syntax, pos)),
@@ -220,22 +220,15 @@ where
 #[test]
 fn succeeds() {
     let view = file_view::factory::new(QuietKit, ryo_language::CellsService);
-    check(
-        &super::factory::new(QuietKit, view.clone(), reader(QuietKit, view)),
-        QuietKit,
-    );
+    check(&super::factory::new(QuietKit, view), QuietKit);
     let point = ryo_replay::PointProbe::new(
         "ryo_toml::domain::walked_values::service::WalkedValuesService.entry_rows",
     );
-    let measured_view = file_view::factory::new(point.storage(), ryo_language::CellsService);
+    let measured_view = file_view::factory::new(point.worker(), ryo_language::CellsService);
     point
         .verify_once(|| {
             check(
-                &super::factory::new(
-                    point.worker(),
-                    measured_view.clone(),
-                    reader(point.storage(), measured_view),
-                ),
+                &super::factory::new(point.worker(), measured_view),
                 point.storage(),
             );
         })

@@ -70,3 +70,29 @@ fn subject(source: Input) -> Value {
 fn succeeds() {
     run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }
+
+/// Each stage of a production fill must use the worker's recorder and leave storage independent.
+#[test]
+fn worker_measures_entry_dependencies() {
+    for name in [
+        "toml.walk.finished",
+        "ryo_toml::domain::walked_documents::service::FileViews.build",
+        "ryo_toml::domain::documents::service::DocumentReader.visit_document",
+        "ryo_toml::domain::walked_values::service::WalkedValuesService.entry_rows",
+        "ryo_toml::domain::model::service::ModelService.clear",
+        "ryo_toml::domain::key_slots::service::SlotReset.clear",
+    ] {
+        let point = ryo_replay::PointProbe::new(name);
+        let reader = reading::new(point.worker(), point.storage());
+        let source = Source::fixture(
+            "entry/input.toml",
+            include_bytes!("../../../../../../tests/fixtures/relations/entry/input.toml"),
+        );
+        let count = check_with(source, Entry::kinds(), |path, bytes| {
+            point
+                .verify_once(|| reader.read_at::<Entry>(path, bytes))
+                .expect("one worker measurement for this entry dependency")
+        });
+        assert_eq!(count, 20);
+    }
+}

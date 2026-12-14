@@ -39,6 +39,7 @@ where
 pub(crate) fn build_readers<I>(
     instruments: I,
     view: impl FileViewServicePort<I>,
+    slots: impl crate::domain::key_slots::interface::KeySlots + Clone + Send + Sync + 'static,
     model: impl crate::domain::model::interface::Model + Clone + Send + Sync + 'static,
 ) -> impl fills::interface::RelationReadersServicePort<I>
 where
@@ -50,14 +51,10 @@ where
         instruments.clone(),
         view.clone(),
         documents,
-        crate::domain::key_slots::service::KeySlotsService,
+        slots,
         model,
     );
-    let values = crate::domain::walked_values::factory::new(
-        instruments.clone(),
-        view.clone(),
-        walked.clone(),
-    );
+    let values = crate::domain::walked_values::factory::new(instruments.clone(), view.clone());
     fills::interface::Readers {
         comment: relations::comment::factory::new(instruments.clone(), view.clone()),
         entry: relations::entry::factory::new(instruments.clone(), values.clone(), walked.clone()),
@@ -88,7 +85,12 @@ where
     let views =
         crate::domain::file_view::factory::new(instruments.clone(), ryo_language::CellsService);
     let model = crate::domain::model::service::ModelService::new(instruments.clone());
-    let readers = build_readers(instruments.clone(), views.clone(), model.clone());
+    let readers = build_readers(
+        instruments.clone(),
+        views.clone(),
+        crate::domain::key_slots::service::KeySlotsService,
+        model.clone(),
+    );
     let fills = fills::factory::new(instruments.clone(), readers);
     let syntax = build_syntax(instruments.clone(), views.clone());
     walk::factory::new(instruments, syntax, language, views, model, fills)

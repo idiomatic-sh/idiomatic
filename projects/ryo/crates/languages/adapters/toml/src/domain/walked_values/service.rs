@@ -18,30 +18,23 @@ use ryo_language::{
 
 /// Worker operations for walked values.
 #[derive(Clone, Debug)]
-pub(super) struct WalkedValuesService<I, V, D> {
+pub(super) struct WalkedValuesService<I, V> {
     /// Measurements for this worker.
     instruments: I,
     /// Bound view operations.
     view: V,
-    /// Bound documents operations.
-    documents: D,
 }
-impl<I, V, D> WalkedValuesService<I, V, D> {
+impl<I, V> WalkedValuesService<I, V> {
     /// Bind the inputs selected by the provider.
-    pub(super) const fn new(instruments: I, view: V, documents: D) -> Self {
-        Self {
-            instruments,
-            view,
-            documents,
-        }
+    pub(super) const fn new(instruments: I, view: V) -> Self {
+        Self { instruments, view }
     }
 }
 
-impl<I, V, D> WalkedValuesServicePort<I> for WalkedValuesService<I, V, D>
+impl<I, V> WalkedValuesServicePort<I> for WalkedValuesService<I, V>
 where
     I: ryo_language::Instruments,
     V: crate::domain::file_view::interface::FileViewServicePort<I>,
-    D: crate::domain::walked_documents::interface::WalkedDocumentsServicePort<I>,
 {
     fn entry_rows(
         &self,
@@ -161,7 +154,7 @@ where
         at: Position,
     ) -> Symbol {
         self.view
-            .word(words, NameText::from(self.documents.key_text(syntax, at).0))
+            .word(words, NameText::from(self.view.key_text(syntax, at).0))
     }
 
     fn spanned(

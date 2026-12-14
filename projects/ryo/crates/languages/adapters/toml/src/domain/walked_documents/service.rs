@@ -10,7 +10,7 @@ use crate::domain::documents::types::{Header, Keyness};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{Modelled, ModelledFile, TomlFile, TomlSyntax};
 use crate::domain::key_slots::types::{
-    Child, ChildKey, KeyDigestKind, KeyProbe, KeySlot, KeyText, NamedKey,
+    Child, ChildKey, KeyDigestKind, KeyProbe, KeySlot, NamedKey,
 };
 use crate::domain::model::types::{ElementFact, EntryFact, MappingFact, Readability, TomlModel};
 use crate::domain::nodes::types::Node;
@@ -65,18 +65,6 @@ where
             model: &*file.model,
             syntax,
         }
-    }
-
-    fn key_text<'a>(&self, tree: &TomlSyntax<'a, I>, at: Position) -> KeyText<'a> {
-        KeyText(
-            if self.view.kind(tree, at) == Kind::Token(Token::UnquotedKey) {
-                self.view.written(tree, at).0
-            } else {
-                self.view
-                    .decoded(tree, at)
-                    .map_or_else(|| self.view.written(tree, at).0, |slice| slice.0)
-            },
-        )
     }
 }
 
@@ -372,7 +360,7 @@ where
         owner: Position,
         part: Position,
     ) -> KeySlot {
-        let text = self.key_text(tree, part);
+        let text = self.view.key_text(tree, part);
         let key = self.slots.hashed(how, text);
         let mut probe = KeyProbe(0);
         loop {
@@ -384,7 +372,7 @@ where
                         child: None,
                     };
                 }
-                Some(named) if self.key_text(tree, named.at) == text => {
+                Some(named) if self.view.key_text(tree, named.at) == text => {
                     return KeySlot {
                         key: at,
                         child: Some(named.child),

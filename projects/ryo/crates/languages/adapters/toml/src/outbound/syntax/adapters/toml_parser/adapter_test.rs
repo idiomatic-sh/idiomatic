@@ -468,6 +468,13 @@ struct CountedTokens<T> {
 }
 
 impl<T: FileViewServicePort<PrefixLog>> FileViewServicePort<PrefixLog> for CountedTokens<T> {
+    fn key_text<'a>(
+        &self,
+        tree: &TomlSyntax<'a, PrefixLog>,
+        at: Position,
+    ) -> crate::domain::key_slots::types::KeyText<'a> {
+        self.inner.key_text(tree, at)
+    }
     fn kind(&self, syntax: &TomlSyntax<'_, PrefixLog>, at: Position) -> Kind {
         self.inner.kind(syntax, at)
     }
