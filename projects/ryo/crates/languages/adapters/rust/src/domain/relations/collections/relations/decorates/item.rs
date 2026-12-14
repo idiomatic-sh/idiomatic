@@ -1,9 +1,8 @@
 //! The `decorates` relation of the language: an attribute of the declaration it is on, by the path it names and the arguments it passes, in its place.
 
-use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::references::interface::WriteReferences;
-use ryo_language::{Decorates, DecoratesRow, Dictionary, Rows};
+use ryo_language::{Decorates, DecoratesRow, Dictionary, FillItem, Rows};
 
 /// The reader implementing the `decorates` relation's rows.
 pub(crate) struct DecoratesItem<I, W> {
@@ -23,13 +22,15 @@ impl<I, W> DecoratesItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: WriteReferences> RustFill for DecoratesItem<I, W> {
+impl<I: ryo_language::Instruments, W: WriteReferences> FillItem for DecoratesItem<I, W> {
+    type Instruments = I;
+    type File<'a> = FileParts<'a>;
     type Relation = Decorates;
 
     fn fill(
         &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary<I>,
         rows: &mut impl Rows<DecoratesRow>,
     ) {
         self.instruments.measure_component(
@@ -40,7 +41,7 @@ impl<I: ryo_language::Instruments, W: WriteReferences> RustFill for DecoratesIte
             )),
             &[],
             || {
-                self.writer.decorates_rows(file, words, rows);
+                self.writer.decorates_rows(file.into(), words, rows);
             },
         );
     }

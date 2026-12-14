@@ -1,9 +1,8 @@
 //! The `function` relation of the language: every `fn` item with a name, free or associated, nested or not, is a row.
 
-use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::scopes::interface::WriteScopes;
-use ryo_language::{Dictionary, Function, FunctionRow, Rows};
+use ryo_language::{Dictionary, FillItem, Function, FunctionRow, Rows};
 
 /// The reader implementing the `function` relation's rows.
 pub(crate) struct FunctionItem<I, W> {
@@ -23,13 +22,15 @@ impl<I, W> FunctionItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: WriteScopes> RustFill for FunctionItem<I, W> {
+impl<I: ryo_language::Instruments, W: WriteScopes> FillItem for FunctionItem<I, W> {
+    type Instruments = I;
+    type File<'a> = FileParts<'a>;
     type Relation = Function;
 
     fn fill(
         &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary<I>,
         rows: &mut impl Rows<FunctionRow>,
     ) {
         self.instruments.measure_component(
@@ -40,7 +41,7 @@ impl<I: ryo_language::Instruments, W: WriteScopes> RustFill for FunctionItem<I, 
             )),
             &[],
             || {
-                self.writer.function_rows(file, words, rows);
+                self.writer.function_rows(file.into(), words, rows);
             },
         );
     }

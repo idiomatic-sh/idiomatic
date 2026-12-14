@@ -1,17 +1,27 @@
 //! TypeScript `flow_edge` rows: the edges between the basic blocks of the file's control flow graphs, as the read kept them from `oxc_semantic`'s graph.
 
-use crate::domain::file_view::types::TypeScriptWalk;
+use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 use ryo_language::author::concepts::flow::service::FlowWordsService;
 use ryo_language::{Flow as _, Integer};
 
 /// Reads the `flow-edge` rows of one TypeScript file from the graphs its read kept.
-pub(crate) struct FlowEdgeItem<I>(core::marker::PhantomData<I>);
+pub(crate) struct FlowEdgeItem<I> {
+    /// Recorder selected by the worker.
+    instruments: I,
+}
+
+impl<I> FlowEdgeItem<I> {
+    /// Bind the reader at worker construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 // The engine fills `flow-edge` from the walked file: every edge of the file's control flow graphs, once.
 ryo_language::fills! {
-    FlowEdgeItem<I> => ryo_language::FlowEdge, walk(TypeScriptWalk<I>) |file, words, rows, worker| {
+    FlowEdgeItem<I> => ryo_language::FlowEdge, file<'f>(TypeScriptFile<'f, I>) |file, words, rows, worker| {
         /// One row of the relation.
         type Row = <ryo_language::FlowEdge as ryo_language::RelationsItem>::Row;
         let file = &*file;

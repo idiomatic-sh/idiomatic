@@ -1,9 +1,8 @@
 //! The `reference` relation of the language: a path used where it is not declared, by the name it writes.
 
-use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::references::interface::WriteReferences;
-use ryo_language::{Dictionary, Reference, ReferenceRow, Rows};
+use ryo_language::{Dictionary, FillItem, Reference, ReferenceRow, Rows};
 
 /// The reader implementing the `reference` relation's rows.
 pub(crate) struct ReferenceItem<I, W> {
@@ -23,13 +22,15 @@ impl<I, W> ReferenceItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: WriteReferences> RustFill for ReferenceItem<I, W> {
+impl<I: ryo_language::Instruments, W: WriteReferences> FillItem for ReferenceItem<I, W> {
+    type Instruments = I;
+    type File<'a> = FileParts<'a>;
     type Relation = Reference;
 
     fn fill(
         &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary<I>,
         rows: &mut impl Rows<ReferenceRow>,
     ) {
         self.instruments.measure_component(
@@ -40,7 +41,7 @@ impl<I: ryo_language::Instruments, W: WriteReferences> RustFill for ReferenceIte
             )),
             &[],
             || {
-                self.writer.reference_rows(file, words, rows);
+                self.writer.reference_rows(file.into(), words, rows);
             },
         );
     }

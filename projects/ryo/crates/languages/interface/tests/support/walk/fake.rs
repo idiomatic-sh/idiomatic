@@ -170,9 +170,11 @@ fn emit_token_links(
 }
 
 /// Whole-relation filler for `Function`.
-struct FixtureFunction;
+struct FixtureFunction<'a, I> {
+    instruments: &'a I,
+}
 ryo_language::fills! {
-    FixtureFunction => Function, walk(FixtureWalk) |file, words, rows| {
+    FixtureFunction<'_, I> => Function, file<'f>(<FixtureWalk as Fillers>::File<'f>) |file, words, rows| {
         let raw = <&[u8]>::from(file.source);
         for at in token_positions(file.tree) {
             let span = file.tree.span_of(at);
@@ -188,9 +190,11 @@ ryo_language::fills! {
 }
 
 /// Keyed filler for `TokenLink` keyed by `Source` and `Target`.
-struct FixtureTokenLink;
+struct FixtureTokenLink<'a, I> {
+    instruments: &'a I,
+}
 ryo_language::fills! {
-    FixtureTokenLink => TokenLink, walk(FixtureWalk) |file, _words, rows| {
+    FixtureTokenLink<'_, I> => TokenLink, file<'f>(<FixtureWalk as Fillers>::File<'f>) |file, _words, rows| {
         emit_token_links(file, rows, |_, _| true);
     }
     key(Column::TokenLink(TokenLinkColumn::Source)) |file, _words, key, rows| {
@@ -233,10 +237,10 @@ impl Fillers for FixtureWalk {
 
     compact_methods! {
         fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary<PointLog>, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ConnectionService.filled::<FixtureFunction>(&self.kit, file, words, demand, rows)
+            ryo_language::FillDispatch::filled(&FixtureFunction { instruments: &self.kit }, file, words, demand, rows)
         }
         fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary<PointLog>, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            ConnectionService.filled_keyed::<FixtureTokenLink>(&self.kit, file, words, demand, rows)
+            ryo_language::KeyedFillDispatch::filled_keyed(&FixtureTokenLink { instruments: &self.kit }, file, words, demand, rows)
         }
         fn syntax_error(&self,file: &mut Self::File<'_>, words: &mut Dictionary<PointLog>, demand: &Demand, rows: &mut impl Rows<SyntaxErrorRow>) -> Fill {
             ConnectionService.syntax_error_rows(file.tree, file.file, words, rows);

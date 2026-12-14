@@ -1,6 +1,6 @@
 //! Read only demanded numeric occurrences, preserving partiality and real source IDs.
 
-use crate::types::PythonWalk;
+use crate::types::IndexedFile;
 
 /// Optional numeric literal reader; no projection runs until this relation is requested.
 pub(crate) struct NumericLiteralItem<I, W> {
@@ -23,13 +23,15 @@ impl<I, W> NumericLiteralItem<I, W> {
 impl<
     I: ryo_language::Instruments,
     W: crate::domain::numeric_literals::interface::WriteNumericLiterals,
-> crate::domain::model_view::interface::PythonFill<PythonWalk<I>> for NumericLiteralItem<I, W>
+> ryo_language::FillItem for NumericLiteralItem<I, W>
 {
+    type Instruments = I;
+    type File<'f> = IndexedFile<'f, I>;
     type Relation = ryo_language::NumericLiteral;
     ryo_language::fills! {
         method NumericLiteralItem, self, kit = &self.instruments;
         fn fill(
-            file: &mut <PythonWalk<I> as ryo_language::Fillers>::File<'_>,
+            file: &mut Self::File<'_>,
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
         ) {

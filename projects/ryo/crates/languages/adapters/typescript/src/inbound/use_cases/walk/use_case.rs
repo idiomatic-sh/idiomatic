@@ -5,7 +5,9 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::{FileView, OpenFile as _};
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{PassState, TypeScriptWalk, TypeScriptWalkFile};
+use crate::domain::file_view::types::{
+    PassState, TypeScriptFile, TypeScriptWalk, TypeScriptWalkFile,
+};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
@@ -23,7 +25,7 @@ use ryo_language::walk::interface::{
     LanguageServicePort, WalkProviderServicePort, WalkScratch, WalkUseCase,
 };
 use ryo_language::{
-    ByteSlice, Count, CountName, Expansions, FileRelation, FileTreeWriter, Instruments,
+    ByteSlice, Count, CountName, Expansions, FileRelation, FileTreeWriter, FillItem, Instruments,
     MeasurementCount, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
     ParsedVisitServicePort, PointName, ProjectUse, Recognition, Relation, SkippedDirectory,
     SourcePath, SourceWords, UnknownName, WalkError, WalkRequest, count_from_le_bytes,
@@ -76,12 +78,81 @@ pub(crate) struct WalkNotes<N, F> {
     pub(crate) codec: N,
 }
 
+/// Associate each relation with its reader on the worker.
+macro_rules! readers {
+    ($( $name:ident: $relation:ident; )*) => {
+        /// The readers a TypeScript walk borrows to answer relation requests.
+        pub(crate) trait RelationReadersServicePort<I: Instruments>: Send + Sync + 'static {
+            $(
+                #[doc = concat!("Reader for ", stringify!($relation), ".")]
+                fn $name(&self) -> &impl for<'f> FillItem<Instruments = I, Relation = ryo_language::$relation, File<'f> = TypeScriptFile<'f, I>>;
+            )*
+        }
+
+        /// The concrete reader choices supplied by the worker factory.
+        pub(crate) struct RelationReaders<$($relation),*> {
+            $(
+                #[doc = concat!("Reader for ", stringify!($relation), ".")]
+                pub(crate) $name: $relation,
+            )*
+        }
+
+        impl<I, $($relation),*> RelationReadersServicePort<I> for RelationReaders<$($relation),*>
+        where
+            I: Instruments,
+            $($relation: for<'f> FillItem<Instruments = I, Relation = ryo_language::$relation, File<'f> = TypeScriptFile<'f, I>> + Send + Sync + 'static),*
+        {
+            $(
+                fn $name(&self) -> &impl for<'f> FillItem<Instruments = I, Relation = ryo_language::$relation, File<'f> = TypeScriptFile<'f, I>> {
+                    &self.$name
+                }
+            )*
+        }
+    };
+}
+
+readers! {
+    comment: Comment;
+    numeric_literal: NumericLiteral;
+    string_literal: StringLiteral;
+    parameter: Parameter;
+    call_argument: CallArgument;
+    function: Function;
+    compiler_feature: CompilerFeature;
+    decorates: Decorates;
+    static_import: StaticImport;
+    defines: Defines;
+    reference: Reference;
+    scope: Scope;
+    annotates: Annotates;
+    assigns: Assigns;
+    directive: Directive;
+    static_call: StaticCall;
+    visibility: Visibility;
+    inherits: Inherits;
+    expression_shape: ExpressionShape;
+    resolves: Resolves;
+    binding_read: BindingRead;
+    binding_use: BindingUse;
+    syntax_error: SyntaxError;
+    flow_block: FlowBlock;
+    flow_edge: FlowEdge;
+    flow_member: FlowMember;
+    flow_step: FlowStep;
+    pattern_syntax: PatternSyntax;
+    pattern_child: PatternChild;
+    pattern_parse: PatternParse;
+    source_location: SourceLocation;
+}
+
 /// Collaborators injected into the TypeScript walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, E, N, I, L, F>
+pub(crate) struct WalkPorts<S, E, N, I, L, F, R>
 where
     I: Instruments,
 {
+    /// Relation readers bound when the worker opens.
+    pub(crate) readers: R,
     /// Native file recognition, bound at provider construction.
     pub(crate) language: L,
     /// Opens the shared tree for all lazy relation views.
@@ -174,11 +245,12 @@ impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
 }
 
 /// Walk provider for TypeScript.
-impl<S, E, N, I, L, F> WalkProviderServicePort for TypeScriptWalk<WalkPorts<S, E, N, I, L, F>>
+impl<S, E, N, I, L, F, R> WalkProviderServicePort for TypeScriptWalk<WalkPorts<S, E, N, I, L, F, R>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
+    R: RelationReadersServicePort<I>,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
@@ -354,16 +426,17 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, E, N, I, L, F, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, TypeScriptWalk<WalkPorts<S, E, N, I, L, F>>, V>
+impl<S, E, N, I, L, F, R, V> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, TypeScriptWalk<WalkPorts<S, E, N, I, L, F, R>>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
+    R: RelationReadersServicePort<I>,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
-    V: ParsedVisitServicePort<TypeScriptWalk<WalkPorts<S, E, N, I, L, F>>>,
+    V: ParsedVisitServicePort<TypeScriptWalk<WalkPorts<S, E, N, I, L, F, R>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;

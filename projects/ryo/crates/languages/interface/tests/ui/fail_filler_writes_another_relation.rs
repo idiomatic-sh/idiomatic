@@ -55,10 +55,10 @@ impl Fillers for WrongWalk {
     }
 }
 
-struct WrongItem;
+struct WrongItem<I> { instruments: I }
 
 ryo_language::fills! {
-    WrongItem => Function, walk(WrongWalk) |_file, _words, rows| {
+    WrongItem<I> => Function, file<'f>(<WrongWalk as ryo_language::Fillers>::File<'f>) |_file, _words, rows| {
         write_row(
             rows,
             ScopeRow {

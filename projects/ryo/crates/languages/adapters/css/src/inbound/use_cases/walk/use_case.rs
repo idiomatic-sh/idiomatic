@@ -103,8 +103,9 @@ impl WalkScratch for CssScratch {
     }
 }
 
-impl<S, I, L> WalkProviderServicePort for CssWalk<WalkPorts<S, I, L>, I>
+impl<S, I, L, R> WalkProviderServicePort for CssWalk<WalkPorts<S, I, L>, I, R>
 where
+    R: super::service::RelationReaders<I>,
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
@@ -273,12 +274,13 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<'_, '_, CssWalk<WalkPorts<S, I, L>, I>, V>
+impl<S, I, L, R, V> WalkUseCase for WalkUseCaseImpl<'_, '_, CssWalk<WalkPorts<S, I, L>, I, R>, V>
 where
+    R: super::service::RelationReaders<I>,
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
-    V: ParsedVisitServicePort<CssWalk<WalkPorts<S, I, L>, I>>,
+    V: ParsedVisitServicePort<CssWalk<WalkPorts<S, I, L>, I, R>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;

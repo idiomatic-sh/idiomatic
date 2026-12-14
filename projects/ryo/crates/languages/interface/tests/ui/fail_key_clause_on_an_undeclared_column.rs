@@ -50,10 +50,10 @@ impl Fillers for BadKeyWalk {
     }
 }
 
-struct BadKeyItem;
+struct BadKeyItem<I> { instruments: I }
 
 ryo_language::fills! {
-    BadKeyItem => TokenLink, walk(BadKeyWalk) |_file, _words, _rows| {}
+    BadKeyItem<I> => TokenLink, file<'f>(<BadKeyWalk as ryo_language::Fillers>::File<'f>) |_file, _words, _rows| {}
     key(Column::TokenLink(TokenLinkColumn::LinkKind)) |_file, _words, _key, _rows| {}
 }
 

@@ -1,10 +1,9 @@
 //! The `scope` relation of the language: the module of a file, the modules, `impl`s, traits and functions in it, each with the scope that
 //! encloses it; the module of the file encloses itself.
 
-use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::scopes::interface::WriteScopes;
-use ryo_language::{Dictionary, Rows, Scope, ScopeRow};
+use ryo_language::{Dictionary, FillItem, Rows, Scope, ScopeRow};
 
 /// The reader implementing the `scope` relation's rows.
 pub(crate) struct ScopeItem<I, W> {
@@ -24,13 +23,15 @@ impl<I, W> ScopeItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: WriteScopes> RustFill for ScopeItem<I, W> {
+impl<I: ryo_language::Instruments, W: WriteScopes> FillItem for ScopeItem<I, W> {
+    type Instruments = I;
+    type File<'a> = FileParts<'a>;
     type Relation = Scope;
 
     fn fill(
         &self,
-        file: FileParts<'_>,
-        _words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut Self::File<'_>,
+        _words: &mut Dictionary<I>,
         rows: &mut impl Rows<ScopeRow>,
     ) {
         self.instruments.measure_component(
@@ -41,7 +42,7 @@ impl<I: ryo_language::Instruments, W: WriteScopes> RustFill for ScopeItem<I, W> 
             )),
             &[],
             || {
-                self.writer.scope_rows(file, rows);
+                self.writer.scope_rows(file.into(), rows);
             },
         );
     }

@@ -242,15 +242,9 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
                 "unfilled explanations must be present"
             );
             let _proj = crate::fixtures::contracts::project();
-            let answer = crate::fixtures::reading::reading::<
-                crate::domain::relations::collections::relations::comment::item::CommentItem<
-                    QuietKit,
-                >,
-            >("<!-- a -->\n");
+            let answer = crate::fixtures::reading::reading::<ryo_language::Comment>("<!-- a -->\n");
             crate::domain::relations::collections::relations::fixtures::contract::check::<
-                crate::domain::relations::collections::relations::comment::item::CommentItem<
-                    QuietKit,
-                >,
+                ryo_language::Comment,
             >(&answer);
             Ok(if fixtures.relations.len() == 12 {
                 "12"

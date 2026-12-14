@@ -6,8 +6,8 @@ use crate::domain::constraints::service::ConstraintsService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 
-use crate::domain::file_view::interface::FillItem;
 use ryo_language::Directive;
+use ryo_language::FillItem;
 
 /// The reader the `parse` contract hands the `directive` relation to, which reads its rows from a file's tree.
 pub(super) struct DirectiveItem<I> {
@@ -21,12 +21,14 @@ impl<I> DirectiveItem<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> FillItem<I> for DirectiveItem<I> {
+impl<I: ryo_language::Instruments> FillItem for DirectiveItem<I> {
+    type Instruments = I;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
     type Relation = Directive;
     ryo_language::fills! {
         method DirectiveItem, self, kit = &self.instruments;
         fn fill(
-            file: &mut crate::domain::file_view::types::GoFile<'_, I>,
+            file: &mut Self::File<'_>,
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::DirectiveRow>,
         ) {

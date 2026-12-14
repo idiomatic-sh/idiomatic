@@ -14,12 +14,12 @@ use ryo_language::connection::concepts::vocabulary::types::{
 };
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
-    Demand, ElementForm, Expansions, FactSource as _, FileCompleteness, FilePath, FileProject,
-    FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, FillItem, Fillers, FixedNames,
-    Function, FunctionRow, Intern as _, KindBits, LanguageNaming, LanguageNumber, ManifestName,
-    ManifestText, NameText, NoteRequest, ObservedEntries, ObservedEntryState, OptionalCapability,
-    PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
+    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, ElementForm, Expansions,
+    FactSource as _, FileCompleteness, FilePath, FileProject, FileRelation, FileTree,
+    FileTreeWriter, Fill, FillCompleteness, FillItem, Fillers, FixedNames, Function, FunctionRow,
+    Intern as _, KindBits, LanguageNaming, LanguageNumber, ManifestName, ManifestText, NameText,
+    NoteRequest, ObservedEntries, ObservedEntryState, OptionalCapability, PrimaryFileRole,
+    ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
     ProjectSearchScope, ProjectUse, Recognition, Relation, RenderContext, RenderRequest, Resolved,
     RootPath, Rows, SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill,
     TextBytes, TextCarriage, TokenLink, TokenLinkRow, TreeRead as _, UnknownName, WalkError,
@@ -151,68 +151,74 @@ macro_rules! fill_only_bench_relations {
 /// Per-file state `(file_id, token_links, tree, source)` held during one `ScanWalk` visit.
 pub(crate) struct WalkFile<'f, I>(FileId, &'f [(u32, u32)], Option<&'f FileTree<I>>, &'f [u8]);
 /// Function filler for [`ScanWalk`] emitting one [`FunctionRow`] per token in the corpus tree.
-struct FunctionFill<I>(std::marker::PhantomData<I>);
-impl<I: Instruments> FillItem for FunctionFill<I> {
-    type Walk = ScanWalk<I>;
+struct FunctionFill<'a, I>(&'a I);
+impl<I: Instruments> FillItem for FunctionFill<'_, I> {
+    type Instruments = I;
+    type File<'f> = WalkFile<'f, I>;
     type Relation = Function;
-    fn fill(
-        _instruments: &impl Instruments,
-        file: &mut WalkFile<'_, I>,
-        words: &mut Dictionary<I>,
-        rows: &mut impl Rows<FunctionRow>,
-    ) {
-        let Some(tree) = file.2 else {
-            return;
-        };
-        let empty = Symbol::from(u32::from(words.intern(TextBytes::from(b"".as_slice()))));
-        let count = usize::from(tree.element_count());
-        for pos_idx in 0_usize..count {
-            let pos = Position::from(u32::try_from(pos_idx).unwrap_or(u32::MAX));
-            if tree.form_of(pos) != ElementForm::Token {
-                continue;
+    ryo_language::fills! {
+        method FunctionFill, self, kit = self.0;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary<I>,
+            rows: &mut impl Rows<FunctionRow>,
+        ) {
+            let Some(tree) = file.2 else {
+                return;
+            };
+            let empty = Symbol::from(u32::from(words.intern(TextBytes::from(b"".as_slice()))));
+            let count = usize::from(tree.element_count());
+            for pos_idx in 0_usize..count {
+                let pos = Position::from(u32::try_from(pos_idx).unwrap_or(u32::MAX));
+                if tree.form_of(pos) != ElementForm::Token {
+                    continue;
+                }
+                let span = tree.span_of(pos);
+                let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
+                let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
+                let name = file.3.get(start..end).map_or(empty, |slice| {
+                    Symbol::from(u32::from(words.intern(TextBytes::from(slice))))
+                });
+                rows.write(FunctionRow {
+                    id: CellsService.node_id(file.0, pos),
+                    name,
+                    file: file.0,
+                    span,
+                });
             }
-            let span = tree.span_of(pos);
-            let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
-            let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
-            let name = file.3.get(start..end).map_or(empty, |slice| {
-                Symbol::from(u32::from(words.intern(TextBytes::from(slice))))
-            });
-            rows.write(FunctionRow {
-                id: CellsService.node_id(file.0, pos),
-                name,
-                file: file.0,
-                span,
-            });
         }
     }
 }
 /// Token-link filler for [`ScanWalk`].
-struct TokenLinkFill<I>(std::marker::PhantomData<I>);
-impl<I: Instruments> FillItem for TokenLinkFill<I> {
-    type Walk = ScanWalk<I>;
+struct TokenLinkFill<'a, I>(&'a I);
+impl<I: Instruments> FillItem for TokenLinkFill<'_, I> {
+    type Instruments = I;
+    type File<'f> = WalkFile<'f, I>;
     type Relation = TokenLink;
-    fn fill(
-        _instruments: &impl Instruments,
-        file: &mut WalkFile<'_, I>,
-        _: &mut Dictionary<I>,
-        rows: &mut impl Rows<TokenLinkRow>,
-    ) {
-        for &(src, dst) in file.1 {
-            let (source, target) = (
-                CellsService.node_id(file.0, Position::from(src)),
-                CellsService.node_id(file.0, Position::from(dst)),
-            );
-            let span = ByteSpan {
-                start: Offset::from(src),
-                end: Offset::from(dst),
-            };
-            rows.write(TokenLinkRow {
-                source,
-                target,
-                link_kind: Symbol::from(1),
-                file: file.0,
-                span,
-            });
+    ryo_language::fills! {
+        method TokenLinkFill, self, kit = self.0;
+        fn fill(
+            file: &mut Self::File<'_>,
+            _words: &mut Dictionary<I>,
+            rows: &mut impl Rows<TokenLinkRow>,
+        ) {
+            for &(src, dst) in file.1 {
+                let (source, target) = (
+                    CellsService.node_id(file.0, Position::from(src)),
+                    CellsService.node_id(file.0, Position::from(dst)),
+                );
+                let span = ByteSpan {
+                    start: Offset::from(src),
+                    end: Offset::from(dst),
+                };
+                rows.write(TokenLinkRow {
+                    source,
+                    target,
+                    link_kind: Symbol::from(1),
+                    file: file.0,
+                    span,
+                });
+            }
         }
     }
 }
@@ -293,7 +299,13 @@ where
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<FunctionFill<I>>(&self.1, file, words, demand, rows)
+        ryo_language::FillDispatch::filled(
+            &FunctionFill(self.instruments()),
+            file,
+            words,
+            demand,
+            rows,
+        )
     }
     fn token_link(
         &self,
@@ -302,7 +314,13 @@ where
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
-        ConnectionService.filled::<TokenLinkFill<I>>(&self.1, file, words, demand, rows)
+        ryo_language::FillDispatch::filled(
+            &TokenLinkFill(self.instruments()),
+            file,
+            words,
+            demand,
+            rows,
+        )
     }
     fn completeness(_: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {

@@ -53,19 +53,3 @@ pub(crate) trait Locations {
         rows: &mut impl ryo_language::Rows<ryo_language::SourceLocationRow>,
     );
 }
-
-/// One worker-owned reader of a Go relation.
-pub(crate) trait FillItem<I: ryo_language::Instruments>: Send + Sync + 'static
-where
-    ryo_language::CatalogMembership: From<[Self::Relation; 0]>,
-{
-    /// The rows this reader writes.
-    type Relation: ryo_language::RelationsItem;
-    /// Read the current file using the worker's collaborators.
-    fn fill(
-        &self,
-        file: &mut GoFile<'_, I>,
-        words: &mut Dictionary<I>,
-        rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
-    );
-}

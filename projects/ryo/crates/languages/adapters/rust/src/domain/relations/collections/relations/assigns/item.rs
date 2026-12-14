@@ -1,9 +1,8 @@
 //! The `assigns` relation of the language: the string literal a single-name `let` binds, linked to the binding and the literal.
 
 use crate::domain::bindings::interface::WriteBindings;
-use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::types::FileParts;
-use ryo_language::{Assigns, AssignsRow, Dictionary, Rows};
+use ryo_language::{Assigns, AssignsRow, Dictionary, FillItem, Rows};
 
 /// The reader implementing the `assigns` relation's rows.
 pub(crate) struct AssignsItem<I, W> {
@@ -23,13 +22,15 @@ impl<I, W> AssignsItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: WriteBindings> RustFill for AssignsItem<I, W> {
+impl<I: ryo_language::Instruments, W: WriteBindings> FillItem for AssignsItem<I, W> {
+    type Instruments = I;
+    type File<'a> = FileParts<'a>;
     type Relation = Assigns;
 
     fn fill(
         &self,
-        file: FileParts<'_>,
-        _words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut Self::File<'_>,
+        _words: &mut Dictionary<I>,
         rows: &mut impl Rows<AssignsRow>,
     ) {
         self.instruments.measure_component(
@@ -40,7 +41,7 @@ impl<I: ryo_language::Instruments, W: WriteBindings> RustFill for AssignsItem<I,
             )),
             &[],
             || {
-                self.writer.assigns_rows(file, rows);
+                self.writer.assigns_rows(file.into(), rows);
             },
         );
     }

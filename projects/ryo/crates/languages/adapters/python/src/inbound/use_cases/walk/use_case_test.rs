@@ -999,13 +999,12 @@ fn check_projection<R>(
 /// All worker projections write their complete ordered result for an undeclared key.
 #[test]
 fn projected_demands_and_selected_import_reader() {
-    use crate::domain::model_view::interface::PythonFill as _;
     use crate::domain::model_view::types::{Analysed, Built};
     use crate::domain::node::service::NodeService;
     use crate::domain::relations::collections::relations::standard_library_import::item::StandardLibraryImportItem;
     use crate::domain::standard_library::types::{PythonMajor, PythonMinor, TargetVersion};
 
-    use ryo_language::Fillers as _;
+    use ryo_language::{FillItem as _, Fillers as _};
     let source = "import os, tomllib\n# example\n@decorate\ndef f(x: int):\n    name = 'ok'\n    return show(x, 42, b'abc', f'hello {x}')\n";
     let walk = python_walk();
     let worker = &walk.ports.direct;

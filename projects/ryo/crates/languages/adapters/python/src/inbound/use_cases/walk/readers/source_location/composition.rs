@@ -5,15 +5,25 @@
 use crate::domain::layout_facts::interface::LayoutFacts as _;
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
-use crate::types::PythonWalk;
+use crate::types::IndexedFile;
 
 use ryo_language::{Integer, Position, TreeRead as _};
 
 /// Fills the `source-location` rows of one Python file from its node table.
-pub(crate) struct SourceLocationItem<I>(core::marker::PhantomData<I>);
+pub(crate) struct SourceLocationItem<I> {
+    /// Recorder selected by the worker.
+    instruments: I,
+}
+
+impl<I> SourceLocationItem<I> {
+    /// Bind the reader at worker construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 ryo_language::fills! {
-    SourceLocationItem<I> => ryo_language::SourceLocation, walk(PythonWalk<I>) |file, _words, rows| {
+    SourceLocationItem<I> => ryo_language::SourceLocation, file<'f>(IndexedFile<'f, I>) |file, _words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::SourceLocation as ryo_language::RelationsItem>::Row;
         let lines = &mut file.buffers.lines;

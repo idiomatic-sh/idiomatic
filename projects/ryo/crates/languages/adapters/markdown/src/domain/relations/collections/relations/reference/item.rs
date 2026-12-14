@@ -3,7 +3,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{MarkdownWalk, SectionedFile};
+use crate::domain::file_view::types::{FileViews, MarkdownFile, SectionedFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -12,10 +12,20 @@ use crate::domain::walked_model::service::WalkedModelService;
 use ryo_language::{NameText, Reference, ReferenceRow, TreeRead as _};
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct ReferenceItem<I>(std::marker::PhantomData<I>);
+pub(super) struct ReferenceItem<I> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+}
+
+impl<I> ReferenceItem<I> {
+    /// Bind the measuring kit selected by the provider.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 ryo_language::fills! {
-    ReferenceItem<I> => Reference, walk(MarkdownWalk<(), I>) |file, words, rows| {
+    ReferenceItem<I> => Reference, file<'f>(MarkdownFile<'f, FileViews<I>, I>) |file, words, rows| {
         let SectionedFile {
             sections,
             syntax,

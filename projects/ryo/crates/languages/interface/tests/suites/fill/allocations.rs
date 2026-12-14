@@ -5,16 +5,16 @@ use crate::store_table::open_worker;
 use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::subject::{
     AbsenceCause, ByteSlice, CellWord, Cells as _, CellsService, Column, ColumnNumber,
-    ColumnRead as _, Connection as _, ConnectionService, Count, Coverage, Demand, Dictionary,
-    ElementForm, Expansions, FactAnswer, FactSource, FieldNames, FieldRequest, FileCompleteness,
-    FileId, FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, FillExtent, Fillers,
-    FixedNames, Function, FunctionRow, KindBits, LanguageNaming, Missing, NO_FIELD, NameText,
-    NodeId, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Offset, OptionalCapability,
-    ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, Position, ProjectUse,
-    Recognition, Relation, ReportText, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords,
-    Symbol, Symbols, SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow,
-    TreeRead as _, TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkError,
-    WalkKinds, WalkRequest, WalkVocabulary, WordRequest,
+    ColumnRead as _, Count, Coverage, Demand, Dictionary, ElementForm, Expansions, FactAnswer,
+    FactSource, FieldNames, FieldRequest, FileCompleteness, FileId, FileRelation, FileTree,
+    FileTreeWriter, Fill, FillCompleteness, FillExtent, Fillers, FixedNames, Function, FunctionRow,
+    KindBits, LanguageNaming, Missing, NO_FIELD, NameText, NodeId, NoteRequest, NumberedConsumer,
+    NumberedFile, NumberedWalk, Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
+    ParsedVisitServicePort, Position, ProjectUse, Recognition, Relation, ReportText, RowNumber,
+    Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness,
+    TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, TreeRead as _, TreeWrite as _,
+    TypedReader as _, UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    WordRequest,
 };
 use crate::{blocks, isolated, live_bytes};
 use instrumentation::Off;
@@ -46,10 +46,12 @@ struct PooledFillState<'f> {
 }
 
 /// Whole-relation filler emitting one `FunctionRow` per `KIND_FUNC` token and optional partial reports.
-struct PooledFunctionItem;
+struct PooledFunctionItem<I> {
+    instruments: I,
+}
 
 ryo_language::fills! {
-    PooledFunctionItem => Function, walk(PooledFillWalk) |file, _words, rows| {
+    PooledFunctionItem<I> => Function, file<'f>(<PooledFillWalk as Fillers>::File<'f>) |file, _words, rows| {
         for index in 0..usize::from(file.tree.element_count()) {
             let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
             if file.tree.form_of(at) == ElementForm::Token
@@ -91,10 +93,12 @@ fn write_link(file: &PooledFillState<'_>, src: u32, dst: u32, rows: &mut impl Ro
 }
 
 /// Keyed filler for `TokenLink` answering whole, source-keyed, and target-keyed demands.
-struct PooledTokenLinkItem;
+struct PooledTokenLinkItem<I> {
+    instruments: I,
+}
 
 ryo_language::fills! {
-    PooledTokenLinkItem => TokenLink, walk(PooledFillWalk) |file, _words, rows| {
+    PooledTokenLinkItem<I> => TokenLink, file<'f>(<PooledFillWalk as Fillers>::File<'f>) |file, _words, rows| {
         write_link(file, 1_u32, 2_u32, rows);
         write_link(file, 2_u32, 3_u32, rows);
     }
@@ -148,10 +152,10 @@ impl Fillers for PooledFillWalk {
 
     compact_methods! {
         fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ConnectionService.filled::<PooledFunctionItem>(&Off, file, words, demand, rows)
+            ryo_language::FillDispatch::filled(&PooledFunctionItem { instruments: Off }, file, words, demand, rows)
         }
         fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            ConnectionService.filled_keyed::<PooledTokenLinkItem>(&Off, file, words, demand, rows)
+            ryo_language::KeyedFillDispatch::filled_keyed(&PooledTokenLinkItem { instruments: Off }, file, words, demand, rows)
         }
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }

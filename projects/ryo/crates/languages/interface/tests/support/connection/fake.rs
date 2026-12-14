@@ -72,10 +72,13 @@ impl<I: instrumentation::Instruments> ryo_language::WalkFactoryServicePort for C
 }
 
 /// Keyed `TokenLink` filler declared via `ryo_language::fills!`.
-pub(crate) struct ConnTokenLinkFill<I>(std::marker::PhantomData<I>);
+pub(crate) struct ConnTokenLinkFill<'a, I> {
+    /// Recorder borrowed from this connection's worker.
+    pub(crate) instruments: &'a I,
+}
 
 ryo_language::fills! {
-    ConnTokenLinkFill<I> => TokenLink, walk(ConnWalk<I>) |file, _words, rows| {
+    ConnTokenLinkFill<'_, I> => TokenLink, file<'f>(<ConnWalk<I> as ryo_language::Fillers>::File<'f>) |file, _words, rows| {
         for &(src, dst) in &file.links {
             rows.write(TokenLinkRow {
                 source: CellsService.node_id(file.file, Position::from(src)),

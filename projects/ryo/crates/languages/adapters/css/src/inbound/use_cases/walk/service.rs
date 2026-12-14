@@ -3,41 +3,92 @@
 //! states for the whole run.
 
 use crate::domain::file_view::types::{CssFile, CssWalk};
-use crate::domain::relations::collections::relations::{
-    comment::item::CommentItem, reference::item::ReferenceItem,
-    source_location::item::SourceLocationItem, static_import::item::StaticImportItem,
-    string_literal::item::StringLiteralItem, syntax_error::item::SyntaxErrorItem,
-};
 use crate::domain::syntax::service::{field_name, fields, kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
-    AbsenceCause, Connection as _, ConnectionService, Coverage, Demand, Dictionary, FieldNames,
-    FileCompleteness, Fill, FillCompleteness, Fillers, FixedNames, KindBits, NameText,
-    NoSyntaxRenderer, Relation, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
-    TreeText as _, WalkVocabulary,
+    AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
+    FillCompleteness, FillDispatch as _, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer,
+    Relation, RelationsItem, Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkVocabulary,
 };
 
-/// Generates whole-relation `Fillers` methods delegating to `ConnectionService.filled`.
-macro_rules! written {
-    ($( $module:ident: $relation:ident => $item:path; )*) => {
-        $(
-            fn $module(
-                &self,
-                file: &mut Self::File<'_>,
-                words: &mut Dictionary<I>,
-                demand: &Demand,
-                rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
-            ) -> Fill {
-                let instruments = &self.views.instruments;
-                let start = instruments.enter(ryo_language::PointName::from(concat!(
-                    module_path!(), stringify!(::), stringify!($module)
-                )));
-                let answer = ConnectionService.filled::<$item>(instruments, file, words, demand, rows);
-                instruments.leave(start, &[]);
-                answer
-            }
-        )*
+/// Each supported relation has a typed worker field and one dispatch method.
+macro_rules! readers {
+    ($( $module:ident: $relation:ident; )*) => {
+        /// Readers chosen by the caller when creating the worker.
+        pub(crate) struct Readers<$($relation),*> {
+            $(
+                #[doc = concat!("The bound `", stringify!($module), "` reader.")]
+                pub(crate) $module: $relation,
+            )*
+        }
+
+        /// The worker borrows its readers for each file.
+        pub(crate) trait RelationReaders<I>: Send + Sync + 'static
+        where
+            I: ryo_language::Instruments,
+        {
+            $(
+                #[doc = concat!("Reader for `", stringify!($module), "`.")]
+                type $relation: for<'f> ryo_language::FillItem<
+                    Instruments = I,
+                    Relation = ryo_language::$relation,
+                    File<'f> = CssFile<'f, I>,
+                > + Send + Sync + 'static;
+                #[doc = concat!("Borrow the `", stringify!($module), "` reader.")]
+                fn $module(&self) -> &Self::$relation;
+            )*
+        }
+
+        impl<I, $($relation),*> RelationReaders<I> for Readers<$($relation),*>
+        where
+            I: ryo_language::Instruments,
+            $(
+                $relation: for<'f> ryo_language::FillItem<
+                    Instruments = I,
+                    Relation = ryo_language::$relation,
+                    File<'f> = CssFile<'f, I>,
+                > + Send + Sync + 'static,
+            )*
+        {
+            $(
+                type $relation = $relation;
+                fn $module(&self) -> &Self::$relation {
+                    &self.$module
+                }
+            )*
+        }
+
+        macro_rules! written {
+            () => {
+                $(
+                    fn $module(
+                        &self,
+                        file: &mut Self::File<'_>,
+                        words: &mut Dictionary<I>,
+                        demand: &Demand,
+                        rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
+                    ) -> Fill {
+                        let instruments = &self.views.instruments;
+                        let start = instruments.enter(ryo_language::PointName::from(concat!(
+                            module_path!(), stringify!(::), stringify!($module)
+                        )));
+                        let answer = self.readers.$module().filled(file, words, demand, rows);
+                        instruments.leave(start, &[]);
+                        answer
+                    }
+                )*
+            };
+        }
     };
+}
+
+readers! {
+    comment: Comment;
+    reference: Reference;
+    source_location: SourceLocation;
+    static_import: StaticImport;
+    string_literal: StringLiteral;
+    syntax_error: SyntaxError;
 }
 
 /// Generates absent `Fillers` methods returning the relation's static `AbsenceCause`.
@@ -57,8 +108,10 @@ macro_rules! absent {
     };
 }
 
-impl<P, I: ryo_language::Instruments> Fillers for CssWalk<P, I>
+impl<P, I, R> Fillers for CssWalk<P, I, R>
 where
+    I: ryo_language::Instruments,
+    R: RelationReaders<I>,
     P: Send + Sync + 'static,
 {
     type Instruments = I;
@@ -72,14 +125,7 @@ where
 
     type Renderer = NoSyntaxRenderer;
 
-    written! {
-        comment: Comment => CommentItem<I>;
-        reference: Reference => ReferenceItem<I>;
-        source_location: SourceLocation => SourceLocationItem<I>;
-        static_import: StaticImport => StaticImportItem<I>;
-        string_literal: StringLiteral => StringLiteralItem<I>;
-        syntax_error: SyntaxError => SyntaxErrorItem<I>;
-    }
+    written!();
 
     absent! {
         analyzed_source: AnalyzedSource => NotYetRead;

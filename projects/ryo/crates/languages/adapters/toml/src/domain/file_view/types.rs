@@ -6,10 +6,11 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::{ByteSlice, ByteSpan, Count, FileId, FileTree, Offset};
 use std::collections::HashMap;
 
-/// The TOML language as the engine walks it, over the ports `P` its walk calls. Its fillers call no port, so a `fills!` item names
-/// the language with none (`TomlWalk<(), I>`), and the same fillers serve the walk an edge composes over its ports.
+/// The worker owns its ports, file views and relation readers across visits.
 #[derive(Debug)]
-pub(crate) struct TomlWalk<P, I> {
+pub(crate) struct TomlWalk<P, I, R> {
+    /// Readers selected by the provider root.
+    pub(crate) readers: R,
     /// Bound file operations shared across visits.
     pub(crate) views: FileViews<I>,
     /// The ports the walk calls.

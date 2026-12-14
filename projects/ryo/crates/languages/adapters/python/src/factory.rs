@@ -45,8 +45,33 @@ use crate::types::{PythonSemantics, SemanticProvider};
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::model_view::types::ProviderWalk;
 use crate::domain::packages::types::MetadataDemand;
+use crate::domain::relations::collections::relations::annotation_evaluation::item::AnnotationEvaluationItem;
+use crate::domain::relations::collections::relations::binding_event::item::BindingEventItem;
+use crate::domain::relations::collections::relations::binding_read::item::BindingReadItem;
+use crate::domain::relations::collections::relations::binding_resolution::item::BindingResolutionItem;
+use crate::domain::relations::collections::relations::binding_shadow::item::BindingShadowItem;
+use crate::domain::relations::collections::relations::binding_use::item::BindingUseItem;
+use crate::domain::relations::collections::relations::compiler_feature::item::CompilerFeatureItem;
+use crate::domain::relations::collections::relations::constant_key::item::ConstantKeyItem;
+use crate::domain::relations::collections::relations::defines::item::DefinesItem;
+use crate::domain::relations::collections::relations::embedded_expression::item::EmbeddedExpressionItem;
+use crate::domain::relations::collections::relations::expression_shape::item::ExpressionShapeItem;
+use crate::domain::relations::collections::relations::expression_type::item::ExpressionTypeItem;
+use crate::domain::relations::collections::relations::function::item::FunctionItem;
+use crate::domain::relations::collections::relations::function_terminal::item::FunctionTerminalItem;
+use crate::domain::relations::collections::relations::implicit_symbol::item::ImplicitSymbolItem;
+use crate::domain::relations::collections::relations::inherits::item::InheritsItem;
+use crate::domain::relations::collections::relations::language_target::item::LanguageTargetItem;
+use crate::domain::relations::collections::relations::lookup_scope::item::LookupScopeItem;
+use crate::domain::relations::collections::relations::qualified_name::item::QualifiedNameItem;
+use crate::domain::relations::collections::relations::reference::item::ReferenceItem;
+use crate::domain::relations::collections::relations::resolves::item::ResolvesItem;
+use crate::domain::relations::collections::relations::scope::item::ScopeItem;
+use crate::domain::relations::collections::relations::syntax_error::item::SyntaxErrorItem;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
+use crate::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem;
+use crate::inbound::use_cases::walk::readers::token_link::composition::TokenLinkItem;
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::brace_format::factory::ruff_literal_braceformat;
@@ -157,6 +182,31 @@ where
     let literals = LiteralWriter::new(nodes, instruments.clone());
     crate::types::PythonWalk {
         nodes,
+        binding_event: BindingEventItem::new(instruments.clone()),
+        binding_resolution: BindingResolutionItem::new(instruments.clone()),
+        binding_use: BindingUseItem::new(instruments.clone()),
+        annotation_evaluation: AnnotationEvaluationItem::new(instruments.clone()),
+        compiler_feature: CompilerFeatureItem::new(instruments.clone()),
+        defines: DefinesItem::new(instruments.clone()),
+        embedded_expression: EmbeddedExpressionItem::new(instruments.clone()),
+        function_terminal: FunctionTerminalItem::new(instruments.clone()),
+        implicit_symbol: ImplicitSymbolItem::new(instruments.clone()),
+        language_target: LanguageTargetItem::new(instruments.clone()),
+        qualified_name: QualifiedNameItem::new(instruments.clone()),
+        source_location: SourceLocationItem::new(instruments.clone()),
+        syntax_error: SyntaxErrorItem::new(instruments.clone()),
+        binding_read: BindingReadItem::new(instruments.clone()),
+        binding_shadow: BindingShadowItem::new(instruments.clone()),
+        constant_key: ConstantKeyItem::new(instruments.clone()),
+        expression_shape: ExpressionShapeItem::new(instruments.clone()),
+        expression_type: ExpressionTypeItem::new(instruments.clone()),
+        function: FunctionItem::new(instruments.clone()),
+        inherits: InheritsItem::new(instruments.clone()),
+        lookup_scope: LookupScopeItem::new(instruments.clone()),
+        reference: ReferenceItem::new(instruments.clone()),
+        resolves: ResolvesItem::new(instruments.clone()),
+        scope: ScopeItem::new(instruments.clone()),
+        token_link: TokenLinkItem::new(instruments.clone()),
         annotates: AnnotatesItem::new(instruments.clone(), nodes),
         assigns: AssignsItem::new(instruments.clone(), nodes),
         static_call: StaticCallItem::new(instruments.clone(), nodes),
@@ -338,6 +388,31 @@ where
 }
 
 impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
+    type BindingEvent = BindingEventItem<I>;
+    type BindingResolution = BindingResolutionItem<I>;
+    type BindingUse = BindingUseItem<I>;
+    type AnnotationEvaluation = AnnotationEvaluationItem<I>;
+    type CompilerFeature = CompilerFeatureItem<I>;
+    type Defines = DefinesItem<I>;
+    type EmbeddedExpression = EmbeddedExpressionItem<I>;
+    type FunctionTerminal = FunctionTerminalItem<I>;
+    type ImplicitSymbol = ImplicitSymbolItem<I>;
+    type LanguageTarget = LanguageTargetItem<I>;
+    type QualifiedName = QualifiedNameItem<I>;
+    type SourceLocation = SourceLocationItem<I>;
+    type SyntaxError = SyntaxErrorItem<I>;
+    type BindingRead = BindingReadItem<I>;
+    type BindingShadow = BindingShadowItem<I>;
+    type ConstantKey = ConstantKeyItem<I>;
+    type ExpressionShape = ExpressionShapeItem<I>;
+    type ExpressionType = ExpressionTypeItem<I>;
+    type Function = FunctionItem<I>;
+    type Inherits = InheritsItem<I>;
+    type LookupScope = LookupScopeItem<I>;
+    type Reference = ReferenceItem<I>;
+    type Resolves = ResolvesItem<I>;
+    type Scope = ScopeItem<I>;
+    type TokenLink = TokenLinkItem<I>;
     type Annotates = AnnotatesItem<I, Self::Nodes>;
     type Assigns = AssignsItem<I, Self::Nodes>;
     type StaticCall = StaticCallItem<I, Self::Nodes>;

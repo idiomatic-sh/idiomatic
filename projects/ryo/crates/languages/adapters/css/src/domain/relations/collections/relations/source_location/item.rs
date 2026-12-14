@@ -2,13 +2,23 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::CssWalk;
+use crate::domain::file_view::types::CssFile;
 use ryo_language::{
     ByteSlice, Integer, Offset, Position, SourceLocation, SourceLocationRow, TreeRead as _,
 };
 
 /// Fills the `source_location` rows of one CSS file from its file tree using a reused line-starts buffer.
-pub(crate) struct SourceLocationItem<I>(core::marker::PhantomData<I>);
+pub(super) struct SourceLocationItem<I> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+}
+
+impl<I> SourceLocationItem<I> {
+    /// Bind the measuring kit selected by the provider.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// One-based line and zero-based byte column of a source offset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +56,7 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
 }
 
 ryo_language::fills! {
-    SourceLocationItem<I> => SourceLocation, walk(CssWalk<(), I>) |file, _words, rows| {
+    SourceLocationItem<I> => SourceLocation, file<'f>(CssFile<'f, I>) |file, _words, rows| {
         let syntax = file.syntax;
         fill_line_starts(syntax.text, file.line_starts);
         let starts = file.line_starts.as_slice();

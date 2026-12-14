@@ -12,16 +12,16 @@ use ryo::query::{
 use ryo_language::author::types::RootPath;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Connection as _, ConnectionService,
-    Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness,
-    FilePackageRow, FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, Fillers,
-    FixedNames, Function, FunctionRow, IdentifierTest, Intern as _, KindBits, LanguageBuild,
-    ManifestName, NO_FIELD, NameText, ObservedEntries, Offset, OptionalCapability,
-    ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectContext as _,
-    ProjectContextService, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
-    ProjectRequest, ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory,
-    SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _,
-    TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary, WordForm,
+    AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary,
+    ElementForm, Expansions, FieldNames, FileCompleteness, FilePackageRow, FileRelation, FileTree,
+    FileTreeWriter, Fill, FillCompleteness, Fillers, FixedNames, Function, FunctionRow,
+    IdentifierTest, Intern as _, KindBits, LanguageBuild, ManifestName, NO_FIELD, NameText,
+    ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
+    PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectEngine, ProjectEntries,
+    ProjectError, ProjectFileRows, ProjectRequest, ProjectUse, Recognition, Relation, Resolved,
+    Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes,
+    TextCarriage, TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest,
+    WalkVocabulary, WordForm,
 };
 use ryo_query::GlobSchema;
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
@@ -113,10 +113,12 @@ pub(crate) struct DemoFileState<'f, K> {
 }
 
 /// Filler writing `FunctionRow`s from every `KIND_FUNC` token.
-struct DemoFunctionItem<K>(core::marker::PhantomData<K>);
+struct DemoFunctionItem<'a, K> {
+    instruments: &'a K,
+}
 
 ryo_language::fills! {
-    DemoFunctionItem<K> => Function, walk(DemoWalk<K>) |file, words, rows| {
+    DemoFunctionItem<'_, K> => Function, file<'f>(<DemoWalk<K> as Fillers>::File<'f>) |file, words, rows| {
         for idx in 0_usize..usize::from(file.tree.element_count()) {
             let at = Position::from(u32::try_from(idx).unwrap_or(u32::MAX));
             if file.tree.form_of(at) == ElementForm::Token
@@ -167,7 +169,15 @@ impl<K: Instruments> Fillers for DemoWalk<K> {
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<DemoFunctionItem<K>>(&self.kit, file, words, demand, rows)
+        ryo_language::FillDispatch::filled(
+            &DemoFunctionItem {
+                instruments: &self.kit,
+            },
+            file,
+            words,
+            demand,
+            rows,
+        )
     }
 
     fn completeness(file: &Self::File<'_>) -> FileCompleteness {
@@ -374,10 +384,12 @@ pub(crate) struct BetaFileState<'f> {
 }
 
 /// Filler emitting `FunctionRow`s for [`BetaWalk`].
-struct BetaFunctionItem;
+struct BetaFunctionItem<I> {
+    instruments: I,
+}
 
 ryo_language::fills! {
-    BetaFunctionItem => Function, walk(BetaWalk) |file, words, rows| {
+    BetaFunctionItem<I> => Function, file<'f>(<BetaWalk as Fillers>::File<'f>) |file, words, rows| {
         for idx in 0_usize..usize::from(file.tree.element_count()) {
             let at = Position::from(u32::try_from(idx).unwrap_or(u32::MAX));
             if file.tree.form_of(at) == ElementForm::Token
@@ -415,7 +427,13 @@ impl Fillers for BetaWalk {
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<BetaFunctionItem>(&Off, file, words, demand, rows)
+        ryo_language::FillDispatch::filled(
+            &BetaFunctionItem { instruments: Off },
+            file,
+            words,
+            demand,
+            rows,
+        )
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {

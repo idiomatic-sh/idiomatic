@@ -2,7 +2,6 @@
 //! name it writes, without its pointer and its type arguments. A union or a `~T` in an interface is a constraint, and no base.
 
 use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::interface::FillItem;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::go_names::interface::GoNames;
@@ -14,6 +13,7 @@ use crate::domain::signatures::service::SignaturesService;
 use crate::domain::signatures::types::Listing;
 use crate::domain::syntax::service::{ancestors, kind, kind_bits, node_cell, parent, span_of};
 use crate::domain::syntax::types::Kind;
+use ryo_language::FillItem;
 use ryo_language::{Inherits, Position, RelationsItem, TreeRead as _};
 
 /// The reader the `parse` contract hands the `inherits` relation to, which reads its rows from a file's tree.
@@ -44,14 +44,16 @@ fn walked_declaration(
         .unwrap_or_else(|| parent(tree, list))
 }
 
-impl<I: ryo_language::Instruments, R: GoNames + Send + Sync + 'static> FillItem<I>
+impl<I: ryo_language::Instruments, R: GoNames + Send + Sync + 'static> FillItem
     for InheritsItem<I, R>
 {
+    type Instruments = I;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
     type Relation = Inherits;
     ryo_language::fills! {
         method InheritsItem, self, kit = &self.instruments;
         fn fill(
-            file: &mut crate::domain::file_view::types::GoFile<'_, I>,
+            file: &mut Self::File<'_>,
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::InheritsRow>,
         ) {

@@ -60,7 +60,15 @@ impl<I: Instruments> Fillers for ConnWalk<I> {
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
-        ConnectionService.filled_keyed::<ConnTokenLinkFill<I>>(&self.0, file, words, demand, rows)
+        ryo_language::KeyedFillDispatch::filled_keyed(
+            &ConnTokenLinkFill {
+                instruments: &self.0,
+            },
+            file,
+            words,
+            demand,
+            rows,
+        )
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {

@@ -1,12 +1,16 @@
 //! Construct this worker's `inherits` reader.
-use crate::domain::file_view::interface::FillItem;
+use crate::domain::file_view::types::GoFile;
 use crate::domain::go_names::interface::GoNames;
+use ryo_language::FillItem;
 
 /// Bind the worker's reader for this relation.
 pub(crate) fn new<I>(
     instruments: I,
     reader: impl GoNames + Send + Sync + 'static,
-) -> impl FillItem<I, Relation = ryo_language::Inherits>
+) -> impl for<'a> FillItem<Instruments = I, Relation = ryo_language::Inherits, File<'a> = GoFile<'a, I>>
++ Send
++ Sync
++ 'static
 where
     I: ryo_language::Instruments,
 {

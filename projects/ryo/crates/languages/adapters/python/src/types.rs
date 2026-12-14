@@ -36,170 +36,101 @@ impl From<PythonPoint> for PointName {
     }
 }
 
-/// The worker's direct relation readers, also used for already indexed files.
-pub(crate) struct PythonWalk<I: ryo_language::Instruments> {
-    /// Recorder for direct relation calls.
-    pub(crate) instruments: I,
-    /// The same syntax reader used by the relation items and format grammars.
-    pub(crate) nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
-    /// String token projection shared with the source-based grammars.
-    pub(crate) literals: <PythonSemantics as SemanticProvider<I>>::Literals,
-    /// Reader for annotates.
-    pub(crate) annotates: <PythonSemantics as SemanticProvider<I>>::Annotates,
-    /// Reader for assigns.
-    pub(crate) assigns: <PythonSemantics as SemanticProvider<I>>::Assigns,
-    /// Reader for static call.
-    pub(crate) static_call: <PythonSemantics as SemanticProvider<I>>::StaticCall,
-    /// Reader for bytes literal.
-    pub(crate) bytes_literal: <PythonSemantics as SemanticProvider<I>>::BytesLiteral,
-    /// Reader for call argument.
-    pub(crate) call_argument: <PythonSemantics as SemanticProvider<I>>::CallArgument,
-    /// Reader for comment.
-    pub(crate) comment: <PythonSemantics as SemanticProvider<I>>::Comment,
-    /// Reader for decorates.
-    pub(crate) decorates: <PythonSemantics as SemanticProvider<I>>::Decorates,
-    /// Reader for identifier.
-    pub(crate) identifier: <PythonSemantics as SemanticProvider<I>>::Identifier,
-    /// Reader for interpolated string literal.
-    pub(crate) interpolated_string_literal:
-        <PythonSemantics as SemanticProvider<I>>::InterpolatedStringLiteral,
-    /// Reader for literal properties.
-    pub(crate) literal_properties: <PythonSemantics as SemanticProvider<I>>::LiteralProperties,
-    /// Reader for numeric literal.
-    pub(crate) numeric_literal: <PythonSemantics as SemanticProvider<I>>::NumericLiteral,
-    /// Reader for parameter.
-    pub(crate) parameter: <PythonSemantics as SemanticProvider<I>>::Parameter,
-    /// Reader for standard library import.
-    pub(crate) standard_library_import:
-        <PythonSemantics as SemanticProvider<I>>::StandardLibraryImport,
-    /// Reader for static import.
-    pub(crate) static_import: <PythonSemantics as SemanticProvider<I>>::StaticImport,
-    /// Reader for string literal.
-    pub(crate) string_literal: <PythonSemantics as SemanticProvider<I>>::StringLiteral,
+/// The indexed view shared by direct reads and the lazy walk.
+pub(crate) type IndexedFile<'f, I> = crate::domain::relations::types::PythonFile<
+    'f,
+    I,
+    <PythonSemantics as SemanticProvider<I>>::Builder,
+    <PythonSemantics as SemanticProvider<I>>::Nodes,
+>;
+
+/// Keep each reader field and its associated type bound together.
+macro_rules! readers {
+    ($( $name:ident: $relation:ident => $contract:ident; )*) => {
+        /// The worker's readers for indexed files and lazy walk views.
+        pub(crate) struct PythonWalk<I: ryo_language::Instruments> {
+            /// Recorder for direct relation calls.
+            pub(crate) instruments: I,
+            /// Syntax reader shared by relation items and format grammars.
+            pub(crate) nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
+            /// String token projection shared with the source-based grammars.
+            pub(crate) literals: <PythonSemantics as SemanticProvider<I>>::Literals,
+            $(
+                #[doc = concat!("Reader for ", stringify!($relation), ".")]
+                pub(crate) $name: <PythonSemantics as SemanticProvider<I>>::$relation,
+            )*
+        }
+
+        /// Static type selection for the linked provider's semantic stages.
+        pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
+            $(
+                #[doc = concat!("Reader for ", stringify!($relation), ".")]
+                type $relation: for<'f> ryo_language::$contract<
+                    Instruments = I,
+                    File<'f> = IndexedFile<'f, I>,
+                    Relation = ryo_language::$relation,
+                > + Send + Sync + 'static;
+            )*
+            /// Interpolation writer selected for the standard format grammar.
+            type FStrings: crate::domain::standard_format_spec::interface::WriteFString
+                + Send
+                + Sync
+                + 'static;
+            /// One worker-selected projection for token and decoded literal consumers.
+            type Literals: crate::domain::literal_facts::interface::WriteLiteralFacts
+                + Clone
+                + Send
+                + Sync
+                + 'static;
+            /// Node access shared by the linked file readers.
+            type Nodes: crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static;
+            /// Builder stored on the walk and lent to file views.
+            type Builder: crate::domain::model_view::interface::BuildModel<Instruments = I>;
+        }
+    };
 }
 
-/// Static type selection for the linked provider's borrowed semantic stages.
-pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
-    /// Reader for annotates.
-    type Annotates: crate::domain::model_view::interface::PythonFill<
-            PythonWalk<I>,
-            Relation = ryo_language::Annotates,
-        > + Send
-        + Sync
-        + 'static;
-    /// Reader for assigns.
-    type Assigns: crate::domain::model_view::interface::PythonFill<
-            PythonWalk<I>,
-            Relation = ryo_language::Assigns,
-        > + Send
-        + Sync
-        + 'static;
-    /// Reader for static call.
-    type StaticCall: crate::domain::model_view::interface::PythonFill<
-            PythonWalk<I>,
-            Relation = ryo_language::StaticCall,
-        > + Send
-        + Sync
-        + 'static;
-    /// Reader for bytes literal.
-    type BytesLiteral: crate::domain::model_view::interface::PythonFill<
-            PythonWalk<I>,
-            Relation = ryo_language::BytesLiteral,
-        > + Send
-        + Sync
-        + 'static;
-    /// Reader for call argument.
-    type CallArgument: crate::domain::model_view::interface::PythonFill<
-            PythonWalk<I>,
-            Relation = ryo_language::CallArgument,
-        > + Send
-        + Sync
-        + 'static;
-    /// Reader for comment.
-    type Comment: crate::domain::model_view::interface::PythonFill<
-            PythonWalk<I>,
-            Relation = ryo_language::Comment,
-        > + Send
-        + Sync
-        + 'static;
-    /// Reader for decorates.
-    type Decorates: crate::domain::model_view::interface::PythonFill<
-            PythonWalk<I>,
-            Relation = ryo_language::Decorates,
-        > + Send
-        + Sync
-        + 'static;
-    /// Reader for identifier.
-    type Identifier: crate::domain::model_view::interface::PythonFill<
-            PythonWalk<I>,
-            Relation = ryo_language::Identifier,
-        > + Send
-        + Sync
-        + 'static;
-    /// Reader for interpolated string literal.
-    type InterpolatedStringLiteral: crate::domain::model_view::interface::PythonFill<
-            PythonWalk<I>,
-            Relation = ryo_language::InterpolatedStringLiteral,
-        > + Send
-        + Sync
-        + 'static;
-    /// Reader for literal properties.
-    type LiteralProperties: crate::domain::model_view::interface::PythonFill<
-            PythonWalk<I>,
-            Relation = ryo_language::LiteralProperties,
-        > + Send
-        + Sync
-        + 'static;
-    /// Reader for numeric literal.
-    type NumericLiteral: crate::domain::model_view::interface::PythonFill<
-            PythonWalk<I>,
-            Relation = ryo_language::NumericLiteral,
-        > + Send
-        + Sync
-        + 'static;
-    /// Reader for parameter.
-    type Parameter: crate::domain::model_view::interface::PythonFill<
-            PythonWalk<I>,
-            Relation = ryo_language::Parameter,
-        > + Send
-        + Sync
-        + 'static;
-    /// Reader for standard library import.
-    type StandardLibraryImport: crate::domain::model_view::interface::PythonFill<
-            PythonWalk<I>,
-            Relation = ryo_language::StandardLibraryImport,
-        > + Send
-        + Sync
-        + 'static;
-    /// Reader for static import.
-    type StaticImport: crate::domain::model_view::interface::PythonFill<
-            PythonWalk<I>,
-            Relation = ryo_language::StaticImport,
-        > + Send
-        + Sync
-        + 'static;
-    /// Reader for string literal.
-    type StringLiteral: crate::domain::model_view::interface::PythonFill<
-            PythonWalk<I>,
-            Relation = ryo_language::StringLiteral,
-        > + Send
-        + Sync
-        + 'static;
-    /// Interpolation writer selected for the standard format grammar.
-    type FStrings: crate::domain::standard_format_spec::interface::WriteFString
-        + Send
-        + Sync
-        + 'static;
-    /// One worker-selected projection for token and decoded literal consumers.
-    type Literals: crate::domain::literal_facts::interface::WriteLiteralFacts
-        + Clone
-        + Send
-        + Sync
-        + 'static;
-    /// Node access shared by the linked file readers.
-    type Nodes: crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static;
-    /// Builder stored on the walk and lent to file views.
-    type Builder: crate::domain::model_view::interface::BuildModel<Instruments = I>;
+readers! {
+    annotates: Annotates => FillItem;
+    annotation_evaluation: AnnotationEvaluation => FillItem;
+    assigns: Assigns => FillItem;
+    binding_event: BindingEvent => FillItem;
+    binding_read: BindingRead => KeyedFillItem;
+    binding_resolution: BindingResolution => FillItem;
+    binding_shadow: BindingShadow => KeyedFillItem;
+    binding_use: BindingUse => FillItem;
+    bytes_literal: BytesLiteral => FillItem;
+    call_argument: CallArgument => FillItem;
+    comment: Comment => FillItem;
+    compiler_feature: CompilerFeature => FillItem;
+    constant_key: ConstantKey => KeyedFillItem;
+    decorates: Decorates => FillItem;
+    defines: Defines => FillItem;
+    embedded_expression: EmbeddedExpression => FillItem;
+    expression_shape: ExpressionShape => KeyedFillItem;
+    expression_type: ExpressionType => KeyedFillItem;
+    function: Function => KeyedFillItem;
+    function_terminal: FunctionTerminal => FillItem;
+    identifier: Identifier => FillItem;
+    implicit_symbol: ImplicitSymbol => FillItem;
+    inherits: Inherits => KeyedFillItem;
+    interpolated_string_literal: InterpolatedStringLiteral => FillItem;
+    language_target: LanguageTarget => FillItem;
+    literal_properties: LiteralProperties => FillItem;
+    lookup_scope: LookupScope => KeyedFillItem;
+    numeric_literal: NumericLiteral => FillItem;
+    parameter: Parameter => FillItem;
+    qualified_name: QualifiedName => FillItem;
+    reference: Reference => KeyedFillItem;
+    resolves: Resolves => KeyedFillItem;
+    scope: Scope => KeyedFillItem;
+    source_location: SourceLocation => FillItem;
+    standard_library_import: StandardLibraryImport => FillItem;
+    static_call: StaticCall => FillItem;
+    static_import: StaticImport => FillItem;
+    string_literal: StringLiteral => FillItem;
+    syntax_error: SyntaxError => FillItem;
+    token_link: TokenLink => KeyedFillItem;
 }
 
 /// Python provider's linked pass selection.

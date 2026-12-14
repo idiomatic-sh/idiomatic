@@ -27,32 +27,6 @@ pub trait Connection {
         words: &mut Dictionary<impl Instruments>,
         rows: &mut impl Rows<SyntaxErrorRow>,
     );
-
-    /// Runs an unkeyed `FillItem` whole, reporting `Asked` or `Whole` per `demand`.
-    fn filled<I>(
-        &self,
-        instruments: &impl Instruments,
-        file: &mut <I::Walk as Fillers>::File<'_>,
-        words: &mut Dictionary<<I::Walk as Fillers>::Instruments>,
-        demand: &Demand,
-        rows: &mut impl Rows<<I::Relation as RelationsItem>::Row>,
-    ) -> Fill
-    where
-        I: FillItem,
-        CatalogMembership: From<[I::Relation; 0]>;
-
-    /// Runs a `KeyedFillItem`, dispatching to `fill_key` when `demand` names a declared key.
-    fn filled_keyed<I>(
-        &self,
-        instruments: &impl Instruments,
-        file: &mut <I::Walk as Fillers>::File<'_>,
-        words: &mut Dictionary<<I::Walk as Fillers>::Instruments>,
-        demand: &Demand,
-        rows: &mut impl Rows<<I::Relation as RelationsItem>::Row>,
-    ) -> Fill
-    where
-        I: KeyedFillItem,
-        CatalogMembership: From<[I::Relation; 0]>;
 }
 
 /// Expands one `Fillers` method for every `Filled` relation of the catalog.
@@ -220,7 +194,7 @@ pub trait FactSource {
     ) -> Result<RenderOutcome, WalkError>;
 }
 
-/// Collection-member item implemented by `fills!` for a whole-relation filler.
+/// A worker-owned reader that streams one catalog relation into a caller-provided sink.
 pub trait FillItem
 where
     CatalogMembership: From<[Self::Relation; 0]>,
@@ -228,14 +202,16 @@ where
     /// Catalog relation filled by this item.
     type Relation: RelationsItem;
 
-    /// Language walk whose per-file state this filler reads.
-    type Walk: Fillers;
+    /// Instrument family of this worker and its request dictionary.
+    type Instruments: Instruments;
+    /// Provider model borrowed for the visit, independent of the worker's concrete type.
+    type File<'f>;
 
     /// Writes every row of `Self::Relation` for the open file.
     fn fill(
-        instruments: &impl Instruments,
-        file: &mut <Self::Walk as Fillers>::File<'_>,
-        words: &mut Dictionary<<Self::Walk as Fillers>::Instruments>,
+        &self,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary<Self::Instruments>,
         rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
     );
 }
@@ -250,11 +226,41 @@ where
 
     /// Writes only the rows whose `column` equals `key`.
     fn fill_key(
-        instruments: &impl Instruments,
-        file: &mut <Self::Walk as Fillers>::File<'_>,
-        words: &mut Dictionary<<Self::Walk as Fillers>::Instruments>,
+        &self,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary<Self::Instruments>,
         column: Column,
         key: CellWord,
         rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
     );
+}
+
+/// Resolve whole-relation demand uniformly for every reader.
+pub trait FillDispatch: FillItem
+where
+    CatalogMembership: From<[Self::Relation; 0]>,
+{
+    /// Read the whole relation and report whether the caller asked for a narrower key.
+    fn filled(
+        &self,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary<Self::Instruments>,
+        demand: &Demand,
+        rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+    ) -> Fill;
+}
+
+/// Resolve keyed demand uniformly for readers with declared keys.
+pub trait KeyedFillDispatch: KeyedFillItem
+where
+    CatalogMembership: From<[Self::Relation; 0]>,
+{
+    /// Dispatch a declared key. An undeclared key falls back to the full relation.
+    fn filled_keyed(
+        &self,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary<Self::Instruments>,
+        demand: &Demand,
+        rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+    ) -> Fill;
 }

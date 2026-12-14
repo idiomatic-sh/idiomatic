@@ -1,11 +1,13 @@
 //! The `comment` relation of the language: every comment's content without its delimiters, and whether rustdoc reads it.
 
-use crate::domain::file_view::interface::{FileViewServicePort, RustFill};
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::syntax::service::{comment_text, documentation, end, kind_bits, start};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSpan, Cells, Comment, CommentRow, Dictionary, ElementReads, Rows};
+use ryo_language::{
+    ByteSpan, Cells, Comment, CommentRow, Dictionary, ElementReads, FillItem, Rows,
+};
 
 /// The reader implementing the `comment` relation's rows.
 pub(crate) struct CommentItem<I, V, E, C> {
@@ -31,15 +33,17 @@ impl<I, V, E, C> CommentItem<I, V, E, C> {
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort, E: ElementReads, C: Cells> RustFill
+impl<I: ryo_language::Instruments, V: FileViewServicePort, E: ElementReads, C: Cells> FillItem
     for CommentItem<I, V, E, C>
 {
+    type Instruments = I;
+    type File<'a> = FileParts<'a>;
     type Relation = Comment;
 
     fn fill(
         &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary<I>,
         rows: &mut impl Rows<CommentRow>,
     ) {
         self.instruments.measure_component(
@@ -50,7 +54,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort, E: ElementReads, C: C
             )),
             &[],
             || {
-                let FileParts { tree, symbols, .. } = file;
+                let FileParts { tree, symbols, .. } = FileParts::from(file);
                 let comment_kind = kind_bits(Kind::Token(Token::Comment));
                 for at in self.view.visited(tree.elements, VisitScope::OwnOnly) {
                     if self.elements.kind_at(tree.elements, at) != comment_kind {

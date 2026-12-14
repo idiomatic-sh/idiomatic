@@ -6,14 +6,24 @@ use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
 use crate::domain::type_facts::interface::TypeFacts as _;
-use crate::types::PythonWalk;
+use crate::types::IndexedFile;
 
 use crate::domain::model_view::types::PartState;
 
 /// The reason incomplete parser payloads cannot establish basic types.
 use super::constants::INCOMPLETE;
 /// Reads inferred expression classifications on demand.
-pub(crate) struct ExpressionTypeItem<I>(core::marker::PhantomData<I>);
+pub(crate) struct ExpressionTypeItem<I> {
+    /// Recorder selected by the worker.
+    instruments: I,
+}
+
+impl<I> ExpressionTypeItem<I> {
+    /// Bind the reader at worker construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// Says the relation is read only in part when the parser did not read the whole file: a type may be missing.
 fn told_incomplete(
@@ -53,7 +63,7 @@ fn typed(
 // The engine fills `expression-type` from the walked file: every row of the file, or the rows of one expression, read from the
 // type the file's types give it.
 ryo_language::fills! {
-    ExpressionTypeItem<I> => ryo_language::ExpressionType, walk(PythonWalk<I>) |file, words, rows, kit| {
+    ExpressionTypeItem<I> => ryo_language::ExpressionType, file<'f>(IndexedFile<'f, I>) |file, words, rows, kit| {
         told_incomplete(file, rows);
         typed(file);
         ExpressionTypesService.writer(kit).expression_type_rows(&file.syntax, &file.buffers.types, words, &mut file.model.words.get_mut().fixed, rows);

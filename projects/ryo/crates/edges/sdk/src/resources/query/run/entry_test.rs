@@ -17,16 +17,15 @@ use instrumentation::{
 };
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
-    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileRelation,
-    FileTree, FileTreeWriter, Fill, FillCompleteness, Fillers, FixedNames, Function, FunctionRow,
-    GivenProjectInventory, Intern as _, KindBits, LanguageBuild, LanguageName, ManifestName,
-    NO_FIELD, NameText, NumberedWalk, ObservedEntries, Offset, OptionalCapability,
-    ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectEngine, ProjectEntries,
-    ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse, Recognition,
-    Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
-    SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _, UnknownName,
-    WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, ElementForm,
+    Expansions, FieldNames, FileCompleteness, FileRelation, FileTree, FileTreeWriter, Fill,
+    FillCompleteness, Fillers, FixedNames, Function, FunctionRow, GivenProjectInventory,
+    Intern as _, KindBits, LanguageBuild, LanguageName, ManifestName, NO_FIELD, NameText,
+    NumberedWalk, ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity,
+    Position, PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
+    ProjectRequest, ProjectSearchScope, ProjectUse, Recognition, Relation, Resolved, Rows,
+    SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage,
+    TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::LowerService;
@@ -1046,10 +1045,12 @@ struct MiniFileState<'f, K> {
 }
 
 /// Filler writing `FunctionRow`s from every token of kind `2`.
-struct MiniFunctionItem<K>(core::marker::PhantomData<K>);
+struct MiniFunctionItem<'a, K> {
+    instruments: &'a K,
+}
 
 ryo_language::fills! {
-    MiniFunctionItem<K> => Function, walk(MiniWalk<K>) |file, words, rows| {
+    MiniFunctionItem<'_, K> => Function, file<'f>(<MiniWalk<K> as Fillers>::File<'f>) |file, words, rows| {
         for idx in 0_usize..usize::from(file.tree.element_count()) {
             let at = Position::from(u32::try_from(idx).unwrap_or(u32::MAX));
             if file.tree.form_of(at) == ElementForm::Token
@@ -1100,7 +1101,15 @@ impl<K: Instruments> Fillers for MiniWalk<K> {
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<MiniFunctionItem<K>>(&self.0, file, words, demand, rows)
+        ryo_language::FillDispatch::filled(
+            &MiniFunctionItem {
+                instruments: &self.0,
+            },
+            file,
+            words,
+            demand,
+            rows,
+        )
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {

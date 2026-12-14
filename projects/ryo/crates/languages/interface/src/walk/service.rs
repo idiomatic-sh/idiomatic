@@ -47,16 +47,11 @@ impl<'i, I: instrumentation::Instruments> FillKeyService<'i, I> {
 
 /// Declares how a language fills one catalog relation from its per-file state.
 ///
-/// An optional instrument parameter on the item, as in `Item<I> => Relation, walk(Walk<I>)`,
-/// lets the walk lend a typed, construction-bound reader to its fillers through the file view.
-/// This parameter is omitted from the measured item name. An optional fourth binding after
-/// `rows` lends the same worker kit to services called by this filler.
-///
-/// Expands to an implementation of `FillItem`, and when one or more `key(...)` clauses are
-/// present, an implementation of `KeyedFillItem` whose key columns are verified at compile time
-/// against `<Relation as RelationsItem>::KEYS`. The `method` form instruments a provider-local
-/// fill trait over its own borrowed file view using the same composition-root kit and point identity.
-/// Use `method Item, kit;` to borrow that kit inside the method body.
+/// The item retains its worker kit in `instruments`. For example, write
+/// `Item<I> => Relation, file<'f>(Model<'f, I>)` and supply a row-writing body.
+/// A fourth body binding borrows that kit for nested measurements. The measured
+/// point is independent of generic types. Key clauses are checked against the catalog.
+/// The `method` arm measures a method in a handwritten implementation with extra ports.
 #[macro_export]
 macro_rules! fills {
     (
@@ -68,15 +63,6 @@ macro_rules! fills {
             $crate::fills!(@measure $worker, $item.$method, $body)
         }
     };
-    (
-        method $item:ident $(, $worker:ident)?;
-        fn $method:ident($( $arg:ident: $ty:ty ),* $(,)?) $body:block
-    ) => {
-        fn $method(instruments: &impl $crate::Instruments, $( $arg: $ty ),*) {
-            $(let $worker = instruments;)?
-            $crate::fills!(@measure instruments, $item.$method, $body)
-        }
-    };
     (@measure $kit:ident, $item:ident.$method:ident, $body:block) => {
         $kit.measure_component(
             ::core::concat!(::core::module_path!(), ::core::stringify!(::), ::core::stringify!($item.$method)).into(),
@@ -85,7 +71,7 @@ macro_rules! fills {
         )
     };
     (
-        $item:ident $(<$kit:ident>)? => $relation:ty, walk ($walk:ty)
+        $item:ident<$($borrow:lifetime,)? $kit:ident> => $relation:ty, file<$lt:lifetime>($view:ty)
         |$file:ident, $words:ident, $rows:ident $(, $worker:ident)?|
         { $($body:tt)* }
         $(
@@ -94,16 +80,19 @@ macro_rules! fills {
             { $($key_body:tt)* }
         )*
     ) => {
-        impl $(<$kit: $crate::Instruments>)? $crate::FillItem for $item $(<$kit>)? {
-            type Walk = $walk;
+        impl<$kit: $crate::Instruments> $crate::FillItem for $item<$($borrow,)? $kit> {
+            type Instruments = $kit;
+            type File<$lt> = $view;
             type Relation = $relation;
 
             fn fill(
-                instruments: &impl $crate::Instruments,
-                $file: &mut <$walk as $crate::Fillers>::File<'_>,
-                $words: &mut $crate::Dictionary<<Self::Walk as $crate::Fillers>::Instruments>,
+                &self,
+                $file: &mut Self::File<'_>,
+                $words: &mut $crate::Dictionary<Self::Instruments>,
                 $rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
             ) {
+
+                let instruments: &$kit = &self.instruments;
                 $crate::fills!(@measure instruments, $item.fill, {
                     $(let $worker = instruments;)?
                     $($body)*
@@ -112,13 +101,13 @@ macro_rules! fills {
         }
 
         $crate::fills! {
-            @keyed $item $(<$kit>)?, $relation, $walk;
+            @keyed $item<$($borrow,)? $kit>, $relation;
             $( ($column) |$key_file, $key_words, $key, $key_rows| { $($key_body)* } )*
         }
     };
-    (@keyed $item:ident $(<$kit:ident>)?, $relation:ty, $walk:ty;) => {};
+    (@keyed $item:ident<$($borrow:lifetime,)? $kit:ident>, $relation:ty;) => {};
     (
-        @keyed $item:ident $(<$kit:ident>)?, $relation:ty, $walk:ty;
+        @keyed $item:ident<$($borrow:lifetime,)? $kit:ident>, $relation:ty;
         $( ($column:expr) |$file:ident, $words:ident, $key:ident, $rows:ident| { $($body:tt)* } )+
     ) => {
         $crate::fills!(@no_duplicate_keys $( $column ),+);
@@ -142,17 +131,19 @@ macro_rules! fills {
             };
         )+
 
-        impl $(<$kit: $crate::Instruments>)? $crate::KeyedFillItem for $item $(<$kit>)? {
+        impl<$kit: $crate::Instruments> $crate::KeyedFillItem for $item<$($borrow,)? $kit> {
             const KEYS: &'static [$crate::Column] = &[ $( $column ),+ ];
 
             fn fill_key(
-                instruments: &impl $crate::Instruments,
-                file: &mut <$walk as $crate::Fillers>::File<'_>,
-                words: &mut $crate::Dictionary<<Self::Walk as $crate::Fillers>::Instruments>,
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut $crate::Dictionary<Self::Instruments>,
                 column: $crate::Column,
                 key: $crate::CellWord,
                 rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
             ) {
+
+                let instruments: &$kit = &self.instruments;
                 let selected = $crate::walk::service::FillKeyService::new(instruments)
                     .key_ordinal(<Self as $crate::KeyedFillItem>::KEYS, column);
                 $(

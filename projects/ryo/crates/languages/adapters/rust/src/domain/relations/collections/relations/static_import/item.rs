@@ -1,9 +1,8 @@
 //! The `static_import` relation of the language: each name a `use` brings into scope, by the path it imports.
 
-use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::imports::interface::ImportsServicePort;
-use ryo_language::{Dictionary, Rows, StaticImport, StaticImportRow};
+use ryo_language::{Dictionary, FillItem, Rows, StaticImport, StaticImportRow};
 
 /// The reader implementing the `static_import` relation's rows.
 pub(crate) struct StaticImportItem<I, W> {
@@ -23,13 +22,15 @@ impl<I, W> StaticImportItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: ImportsServicePort> RustFill for StaticImportItem<I, W> {
+impl<I: ryo_language::Instruments, W: ImportsServicePort> FillItem for StaticImportItem<I, W> {
+    type Instruments = I;
+    type File<'a> = FileParts<'a>;
     type Relation = StaticImport;
 
     fn fill(
         &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary<I>,
         rows: &mut impl Rows<StaticImportRow>,
     ) {
         self.instruments.measure_component(
@@ -40,7 +41,7 @@ impl<I: ryo_language::Instruments, W: ImportsServicePort> RustFill for StaticImp
             )),
             &[],
             || {
-                self.writer.static_import_rows(file, words, rows);
+                self.writer.static_import_rows(file.into(), words, rows);
             },
         );
     }

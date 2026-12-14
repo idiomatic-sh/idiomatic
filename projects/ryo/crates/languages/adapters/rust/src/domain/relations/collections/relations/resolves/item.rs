@@ -1,10 +1,9 @@
 //! The `resolves` relation of the language: each type written as a path of one name, with the declaration, import or type parameter
 //! that binds the name where it is written.
 
-use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::resolutions::interface::ResolutionsServicePort;
-use ryo_language::{Dictionary, Resolves, ResolvesRow, Rows};
+use ryo_language::{Dictionary, FillItem, Resolves, ResolvesRow, Rows};
 
 /// The reader implementing the `resolves` relation's rows.
 pub(crate) struct ResolvesItem<I, W> {
@@ -24,13 +23,15 @@ impl<I, W> ResolvesItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: ResolutionsServicePort> RustFill for ResolvesItem<I, W> {
+impl<I: ryo_language::Instruments, W: ResolutionsServicePort> FillItem for ResolvesItem<I, W> {
+    type Instruments = I;
+    type File<'a> = FileParts<'a>;
     type Relation = Resolves;
 
     fn fill(
         &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary<I>,
         rows: &mut impl Rows<ResolvesRow>,
     ) {
         self.instruments.measure_component(
@@ -41,7 +42,7 @@ impl<I: ryo_language::Instruments, W: ResolutionsServicePort> RustFill for Resol
             )),
             &[],
             || {
-                self.writer.resolves_rows(file, words, rows);
+                self.writer.resolves_rows(file.into(), words, rows);
             },
         );
     }

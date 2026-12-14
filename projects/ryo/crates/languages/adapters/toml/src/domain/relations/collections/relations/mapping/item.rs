@@ -3,16 +3,26 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{ModelledFile, TomlWalk};
+use crate::domain::file_view::types::{FileViews, ModelledFile, TomlFile};
 use crate::domain::walked_documents::interface::WalkedDocuments as _;
 use crate::domain::walked_documents::service::WalkedDocumentsService;
 use ryo_language::{Mapping, MappingRow};
 
 /// The filler of the `mapping` relation, which reads its rows from a file's tree.
-pub(crate) struct MappingItem<I>(std::marker::PhantomData<I>);
+pub(super) struct MappingItem<I> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+}
+
+impl<I> MappingItem<I> {
+    /// Bind the measuring kit selected by the provider.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 ryo_language::fills! {
-    MappingItem<I> => Mapping, walk(TomlWalk<(), I>) |file, _words, rows| {
+    MappingItem<I> => Mapping, file<'f>(TomlFile<'f, FileViews<I>, I>) |file, _words, rows| {
         let ModelledFile { model, syntax } = WalkedDocumentsService.modelled(file);
         for fact in &model.mappings {
             rows.write(MappingRow {

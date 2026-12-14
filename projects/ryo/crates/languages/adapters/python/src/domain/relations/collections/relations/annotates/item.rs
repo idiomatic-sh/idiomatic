@@ -6,7 +6,7 @@ use crate::domain::node::interface::ExpressionChildren as _;
 use crate::domain::nodes::types::Node;
 
 use crate::domain::syntax::types::Kind;
-use crate::types::PythonWalk;
+use crate::types::IndexedFile;
 
 use crate::domain::node::types::Numbered;
 
@@ -26,13 +26,15 @@ impl<I, G> AnnotatesItem<I, G> {
 }
 
 impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServicePort>
-    crate::domain::model_view::interface::PythonFill<PythonWalk<I>> for AnnotatesItem<I, G>
+    ryo_language::FillItem for AnnotatesItem<I, G>
 {
+    type Instruments = I;
+    type File<'f> = IndexedFile<'f, I>;
     type Relation = ryo_language::Annotates;
     ryo_language::fills! {
         method AnnotatesItem, self, kit = &self.instruments;
         fn fill(
-            file: &mut <PythonWalk<I> as ryo_language::Fillers>::File<'_>,
+            file: &mut Self::File<'_>,
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::AnnotatesRow>,
         ) {

@@ -29,6 +29,7 @@ pub(crate) fn walk() -> JsonWalk<
         impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     >,
     QuietKit,
+    impl crate::inbound::use_cases::walk::service::RelationReaders<QuietKit>,
 > {
     crate::factory::build_worker(QuietKit, crate::domain::language::factory::new(QuietKit))
 }

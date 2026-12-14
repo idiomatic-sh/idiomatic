@@ -39,6 +39,21 @@ pub(crate) struct FileParts<'a> {
     pub(crate) model: &'a mut ReadIndexes,
 }
 
+/// Reborrow the same tree, symbol table and indexes for one row writer.
+impl<'a> From<&'a mut FileParts<'_>> for FileParts<'a> {
+    fn from(parts: &'a mut FileParts<'_>) -> Self {
+        Self {
+            tree: Tree {
+                elements: parts.tree.elements,
+                source: parts.tree.source,
+                file: parts.tree.file,
+            },
+            symbols: parts.symbols,
+            model: parts.model,
+        }
+    }
+}
+
 /// Whether an element traversal covers only the file's own elements or also adopted macro
 /// expansions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

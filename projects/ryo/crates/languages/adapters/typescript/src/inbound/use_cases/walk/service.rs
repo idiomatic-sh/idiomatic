@@ -2,8 +2,7 @@
 //! independent lazy materialization of `oxc_semantic` bindings, CFG, and regex patterns, notes
 //! serialization, and vocabulary.
 
-use super::readers::source_location::composition::SourceLocationItem;
-use super::use_case::{EmbeddedReaders, WalkNotes, WalkPorts};
+use super::use_case::{EmbeddedReaders, RelationReadersServicePort, WalkNotes, WalkPorts};
 use crate::domain::fields::interface::{Fields as _, OrderedFieldNames as _};
 use crate::domain::fields::service::FieldsService;
 use crate::domain::file_view::types::{
@@ -18,11 +17,10 @@ use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource};
 use ryo_language::{
-    AbsenceCause, ByteSlice, Connection as _, ConnectionService, Coverage, Demand, Dictionary,
-    FieldNames, FileCompleteness, FileTree, Fill, FillCompleteness, Fillers, FixedNames,
-    Instruments, KindBits, NameText, NoSyntaxRenderer, Position, Relation, RelationsItem, Rows,
-    SyntaxCompleteness, TextCarriage, TreeRead as _, TreeText as _, Trees as _, TreesService,
-    WalkVocabulary,
+    AbsenceCause, ByteSlice, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, FileTree,
+    Fill, FillCompleteness, FillDispatch as _, Fillers, FixedNames, Instruments, KindBits,
+    NameText, NoSyntaxRenderer, Position, Relation, RelationsItem, Rows, SyntaxCompleteness,
+    TextCarriage, TreeRead as _, TreeText as _, Trees as _, TreesService, WalkVocabulary,
 };
 
 /// Whether a file contains a regex carrier requiring lazy pattern parsing.
@@ -334,34 +332,23 @@ where
     run(&mut view)
 }
 
-/// Direct pass-through helper for `TypeScriptWalk<()>`.
-fn with_direct<R, I>(
-    file: &mut TypeScriptFile<'_, I>,
-    run: impl FnOnce(&mut TypeScriptFile<'_, I>) -> R,
-) -> R
-where
-    I: Instruments,
-{
-    run(file)
-}
-
-/// Generates whole-relation filler methods delegating through `ConnectionService.filled`.
+/// Delegate each whole-relation request to its worker-bound reader.
 macro_rules! written {
-    ($this:ident, $kit:expr, $with:path; $( $module:ident: $relation:ident => $item:path; )*) => {
+    ($with:path; $( $module:ident: $relation:ident; )*) => {
         $(
             fn $module(
-                &$this,
+                &self,
                 file: &mut Self::File<'_>,
                 words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
-                let instruments = $kit;
+                let instruments = &self.ports.instruments;
                 let start = instruments.enter(ryo_language::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($module)
                 )));
                 let answer = $with(file, |target| {
-                    ConnectionService.filled::<$item>(instruments, target, words, demand, rows)
+                    self.ports.readers.$module().filled(target, words, demand, rows)
                 });
                 instruments.leave(start, &[]);
                 answer
@@ -439,82 +426,6 @@ macro_rules! each_absent {
             type_bound: TypeBound => NotYetRead;
             workspace_member: WorkspaceMember => NotYetRead;
         }
-    };
-}
-
-/// Expands all filled and absent relation methods shared by `TypeScriptWalk<()>` and `TypeScriptWalk<WalkPorts<..>>`.
-macro_rules! typescript_fillers_body {
-    (
-        worker: $this:ident, $kit:expr,
-        syntax: $syntax_with:path,
-        semantics: $sem_with:path,
-        flow_graph: $flow_graph_with:path,
-        flow_nodes: $flow_nodes_with:path,
-        patterns: $pat_with:path,
-        source_location: $loc_with:path,
-    ) => {
-        written! {
-            $this, $kit,
-            $syntax_with;
-            comment: Comment => crate::domain::relations::collections::relations::comment::item::CommentItem<I>;
-            numeric_literal: NumericLiteral => crate::domain::relations::collections::relations::numeric_literal::item::NumericLiteralItem<I>;
-            string_literal: StringLiteral => crate::domain::relations::collections::relations::string_literal::item::StringLiteralItem<I>;
-            parameter: Parameter => crate::domain::relations::collections::relations::parameter::item::ParameterItem<I>;
-            call_argument: CallArgument => crate::domain::relations::collections::relations::call_argument::item::CallArgumentItem<I>;
-            function: Function => crate::domain::relations::collections::relations::function::item::FunctionItem<I>;
-            compiler_feature: CompilerFeature => crate::domain::relations::collections::relations::compiler_feature::item::CompilerFeatureItem<I>;
-            decorates: Decorates => crate::domain::relations::collections::relations::decorates::item::DecoratesItem<I>;
-            static_import: StaticImport => crate::domain::relations::collections::relations::static_import::item::StaticImportItem<I>;
-            defines: Defines => crate::domain::relations::collections::relations::defines::item::DefinesItem<I>;
-            reference: Reference => crate::domain::relations::collections::relations::reference::item::ReferenceItem<I>;
-            scope: Scope => crate::domain::relations::collections::relations::scope::item::ScopeItem<I>;
-            annotates: Annotates => crate::domain::relations::collections::relations::annotates::item::AnnotatesItem<I>;
-            assigns: Assigns => crate::domain::relations::collections::relations::assigns::item::AssignsItem<I>;
-            directive: Directive => crate::domain::relations::collections::relations::directive::item::DirectiveItem<I>;
-            static_call: StaticCall => crate::domain::relations::collections::relations::static_call::item::StaticCallItem<I>;
-            visibility: Visibility => crate::domain::relations::collections::relations::visibility::item::VisibilityItem<I>;
-            inherits: Inherits => crate::domain::relations::collections::relations::inherits::item::InheritsItem<I>;
-            expression_shape: ExpressionShape => crate::domain::relations::collections::relations::expression_shape::item::ExpressionShapeItem<I>;
-        }
-
-        written! {
-            $this, $kit,
-            $sem_with;
-            resolves: Resolves => crate::domain::relations::collections::relations::resolves::item::ResolvesItem<I>;
-            binding_read: BindingRead => crate::domain::relations::collections::relations::binding_read::item::BindingReadItem<I>;
-            binding_use: BindingUse => crate::domain::relations::collections::relations::binding_use::item::BindingUseItem<I>;
-            syntax_error: SyntaxError => crate::domain::relations::collections::relations::syntax_error::item::SyntaxErrorItem<I>;
-        }
-
-        written! {
-            $this, $kit,
-            $flow_graph_with;
-            flow_block: FlowBlock => crate::domain::relations::collections::relations::flow_block::item::FlowBlockItem<I>;
-            flow_edge: FlowEdge => crate::domain::relations::collections::relations::flow_edge::item::FlowEdgeItem<I>;
-        }
-
-        written! {
-            $this, $kit,
-            $flow_nodes_with;
-            flow_member: FlowMember => crate::domain::relations::collections::relations::flow_member::item::FlowMemberItem<I>;
-            flow_step: FlowStep => crate::domain::relations::collections::relations::flow_step::item::FlowStepItem<I>;
-        }
-
-        written! {
-            $this, $kit,
-            $pat_with;
-            pattern_syntax: PatternSyntax => crate::domain::relations::collections::relations::pattern_syntax::item::PatternSyntaxItem<I>;
-            pattern_child: PatternChild => crate::domain::relations::collections::relations::pattern_child::item::PatternChildItem<I>;
-            pattern_parse: PatternParse => crate::domain::relations::collections::relations::pattern_parse::item::PatternParseItem<I>;
-        }
-
-        written! {
-            $this, $kit,
-            $loc_with;
-            source_location: SourceLocation => SourceLocationItem<I>;
-        }
-
-        each_absent!(absent);
     };
 }
 
@@ -651,68 +562,12 @@ fn vocabulary_of(kinds: ryo_language::WalkKinds, fields: FieldNames) -> WalkVoca
     }
 }
 
-impl<I: Instruments> Fillers for TypeScriptWalk<I> {
-    type Instruments = I;
-    fn instruments(&self) -> &Self::Instruments {
-        &self.ports
-    }
-    type File<'f>
-        = TypeScriptFile<'f, I>
-    where
-        Self: 'f;
-
-    type Renderer = NoSyntaxRenderer;
-
-    typescript_fillers_body! {
-        worker: self, &self.ports,
-        syntax: with_direct,
-        semantics: with_direct,
-        flow_graph: with_direct,
-        flow_nodes: with_direct,
-        patterns: with_direct,
-        source_location: with_direct,
-    }
-
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
-        completeness_of(file.table)
-    }
-
-    fn coverage(&self, relation: Relation) -> Coverage {
-        coverage_of(relation)
-    }
-
-    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
-        fills_are_complete_of(file.table)
-    }
-
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
-    where
-        Sink: ryo_language::TableFill + ?Sized,
-    {
-        ryo_language::NamedFills::Unsupported
-    }
-
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
-    }
-
-    fn spells(&self, kind: KindBits) -> TextCarriage {
-        spells_of(kind)
-    }
-
-    fn vocabulary(&self) -> WalkVocabulary {
-        vocabulary_of(
-            kind_names(&self.ports),
-            FieldsService.vocabulary(&self.ports).names(),
-        )
-    }
-}
-
-impl<S, E, N, I, L, F> Fillers for TypeScriptWalk<WalkPorts<S, E, N, I, L, F>>
+impl<S, E, N, I, L, F, R> Fillers for TypeScriptWalk<WalkPorts<S, E, N, I, L, F, R>>
 where
     L: Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
+    R: RelationReadersServicePort<I>,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
@@ -728,15 +583,62 @@ where
 
     type Renderer = NoSyntaxRenderer;
 
-    typescript_fillers_body! {
-        worker: self, &self.ports.instruments,
-        syntax: with_syntax_only,
-        semantics: TypeScriptWalkFile::with_semantics,
-        flow_graph: TypeScriptWalkFile::with_flow_graph,
-        flow_nodes: TypeScriptWalkFile::with_flow_nodes,
-        patterns: TypeScriptWalkFile::with_patterns,
-        source_location: TypeScriptWalkFile::with_source_location,
+    written! {
+        with_syntax_only;
+        comment: Comment;
+        numeric_literal: NumericLiteral;
+        string_literal: StringLiteral;
+        parameter: Parameter;
+        call_argument: CallArgument;
+        function: Function;
+        compiler_feature: CompilerFeature;
+        decorates: Decorates;
+        static_import: StaticImport;
+        defines: Defines;
+        reference: Reference;
+        scope: Scope;
+        annotates: Annotates;
+        assigns: Assigns;
+        directive: Directive;
+        static_call: StaticCall;
+        visibility: Visibility;
+        inherits: Inherits;
+        expression_shape: ExpressionShape;
     }
+
+    written! {
+        TypeScriptWalkFile::with_semantics;
+        resolves: Resolves;
+        binding_read: BindingRead;
+        binding_use: BindingUse;
+        syntax_error: SyntaxError;
+    }
+
+    written! {
+        TypeScriptWalkFile::with_flow_graph;
+        flow_block: FlowBlock;
+        flow_edge: FlowEdge;
+    }
+
+    written! {
+        TypeScriptWalkFile::with_flow_nodes;
+        flow_member: FlowMember;
+        flow_step: FlowStep;
+    }
+
+    written! {
+        TypeScriptWalkFile::with_patterns;
+        pattern_syntax: PatternSyntax;
+        pattern_child: PatternChild;
+        pattern_parse: PatternParse;
+    }
+
+    written! {
+        TypeScriptWalkFile::with_source_location;
+        source_location: SourceLocation;
+    }
+
+    each_absent!(absent);
 
     fn completeness(file: &Self::File<'_>) -> FileCompleteness {
         completeness_of(file.table)

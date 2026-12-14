@@ -637,22 +637,26 @@ fn link_macro_and_unavailable_capability_constant() {
     );
 }
 
-struct CountingDiagnostics;
+struct CountingDiagnostics<I> {
+    instruments: I,
+}
 
 crate::fills! {
-    CountingDiagnostics => ryo_relations::syntax_error::SyntaxError, walk(CountingWalk<Off>) |file,words,rows,kit| {
+    CountingDiagnostics<I> => ryo_relations::syntax_error::SyntaxError, file<'f>(<CountingWalk<Off> as Fillers>::File<'f>) |file,words,rows,kit| {
         use crate::author::concepts::diagnostics::interface::DiagnosticRows as _;
         crate::author::concepts::diagnostics::service::DiagnosticRowsService::new(kit)
             .write_diagnostics(file.tree,file.file,words,rows);
     }
 }
 
-struct MethodDiagnostics;
+struct MethodDiagnostics {
+    instruments: NestedFillProbe,
+}
 
 impl MethodDiagnostics {
     crate::fills! {
-        method MethodDiagnostics, kit;
-        fn fill(file: &mut CountingState<'_,Off>, words: &mut Dictionary<Off>, rows: &mut impl Rows<SyntaxErrorRow>) {
+        method MethodDiagnostics, self, kit = &self.instruments;
+        fn fill(file: &mut CountingState<'_,Off>, words: &mut Dictionary<NestedFillProbe>, rows: &mut impl Rows<SyntaxErrorRow>) {
             use crate::author::concepts::diagnostics::interface::DiagnosticRows as _;
             crate::author::concepts::diagnostics::service::DiagnosticRowsService::new(kit)
                 .write_diagnostics(file.tree, file.file, words, rows);
@@ -670,7 +674,13 @@ impl Instruments for NestedFillProbe {
     type Start = instrumentation::PointName;
     fn enter(&self, point: Self::Start) -> Self::Start {
         let event = self.events.fetch_add(1, Ordering::SeqCst);
-        if point == instrumentation::point_literal(b"language.diagnostics.rows") {
+        if point == instrumentation::point_literal(b"symbols.intern") {
+            // Each row interns its message, phase, impact and code.
+            assert!(
+                matches!(event, 2 | 4 | 6 | 8),
+                "intern outside the diagnostic batch"
+            );
+        } else if point == instrumentation::point_literal(b"language.diagnostics.rows") {
             assert_eq!(event, 1, "diagnostics must enter inside the provider item");
         } else {
             assert_eq!(event, 0, "the item must enter first");
@@ -680,14 +690,16 @@ impl Instruments for NestedFillProbe {
     }
     fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]) {
         let event = self.events.fetch_add(1, Ordering::SeqCst);
-        if start == instrumentation::point_literal(b"language.diagnostics.rows") {
-            assert_eq!(event, 2);
+        if start == instrumentation::point_literal(b"symbols.intern") {
+            assert!(matches!(event, 3 | 5 | 7 | 9));
+        } else if start == instrumentation::point_literal(b"language.diagnostics.rows") {
+            assert_eq!(event, 10);
             let [count] = counts else {
                 panic!("one diagnostic row count")
             };
             assert_eq!(u64::from(count.value), 1);
         } else {
-            assert_eq!(event, 3, "the provider item must leave last");
+            assert_eq!(event, 11, "the provider item must leave last");
         }
     }
     fn outcome(&self, _point: Self::Start, _outcome: instrumentation::OutcomeName) {}
@@ -711,10 +723,13 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
         tree: tree_write::service::finished(&mut writer),
         file: FileId::from(3),
     };
-    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
+    let mut words =
+        DictionaryFactory::new(kit.clone()).layer(&ryo_symbols::FrozenDictionary::default());
     let mut rows = crate::connection::concepts::project_rows::types::ProjectFileRows::new();
-    let answer = ConnectionService.filled::<CountingDiagnostics>(
-        &kit,
+    let answer = crate::FillDispatch::filled(
+        &CountingDiagnostics {
+            instruments: kit.clone(),
+        },
         &mut file,
         &mut words,
         &Demand::Exists,
@@ -723,7 +738,7 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
     assert_eq!(answer, Fill::Written(FillExtent::Asked));
     assert_eq!(
         kit.events.load(Ordering::SeqCst),
-        4,
+        12,
         "exactly one nested batch"
     );
 
@@ -734,11 +749,16 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
             "::MethodDiagnostics.fill"
         )),
     };
+    let mut method_words =
+        DictionaryFactory::new(method_kit.clone()).layer(&ryo_symbols::FrozenDictionary::default());
     let mut method_rows = crate::connection::concepts::project_rows::types::ProjectFileRows::new();
-    MethodDiagnostics::fill(&method_kit, &mut file, &mut words, &mut method_rows);
+    MethodDiagnostics {
+        instruments: method_kit.clone(),
+    }
+    .fill(&mut file, &mut method_words, &mut method_rows);
     assert_eq!(
         method_kit.events.load(Ordering::SeqCst),
-        4,
+        12,
         "one nested method batch"
     );
     assert_ne!(
@@ -863,10 +883,12 @@ fn ordinal_tracks_declaration_order_and_reserves_zero_for_an_absent_arm() {
     assert_eq!(usize::from(selector.key_ordinal(&[], source)), 0);
 }
 
-struct MultiArmLinks;
+struct MultiArmLinks<I> {
+    instruments: I,
+}
 
 crate::fills! {
-    MultiArmLinks => crate::TokenLink, walk(CountingWalk<Off>) |_file, _words, _rows| {}
+    MultiArmLinks<I> => crate::TokenLink, file<'f>(<CountingWalk<Off> as Fillers>::File<'f>) |_file, _words, _rows| {}
     key(crate::Column::TokenLink(crate::TokenLinkColumn::Source)) |file, _words, key, _rows| {
         assert_eq!(u64::from(key), 0x0000_0002_0000_0007_u64);
         file.file = FileId::from(1_u32);
@@ -931,7 +953,6 @@ impl Instruments for KeyDispatchProbe {
 fn keyed_fill_dispatches_once_for_first_second_and_missing_arms() {
     use crate::{CellWord, Column, KeyedFillItem as _, TokenLinkColumn};
     let tree = FileTreeFactory::new(Off).empty();
-    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let mut rows = crate::connection::concepts::project_rows::types::ProjectFileRows::new();
     for (column, ordinal) in [
         (TokenLinkColumn::Source, 1_u32),
@@ -946,8 +967,12 @@ fn keyed_fill_dispatches_once_for_first_second_and_missing_arms() {
             step: Arc::default(),
             ordinal: u64::from(ordinal),
         };
-        MultiArmLinks::fill_key(
-            &kit,
+        let mut words =
+            DictionaryFactory::new(kit.clone()).layer(&ryo_symbols::FrozenDictionary::default());
+        MultiArmLinks {
+            instruments: kit.clone(),
+        }
+        .fill_key(
             &mut file,
             &mut words,
             Column::TokenLink(column),

@@ -2,11 +2,21 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::HtmlWalk;
+use crate::domain::file_view::types::HtmlFile;
 use ryo_language::{ByteSlice, Integer, Offset, SourceLocation, SourceLocationRow};
 
 /// Fills the `source_location` rows of one HTML file from its file tree.
-pub(crate) struct SourceLocationItem<I>(core::marker::PhantomData<I>);
+pub(super) struct SourceLocationItem<I> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+}
+
+impl<I> SourceLocationItem<I> {
+    /// Bind the measuring kit selected by the provider.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// One-based line number and zero-based byte column within that line.
 #[derive(Clone, Copy, Debug)]
@@ -49,7 +59,7 @@ fn place(starts: &[Offset], offset: Offset) -> SourcePoint {
 }
 
 ryo_language::fills! {
-    SourceLocationItem<I> => SourceLocation, walk(HtmlWalk<(), I>) |file, _words, rows| {
+    SourceLocationItem<I> => SourceLocation, file<'f>(HtmlFile<'f, I>) |file, _words, rows| {
         let tree = file.tree;
         let bytes = <&[u8]>::from(file.source);
         let starts = &mut *file.line_starts;

@@ -1,9 +1,8 @@
 //! The `parameter` relation of the language: a parameter of a function, a method or a closure.
 
 use crate::domain::bindings::interface::WriteBindings;
-use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::types::FileParts;
-use ryo_language::{Dictionary, Parameter, ParameterRow, Rows};
+use ryo_language::{Dictionary, FillItem, Parameter, ParameterRow, Rows};
 
 /// The reader implementing the `parameter` relation's rows.
 pub(crate) struct ParameterItem<I, W> {
@@ -23,13 +22,15 @@ impl<I, W> ParameterItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: WriteBindings> RustFill for ParameterItem<I, W> {
+impl<I: ryo_language::Instruments, W: WriteBindings> FillItem for ParameterItem<I, W> {
+    type Instruments = I;
+    type File<'a> = FileParts<'a>;
     type Relation = Parameter;
 
     fn fill(
         &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary<I>,
         rows: &mut impl Rows<ParameterRow>,
     ) {
         self.instruments.measure_component(
@@ -40,7 +41,7 @@ impl<I: ryo_language::Instruments, W: WriteBindings> RustFill for ParameterItem<
             )),
             &[],
             || {
-                self.writer.parameter_rows(file, words, rows);
+                self.writer.parameter_rows(file.into(), words, rows);
             },
         );
     }

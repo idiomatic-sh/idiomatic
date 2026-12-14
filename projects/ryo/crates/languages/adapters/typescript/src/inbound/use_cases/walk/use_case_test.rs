@@ -591,6 +591,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
     };
     let walk = TypeScriptWalk {
         ports: WalkPorts {
+            readers: crate::factory::relation_readers(&QuietKit),
             views: FileViewService.opener(QuietKit),
             language: crate::domain::language::factory::new(QuietKit),
             syntax,

@@ -17,17 +17,17 @@ use ryo_engine::{
 };
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
-    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FilePath,
-    FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, Fillers, FixedNames, Function,
-    FunctionRow, Intern as _, KindBits, LanguageBuild, LanguageConnection, LanguageError,
-    LanguageNumber, LanguagePort, LinkedName, LinkedNames, ManifestName, ManifestReading, NO_FIELD,
-    NameText, NumberedWalk, ObservedEntries, Offset, OptionalCapability,
-    ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectAnswer, ProjectEngine,
-    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectToRead, ProjectUse,
-    Recognition, Resolved, RootPath, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
-    SymbolTableService, SyntaxCompleteness, TextBytes, TextCarriage, ToolMessage, TreeRead as _,
-    TreeWrite as _, UnknownName, UnknownReasons, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, ElementForm,
+    Expansions, FieldNames, FileCompleteness, FilePath, FileRelation, FileTree, FileTreeWriter,
+    Fill, FillCompleteness, Fillers, FixedNames, Function, FunctionRow, Intern as _, KindBits,
+    LanguageBuild, LanguageConnection, LanguageError, LanguageNumber, LanguagePort, LinkedName,
+    LinkedNames, ManifestName, ManifestReading, NO_FIELD, NameText, NumberedWalk, ObservedEntries,
+    Offset, OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole,
+    ProjectAnswer, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
+    ProjectToRead, ProjectUse, Recognition, Resolved, RootPath, Rows, SkippedDirectory, SourcePath,
+    SourceWords, Symbol, SymbolTableService, SyntaxCompleteness, TextBytes, TextCarriage,
+    ToolMessage, TreeRead as _, TreeWrite as _, UnknownName, UnknownReasons, WalkError, WalkKinds,
+    WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{
     ColumnSet, CompareService, KernelsService, LogicalNode, LogicalProgram, OperatorCall,
@@ -260,10 +260,12 @@ pub(crate) struct ExtFileState<'f> {
     source: &'f [u8],
 }
 
-struct ExtFunctionItem;
+struct ExtFunctionItem<I> {
+    instruments: I,
+}
 
 ryo_language::fills! {
-    ExtFunctionItem => Function, walk(ExtWalk) |file, words, rows| {
+    ExtFunctionItem<I> => Function, file<'f>(<ExtWalk as Fillers>::File<'f>) |file, words, rows| {
         for idx in 0_usize..usize::from(file.tree.element_count()) {
             let at = Position::from(u32::try_from(idx).unwrap_or(u32::MAX));
             if file.tree.form_of(at) == ElementForm::Token
@@ -313,7 +315,13 @@ impl Fillers for ExtWalk {
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<ExtFunctionItem>(&Off, file, words, demand, rows)
+        ryo_language::FillDispatch::filled(
+            &ExtFunctionItem { instruments: Off },
+            file,
+            words,
+            demand,
+            rows,
+        )
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {

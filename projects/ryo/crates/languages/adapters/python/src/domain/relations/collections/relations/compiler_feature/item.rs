@@ -1,7 +1,7 @@
 //! Project the frontend-owned module flag; no linter visitation or source-order snapshots.
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::types::PythonWalk;
+use crate::types::IndexedFile;
 
 use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_DISABLED,
@@ -9,7 +9,17 @@ use crate::domain::syntax::constants::{
 };
 use ryo_language::{PropertyText, TreeText as _};
 /// Read one explicit Python future-annotations flag, independent of native deferred annotations.
-pub(crate) struct CompilerFeatureItem<I>(core::marker::PhantomData<I>);
+pub(crate) struct CompilerFeatureItem<I> {
+    /// Recorder selected by the worker.
+    instruments: I,
+}
+
+impl<I> CompilerFeatureItem<I> {
+    /// Bind the reader at worker construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 /// Decode only the centralized syntax property vocabulary; missing/invalid remains unknown.
 pub(crate) fn feature_flag(mode: PropertyText<'_>) -> Option<ryo_language::Flag> {
     match mode {
@@ -24,7 +34,7 @@ pub(crate) fn feature_flag(mode: PropertyText<'_>) -> Option<ryo_language::Flag>
 
 // The engine fills `compiler-feature` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    CompilerFeatureItem<I> => ryo_language::CompilerFeature, walk(PythonWalk<I>) |file, words, rows| {
+    CompilerFeatureItem<I> => ryo_language::CompilerFeature, file<'f>(IndexedFile<'f, I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::CompilerFeature as ryo_language::RelationsItem>::Row;
         let memo = &mut file.model.words.get_mut().fixed;

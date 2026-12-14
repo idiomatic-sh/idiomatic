@@ -2,7 +2,7 @@
 //! a docstring, a string the language reads as `__doc__`, which is a `string_literal` row and no comment.
 
 use crate::domain::layout_facts::interface::LayoutFacts as _;
-use crate::types::PythonWalk;
+use crate::types::IndexedFile;
 
 use crate::domain::token_links::types::TokenAt;
 
@@ -24,13 +24,15 @@ impl<I, G> CommentItem<I, G> {
 }
 
 impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServicePort>
-    crate::domain::model_view::interface::PythonFill<PythonWalk<I>> for CommentItem<I, G>
+    ryo_language::FillItem for CommentItem<I, G>
 {
+    type Instruments = I;
+    type File<'f> = IndexedFile<'f, I>;
     type Relation = ryo_language::Comment;
     ryo_language::fills! {
         method CommentItem, self, kit = &self.instruments;
         fn fill(
-            file: &mut <PythonWalk<I> as ryo_language::Fillers>::File<'_>,
+            file: &mut Self::File<'_>,
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::CommentRow>,
         ) {

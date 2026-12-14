@@ -4,16 +4,16 @@ use crate::screen_fixture::DEMO_IDENTIFIERS;
 use instrumentation::Instruments;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
-    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FilePath,
-    FileProject, FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, Fillers,
-    FixedNames, Function, FunctionRow, IdentifierTest as _, Intern as _, KindBits, LanguageBuild,
-    LanguageConnection, ManifestName, Missing, NO_FIELD, NameText, NumberedWalk, ObservedEntries,
-    ObservedEntryState, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
-    PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
-    ProjectSearchScope, ProjectUse, Recognition, Relation, ReportText, Resolved, Rows,
-    SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage,
-    TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, ElementForm,
+    Expansions, FieldNames, FileCompleteness, FilePath, FileProject, FileRelation, FileTree,
+    FileTreeWriter, Fill, FillCompleteness, Fillers, FixedNames, Function, FunctionRow,
+    IdentifierTest as _, Intern as _, KindBits, LanguageBuild, LanguageConnection, ManifestName,
+    Missing, NO_FIELD, NameText, NumberedWalk, ObservedEntries, ObservedEntryState, Offset,
+    OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectEngine,
+    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse,
+    Recognition, Relation, ReportText, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords,
+    Symbol, SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _,
+    UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_relations::{
     Description as _, DescriptionService, FileId, LanguageName, Provenance, RowWriter,
@@ -55,10 +55,12 @@ pub(crate) struct DemoFileState<'f, I> {
 }
 
 /// Filler writing `FunctionRow`s from `KIND_FUNC` tokens, plus scenario overrides by path.
-struct DemoFunctionItem<I>(core::marker::PhantomData<I>);
+struct DemoFunctionItem<'a, I> {
+    instruments: &'a I,
+}
 
 ryo_language::fills! {
-    DemoFunctionItem<I> => Function, walk(DemoWalk<I>) |file, words, rows| {
+    DemoFunctionItem<'_, I> => Function, file<'f>(<DemoWalk<I> as Fillers>::File<'f>) |file, words, rows| {
         if file.path == "src/fault_span.ext" {
             let sym = Symbol::from(u32::from(words.intern(TextBytes::from(&b"bad_span"[..]))));
             rows.write(FunctionRow {
@@ -140,7 +142,15 @@ impl<I: Instruments> Fillers for DemoWalk<I> {
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<DemoFunctionItem<I>>(&self.0, file, words, demand, rows)
+        ryo_language::FillDispatch::filled(
+            &DemoFunctionItem {
+                instruments: &self.0,
+            },
+            file,
+            words,
+            demand,
+            rows,
+        )
     }
 
     fn completeness(file: &Self::File<'_>) -> FileCompleteness {

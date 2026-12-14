@@ -54,10 +54,12 @@ pub(crate) fn fake_walk() -> TypeScriptWalk<
         WalkQuietInstruments,
         impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
         impl crate::domain::fact_notes::interface::FactNotesServicePort,
+        impl super::use_case::RelationReadersServicePort<WalkQuietInstruments>,
     >,
 > {
     TypeScriptWalk {
         ports: WalkPorts {
+            readers: crate::factory::relation_readers(&WalkQuietInstruments),
             language: crate::domain::language::factory::new(WalkQuietInstruments),
             views: FileViewService.opener(WalkQuietInstruments),
             syntax: SyntaxFake,

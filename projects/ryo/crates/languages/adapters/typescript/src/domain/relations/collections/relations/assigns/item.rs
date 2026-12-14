@@ -2,7 +2,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TypeScriptWalk;
+use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::nodes::types::Node;
@@ -11,11 +11,21 @@ use crate::domain::scopes::service::ScopesService;
 use crate::domain::syntax::types::Kind;
 
 /// Reads the `assigns` rows of one TypeScript file from its syntax tree.
-pub(crate) struct AssignsItem<I>(core::marker::PhantomData<I>);
+pub(crate) struct AssignsItem<I> {
+    /// Recorder selected by the worker.
+    instruments: I,
+}
+
+impl<I> AssignsItem<I> {
+    /// Bind the reader at worker construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 // The engine fills `assigns` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    AssignsItem<I> => ryo_language::Assigns, walk(TypeScriptWalk<I>) |file, _words, rows| {
+    AssignsItem<I> => ryo_language::Assigns, file<'f>(TypeScriptFile<'f, I>) |file, _words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::Assigns as ryo_language::RelationsItem>::Row;
         let file = &*file;

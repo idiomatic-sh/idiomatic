@@ -59,11 +59,16 @@ impl<I: Instruments> SyntaxOutboundPort<I> for FailingSyntax {
 #[must_use = "constructs a walk wired with a failing syntax double and measuring kit"]
 pub(crate) fn failing_walk_with<I>(
     instruments: I,
-) -> TomlWalk<WalkPorts<FailingSyntax, I, impl ryo_language::walk::interface::LanguageServicePort>, I>
+) -> TomlWalk<
+    WalkPorts<FailingSyntax, I, impl ryo_language::walk::interface::LanguageServicePort>,
+    I,
+    impl crate::inbound::use_cases::walk::service::RelationReaders<I>,
+>
 where
     I: Instruments,
 {
     TomlWalk {
+        readers: crate::factory::build_readers(instruments.clone()),
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language: crate::domain::language::factory::new(instruments.clone()),
@@ -78,8 +83,10 @@ where
 pub(crate) fn failing_walk() -> TomlWalk<
     WalkPorts<FailingSyntax, QuietKit, impl ryo_language::walk::interface::LanguageServicePort>,
     QuietKit,
+    impl crate::inbound::use_cases::walk::service::RelationReaders<QuietKit>,
 > {
     TomlWalk {
+        readers: crate::factory::build_readers(QuietKit),
         views: FileViewService.opener(QuietKit),
         ports: WalkPorts {
             language: crate::domain::language::factory::new(QuietKit),

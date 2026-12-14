@@ -20,7 +20,10 @@ impl<I, D> {{ member | pascal }}Item<I, D> {
     }
 }
 
-impl<I: Instruments, D> FillItem for {{ member | pascal }}Item<I, D> {
+impl<I, D> FillItem for {{ member | pascal }}Item<I, D>
+where
+    I: Instruments,
+{
     type Instruments = I;
     type Relation = CatalogRelation;
     type File<'a> = RelationFile<'a, I>;

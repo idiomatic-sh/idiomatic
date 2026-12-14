@@ -14,7 +14,7 @@ use crate::domain::unresolved_names::types::Unresolved;
 use crate::domain::nodes::types::Node;
 
 use crate::domain::syntax::types::Kind;
-use crate::types::PythonWalk;
+use crate::types::IndexedFile;
 
 use crate::domain::model_view::types::ModelPart;
 
@@ -39,13 +39,15 @@ impl<I, G> StaticCallItem<I, G> {
 }
 
 impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServicePort>
-    crate::domain::model_view::interface::PythonFill<PythonWalk<I>> for StaticCallItem<I, G>
+    ryo_language::FillItem for StaticCallItem<I, G>
 {
+    type Instruments = I;
+    type File<'f> = IndexedFile<'f, I>;
     type Relation = ryo_language::StaticCall;
     ryo_language::fills! {
         method StaticCallItem, self, kit = &self.instruments;
         fn fill(
-            file: &mut <PythonWalk<I> as ryo_language::Fillers>::File<'_>,
+            file: &mut Self::File<'_>,
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::StaticCallRow>,
         ) {

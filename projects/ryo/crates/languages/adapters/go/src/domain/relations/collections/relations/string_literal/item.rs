@@ -5,8 +5,8 @@
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 
-use crate::domain::file_view::interface::FillItem;
 use crate::domain::go_names::interface::WriteNames;
+use ryo_language::FillItem;
 use ryo_language::StringLiteral;
 
 /// The reader the `parse` contract hands the `string_literal` relation to, which reads its rows from a file's tree.
@@ -26,14 +26,16 @@ impl<I, R> StringLiteralItem<I, R> {
     }
 }
 
-impl<I: ryo_language::Instruments, R: WriteNames + Send + Sync + 'static> FillItem<I>
+impl<I: ryo_language::Instruments, R: WriteNames + Send + Sync + 'static> FillItem
     for StringLiteralItem<I, R>
 {
+    type Instruments = I;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
     type Relation = StringLiteral;
     ryo_language::fills! {
         method StringLiteralItem, self, kit = &self.instruments;
         fn fill(
-            file: &mut crate::domain::file_view::types::GoFile<'_, I>,
+            file: &mut Self::File<'_>,
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::StringLiteralRow>,
         ) {

@@ -11,7 +11,7 @@ use crate::domain::nodes::types::Node;
 use ryo_language::TreeRead as _;
 
 use crate::domain::syntax::types::Kind;
-use crate::types::PythonWalk;
+use crate::types::IndexedFile;
 
 use crate::domain::literal_facts::types::StringValue;
 
@@ -36,13 +36,15 @@ impl<I, G> AssignsItem<I, G> {
 }
 
 impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServicePort>
-    crate::domain::model_view::interface::PythonFill<PythonWalk<I>> for AssignsItem<I, G>
+    ryo_language::FillItem for AssignsItem<I, G>
 {
+    type Instruments = I;
+    type File<'f> = IndexedFile<'f, I>;
     type Relation = ryo_language::Assigns;
     ryo_language::fills! {
         method AssignsItem, self, kit = &self.instruments;
         fn fill(
-            file: &mut <PythonWalk<I> as ryo_language::Fillers>::File<'_>,
+            file: &mut Self::File<'_>,
             _words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::AssignsRow>,
         ) {

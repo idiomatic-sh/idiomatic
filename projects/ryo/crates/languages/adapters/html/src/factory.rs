@@ -23,6 +23,26 @@ where
     move || build_worker(instruments.clone(), language(instruments.clone()))
 }
 
+/// Bind every reader to the worker's measuring kit.
+pub(crate) fn build_readers<I>(
+    instruments: I,
+) -> impl crate::inbound::use_cases::walk::service::RelationReaders<I>
+where
+    I: Instruments,
+{
+    use crate::domain::relations::collections::relations;
+    crate::inbound::use_cases::walk::service::Readers {
+        comment: relations::comment::factory::new(instruments.clone()),
+        defines: relations::defines::factory::new(instruments.clone()),
+        prose: relations::prose::factory::new(instruments.clone()),
+        reference: relations::reference::factory::new(instruments.clone()),
+        scope: relations::scope::factory::new(instruments.clone()),
+        source_location: relations::source_location::factory::new(instruments.clone()),
+        string_literal: relations::string_literal::factory::new(instruments.clone()),
+        syntax_error: relations::syntax_error::factory::new(instruments),
+    }
+}
+
 /// Builds the concrete HTML walk wired with its parser and measuring kit.
 pub(crate) fn build_worker<I>(
     instruments: I,
@@ -30,11 +50,13 @@ pub(crate) fn build_worker<I>(
 ) -> HtmlWalk<
     WalkPorts<impl SyntaxOutboundPort, I, impl ryo_language::walk::interface::LanguageServicePort>,
     I,
+    impl crate::inbound::use_cases::walk::service::RelationReaders<I>,
 >
 where
     I: Instruments,
 {
     HtmlWalk {
+        readers: build_readers(instruments.clone()),
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language,

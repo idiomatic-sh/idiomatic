@@ -2,26 +2,8 @@
 
 use super::types::{FileParts, RustFile, VisitScope};
 use ryo_language::{
-    ByteSlice, CatalogMembership, Dictionary, Elements, Position, RelationsItem, Rows, Symbol,
-    Symbols,
+    ByteSlice, Dictionary, Elements, FillItem, Instruments, Position, Symbol, Symbols,
 };
-
-/// Per-relation filler implemented by every Rust relation item over `FileParts`.
-pub(crate) trait RustFill
-where
-    CatalogMembership: From<[Self::Relation; 0]>,
-{
-    /// Catalog relation filled by this item.
-    type Relation: RelationsItem;
-
-    /// Fills `rows` from `file`, interning any derived text in `words`.
-    fn fill(
-        &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-    );
-}
 
 /// Operations over a walked Rust file view.
 pub(crate) trait FileViewServicePort {
@@ -45,7 +27,7 @@ pub(crate) trait FileViewServicePort {
         value: Symbol,
         symbols: &Symbols,
         source: ByteSlice<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl Instruments>,
     ) -> Symbol;
 
     /// Lend a split view to one relation and measure its lifetime through the last row.
@@ -62,48 +44,59 @@ pub(crate) trait RelationScopeServicePort {
     fn parts(&mut self) -> FileParts<'_>;
 }
 
+/// Each getter lends a reader for this worker's recorder and any borrowed file.
+macro_rules! reader {
+    ($kit:ident, $relation:ident) => {
+        impl for<'a> FillItem<
+            Instruments = $kit,
+            Relation = ryo_language::$relation,
+            File<'a> = FileParts<'a>,
+        >
+    };
+}
+
 /// Typed relation readers selected when the provider builds a worker.
-pub(crate) trait RelationReadersServicePort {
+pub(crate) trait RelationReadersServicePort<I: Instruments> {
     /// Reader for `annotates`.
-    fn annotates(&self) -> &impl RustFill<Relation = ryo_language::Annotates>;
+    fn annotates(&self) -> &reader!(I, Annotates);
     /// Reader for `assigns`.
-    fn assigns(&self) -> &impl RustFill<Relation = ryo_language::Assigns>;
+    fn assigns(&self) -> &reader!(I, Assigns);
     /// Reader for `attribute_path`.
-    fn attribute_path(&self) -> &impl RustFill<Relation = ryo_language::AttributePath>;
+    fn attribute_path(&self) -> &reader!(I, AttributePath);
     /// Reader for `call_argument`.
-    fn call_argument(&self) -> &impl RustFill<Relation = ryo_language::CallArgument>;
+    fn call_argument(&self) -> &reader!(I, CallArgument);
     /// Reader for `comment`.
-    fn comment(&self) -> &impl RustFill<Relation = ryo_language::Comment>;
+    fn comment(&self) -> &reader!(I, Comment);
     /// Reader for `decorates`.
-    fn decorates(&self) -> &impl RustFill<Relation = ryo_language::Decorates>;
+    fn decorates(&self) -> &reader!(I, Decorates);
     /// Reader for `defines`.
-    fn defines(&self) -> &impl RustFill<Relation = ryo_language::Defines>;
+    fn defines(&self) -> &reader!(I, Defines);
     /// Reader for `expression_shape`.
-    fn expression_shape(&self) -> &impl RustFill<Relation = ryo_language::ExpressionShape>;
+    fn expression_shape(&self) -> &reader!(I, ExpressionShape);
     /// Reader for `function`.
-    fn function(&self) -> &impl RustFill<Relation = ryo_language::Function>;
+    fn function(&self) -> &reader!(I, Function);
     /// Reader for `inherits`.
-    fn inherits(&self) -> &impl RustFill<Relation = ryo_language::Inherits>;
+    fn inherits(&self) -> &reader!(I, Inherits);
     /// Reader for `numeric_literal`.
-    fn numeric_literal(&self) -> &impl RustFill<Relation = ryo_language::NumericLiteral>;
+    fn numeric_literal(&self) -> &reader!(I, NumericLiteral);
     /// Reader for `parameter`.
-    fn parameter(&self) -> &impl RustFill<Relation = ryo_language::Parameter>;
+    fn parameter(&self) -> &reader!(I, Parameter);
     /// Reader for `reference`.
-    fn reference(&self) -> &impl RustFill<Relation = ryo_language::Reference>;
+    fn reference(&self) -> &reader!(I, Reference);
     /// Reader for `resolves`.
-    fn resolves(&self) -> &impl RustFill<Relation = ryo_language::Resolves>;
+    fn resolves(&self) -> &reader!(I, Resolves);
     /// Reader for `scope`.
-    fn scope(&self) -> &impl RustFill<Relation = ryo_language::Scope>;
+    fn scope(&self) -> &reader!(I, Scope);
     /// Reader for `source_location`.
-    fn source_location(&self) -> &impl RustFill<Relation = ryo_language::SourceLocation>;
+    fn source_location(&self) -> &reader!(I, SourceLocation);
     /// Reader for `static_call`.
-    fn static_call(&self) -> &impl RustFill<Relation = ryo_language::StaticCall>;
+    fn static_call(&self) -> &reader!(I, StaticCall);
     /// Reader for `static_import`.
-    fn static_import(&self) -> &impl RustFill<Relation = ryo_language::StaticImport>;
+    fn static_import(&self) -> &reader!(I, StaticImport);
     /// Reader for `string_literal`.
-    fn string_literal(&self) -> &impl RustFill<Relation = ryo_language::StringLiteral>;
+    fn string_literal(&self) -> &reader!(I, StringLiteral);
     /// Reader for `syntax_error`.
-    fn syntax_error(&self) -> &impl RustFill<Relation = ryo_language::SyntaxError>;
+    fn syntax_error(&self) -> &reader!(I, SyntaxError);
     /// Reader for `visibility`.
-    fn visibility(&self) -> &impl RustFill<Relation = ryo_language::Visibility>;
+    fn visibility(&self) -> &reader!(I, Visibility);
 }

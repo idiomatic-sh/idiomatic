@@ -1,10 +1,9 @@
 //! The `numeric_literal` relation of the language: the kind and value of each numeric literal, never its spelling; one in the
 //! arguments of a standard macro whose arguments are expressions is read there too. A sign is not part of the literal.
 
-use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::numeric_literals::interface::WriteNumbers;
-use ryo_language::{Dictionary, NumericLiteral, NumericLiteralRow, Rows};
+use ryo_language::{Dictionary, FillItem, NumericLiteral, NumericLiteralRow, Rows};
 
 /// The reader implementing the `numeric_literal` relation's rows.
 pub(crate) struct NumericLiteralItem<I, W> {
@@ -24,13 +23,15 @@ impl<I, W> NumericLiteralItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: WriteNumbers> RustFill for NumericLiteralItem<I, W> {
+impl<I: ryo_language::Instruments, W: WriteNumbers> FillItem for NumericLiteralItem<I, W> {
+    type Instruments = I;
+    type File<'a> = FileParts<'a>;
     type Relation = NumericLiteral;
 
     fn fill(
         &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary<I>,
         rows: &mut impl Rows<NumericLiteralRow>,
     ) {
         self.instruments.measure_component(
@@ -41,7 +42,7 @@ impl<I: ryo_language::Instruments, W: WriteNumbers> RustFill for NumericLiteralI
             )),
             &[],
             || {
-                self.writer.numeric_literal_rows(file, words, rows);
+                self.writer.numeric_literal_rows(file.into(), words, rows);
             },
         );
     }

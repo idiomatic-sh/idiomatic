@@ -12,12 +12,22 @@ use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
 use crate::domain::shape_facts::interface::ShapeFacts as _;
-use crate::types::PythonWalk;
+use crate::types::IndexedFile;
 
 use crate::domain::expression_shapes::constants::INCOMPLETE;
 use crate::domain::shape_facts::types::ShapeBuild;
 /// One class per original Python expression occurrence.
-pub(crate) struct ExpressionShapeItem<I>(core::marker::PhantomData<I>);
+pub(crate) struct ExpressionShapeItem<I> {
+    /// Recorder selected by the worker.
+    instruments: I,
+}
+
+impl<I> ExpressionShapeItem<I> {
+    /// Bind the reader at worker construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// Whether the parser read the whole file, so that its shapes can be told; when it did not, the relation is said read only in
 /// part.
@@ -68,7 +78,7 @@ fn shaped(
 // The engine fills `expression-shape` from the walked file: every row of the file, or the row of one expression, read from the
 // class the file's shapes give it.
 ryo_language::fills! {
-    ExpressionShapeItem<I> => ryo_language::ExpressionShape, walk(PythonWalk<I>) |file, words, rows, kit| {
+    ExpressionShapeItem<I> => ryo_language::ExpressionShape, file<'f>(IndexedFile<'f, I>) |file, words, rows, kit| {
         if told_whole(file, rows) == ryo_language::SyntaxCompleteness::Incomplete {
             return;
         }

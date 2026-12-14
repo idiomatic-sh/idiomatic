@@ -3,7 +3,7 @@
 //! and the vocabulary Rust states for the whole run.
 
 use super::use_case::{WalkFile, WalkPorts};
-use crate::domain::file_view::interface::{RelationScopeServicePort as _, RustFill as _};
+use crate::domain::file_view::interface::RelationScopeServicePort as _;
 use crate::domain::file_view::types::{FileParts, RustWalk};
 use crate::domain::labels::interface::{Labels as _, Vocabulary as _};
 use crate::domain::labels::service::LabelsService;
@@ -14,11 +14,12 @@ use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness,
-    FillExtent, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, Relation, RelationsItem,
-    Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkError, WalkVocabulary,
+    FillDispatch as _, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, Relation,
+    RelationsItem, Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkError,
+    WalkVocabulary,
 };
 
-/// Generates whole-relation `Fillers` methods delegating to `RustFill::fill`.
+/// Generates whole-relation `Fillers` methods delegating to `FillDispatch::filled`.
 macro_rules! written {
     ($( $module:ident: $relation:ident; )*) => {
         $(
@@ -34,14 +35,10 @@ macro_rules! written {
                     module_path!(), stringify!(::), stringify!($module)
                 )));
                 file.ensure_elements();
-                {
+                let answer = {
                     let mut scope = self.ports.files.fill_relation(&mut file.view);
-                    self.ports.readers.$module().fill(scope.parts(), words, rows);
-                }
-                let answer = Fill::Written(match demand {
-                    Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
-                    Demand::Key { .. } => FillExtent::Whole,
-                });
+                    self.ports.readers.$module().filled(&mut scope.parts(), words, demand, rows)
+                };
                 instruments.leave(start, &[]);
                 answer
             }
@@ -77,7 +74,7 @@ where
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
-    H: crate::domain::file_view::interface::RelationReadersServicePort + Send + Sync + 'static,
+    H: crate::domain::file_view::interface::RelationReadersServicePort<I> + Send + Sync + 'static,
     M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
     S: Send + Sync + 'static,
     N: NotesPort + 'static,

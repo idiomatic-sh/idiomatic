@@ -98,8 +98,9 @@ pub use connection::concepts::vocabulary::types::{
 pub use connection::constants::UNRENDERED_LANGUAGE_REASON;
 pub use connection::errors::{ProjectError, WalkError};
 pub use connection::interface::{
-    Connection, FactSource, FileNotes, FillItem, Fillers, KeyedFillItem, NamedFills, NamedWriter,
-    NoSyntaxRenderer, ParsedNoteWriter, SourceNoteWriter, SyntaxRenderer,
+    Connection, FactSource, FileNotes, FillDispatch, FillItem, Fillers, KeyedFillDispatch,
+    KeyedFillItem, NamedFills, NamedWriter, NoSyntaxRenderer, ParsedNoteWriter, SourceNoteWriter,
+    SyntaxRenderer,
 };
 pub use connection::service::ConnectionService;
 pub use connection::types::{

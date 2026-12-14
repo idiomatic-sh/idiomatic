@@ -6,7 +6,7 @@ use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
-use crate::types::PythonWalk;
+use crate::types::IndexedFile;
 
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::model_view::types::PartState;
@@ -18,7 +18,17 @@ use crate::domain::token_links::types::Pairing;
 use crate::domain::token_links::types::TokenLink;
 
 /// Reads the optional lexical links between physical native tokens.
-pub(crate) struct TokenLinkItem<I>(core::marker::PhantomData<I>);
+pub(crate) struct TokenLinkItem<I> {
+    /// Recorder selected by the worker.
+    instruments: I,
+}
+
+impl<I> TokenLinkItem<I> {
+    /// Bind the reader at worker construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// One row of the relation: a link between two tokens, its kind written by its handle.
 fn link_row(
@@ -72,7 +82,7 @@ fn indexed(
 // The engine fills `token-link` from the walked file: every row of the file in one pass over its tokens, or the links from or
 // to one token, read from what each token is linked to.
 ryo_language::fills! {
-    TokenLinkItem<I> => ryo_language::TokenLink, walk(PythonWalk<I>) |file, words, rows| {
+    TokenLinkItem<I> => ryo_language::TokenLink, file<'f>(IndexedFile<'f, I>) |file, words, rows| {
         let syntax = file.syntax;
         let memo = &mut file.model.words.get_mut().fixed;
         let pairing = file.layout.token_links(&syntax, &mut file.buffers.brackets, &mut |link| {

@@ -3,7 +3,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{ElementText, JsonWalk};
+use crate::domain::file_view::types::{ElementText, FileViews, JsonFile};
 use crate::domain::relations::constants::UNDECODED;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Keyness, Kind};
@@ -13,10 +13,20 @@ use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::{Flag, Missing, RelationsItem, ReportText, StringLiteral, TreeRead as _};
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct StringLiteralItem<I>(std::marker::PhantomData<I>);
+pub(super) struct StringLiteralItem<I> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+}
+
+impl<I> StringLiteralItem<I> {
+    /// Bind the measuring kit selected by the provider.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 ryo_language::fills! {
-    StringLiteralItem<I> => StringLiteral, walk(JsonWalk<(), I>) |file, words, rows| {
+    StringLiteralItem<I> => StringLiteral, file<'f>(JsonFile<'f, FileViews<I>, I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <StringLiteral as RelationsItem>::Row;
         let syntax = file.syntax;

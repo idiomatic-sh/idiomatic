@@ -6,7 +6,6 @@ use super::types::{Decodings, Syntax};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
-use crate::domain::relations::collections::relations::comment::item::CommentItem;
 use crate::domain::relations::collections::relations::fixtures::contract::check;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
@@ -92,8 +91,8 @@ fn subject(scenario: Input) -> Value {
                 && FileViewService.written(&syntax, child) == NameText::from("/* hi */")
                 && FileViewService.decoded(&syntax, child) == Some(NameText::from(" hi "))
                 && FileViewService.span_at(&syntax, child).end == Offset::from(8_u32);
-            let answer = reading::<CommentItem<crate::fixtures::contract::QuietKit>>("/* hi */");
-            check::<CommentItem<crate::fixtures::contract::QuietKit>>(&answer);
+            let answer = reading::<ryo_language::Comment>("/* hi */");
+            check::<ryo_language::Comment>(&answer);
             if ok { "ok" } else { "mismatch" }
         }
         Scenario::InternWord => {

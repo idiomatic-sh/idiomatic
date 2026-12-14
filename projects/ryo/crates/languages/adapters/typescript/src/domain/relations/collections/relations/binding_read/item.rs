@@ -5,7 +5,7 @@ use crate::domain::bindings::interface::Bindings as _;
 use crate::domain::bindings::service::BindingsService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TypeScriptWalk;
+use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::nodes::types::Node;
@@ -17,11 +17,21 @@ use crate::domain::syntax_reading::service::SyntaxReadingService;
 use ryo_language::Integer;
 
 /// Reads the `binding_read` rows of one TypeScript file from its syntax tree.
-pub(crate) struct BindingReadItem<I>(core::marker::PhantomData<I>);
+pub(crate) struct BindingReadItem<I> {
+    /// Recorder selected by the worker.
+    instruments: I,
+}
+
+impl<I> BindingReadItem<I> {
+    /// Bind the reader at worker construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 // The engine fills `binding-read` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    BindingReadItem<I> => ryo_language::BindingRead, walk(TypeScriptWalk<I>) |file, words, rows, kit| {
+    BindingReadItem<I> => ryo_language::BindingRead, file<'f>(TypeScriptFile<'f, I>) |file, words, rows, kit| {
         /// One row of the relation.
         type Row = <ryo_language::BindingRead as ryo_language::RelationsItem>::Row;
         let file = &*file;

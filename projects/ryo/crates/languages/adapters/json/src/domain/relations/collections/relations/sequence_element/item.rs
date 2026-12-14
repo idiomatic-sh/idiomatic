@@ -3,7 +3,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{JsonWalk, ModelledFile};
+use crate::domain::file_view::types::{FileViews, JsonFile, ModelledFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -13,10 +13,20 @@ use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::{NO_SYMBOL, RelationsItem, SequenceElement, TreeRead as _};
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct SequenceElementItem<I>(std::marker::PhantomData<I>);
+pub(super) struct SequenceElementItem<I> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+}
+
+impl<I> SequenceElementItem<I> {
+    /// Bind the measuring kit selected by the provider.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 ryo_language::fills! {
-    SequenceElementItem<I> => SequenceElement, walk(JsonWalk<(), I>) |file, words, rows| {
+    SequenceElementItem<I> => SequenceElement, file<'f>(JsonFile<'f, FileViews<I>, I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <SequenceElement as RelationsItem>::Row;
         let ModelledFile { model, syntax } = WalkedValuesService.modelled(file);

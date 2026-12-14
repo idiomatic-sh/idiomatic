@@ -4,8 +4,8 @@
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 
-use crate::domain::file_view::interface::FillItem;
 use crate::domain::go_names::interface::WriteNames;
+use ryo_language::FillItem;
 use ryo_language::StaticCall;
 
 /// The reader the `parse` contract hands the `static_call` relation to, which reads its rows from a file's tree.
@@ -25,14 +25,16 @@ impl<I, R> StaticCallItem<I, R> {
     }
 }
 
-impl<I: ryo_language::Instruments, R: WriteNames + Send + Sync + 'static> FillItem<I>
+impl<I: ryo_language::Instruments, R: WriteNames + Send + Sync + 'static> FillItem
     for StaticCallItem<I, R>
 {
+    type Instruments = I;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
     type Relation = StaticCall;
     ryo_language::fills! {
         method StaticCallItem, self, kit = &self.instruments;
         fn fill(
-            file: &mut crate::domain::file_view::types::GoFile<'_, I>,
+            file: &mut Self::File<'_>,
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::StaticCallRow>,
         ) {

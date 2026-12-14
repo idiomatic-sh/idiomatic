@@ -50,10 +50,10 @@ impl Fillers for DuplicateKeyWalk {
     }
 }
 
-struct DuplicateKeyItem;
+struct DuplicateKeyItem<I> { instruments: I }
 
 ryo_language::fills! {
-    DuplicateKeyItem => TokenLink, walk(DuplicateKeyWalk) |_file, _words, _rows| {}
+    DuplicateKeyItem<I> => TokenLink, file<'f>(<DuplicateKeyWalk as ryo_language::Fillers>::File<'f>) |_file, _words, _rows| {}
     key(Column::TokenLink(TokenLinkColumn::Source)) |_file, _words, _key, _rows| {}
     key(Column::TokenLink(TokenLinkColumn::Source)) |_file, _words, _key, _rows| {}
 }

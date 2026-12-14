@@ -1,3 +1,4 @@
 //! The `string_literal` relation item.
 
-pub(crate) mod item;
+pub(crate) mod factory;
+mod item;

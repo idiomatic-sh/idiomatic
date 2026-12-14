@@ -1,7 +1,7 @@
 //! The `expression_shape` relation of the language: each node under the file's root and the class of nodes structurally equal to
 //! it, from the file's shapes. The root is the file, which no other node equals.
 
-use crate::domain::file_view::interface::{FileViewServicePort, RustFill};
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::rust_shapes::interface::RustShapes;
@@ -9,8 +9,8 @@ use crate::domain::syntax::constants::SHAPES_INCOMPLETE;
 use crate::domain::syntax::service::{end, is_token, kind_bits, start};
 use crate::domain::syntax::types::{Kind, Leaf};
 use ryo_language::{
-    ByteSpan, Cells, Dictionary, ElementReads, ExpressionShape, ExpressionShapeRow, Missing,
-    ReportText, Rows, ShapeClass, Shapes,
+    ByteSpan, Cells, Dictionary, ElementReads, ExpressionShape, ExpressionShapeRow, FillItem,
+    Missing, ReportText, Rows, ShapeClass, Shapes,
 };
 
 /// The reader implementing the `expression_shape` relation's rows; a tree the parser could not read completely gives none.
@@ -57,14 +57,16 @@ impl<
     E: ElementReads,
     C: Cells,
     K: Shapes,
-> RustFill for ExpressionShapeItem<I, V, H, E, C, K>
+> FillItem for ExpressionShapeItem<I, V, H, E, C, K>
 {
+    type Instruments = I;
+    type File<'a> = FileParts<'a>;
     type Relation = ExpressionShape;
 
     fn fill(
         &self,
-        file: FileParts<'_>,
-        _words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut Self::File<'_>,
+        _words: &mut Dictionary<I>,
         rows: &mut impl Rows<ExpressionShapeRow>,
     ) {
         self.instruments.measure_component(
@@ -79,7 +81,7 @@ impl<
                     tree,
                     symbols,
                     model,
-                } = file;
+                } = FileParts::from(file);
                 let root_kind = kind_bits(Kind::Node(Node::SourceFile));
                 for at in self.view.visited(tree.elements, VisitScope::OwnOnly) {
                     if self.elements.kind_at(tree.elements, at) != root_kind {

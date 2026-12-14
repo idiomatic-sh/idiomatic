@@ -4,7 +4,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{JsonWalk, ModelledFile};
+use crate::domain::file_view::types::{FileViews, JsonFile, ModelledFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -13,10 +13,20 @@ use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::{Mapping, RelationsItem, TreeRead as _};
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct MappingItem<I>(std::marker::PhantomData<I>);
+pub(super) struct MappingItem<I> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+}
+
+impl<I> MappingItem<I> {
+    /// Bind the measuring kit selected by the provider.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 ryo_language::fills! {
-    MappingItem<I> => Mapping, walk(JsonWalk<(), I>) |file, _words, rows| {
+    MappingItem<I> => Mapping, file<'f>(JsonFile<'f, FileViews<I>, I>) |file, _words, rows| {
         /// One row of the relation.
         type Row = <Mapping as RelationsItem>::Row;
         let ModelledFile { model, syntax } = WalkedValuesService.modelled(file);

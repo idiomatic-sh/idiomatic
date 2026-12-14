@@ -8,7 +8,7 @@ use crate::domain::node::interface::NodeIndexServicePort as _;
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
-use crate::types::PythonWalk;
+use crate::types::IndexedFile;
 
 use crate::domain::key_facts::types::KeyBuild;
 use crate::domain::model_view::types::PartState;
@@ -17,7 +17,17 @@ use crate::domain::key_facts::constants::INCOMPLETE;
 use crate::domain::node::types::SyntaxFile;
 
 /// Reads one source's supported constant-expression keys.
-pub(crate) struct ConstantKeyItem<I>(core::marker::PhantomData<I>);
+pub(crate) struct ConstantKeyItem<I> {
+    /// Recorder selected by the worker.
+    instruments: I,
+}
+
+impl<I> ConstantKeyItem<I> {
+    /// Bind the reader at worker construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// Says the relation is read only in part when the parser did not read the whole file: a constant may be missing.
 fn told_incomplete(
@@ -83,7 +93,7 @@ pub(crate) fn keyed_constants(
 // The engine fills `constant-key` from the walked file: every row of the file, or the row of one constant, read from the class
 // the file's keys give it.
 ryo_language::fills! {
-    ConstantKeyItem<I> => ryo_language::ConstantKey, walk(PythonWalk<I>) |file, words, rows| {
+    ConstantKeyItem<I> => ryo_language::ConstantKey, file<'f>(IndexedFile<'f, I>) |file, words, rows| {
         keyed_constants(file, words);
         if file.buffers.keys.state == KeyTableState::Partial {
             rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);

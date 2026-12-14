@@ -2,8 +2,8 @@
 //! the name and the string, owned by the function it is in or the file's start. Each name is paired with the value at its place.
 
 use crate::domain::definitions::interface::Definitions;
-use crate::domain::file_view::interface::FillItem;
 use ryo_language::Assigns;
+use ryo_language::FillItem;
 
 /// The reader the `parse` contract hands the `assigns` relation to, which reads its rows from a file's tree.
 pub(super) struct AssignsItem<I, R> {
@@ -22,14 +22,16 @@ impl<I, R> AssignsItem<I, R> {
     }
 }
 
-impl<I: ryo_language::Instruments, R: Definitions + Send + Sync + 'static> FillItem<I>
+impl<I: ryo_language::Instruments, R: Definitions + Send + Sync + 'static> FillItem
     for AssignsItem<I, R>
 {
+    type Instruments = I;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
     type Relation = Assigns;
     ryo_language::fills! {
         method AssignsItem, self, kit = &self.instruments;
         fn fill(
-            file: &mut crate::domain::file_view::types::GoFile<'_, I>,
+            file: &mut Self::File<'_>,
             _words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::AssignsRow>,
         ) {

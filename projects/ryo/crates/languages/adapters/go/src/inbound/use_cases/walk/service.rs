@@ -5,7 +5,6 @@
 use super::use_case::RelationReadersServicePort;
 use super::use_case::{WalkNotes, WalkPorts};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::FillItem as _;
 use crate::domain::file_view::types::{GoFile, GoWalk, GoWalkFile};
 use crate::domain::language::types::GoFileKind;
 use crate::domain::roles::interface::Roles as _;
@@ -15,7 +14,7 @@ use crate::domain::syntax::types::Kind;
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
-    FillCompleteness, FillExtent, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer,
+    FillCompleteness, FillDispatch as _, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer,
     Relation, RelationsItem, Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkVocabulary,
 };
 
@@ -34,12 +33,9 @@ macro_rules! written {
                 let start = instruments.enter(ryo_language::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($module)
                 )));
-                self.ports.readers.$module().fill(&mut file.file, words, rows);
+                let answer = self.ports.readers.$module().filled(&mut file.file, words, demand, rows);
                 instruments.leave(start, &[]);
-                Fill::Written(match demand {
-                    Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
-                    Demand::Key { .. } => FillExtent::Whole,
-                })
+                answer
             }
         )*
     };

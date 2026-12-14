@@ -2,14 +2,15 @@
 
 use ryo_language::{ByteSlice, FileId, FileTree, Offset};
 
-/// The html language as the engine walks it, over the ports `P` its walk calls. Its fillers call no port, so a `fills!` item names
-/// the language with none (`HtmlWalk`), and the same fillers serve the walk an edge composes over its ports.
+/// The worker owns its ports, file views and relation readers across visits.
 #[derive(Debug)]
-pub(crate) struct HtmlWalk<P, I> {
+pub(crate) struct HtmlWalk<P, I, R> {
+    /// Readers selected by the provider root.
+    pub(crate) readers: R,
     /// The ports the walk calls.
-    pub ports: P,
+    pub(crate) ports: P,
     /// Opens files with the instruments selected at link time.
-    pub views: FileViews<I>,
+    pub(crate) views: FileViews<I>,
 }
 
 /// Reusable text buffer for assembling section titles (`defines`) and prose runs (`prose`).

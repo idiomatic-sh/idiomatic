@@ -7,8 +7,8 @@ use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 
 use crate::domain::definitions::interface::Definitions;
-use crate::domain::file_view::interface::FillItem;
 use ryo_language::Defines;
+use ryo_language::FillItem;
 
 /// The reader the `parse` contract hands the `defines` relation to, which reads its rows from a file's tree.
 pub(super) struct DefinesItem<I, R> {
@@ -27,14 +27,16 @@ impl<I, R> DefinesItem<I, R> {
     }
 }
 
-impl<I: ryo_language::Instruments, R: Definitions + Send + Sync + 'static> FillItem<I>
+impl<I: ryo_language::Instruments, R: Definitions + Send + Sync + 'static> FillItem
     for DefinesItem<I, R>
 {
+    type Instruments = I;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
     type Relation = Defines;
     ryo_language::fills! {
         method DefinesItem, self, kit = &self.instruments;
         fn fill(
-            file: &mut crate::domain::file_view::types::GoFile<'_, I>,
+            file: &mut Self::File<'_>,
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::DefinesRow>,
         ) {

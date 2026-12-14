@@ -5,8 +5,8 @@ use super::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoi
 use super::constants::UNRENDERED_LANGUAGE_REASON;
 use super::errors::WalkError;
 use super::interface::{
-    Connection, FactSource, FileNotes, FillItem, Fillers, KeyedFillItem, NamedFills,
-    NoSyntaxRenderer, SyntaxRenderer,
+    Connection, FactSource, FileNotes, FillDispatch, FillItem, Fillers, KeyedFillDispatch,
+    KeyedFillItem, NamedFills, NoSyntaxRenderer, SyntaxRenderer,
 };
 use super::types::{
     FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, FillExtent, NamedRequest,
@@ -63,62 +63,6 @@ impl Connection for ConnectionService {
         rows: &mut impl Rows<SyntaxErrorRow>,
     ) {
         crate::author::concepts::diagnostics::service::write_rows(tree, file, words, rows);
-    }
-
-    fn filled<I>(
-        &self,
-        instruments: &impl Instruments,
-        file: &mut <I::Walk as Fillers>::File<'_>,
-        words: &mut Dictionary<<I::Walk as Fillers>::Instruments>,
-        demand: &Demand,
-        rows: &mut impl Rows<<I::Relation as RelationsItem>::Row>,
-    ) -> Fill
-    where
-        I: FillItem,
-        CatalogMembership: From<[I::Relation; 0]>,
-    {
-        I::fill(instruments, file, words, rows);
-        Fill::Written(match demand {
-            Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
-            Demand::Key { .. } => FillExtent::Whole,
-        })
-    }
-
-    fn filled_keyed<I>(
-        &self,
-        instruments: &impl Instruments,
-        file: &mut <I::Walk as Fillers>::File<'_>,
-        words: &mut Dictionary<<I::Walk as Fillers>::Instruments>,
-        demand: &Demand,
-        rows: &mut impl Rows<<I::Relation as RelationsItem>::Row>,
-    ) -> Fill
-    where
-        I: KeyedFillItem,
-        CatalogMembership: From<[I::Relation; 0]>,
-    {
-        match demand {
-            Demand::Key { column, key } => {
-                let relation_columns = CatalogService.columns(I::Relation::relation());
-                let matched = match usize::try_from(u32::from(*column)) {
-                    Ok(ordinal) => relation_columns
-                        .get(ordinal)
-                        .copied()
-                        .filter(|col| I::KEYS.contains(col)),
-                    Err(_) => None,
-                };
-                if let Some(col) = matched {
-                    I::fill_key(instruments, file, words, col, *key, rows);
-                    Fill::Written(FillExtent::Asked)
-                } else {
-                    I::fill(instruments, file, words, rows);
-                    Fill::Written(FillExtent::Whole)
-                }
-            }
-            Demand::Columns(_) | Demand::Exists => {
-                I::fill(instruments, file, words, rows);
-                Fill::Written(FillExtent::Asked)
-            }
-        }
     }
 }
 
@@ -344,4 +288,60 @@ macro_rules! link {
             )
         }
     };
+}
+
+impl<T: FillItem> FillDispatch for T
+where
+    CatalogMembership: From<[T::Relation; 0]>,
+{
+    fn filled(
+        &self,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary<Self::Instruments>,
+        demand: &Demand,
+        rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+    ) -> Fill {
+        self.fill(file, words, rows);
+        Fill::Written(match demand {
+            Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
+            Demand::Key { .. } => FillExtent::Whole,
+        })
+    }
+}
+
+impl<T: KeyedFillItem> KeyedFillDispatch for T
+where
+    CatalogMembership: From<[T::Relation; 0]>,
+{
+    fn filled_keyed(
+        &self,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary<Self::Instruments>,
+        demand: &Demand,
+        rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+    ) -> Fill {
+        match demand {
+            Demand::Key { column, key } => {
+                let relation_columns = CatalogService.columns(Self::Relation::relation());
+                let matched = match usize::try_from(u32::from(*column)) {
+                    Ok(ordinal) => relation_columns
+                        .get(ordinal)
+                        .copied()
+                        .filter(|col| Self::KEYS.contains(col)),
+                    Err(_) => None,
+                };
+                if let Some(col) = matched {
+                    self.fill_key(file, words, col, *key, rows);
+                    Fill::Written(FillExtent::Asked)
+                } else {
+                    self.fill(file, words, rows);
+                    Fill::Written(FillExtent::Whole)
+                }
+            }
+            Demand::Columns(_) | Demand::Exists => {
+                self.fill(file, words, rows);
+                Fill::Written(FillExtent::Asked)
+            }
+        }
+    }
 }

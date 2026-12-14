@@ -3,9 +3,9 @@
 //! The walk reads `go.mod` directly and uses the syntax port for Go source files.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::{FileView, FillItem, OpenFile as _};
+use crate::domain::file_view::interface::{FileView, OpenFile as _};
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{GoFillScratch, GoWalk, GoWalkFile};
+use crate::domain::file_view::types::{GoFile, GoFillScratch, GoWalk, GoWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::language::types::GoFileKind;
 use crate::domain::modfile::interface::Modfile as _;
@@ -23,8 +23,8 @@ use ryo_language::walk::interface::{
     LanguageServicePort, WalkProviderServicePort, WalkScratch, WalkUseCase,
 };
 use ryo_language::{
-    Count, CountName, Expansions, FieldRequest, FileRelation, FileTreeWriter, Instruments,
-    MeasurementCount, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
+    Count, CountName, Expansions, FieldRequest, FileRelation, FileTreeWriter, FillItem,
+    Instruments, MeasurementCount, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
     ParsedVisitServicePort, PointName, ProjectUse, Recognition, Relation, SkippedDirectory,
     SourcePath, SourceWords, UnknownName, WalkError, WalkRequest, count_from_le_bytes,
 };
@@ -278,7 +278,11 @@ macro_rules! readers {
         pub(crate) trait RelationReadersServicePort<I: Instruments>: Send + Sync + 'static {
             $(
                 #[doc = concat!("Reader for ", stringify!($relation), ".")]
-                fn $name(&self) -> &impl FillItem<I, Relation = ryo_language::$relation>;
+                fn $name(&self) -> &impl for<'a> FillItem<
+                    Instruments = I,
+                    Relation = ryo_language::$relation,
+                    File<'a> = GoFile<'a, I>,
+                >;
             )*
         }
 
@@ -293,10 +297,18 @@ macro_rules! readers {
         impl<I, $($relation),*> RelationReadersServicePort<I> for RelationReaders<$($relation),*>
         where
             I: Instruments,
-            $($relation: FillItem<I, Relation = ryo_language::$relation>),*
+            $($relation: for<'a> FillItem<
+                    Instruments = I,
+                    Relation = ryo_language::$relation,
+                    File<'a> = GoFile<'a, I>,
+                > + Send + Sync + 'static),*
         {
             $(
-                fn $name(&self) -> &impl FillItem<I, Relation = ryo_language::$relation> {
+                fn $name(&self) -> &impl for<'a> FillItem<
+                    Instruments = I,
+                    Relation = ryo_language::$relation,
+                    File<'a> = GoFile<'a, I>,
+                > {
                     &self.$name
                 }
             )*

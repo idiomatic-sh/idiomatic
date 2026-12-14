@@ -2,7 +2,6 @@
 //! relation collection fixtures, and `ProjectUseCase` behavior.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::relations::collections::relations::comment::item::CommentItem;
 use crate::domain::relations::collections::relations::fixtures::contract::check;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading::reading;
@@ -134,7 +133,7 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
             })
         }
         Scenario::Fixtures => {
-            check::<CommentItem<QuietKit>>(&reading::<CommentItem<QuietKit>>("# hello\n"));
+            check::<ryo_language::Comment>(&reading::<ryo_language::Comment>("# hello\n"));
             let fixtures = crate::fixtures::expected();
             let shape_ok = match fixtures.shape {
                 Some(crate::fixtures::contract::Shape::Walk(walk)) => {

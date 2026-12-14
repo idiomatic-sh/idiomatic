@@ -1,12 +1,16 @@
 //! Construct this worker's `function` reader.
-use crate::domain::file_view::interface::FillItem;
+use crate::domain::file_view::types::GoFile;
 use crate::domain::signatures::interface::WriteSignatures;
+use ryo_language::FillItem;
 
 /// Bind the worker's reader for this relation.
 pub(crate) fn new<I>(
     instruments: I,
     reader: impl WriteSignatures + Send + Sync + 'static,
-) -> impl FillItem<I, Relation = ryo_language::Function>
+) -> impl for<'a> FillItem<Instruments = I, Relation = ryo_language::Function, File<'a> = GoFile<'a, I>>
++ Send
++ Sync
++ 'static
 where
     I: ryo_language::Instruments,
 {

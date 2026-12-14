@@ -1,6 +1,6 @@
 //! Emit parser-normalized spelling without changing lossless source tokens.
 use crate::domain::node::interface::WriteNode as _;
-use crate::types::PythonWalk;
+use crate::types::IndexedFile;
 
 /// Python lexical identifier occurrences.
 pub(crate) struct IdentifierItem<I, G> {
@@ -18,13 +18,15 @@ impl<I, G> IdentifierItem<I, G> {
 }
 
 impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServicePort>
-    crate::domain::model_view::interface::PythonFill<PythonWalk<I>> for IdentifierItem<I, G>
+    ryo_language::FillItem for IdentifierItem<I, G>
 {
+    type Instruments = I;
+    type File<'f> = IndexedFile<'f, I>;
     type Relation = ryo_language::Identifier;
     ryo_language::fills! {
         method IdentifierItem, self, kit = &self.instruments;
         fn fill(
-            file: &mut <PythonWalk<I> as ryo_language::Fillers>::File<'_>,
+            file: &mut Self::File<'_>,
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::IdentifierRow>,
         ) {

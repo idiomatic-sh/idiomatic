@@ -2,9 +2,8 @@
 //! token tree, as the name it is written as.
 
 use crate::domain::attribute_paths::interface::AttributePathsServicePort;
-use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::types::FileParts;
-use ryo_language::{AttributePath, AttributePathRow, Dictionary, Rows};
+use ryo_language::{AttributePath, AttributePathRow, Dictionary, FillItem, Rows};
 
 /// The reader implementing the `attribute_path` relation's rows.
 pub(crate) struct AttributePathItem<I, W> {
@@ -24,15 +23,17 @@ impl<I, W> AttributePathItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: AttributePathsServicePort> RustFill
+impl<I: ryo_language::Instruments, W: AttributePathsServicePort> FillItem
     for AttributePathItem<I, W>
 {
+    type Instruments = I;
+    type File<'a> = FileParts<'a>;
     type Relation = AttributePath;
 
     fn fill(
         &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary<I>,
         rows: &mut impl Rows<AttributePathRow>,
     ) {
         self.instruments.measure_component(
@@ -43,7 +44,7 @@ impl<I: ryo_language::Instruments, W: AttributePathsServicePort> RustFill
             )),
             &[],
             || {
-                self.writer.attribute_path_rows(file, words, rows);
+                self.writer.attribute_path_rows(file.into(), words, rows);
             },
         );
     }

@@ -29,6 +29,7 @@ pub(crate) fn walk() -> MarkdownWalk<
         impl ryo_language::walk::interface::LanguageServicePort,
     >,
     QuietKit,
+    impl crate::inbound::use_cases::walk::service::RelationReaders<QuietKit>,
 > {
     crate::factory::build_worker(QuietKit, crate::domain::language::factory::new(QuietKit))
 }

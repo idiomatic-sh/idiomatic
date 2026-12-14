@@ -7,10 +7,9 @@ use ryo_language::{
     FlowMemberFact, FlowStepFact, Integer, NameText, Offset, Position,
 };
 
-/// The typescript language as the engine walks it, over the ports `P` its walk calls. Its fillers call no port, so a `fills!` item
-/// names the language with none (`TypeScriptWalk`), and the same fillers serve the walk an edge composes over its ports.
+/// A TypeScript worker with its selected ports and readers.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct TypeScriptWalk<P = ()> {
+pub(crate) struct TypeScriptWalk<P> {
     /// The ports the walk calls.
     pub ports: P,
 }

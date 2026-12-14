@@ -3,7 +3,7 @@
 //! entry, and the restated key stays in `syntax_tree` as written. A key-value whose value TOML cannot read keeps its entry, and the
 //! relation says the value is read in part.
 
-use crate::domain::file_view::types::TomlWalk;
+use crate::domain::file_view::types::{FileViews, TomlFile};
 use crate::domain::walked_documents::interface::WalkedDocuments as _;
 use crate::domain::walked_documents::service::WalkedDocumentsService;
 use crate::domain::walked_values::interface::WalkedValues as _;
@@ -11,10 +11,20 @@ use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::Entry;
 
 /// The filler of the `entry` relation, which reads its rows from a file's tree.
-pub(crate) struct EntryItem<I>(std::marker::PhantomData<I>);
+pub(super) struct EntryItem<I> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+}
+
+impl<I> EntryItem<I> {
+    /// Bind the measuring kit selected by the provider.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 ryo_language::fills! {
-    EntryItem<I> => Entry, walk(TomlWalk<(), I>) |file, words, rows, kit| {
+    EntryItem<I> => Entry, file<'f>(TomlFile<'f, FileViews<I>, I>) |file, words, rows, kit| {
         let document = WalkedDocumentsService.modelled(file);
         WalkedValuesService::new(kit).entry_rows(document, words, rows);
     }

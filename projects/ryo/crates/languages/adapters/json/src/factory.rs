@@ -22,6 +22,25 @@ where
     move || build_worker(instruments.clone(), language(instruments.clone()))
 }
 
+/// Bind every reader to the worker's measuring kit.
+fn build_readers<I>(
+    instruments: I,
+) -> impl crate::inbound::use_cases::walk::service::RelationReaders<I>
+where
+    I: Instruments,
+{
+    use crate::domain::relations::collections::relations;
+    crate::inbound::use_cases::walk::service::Readers {
+        comment: relations::comment::factory::new(instruments.clone()),
+        entry: relations::entry::factory::new(instruments.clone()),
+        mapping: relations::mapping::factory::new(instruments.clone()),
+        sequence_element: relations::sequence_element::factory::new(instruments.clone()),
+        source_location: relations::source_location::factory::new(instruments.clone()),
+        string_literal: relations::string_literal::factory::new(instruments.clone()),
+        syntax_error: relations::syntax_error::factory::new(instruments),
+    }
+}
+
 /// Builds the concrete JSON walk wired with its parser and measuring kit.
 pub(crate) fn build_worker<I>(
     instruments: I,
@@ -33,11 +52,13 @@ pub(crate) fn build_worker<I>(
         impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     >,
     I,
+    impl crate::inbound::use_cases::walk::service::RelationReaders<I>,
 >
 where
     I: Instruments,
 {
     JsonWalk {
+        readers: build_readers(instruments.clone()),
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language,

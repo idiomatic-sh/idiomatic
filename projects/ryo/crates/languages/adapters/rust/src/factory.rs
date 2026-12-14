@@ -5,7 +5,7 @@ use crate::domain::conditions::service::ConditionsService;
 use crate::domain::declarations::service::DeclarationsService;
 use crate::domain::dependencies::interface::ReadDeclarations as _;
 use crate::domain::fields::{interface::Fields as _, service::FieldsService};
-use crate::domain::file_view::types::RustWalk;
+use crate::domain::file_view::types::{FileParts, RustWalk};
 use crate::domain::links::interface::MergeLinks as _;
 use crate::domain::links::{service::LinksService, types::LinkMerger};
 use crate::domain::numeric_literals::service::NumericLiteralsService;
@@ -53,7 +53,7 @@ use crate::outbound::repository::interface::RepositoryPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::OpaqueMacros;
 use ryo_language::ProjectContextService;
-use ryo_language::{Instruments, RootPath};
+use ryo_language::{FillItem, Instruments, RootPath};
 
 /// Walk collaborators selected by the Rust provider.
 pub(crate) type RustWalkPorts<S, N, I, L, V, M, H> = WalkPorts<
@@ -105,12 +105,20 @@ macro_rules! relation_readers {
             )+
         }
 
-        impl<$($relation),+> crate::domain::file_view::interface::RelationReadersServicePort for RustReaders<$($relation),+>
+        impl<I: Instruments, $($relation),+> crate::domain::file_view::interface::RelationReadersServicePort<I> for RustReaders<$($relation),+>
         where
-            $($relation: crate::domain::file_view::interface::RustFill<Relation = ryo_language::$relation>),+
+            $($relation: for<'a> FillItem<
+                    Instruments = I,
+                    Relation = ryo_language::$relation,
+                    File<'a> = FileParts<'a>,
+                >),+
         {
             $(
-                fn $name(&self) -> &impl crate::domain::file_view::interface::RustFill<Relation = ryo_language::$relation> {
+                fn $name(&self) -> &impl for<'a> FillItem<
+                    Instruments = I,
+                    Relation = ryo_language::$relation,
+                    File<'a> = FileParts<'a>,
+                > {
                     &self.$name
                 }
             )+
@@ -143,13 +151,16 @@ relation_readers! {
 }
 
 /// Build all readers once, before a worker visits any files.
-fn relation_readers(
-    instruments: impl Instruments,
+fn relation_readers<I>(
+    instruments: I,
     view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync,
     elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
     cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
     scopes: impl crate::domain::scopes::interface::Scopes + Copy + Send + Sync + 'static,
-) -> impl crate::domain::file_view::interface::RelationReadersServicePort + Send + Sync {
+) -> impl crate::domain::file_view::interface::RelationReadersServicePort<I> + Send + Sync
+where
+    I: Instruments,
+{
     let bindings = BindingWriter::new(
         instruments.clone(),
         view.clone(),
@@ -549,7 +560,7 @@ pub(crate) fn build_worker<I>(
         impl ryo_language::walk::interface::LanguageServicePort,
         impl crate::domain::file_view::interface::FileViewServicePort + Send + Sync,
         impl crate::domain::mention::interface::MentionServicePort + Send + Sync,
-        impl crate::domain::file_view::interface::RelationReadersServicePort + Send + Sync,
+        impl crate::domain::file_view::interface::RelationReadersServicePort<I> + Send + Sync,
     >,
 >
 where

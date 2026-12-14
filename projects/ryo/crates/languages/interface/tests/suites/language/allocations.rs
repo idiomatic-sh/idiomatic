@@ -3,16 +3,15 @@
 use crate::store_table::open_worker;
 use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::subject::{
-    AbsenceCause, ByteSlice, Cells as _, CellsService, ColumnNumber, ColumnRead as _,
-    Connection as _, ConnectionService, Count, Coverage, Demand, DiagnosticCode,
-    DiagnosticMetadata, DiagnosticPhase, Dictionary, ElementForm, EmbeddedMapping, EmbeddedText,
-    Expansions, FactAnswer, FactSource, FieldNames, FieldRequest, FileCompleteness, FileId,
-    FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, FillExtent, Fillers,
-    FixedNames, Function, FunctionRow, KindBits, LanguageNaming, NO_FIELD, NameText, NoteRequest,
-    NumberedConsumer, NumberedFile, NumberedWalk, Offset, OptionalCapability,
-    ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, Position, ProjectUse,
-    Recognition, Relation, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
-    Symbols, SyntaxAcceptance, SyntaxCompleteness, TextCarriage, TreeImpact, TreeRead as _,
+    AbsenceCause, ByteSlice, Cells as _, CellsService, ColumnNumber, ColumnRead as _, Count,
+    Coverage, Demand, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, Dictionary, ElementForm,
+    EmbeddedMapping, EmbeddedText, Expansions, FactAnswer, FactSource, FieldNames, FieldRequest,
+    FileCompleteness, FileId, FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness,
+    FillExtent, Fillers, FixedNames, Function, FunctionRow, KindBits, LanguageNaming, NO_FIELD,
+    NameText, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Offset,
+    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, Position,
+    ProjectUse, Recognition, Relation, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords,
+    Symbol, Symbols, SyntaxAcceptance, SyntaxCompleteness, TextCarriage, TreeImpact, TreeRead as _,
     TreeText as _, TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkError,
     WalkKinds, WalkRequest, WalkVocabulary, WordRequest,
 };
@@ -55,10 +54,12 @@ struct AllocatingFile<'f> {
 }
 
 /// Filler item for `function`: allocates nothing when quiet and one block per element when greedy.
-struct FunctionFiller;
+struct FunctionFiller<I> {
+    instruments: I,
+}
 
 ryo_language::fills! {
-    FunctionFiller => Function, walk(AllocatingLanguage) |file, _words, rows| {
+    FunctionFiller<I> => Function, file<'f>(<AllocatingLanguage as Fillers>::File<'f>) |file, _words, rows| {
         for index in 0..usize::from(file.tree.element_count()) {
             if file.greedy { drop(std::hint::black_box(Box::new(0_u8))); }
             let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
@@ -112,7 +113,7 @@ impl Fillers for AllocatingLanguage {
 
     compact_methods! {
         fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ConnectionService.filled::<FunctionFiller>(&Off, file, words, demand, rows)
+            ryo_language::FillDispatch::filled(&FunctionFiller { instruments: Off }, file, words, demand, rows)
         }
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }

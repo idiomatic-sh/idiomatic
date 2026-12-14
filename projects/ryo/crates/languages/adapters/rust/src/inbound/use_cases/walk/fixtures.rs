@@ -80,7 +80,7 @@ pub(crate) fn failing_walk_with<I>(
         impl ryo_language::walk::interface::LanguageServicePort,
         impl crate::domain::file_view::interface::FileViewServicePort + Send + Sync,
         impl crate::domain::mention::interface::MentionServicePort + Send + Sync,
-        impl crate::domain::file_view::interface::RelationReadersServicePort + Send + Sync,
+        impl crate::domain::file_view::interface::RelationReadersServicePort<I> + Send + Sync,
     >,
 >
 where
@@ -136,7 +136,7 @@ pub(crate) fn failing_walk() -> RustWalk<
         impl ryo_language::walk::interface::LanguageServicePort,
         impl crate::domain::file_view::interface::FileViewServicePort + Send + Sync,
         impl crate::domain::mention::interface::MentionServicePort + Send + Sync,
-        impl crate::domain::file_view::interface::RelationReadersServicePort + Send + Sync,
+        impl crate::domain::file_view::interface::RelationReadersServicePort<QuietKit> + Send + Sync,
     >,
 > {
     failing_walk_with(QuietKit)

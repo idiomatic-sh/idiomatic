@@ -1,6 +1,6 @@
 //! The `syntax_error` relation of the language: every diagnostic of the parser, kept beside the recovered tree.
 
-use crate::domain::file_view::interface::{FileViewServicePort, RustFill};
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{INCOMPLETE_IMPACT, PARSE_PHASE, UNSPECIFIED_CODE};
@@ -9,7 +9,7 @@ use crate::domain::syntax::service::{
 };
 use crate::domain::syntax::types::{Kind, Rootness};
 use ryo_language::{
-    ChildOrdinal, Dictionary, ElementReads, NameText, Rows, SyntaxError, SyntaxErrorRow,
+    ChildOrdinal, Dictionary, ElementReads, FillItem, NameText, Rows, SyntaxError, SyntaxErrorRow,
 };
 
 /// The reader implementing the `syntax_error` relation's rows.
@@ -33,15 +33,17 @@ impl<I, V, E> SyntaxErrorItem<I, V, E> {
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort, E: ElementReads> RustFill
+impl<I: ryo_language::Instruments, V: FileViewServicePort, E: ElementReads> FillItem
     for SyntaxErrorItem<I, V, E>
 {
+    type Instruments = I;
+    type File<'a> = FileParts<'a>;
     type Relation = SyntaxError;
 
     fn fill(
         &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary<I>,
         rows: &mut impl Rows<SyntaxErrorRow>,
     ) {
         self.instruments.measure_component(
@@ -52,7 +54,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort, E: ElementReads> Rust
             )),
             &[],
             || {
-                let FileParts { tree, symbols, .. } = file;
+                let FileParts { tree, symbols, .. } = FileParts::from(file);
                 let root_kind = kind_bits(Kind::Node(Node::SourceFile));
                 for at in self.view.visited(tree.elements, VisitScope::OwnOnly) {
                     if self.elements.kind_at(tree.elements, at) != root_kind {

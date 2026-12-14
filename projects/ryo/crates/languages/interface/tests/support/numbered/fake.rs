@@ -5,11 +5,11 @@ use instrumentation::Instruments;
 use ryo_language::connection::concepts::vocabulary::types::{FieldNames, WalkKinds};
 
 use ryo_language::{
-    AbsenceCause, ByteSpan, Bytes, Cells as _, CellsService, Connection as _, ConnectionService,
-    Coverage, Demand, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FileCompleteness,
-    FileId, FileTreeWriter, Fill, FillCompleteness, FillItem, Fillers, FixedNames, KindBits,
-    NO_FIELD, NameText, Offset, Position, Relation, Rows, Symbol, SyntaxCompleteness, TextCarriage,
-    TokenLink, TokenLinkRow, TreeImpact, TreeWrite as _, WalkVocabulary,
+    AbsenceCause, ByteSpan, Bytes, Cells as _, CellsService, Coverage, Demand, DiagnosticCode,
+    DiagnosticMetadata, DiagnosticPhase, FileCompleteness, FileId, FileTreeWriter, Fill,
+    FillCompleteness, FillItem, Fillers, FixedNames, KindBits, NO_FIELD, NameText, Offset,
+    Position, Relation, Rows, Symbol, SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkRow,
+    TreeImpact, TreeWrite as _, WalkVocabulary,
 };
 use ryo_symbols::Dictionary;
 
@@ -37,32 +37,35 @@ pub(crate) struct WalkFileState<'f> {
 }
 
 /// Token-link filler for `BatchWalk<I>`.
-struct BatchTokenLinkFill<I>(std::marker::PhantomData<fn() -> I>);
+struct BatchTokenLinkFill<'a, I>(&'a I);
 
-impl<I> FillItem for BatchTokenLinkFill<I>
+impl<I> FillItem for BatchTokenLinkFill<'_, I>
 where
     I: Instruments,
 {
-    type Walk = BatchWalk<I>;
+    type Instruments = I;
+    type File<'f> = WalkFileState<'f>;
     type Relation = TokenLink;
 
-    fn fill(
-        _instruments: &impl Instruments,
-        file: &mut <Self::Walk as Fillers>::File<'_>,
-        _words: &mut Dictionary<I>,
-        rows: &mut impl Rows<TokenLinkRow>,
-    ) {
-        for &(src, dst) in file.links {
-            rows.write(TokenLinkRow {
-                source: CellsService.node_id(file.file, Position::from(src)),
-                target: CellsService.node_id(file.file, Position::from(dst)),
-                link_kind: Symbol::from(1_u32),
-                file: file.file,
-                span: ByteSpan {
-                    start: Offset::from(src),
-                    end: Offset::from(dst),
-                },
-            });
+    ryo_language::fills! {
+        method BatchTokenLinkFill, self, kit = self.0;
+        fn fill(
+            file: &mut Self::File<'_>,
+            _words: &mut Dictionary<I>,
+            rows: &mut impl Rows<TokenLinkRow>,
+        ) {
+            for &(src, dst) in file.links {
+                rows.write(TokenLinkRow {
+                    source: CellsService.node_id(file.file, Position::from(src)),
+                    target: CellsService.node_id(file.file, Position::from(dst)),
+                    link_kind: Symbol::from(1_u32),
+                    file: file.file,
+                    span: ByteSpan {
+                        start: Offset::from(src),
+                        end: Offset::from(dst),
+                    },
+                });
+            }
         }
     }
 }
@@ -137,7 +140,13 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
-        ConnectionService.filled::<BatchTokenLinkFill<I>>(&self.recorder, file, words, demand, rows)
+        ryo_language::FillDispatch::filled(
+            &BatchTokenLinkFill(self.instruments()),
+            file,
+            words,
+            demand,
+            rows,
+        )
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {

@@ -16,15 +16,15 @@ use ryo::query::{
 };
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
-    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileRelation,
-    FileTree, FileTreeWriter, Fill, FillCompleteness, Fillers, FixedNames, Function, FunctionRow,
-    Intern as _, KindBits, LanguageBuild, ManifestName, NO_FIELD, NameText, ObservedEntries,
-    Offset, OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole,
-    ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectUse,
-    Recognition, Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
-    SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _, UnknownName,
-    WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, ElementForm,
+    Expansions, FieldNames, FileCompleteness, FileRelation, FileTree, FileTreeWriter, Fill,
+    FillCompleteness, Fillers, FixedNames, Function, FunctionRow, Intern as _, KindBits,
+    LanguageBuild, ManifestName, NO_FIELD, NameText, ObservedEntries, Offset, OptionalCapability,
+    ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectEngine, ProjectEntries,
+    ProjectError, ProjectFileRows, ProjectRequest, ProjectUse, Recognition, Relation, Resolved,
+    Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes,
+    TextCarriage, TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest,
+    WalkVocabulary,
 };
 use ryo_relations::{Description as _, DescriptionService, FileId, Provenance, RowWriter};
 use ryo_table::Count;
@@ -50,10 +50,12 @@ struct AllocFileState<'f> {
 }
 
 /// Filler writing one `FunctionRow` per `fn_` token.
-struct AllocFunctionItem;
+struct AllocFunctionItem<I> {
+    instruments: I,
+}
 
 ryo_language::fills! {
-    AllocFunctionItem => Function, walk(AllocDemoWalk) |file, words, rows| {
+    AllocFunctionItem<I> => Function, file<'f>(<AllocDemoWalk as Fillers>::File<'f>) |file, words, rows| {
         for idx in 0_usize..usize::from(file.tree.element_count()) {
             let at = Position::from(u32::try_from(idx).unwrap_or(u32::MAX));
             if file.tree.form_of(at) == ElementForm::Token
@@ -104,7 +106,15 @@ impl Fillers for AllocDemoWalk {
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<AllocFunctionItem>(&InstrumentsOff, file, words, demand, rows)
+        ryo_language::FillDispatch::filled(
+            &AllocFunctionItem {
+                instruments: InstrumentsOff,
+            },
+            file,
+            words,
+            demand,
+            rows,
+        )
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {

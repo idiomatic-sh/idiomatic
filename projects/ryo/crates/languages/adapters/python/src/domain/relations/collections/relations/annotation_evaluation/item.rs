@@ -5,18 +5,28 @@ use crate::domain::annotation_evaluation::interface::AnnotationEvaluation as _;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
 
-use crate::types::PythonWalk;
+use crate::types::IndexedFile;
 
 use crate::domain::relations::collections::relations::compiler_feature::item::feature_flag;
 use crate::domain::syntax::constants::MODULE_FUTURE_ANNOTATIONS;
 use ryo_language::{Position, TreeText as _};
 
 /// Reads when each element of an annotation is evaluated.
-pub(crate) struct AnnotationEvaluationItem<I>(core::marker::PhantomData<I>);
+pub(crate) struct AnnotationEvaluationItem<I> {
+    /// Recorder selected by the worker.
+    instruments: I,
+}
+
+impl<I> AnnotationEvaluationItem<I> {
+    /// Bind the reader at worker construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 // The engine fills `annotation-evaluation` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    AnnotationEvaluationItem<I> => ryo_language::AnnotationEvaluation, walk(PythonWalk<I>) |file, words, rows_out| {
+    AnnotationEvaluationItem<I> => ryo_language::AnnotationEvaluation, file<'f>(IndexedFile<'f, I>) |file, words, rows_out| {
         /// One row of the relation.
         type Out = <ryo_language::AnnotationEvaluation as ryo_language::RelationsItem>::Row;
         if file.syntax.completeness.syntax != ryo_language::SyntaxCompleteness::Complete {

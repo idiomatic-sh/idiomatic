@@ -3,7 +3,7 @@
 use ryo_language::{DictionaryFactory,Dictionaries as _};
 use ryo_language::{
     AbsenceCause, ByteSpan, CellWord, Cells as _, CellsService, Column, ColumnNumber,
-    Connection as _, ConnectionService, Coverage, Demand, FileCompleteness, FileId, Fill,
+      Coverage, Demand, FileCompleteness, FileId, Fill,
     FillCompleteness, FillExtent, Fillers, FrozenDictionary, KeyedFillItem, KindBits, Missing,
     NodeId, Offset, Position, Relation, ReportText, Rows, Symbol, SyntaxCompleteness, TextCarriage,
     TokenLink, TokenLinkColumn, TokenLinkRow, WalkVocabulary,
@@ -29,10 +29,10 @@ fn link(file: &KeyedFile, source: u32) -> TokenLinkRow {
     }
 }
 
-struct Links;
+struct Links<I> { instruments: I }
 
 ryo_language::fills! {
-    Links => TokenLink, walk(KeyedWalk) |file, _words, rows| {
+    Links<I> => TokenLink, file<'f>(<KeyedWalk as ryo_language::Fillers>::File<'f>) |file, _words, rows| {
         for source in 0_u32..file.count {
             rows.write(link(file, source));
         }
@@ -109,7 +109,7 @@ impl Rows<TokenLinkRow> for Kept {
 
 fn main() {
     assert_eq!(
-        <Links as KeyedFillItem>::KEYS,
+        <Links<instrumentation::Off> as KeyedFillItem>::KEYS,
         [
             Column::TokenLink(TokenLinkColumn::Source),
             Column::TokenLink(TokenLinkColumn::Target),
@@ -123,9 +123,7 @@ fn main() {
     let mut words = DictionaryFactory::new(instrumentation::Off).layer(&base);
 
     let mut whole = Kept::default();
-    let fill = ConnectionService.filled_keyed::<Links>(
-        &instrumentation::Off,
-        &mut file,
+    let fill = ryo_language::KeyedFillDispatch::filled_keyed(&Links { instruments: instrumentation::Off }, &mut file,
         &mut words,
         &Demand::Exists,
         &mut whole,
@@ -137,9 +135,7 @@ fn main() {
     let key = CellWord::from(u64::from(
         CellsService.node_id(FileId::from(1_u32), Position::from(1_u32)),
     ));
-    let fill = ConnectionService.filled_keyed::<Links>(
-        &instrumentation::Off,
-        &mut file,
+    let fill = ryo_language::KeyedFillDispatch::filled_keyed(&Links { instruments: instrumentation::Off }, &mut file,
         &mut words,
         &Demand::Key {
             column: ColumnNumber::from(0_u32),

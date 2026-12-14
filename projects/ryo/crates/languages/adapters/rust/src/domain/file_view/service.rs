@@ -109,15 +109,7 @@ struct RelationSpan<'a, I: Instruments> {
 
 impl<I: Instruments> RelationScopeServicePort for RelationSpan<'_, I> {
     fn parts(&mut self) -> FileParts<'_> {
-        FileParts {
-            tree: Tree {
-                elements: self.parts.tree.elements,
-                source: self.parts.tree.source,
-                file: self.parts.tree.file,
-            },
-            symbols: self.parts.symbols,
-            model: self.parts.model,
-        }
+        (&mut self.parts).into()
     }
 }
 

@@ -19,7 +19,10 @@ impl<I, D> SyntaxTreeItem<I, D> {
     }
 }
 
-impl<I: Instruments, D> FillItem for SyntaxTreeItem<I, D> {
+impl<I, D> FillItem for SyntaxTreeItem<I, D>
+where
+    I: Instruments,
+{
     type Instruments = I;
     type Relation = CatalogRelation;
     type File<'a> = RelationFile<'a, I>;
@@ -66,7 +69,10 @@ impl<I, D> SyntaxTreeItem<I, D> {
     }
 }
 
-impl<I: Instruments, D> FillItem for SyntaxTreeItem<I, D> {
+impl<I, D> FillItem for SyntaxTreeItem<I, D>
+where
+    I: Instruments,
+{
     type Instruments = I;
     type Relation = CatalogRelation;
     type File<'a> = RelationFile<'a, I>;
@@ -106,7 +112,10 @@ impl<I, D> SyntaxTreeItem<I, D> {
     }
 }
 
-impl<I: Instruments, D> FillItem for SyntaxTreeItem<I, D> {
+impl<I, D> FillItem for SyntaxTreeItem<I, D>
+where
+    I: Instruments,
+{
     type Instruments = I;
     type Relation = CatalogRelation;
     type File<'a> = RelationFile<'a, I>;

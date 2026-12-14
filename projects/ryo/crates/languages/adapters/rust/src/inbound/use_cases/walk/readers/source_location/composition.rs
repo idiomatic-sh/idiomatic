@@ -1,11 +1,12 @@
 //! The filler of `source-location`: where every element of a walked file is, by its lines, its columns and its bytes. A line ends at
 //! `\n`, at `\r` and at `\r\n`; a column is the bytes from the start of its line; a line is numbered from one.
 
-use crate::domain::file_view::interface::{FileViewServicePort, RustFill};
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::model::interface::ReadLines;
 use ryo_language::{
-    ByteSpan, Cells, Dictionary, ElementReads, Integer, Offset, RelationsItem, Rows, SourceLocation,
+    ByteSpan, Cells, Dictionary, ElementReads, FillItem, Integer, Offset, RelationsItem, Rows,
+    SourceLocation,
 };
 
 /// Fills the `source-location` rows of one Rust file from its elements.
@@ -61,14 +62,16 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
 }
 
 impl<I: ryo_language::Instruments, V: FileViewServicePort, L: ReadLines, E: ElementReads, C: Cells>
-    RustFill for SourceLocationItem<I, V, L, E, C>
+    FillItem for SourceLocationItem<I, V, L, E, C>
 {
+    type Instruments = I;
+    type File<'a> = FileParts<'a>;
     type Relation = SourceLocation;
 
     fn fill(
         &self,
-        file: FileParts<'_>,
-        _words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut Self::File<'_>,
+        _words: &mut Dictionary<I>,
         rows: &mut impl Rows<<SourceLocation as RelationsItem>::Row>,
     ) {
         self.instruments.measure_component(
@@ -83,7 +86,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort, L: ReadLines, E: Elem
                 type Row = <SourceLocation as RelationsItem>::Row;
                 let FileParts {
                     tree: owned, model, ..
-                } = file;
+                } = FileParts::from(file);
                 let tree = &owned;
                 let source_bytes: &[u8] = tree.source.into();
                 let starts = self.lines.line_starts(tree.source, model);

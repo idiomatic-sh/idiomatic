@@ -2,10 +2,9 @@
 //! standard macro whose arguments are expressions is read there too, and so is a string written on its own in an attribute's
 //! arguments, a `cfg` predicate or an ABI. The file a `#[path = "…"]` names is an import specifier.
 
-use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::string_literals::interface::StringLiteralsServicePort;
-use ryo_language::{Dictionary, Rows, StringLiteral, StringLiteralRow};
+use ryo_language::{Dictionary, FillItem, Rows, StringLiteral, StringLiteralRow};
 
 /// The reader implementing the `string_literal` relation's rows.
 pub(crate) struct StringLiteralItem<I, W> {
@@ -25,15 +24,17 @@ impl<I, W> StringLiteralItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: StringLiteralsServicePort> RustFill
+impl<I: ryo_language::Instruments, W: StringLiteralsServicePort> FillItem
     for StringLiteralItem<I, W>
 {
+    type Instruments = I;
+    type File<'a> = FileParts<'a>;
     type Relation = StringLiteral;
 
     fn fill(
         &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary<I>,
         rows: &mut impl Rows<StringLiteralRow>,
     ) {
         self.instruments.measure_component(
@@ -44,7 +45,7 @@ impl<I: ryo_language::Instruments, W: StringLiteralsServicePort> RustFill
             )),
             &[],
             || {
-                self.writer.string_literal_rows(file, words, rows);
+                self.writer.string_literal_rows(file.into(), words, rows);
             },
         );
     }

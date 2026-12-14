@@ -1,6 +1,6 @@
 //! The `call_argument` relation of the language: each argument of a call, by its place among the arguments as they are written.
 
-use crate::types::PythonWalk;
+use crate::types::IndexedFile;
 
 /// Reads the `call-argument` rows of one Python file from its syntax tree.
 pub(crate) struct CallArgumentItem<I, W> {
@@ -21,13 +21,15 @@ impl<I, W> CallArgumentItem<I, W> {
 }
 
 impl<I: ryo_language::Instruments, W: crate::domain::name_facts::interface::WriteNameFacts>
-    crate::domain::model_view::interface::PythonFill<PythonWalk<I>> for CallArgumentItem<I, W>
+    ryo_language::FillItem for CallArgumentItem<I, W>
 {
+    type Instruments = I;
+    type File<'f> = IndexedFile<'f, I>;
     type Relation = ryo_language::CallArgument;
     ryo_language::fills! {
         method CallArgumentItem, self, kit = &self.instruments;
         fn fill(
-            file: &mut <PythonWalk<I> as ryo_language::Fillers>::File<'_>,
+            file: &mut Self::File<'_>,
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
         ) {

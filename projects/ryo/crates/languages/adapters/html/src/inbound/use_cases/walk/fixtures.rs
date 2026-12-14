@@ -66,11 +66,16 @@ impl SyntaxOutboundPort for FailingSyntax {
 #[must_use = "returns a walk wired with FailingSyntax and the given spy kit"]
 pub(crate) fn failing_walk_with<I>(
     instruments: I,
-) -> HtmlWalk<WalkPorts<FailingSyntax, I, impl ryo_language::walk::interface::LanguageServicePort>, I>
+) -> HtmlWalk<
+    WalkPorts<FailingSyntax, I, impl ryo_language::walk::interface::LanguageServicePort>,
+    I,
+    impl crate::inbound::use_cases::walk::service::RelationReaders<I>,
+>
 where
     I: Instruments,
 {
     HtmlWalk {
+        readers: crate::factory::build_readers(instruments.clone()),
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language: crate::domain::language::factory::new(instruments.clone()),
@@ -85,6 +90,7 @@ where
 pub(crate) fn failing_walk() -> HtmlWalk<
     WalkPorts<FailingSyntax, QuietKit, impl ryo_language::walk::interface::LanguageServicePort>,
     QuietKit,
+    impl crate::inbound::use_cases::walk::service::RelationReaders<QuietKit>,
 > {
     failing_walk_with(QuietKit)
 }

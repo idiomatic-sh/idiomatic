@@ -4,7 +4,6 @@ use super::interface::FileView as _;
 use super::service::FileViewService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
-use crate::domain::relations::collections::relations::comment::item::CommentItem;
 use crate::domain::relations::collections::relations::fixtures::contract::check;
 use crate::domain::syntax::types::{Kind, Property};
 use crate::fixtures::contracts::syntax;
@@ -69,8 +68,8 @@ fn subject(scenario: Scenario) -> Value {
                     && <&str>::from(FileViewService.property(finished, at, Property::Value))
                         == " hi "
             });
-            let answer = reading::<CommentItem<crate::fixtures::contract::QuietKit>>("<!-- hi -->");
-            check::<CommentItem<crate::fixtures::contract::QuietKit>>(&answer);
+            let answer = reading::<ryo_language::Comment>("<!-- hi -->");
+            check::<ryo_language::Comment>(&answer);
             if root_ok && has_comment {
                 "ok"
             } else {

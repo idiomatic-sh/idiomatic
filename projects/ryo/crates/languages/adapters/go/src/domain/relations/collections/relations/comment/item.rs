@@ -4,11 +4,11 @@
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 
-use crate::domain::file_view::interface::FillItem;
 use crate::domain::go_names::interface::GoNames;
 use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use ryo_language::FillItem;
 use ryo_language::{Comment, RelationsItem, TreeRead as _};
 
 /// The reader the `parse` contract hands the `comment` relation to, which reads its rows from a file's tree.
@@ -28,14 +28,16 @@ impl<I, R> CommentItem<I, R> {
     }
 }
 
-impl<I: ryo_language::Instruments, R: GoNames + Send + Sync + 'static> FillItem<I>
+impl<I: ryo_language::Instruments, R: GoNames + Send + Sync + 'static> FillItem
     for CommentItem<I, R>
 {
+    type Instruments = I;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
     type Relation = Comment;
     ryo_language::fills! {
         method CommentItem, self, kit = &self.instruments;
         fn fill(
-            file: &mut crate::domain::file_view::types::GoFile<'_, I>,
+            file: &mut Self::File<'_>,
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::CommentRow>,
         ) {

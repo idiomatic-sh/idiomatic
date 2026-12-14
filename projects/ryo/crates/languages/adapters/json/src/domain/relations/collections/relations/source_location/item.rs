@@ -3,13 +3,23 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::JsonWalk;
+use crate::domain::file_view::types::{FileViews, JsonFile};
 use ryo_language::{
     ByteSlice, Integer, Offset, Position, RelationsItem, SourceLocation, TreeRead as _,
 };
 
 /// Fills the `source_location` rows of one JSON file from its finished tree.
-pub(crate) struct SourceLocationItem<I>(std::marker::PhantomData<I>);
+pub(super) struct SourceLocationItem<I> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+}
+
+impl<I> SourceLocationItem<I> {
+    /// Bind the measuring kit selected by the provider.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// One-based line and zero-based byte column for a single offset in a file.
 #[derive(Clone, Copy, Debug)]
@@ -50,7 +60,7 @@ fn place(starts: &[Offset], offset: Offset) -> LinePlace {
 }
 
 ryo_language::fills! {
-    SourceLocationItem<I> => SourceLocation, walk(JsonWalk<(), I>) |file, _words, rows| {
+    SourceLocationItem<I> => SourceLocation, file<'f>(JsonFile<'f, FileViews<I>, I>) |file, _words, rows| {
         /// One row of the relation.
         type Row = <SourceLocation as RelationsItem>::Row;
         let syntax = file.syntax;

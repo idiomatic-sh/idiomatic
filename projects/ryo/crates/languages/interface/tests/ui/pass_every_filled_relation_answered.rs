@@ -3,7 +3,7 @@
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, Connection as _, ConnectionService, Count, Coverage, Demand, Dictionary,
+    AbsenceCause,   Count, Coverage, Demand, Dictionary,
     Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation, FileTreeWriter, Fill,
     FillCompleteness, Fillers, Function, FunctionRow, KindBits, ManifestName, ManifestReader,
     OptionalCapability, ParseConfigurationIdentity, ParsedVisitServicePort, PrimaryFileRole,
@@ -41,10 +41,10 @@ macro_rules! no_manifests {
 
 struct CompleteLanguage;
 
-struct FunctionItem;
+struct FunctionItem<I> { instruments: I }
 
 ryo_language::fills! {
-    FunctionItem => Function, walk(CompleteLanguage) |_file, _words, _rows| {}
+    FunctionItem<I> => Function, file<'f>(<CompleteLanguage as ryo_language::Fillers>::File<'f>) |_file, _words, _rows| {}
 }
 
 impl Fillers for CompleteLanguage {
@@ -62,7 +62,7 @@ impl Fillers for CompleteLanguage {
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<FunctionItem>(self.instruments(), file, words, demand, rows)
+        ryo_language::FillDispatch::filled(&FunctionItem { instruments: self.instruments().clone() }, file, words, demand, rows)
     }
 
     fn completeness(_: &Self::File<'_>) -> FileCompleteness {

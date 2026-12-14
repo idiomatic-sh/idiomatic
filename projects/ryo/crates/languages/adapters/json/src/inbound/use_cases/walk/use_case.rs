@@ -81,8 +81,9 @@ impl WalkScratch for JsonScratch {
     }
 }
 
-impl<S, I, L> WalkProviderServicePort for JsonWalk<WalkPorts<S, I, L>, I>
+impl<S, I, L, R> WalkProviderServicePort for JsonWalk<WalkPorts<S, I, L>, I, R>
 where
+    R: super::service::RelationReaders<I>,
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
@@ -252,12 +253,13 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<'_, '_, JsonWalk<WalkPorts<S, I, L>, I>, V>
+impl<S, I, L, R, V> WalkUseCase for WalkUseCaseImpl<'_, '_, JsonWalk<WalkPorts<S, I, L>, I, R>, V>
 where
+    R: super::service::RelationReaders<I>,
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
-    V: ParsedVisitServicePort<JsonWalk<WalkPorts<S, I, L>, I>>,
+    V: ParsedVisitServicePort<JsonWalk<WalkPorts<S, I, L>, I, R>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;

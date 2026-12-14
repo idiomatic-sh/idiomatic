@@ -4,7 +4,7 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::JsonWalk;
+use crate::domain::file_view::types::{FileViews, JsonFile};
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::walked_values::interface::WalkedValues as _;
@@ -12,10 +12,20 @@ use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::{Comment, Flag, RelationsItem, TreeRead as _};
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct CommentItem<I>(std::marker::PhantomData<I>);
+pub(super) struct CommentItem<I> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+}
+
+impl<I> CommentItem<I> {
+    /// Bind the measuring kit selected by the provider.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 ryo_language::fills! {
-    CommentItem<I> => Comment, walk(JsonWalk<(), I>) |file, words, rows| {
+    CommentItem<I> => Comment, file<'f>(JsonFile<'f, FileViews<I>, I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <Comment as RelationsItem>::Row;
         let syntax = file.syntax;

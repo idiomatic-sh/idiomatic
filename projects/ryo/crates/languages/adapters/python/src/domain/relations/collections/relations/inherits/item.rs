@@ -11,7 +11,7 @@ use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
-use crate::types::PythonWalk;
+use crate::types::IndexedFile;
 
 use crate::domain::node::types::{Numbered, SyntaxFile};
 
@@ -21,7 +21,17 @@ use crate::domain::syntax::types::Kind;
 use ruff_python_ast::{AnyNodeRef, Expr};
 
 /// Reads the `inherits` rows of one Python file from its syntax tree.
-pub(crate) struct InheritsItem<I>(core::marker::PhantomData<I>);
+pub(crate) struct InheritsItem<I> {
+    /// Recorder selected by the worker.
+    instruments: I,
+}
+
+impl<I> InheritsItem<I> {
+    /// Bind the reader at worker construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// The row of the base `expression` of the class at `class`; none for an expression the walk gave no id.
 fn base_row(
@@ -63,7 +73,7 @@ fn bases_above<'f>(
 
 // The engine fills `inherits` from the walked file: every row of the file, or the row of one base, read from the class above it.
 ryo_language::fills! {
-    InheritsItem<I> => ryo_language::Inherits, walk(PythonWalk<I>) |file, words, rows| {
+    InheritsItem<I> => ryo_language::Inherits, file<'f>(IndexedFile<'f, I>) |file, words, rows| {
         let name = &mut file.buffers.text;
         for Numbered { id, node } in NodeService.nodes_of_kind(&file.syntax, Kind::Node(Node::ClassDef)) {
             let AnyNodeRef::StmtClassDef(class) = node else {

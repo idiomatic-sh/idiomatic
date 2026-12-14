@@ -2,16 +2,26 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::HtmlWalk;
+use crate::domain::file_view::types::HtmlFile;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Kind, Property};
 use ryo_language::{Comment, CommentRow, Flag};
 
 /// The item the engine's fill of the `comment` relation is registered on.
-pub(crate) struct CommentItem<I>(core::marker::PhantomData<I>);
+pub(super) struct CommentItem<I> {
+    /// Measuring kit bound once for this worker.
+    instruments: I,
+}
+
+impl<I> CommentItem<I> {
+    /// Bind the measuring kit selected by the provider.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 ryo_language::fills! {
-    CommentItem<I> => Comment, walk(HtmlWalk<(), I>) |file, words, rows| {
+    CommentItem<I> => Comment, file<'f>(HtmlFile<'f, I>) |file, words, rows| {
         let tree = file.tree;
         for at in FileViewService.elements(tree) {
             if FileViewService.kind(tree, at) == Kind::Node(Node::Comment) {

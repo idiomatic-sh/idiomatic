@@ -1,9 +1,8 @@
 //! The `visibility` relation of the language: the visibility an item, a field or a variant is written with, as written.
 
-use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::visibilities::interface::VisibilitiesServicePort;
-use ryo_language::{Dictionary, Rows, Visibility, VisibilityRow};
+use ryo_language::{Dictionary, FillItem, Rows, Visibility, VisibilityRow};
 
 /// The reader implementing the `visibility` relation's rows.
 pub(crate) struct VisibilityItem<I, W> {
@@ -23,13 +22,15 @@ impl<I, W> VisibilityItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: VisibilitiesServicePort> RustFill for VisibilityItem<I, W> {
+impl<I: ryo_language::Instruments, W: VisibilitiesServicePort> FillItem for VisibilityItem<I, W> {
+    type Instruments = I;
+    type File<'a> = FileParts<'a>;
     type Relation = Visibility;
 
     fn fill(
         &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary<I>,
         rows: &mut impl Rows<VisibilityRow>,
     ) {
         self.instruments.measure_component(
@@ -40,7 +41,7 @@ impl<I: ryo_language::Instruments, W: VisibilitiesServicePort> RustFill for Visi
             )),
             &[],
             || {
-                self.writer.visibility_rows(file, words, rows);
+                self.writer.visibility_rows(file.into(), words, rows);
             },
         );
     }

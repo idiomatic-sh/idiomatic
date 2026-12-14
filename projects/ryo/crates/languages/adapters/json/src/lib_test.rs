@@ -2,12 +2,7 @@
 //! fixture/contract wiring.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::relations::collections::relations::{
-    comment::item::CommentItem, entry::item::EntryItem, fixtures::contract::check as check_item,
-    mapping::item::MappingItem, sequence_element::item::SequenceElementItem,
-    source_location::item::SourceLocationItem, string_literal::item::StringLiteralItem,
-    syntax_error::item::SyntaxErrorItem,
-};
+use crate::domain::relations::collections::relations::fixtures::contract::check as check_item;
 use crate::fixtures::contract::{OracleRows, QuietKit, Shape};
 use crate::fixtures::contracts::project;
 use crate::fixtures::reading::reading;
@@ -140,19 +135,19 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
             })
         }
         Scenario::Fixtures => {
-            check_item::<CommentItem<QuietKit>>(&reading::<CommentItem<QuietKit>>("// a\n{}"));
-            check_item::<EntryItem<QuietKit>>(&reading::<EntryItem<QuietKit>>(r#"{"key":1}"#));
-            check_item::<MappingItem<QuietKit>>(&reading::<MappingItem<QuietKit>>("{}"));
-            check_item::<SequenceElementItem<QuietKit>>(&reading::<SequenceElementItem<QuietKit>>(
+            check_item::<ryo_language::Comment>(&reading::<ryo_language::Comment>("// a\n{}"));
+            check_item::<ryo_language::Entry>(&reading::<ryo_language::Entry>(r#"{"key":1}"#));
+            check_item::<ryo_language::Mapping>(&reading::<ryo_language::Mapping>("{}"));
+            check_item::<ryo_language::SequenceElement>(&reading::<ryo_language::SequenceElement>(
                 "[0]",
             ));
-            check_item::<SourceLocationItem<QuietKit>>(&reading::<SourceLocationItem<QuietKit>>(
+            check_item::<ryo_language::SourceLocation>(&reading::<ryo_language::SourceLocation>(
                 "{}",
             ));
-            check_item::<StringLiteralItem<QuietKit>>(&reading::<StringLiteralItem<QuietKit>>(
+            check_item::<ryo_language::StringLiteral>(&reading::<ryo_language::StringLiteral>(
                 r#""text""#,
             ));
-            check_item::<SyntaxErrorItem<QuietKit>>(&reading::<SyntaxErrorItem<QuietKit>>("["));
+            check_item::<ryo_language::SyntaxError>(&reading::<ryo_language::SyntaxError>("["));
             assert!(
                 project().manifests().is_empty(),
                 "JSON project contract must declare no manifests"

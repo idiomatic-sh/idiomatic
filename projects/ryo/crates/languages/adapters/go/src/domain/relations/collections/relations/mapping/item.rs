@@ -3,11 +3,11 @@
 
 use crate::domain::extras::types::Extra;
 
-use crate::domain::file_view::interface::FillItem;
 use crate::domain::modules::interface::Modules as _;
 use crate::domain::modules::service::ModulesService;
 use crate::domain::syntax::service::{kind_bits, node_cell};
 use crate::domain::syntax::types::Kind;
+use ryo_language::FillItem;
 use ryo_language::{Integer, Mapping, RelationsItem, TreeRead as _};
 
 /// The reader the `parse` contract hands the `mapping` relation to, which reads its rows from a file's tree.
@@ -22,12 +22,14 @@ impl<I> MappingItem<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> FillItem<I> for MappingItem<I> {
+impl<I: ryo_language::Instruments> FillItem for MappingItem<I> {
+    type Instruments = I;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
     type Relation = Mapping;
     ryo_language::fills! {
         method MappingItem, self, kit = &self.instruments;
         fn fill(
-            file: &mut crate::domain::file_view::types::GoFile<'_, I>,
+            file: &mut Self::File<'_>,
             _words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::MappingRow>,
         ) {
