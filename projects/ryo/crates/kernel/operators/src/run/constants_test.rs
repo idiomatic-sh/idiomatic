@@ -1,7 +1,7 @@
 //! Verify closed wire-name conversions for operator points, counts, and outcomes.
 use super::constants::{FILL, ROWS_IN, ROWS_OUT, RUN};
 use crate::compare::types::Function;
-use crate::operator_catalog::concepts::name::types::OperatorName;
+use crate::operator_catalog::types::OperatorName;
 use crate::run::types::{OperatorsOutcome, OperatorsPoint};
 use instrumentation::{CountName, OutcomeName, PointName};
 

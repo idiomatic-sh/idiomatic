@@ -1,11 +1,11 @@
 //! Multi-hop 2-source `Select` compilation (register unification, sibling joins, and probed semijoins).
 
 use super::schema::PairSelectCtx;
+use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{Comparator, Scalar};
+use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
-use crate::operator_catalog::concepts::arguments::types::ProbeMark;
 use crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts;
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, PrefixColMap, PrefixCompiler, RegState,
@@ -27,7 +27,7 @@ use crate::prepare::concepts::prefix_predicates::service::{and_expr, resolve_col
 use crate::prepare::concepts::prefix_semijoins::interface::ProbedJoin as _;
 use crate::prepare::concepts::prefix_semijoins::schema::ProbedJoinSpec;
 use crate::prepare::concepts::prefix_semijoins::service::refresh_unfiltered_text;
-use crate::prepare::types::RelationInput;
+use crate::steps::types::RelationInput;
 use ryo_symbols::Lookup;
 use ryo_table::Count;
 use ryo_tree::Presence;

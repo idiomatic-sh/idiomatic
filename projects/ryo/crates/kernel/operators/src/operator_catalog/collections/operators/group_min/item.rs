@@ -1,5 +1,5 @@
 //! Catalog and execution behavior for the group-min operator.
-use crate::operator_catalog::concepts::arguments::types::{SortDirection, StepInputs};
+use crate::operands::types::{SortDirection, StepInputs};
 use crate::run::concepts::resources::service as groups;
 
 use crate::operator_catalog::types::GroupOrderArguments;
@@ -30,7 +30,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         source: &impl ryo_table::TableColumns,
         shape: &Shape,
         arguments: &GroupOrderArguments,
-        file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
+        file_domain: crate::operands::types::FileDomain,
         writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
@@ -53,7 +53,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         shape: &Shape,
         arguments: &GroupOrderArguments,
         order_by: SortDirection,
-        file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
+        file_domain: crate::operands::types::FileDomain,
         writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
     ) -> Result<(), OperatorFault> {
         use crate::operator_catalog::concepts::columns::service::{
@@ -63,7 +63,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         let key_ords = ordinals(shape, &arguments.keys)?;
         let shape_cols = ryo_table::table::service::columns(shape);
         let non_file: Vec<ryo_table::ColumnNumber> = if file_domain
-            == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+            == crate::operands::types::FileDomain::SingleFileClean
             && key_ords.len() >= 2
         {
             key_ords

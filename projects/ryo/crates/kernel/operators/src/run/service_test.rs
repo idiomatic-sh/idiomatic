@@ -403,11 +403,12 @@ mod worker_contract;
 
 #[test]
 fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
-    use crate::prepare::types::{PlanNodeId, StepScope};
+    use crate::prepare::types::StepScope;
     use crate::run::service::{ended, release_frame_nodes, rows, set_coloring};
     use crate::run::types::{
         ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
     };
+    use crate::steps::types::PlanNodeId;
     use std::sync::Arc;
 
     let mut work = projections(&[]);
@@ -488,11 +489,12 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
 
 #[test]
 fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
-    use crate::prepare::types::{PlanNodeId, StepScope};
+    use crate::prepare::types::StepScope;
     use crate::run::service::{ended, protect, release_frame_nodes, rows, set_coloring, table};
     use crate::run::types::{
         ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
     };
+    use crate::steps::types::PlanNodeId;
     use std::sync::Arc;
 
     let mut work = projections(&[]);

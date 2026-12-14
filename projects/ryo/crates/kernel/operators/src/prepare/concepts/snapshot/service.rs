@@ -10,14 +10,14 @@ use crate::prepare::concepts::step_snapshot::interface::StepSnapshots;
 use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
 use crate::prepare::concepts::step_snapshot::types::RestoredPools;
 use crate::prepare::types::{
-    BoundGraph, BoundNode, EmissionMode, PartitionTarget, PlanNodeId, PreparedProgram,
-    StaticPartitionEntry,
+    BoundGraph, BoundNode, EmissionMode, PartitionTarget, PreparedProgram, StaticPartitionEntry,
 };
+use crate::steps::types::PlanNodeId;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_table::Count;
 
 use crate::compare::types::Membership;
-use crate::operator_catalog::concepts::arguments::types::FileDomain;
+use crate::operands::types::FileDomain;
 use crate::prepare::concepts::snapshot::types::{
     FaultRiskSnapshot, FileDomainSnapshot, MembershipSnapshot, MultiplicityBlindnessSnapshot,
     NodeProfileSnapshot, ProbeReachabilitySnapshot, RelationDepsMask, RelationOverflowSnapshot,

@@ -37,9 +37,9 @@ fn probed_col(alias: &str, name: &str) -> crate::PlanExpression {
 }
 
 fn build_probed_antijoin_calls(
-    probe: crate::operator_catalog::concepts::arguments::types::ProbeMark,
+    probe: crate::operands::types::ProbeMark,
 ) -> (crate::OperatorCall, crate::OperatorCall) {
-    use crate::operator_catalog::concepts::arguments::types::{
+    use crate::operands::types::{
         CountMark, ItemStorage, RowCondition, SelectItem, SelectSource, SelectedColumns,
         SharedItems,
     };
@@ -90,7 +90,7 @@ fn build_probed_antijoin_calls(
 }
 
 fn prepare_probed_antijoin_plan(
-    probe: crate::operator_catalog::concepts::arguments::types::ProbeMark,
+    probe: crate::operands::types::ProbeMark,
     shape_a: &ryo_table::Shape,
     shape_b: &ryo_table::Shape,
     shape_driver: &ryo_table::Shape,
@@ -196,7 +196,7 @@ fn open_probed_work(
 
 #[test]
 fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), crate::OperatorFault> {
-    use crate::operator_catalog::concepts::arguments::types::ProbeMark;
+    use crate::operands::types::ProbeMark;
     use ryo_table::{CellKind, Shape, ShapeColumn};
 
     let shape_a = Shape::from(vec![

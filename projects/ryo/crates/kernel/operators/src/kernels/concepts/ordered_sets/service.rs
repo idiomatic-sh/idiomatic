@@ -253,8 +253,8 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
         P: crate::run::interface::PlanInputs<S>,
     {
         use crate::kernels::concepts::band::schema::PairPhase;
+        use crate::operands::types::FileDomain;
         use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
-        use crate::operator_catalog::concepts::arguments::types::FileDomain;
         let [left_shape, right_shape] = node.source_shapes.as_slice() else {
             return Err(OperatorFault::MissingInput);
         };

@@ -1,11 +1,12 @@
 //! Unit proofs for `run::concepts::prefix_materialize::service` suspension and empty guards.
 #![cfg(test)]
 
-use crate::prepare::types::{PlanNodeId, PreparedProgram};
+use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix::types::PrefixSuspendDepth;
 use crate::run::concepts::prefix_materialize::interface::PrefixTables as _;
 use crate::run::service::open;
 use crate::run::types::NativeExtent;
+use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};

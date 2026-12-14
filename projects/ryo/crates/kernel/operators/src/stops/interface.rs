@@ -5,7 +5,7 @@ pub trait Stops<S: ryo_table::Tables>: Send + Sync {
     fn stopped<P, R>(
         &self,
         program: &crate::prepare::types::PreparedProgram,
-        node: crate::prepare::concepts::steps::types::PlanNodeId,
+        node: crate::steps::types::PlanNodeId,
         buffers: &mut crate::run::types::FileBuffers<S>,
         inputs: &mut P,
         resources: &mut R,

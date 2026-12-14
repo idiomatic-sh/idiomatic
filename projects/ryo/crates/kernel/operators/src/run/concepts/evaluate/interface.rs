@@ -1,6 +1,7 @@
 //! Persist completed outputs in their declared scope.
-use crate::prepare::types::{PlanNodeId, StepScope};
+use crate::prepare::types::StepScope;
 use crate::run::types::{FileBuffers, NodeTable, TableHandle};
+use crate::steps::types::PlanNodeId;
 use ryo_table::Tables;
 
 /// Store a worker result in its request or file frame.

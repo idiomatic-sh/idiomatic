@@ -1,9 +1,9 @@
 //! Calls on each catalog item and its own typed arguments.
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::schema::ShapedInput;
-use crate::operator_catalog::concepts::name::types::OperatorName;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorName;
 use ryo_symbols::Intern;
 use ryo_table::Shape;
 
@@ -106,11 +106,11 @@ macro_rules! item {
         pub(super) struct $owner<'a>(pub(super) &'a $arguments);
 
         impl crate::operator_catalog::collections::operators::interface::OperatorsItem for $owner<'_> {
-            const NAME: crate::operator_catalog::concepts::name::types::OperatorName = crate::operator_catalog::concepts::name::types::OperatorName::$name;
-            fn name(&self) -> crate::operator_catalog::concepts::name::types::OperatorName {
+            const NAME: crate::operator_catalog::types::OperatorName = crate::operator_catalog::types::OperatorName::$name;
+            fn name(&self) -> crate::operator_catalog::types::OperatorName {
                 Self::NAME
             }
-            fn inputs(&self) -> crate::operator_catalog::concepts::arguments::types::StepInputs {
+            fn inputs(&self) -> crate::operands::types::StepInputs {
                 inputs(self.0)
             }
             fn shape(&self, inputs: &[&ryo_table::Shape]) -> Result<ryo_table::Shape, crate::operator_catalog::errors::OperatorFault> {
@@ -128,7 +128,7 @@ macro_rules! item {
 }
 
 use super::antijoin::types::AntijoinContext;
-use crate::operator_catalog::concepts::arguments::types::FileDomain;
+use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use ryo_table::TableColumns;
 use ryo_table::TableRead;
@@ -440,7 +440,7 @@ pub(crate) trait GroupMinKernel {
         source: &impl TableColumns,
         shape: &Shape,
         arguments: &Self::Arguments,
-        order_by: crate::operator_catalog::concepts::arguments::types::SortDirection,
+        order_by: crate::operands::types::SortDirection,
         file_domain: FileDomain,
         writer: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>;

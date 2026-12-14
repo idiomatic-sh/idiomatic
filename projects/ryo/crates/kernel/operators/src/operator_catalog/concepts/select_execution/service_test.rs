@@ -7,11 +7,12 @@ use crate::compare::types::{
 use crate::kernels::concepts::binding::interface::KernelPrepare as _;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::service::KernelsService;
-use crate::operator_catalog::collections::operators::select::types::{Candidates, SelectArguments};
-use crate::operator_catalog::types::{
-    CountMark, OperatorCall, ProbeMark, RowCondition, SelectSource, SelectedColumns,
-};
-use crate::prepare::types::{PlanInput, PlanNodeId};
+use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
+use crate::operator_catalog::collections::operators::select::types::Candidates;
+use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::SelectArguments;
+use crate::prepare::types::PlanInput;
+use crate::steps::types::PlanNodeId;
 use crate::test_tables::TestTable;
 use crate::test_worker;
 use instrumentation::Off;

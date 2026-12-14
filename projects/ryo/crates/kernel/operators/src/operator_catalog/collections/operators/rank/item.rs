@@ -1,6 +1,6 @@
 //! Catalog and execution behavior for the rank operator.
 use crate::compare::types::PlanConstant;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operands::types::StepInputs;
 use crate::run::concepts::resources::interface::Resources;
 
 use crate::operator_catalog::types::RankArguments;

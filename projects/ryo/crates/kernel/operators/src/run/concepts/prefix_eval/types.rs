@@ -1,8 +1,8 @@
 //! Scratch records used while seeding active matchers.
 use crate::compare::types::LiteralWord;
-use crate::prepare::concepts::steps::types::RelationInput;
 use crate::run::types::NativeExtent;
 use crate::run::types::TextCarriage;
+use crate::steps::types::RelationInput;
 use ryo_table::{Count, Position};
 use ryo_tree::Presence;
 

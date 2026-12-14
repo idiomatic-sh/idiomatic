@@ -2,8 +2,8 @@
 use super::schema::{BandHandled, PairContext};
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::Scalar;
+use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::Selection;
-use crate::operator_catalog::concepts::arguments::types::ProbeMark;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{RowNumber, TableRead};
 

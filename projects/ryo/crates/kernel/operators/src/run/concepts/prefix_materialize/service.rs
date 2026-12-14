@@ -10,7 +10,7 @@ use crate::prepare::concepts::prefix::types::{
     ChildCountSpec, MatcherPlan, PrefixDedup, PrefixMaterializeMode, PrefixOutCol,
     PrefixPhysicalCol,
 };
-use crate::prepare::types::{PlanNodeId, PreparedProgram};
+use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix::types::{MatcherEvalStatus, MatcherFileState};
 use crate::run::concepts::prefix_match::service::{
     ChildCountOutcome, GuardEvalCtx, count_matching_children,
@@ -23,6 +23,7 @@ use crate::run::types::{
     FieldWords, FileBuffers, NativeExtent, NodeTable, RunPhase, TableHandle, TextCarriage,
     WriterSlot,
 };
+use crate::steps::types::PlanNodeId;
 use ryo_symbols::Intern as _;
 use ryo_table::{
     CellWord, ColumnNumber, Count, Position, RowCount, StoredRead as _, TableWrite as _, Tables,

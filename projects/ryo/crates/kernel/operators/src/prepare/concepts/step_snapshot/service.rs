@@ -29,10 +29,10 @@ use crate::prepare::concepts::snapshot::types::{
     RankMappingSnapshot, RecipeScopeSnapshot, ScalarSnapshot, SelectionSnapshot, ShapePoolId,
     StopDepsSnapshot, StopFlagsBits, SuccessorValue, SymbolSetPoolId, WordList,
 };
-use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::{
     BoundNode, BoundSource, Consumers, NodeProfile, Producer, StopDeps, StopFlags,
 };
+use crate::steps::types::PlanNodeId;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_table::Shape;
 use std::sync::Arc;

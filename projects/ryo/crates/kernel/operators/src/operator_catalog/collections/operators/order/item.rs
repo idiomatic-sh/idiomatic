@@ -1,6 +1,6 @@
 //! Catalog and execution behavior for the order operator.
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::arguments::types::{OrderKind, SortDirection};
+use crate::operands::types::StepInputs;
+use crate::operands::types::{OrderKind, SortDirection};
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::service as groups;
 

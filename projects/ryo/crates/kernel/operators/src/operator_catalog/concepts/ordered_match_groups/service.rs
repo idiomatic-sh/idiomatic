@@ -1,10 +1,10 @@
 //! Group spellings by their interned identities and read fixed-width numeric keys once.
 use crate::kernels::concepts::columns::interface::OrderedProjection as _;
 use crate::kernels::concepts::columns::schema::{OpenedColumns, Pick};
+use crate::operands::types::{AsOfBound, OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     Input, Matches, NumericKey, OrderedKey, OrderedRow, Pairing, Part,
 };
-use crate::operator_catalog::concepts::arguments::types::{AsOfBound, OutputColumn, Side};
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::concepts::columns::service::{
     bind_columns, open_column, opened_columns, ordinal, ordinals, row_numbers,

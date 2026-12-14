@@ -2,10 +2,8 @@
 use super::interface::PairedOrder as _;
 use super::service::{choose_pair_partner, kept_ordinal, order_pair_readers, partner_ordinal};
 use crate::compare::types::Scalar;
-use crate::operator_catalog::collections::operators::select::types::SelectArguments;
-use crate::operator_catalog::concepts::arguments::types::{
-    CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
-};
+use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
+use crate::operator_catalog::types::SelectArguments;
 use crate::test_tables::TestTable;
 use crate::test_worker::restore_graph;
 use crate::{

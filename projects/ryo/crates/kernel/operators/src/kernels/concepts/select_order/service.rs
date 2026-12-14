@@ -1,8 +1,8 @@
 //! Choose evaluation order for two-source `Select`, `AsOf`, and `OrderedMatch` steps so selective
 //! syntax-filtered producers run before unfiltered trees, heavy traversals, or unfilled relations.
 
-use crate::operator_catalog::concepts::arguments::types::ProbeMark;
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
+use crate::compare::types::SourceOrdinal;
+use crate::operands::types::ProbeMark;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{
     BoundNode, BoundSource, FaultRisk, MultiplicityBlindness, NodeProfile, PreparedProgram,
@@ -70,7 +70,7 @@ fn producer_profile(
     node: &BoundNode,
     ordinal: SourceOrdinal,
 ) -> NodeProfile {
-    use crate::operator_catalog::concepts::arguments::types::FileDomain;
+    use crate::operands::types::FileDomain;
     match node.producers.get(usize::from(ordinal)) {
         Some(Producer::Node(id)) => program
             .as_ref()

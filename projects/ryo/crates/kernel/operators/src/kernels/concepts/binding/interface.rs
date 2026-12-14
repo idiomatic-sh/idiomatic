@@ -15,7 +15,7 @@ pub trait KernelPrepare:
     fn prepare(
         &self,
         program: &crate::prepare::types::PreparedProgram,
-        node: crate::prepare::concepts::steps::types::PlanNodeId,
+        node: crate::steps::types::PlanNodeId,
         inputs: &[&ryo_table::Shape],
         kind_words: &[ryo_table::CellWord],
         symbols: &mut impl ryo_symbols::Intern,

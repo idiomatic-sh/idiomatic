@@ -1,7 +1,7 @@
 //! Metadata shared by the query reader and logical planner.
-use crate::operator_catalog::concepts::name::types::OperatorName;
+use crate::operands::types::StepInputs;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::StepInputs;
+use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::{OperatorCall, OperatorLookup, OperatorWord};
 
 use ryo_table::Shape;

@@ -1,6 +1,6 @@
 //! Internal data types and execution context for the antijoin operator.
 use crate::kernels::concepts::band::schema::PairPhase;
-use crate::operator_catalog::concepts::arguments::types::FileDomain;
+use crate::operands::types::FileDomain;
 use ryo_table::{CellKind, ColumnNumber, KeyReach, RowNumber};
 
 /// Precomputed composite Fx hash over all antijoin key columns.

@@ -2,8 +2,8 @@
 use super::schema::{FlatCheck, FlatCol, FlatProj, FlatVerdict};
 use crate::compare::schema::ScalarCell;
 use crate::compare::service::{MembershipHit, symbol_set_contains, verdict};
+use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{Comparator, Membership, PredicateOutcome, Scalar, WholeNumber};
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, ColumnNumber, ColumnRead, RowNumber};
 use std::cmp::Ordering;

@@ -1,7 +1,9 @@
 //! Inputs to two-source syntax planning.
-use crate::operator_catalog::collections::operators::select::types::{SelectArguments, Selection};
+use crate::operator_catalog::collections::operators::select::types::Selection;
+use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::concepts::prefix::schema::ChainState;
-use crate::prepare::types::{BoundGraph, BoundNode, RelationInput};
+use crate::prepare::types::{BoundGraph, BoundNode};
+use crate::steps::types::RelationInput;
 use ryo_table::{ColumnNumber, Shape};
 
 /// Source and projection metadata shared by pair compilation and structural joins.

@@ -1,10 +1,10 @@
 //! Compilation of `ProbeMark::Probed` 2-source semijoins into unified host registers or probes.
 
 use super::schema::ProbedJoinSpec;
+use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts;
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::prepare::concepts::prefix::schema::{
     ChainState, KindConstraint, PrefixColMap, PrefixCompiler, RegState,
 };

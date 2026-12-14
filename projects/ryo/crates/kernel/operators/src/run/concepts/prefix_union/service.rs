@@ -8,7 +8,6 @@ use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixDedup, PrefixMatcher, PrefixMatcherId, PrefixOutCol, PrefixPhysicalCol,
     SyntaxPrefixProgram, UnionBranch,
 };
-use crate::prepare::types::RelationInput;
 use crate::run::concepts::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixScratch};
 use crate::run::concepts::prefix_materialize::interface::PrefixTables as _;
 use crate::run::concepts::prefix_materialize::service::{
@@ -22,6 +21,7 @@ use crate::run::interface::PlanInputs;
 use crate::run::types::{
     FileBuffers, NativeExtent, NodeTable, PrefixPassInput, TableHandle, WriterSlot,
 };
+use crate::steps::types::RelationInput;
 use ryo_table::{Count, Position, TableWrite as _, Tables};
 use ryo_tree::{Presence, TreeRead};
 

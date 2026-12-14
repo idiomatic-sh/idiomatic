@@ -1,5 +1,5 @@
 //! Catalog and execution behavior for the ordered-dfs operator.
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::schema::ShapedInput;
 
 use crate::operator_catalog::types::OrderedDfsArguments;

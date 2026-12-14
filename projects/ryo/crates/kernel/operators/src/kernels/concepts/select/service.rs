@@ -1,17 +1,16 @@
 //! Recognize seeded closure joins and project discovered destinations without invoking collaborators.
-use crate::operator_catalog::collections::operators::select::types::{
-    ProjectedColumn, SelectArguments, Selection,
-};
-use crate::operator_catalog::concepts::arguments::types::EdgeKeys;
+use crate::operands::types::EdgeKeys;
+use crate::operator_catalog::collections::operators::select::types::{ProjectedColumn, Selection};
 use crate::operator_catalog::concepts::select_execution::service::{
     SeedProjection, projected_column, seed_key, seed_projection, seed_residual, seed_terms,
 };
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::EdgeArguments;
 use crate::operator_catalog::types::OperatorCall as Call;
-use crate::prepare::concepts::steps::types::PlanNodeId;
+use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::types::{FileBuffers, NodeRows};
+use crate::steps::types::PlanNodeId;
 use ryo_table::{ColumnRead as _, Shape, Tables};
 
 /// Eligible single-consumer closure paired with its seed projection.
@@ -174,7 +173,7 @@ where
 pub(crate) fn distinct_columns<'a, S>(
     select: &Selection,
     inputs: &'a [S],
-    file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
+    file_domain: crate::operands::types::FileDomain,
 ) -> Result<Option<Vec<<S as ryo_table::TableColumns>::Cursor<'a>>>, OperatorFault>
 where
     S: ryo_table::TableRead,
@@ -184,8 +183,7 @@ where
             let [source] = inputs else {
                 return Err(OperatorFault::ShapeMismatch);
             };
-            let has_non_file = file_domain
-                == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+            let has_non_file = file_domain == crate::operands::types::FileDomain::SingleFileClean
                 && select.values.iter().any(|expr| {
                     matches!(
                         expr,
@@ -396,7 +394,7 @@ pub(crate) fn fork_worker_binding(
 
 /// Package a bound operation into a `PreparedStep` with graph or worker scope.
 pub(crate) fn wrap_step(
-    name: crate::operator_catalog::concepts::name::types::OperatorName,
+    name: crate::operator_catalog::types::OperatorName,
     data: crate::kernels::concepts::recipe::types::BoundOperation,
 ) -> crate::kernels::concepts::recipe::types::PreparedStep {
     use crate::kernels::concepts::recipe::types::{

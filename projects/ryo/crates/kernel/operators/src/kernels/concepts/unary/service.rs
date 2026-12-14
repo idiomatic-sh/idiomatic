@@ -99,7 +99,7 @@ pub(crate) fn lazy_room(operation: &Call, source_rows: ryo_table::RowCount) -> r
 /// Reserve only the columns actually filled through the row writer.
 pub(crate) fn open<S>(
     buffers: &mut crate::run::types::FileBuffers<S>,
-    node: crate::prepare::concepts::steps::types::PlanNodeId,
+    node: crate::steps::types::PlanNodeId,
     operation: &Call,
     source: &impl ryo_table::TableColumns,
 ) -> Result<S::Writer, OperatorFault>
@@ -141,19 +141,21 @@ where
 /// Report the effective file-domain guarantee for `run` in its active phase.
 pub(crate) fn effective_file_domain<D, S, P, R>(
     run: &crate::kernels::types::Evaluation<'_, D, S, P, R>,
-) -> crate::operator_catalog::concepts::arguments::types::FileDomain
+) -> crate::operands::types::FileDomain
 where
     S: Tables,
     P: PlanInputs<S>,
 {
     if matches!(run.inputs.phase(), RunPhase::File(_))
         && crate::run::concepts::evaluate::service::bound_node(run.program, run.node).is_ok_and(
-            |bound| bound.profile.file_domain == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean,
+            |bound| {
+                bound.profile.file_domain == crate::operands::types::FileDomain::SingleFileClean
+            },
         )
     {
-        crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+        crate::operands::types::FileDomain::SingleFileClean
     } else {
-        crate::operator_catalog::concepts::arguments::types::FileDomain::General
+        crate::operands::types::FileDomain::General
     }
 }
 

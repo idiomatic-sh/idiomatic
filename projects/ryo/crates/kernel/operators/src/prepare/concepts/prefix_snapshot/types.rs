@@ -2,8 +2,8 @@
 //! without serialization dependencies.
 
 use crate::compare::types::Comparator;
-use crate::operator_catalog::types::ExistsMark;
-use crate::prepare::types::RelationInput;
+use crate::operands::types::ExistsMark;
+use crate::steps::types::RelationInput;
 use ryo_table::{CellKind, CellWord};
 use ryo_tree::Presence;
 

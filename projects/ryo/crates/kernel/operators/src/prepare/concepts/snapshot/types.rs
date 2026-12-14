@@ -2,16 +2,17 @@
 //! without serialization dependencies.
 
 use crate::compare::types::{Comparator, Function, LiteralText};
+use crate::compare::types::{RegexReason, SourceOrdinal};
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::{OperatorCall, OperatorName, RegexReason, SourceOrdinal};
+use crate::operator_catalog::types::{OperatorCall, OperatorName};
 use crate::prepare::concepts::prefix_snapshot::types::{
     GlobPoolId, RegexPoolId, SnapshotBytes, SnapshotWord, SyntaxPrefixSnapshot,
 };
-use crate::prepare::concepts::steps::types::{PlanNodeId, RelationInput};
 use crate::prepare::types::{
     BoundObservationPlace, BoundSource, FrontierPlace, HostedNumber, InputDemand, InputNumber,
     RuleFault, RuleOrdinal, StepScope, StepSummary, SubjectScope,
 };
+use crate::steps::types::{PlanNodeId, RelationInput};
 use ryo_symbols::TextId;
 use ryo_table::{CellKind, CellWord, ColumnNumber, Count, Shape};
 

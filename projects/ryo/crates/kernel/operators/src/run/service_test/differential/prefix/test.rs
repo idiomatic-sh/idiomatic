@@ -6,17 +6,17 @@ use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, PlanConstant,
     PlanExpression, RowComparison, SourceAlias,
 };
+use crate::operands::types::{
+    CountMark, OptionalColumn, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
+};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{
-    AntijoinArguments, CountMark, OperatorCall, OptionalColumn, ProbeMark, ProjectArguments,
-    RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
-    SourceMatchesArguments,
+    AntijoinArguments, OperatorCall, ProjectArguments, SelectArguments, SourceMatchesArguments,
 };
 use crate::prepare::interface::Prepare as _;
 use crate::prepare::service::{self as preparing, PrepareService};
 use crate::prepare::types::{
-    LogicalNode, PlanInput, PlanInputList, PlanNodeId, PreparedProgram, StepScope, TreeForm,
-    TreeInput,
+    LogicalNode, PlanInput, PlanInputList, PreparedProgram, StepScope, TreeForm, TreeInput,
 };
 use crate::run::concepts::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::run::concepts::prefix::service::{
@@ -33,6 +33,7 @@ use crate::run::types::{
     ColoringFingerprint, FactRows, FieldWords, FrameColoring, FrameSlot, HeldRows, NativeExtent,
     NodeRows, NodeTable, PrefixPassInput, RunPhase, SlotColoring, TextCarriage,
 };
+use crate::steps::types::PlanNodeId;
 use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;

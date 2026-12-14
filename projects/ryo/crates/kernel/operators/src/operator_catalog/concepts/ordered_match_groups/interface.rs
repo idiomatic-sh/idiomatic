@@ -1,7 +1,7 @@
 //! Pair ordered rows from shaped sources.
 use crate::kernels::concepts::columns::schema::OpenedColumns;
+use crate::operands::types::OutputColumn;
 use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
-use crate::operator_catalog::concepts::arguments::types::OutputColumn;
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::Dictionary;

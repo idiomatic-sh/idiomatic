@@ -1,10 +1,10 @@
 //! Wave C3d prefix fusion compilation for `Extend`, child-count `GroupCount`, and `Union`.
 
+use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{Comparator, PlanConstant, PlanNumber};
 use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::operands::types::{CountedRows, OptionalColumn};
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
-use crate::operator_catalog::concepts::arguments::types::{CountedRows, OptionalColumn};
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::ExtendArguments;
 use crate::prepare::concepts::demands::service::plan_index;
@@ -28,7 +28,8 @@ use crate::prepare::concepts::prefix_predicates::service::{and_expr, intern_pred
 use crate::prepare::concepts::prefix_probes::service::{
     chain_to_existential_check, resolve_antijoin_pair,
 };
-use crate::prepare::types::{BoundGraph, BoundNode, Producer, RelationInput};
+use crate::prepare::types::{BoundGraph, BoundNode, Producer};
+use crate::steps::types::RelationInput;
 use ryo_symbols::{Lookup, TextLookup};
 use ryo_table::{CellKind, CellWord, ColumnNumber, Shape};
 use ryo_tree::Presence;
@@ -687,7 +688,7 @@ pub(crate) fn compile_project(
 /// Compile unary single-source post-processing steps (`SourceMatches`, `Project`, `Extend`, `GroupCount`).
 pub(crate) fn compile_unary_step(
     bound: &BoundNode,
-    src_id: crate::prepare::types::PlanNodeId,
+    src_id: crate::steps::types::PlanNodeId,
     chains: &[Option<ChainState>],
     unions: &[Option<Vec<ChainState>>],
     symbols: &impl Lookup,

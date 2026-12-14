@@ -1,15 +1,15 @@
 //! Static discovery and precomputation of closed partition-keyed subgraphs at `prepare` time.
+use crate::compare::types::SourceOrdinal;
+use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select;
-use crate::operator_catalog::concepts::arguments::types::{CountMark, ProbeMark};
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
-use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::{
     BoundNode, Consumers, PartitionTarget, PreparedProgram, Producer, StaticPartitionEntry,
     StepScope,
 };
+use crate::steps::types::PlanNodeId;
 use ryo_table::ColumnNumber;
 
 /// Minimum static unique-DAG subgraph weight required before probing a shared node privately.
@@ -139,7 +139,7 @@ fn group_key_input_column(
 /// Determine partitioned inputs for a `Select` node.
 fn partition_select_inputs(
     node: &BoundNode,
-    args: &select::types::SelectArguments,
+    args: &crate::operator_catalog::types::SelectArguments,
     column: ColumnNumber,
 ) -> Option<PartitionStep> {
     use crate::kernels::concepts::recipe::types::BoundOperation;
@@ -305,8 +305,7 @@ fn static_eligible_subgraph_node(node: &BoundNode) -> SubgraphEligibility {
     if node.lifetime == StepScope::PerFile
         && node.fault.is_none()
         && node.profile.subgraph_may_fault == crate::prepare::types::FaultRisk::Clean
-        && node.profile.file_domain
-            == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+        && node.profile.file_domain == crate::operands::types::FileDomain::SingleFileClean
     {
         SubgraphEligibility::Eligible
     } else {

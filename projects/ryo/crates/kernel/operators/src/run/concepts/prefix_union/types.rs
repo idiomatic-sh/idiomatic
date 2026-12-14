@@ -1,8 +1,8 @@
 //! Materialization context shared across syntax alternatives.
 use crate::prepare::concepts::prefix::types::UnionBranch;
-use crate::prepare::types::PlanNodeId;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::NativeExtent;
+use crate::steps::types::PlanNodeId;
 use ryo_table::CellWord;
 /// Bundled context for materializing one `MatcherPlan::Union` node.
 pub(crate) struct UnionMaterialize<'a> {

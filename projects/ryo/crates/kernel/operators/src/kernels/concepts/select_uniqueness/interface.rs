@@ -1,7 +1,8 @@
 //! Choose `Multiplicity::Distinct` or `Multiplicity::All` for a bound `Select`.
 use crate::compare::types::Scalar;
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-use crate::prepare::types::{PlanNodeId, PreparedProgram};
+use crate::prepare::types::PreparedProgram;
+use crate::steps::types::PlanNodeId;
 use ryo_table::Shape;
 
 /// Planning decision made once when binding a selection.

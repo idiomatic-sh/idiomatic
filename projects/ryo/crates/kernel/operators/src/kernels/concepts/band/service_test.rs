@@ -5,11 +5,11 @@ use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, PlanExpression, PlanNumber, RowComparison,
     SourceAlias, WholeNumber,
 };
-use crate::operator_catalog::collections::operators::select::types::SelectArguments;
-use crate::operator_catalog::concepts::arguments::types::{
+use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
 };
 use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::PlanInput;
 use crate::run::types::NodeTable;
 use crate::test_tables::TestTable;

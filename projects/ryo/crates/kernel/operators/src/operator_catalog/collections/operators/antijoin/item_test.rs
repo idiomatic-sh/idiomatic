@@ -219,7 +219,7 @@ fn mismatched_cell_kind_key_pair_is_not_dropped_under_single_file_clean()
             left: &left_shape,
             right: &right_shape,
         },
-        crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean,
+        crate::operands::types::FileDomain::SingleFileClean,
         &mut writer,
     )?;
     let out = writer.finish();
@@ -377,7 +377,7 @@ fn skewed_multikey_antijoin_probes_trigger_composite_fallback_n_vs_4n()
                 left: &schema,
                 right: &schema,
             },
-            crate::operator_catalog::concepts::arguments::types::FileDomain::General,
+            crate::operands::types::FileDomain::General,
             &mut writer,
         )?;
         let out = writer.finish();
@@ -473,8 +473,8 @@ impl ryo_table::TableRead for ZeroPostingsContigTable<'_> {
 #[test]
 fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
 -> Result<(), crate::OperatorFault> {
+    use crate::operands::types::ProbeMark;
     use crate::operator_catalog::collections::operators::select::types::Candidates;
-    use crate::operator_catalog::concepts::arguments::types::ProbeMark;
     use crate::operator_catalog::concepts::select_execution::service::{
         next_candidate, open_candidates,
     };
@@ -519,7 +519,7 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
             left: &shape,
             right: &shape,
         },
-        crate::operator_catalog::concepts::arguments::types::FileDomain::General,
+        crate::operands::types::FileDomain::General,
         &mut writer,
     )?;
     assert_eq!(writer.finish().rows_as_words(), vec![vec![1_u64]]);
@@ -625,8 +625,8 @@ impl ryo_table::TableRead for ZeroPostingsRawTable<'_> {
 fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_matches_null()
 -> Result<(), crate::OperatorFault> {
     use crate::kernels::concepts::band::schema::PairPhase;
+    use crate::operands::types::FileDomain;
     use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
-    use crate::operator_catalog::concepts::arguments::types::FileDomain;
     use ryo_table::{CellKind, KeyReach, Shape, ShapeColumn, TableWrite as _, Tables as _};
 
     let shape = Shape::from(vec![

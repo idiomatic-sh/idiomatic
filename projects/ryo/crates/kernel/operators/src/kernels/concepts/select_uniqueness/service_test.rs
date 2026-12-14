@@ -142,7 +142,7 @@ fn work_from_prepared(
 #[test]
 fn capture_projection_deduplicates_and_group_count_every_counts_once()
 -> Result<(), crate::OperatorFault> {
-    use crate::operator_catalog::concepts::arguments::types::{
+    use crate::operands::types::{
         CaptureSeparator, CountMark, CountedRows, ItemStorage, ProbeMark, RowCondition, SelectItem,
         SelectSource, SelectedColumns, SharedItems,
     };
@@ -246,7 +246,7 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once()
 }
 
 fn group_min_pair_calls() -> [crate::OperatorCall; 4] {
-    use crate::operator_catalog::concepts::arguments::types::{
+    use crate::operands::types::{
         CountMark, ItemStorage, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
         SharedItems,
     };

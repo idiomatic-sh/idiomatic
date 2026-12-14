@@ -17,10 +17,8 @@ use crate::compare::types::{
     PlanConstant, PlanExpression, RowComparison, SourceAlias,
 };
 use crate::kernels::service::KernelsService;
-use crate::operator_catalog::concepts::arguments::types::{
-    CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
-};
-use crate::operator_catalog::concepts::name::types::OperatorName;
+use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
+use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::concepts::prefix_snapshot::types::{
     AnchorPlanSnapshot, BranchWeight, BytePredicateSnapshot, ChildCountIndex,
@@ -36,9 +34,10 @@ use crate::prepare::concepts::prefix_snapshot::types::{
 use crate::prepare::interface::Prepare as _;
 use crate::prepare::service::{PrepareService, emit, input, logical_program, node};
 use crate::prepare::types::{
-    Gate, LogicalNode, PlanInput, PlanInputList, PreparedProgram, RelationInput, RowFailure,
-    RuleOrdinal, StepNumber, StepScope, StepSummary, SubjectScope, TreeForm, TreeInput,
+    Gate, LogicalNode, PlanInput, PlanInputList, PreparedProgram, RowFailure, RuleOrdinal,
+    StepScope, StepSummary, SubjectScope, TreeForm, TreeInput,
 };
+use crate::steps::types::{RelationInput, StepNumber};
 use instrumentation::Off;
 use ryo_relations::Relation;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
@@ -594,7 +593,8 @@ fn restore_prepared_rejects_corrupted_indices_patterns_and_cycles() {
 #[test]
 fn restore_prepared_rejects_cycles_arity_mismatches_and_duplicates() {
     use super::types::{ProducerSnapshot, RuleDemandSnapshot};
-    use crate::prepare::types::{BoundSource, PlanNodeId};
+    use crate::prepare::types::BoundSource;
+    use crate::steps::types::PlanNodeId;
 
     let mut self_cycle = prepared_snapshots(Off).snapshot_prepared(&PreparedProgram::default());
     self_cycle.calls = vec![OperatorCall::Base(RelationInput::from(0_u32))];

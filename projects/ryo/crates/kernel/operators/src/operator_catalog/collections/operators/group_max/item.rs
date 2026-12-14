@@ -1,5 +1,5 @@
 //! Operations for group max calls.
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operands::types::StepInputs;
 use crate::operator_catalog::types::GroupOrderArguments;
 
 /// The input steps read by this call, in written order.
@@ -27,7 +27,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         source: &impl ryo_table::TableColumns,
         shape: &Shape,
         arguments: &GroupOrderArguments,
-        file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
+        file_domain: crate::operands::types::FileDomain,
         writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
     ) -> Result<(), OperatorFault> {
         use super::super::interface::GroupMinKernel as _;
@@ -38,7 +38,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     source,
                     shape,
                     arguments,
-                    crate::operator_catalog::types::SortDirection::Descending,
+                    crate::operands::types::SortDirection::Descending,
                     file_domain,
                     writer,
                 )

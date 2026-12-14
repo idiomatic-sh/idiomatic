@@ -1,5 +1,5 @@
 //! Catalog and execution behavior for the axis operator.
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::service::append;
 use crate::operator_catalog::constants::AXIS_RELATED;
 use crate::operator_catalog::errors::OperatorFault;

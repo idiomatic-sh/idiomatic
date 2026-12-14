@@ -6,7 +6,7 @@ use crate::operator_catalog::concepts::observation::interface::OperationInstrume
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix::types::{PrefixFingerprint, PrefixMatcherId};
-use crate::prepare::types::{Gate, PlanNodeId, PreparedProgram, Producer, RelationInput};
+use crate::prepare::types::{Gate, PreparedProgram, Producer};
 use crate::run::concepts::prefix::interface::PrefixExecution;
 use crate::run::concepts::prefix_eval::{self, interface::ActivePass as _};
 use crate::run::concepts::prefix_materialize::interface::PrefixTables as _;
@@ -15,6 +15,7 @@ use crate::run::concepts::prefix_union::interface::PrefixUnion as _;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable, PrefixPassInput, TableHandle};
+use crate::steps::types::{PlanNodeId, RelationInput};
 use ryo_table::{Count, Tables};
 use ryo_tree::{Presence, TreeRead};
 

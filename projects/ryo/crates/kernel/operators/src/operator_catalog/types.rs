@@ -1,17 +1,87 @@
 //! Typed operator calls and their spelling in a query.
-pub use super::collections::operators::select::types::SelectArguments;
-pub use super::errors::{OperatorFault, RenderRefusal};
 use crate::compare::types::{LiteralText, PlanConstant, WholeNumber};
-pub use crate::operator_catalog::concepts::arguments::types::{
+use crate::operands::types::{
     AsOfBound, CaptureSeparator, CapturedText, ConstantRow, CountMark, CountedRows, Direction,
-    EdgeKeys, ExistsMark, ExtendedValue, OptionalColumn, OrderComparison, OrderKind, OutputColumn,
-    ParameterName, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns, SharedItems,
-    Side, SortDirection, StepInputs,
+    EdgeKeys, ExistsMark, ExtendedValue, OptionalColumn, OrderComparison, OutputColumn, ProbeMark,
+    RowCondition, SelectSource, SelectedColumns, StepInputs,
 };
-pub use crate::operator_catalog::concepts::name::types::OperatorName;
-pub use crate::operator_catalog::concepts::tokens::types::{RegexReason, SourceOrdinal};
-use crate::prepare::concepts::steps::types::{RelationInput, StepNumber};
+use crate::steps::types::{RelationInput, StepNumber};
 use ryo_table::ColumnName;
+
+/// Stable identity of a source operator or internal base relation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum OperatorName {
+    /// Query spelling lowered to a select.
+    Join,
+    /// `antijoin`.
+    Antijoin,
+    /// `as-of`.
+    AsOf,
+    /// `axis`.
+    Axis,
+    /// `base`.
+    Base,
+    /// `capture`.
+    Capture,
+    /// `closure`.
+    Closure,
+    /// `cycles`.
+    Cycles,
+    /// `difference`.
+    Difference,
+    /// `extend`.
+    Extend,
+    /// `fits-rendered`.
+    FitsRendered,
+    /// `follow`.
+    Follow,
+    /// `group-count`.
+    GroupCount,
+    /// `group-digest`.
+    GroupDigest,
+    /// `group-max`.
+    GroupMax,
+    /// `group-min`.
+    GroupMin,
+    /// `group-ordinal`.
+    GroupOrdinal,
+    /// `intersection`.
+    Intersection,
+    /// `order`.
+    Order,
+    /// `ordered-dfs`.
+    OrderedDfs,
+    /// `ordered-match`.
+    OrderedMatch,
+    /// `prefixes`.
+    Prefixes,
+    /// `project`.
+    Project,
+    /// `rank`.
+    Rank,
+    /// `render-syntax`.
+    RenderSyntax,
+    /// `replace`.
+    Replace,
+    /// `rows`.
+    Rows,
+    /// `select`.
+    Select,
+    /// `source-matches`.
+    SourceMatches,
+    /// `span-between`.
+    SpanBetween,
+    /// `span-bounds`.
+    SpanBounds,
+    /// `subtree-class`.
+    SubtreeClass,
+    /// `union`.
+    Union,
+    /// `words`.
+    Words,
+    /// `worklist`.
+    Worklist,
+}
 
 /// Result of looking up a query word.
 #[derive(Clone, Copy, Debug)]
@@ -509,4 +579,19 @@ pub struct WorklistArguments {
     pub edge_keys: Vec<ColumnName>,
     /// Steps in the order written by the caller.
     pub written_inputs: StepInputs,
+}
+
+/// Sources, projection and filters of one select.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SelectArguments {
+    /// Named inputs in authored order.
+    pub sources: Vec<SelectSource>,
+    /// Columns retained in the result.
+    pub columns: SelectedColumns,
+    /// Condition a row must satisfy.
+    pub condition: RowCondition,
+    /// Indicates which side supplies existence probes.
+    pub probe: ProbeMark,
+    /// Whether to retain counts for a counted select.
+    pub count: CountMark,
 }

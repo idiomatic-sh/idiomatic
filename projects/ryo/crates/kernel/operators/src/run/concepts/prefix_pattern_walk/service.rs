@@ -1,7 +1,7 @@
 //! Direct `FileTree` CSR walkers for children, siblings, axes, guards, and existential probes.
 
 use crate::compare::types::LiteralWord;
-use crate::operator_catalog::concepts::arguments::types::ExistsMark;
+use crate::operands::types::ExistsMark;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
     AxisPatternDir, BytePredicate, CheckPolarity, ChildCountSpec, ExistentialCheck, NodeCheck,

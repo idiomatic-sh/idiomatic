@@ -168,11 +168,11 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
         ExpressionColumn, FunctionCall, PlanConstant, PlanExpression, SourceAlias,
     };
     use crate::kernels::service::KernelsService;
-    use crate::operator_catalog::collections::operators::select::types::SelectArguments;
-    use crate::operator_catalog::concepts::arguments::types::{
+    use crate::operands::types::{
         CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
     };
     use crate::operator_catalog::types::OperatorCall;
+    use crate::operator_catalog::types::SelectArguments;
     use crate::prepare::interface::Prepare as _;
     use crate::prepare::service::{input, logical_program, node};
     use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
@@ -302,10 +302,10 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
         ExpressionColumn, ExpressionPair, FunctionCall, PlanConstant, PlanExpression, PlanNumber,
         Scalar, SourceAlias, WholeNumber,
     };
-    use crate::operator_catalog::collections::operators::select::types::SelectArguments;
-    use crate::operator_catalog::concepts::arguments::types::{
+    use crate::operands::types::{
         CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
     };
+    use crate::operator_catalog::types::SelectArguments;
     use ryo_symbols::FrozenDictionary;
     use ryo_table::{CellKind, Shape, ShapeColumn};
 

@@ -13,3 +13,14 @@ fn alias_retains_its_non_ascii_bytes_and_expression_clones_share_the_backing() {
     assert_eq!(super::service::expression(&second), &expr);
     assert!(Arc::ptr_eq(&shared.as_ref().0, &second.as_ref().0));
 }
+
+use super::types::{RegexReason, SourceOrdinal};
+
+#[test]
+fn round_trips_ordinal_and_regex_reason() {
+    let ord = SourceOrdinal::from(3);
+    assert_eq!(usize::from(ord), 3);
+    let reason = RegexReason::from(String::from("bad"));
+    assert_eq!(reason.as_ref(), "bad");
+    assert_eq!(String::from(reason), "bad");
+}

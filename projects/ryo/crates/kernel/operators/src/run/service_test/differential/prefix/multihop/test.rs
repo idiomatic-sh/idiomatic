@@ -5,17 +5,18 @@ use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, PlanConstant, PlanExpression, RowComparison,
     SourceAlias,
 };
-use crate::operator_catalog::concepts::arguments::types::{Direction, ExistsMark};
+use crate::operands::types::{
+    CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
+};
+use crate::operands::types::{Direction, ExistsMark};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{
-    AntijoinArguments, AxisArguments, CountMark, OperatorCall, ProbeMark, ProjectArguments,
-    RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
+    AntijoinArguments, AxisArguments, OperatorCall, ProjectArguments, SelectArguments,
 };
 use crate::prepare::interface::Prepare as _;
 use crate::prepare::service::{self as preparing, PrepareService};
 use crate::prepare::types::{
-    LogicalNode, PlanInput, PlanInputList, PlanNodeId, PreparedProgram, StepScope, TreeForm,
-    TreeInput,
+    LogicalNode, PlanInput, PlanInputList, PreparedProgram, StepScope, TreeForm, TreeInput,
 };
 use crate::run::concepts::prefix::service::{
     PrefixService, activate_root, begin_active_selection, compiled_matcher_count,
@@ -28,6 +29,7 @@ use crate::run::types::{
     FactRows, FieldWords, HeldRows, NativeExtent, NodeTable, PrefixPassInput, RunPhase,
     TextCarriage,
 };
+use crate::steps::types::PlanNodeId;
 use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
@@ -2126,7 +2128,7 @@ fn extend_vals(
     src: PlanNodeId,
     pairs: Vec<(&str, PlanConstant)>,
 ) -> PlanNodeId {
-    use crate::operator_catalog::concepts::arguments::types::ExtendedValue;
+    use crate::operands::types::ExtendedValue;
     use crate::operator_catalog::types::ExtendArguments;
     plan.push(
         OperatorCall::Extend(ExtendArguments {
@@ -2257,7 +2259,7 @@ fn wave_c3d_extend_and_union_parity() {
 
 #[test]
 fn wave_c3d_child_count_group_count_parity() {
-    use crate::operator_catalog::concepts::arguments::types::CountedRows;
+    use crate::operands::types::CountedRows;
     use crate::operator_catalog::types::GroupCountArguments;
 
     let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
@@ -2335,7 +2337,7 @@ fn wave_c3d_child_count_group_count_parity() {
 #[test]
 fn wave_c3d_six_reg_chain_and_source_matches_parity() {
     use crate::compare::types::LiteralText;
-    use crate::operator_catalog::concepts::arguments::types::OptionalColumn;
+    use crate::operands::types::OptionalColumn;
     use crate::operator_catalog::types::SourceMatchesArguments;
 
     let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
@@ -2432,7 +2434,7 @@ fn wave_c3d_six_reg_chain_and_source_matches_parity() {
 
 #[test]
 fn wave_c3d_union_and_group_count_preserve_invalid_span_faults() {
-    use crate::operator_catalog::concepts::arguments::types::CountedRows;
+    use crate::operands::types::CountedRows;
     use crate::operator_catalog::types::GroupCountArguments;
     use crate::operator_catalog::types::UnionArguments;
 
@@ -2590,7 +2592,7 @@ fn push_source_matches_step(
     pat: &str,
 ) -> PlanNodeId {
     use crate::compare::types::LiteralText;
-    use crate::operator_catalog::concepts::arguments::types::OptionalColumn;
+    use crate::operands::types::OptionalColumn;
     use crate::operator_catalog::types::SourceMatchesArguments;
 
     plan.push(

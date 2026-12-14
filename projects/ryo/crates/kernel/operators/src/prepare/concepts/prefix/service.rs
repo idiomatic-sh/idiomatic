@@ -10,8 +10,8 @@ use super::types::{
 };
 use crate::compare::types::LiteralWord;
 use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
-use crate::operator_catalog::concepts::arguments::types::{CountMark, ProbeMark};
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix_anchors::interface::PrefixDispatch;
@@ -30,8 +30,9 @@ use crate::prepare::concepts::prefix_predicates::service::{
 };
 use crate::prepare::concepts::prefix_probes::service::{compile_antijoin, compile_axis};
 use crate::prepare::types::{
-    BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, RelationInput, StepScope, TreeForm,
+    BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
+use crate::steps::types::RelationInput;
 use ryo_symbols::Lookup;
 use ryo_table::{CellWord, ColumnNumber, Shape};
 use ryo_tree::Presence;

@@ -1,10 +1,10 @@
 //! Core multi-hop tree-pattern state construction, conjunct lowering, and connectivity helpers.
 
 use super::schema::{MergedRel, ResolvedInputChain};
+use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts;
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
@@ -23,9 +23,8 @@ use crate::prepare::concepts::prefix_fields::service::{
 use crate::prepare::concepts::prefix_predicates::service::{
     and_expr, compile_reg_scalar, extract_kinds, resolve_col_map,
 };
-use crate::prepare::types::{
-    BoundGraph, BoundNode, BoundSource, Producer, RelationInput, StepScope, TreeForm,
-};
+use crate::prepare::types::{BoundGraph, BoundNode, BoundSource, Producer, StepScope, TreeForm};
+use crate::steps::types::RelationInput;
 use ryo_symbols::Lookup;
 use ryo_table::{CellKind, ColumnNumber, Shape};
 use ryo_tree::Presence;
@@ -664,7 +663,7 @@ fn fold_unprojected_leaves_to_exists(chain: &mut ChainState) {
 }
 
 /// Whether `src_id` is a clean per-file `OperatorCall::Base` wrapping `TreeForm::Elements | Edges`.
-fn is_base_tree_node(graph: &BoundGraph, src_id: crate::prepare::types::PlanNodeId) -> Presence {
+fn is_base_tree_node(graph: &BoundGraph, src_id: crate::steps::types::PlanNodeId) -> Presence {
     let Some(up) = graph.nodes.get(plan_index(src_id).0) else {
         return Presence::Absent;
     };

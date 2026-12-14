@@ -1,6 +1,6 @@
 //! Catalog and execution behavior for the extend operator.
 use crate::compare::types::{PlanConstant, PlanNumber};
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operands::types::StepInputs;
 
 use crate::operator_catalog::types::ExtendArguments;
 

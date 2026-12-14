@@ -1,9 +1,9 @@
 //! Authored operands shared by the operator catalog and its individual row kernels.
+use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{
     LiteralText, PlanConstant, PlanExpression, SharedExpression, SourceAlias,
 };
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
-use crate::prepare::concepts::steps::types::StepNumber;
+use crate::steps::types::StepNumber;
 
 /// Whether every `CellKind::File` cell in a per-file node is guaranteed to hold the open file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

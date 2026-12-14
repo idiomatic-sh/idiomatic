@@ -10,6 +10,7 @@ use crate::compare::service::ScalarFunctions;
 use crate::compare::service::{
     compare, compare_cells, matched, read_row_cell, spelling, spelling_id, test_scalar, verdict,
 };
+use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{
     BoundComparison, Function, LiteralText, Membership, PredicateOutcome, Scalar,
 };
@@ -35,23 +36,22 @@ use crate::kernels::concepts::select_order::service as select_order;
 use crate::kernels::concepts::unary::interface::UnaryKernels as _;
 use crate::kernels::interface::Kernels;
 use crate::kernels::types::{Evaluation, KernelRun, Replacements, Swapped};
+use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::interface::{
     BaseKernel as _, SelectKernel as _,
 };
-use crate::operator_catalog::collections::operators::select::types::{SelectArguments, Selection};
-use crate::operator_catalog::concepts::arguments::types::ProbeMark;
+use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::concepts::columns::interface::RowWrite as _;
-use crate::operator_catalog::concepts::name::types::OperatorName;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments as _;
 use crate::operator_catalog::concepts::select_execution::service::{
     next_candidate, open_candidates_with_reach,
 };
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::steps::types::PlanNodeId;
+use crate::operator_catalog::types::OperatorName;
+use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::evaluate::interface::OutputInstallation as _;
 use crate::run::concepts::evaluate::service::{bound_node, cached_recipe, store_recipe};
@@ -69,6 +69,7 @@ use crate::run::interface::{PlanInputs, Run as _};
 use crate::run::schema::ResolvedInput;
 use crate::run::service::{RunService, publish_optional};
 use crate::run::types::NodeTable;
+use crate::steps::types::PlanNodeId;
 use crate::stops::interface::Stops;
 use instrumentation::Instruments;
 use operators::interface::{OperatorBindings, OperatorRecipe};
@@ -912,14 +913,14 @@ impl<
     /// Map a pair execution phase to its single-file elision domain.
     const fn pair_file_domain(
         phase: crate::kernels::concepts::band::schema::PairPhase,
-    ) -> crate::operator_catalog::concepts::arguments::types::FileDomain {
+    ) -> crate::operands::types::FileDomain {
         match phase {
             crate::kernels::concepts::band::schema::PairPhase::SingleFileClean => {
-                crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+                crate::operands::types::FileDomain::SingleFileClean
             }
             crate::kernels::concepts::band::schema::PairPhase::SingleFile
             | crate::kernels::concepts::band::schema::PairPhase::CrossFile => {
-                crate::operator_catalog::concepts::arguments::types::FileDomain::General
+                crate::operands::types::FileDomain::General
             }
         }
     }
@@ -1203,7 +1204,7 @@ impl<
         let phase = match run.inputs.phase() {
             crate::run::types::RunPhase::File(_) => {
                 if bound_node(run.program, run.node).is_ok_and(|bound| {
-                    bound.profile.file_domain == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+                    bound.profile.file_domain == crate::operands::types::FileDomain::SingleFileClean
                 }) {
                     crate::kernels::concepts::band::schema::PairPhase::SingleFileClean
                 } else {
@@ -1575,7 +1576,7 @@ impl<
             .and_then(|built| store_recipe(run.buffers, frame.id, frame.node, built))
         };
         let phase = if frame.node.profile.file_domain
-            == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+            == crate::operands::types::FileDomain::SingleFileClean
         {
             crate::kernels::concepts::band::schema::PairPhase::SingleFileClean
         } else {

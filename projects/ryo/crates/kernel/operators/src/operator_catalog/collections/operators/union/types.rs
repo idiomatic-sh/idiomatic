@@ -4,7 +4,7 @@
 #[derive(Clone, Copy)]
 pub(crate) struct UnionSource<R> {
     /// Authored input ordinal in the union call.
-    pub input: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    pub input: crate::compare::types::SourceOrdinal,
     /// Reader over that input's rows.
     pub reader: R,
 }

@@ -16,7 +16,7 @@ pub(crate) struct UnaryContext<'a, R> {
     /// Active execution phase (`File` vs `AfterLastFile`).
     pub phase: RunPhase<'a>,
     /// Effective file-domain guarantee for grouping operators.
-    pub file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
+    pub file_domain: crate::operands::types::FileDomain,
     /// Worker resources (source bytes and symbol dictionary).
     pub resources: &'a mut R,
 }

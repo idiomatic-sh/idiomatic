@@ -1,7 +1,7 @@
 //! Catalog operations and row dispatch for select.
-use super::types::SelectArguments;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operands::types::StepInputs;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::SelectArguments;
 use ryo_table::Shape;
 
 /// The input steps read by this call, in written order.

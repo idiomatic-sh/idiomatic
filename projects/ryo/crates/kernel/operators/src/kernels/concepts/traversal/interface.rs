@@ -1,5 +1,5 @@
 //! Worker operations for traversal readers and reusable scratch.
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
+use crate::compare::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::operator_catalog::types::SubtreeClassArguments;

@@ -3,8 +3,8 @@
 use crate::operator_catalog::collections::operators::{
     rank::types::RankLayers, select::types::Selection,
 };
-use crate::operator_catalog::concepts::name::types::OperatorName;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorName;
 use ryo_symbols::TextId;
 use ryo_table::ColumnNumber;
 

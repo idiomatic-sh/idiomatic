@@ -4,7 +4,6 @@ use crate::operator_catalog::collections::operators::interface::OperatorShape;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::prefix::interface::PrefixCompilation as _;
-use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::interface::Prepare;
 use crate::prepare::types::BoundNode;
 use crate::prepare::types::{
@@ -13,6 +12,7 @@ use crate::prepare::types::{
     PlanInput, PlanInputList, PreparedProgram, RuleFault, RuleOrdinal, RuleOutput, StepSummary,
     SubjectScope, TreeInput,
 };
+use crate::steps::types::PlanNodeId;
 
 use ryo_table::{ColumnNumber, Shape};
 

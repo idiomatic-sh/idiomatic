@@ -1,12 +1,12 @@
 //! Worker data loans and kernel invocation.
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::{
-    BoundObservationPlace, Demand, FrontierPlace, HostedNumber, InputNumber, PlanNodeId,
-    PreparedProgram, RelationInput,
+    BoundObservationPlace, Demand, FrontierPlace, HostedNumber, InputNumber, PreparedProgram,
 };
 use crate::run::types::{
     FactRows, FieldWords, FileBuffers, HeldRows, NativeExtent, RunPhase, TextCarriage,
 };
+use crate::steps::types::{PlanNodeId, RelationInput};
 /// Evaluate a prepared graph with worker-local buffers.
 ///
 /// The catalog and evaluator own the concrete kernel operations. Implementors provide the public call.

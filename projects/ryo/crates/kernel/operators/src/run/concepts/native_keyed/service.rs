@@ -2,7 +2,7 @@
 use super::schema::{BucketedReader, BucketedScan};
 use crate::compare::types::Comparator;
 use crate::compare::types::Scalar;
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
+use crate::compare::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::Producer;
 use crate::prepare::types::{BoundSource, TreeForm};
@@ -206,7 +206,7 @@ where
 #[derive(Clone, Copy)]
 pub(crate) struct ResolvedTreeSource<'p> {
     /// Underlying relation identifier for `native_extent`.
-    pub relation: crate::prepare::types::RelationInput,
+    pub relation: crate::steps::types::RelationInput,
     /// Native tree traversal form.
     pub form: TreeForm,
     /// Physical column ordinals in projection order (empty means implicit leading columns).

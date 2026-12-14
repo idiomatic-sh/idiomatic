@@ -1,6 +1,6 @@
 //! Catalog and execution behavior for the source-matches operator.
-use crate::operator_catalog::concepts::arguments::types::OptionalColumn;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operands::types::OptionalColumn;
+use crate::operands::types::StepInputs;
 use crate::run::concepts::resources::interface::Resources;
 
 use crate::operator_catalog::types::SourceMatchesArguments;
@@ -156,7 +156,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
 
 /// Reject capture-dependent outputs on the first row before reading its physical span.
 fn validate_outputs(arguments: &SourceMatchesArguments) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::arguments::types::OptionalColumn::{Unwritten, Written};
+    use crate::operands::types::OptionalColumn::{Unwritten, Written};
     let capture_line = matches!(arguments.capture_line_output, Written(_));
     let capture_text = matches!(arguments.capture_text_output, Written(_));
     if (capture_text || capture_line || matches!(arguments.capture_output, Written(_)))
@@ -193,7 +193,7 @@ pub(super) fn occurrences(
     symbols: &mut impl ryo_symbols::Intern,
     mut emit: impl FnMut(&[ryo_table::CellWord]) -> Result<(), OperatorFault>,
 ) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::arguments::types::OptionalColumn::{Unwritten, Written};
+    use crate::operands::types::OptionalColumn::{Unwritten, Written};
     let OccurrenceRow {
         fields: output,
         prefix,

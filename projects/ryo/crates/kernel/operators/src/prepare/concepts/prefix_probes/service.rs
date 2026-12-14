@@ -3,11 +3,11 @@
 use super::schema::{
     LinearProbeStep, ProbeLinkIdx, ResolvedAxisDomain, SiblingSide, UniversalAxisDomain,
 };
+use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::operator_catalog::concepts::arguments::types::{Direction, ProbeMark, RowCondition};
+use crate::operands::types::{Direction, ProbeMark, RowCondition};
 use crate::operator_catalog::concepts::columns::service::borrowed_ordinal;
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::constants::AXIS_ID;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::AxisArguments;
@@ -27,8 +27,9 @@ use crate::prepare::concepts::prefix_patterns::service::{
     flip_cmp, merge_opt_rel, merged_rel_option, resolve_input_chain, resolve_out_col,
 };
 use crate::prepare::types::{
-    BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, RelationInput, StepScope, TreeForm,
+    BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
+use crate::steps::types::RelationInput;
 use ryo_table::{CellKind, ColumnNumber, Shape};
 use ryo_tree::Presence;
 

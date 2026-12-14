@@ -2,7 +2,7 @@
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixColMap};
 use crate::prepare::concepts::prefix::types::{NodeCheck, PrefixReg, ProbeStep};
-use crate::prepare::types::RelationInput;
+use crate::steps::types::RelationInput;
 use ryo_tree::Presence;
 
 /// One side of a comparison between children with the same parent.

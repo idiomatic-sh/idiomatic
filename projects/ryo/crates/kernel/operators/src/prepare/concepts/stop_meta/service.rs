@@ -1,17 +1,18 @@
 //! Precomputation of static `StopFlags`, `StopDeps`, and frame-gate producer metadata.
 
+use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{Comparator, Membership, Scalar};
-use crate::operator_catalog::concepts::arguments::types::FileDomain;
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
-use crate::operator_catalog::types::{CountMark, CountedRows, OperatorCall};
+use crate::operands::types::FileDomain;
+use crate::operands::types::{CountMark, CountedRows};
+use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
-use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::constants::{
     STOP_FLAG_BASE_FACT, STOP_FLAG_FACT_WORDS, STOP_FLAG_FILE, STOP_FLAG_KIND,
 };
 use crate::prepare::types::{
     BoundNode, BoundSource, PreparedProgram, Producer, StepScope, StopDeps, StopFlags, TreeForm,
 };
+use crate::steps::types::PlanNodeId;
 use ryo_table::{CellKind, ColumnNumber};
 use ryo_tree::Presence;
 

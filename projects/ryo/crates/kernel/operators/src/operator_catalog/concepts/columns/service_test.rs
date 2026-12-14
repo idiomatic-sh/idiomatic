@@ -1,6 +1,6 @@
 //! Verify catalog column resolution and output shape helpers.
 use super::service::{append, by_step, field, first, named, pick, position, sided};
-use crate::operator_catalog::concepts::arguments::types::{OutputColumn, Side, StepInputs};
+use crate::operands::types::{OutputColumn, Side, StepInputs};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 #[test]

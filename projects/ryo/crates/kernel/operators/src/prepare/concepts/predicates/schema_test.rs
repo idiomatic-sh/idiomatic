@@ -2,10 +2,8 @@
 use crate::compare::types::{
     ExpressionColumn, Function, FunctionCall, PlanConstant, PlanExpression, SourceAlias,
 };
-use crate::operator_catalog::collections::operators::select::types::SelectArguments;
-use crate::operator_catalog::types::{
-    CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
-};
+use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
+use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::concepts::demands::service::{read_column, source, tests};
 use ryo_symbols::FrozenDictionary;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};

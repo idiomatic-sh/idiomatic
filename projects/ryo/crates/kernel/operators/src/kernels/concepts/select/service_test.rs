@@ -21,12 +21,11 @@ fn runs_select_kernel_end_to_end() {
 
 #[test]
 fn single_source_projection_skips_distinct_when_retaining_elements_id() {
-    use crate::operator_catalog::collections::operators::select::types::{
-        Multiplicity, SelectArguments,
-    };
-    use crate::operator_catalog::concepts::arguments::types::{
+    use crate::operands::types::{
         CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
     };
+    use crate::operator_catalog::collections::operators::select::types::Multiplicity;
+    use crate::operator_catalog::types::SelectArguments;
     use crate::{
         ExpressionColumn, OperatorCall, PlanExpression, PlanInput, SourceAlias, TreeForm, TreeInput,
     };

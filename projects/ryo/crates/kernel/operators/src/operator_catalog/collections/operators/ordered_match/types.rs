@@ -1,5 +1,5 @@
 //! Physical join keys and the positions they order.
-use crate::operator_catalog::concepts::arguments::types::AsOfBound;
+use crate::operands::types::AsOfBound;
 use ryo_symbols::Dictionary;
 use ryo_table::{CellWord, ColumnName, RowNumber, Shape};
 

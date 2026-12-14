@@ -1,8 +1,8 @@
 //! Single-pass membership tests against sparse `SymbolSet` bitmaps and open-file tree vocabularies.
 
 use crate::compare::service::MembershipHit;
+use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{Comparator, Scalar, SymbolSet};
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::prepare::types::{BoundNode, PreparedProgram, TreeForm};
 use crate::run::interface::PlanInputs;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent};

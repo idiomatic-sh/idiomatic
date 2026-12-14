@@ -1,6 +1,6 @@
 //! Data contracts and trait implementations for worker table handles and buffers.
-use crate::prepare::concepts::steps::types::{PlanNodeId, RelationInput};
 use crate::run::types::{FileBuffers, NodeRows, TableHandle};
+use crate::steps::types::{PlanNodeId, RelationInput};
 use ryo_table::{StoredRead as _, Tables};
 
 impl<T> AsRef<T> for TableHandle<T> {

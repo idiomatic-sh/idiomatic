@@ -1,6 +1,6 @@
 //! Verify prepared step wrapper conversions.
 use super::types::{BoundOperation, PreparedStep, RecipeScope, StepRecipe};
-use crate::operator_catalog::concepts::name::types::OperatorName;
+use crate::operator_catalog::types::OperatorName;
 
 #[test]
 fn wraps_and_borrows_step_recipe() {

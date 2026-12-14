@@ -4,12 +4,13 @@ use crate::compare::types::{
     Comparator, ExpressionColumn, Function, PlanConstant, PlanExpression, PlanNumber, Scalar,
     SourceAlias,
 };
+use crate::operands::types::{CountMark, ProbeMark, SelectedColumns};
 use crate::operator_catalog::collections::operators::select::types::{
-    Candidates, ProjectedColumn, SelectArguments, Selection,
+    Candidates, ProjectedColumn, Selection,
 };
-use crate::operator_catalog::concepts::arguments::types::{CountMark, ProbeMark, SelectedColumns};
 use crate::operator_catalog::concepts::columns::service::field;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::SelectArguments;
 use ryo_table::{
     CellKind, ColumnNumber, ColumnRead as _, Count, RowCount, RowHit, RowNumber, Shape, TableRead,
     table::service::columns,
@@ -1212,7 +1213,7 @@ pub(crate) const fn key_priority(kind: CellKind) -> KeyPriority {
 /// Extract the exact allowed literal words if `expr` constrains `(source, column)` to literal symbols.
 fn column_member_words(
     expr: &Scalar,
-    source_ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    source_ordinal: crate::compare::types::SourceOrdinal,
     column: ColumnNumber,
     out: &mut Vec<crate::compare::types::LiteralWord>,
 ) -> ColumnWordsMatch {
@@ -1292,7 +1293,7 @@ fn column_member_words(
 /// already enforced by a `select_bucket` scan over that column.
 pub(crate) fn column_symbol_constraint(
     expr: &Scalar,
-    source_ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    source_ordinal: crate::compare::types::SourceOrdinal,
     column: ColumnNumber,
 ) -> ColumnWordsMatch {
     let mut scratch = Vec::new();
@@ -1302,7 +1303,7 @@ pub(crate) fn column_symbol_constraint(
 /// Intersect all positive symbol-literal constraints on `(source_ordinal, column)` across `conjuncts`.
 pub(crate) fn required_column_words(
     conjuncts: &[&Scalar],
-    source_ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    source_ordinal: crate::compare::types::SourceOrdinal,
     column: ColumnNumber,
 ) -> Option<Vec<crate::compare::types::LiteralWord>> {
     let mut allowed: Option<Vec<crate::compare::types::LiteralWord>> = None;
@@ -1328,7 +1329,7 @@ pub(crate) fn required_column_words(
 /// Extract `(column, kind)` and all allowed literal words from a homogeneous `Scalar::Or` chain.
 fn or_candidate(
     expr: &Scalar,
-    source_ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    source_ordinal: crate::compare::types::SourceOrdinal,
 ) -> Option<ScoredCandidate> {
     let mut stack = vec![expr];
     let mut target: Option<(ColumnNumber, CellKind)> = None;
@@ -1425,7 +1426,7 @@ fn or_candidate(
 /// Extract a single-source indexable literal or membership candidate from one conjunct.
 pub(crate) fn single_source_candidate(
     conjunct: &Scalar,
-    source_ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    source_ordinal: crate::compare::types::SourceOrdinal,
 ) -> Option<ScoredCandidate> {
     match conjunct {
         Scalar::Or(..) => or_candidate(conjunct, source_ordinal),

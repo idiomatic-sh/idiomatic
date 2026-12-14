@@ -172,7 +172,7 @@ pub(crate) enum SlotDirty {
 #[derive(Debug)]
 pub(crate) struct FrameSlotEntry<T> {
     /// Plan node that last populated this slot (`PlanNodeId::from(u32::MAX)` when empty).
-    pub owner: crate::prepare::concepts::steps::types::PlanNodeId,
+    pub owner: crate::steps::types::PlanNodeId,
     /// Stored table or empty marker for `owner`.
     pub value: NodeTable<TableHandle<T>>,
     /// Whether this physical slot is already tracked in `frame_dirty`.
@@ -199,7 +199,7 @@ pub(crate) struct SourceSpelling(pub Vec<u8>);
 #[derive(Clone, Copy)]
 pub(crate) enum WriterSlot {
     /// A node's declared output, also used by a Base forwarding its native source.
-    Output(crate::prepare::concepts::steps::types::PlanNodeId),
+    Output(crate::steps::types::PlanNodeId),
     /// A source projection deduplicated by canonical `Shape`.
     Source,
 }
@@ -245,7 +245,7 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
     pub coloring: FrameColoring,
     /// Debug-only tracker catching any use-after-release of a statically released per-file node.
     #[cfg(debug_assertions)]
-    pub released_nodes: rustc_hash::FxHashSet<crate::prepare::concepts::steps::types::PlanNodeId>,
+    pub released_nodes: rustc_hash::FxHashSet<crate::steps::types::PlanNodeId>,
     /// Epoch-stamped row-free stop answers by plan node.
     pub known: Vec<KnownStop>,
     /// Active epoch stamp for `known` (advanced in O(1) on file/seed resets).
@@ -255,14 +255,14 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
     /// Generation bumped whenever a `RelationInput` ordinal `>= 64` fills with zero rows in this file.
     pub empty_fills_overflow: OverflowEpoch,
     /// Relations populated for this file.
-    pub fills: rustc_hash::FxHashSet<crate::prepare::concepts::steps::types::RelationInput>,
+    pub fills: rustc_hash::FxHashSet<crate::steps::types::RelationInput>,
     /// Request-lifetime results kept across file transitions (sparse deterministic map).
     pub constants: std::collections::BTreeMap<
-        crate::prepare::concepts::steps::types::PlanNodeId,
+        crate::steps::types::PlanNodeId,
         NodeTable<TableHandle<S::Table>>,
     >,
     /// Nodes whose consumers require a full materialized result (sparse set).
-    pub protected: rustc_hash::FxHashSet<crate::prepare::concepts::steps::types::PlanNodeId>,
+    pub protected: rustc_hash::FxHashSet<crate::steps::types::PlanNodeId>,
     /// Observable node and kernel execution totals.
     pub counts: RunCounts,
     /// Nodes counted as produced by this worker, across files.
@@ -290,8 +290,7 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
     /// Canonical column-list key to deduplicated `PreparedShapeId` index (~20-80 unique schemas per worker).
     pub shape_index: rustc_hash::FxHashMap<Box<[ryo_table::ShapeColumn]>, PreparedShapeId>,
     /// Sparse mapping from prepared plan node to its deduplicated `PreparedShapeId`.
-    pub prepared:
-        rustc_hash::FxHashMap<crate::prepare::concepts::steps::types::PlanNodeId, PreparedShapeId>,
+    pub prepared: rustc_hash::FxHashMap<crate::steps::types::PlanNodeId, PreparedShapeId>,
     /// Kernel-owned input materializations awaiting release when their readers leave scope.
     pub temporaries: Vec<S::Table>,
     /// Lazily boxed worker-local scratch for fused single-pass syntax prefix execution.
@@ -327,7 +326,7 @@ pub(crate) enum OperatorsPoint {
     /// Around one `prepare` call.
     Prepare,
     /// Preparing one operator step.
-    PrepareStep(crate::operator_catalog::concepts::name::types::OperatorName),
+    PrepareStep(crate::operator_catalog::types::OperatorName),
     /// Binding one scalar comparison function.
     Bind(crate::compare::types::Function),
     /// Deriving an operator's output shape.
@@ -339,7 +338,7 @@ pub(crate) enum OperatorsPoint {
     /// Around `PlanInputs::fill`.
     Fill,
     /// Executing one kernel.
-    Kernel(crate::operator_catalog::concepts::name::types::OperatorName),
+    Kernel(crate::operator_catalog::types::OperatorName),
     /// Probing the keyed partner of an antijoin.
     Probe,
     /// Probing a partner during select.

@@ -3,7 +3,6 @@
 use super::types::WriteSpec;
 use crate::compare::types::LiteralWord;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::types::PlanNodeId;
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix::types::MatcherFileState;
 use crate::run::concepts::resources::interface::Resources;
@@ -12,6 +11,7 @@ use crate::run::types::FileBuffers;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::TableHandle;
+use crate::steps::types::PlanNodeId;
 use ryo_table::Position;
 use ryo_table::RowCount;
 use ryo_table::Tables;

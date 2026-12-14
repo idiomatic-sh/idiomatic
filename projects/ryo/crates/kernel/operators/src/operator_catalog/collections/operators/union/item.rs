@@ -1,7 +1,7 @@
 //! Catalog and execution behavior for the union operator.
 use super::types::UnionSource;
+use crate::operands::types::StepInputs;
 use crate::operator_catalog::collections::operators::interface::UnionKernel;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use instrumentation::Instruments as _;
 

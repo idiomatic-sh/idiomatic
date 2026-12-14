@@ -1,7 +1,7 @@
 //! Catalog and execution behavior for the rows operator.
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::name::types::OperatorName;
+use crate::operands::types::StepInputs;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorName;
 
 use crate::operator_catalog::types::SharedRows;
 

@@ -1,8 +1,8 @@
 //! Data contracts for closed partition-keyed subgraph pushdown.
-use crate::operator_catalog::collections::operators::select::types::SelectArguments;
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
-use crate::prepare::concepts::steps::types::PlanNodeId;
+use crate::compare::types::SourceOrdinal;
+use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::BoundNode;
+use crate::steps::types::PlanNodeId;
 use ryo_table::ColumnNumber;
 
 /// Whether the physical frame slots mapped to a subgraph are all currently vacant.

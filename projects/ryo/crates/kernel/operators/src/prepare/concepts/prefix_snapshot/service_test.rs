@@ -17,9 +17,10 @@ use crate::prepare::concepts::{
     step_snapshot::service::StepSnapshotService,
 };
 use crate::prepare::types::{
-    BoundNode, Consumers, Gate, NodeProfile, RelationInput, RowFailure, StepScope, StepSummary,
-    StopDeps, StopFlags, SubjectScope,
+    BoundNode, Consumers, Gate, NodeProfile, RowFailure, StepScope, StepSummary, StopDeps,
+    StopFlags, SubjectScope,
 };
+use crate::steps::types::RelationInput;
 use ryo_table::{Count, Shape};
 use ryo_tree::Presence;
 

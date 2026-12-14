@@ -1,7 +1,7 @@
 //! Ordered join projection planning.
 use super::schema::{OpenedColumns, ProjectedColumn};
+use crate::operands::types::OutputColumn;
 use crate::operator_catalog::collections::operators::ordered_match::types::Input;
-use crate::operator_catalog::concepts::arguments::types::OutputColumn;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::TableColumns;
 

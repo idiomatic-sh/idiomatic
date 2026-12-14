@@ -10,8 +10,8 @@ use crate::compare::service::verdict;
 use crate::compare::types::{Comparator, PredicateOutcome, Scalar};
 use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
 use crate::kernels::concepts::flat_eval::service::{compile_checks, eval_checks};
+use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
-use crate::operator_catalog::concepts::arguments::types::ProbeMark;
 use crate::operator_catalog::concepts::columns::service::row_numbers;
 use crate::operator_catalog::concepts::select_execution::service::{
     Fallibility, PairDirection, SourceMask, flatten_conjuncts, has_fallible,
@@ -172,7 +172,7 @@ const fn side_opposite(side: BandSide) -> BandSide {
 }
 
 /// Source ordinal corresponding to `side`.
-fn side_ordinal(side: BandSide) -> crate::operator_catalog::concepts::tokens::types::SourceOrdinal {
+fn side_ordinal(side: BandSide) -> crate::compare::types::SourceOrdinal {
     match side {
         BandSide::Left => 0.into(),
         BandSide::Right => 1.into(),

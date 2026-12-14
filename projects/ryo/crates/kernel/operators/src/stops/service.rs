@@ -1,8 +1,7 @@
 //! Early emptiness uses already-established facts, without filling an unrequested relation.
 use crate::compare::types::Comparator;
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
+use crate::compare::types::SourceOrdinal;
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::concepts::stop_meta::service::{frame_gate_producer, has_stop_flag};
 use crate::prepare::constants::{
     STOP_FLAG_BASE_FACT, STOP_FLAG_FACT_WORDS, STOP_FLAG_FILE, STOP_FLAG_KIND,
@@ -15,6 +14,7 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::FileBuffers;
 use crate::run::types::{NativeExtent, NodeTable, RunPhase};
+use crate::steps::types::PlanNodeId;
 use crate::stops::concepts::sets::interface::KindExclusion as _;
 use crate::stops::concepts::sets::service::{
     absent_field, absent_field_items, absent_field_set, physical_column, symbol_set_contains,

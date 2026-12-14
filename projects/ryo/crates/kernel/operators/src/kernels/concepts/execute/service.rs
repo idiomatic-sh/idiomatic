@@ -1,5 +1,6 @@
 //! Pure kernel readiness checks, pull planning, and standard operator execution over opened readers.
 use super::schema::{KernelDispatch, PullKind, PullRequest};
+use crate::compare::types::SourceOrdinal;
 use crate::kernels::concepts::axis::interface::MaterializedAxis as _;
 use crate::kernels::concepts::axis::service as axis_kernel;
 use crate::kernels::concepts::execute::interface::StandardKernels;
@@ -12,11 +13,10 @@ use crate::kernels::concepts::unary::service as unary;
 use crate::operator_catalog::collections::operators::interface::AxisKernel as _;
 use crate::operator_catalog::concepts::columns::service::position;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::service::identity;
 use crate::operator_catalog::types::OperatorCall as Call;
-use crate::prepare::types::{BoundNode, PlanNodeId, PreparedProgram, Producer};
+use crate::prepare::types::{BoundNode, PreparedProgram, Producer};
 use crate::run::concepts::inputs::service::{lent_relation, stored};
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::interface::LazyOutput as _;
@@ -24,6 +24,7 @@ use crate::run::concepts::writers::service::{lazy_writer, lazy_writer_from};
 use crate::run::interface::PlanInputs;
 use crate::run::service::{publish, publish_optional};
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable};
+use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments as _;
 use ryo_table::{RowHit, StoredRead as _, Tables};
 

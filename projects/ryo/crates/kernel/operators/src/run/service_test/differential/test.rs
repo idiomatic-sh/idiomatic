@@ -7,17 +7,20 @@ use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, PlanConstant, PlanExpression, PlanNumber,
     RowComparison, SourceAlias,
 };
+use crate::operands::types::{
+    CaptureSeparator, CountMark, CountedRows, OrderComparison, OrderKind, ProbeMark, RowCondition,
+    SelectItem, SelectSource, SelectedColumns, SortDirection,
+};
 use crate::operator_catalog::types::{
-    AntijoinArguments, CaptureArguments, CaptureSeparator, CountMark, CountedRows,
-    GroupCountArguments, GroupOrderArguments, OperatorCall, OrderArguments, OrderComparison,
-    OrderKind, ProbeMark, ProjectArguments, RowCondition, SelectArguments, SelectItem,
-    SelectSource, SelectedColumns, SortDirection, UnionArguments,
+    AntijoinArguments, CaptureArguments, GroupCountArguments, GroupOrderArguments, OperatorCall,
+    OrderArguments, ProjectArguments, SelectArguments, UnionArguments,
 };
 use crate::prepare::interface::Prepare as _;
 use crate::prepare::service::{self as preparing, PrepareService};
-use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, PlanNodeId, StepScope};
+use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::run::interface::Run as _;
 use crate::run::service::{self as running, RunService};
+use crate::steps::types::PlanNodeId;
 use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
@@ -1093,7 +1096,7 @@ fn record_reachable_coverage(
     is_targeted_heavy: bool,
     coverage: &mut Coverage,
 ) {
-    use crate::operator_catalog::concepts::arguments::types::FileDomain;
+    use crate::operands::types::FileDomain;
     use crate::prepare::types::{MultiplicityBlindness, ProbeReachability};
     let reachable = reachable_step_mask(steps, root);
     let root_idx = usize::try_from(u32::from(root)).unwrap();

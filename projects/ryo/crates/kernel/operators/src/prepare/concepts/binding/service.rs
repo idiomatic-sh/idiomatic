@@ -7,8 +7,9 @@ use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::{intern_shape, plan_index};
 use crate::prepare::types::{
     BoundNode, BoundSource, Consumers, InputNumber, InputSet, LogicalProgram, NodeProfile,
-    PlanInput, PlanNodeId, PreparedProgram, Producer, RowFailure,
+    PlanInput, PreparedProgram, Producer, RowFailure,
 };
+use crate::steps::types::PlanNodeId;
 use rustc_hash::FxHashMap;
 use ryo_symbols::Intern;
 use ryo_table::Shape;
@@ -78,7 +79,7 @@ fn is_unfiltered_scan(
     inputs: &[PlanInput<'_>],
     graph: &PreparedProgram,
 ) -> crate::prepare::types::ScanSelectivity {
-    use crate::operator_catalog::concepts::arguments::types::RowCondition;
+    use crate::operands::types::RowCondition;
     use crate::prepare::types::ScanSelectivity;
     let input_is_unfiltered = |input: PlanInput<'_>| match input {
         PlanInput::Tree(_) | PlanInput::Catalog { .. } | PlanInput::Relation(_) => true,
@@ -300,7 +301,7 @@ fn compute_node_profile(
     fails: &RowFailure,
     graph: &PreparedProgram,
 ) -> NodeProfile {
-    use crate::operator_catalog::concepts::arguments::types::FileDomain;
+    use crate::operands::types::FileDomain;
     use ryo_relations::Catalog as _;
     let SubgraphProfile {
         heavy_traversal,
@@ -484,15 +485,15 @@ struct ConsumerEdge {
     /// Consumer plan node reading the producer.
     consumer: PlanNodeId,
     /// Input ordinal on `consumer` at which the producer is read.
-    ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    ordinal: crate::compare::types::SourceOrdinal,
 }
 
 /// Classify whether `consumer` ignores duplicate rows received on input `ordinal`.
 fn consumer_multiplicity_view(
     consumer: &BoundNode,
-    ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    ordinal: crate::compare::types::SourceOrdinal,
 ) -> crate::prepare::types::MultiplicityBlindness {
-    use crate::operator_catalog::concepts::arguments::types::{CountMark, CountedRows};
+    use crate::operands::types::{CountMark, CountedRows};
     use crate::prepare::types::MultiplicityBlindness;
     let ord = usize::from(ordinal);
     match &consumer.call {
@@ -575,7 +576,7 @@ fn consumer_multiplicity_view(
 
 /// Propagate `MultiplicityBlindness` backwards across declared-emission graphs.
 fn compute_multiplicity_blindness(graph: &mut PreparedProgram, logical: &LogicalProgram<'_>) {
-    use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
+    use crate::compare::types::SourceOrdinal;
     use crate::prepare::types::{EmissionMode, MultiplicityBlindness};
     if graph.as_ref().emission != EmissionMode::Declared {
         return;

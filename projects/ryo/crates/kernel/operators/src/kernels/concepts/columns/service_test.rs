@@ -26,8 +26,8 @@ fn exposes_single_row_cells_and_column_cursors() {
 #[test]
 fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
     use super::{interface::OrderedProjection as _, schema::Pick};
+    use crate::operands::types::{OutputColumn, Side};
     use crate::operator_catalog::collections::operators::ordered_match::types::Input;
-    use crate::operator_catalog::concepts::arguments::types::{OutputColumn, Side};
     use crate::operator_catalog::concepts::columns::service::opened_columns;
     use crate::{OperatorFault, test_tables::TestTable};
     use ryo_table::{ColumnName, Shape, ShapeColumn};

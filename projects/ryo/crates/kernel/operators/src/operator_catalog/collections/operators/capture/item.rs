@@ -1,7 +1,7 @@
 //! Catalog and execution behavior for the capture operator.
+use crate::operands::types::CaptureSeparator;
+use crate::operands::types::StepInputs;
 use crate::operator_catalog::collections::operators::interface::CaptureKernel;
-use crate::operator_catalog::concepts::arguments::types::CaptureSeparator;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::types::RunPhase;

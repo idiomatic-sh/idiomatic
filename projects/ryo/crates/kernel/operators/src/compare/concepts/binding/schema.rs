@@ -1,11 +1,11 @@
 //! Resumable scalar-expression and select-binding state schemas.
+use crate::compare::types::RegexReason;
 use crate::compare::types::{
     BoundComparison, Comparator, Function, LiteralText, Membership, PlanExpression, Scalar,
 };
-use crate::operator_catalog::collections::operators::select::types::SelectArguments;
-use crate::operator_catalog::concepts::arguments::types::SelectItem;
-use crate::operator_catalog::concepts::tokens::types::RegexReason;
+use crate::operands::types::SelectItem;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::SelectArguments;
 use std::sync::Arc;
 
 /// Explicit continuation frame for iterative expression binding.

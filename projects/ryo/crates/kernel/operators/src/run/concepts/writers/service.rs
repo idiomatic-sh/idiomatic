@@ -1,8 +1,8 @@
 //! Prepare each worker-local table shape deduplicated by canonical `Shape` and open its writer.
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::run::concepts::writers::schema::LazyWriter;
 use crate::run::types::{FileBuffers, PreparedShapeId, WorkerStorage, WriterSlot};
+use crate::steps::types::PlanNodeId;
 use ryo_table::Tables;
 
 /// Deduplicate `shape` into `state.prepared_shapes`, calling `store.prepare` at most once per unique schema.

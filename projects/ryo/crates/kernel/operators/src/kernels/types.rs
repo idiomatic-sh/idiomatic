@@ -1,9 +1,9 @@
 //! Prepared ordinals and the live loans for evaluating one operator.
 pub use crate::kernels::concepts::recipe::types::PreparedStep;
-use crate::operator_catalog::concepts::name::types::OperatorName;
-use crate::prepare::concepts::steps::types::PlanNodeId;
+use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::{FileBuffers, NodeTable};
+use crate::steps::types::PlanNodeId;
 use ryo_table::{CellWord, Tables};
 /// One recursive pull through the same worker and its injected kernel driver.
 pub struct KernelRun<'r, D, S: Tables, P, R>(Evaluation<'r, D, S, P, R>);

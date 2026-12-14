@@ -18,13 +18,13 @@ fn collects_empty_demands_for_empty_program() {
 
 fn test_select_fixture() -> (
     ryo_table::Shape,
-    crate::operator_catalog::collections::operators::select::types::SelectArguments,
+    crate::operator_catalog::types::SelectArguments,
 ) {
     use crate::compare::types::SourceAlias;
-    use crate::operator_catalog::collections::operators::select::types::SelectArguments;
-    use crate::operator_catalog::concepts::arguments::types::{
+    use crate::operands::types::{
         CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
     };
+    use crate::operator_catalog::types::SelectArguments;
     use ryo_table::{CellKind, Shape, ShapeColumn};
 
     let shape = Shape::from(vec![

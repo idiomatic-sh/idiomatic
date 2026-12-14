@@ -4,10 +4,10 @@ use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
-use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::concepts::subgraph::service::SHARED_PROBE_MAX_DRIVER_ROWS;
 use crate::prepare::types::{Consumers, PartitionTarget, PreparedProgram};
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase};
+use crate::steps::types::PlanNodeId;
 use ryo_table::{ColumnNumber, Tables};
 
 /// Check that every node in `nodes` maps to a vacant physical frame slot so no live data is evicted.

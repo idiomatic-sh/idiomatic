@@ -128,7 +128,7 @@ fn build_member(
 /// Transition `binder` to its post-condition columns stage.
 fn start_columns(binder: &mut super::schema::SelectBinder<'_>, condition: Scalar) {
     use super::schema::{BoundColumns, SelectStage};
-    use crate::operator_catalog::concepts::arguments::types::SelectedColumns;
+    use crate::operands::types::SelectedColumns;
     match &binder.arguments.columns {
         SelectedColumns::All => {
             binder.pending = None;
@@ -159,10 +159,10 @@ fn start_columns(binder: &mut super::schema::SelectBinder<'_>, condition: Scalar
 
 /// Start resumable binding of a `SelectArguments` condition and projected columns.
 pub(crate) fn begin_select(
-    arguments: &crate::operator_catalog::collections::operators::select::types::SelectArguments,
+    arguments: &crate::operator_catalog::types::SelectArguments,
 ) -> super::schema::SelectBinder<'_> {
     use super::schema::{BindFrame, SelectBinder, SelectStage};
-    use crate::operator_catalog::concepts::arguments::types::{ProbeMark, RowCondition};
+    use crate::operands::types::{ProbeMark, RowCondition};
     let mut binder = SelectBinder {
         arguments,
         pending: None,
@@ -606,7 +606,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct FoldColumn {
     /// Bound source ordinal.
-    source: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    source: crate::compare::types::SourceOrdinal,
     /// Column ordinal within `source`.
     column: ryo_table::ColumnNumber,
     /// Homogeneous cell domain (`Symbol` or `Number`).

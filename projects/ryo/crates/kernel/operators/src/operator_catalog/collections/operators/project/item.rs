@@ -1,6 +1,6 @@
 //! Catalog and execution behavior for the project operator.
+use crate::operands::types::StepInputs;
 use crate::operator_catalog::collections::operators::interface::ProjectKernel;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::run::concepts::row_groups::interface::DistinctProjection as _;
 use instrumentation::Instruments as _;

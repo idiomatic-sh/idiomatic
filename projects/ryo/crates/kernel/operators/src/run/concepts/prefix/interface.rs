@@ -1,13 +1,13 @@
 //! Operations that evaluate a prepared syntax prefix.
 
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::types::PlanNodeId;
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::run::types::TableHandle;
+use crate::steps::types::PlanNodeId;
 use ryo_table::Tables;
 use ryo_tree::Presence;
 /// Dispatch direct materialization for the active prefix.

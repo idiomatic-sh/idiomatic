@@ -3,7 +3,7 @@ use super::interface::OutputInstallation;
 use crate::kernels::concepts::recipe::types::PreparedStep;
 use crate::kernels::interface::Kernels;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::types::{BoundNode, PlanNodeId, PreparedProgram, StepScope};
+use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
 use crate::run::concepts::inputs::service::{
     fill_and_read_fact, lent_relation, read_filled_fact, read_held, stored,
 };
@@ -12,6 +12,7 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::{PlanInputs, Run};
 use crate::run::service::{counted, instruments_of, kernels_of, rows, stops_of, table};
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase, TableHandle};
+use crate::steps::types::PlanNodeId;
 use crate::stops::interface::Stops;
 use crate::stops::types::StopAnswer;
 use instrumentation::{Instruments, MeasurementCount};

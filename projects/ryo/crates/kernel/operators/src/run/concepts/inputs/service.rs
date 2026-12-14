@@ -1,8 +1,7 @@
 //! Resolve non-node physical inputs, read stored tables, and fill provider relations without invoking collaborators.
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
+use crate::compare::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::{BoundSource, Demand, PreparedProgram, Producer, TreeForm};
 use crate::run::concepts::native_tables::interface::NativeProjection as _;
 use crate::run::concepts::native_tables::schema::Projection;
@@ -13,6 +12,7 @@ use crate::run::types::{
     FactRows, FileBuffers, FrameColoring, FrameSlot, FrameSlotEntry, HeldRows, NativeExtent,
     NodeTable, RunPhase, SlotDirty, TableHandle, WriterSlot,
 };
+use crate::steps::types::PlanNodeId;
 use ryo_table::{RowCount, StoredRead as _, Tables};
 
 /// Construct an empty [`FrameSlotEntry`] with sentinel owner.

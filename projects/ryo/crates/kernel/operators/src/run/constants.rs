@@ -1,6 +1,6 @@
 //! Wire names observed at the run boundary and closed point, count, and outcome mappings for operators.
 use crate::compare::types::Function;
-use crate::operator_catalog::concepts::name::types::OperatorName;
+use crate::operator_catalog::types::OperatorName;
 use crate::run::types::{OperatorsCount, OperatorsOutcome, OperatorsPoint};
 use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,

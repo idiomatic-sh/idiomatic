@@ -2,8 +2,8 @@
 
 use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
 use crate::compare::types::{Comparator, LiteralWord};
-use crate::operator_catalog::concepts::arguments::types::ExistsMark;
-use crate::prepare::concepts::steps::types::RelationInput;
+use crate::operands::types::ExistsMark;
+use crate::steps::types::RelationInput;
 use ryo_table::{CellKind, CellWord};
 use ryo_tree::Presence;
 

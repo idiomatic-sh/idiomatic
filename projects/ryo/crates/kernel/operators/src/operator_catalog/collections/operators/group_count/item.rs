@@ -1,6 +1,6 @@
 //! Catalog and execution behavior for the group-count operator.
-use crate::operator_catalog::concepts::arguments::types::CountedRows;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operands::types::CountedRows;
+use crate::operands::types::StepInputs;
 use crate::run::concepts::resources::service as groups;
 
 use crate::operator_catalog::types::GroupCountArguments;
@@ -31,7 +31,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         source: &impl ryo_table::TableColumns,
         shape: &Shape,
         arguments: &GroupCountArguments,
-        file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
+        file_domain: crate::operands::types::FileDomain,
         writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
@@ -44,21 +44,21 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 let keys = cursors(source, &columns);
                 let shape_cols = ryo_table::table::service::columns(shape);
                 let non_file_columns: Vec<ryo_table::ColumnNumber> = if file_domain
-        == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
-        && columns.len() >= 2
-    {
-        columns
-            .iter()
-            .copied()
-            .filter(|&col| {
-                shape_cols
-                    .get(usize::try_from(u32::from(col)).unwrap_or(usize::MAX))
-                    .is_none_or(|field| field.kind != CellKind::File)
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+                    == crate::operands::types::FileDomain::SingleFileClean
+                    && columns.len() >= 2
+                {
+                    columns
+                        .iter()
+                        .copied()
+                        .filter(|&col| {
+                            shape_cols
+                                .get(usize::try_from(u32::from(col)).unwrap_or(usize::MAX))
+                                .is_none_or(|field| field.kind != CellKind::File)
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 let hash_keys =
                     if non_file_columns.is_empty() || non_file_columns.len() == columns.len() {
                         keys.clone()

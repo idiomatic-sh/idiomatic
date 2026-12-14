@@ -1,6 +1,6 @@
 //! Operations for intersection calls.
 use super::super::interface::OperatorsItem as _;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operands::types::StepInputs;
 use crate::operator_catalog::types::SetArguments;
 
 /// The input steps read by this call, in written order.

@@ -1,7 +1,7 @@
 //! Lifetime and access of a worker's table handles.
 use crate::compare::collections::functions::interface::ScalarFamily;
 use crate::kernels::concepts::binding::interface::KernelPrepare;
-use crate::prepare::types::{PlanNodeId, StepScope};
+use crate::prepare::types::StepScope;
 use crate::run::concepts::inputs::service::{
     absent_slot_entry, clear_known, frame_slot_of, stored,
 };
@@ -9,6 +9,7 @@ use crate::run::types::{
     FileBuffers, FrameColoring, FrameSlot, FrameSlotEntry, NodeRows, NodeTable, RunCounts,
     SlotDirty, TableHandle,
 };
+use crate::steps::types::PlanNodeId;
 use ryo_table::{
     CellWord, PackTables, PackedColumn, PopulationEquality, RowCount, Shape, StoreFactory,
     StoredRead, TableColumns, TableError, Tables, WordMap, WorkerShare,

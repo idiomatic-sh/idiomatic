@@ -1,5 +1,5 @@
 //! Catalog and execution behavior for the group-digest operator.
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operands::types::StepInputs;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::service as groups;
 

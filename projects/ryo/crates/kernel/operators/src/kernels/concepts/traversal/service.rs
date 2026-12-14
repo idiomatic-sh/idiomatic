@@ -1,4 +1,5 @@
 //! Graph reachability, strongly-connected components, and traversal execution helpers.
+use crate::compare::types::SourceOrdinal;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::kernels::concepts::storage::schema::{
     Components, EdgeOffset, GraphFault, NodeSlot, PartitionedVertex, Vertex, Visit, VisitMark,
@@ -10,7 +11,6 @@ use crate::operator_catalog::concepts::columns::service::{
     bind_columns, clear_partitions, emit_partitioned, enter_partition, lookup_partition,
     open_column, opened_columns,
 };
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::operator_catalog::types::SubtreeClassArguments;

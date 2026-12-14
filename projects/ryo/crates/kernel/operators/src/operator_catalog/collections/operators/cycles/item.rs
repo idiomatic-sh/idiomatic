@@ -1,5 +1,5 @@
 //! Catalog and execution behavior for the cycles operator.
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::service::{first, named};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::Shape;

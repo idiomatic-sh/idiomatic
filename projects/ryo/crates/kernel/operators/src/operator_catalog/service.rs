@@ -1,8 +1,8 @@
 //! Borrow immutable argument storage shared across logical graphs.
-use crate::operator_catalog::concepts::arguments::types::{ItemStorage, SelectItem, SharedItems};
-use crate::operator_catalog::concepts::name::types::OperatorName;
+use crate::operands::types::{ItemStorage, SelectItem, SharedItems};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::interface::OperatorCatalog;
+use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::RowsArguments;
 use crate::operator_catalog::types::{OperatorCall, OperatorLookup, OperatorWord, SharedRows};
 
@@ -24,7 +24,7 @@ pub fn arguments(rows: &SharedRows) -> &RowsArguments {
 }
 
 use super::collections::operators;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operands::types::StepInputs;
 
 use instrumentation::Instruments;
 use ryo_table::Shape;

@@ -1,7 +1,8 @@
 //! Resolve join inputs before merging their register graphs.
 use super::schema::ResolvedInputChain;
 use crate::prepare::concepts::prefix::schema::ChainState;
-use crate::prepare::types::{BoundGraph, BoundNode, RelationInput};
+use crate::prepare::types::{BoundGraph, BoundNode};
+use crate::steps::types::RelationInput;
 use ryo_table::{ColumnNumber, Shape};
 
 /// Resolve both sides of a syntax join with their direct-source flags.

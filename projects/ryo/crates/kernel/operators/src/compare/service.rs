@@ -299,7 +299,7 @@ impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
         &self,
         predicate: &'a Scalar,
         file: CellWord,
-        file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
+        file_domain: crate::operands::types::FileDomain,
         words: &mut impl ScalarWords,
     ) -> Option<&'a Scalar>
     where
@@ -788,7 +788,7 @@ use super::concepts::binding::interface::ScalarWords;
 use super::constants::{FALSE, TRUE};
 use super::schema::{ScalarCell, WordSpelling};
 use super::types::{AnswerScope, Comparator, Scalar};
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
+use crate::compare::types::SourceOrdinal;
 use ryo_symbols::{Intern as _, Lookup as _};
 use ryo_table::{CellKind, CellWord, ColumnNumber, ColumnRead, RowNumber};
 use std::borrow::Cow;
@@ -1180,9 +1180,9 @@ pub(crate) fn eval_cached_dynamic_pattern(
 /// Return the first column that needs an actual row instead of the open file's path.
 fn row_column(
     term: &Scalar,
-    file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
+    file_domain: crate::operands::types::FileDomain,
 ) -> Option<ColumnNumber> {
-    use crate::operator_catalog::concepts::arguments::types::FileDomain;
+    use crate::operands::types::FileDomain;
     match term {
         Scalar::Column(_, column, kind) => (file_domain != FileDomain::SingleFileClean
             || *kind != CellKind::File)

@@ -2,10 +2,10 @@
 use super::service::compile;
 use crate::compare::types::LiteralText;
 use crate::operator_catalog::collections::operators::interface::OperatorRecipe as _;
-use crate::operator_catalog::concepts::name::types::OperatorName;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::service::identity;
 use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::RowsArguments;
 use ryo_symbols::FrozenDictionary;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};

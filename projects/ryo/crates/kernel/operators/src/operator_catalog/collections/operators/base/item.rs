@@ -1,11 +1,11 @@
 //! Base rows belong to the declared relation; the worker opens their provider on first demand.
 use super::super::interface::OperatorsItem;
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::service::first;
-use crate::operator_catalog::concepts::name::types::OperatorName;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::concepts::steps::types::RelationInput;
+use crate::operator_catalog::types::OperatorName;
+use crate::steps::types::RelationInput;
 
 use ryo_symbols::Intern;
 use ryo_table::Shape;

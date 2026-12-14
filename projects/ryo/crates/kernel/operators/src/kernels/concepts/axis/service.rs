@@ -1,5 +1,5 @@
 //! Hierarchy axis traversal over native syntax trees and materialized edge rows.
-use crate::operator_catalog::concepts::arguments::types::{Direction, ExistsMark};
+use crate::operands::types::{Direction, ExistsMark};
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::concepts::columns::service::{borrowed_ordinal, row_numbers};
 use crate::operator_catalog::constants::{AXIS_CHILD, AXIS_ID};
@@ -141,7 +141,7 @@ pub(crate) enum Links<'a, P, R> {
 fn edge_relation_input(
     program: &PreparedProgram,
     node: &BoundNode,
-) -> Option<crate::prepare::types::RelationInput> {
+) -> Option<crate::steps::types::RelationInput> {
     let producer = match node.sources.get(1) {
         Some(BoundSource::Tree {
             form: TreeForm::Edges,
@@ -176,7 +176,7 @@ fn edge_relation_input(
 /// Direct native tree source resolved at an input ordinal of a bound node.
 struct DirectTreeInput<'p> {
     /// Relation input identity backing the native tree.
-    relation: crate::prepare::types::RelationInput,
+    relation: crate::steps::types::RelationInput,
     /// Native tree table form (`Elements` or `Edges`).
     form: TreeForm,
     /// Physical column mapping for this tree projection.
@@ -196,7 +196,7 @@ pub(crate) enum TreeDomainCoverage {
 fn direct_tree_input<'p>(
     program: &'p PreparedProgram,
     node: &'p BoundNode,
-    ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    ordinal: crate::compare::types::SourceOrdinal,
 ) -> Option<DirectTreeInput<'p>> {
     use crate::prepare::types::{Producer, StepScope};
     let idx = usize::from(ordinal);
@@ -249,7 +249,7 @@ where
 {
     use crate::compare::types::Scalar;
     use crate::kernels::concepts::recipe::types::BoundOperation;
-    use crate::operator_catalog::concepts::arguments::types::{ProbeMark, RowCondition};
+    use crate::operands::types::{ProbeMark, RowCondition};
     use crate::prepare::types::{Producer, StepScope};
     if !matches!(extent, NativeExtent::Own | NativeExtent::Whole)
         || !matches!(inputs.phase(), RunPhase::File(_))

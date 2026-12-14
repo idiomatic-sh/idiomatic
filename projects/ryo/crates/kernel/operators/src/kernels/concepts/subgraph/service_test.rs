@@ -2,11 +2,12 @@
 use super::schema::SlotAvailability;
 use super::service::subgraph_slots_availability;
 use crate::compare::types::ExpressionPair;
-use crate::operator_catalog::concepts::arguments::types::{ItemStorage, SelectItem, SharedItems};
+use crate::operands::types::{ItemStorage, SelectItem, SharedItems};
 use crate::prepare::concepts::subgraph::service::compute_static_partition_entry;
 use crate::prepare::interface::Prepare as _;
 use crate::prepare::service::{self as preparing, PrepareService};
-use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, PlanNodeId, StepScope};
+use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
+use crate::steps::types::PlanNodeId;
 use crate::test_operations::workload;
 use crate::test_worker::{self, execute};
 use crate::{

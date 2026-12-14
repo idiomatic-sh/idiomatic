@@ -1,5 +1,5 @@
 //! Operator failures and the exact diagnostics carried back to their caller.
-use crate::operator_catalog::concepts::tokens::types::RegexReason;
+use crate::compare::types::RegexReason;
 
 /// One portable semantic fault vocabulary for every borrowed operator call.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

@@ -3,9 +3,10 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::predicates::schema::{GlobBudget, SourceColumn};
 use crate::prepare::schema::PatternBinding;
 use crate::prepare::types::{
-    BoundSource, ColumnSet, Demand, InputDemand, LogicalProgram, PlanNodeId, PreparedProgram,
-    Producer, RuleFault,
+    BoundSource, ColumnSet, Demand, InputDemand, LogicalProgram, PreparedProgram, Producer,
+    RuleFault,
 };
+use crate::steps::types::PlanNodeId;
 use rustc_hash::FxHashMap;
 use ryo_table::{ColumnNumber, table::service::columns};
 /// Merge multiple physical projections of the same provider in first-demand order.
@@ -128,10 +129,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
 }
 
 /// Convert a prepared node identifier to its offset in worker and plan storage.
-pub(crate) fn plan_index(node: PlanNodeId) -> crate::prepare::concepts::steps::types::NodeAddress {
-    crate::prepare::concepts::steps::types::NodeAddress(
-        usize::try_from(u32::from(node)).unwrap_or(usize::MAX),
-    )
+pub(crate) fn plan_index(node: PlanNodeId) -> crate::steps::types::NodeAddress {
+    crate::steps::types::NodeAddress(usize::try_from(u32::from(node)).unwrap_or(usize::MAX))
 }
 
 /// Resolve a named input column when its schema is available.
@@ -151,7 +150,7 @@ pub(crate) fn read_column(
 
 /// Trace one output column to the input that supplies its values.
 pub(crate) fn source(
-    select: &crate::operator_catalog::collections::operators::select::types::SelectArguments,
+    select: &crate::operator_catalog::types::SelectArguments,
     shapes: &[&ryo_table::Shape],
     column: &crate::compare::types::ExpressionColumn,
 ) -> Option<SourceColumn> {
@@ -294,7 +293,7 @@ fn literals<'a>(
 
 /// Retain conservative literal tests for screening an input before execution.
 pub(crate) fn tests(
-    select: &crate::operator_catalog::collections::operators::select::types::SelectArguments,
+    select: &crate::operator_catalog::types::SelectArguments,
     shapes: &[&ryo_table::Shape],
     expr: &crate::compare::types::PlanExpression,
     symbols: &mut impl ryo_symbols::Intern,
@@ -430,9 +429,9 @@ fn step_gate(
 /// Resolve a named result column of a two-sided ordered operation.
 fn side_origin(
     inputs: &[&ryo_table::Shape],
-    field: &crate::operator_catalog::concepts::arguments::types::OutputColumn,
+    field: &crate::operands::types::OutputColumn,
 ) -> Option<SourceColumn> {
-    use crate::operator_catalog::concepts::arguments::types::Side;
+    use crate::operands::types::Side;
     use crate::prepare::types::InputNumber;
     let input = match field.side {
         Side::Left => InputNumber::from(0),
@@ -450,7 +449,7 @@ fn origin(
     name: &ryo_table::ColumnName,
 ) -> Option<SourceColumn> {
     use crate::compare::types::PlanExpression;
-    use crate::operator_catalog::concepts::arguments::types::{EdgeKeys, SelectedColumns};
+    use crate::operands::types::{EdgeKeys, SelectedColumns};
     use crate::operator_catalog::types::OperatorCall as Call;
     use crate::prepare::types::InputNumber;
     let pos = usize::from(position);
@@ -600,9 +599,7 @@ fn failure(
     inputs: &[&ryo_table::Shape],
     scope: crate::prepare::types::StepScope,
 ) -> crate::prepare::types::RowFailure {
-    use crate::operator_catalog::concepts::arguments::types::{
-        OptionalColumn, RowCondition, SelectedColumns,
-    };
+    use crate::operands::types::{OptionalColumn, RowCondition, SelectedColumns};
     use crate::operator_catalog::types::OperatorCall as Call;
     use crate::prepare::types::{RowFailure, StepScope};
     use ryo_table::{CellKind, ColumnName};
@@ -684,7 +681,7 @@ pub(crate) fn describe(
     scope: crate::prepare::types::StepScope,
     symbols: &mut impl ryo_symbols::Intern,
 ) -> crate::prepare::types::StepSummary {
-    use crate::operator_catalog::concepts::arguments::types::RowCondition;
+    use crate::operands::types::RowCondition;
     use crate::prepare::types::{ColumnOrigin, StepSummary};
     let mut predicates = Vec::new();
     if let crate::operator_catalog::types::OperatorCall::Select(select) = call

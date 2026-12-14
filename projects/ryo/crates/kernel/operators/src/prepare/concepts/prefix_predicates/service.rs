@@ -163,7 +163,7 @@ fn or_expr(
 #[inline]
 pub(crate) fn resolve_col_map(
     cols: PrefixColMap<'_>,
-    source: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    source: crate::compare::types::SourceOrdinal,
     col: ryo_table::ColumnNumber,
 ) -> Option<PrefixOutCol> {
     let Ok(idx) = usize::try_from(u32::from(col)) else {

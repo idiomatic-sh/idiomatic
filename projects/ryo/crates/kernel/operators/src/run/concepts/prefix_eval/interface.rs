@@ -1,8 +1,8 @@
 //! Fused syntax pass over a worker's current selection.
 use crate::prepare::concepts::prefix::types::SyntaxPrefixProgram;
-use crate::prepare::concepts::steps::types::RelationInput;
 use crate::run::concepts::prefix::types::PrefixScratch;
 use crate::run::types::{NativeExtent, PrefixPassInput};
+use crate::steps::types::RelationInput;
 use ryo_tree::TreeRead;
 
 /// Evaluation over active syntax matchers.

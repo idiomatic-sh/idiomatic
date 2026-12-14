@@ -6,52 +6,57 @@
 extern crate self as ryo_operators;
 /// Scalar expressions and bound comparisons.
 pub mod compare;
+/// Shared operands of authored calls.
+pub mod operands;
 /// Query vocabulary and per-operation output schemas.
 pub mod operator_catalog;
 /// Resolve the logical graph and its demands.
 pub mod prepare;
 /// Evaluate the graph on a worker.
 pub mod run;
+/// Ordinals and relation inputs in an authored or prepared plan.
+pub mod steps;
 pub use compare::interface::Compare;
 pub use compare::types::{
     AliasName, Comparator, ConstantEntry, ConstantEntryKey, ExpressionColumn, ExpressionPair,
     FractionNumber, Function, FunctionCall, LiteralText, PlanConstant, PlanExpression, PlanNumber,
-    RowComparison, SharedExpression, SourceAlias, WholeNumber,
+    RegexReason, RowComparison, SharedExpression, SourceAlias, SourceOrdinal, WholeNumber,
 };
 pub use compare::types::{BoundComparison, PredicateOutcome};
+pub use operands::types::{
+    AsOfBound, CaptureSeparator, CapturedText, ConstantRow, CountMark, CountedRows, Direction,
+    EdgeKeys, ExistsMark, ExtendedValue, OptionalColumn, OrderComparison, OrderKind, OutputColumn,
+    ParameterName, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns, SharedItems,
+    Side, SortDirection, StepInputs,
+};
 pub use operator_catalog::collections::operators::interface::{
     OperatorBindings, OperatorSelection, OperatorShape,
 };
 pub use operator_catalog::errors::{
-    FillMessage, InvalidPatternFault, NoColumnNamedFault, RenderContext, RenderReason,
-    UnsupportedRenderFault, WithheldInput,
+    FillMessage, InvalidPatternFault, NoColumnNamedFault, OperatorFault, RenderContext,
+    RenderReason, RenderRefusal, UnsupportedRenderFault, WithheldInput,
 };
 pub use operator_catalog::interface::OperatorCatalog;
 pub use operator_catalog::types::{
-    AntijoinArguments, AsOfArguments, AsOfBound, AxisArguments, CaptureArguments, CaptureSeparator,
-    CapturedText, ConstantRow, CountMark, CountedRows, CyclesArguments, Direction, EdgeArguments,
-    EdgeKeys, ExistsMark, ExtendArguments, ExtendedValue, FitsRenderedArguments,
-    GroupCountArguments, GroupDigestArguments, GroupOrderArguments, GroupOrdinalArguments,
-    OperatorCall, OperatorFault, OperatorLookup, OperatorName, OperatorWord, OptionalColumn,
-    OrderArguments, OrderComparison, OrderKind, OrderedDfsArguments, OrderedMatchArguments,
-    OutputColumn, ParameterName, PrefixesArguments, ProbeMark, ProjectArguments, RankArguments,
-    RegexReason, RenderRefusal, RenderSyntaxArguments, ReplaceArguments, RowCondition,
-    RowsArguments, SelectArguments, SelectItem, SelectSource, SelectedColumns, SetArguments,
-    SharedItems, SharedRows, Side, SortDirection, SourceMatchesArguments, SourceOrdinal,
-    SpanBetweenArguments, SpanBoundsArguments, StepInputs, SubtreeClassArguments, UnionArguments,
+    AntijoinArguments, AsOfArguments, AxisArguments, CaptureArguments, CyclesArguments,
+    EdgeArguments, ExtendArguments, FitsRenderedArguments, GroupCountArguments,
+    GroupDigestArguments, GroupOrderArguments, GroupOrdinalArguments, OperatorCall, OperatorLookup,
+    OperatorName, OperatorWord, OrderArguments, OrderedDfsArguments, OrderedMatchArguments,
+    PrefixesArguments, ProjectArguments, RankArguments, RenderSyntaxArguments, ReplaceArguments,
+    RowsArguments, SelectArguments, SetArguments, SharedRows, SourceMatchesArguments,
+    SpanBetweenArguments, SpanBoundsArguments, SubtreeClassArguments, UnionArguments,
     WordsArguments, WorklistArguments,
 };
-pub use prepare::types::{RelationInput, StepNumber, StepScope};
+pub use steps::types::{PlanNodeId, RelationInput, StepNumber};
 /// File-local reasons for an early empty result.
 pub mod stops;
 pub use prepare::interface::Prepare;
 pub use prepare::types::{
     BoundObservationPlace, BoundSource, ColumnOrigin, ColumnSet, Demand, FrontierPlace, Gate,
-    HostedNumber, InputDemand, InputNumber, InputSet, LogicalNode, ObservationBindingId, PlanInput,
-    PlanInputList, PlanNodeId, RowFailure, RuleFault, RuleOrdinal, StepSummary, StepTest,
-    SubjectScope, TreeForm, TreeInput,
+    HostedNumber, InputDemand, InputNumber, InputSet, LogicalNode, LogicalProgram,
+    ObservationBindingId, PlanInput, PlanInputList, PreparedProgram, RowFailure, RuleFault,
+    RuleOrdinal, StepScope, StepSummary, StepTest, SubjectScope, TreeForm, TreeInput,
 };
-pub use prepare::types::{LogicalProgram, PreparedProgram};
 pub use run::interface::{PlanInputs, RenderRows, Resources, Run};
 pub use run::types::FileBuffers;
 pub use run::types::{

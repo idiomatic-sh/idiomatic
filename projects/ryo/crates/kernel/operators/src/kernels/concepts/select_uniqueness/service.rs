@@ -1,14 +1,14 @@
 //! Static per-file key-uniqueness and join-witness analysis for `Select` multiplicity elision.
+use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::concepts::demands::service::plan_index;
-use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::{
     BoundNode, BoundSource, ColumnOrigin, MultiplicityBlindness, PreparedProgram, Producer,
     StepScope, TreeForm,
 };
+use crate::steps::types::PlanNodeId;
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape};
 
 /// Whether a projection preserves uniqueness or may introduce duplicate rows.
@@ -411,8 +411,7 @@ pub(super) fn preserves_pair_unique_key(
         || (source_is_distinct(program, node, 1.into(), Count::from(0)) == KeyUniqueness::Unique
             && keeps_all_columns(node, 1.into(), values) == KeyUniqueness::Unique);
     let probed_side = if let Call::Select(args) = &node.call
-        && let crate::operator_catalog::concepts::arguments::types::ProbeMark::Probed(ord) =
-            args.probe
+        && let crate::operands::types::ProbeMark::Probed(ord) = args.probe
     {
         Some(usize::from(ord))
     } else {

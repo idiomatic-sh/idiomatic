@@ -1,7 +1,7 @@
 //! Typed positions and scope in a logical operator graph.
 
 mod conversions;
-pub use crate::prepare::concepts::steps::types::{PlanNodeId, RelationInput, StepNumber};
+use crate::steps::types::{PlanNodeId, RelationInput};
 
 /// Direct relation producer paired with its catalog relation identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -428,7 +428,7 @@ pub(crate) struct StaticPartitionEntry {
     /// Plan node ID of the boundary `Select` entry inside the closed subgraph.
     pub entry_id: PlanNodeId,
     /// Input ordinal of `entry_id` reading the partitioned boundary source.
-    pub keyed_source: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    pub keyed_source: crate::compare::types::SourceOrdinal,
     /// Column on `keyed_source` restricted by the driving keys.
     pub keyed_col: ryo_table::ColumnNumber,
     /// External `Producer::Node` inputs read by the closed subgraph that must be ready first.
@@ -571,7 +571,7 @@ pub(crate) struct NodeProfile {
     /// This node or any upstream producer may raise a row/withheld fault whose order matters.
     pub subgraph_may_fault: FaultRisk,
     /// Single-file cleanliness guarantee for `CellKind::File` key elision.
-    pub file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
+    pub file_domain: crate::operands::types::FileDomain,
     /// Whether every consumer of this node is provably blind to duplicate row multiplicity.
     pub multiplicity_blind: MultiplicityBlindness,
     /// Upstream `RelationInput` dependencies for per-relation stop-cache invalidation.
@@ -675,7 +675,7 @@ pub(crate) enum Producer {
 #[derive(Clone, Copy, Debug)]
 pub enum SelectCall<'a> {
     /// Node is a `Select` call carrying these arguments.
-    Select(&'a crate::operator_catalog::collections::operators::select::types::SelectArguments),
+    Select(&'a crate::operator_catalog::types::SelectArguments),
     /// Node is any non-`Select` operator call.
     Other,
 }

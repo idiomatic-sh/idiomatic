@@ -4,8 +4,8 @@ use super::types::{
     ProbePolicy, RightKeyEntry, ScanDecision, SelectivityRank,
 };
 use crate::kernels::concepts::band::schema::PairPhase;
+use crate::operands::types::{FileDomain, StepInputs};
 use crate::operator_catalog::collections::operators::interface::AntijoinKernel;
-use crate::operator_catalog::concepts::arguments::types::{FileDomain, StepInputs};
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::concepts::columns::service::{
     all_columns, cursors, first, ordinals, row_numbers, selected,

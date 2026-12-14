@@ -1,7 +1,7 @@
 //! Verify static closed partition-keyed subgraph precomputation at prepare time.
 use super::interface::PartitionPlanning as _;
 use super::service::compute_static_partition_entry;
-use crate::operator_catalog::concepts::arguments::types::{
+use crate::operands::types::{
     CountMark, OrderComparison, OrderKind, ProbeMark, RowCondition, SelectSource, SelectedColumns,
     SortDirection,
 };

@@ -3,23 +3,23 @@ use super::schema::{
     AntiStep, Form, PairEquijoinColumns, PairTarget, PendingAnti, PendingPairFrame,
     ProbeEligibility, ProbeTarget, RestrictedTarget, SelectedKey,
 };
+use crate::compare::types::SourceOrdinal;
 use crate::kernels::concepts::keyed::interface::KeyedKernels;
 use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
+use crate::operands::types::CountMark;
 use crate::operator_catalog::collections::operators::interface::AntijoinKernel as _;
 use crate::operator_catalog::collections::operators::interface::UnionKernel as _;
 use crate::operator_catalog::collections::operators::select;
-use crate::operator_catalog::concepts::arguments::types::CountMark;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
-use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::{BoundNode, PreparedProgram, Producer, StepScope};
 use crate::run::concepts::writers::service::{
     ensure_output_slot, finish, gather_keys, temporary_writer,
 };
 use crate::run::types::{FileBuffers, NodeRows, RunPhase, WriterSlot};
+use crate::steps::types::PlanNodeId;
 use ryo_table::{ColumnNumber, StoredRead as _, TableRead, Tables};
 
 /// Resolve a key column through supported producer shapes.
@@ -29,7 +29,7 @@ fn form<'a>(
     column: ColumnNumber,
 ) -> Option<Form<'a>> {
     use crate::kernels::concepts::recipe::types::BoundOperation;
-    use crate::operator_catalog::concepts::arguments::types::ProbeMark;
+    use crate::operands::types::ProbeMark;
     match (&node.call, &node.binding.as_deref()?.as_ref().data) {
         (OperatorCall::Select(arguments), BoundOperation::Select(bound))
             if arguments.count != CountMark::Counted

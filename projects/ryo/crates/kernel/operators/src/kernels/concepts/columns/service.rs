@@ -1,9 +1,9 @@
 //! Row and single-row column cursor trait implementations.
 use super::schema::{OpenedColumns, ProjectedColumn};
 use super::schema::{Pick, Row, Single};
+use crate::operands::types::OutputColumn;
+use crate::operands::types::Side;
 use crate::operator_catalog::collections::operators::ordered_match::types::Input;
-use crate::operator_catalog::concepts::arguments::types::OutputColumn;
-use crate::operator_catalog::concepts::arguments::types::Side;
 use crate::operator_catalog::concepts::columns::service::{open_column, ordinal};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{

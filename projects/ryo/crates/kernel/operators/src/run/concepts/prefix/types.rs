@@ -4,7 +4,7 @@ use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::types::{
     PatternKindDispatch, PrefixDispatchOffset, PrefixFingerprint, PrefixMatcherId,
 };
-use crate::prepare::concepts::steps::types::PlanNodeId;
+use crate::steps::types::PlanNodeId;
 use ryo_table::Position;
 
 /// Generation stamp invalidating worker-local per-file or active-set prefix slots in O(1).

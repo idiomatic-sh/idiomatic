@@ -1,6 +1,6 @@
 //! Catalog and execution behavior for the replace operator.
 use crate::compare::types::LiteralText;
-use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operands::types::StepInputs;
 use crate::run::concepts::resources::interface::Resources;
 
 use crate::operator_catalog::types::ReplaceArguments;
