@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Borrowed results and mutable outputs · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [f3c76c7db](https://github.com/idiomatic-sh/idiomatic/commit/f3c76c7db) on [#911](https://github.com/idiomatic-sh/idiomatic/pull/911). The service test rule recognizes a direct result field, an untransformed iterator collected in order, and the before and after state of the same mutable output. The rule checks Rust syntax. The claim covers only the asserted projection. Runtime checks and replay mutations remain necessary. |
+| Local | TM validated 319 root and 391 Ryo versions. All 100 service rule scenarios passed. Fresh renders of all six crate specs preserved edits to 20 generated factories on a second run. The isolated HTML, CSS and JSON examples passed. |
+| Review | Opus found expected values mutated by the service and locally redefined iterator and vector names. Added rejection scenarios for those paths as well as changed outputs, borrowed substitutes and reordered results. |
+| Workspace | TM found 12,309 violations (0 net cleared since #911, 2,942 since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 0 findings and added 0. All 50 suppressions remain. |
+| Remote | [#911](https://github.com/idiomatic-sh/idiomatic/actions/runs/49310052628) passed root checks while Ryo was running. [#907](https://github.com/idiomatic-sh/idiomatic/actions/runs/49297934540) failed 19 timing comparisons. Its boundary checks reported 3,439 consumer violations, 14 factory violations and 4,534 references outside contracts across 24 crates. These checks overlap and must stay separate from the TM count. Verify this PR on GitHub and continue the provider migration. |
+
 ### Project input clocks · 2026-12-14
 
 | Evidence | Result |
