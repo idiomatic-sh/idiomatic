@@ -38,7 +38,7 @@ pub(crate) trait StandardKernels {
         &self,
         run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
         node: &BoundNode,
-        args: &crate::operator_catalog::collections::operators::axis::item::AxisArguments,
+        args: &crate::operator_catalog::types::AxisArguments,
         source: &S::Reader<'_>,
         domain: Option<S::Reader<'r>>,
         edge_rows: Option<S::Reader<'r>>,

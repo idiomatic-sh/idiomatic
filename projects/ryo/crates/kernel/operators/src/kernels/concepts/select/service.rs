@@ -1,5 +1,4 @@
 //! Recognize seeded closure joins and project discovered destinations without invoking collaborators.
-use crate::operator_catalog::collections::operators::closure::item::EdgeArguments;
 use crate::operator_catalog::collections::operators::select::types::{
     ProjectedColumn, SelectArguments, Selection,
 };
@@ -8,6 +7,7 @@ use crate::operator_catalog::concepts::select_execution::service::{
     SeedProjection, projected_column, seed_key, seed_projection, seed_residual, seed_terms,
 };
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::EdgeArguments;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::{BoundNode, PreparedProgram};
@@ -381,7 +381,7 @@ pub(crate) fn fork_worker_binding(
         .map(|step| &step.as_ref().as_ref().data);
     Ok(match existing {
         Some(BoundOperation::Select(selection)) => Some(BoundOperation::Select(
-            crate::operator_catalog::collections::operators::select::item::fork(selection),
+            crate::operator_catalog::concepts::select_execution::service::fork(selection),
         )),
         Some(BoundOperation::Pattern(pattern)) => Some(BoundOperation::Pattern(pattern.clone())),
         None
@@ -403,7 +403,7 @@ pub(crate) fn wrap_step(
         BoundOperation, PreparedStep, RecipeScope, StepRecipe,
     };
     let worker_scoped = matches!(&data, BoundOperation::Pattern(Ok(_)))
-        || matches!(&data, BoundOperation::Select(sel) if crate::operator_catalog::collections::operators::select::item::matcher(sel).is_some());
+        || matches!(&data, BoundOperation::Select(sel) if crate::operator_catalog::concepts::select_execution::service::matcher(sel).is_some());
     PreparedStep::from(StepRecipe {
         name,
         scope: if worker_scoped {

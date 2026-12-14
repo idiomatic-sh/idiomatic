@@ -43,8 +43,8 @@ fn evaluates_demanded_node_and_records_step_counts() {
 
 #[test]
 fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protected() {
-    use crate::operator_catalog::collections::operators::project::item::ProjectArguments;
     use crate::operator_catalog::types::OperatorCall;
+    use crate::operator_catalog::types::ProjectArguments;
     use crate::prepare::service as preparing;
     use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
     use crate::run::service::{protect, rows};
@@ -151,8 +151,8 @@ fn prepare_cross_file_chain<K>(
 where
     K: crate::kernels::concepts::binding::interface::KernelPrepare,
 {
-    use crate::operator_catalog::collections::operators::project::item::ProjectArguments;
     use crate::operator_catalog::types::OperatorCall;
+    use crate::operator_catalog::types::ProjectArguments;
     use crate::prepare::service as preparing;
     use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
     use crate::{Prepare as _, Resources as _};

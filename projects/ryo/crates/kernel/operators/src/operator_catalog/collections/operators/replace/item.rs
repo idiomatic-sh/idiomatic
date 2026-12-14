@@ -1,23 +1,9 @@
-//! Arguments of the replace operator.
+//! Catalog and execution behavior for the replace operator.
 use crate::compare::types::LiteralText;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 
-/// `replace`: every input row with a text column's matches of a pattern replaced.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct ReplaceArguments {
-    /// The rows.
-    pub from: StepNumber,
-    /// The text column.
-    pub text: ryo_table::ColumnName,
-    /// The pattern.
-    pub pattern: LiteralText,
-    /// What each match is replaced with.
-    pub replacement: LiteralText,
-    /// The column the result is written to.
-    pub output: ryo_table::ColumnName,
-}
+use crate::operator_catalog::types::ReplaceArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &ReplaceArguments) -> StepInputs {
@@ -142,6 +128,7 @@ fn replace(
     replaced
 }
 item!(
+    ReplaceItem,
     Replace,
     ReplaceArguments,
     |arguments: &ReplaceArguments, _, _| {

@@ -1,8 +1,10 @@
 //! Original edge-order, duplicate-rank and typed call dispatch observations.
-use super::item::{OrderedDfsArguments, Walk, run};
+use super::item::run;
+use super::types::Walk;
 use crate::OperatorFault;
 use crate::cases::check;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
+use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::test_tables::{TestTable, TestWriter};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Intern as _, Lookup as _, TextLookup};
@@ -50,7 +52,7 @@ fn walk(
         output: "visit".to_owned().into(),
     };
     let mut writer =
-        TestWriter::new(&super::item::OrderedDfs.shape(&args, &[&roots_shape, &edges_shape])?);
+        TestWriter::new(&super::factory::new(&args).shape(&[&roots_shape, &edges_shape])?);
     run(
         &args,
         &TestTable::from_rows(&roots_shape, roots).reader(),
@@ -278,8 +280,8 @@ fn partitioned_walk_binds_columns_once_across_sort_visits_and_emission() {
                 &words.iter().map(Vec::as_slice).collect::<Vec<_>>(),
             );
             let mut writer = TestWriter::new(
-                &super::item::OrderedDfs
-                    .shape(&args, &[&roots_shape, &edges_shape])
+                &super::factory::new(&args)
+                    .shape(&[&roots_shape, &edges_shape])
                     .expect("valid walk"),
             );
             let store = Store::<true>::default();
@@ -347,8 +349,8 @@ fn aliased_walk_arguments_open_each_physical_column_once() {
     let roots = TestTable::from_rows(&roots_shape, &[&[1, 99]]);
     let edges = TestTable::from_rows(&edges_shape, &[&[1, 3, 20, 99], &[1, 2, 10, 99]]);
     let mut writer = TestWriter::new(
-        &super::item::OrderedDfs
-            .shape(&args, &[&roots_shape, &edges_shape])
+        &super::factory::new(&args)
+            .shape(&[&roots_shape, &edges_shape])
             .expect("valid aliased walk"),
     );
     let store = Store::<true>::default();
@@ -392,7 +394,8 @@ fn aliased_walk_arguments_open_each_physical_column_once() {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::OrderedDfs,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(OrderedDfs, super::factory::new),
         crate::OperatorName::OrderedDfs,
         &[0, 1],
         crate::cases::projected(&[

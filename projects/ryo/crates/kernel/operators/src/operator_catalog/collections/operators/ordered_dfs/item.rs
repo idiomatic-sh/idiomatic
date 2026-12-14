@@ -1,30 +1,8 @@
-//! Arguments of the ordered-dfs operator.
+//! Catalog and execution behavior for the ordered-dfs operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::columns::schema::ShapedInput;
-use crate::prepare::concepts::steps::types::StepNumber;
 
-/// `ordered-dfs`: a depth-first walk of an edge relation from each root, in the order column's order.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct OrderedDfsArguments {
-    /// The roots.
-    pub from: StepNumber,
-    /// The root column.
-    pub root: ryo_table::ColumnName,
-    /// The edges.
-    pub edges: StepNumber,
-    /// The source column.
-    pub source: ryo_table::ColumnName,
-    /// The destination column.
-    pub destination: ryo_table::ColumnName,
-    /// The order column.
-    pub order: ryo_table::ColumnName,
-    /// The edge column.
-    pub edge: ryo_table::ColumnName,
-    /// The key columns.
-    pub keys: Vec<ryo_table::ColumnName>,
-    /// The column the visit's place is written to.
-    pub output: ryo_table::ColumnName,
-}
+use crate::operator_catalog::types::OrderedDfsArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &OrderedDfsArguments) -> StepInputs {
@@ -52,53 +30,7 @@ use super::types::{EdgeRange, EdgeRun, VertexHash};
 use ryo_table::{CellWord, ColumnNumber, ColumnRead, RowNumber, TableColumns, TableWrite};
 use std::hash::Hasher as _;
 
-/// Row ordinals and the active depth-first walk reused across files by this worker.
-#[derive(Default, Debug)]
-pub(crate) struct Walk {
-    /// Edge row ordinals in traversal order.
-    ordered: Vec<RowNumber>,
-    /// One contiguous block per partition and source; points back to the original edge rows.
-    outgoing: hashbrown::HashTable<EdgeRun>,
-    /// Partition columns in the root relation.
-    root_columns: Vec<ColumnNumber>,
-    /// Physical kinds of the complete ordered output.
-    output_kinds: Vec<CellKind>,
-    /// Partition columns in the edge relation.
-    edge_columns: Vec<ColumnNumber>,
-    /// Vertices whose outgoing edges have been scheduled.
-    visited: rustc_hash::FxHashSet<CellWord>,
-    /// Partition and root tuples already emitted.
-    roots_seen: crate::kernels::concepts::partitions::schema::Partitions,
-    /// Unconsumed edge ranges for active DFS frames.
-    stack: Vec<EdgeRange>,
-}
-
-/// Shrink oversized DFS scratch buffers back to `cap` at file boundaries; small files do no work.
-pub(crate) fn shrink_to_cap(walk: &mut Walk, cap: ryo_table::Count) {
-    let limit = usize::from(cap);
-    if walk.ordered.capacity() > limit {
-        walk.ordered.clear();
-        walk.ordered.shrink_to(limit);
-    }
-    if walk.outgoing.capacity() > limit {
-        walk.outgoing.clear();
-        walk.outgoing.shrink_to(limit, |entry| entry.hash.0);
-    }
-    if walk.visited.capacity() > limit {
-        walk.visited.clear();
-        walk.visited.shrink_to(limit);
-    }
-    if walk.roots_seen.groups.capacity() > limit {
-        walk.roots_seen.groups.clear();
-        walk.roots_seen
-            .groups
-            .shrink_to(limit, |entry| entry.hash.0);
-    }
-    if walk.stack.capacity() > limit {
-        walk.stack.clear();
-        walk.stack.shrink_to(limit);
-    }
-}
+use super::types::Walk;
 
 /// Hash a prefix once so visits to further vertices only need to add their source cell.
 fn hash_prefix(columns: &[impl ColumnRead], row: RowNumber) -> rustc_hash::FxHasher {
@@ -409,7 +341,7 @@ pub(super) fn run(
     Ok(())
 }
 
-item!(OrderedDfs, OrderedDfsArguments);
+item!(OrderedDfsItem, OrderedDfs, OrderedDfsArguments);
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
     super::super::interface::OrderedDfsKernel for Owner

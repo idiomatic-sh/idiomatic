@@ -1,19 +1,11 @@
-//! Arguments of the project operator.
+//! Catalog and execution behavior for the project operator.
 use crate::operator_catalog::collections::operators::interface::ProjectKernel;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
-use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::row_groups::interface::DistinctProjection as _;
 use instrumentation::Instruments as _;
 
-/// `project`: the distinct rows of some columns of the input.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct ProjectArguments {
-    /// The rows.
-    pub from: StepNumber,
-    /// The columns kept.
-    pub columns: Vec<ryo_table::ColumnName>,
-}
+use crate::operator_catalog::types::ProjectArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &ProjectArguments) -> StepInputs {
@@ -28,7 +20,7 @@ fn shape(arguments: &ProjectArguments, shapes: &[&Shape]) -> Result<Shape, Opera
     Ok(pick(first(shapes)?, &arguments.columns)?.into())
 }
 
-item!(Project, ProjectArguments, bind_recipe);
+item!(ProjectItem, Project, ProjectArguments, bind_recipe);
 
 /// Resolve this operation's immutable fields while its input schemas and query dictionary are available.
 fn bind_recipe(

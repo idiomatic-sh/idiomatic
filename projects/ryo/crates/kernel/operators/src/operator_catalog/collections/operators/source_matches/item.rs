@@ -1,38 +1,9 @@
-//! Arguments of the source-matches operator.
-use crate::compare::types::LiteralText;
+//! Catalog and execution behavior for the source-matches operator.
+use crate::operator_catalog::concepts::arguments::types::OptionalColumn;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::arguments::types::{CapturedText, OptionalColumn};
-use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 
-/// `source-matches`: every match of a pattern in the source text of a row's span, with the columns the
-/// query asks for.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SourceMatchesArguments {
-    /// The rows.
-    pub from: StepNumber,
-    /// The span searched.
-    pub span: ryo_table::ColumnName,
-    /// The column of the span's first line.
-    pub base_line: OptionalColumn,
-    /// The pattern.
-    pub pattern: LiteralText,
-    /// The column a match's span is written to.
-    pub output: ryo_table::ColumnName,
-    /// The column a match's line is written to.
-    pub line_output: OptionalColumn,
-    /// The capture group read.
-    pub capture: OptionalColumn,
-    /// The column the capture's span is written to.
-    pub capture_output: OptionalColumn,
-    /// The column the capture's text is written to.
-    pub capture_text_output: OptionalColumn,
-    /// The column the capture's line is written to.
-    pub capture_line_output: OptionalColumn,
-    /// `capture-texts`: further capture groups, each group's text written to its column ("" when the group
-    /// took no part in the match), in the order written.
-    pub capture_texts: Vec<CapturedText>,
-}
+use crate::operator_catalog::types::SourceMatchesArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &SourceMatchesArguments) -> StepInputs {
@@ -316,6 +287,7 @@ pub(super) fn occurrences(
 }
 
 item!(
+    SourceMatchesItem,
     SourceMatches,
     SourceMatchesArguments,
     |arguments: &SourceMatchesArguments, _, _| {

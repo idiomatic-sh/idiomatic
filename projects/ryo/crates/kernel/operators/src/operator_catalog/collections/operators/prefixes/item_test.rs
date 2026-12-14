@@ -95,7 +95,8 @@ fn prefixes_preserve_overlapping_separators_and_binary_spellings() -> Result<(),
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::Prefixes,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(Prefixes, super::factory::new),
         crate::OperatorName::Prefixes,
         &[0],
         crate::cases::appended(&[("output", CellKind::Symbol)]),

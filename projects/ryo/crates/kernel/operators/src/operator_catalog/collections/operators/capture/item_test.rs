@@ -56,6 +56,22 @@ fn domain_capture_service_test_succeeds() {
 }
 
 #[test]
+fn open_ended_slot_consumes_the_remainder() {
+    use super::types::{PathFragment, PatternFragment};
+    let mut matches = Vec::new();
+    super::item::walk(
+        PatternFragment("{a"),
+        PathFragment("/"),
+        PathFragment("éab"),
+        PathFragment("éab"),
+        &mut Vec::new(),
+        &mut |ranges| matches.extend(ranges.iter().map(|slot| slot.0.clone())),
+    );
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches.first(), Some(&(0..4)));
+}
+
+#[test]
 fn capture_resident_dictionary() {
     use crate::{
         CaptureArguments, CaptureSeparator, NodeTable, OperatorCall, PlanInput, Resources as _,
@@ -128,7 +144,8 @@ fn capture_resident_dictionary() {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::Capture,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(Capture, super::factory::new),
         crate::OperatorName::Capture,
         &[0],
         crate::cases::appended(&[("part", ryo_table::CellKind::Symbol)]),

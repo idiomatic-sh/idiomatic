@@ -1,43 +1,7 @@
-//! Arguments of the worklist operator.
+//! Catalog and execution behavior for the worklist operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
 
-/// Roots, edges and lattice bounds of a worklist traversal.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct WorklistArguments {
-    /// Input step furnishing the source rows.
-    pub from: StepNumber,
-    /// Step supplying edge rows.
-    pub edges: StepNumber,
-    /// Step defining the ordering of states.
-    pub lattice: StepNumber,
-    /// Column identifying a root vertex.
-    pub root: ryo_table::ColumnName,
-    /// Column containing the initial state.
-    pub state: ryo_table::ColumnName,
-    /// Column identifying an edge origin.
-    pub source: ryo_table::ColumnName,
-    /// Column identifying an edge destination.
-    pub destination: ryo_table::ColumnName,
-    /// Column specifying transition order.
-    pub order: ryo_table::ColumnName,
-    /// Edge state before the transition.
-    pub before: ryo_table::ColumnName,
-    /// Name of the reached state in the emitted transition.
-    pub output: ryo_table::ColumnName,
-    /// Edge state after the transition.
-    pub after: ryo_table::ColumnName,
-    /// Lower endpoint of the lattice order.
-    pub lower: ryo_table::ColumnName,
-    /// Upper endpoint of the lattice order.
-    pub upper: ryo_table::ColumnName,
-    /// Root columns identifying the traversal partition.
-    pub root_keys: Vec<ryo_table::ColumnName>,
-    /// Corresponding partition columns on edges.
-    pub edge_keys: Vec<ryo_table::ColumnName>,
-    /// Steps in the order written by the caller.
-    pub written_inputs: StepInputs,
-}
+use crate::operator_catalog::types::WorklistArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &WorklistArguments) -> StepInputs {
@@ -129,12 +93,12 @@ where
 }
 
 /// Return the least state of this validated order.
-pub(crate) const fn bottom<C>(order: &Order<'_, C>) -> StateId {
+pub(super) const fn bottom<C>(order: &Order<'_, C>) -> StateId {
     order.bottom
 }
 
 /// Resolve a state supplied by a root or transition.
-pub(crate) fn state_id<C>(
+pub(super) fn state_id<C>(
     order: &Order<'_, C>,
     word: ryo_table::CellWord,
 ) -> Result<StateId, OperatorFault>
@@ -145,7 +109,7 @@ where
 }
 
 /// Read the original word of an internally computed state.
-pub(crate) fn state_word<C>(
+pub(super) fn state_word<C>(
     order: &Order<'_, C>,
     state: StateId,
 ) -> Result<ryo_table::CellWord, OperatorFault>
@@ -159,7 +123,7 @@ where
 }
 
 /// Retrieve the unique least upper bound of two known states.
-pub(crate) fn join_states<C>(
+pub(super) fn join_states<C>(
     order: &Order<'_, C>,
     left: StateId,
     right: StateId,
@@ -252,7 +216,7 @@ fn fill_joins(lattice: &mut Lattice, states: ryo_table::Count) -> Result<StateId
 }
 
 /// Collect the finite lattice, checking the order before processing any roots.
-pub(crate) fn read_lattice<'a, T>(
+pub(super) fn read_lattice<'a, T>(
     lattice: &'a mut Lattice,
     table: &'a T,
     lower: ColumnNumber,
@@ -309,7 +273,7 @@ where
 }
 
 /// Begin a root independently of earlier successes and refusals.
-pub(crate) fn start(
+pub(super) fn start(
     traversal: &mut Traversal,
     first: RowNumber,
     origin: ryo_table::CellWord,
@@ -323,12 +287,12 @@ pub(crate) fn start(
 }
 
 /// Take the next vertex in transition discovery order.
-pub(crate) fn next(traversal: &mut Traversal) -> Option<Scheduled> {
+pub(super) fn next(traversal: &mut Traversal) -> Option<Scheduled> {
     traversal.queue.pop_front()
 }
 
 /// Every queued vertex has an active state.
-pub(crate) fn state(
+pub(super) fn state(
     traversal: &Traversal,
     from: ryo_table::CellWord,
 ) -> Result<StateId, OperatorFault> {
@@ -339,7 +303,7 @@ pub(crate) fn state(
 }
 
 /// Schedule an increased state and report each physical transition at that state once.
-pub(crate) fn reach(
+pub(super) fn reach(
     traversal: &mut Traversal,
     lattice: &Order<'_, impl ryo_table::ColumnRead>,
     edge: RowNumber,
@@ -359,7 +323,7 @@ pub(crate) fn reach(
 }
 
 /// Forward the original partition columns and the six computed transition fields to the writer.
-pub(crate) fn emit(
+pub(super) fn emit(
     writer: &mut impl TableWrite,
     kinds: &[CellKind],
     first: RowNumber,
@@ -398,65 +362,7 @@ pub(crate) fn emit(
     );
 }
 
-/// State retained by one worker between graph runs, including its validated transition index.
-#[derive(Default, Debug)]
-pub(crate) struct WorkQueue {
-    /// Reusable order and least upper bounds.
-    lattice: Lattice,
-    /// Row indices grouped by partition and root.
-    roots: Vec<RowNumber>,
-    /// Row indices sorted by transition key.
-    edges: Vec<RowNumber>,
-    /// Partition columns of the root relation.
-    root_keys: Vec<ColumnNumber>,
-    /// Kinds of the root partitions in written order.
-    root_kinds: Vec<CellKind>,
-    /// Corresponding partition columns of the edge relation.
-    edge_keys: Vec<ColumnNumber>,
-    /// Per-root traversal state cleared before each independently seeded walk.
-    traversal: Traversal,
-}
-
-/// Shrink oversized worklist scratch buffers back to `cap` at file boundaries; small files do no work.
-pub(crate) fn shrink_to_cap(queue: &mut WorkQueue, cap: ryo_table::Count) {
-    let limit = usize::from(cap);
-    if queue.roots.capacity() > limit {
-        queue.roots.clear();
-        queue.roots.shrink_to(limit);
-    }
-    if queue.edges.capacity() > limit {
-        queue.edges.clear();
-        queue.edges.shrink_to(limit);
-    }
-    if queue.lattice.states.capacity() > limit {
-        queue.lattice.states.clear();
-        queue.lattice.states.shrink_to(limit);
-    }
-    if queue.lattice.above.capacity() > limit {
-        queue.lattice.above.clear();
-        queue.lattice.above.shrink_to(limit);
-    }
-    if queue.lattice.joins.capacity() > limit {
-        queue.lattice.joins.clear();
-        queue.lattice.joins.shrink_to(limit);
-    }
-    if queue.lattice.counts.capacity() > limit {
-        queue.lattice.counts.clear();
-        queue.lattice.counts.shrink_to(limit);
-    }
-    if queue.traversal.held.capacity() > limit {
-        queue.traversal.held.clear();
-        queue.traversal.held.shrink_to(limit);
-    }
-    if queue.traversal.queue.capacity() > limit {
-        queue.traversal.queue.clear();
-        queue.traversal.queue.shrink_to(limit);
-    }
-    if queue.traversal.emitted.capacity() > limit {
-        queue.traversal.emitted.clear();
-        queue.traversal.emitted.shrink_to(limit);
-    }
-}
+use super::types::WorkQueue;
 
 /// Validate every transition, then order the reusable relation index for lookup.
 fn order_edges(
@@ -692,7 +598,7 @@ pub(super) fn run(
     Ok(())
 }
 
-item!(Worklist, WorklistArguments);
+item!(WorklistItem, Worklist, WorklistArguments);
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
     super::super::interface::WorklistKernel for Owner

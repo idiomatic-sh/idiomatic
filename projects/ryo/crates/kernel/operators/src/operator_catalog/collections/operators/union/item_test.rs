@@ -180,7 +180,8 @@ fn domain_set_rows_service_test_succeeds() -> Result<(), crate::OperatorFault> {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::Union,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(Union, super::factory::new),
         crate::OperatorName::Union,
         &[0, 1, 0],
         crate::test_operations::schema(),

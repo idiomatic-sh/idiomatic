@@ -1,17 +1,7 @@
-//! Arguments of the difference operator.
+//! Catalog and execution behavior for the difference operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
 
-/// Inputs and operand ordering for set difference or intersection.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SetArguments {
-    /// Step furnishing the left operand.
-    pub left: StepNumber,
-    /// Step furnishing the right operand.
-    pub right: StepNumber,
-    /// Steps in the order written by the caller.
-    pub written_inputs: StepInputs,
-}
+use crate::operator_catalog::types::SetArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &SetArguments) -> StepInputs {
@@ -26,39 +16,9 @@ fn shape(arguments: &SetArguments, shapes: &[&Shape]) -> Result<Shape, OperatorF
     Ok(by_step(&arguments.written_inputs, shapes, arguments.left)?.clone())
 }
 
-/// Keep complete rows belonging to the indicated set, once each in left-input order.
-pub(in crate::operator_catalog::collections::operators) fn members(
-    owner: &impl crate::operator_catalog::concepts::columns::interface::FilteredRows,
-    left: &impl ryo_table::TableColumns,
-    right: &impl ryo_table::TableColumns,
-    order: &[ryo_table::ColumnNumber],
-    expected: ryo_table::RowHit,
-    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
-) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::{all_columns, cursors, row_numbers};
-    use crate::run::concepts::resources::service::{first, membership};
-    use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
-    let right_columns = cursors(right, order);
-    let left_columns = all_columns(left)?;
-    let mut members = DistinctRows::default();
-    for row in row_numbers(right.rows())? {
-        let _new_member = first(&mut members, &right_columns, row);
-    }
-    let mut emitted = DistinctRows::default();
-    owner.copy_matching(left, &left_columns, writer, |row| {
-        if membership(&members, &right_columns, &left_columns, row) == expected
-            && first(&mut emitted, &left_columns, row) == Occurrence::First
-        {
-            ryo_table::RowHit::Hit
-        } else {
-            ryo_table::RowHit::Miss
-        }
-    })
-}
-
-item!(Difference, SetArguments, bind_recipe);
+item!(DifferenceItem, Difference, SetArguments, bind_recipe);
 /// Bind the name and kind mapping before the worker reads either population.
-pub(in crate::operator_catalog::collections::operators) fn bind_recipe(
+fn bind_recipe(
     arguments: &SetArguments,
     inputs: &[&Shape],
     _symbols: &mut impl ryo_symbols::Intern,
@@ -103,7 +63,39 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                members(self, left, right, order, ryo_table::RowHit::Miss, writer)
+                self.members(left, right, order, ryo_table::RowHit::Miss, writer)
             })
+    }
+    /// Keep complete rows belonging to the indicated set, once each in left-input order.
+    fn members(
+        &self,
+        left: &impl ryo_table::TableColumns,
+        right: &impl ryo_table::TableColumns,
+        order: &[ryo_table::ColumnNumber],
+        expected: ryo_table::RowHit,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+    ) -> Result<(), OperatorFault> {
+        use crate::operator_catalog::concepts::columns::interface::FilteredRows as _;
+        use crate::operator_catalog::concepts::columns::service::{
+            all_columns, cursors, row_numbers,
+        };
+        use crate::run::concepts::resources::service::{first, membership};
+        use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
+        let right_columns = cursors(right, order);
+        let left_columns = all_columns(left)?;
+        let mut members = DistinctRows::default();
+        for row in row_numbers(right.rows())? {
+            let _new_member = first(&mut members, &right_columns, row);
+        }
+        let mut emitted = DistinctRows::default();
+        self.copy_matching(left, &left_columns, writer, |row| {
+            if membership(&members, &right_columns, &left_columns, row) == expected
+                && first(&mut emitted, &left_columns, row) == Occurrence::First
+            {
+                ryo_table::RowHit::Hit
+            } else {
+                ryo_table::RowHit::Miss
+            }
+        })
     }
 }

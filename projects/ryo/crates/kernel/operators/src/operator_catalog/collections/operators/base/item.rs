@@ -3,29 +3,34 @@ use super::super::interface::OperatorsItem;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::columns::service::first;
-use crate::{OperatorFault, OperatorName, RelationInput};
+use crate::operator_catalog::concepts::name::types::OperatorName;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::prepare::concepts::steps::types::RelationInput;
 
 use ryo_symbols::Intern;
 use ryo_table::Shape;
 
 /// Operations on an authored base relation.
 #[derive(Clone, Debug)]
-pub(crate) struct Base;
-impl OperatorsItem for Base {
-    type Arguments = RelationInput;
+pub(super) struct BaseItem<'a>(pub(super) &'a RelationInput);
+
+/// A relation is supplied directly by the caller and consumes no upstream steps.
+fn inputs(_: RelationInput) -> StepInputs {
+    StepInputs(Vec::new())
+}
+
+impl OperatorsItem for BaseItem<'_> {
     const NAME: OperatorName = OperatorName::Base;
-    fn inputs(&self, _: &RelationInput) -> StepInputs {
-        StepInputs(Vec::new())
+    fn name(&self) -> OperatorName {
+        Self::NAME
     }
-    fn shape(&self, _: &RelationInput, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
+    fn inputs(&self) -> StepInputs {
+        inputs(*self.0)
+    }
+    fn shape(&self, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         Ok(first(inputs)?.clone())
     }
-    fn prepare(
-        &self,
-        _: &RelationInput,
-        _: &[&Shape],
-        _: &mut impl Intern,
-    ) -> Result<BoundOperation, OperatorFault> {
+    fn prepare(&self, _: &[&Shape], _: &mut impl Intern) -> Result<BoundOperation, OperatorFault> {
         Ok(BoundOperation::Read)
     }
 }

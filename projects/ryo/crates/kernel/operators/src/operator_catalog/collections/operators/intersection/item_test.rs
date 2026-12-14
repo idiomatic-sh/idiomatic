@@ -8,7 +8,7 @@ fn intersection_case_table() -> Result<(), crate::OperatorFault> {
         written_inputs: crate::StepInputs(vec![0.into(), 1.into()]),
     };
     assert_eq!(
-        super::item::Intersection.inputs(&arguments),
+        super::factory::new(&arguments).inputs(),
         crate::StepInputs(vec![0.into(), 1.into()])
     );
     let call = crate::OperatorCall::Intersection(arguments);
@@ -24,7 +24,8 @@ fn intersection_case_table() -> Result<(), crate::OperatorFault> {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::Intersection,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(Intersection, super::factory::new),
         crate::OperatorName::Intersection,
         &[0, 1],
         crate::test_operations::schema(),

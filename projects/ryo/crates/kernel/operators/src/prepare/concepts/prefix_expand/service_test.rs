@@ -2,8 +2,8 @@
 
 use super::service::{compile_extend_values, intern_text};
 use crate::compare::types::{LiteralText, PlanConstant, PlanNumber};
-use crate::operator_catalog::collections::operators::extend::item::ExtendArguments;
 use crate::operator_catalog::concepts::arguments::types::ExtendedValue;
+use crate::operator_catalog::types::ExtendArguments;
 use crate::prepare::concepts::prefix::schema::PrefixCompiler;
 use crate::prepare::concepts::prefix::types::{PrefixOutCol, PrefixTextId};
 use crate::prepare::concepts::steps::types::StepNumber;

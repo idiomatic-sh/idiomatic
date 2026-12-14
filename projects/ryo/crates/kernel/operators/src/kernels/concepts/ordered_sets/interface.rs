@@ -2,10 +2,10 @@
 
 use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::operator_catalog::collections::operators;
-use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
-use crate::operator_catalog::collections::operators::as_of::item::AsOfArguments;
-use crate::operator_catalog::collections::operators::ordered_match::item::OrderedMatchArguments;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::AntijoinArguments;
+use crate::operator_catalog::types::AsOfArguments;
+use crate::operator_catalog::types::OrderedMatchArguments;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::resources::interface::Resources;
 use ryo_table::TableRead;

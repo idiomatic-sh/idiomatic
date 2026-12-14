@@ -1,27 +1,8 @@
-//! Arguments of the ordered-match operator.
-use crate::operator_catalog::concepts::arguments::types::OutputColumn;
+//! Catalog and execution behavior for the ordered-match operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::columns::schema::ShapedInput;
-use crate::prepare::concepts::steps::types::StepNumber;
 
-/// `ordered-match`: left and right rows of one key paired in the order of their order columns.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct OrderedMatchArguments {
-    /// The left rows.
-    pub left: StepNumber,
-    /// The right rows.
-    pub right: StepNumber,
-    /// The left key's columns.
-    pub left_on: Vec<ColumnName>,
-    /// The right key's columns.
-    pub right_on: Vec<ColumnName>,
-    /// The left order column.
-    pub left_order: ColumnName,
-    /// The right order column.
-    pub right_order: ColumnName,
-    /// The columns written, each from one side.
-    pub output: Vec<OutputColumn>,
-}
+use crate::operator_catalog::types::OrderedMatchArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &OrderedMatchArguments) -> StepInputs {
@@ -40,8 +21,8 @@ use super::types::{Input, Pairing};
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
 use ryo_symbols::Dictionary;
-use ryo_table::{ColumnName, TableColumns};
-item!(OrderedMatch, OrderedMatchArguments);
+use ryo_table::TableColumns;
+item!(OrderedMatchItem, OrderedMatch, OrderedMatchArguments);
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
     super::super::interface::OrderedMatchKernel for Owner

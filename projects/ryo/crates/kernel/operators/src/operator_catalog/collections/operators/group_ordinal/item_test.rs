@@ -42,7 +42,8 @@ fn ordinal_counts_strictly_lower_distinct_rows() {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::GroupOrdinal,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(GroupOrdinal, super::factory::new),
         crate::OperatorName::GroupOrdinal,
         &[0],
         crate::cases::appended(&[("output", ryo_table::CellKind::Number)]),

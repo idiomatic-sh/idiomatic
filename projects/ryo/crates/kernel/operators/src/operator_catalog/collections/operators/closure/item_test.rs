@@ -20,7 +20,7 @@ fn evaluate_at(
         destination: destination.to_owned().into(),
         keys: crate::EdgeKeys::Written(keys.iter().map(|name| (*name).to_owned().into()).collect()),
     };
-    let result = super::item::Closure.shape(&arguments, &[input])?;
+    let result = super::factory::new(&arguments).shape(&[input])?;
     let mut output = TestWriter::new(&result);
     let partitions = match &arguments.keys {
         crate::EdgeKeys::Written(names) => names.as_slice(),
@@ -416,7 +416,8 @@ fn domain_physical_plan_collections_kernels_reach_item_test_succeeds() {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::Closure,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(Closure, super::factory::new),
         crate::OperatorName::Closure,
         &[0],
         crate::cases::projected(&[("parent", CellKind::Node), ("child", CellKind::Node)]),

@@ -1,30 +1,15 @@
-//! Arguments of the capture operator.
-use crate::compare::types::LiteralText;
+//! Catalog and execution behavior for the capture operator.
 use crate::operator_catalog::collections::operators::interface::CaptureKernel;
 use crate::operator_catalog::concepts::arguments::types::CaptureSeparator;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
-use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::types::RunPhase;
 use instrumentation::Instruments as _;
 use ryo_symbols::Lookup as _;
 use ryo_table::{CellWord, ColumnRead as _};
 
-/// `capture`: every input row whose text column a pattern matches, with its named captures as columns.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct CaptureArguments {
-    /// The rows.
-    pub from: StepNumber,
-    /// The text column matched.
-    pub path: ryo_table::ColumnName,
-    /// The pattern, with its captures.
-    pub pattern: LiteralText,
-    /// The captures kept as columns.
-    pub captures: Vec<ryo_table::ColumnName>,
-    /// `separator`: the characters a `{name}` slot may not hold (a `{*name}` slot may); none given: any.
-    pub separator: CaptureSeparator,
-}
+use crate::operator_catalog::types::CaptureArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &CaptureArguments) -> StepInputs {
@@ -73,10 +58,10 @@ pub(super) fn walk<F>(
     let Some(from) = tail.strip_prefix(literal) else {
         return;
     };
+    // An open-ended final slot consumes the remaining text.
     let rest = after_open
         .split_once('}')
-        .map(|(_, after)| after)
-        .unwrap_or_default();
+        .map_or(super::constants::EMPTY_CAPTURE, |(_, after)| after);
     let start = whole.len() - from.len();
     if !rest.contains('{') {
         let Some(end) = from.len().checked_sub(rest.len()) else {
@@ -175,10 +160,11 @@ fn match_groups(
         &mut |spans| {
             count += 1;
             for capture in captures {
+                // A requested name absent from this match contributes an empty symbol.
                 let bytes = capture
                     .and_then(|slot| spans.get(slot.0))
                     .and_then(|range| text.0.as_bytes().get(range.0.clone()))
-                    .unwrap_or_default();
+                    .unwrap_or(super::constants::EMPTY_CAPTURE.as_bytes());
                 ids.push(symbols.intern(bytes.into()));
             }
         },
@@ -189,7 +175,7 @@ fn match_groups(
     }
 }
 
-item!(Capture, CaptureArguments);
+item!(CaptureItem, Capture, CaptureArguments);
 
 impl<Owner: OperationInstruments> CaptureKernel for Owner {
     type Arguments = CaptureArguments;

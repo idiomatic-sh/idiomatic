@@ -1,0 +1,23 @@
+//! Scratch storage for a single worker's worklist.
+use crate::operator_catalog::concepts::worklist_lattice::schema::Lattice;
+use crate::operator_catalog::concepts::worklist_traversal::schema::Traversal;
+use ryo_table::{CellKind, ColumnNumber, RowNumber};
+
+/// State retained by one worker between graph runs, including its validated transition index.
+#[derive(Default, Debug)]
+pub(crate) struct WorkQueue {
+    /// Reusable order and least upper bounds.
+    pub(crate) lattice: Lattice,
+    /// Row indices grouped by partition and root.
+    pub(crate) roots: Vec<RowNumber>,
+    /// Row indices sorted by transition key.
+    pub(crate) edges: Vec<RowNumber>,
+    /// Partition columns of the root relation.
+    pub(super) root_keys: Vec<ColumnNumber>,
+    /// Kinds of the root partitions in written order.
+    pub(super) root_kinds: Vec<CellKind>,
+    /// Corresponding partition columns of the edge relation.
+    pub(super) edge_keys: Vec<ColumnNumber>,
+    /// Per-root traversal state cleared before each independently seeded walk.
+    pub(crate) traversal: Traversal,
+}

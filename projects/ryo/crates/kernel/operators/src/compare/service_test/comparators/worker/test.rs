@@ -2,7 +2,7 @@
 #![cfg(test)]
 use crate::compare::types::{AnswerScope, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::operator_catalog::collections::operators::select::item::condition;
+use crate::operator_catalog::concepts::select_execution::service::condition;
 use crate::test_tables::TestTable;
 use crate::test_worker::{self, Work};
 use crate::{

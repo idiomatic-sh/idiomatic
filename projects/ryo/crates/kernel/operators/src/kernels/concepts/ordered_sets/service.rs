@@ -2,15 +2,15 @@
 use crate::kernels::concepts::ordered_sets::interface::SetKernels;
 use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
 use crate::operator_catalog::collections::operators;
-use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
-use crate::operator_catalog::collections::operators::as_of::item::AsOfArguments;
 use crate::operator_catalog::collections::operators::interface::AntijoinKernel as _;
 use crate::operator_catalog::collections::operators::interface::UnionKernel as _;
-use crate::operator_catalog::collections::operators::ordered_match::item::OrderedMatchArguments;
 use crate::operator_catalog::concepts::columns::schema::ShapedInput;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::AntijoinArguments;
+use crate::operator_catalog::types::AsOfArguments;
 use crate::operator_catalog::types::OperatorCall as Call;
+use crate::operator_catalog::types::OrderedMatchArguments;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::interface::LazyOutput as _;

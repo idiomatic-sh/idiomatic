@@ -169,7 +169,8 @@ fn physical_text_map_dispatch() {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::SpanBounds,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(SpanBounds, super::factory::new),
         crate::OperatorName::SpanBounds,
         &[0],
         crate::cases::appended(&[

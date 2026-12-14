@@ -1,9 +1,9 @@
 //! Operations for follow calls.
-use super::super::closure::item::EdgeArguments;
 use crate::operator_catalog::concepts::arguments::types::EdgeKeys;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::columns::service::{first, named, pick};
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::EdgeArguments;
 use ryo_table::Shape;
 
 /// The input steps read by this call, in written order.
@@ -25,7 +25,7 @@ fn shape(arguments: &EdgeArguments, shapes: &[&Shape]) -> Result<Shape, Operator
     Ok(output.into())
 }
 
-item!(Follow, EdgeArguments);
+item!(FollowItem, Follow, EdgeArguments);
 
 impl<
     Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments

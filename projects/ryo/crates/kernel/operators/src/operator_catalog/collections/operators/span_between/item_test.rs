@@ -210,7 +210,8 @@ fn refuses() {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::SpanBetween,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(SpanBetween, super::factory::new),
         crate::OperatorName::SpanBetween,
         &[0],
         crate::cases::appended(&[("output", CellKind::Span)]),

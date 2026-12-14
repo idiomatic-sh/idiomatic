@@ -1,9 +1,9 @@
 //! Borrow immutable argument storage shared across logical graphs.
-use crate::operator_catalog::collections::operators::rows::item::RowsArguments;
 use crate::operator_catalog::concepts::arguments::types::{ItemStorage, SelectItem, SharedItems};
 use crate::operator_catalog::concepts::name::types::OperatorName;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::interface::OperatorCatalog;
+use crate::operator_catalog::types::RowsArguments;
 use crate::operator_catalog::types::{OperatorCall, OperatorLookup, OperatorWord, SharedRows};
 
 impl From<Vec<SelectItem>> for SharedItems {
@@ -93,33 +93,36 @@ use operators::interface::{OperatorBindings, OperatorsItem as _};
 macro_rules! dispatch {
     ($( $variant:ident($arguments:ident) => $module:ident, $word:literal; )+) => {
         fn spelling(name:OperatorName)->OperatorWord<'static>{match name{OperatorName::Join=>super::constants::JOIN_SPELLING,$(OperatorName::$variant=>$word,)+}.into()}
-        pub(crate) fn identity(call:&OperatorCall)->OperatorName{match call{$(OperatorCall::$variant(_)=>operators::$module::item::$variant::NAME,)+}}
-        /// The catalog's zero-sized item instances, selected once at construction.
-        #[derive(Clone, Debug)]
-        pub struct OperatorItems {
-            $(#[doc = $word] $module: operators::$module::item::$variant,)+
+        pub(crate) fn identity(call: &OperatorCall) -> OperatorName {
+            match call { $(OperatorCall::$variant(arguments) => operators::$module::factory::new(arguments).name(),)+ }
         }
+        /// The built-in set of typed operator factories has fixed dispatch.
+        /// Callers select a different vocabulary by supplying their own operator bindings.
+        #[derive(Clone, Copy, Debug)]
+        #[non_exhaustive]
+        pub struct OperatorItems;
         impl OperatorItems {
-            /// Assemble the closed vocabulary for this owner.
+            /// Select all catalog operators for this owner.
             #[must_use]
             pub const fn all() -> Self {
-                Self { $($module: operators::$module::item::$variant,)+ }
+                Self
             }
         }
         impl OperatorBindings<OperatorCall> for OperatorItems {
             fn sources(&self, call: &OperatorCall) -> StepInputs {
-                match call { $(OperatorCall::$variant(arguments) => self.$module.inputs(arguments),)+ }
+                match call { $(OperatorCall::$variant(arguments) => operators::$module::factory::new(arguments).inputs(),)+ }
             }
             fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape,OperatorFault> {
-                match call { $(OperatorCall::$variant(arguments) => self.$module.shape(arguments,inputs),)+ }
+                match call { $(OperatorCall::$variant(arguments) => operators::$module::factory::new(arguments).shape(inputs),)+ }
             }
             fn bind_item(&self, call: &OperatorCall, inputs: &[&Shape], symbols: &mut impl ryo_symbols::Intern)
                 -> Result<crate::kernels::concepts::recipe::types::PreparedStep, OperatorFault> {
                 match call {
                     $(OperatorCall::$variant(arguments) => {
-                        let data = self.$module.prepare(arguments, inputs, symbols)?;
+                        let item = operators::$module::factory::new(arguments);
+                        let data = item.prepare(inputs, symbols)?;
                         Ok(crate::kernels::concepts::select::service::wrap_step(
-                            operators::$module::item::$variant::NAME, data,
+                            item.name(), data,
                         ))
                     },)+
                 }

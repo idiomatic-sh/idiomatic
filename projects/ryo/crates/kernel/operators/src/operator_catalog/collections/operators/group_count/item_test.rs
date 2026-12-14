@@ -3,7 +3,6 @@ use crate::{
     CountedRows, GroupCountArguments, OperatorCall, OperatorFault,
     test_dispatch::{hosted_rowset, numeric_shape},
 };
-use ryo_table::TableWrite as _;
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/aggregate/service_test.rs";
 fn counted(keys: &[&str]) -> Result<Vec<Vec<u64>>, OperatorFault> {
     let call = OperatorCall::GroupCount(GroupCountArguments {
@@ -22,24 +21,7 @@ fn domain_aggregate_service_test_succeeds() {
         &vec![vec![9, 7, 9, 4]],
         &counted(&["1", "0", "1"]).unwrap(),
     );
-    let mut writer = crate::test_tables::TestWriter::new(&numeric_shape(2));
-    let source = crate::test_tables::TestTable::from_rows(&numeric_shape(0), &[&[]]);
-    let keys: &[crate::test_tables::TestCursor<'_>] = &[];
-    crate::operator_catalog::collections::operators::group_digest::item::write_digest(
-        &source,
-        0.into(),
-        &[],
-        keys,
-        (-5_i64).cast_unsigned().into(),
-        3_usize.into(),
-        &mut writer,
-    );
-    crate::cases::check(
-        SOURCE,
-        "digest_precedes_count",
-        &vec![vec![(-5_i64).cast_unsigned(), 3]],
-        &writer.finish().rows_as_words(),
-    );
+    super::super::group_digest::item_test::check_digest_order(SOURCE);
     let expected = usize::try_from(i64::MAX).unwrap_or(usize::MAX);
     crate::cases::check(
         SOURCE,
@@ -106,7 +88,8 @@ fn physical_hash_index() -> Result<(), OperatorFault> {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::GroupCount,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(GroupCount, super::factory::new),
         crate::OperatorName::GroupCount,
         &[0],
         crate::cases::projected(&[

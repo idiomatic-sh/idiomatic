@@ -1,28 +1,10 @@
-//! Arguments of the order operator.
+//! Catalog and execution behavior for the order operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::arguments::types::{
-    OrderComparison, OrderKind, SortDirection,
-};
-use crate::prepare::concepts::steps::types::StepNumber;
+use crate::operator_catalog::concepts::arguments::types::{OrderKind, SortDirection};
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::service as groups;
 
-/// Partitioning, comparison order and the output ordinal columns.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct OrderArguments {
-    /// Input step furnishing the source rows.
-    pub from: StepNumber,
-    /// Columns identifying each partition, in written order.
-    pub keys: Vec<ryo_table::ColumnName>,
-    /// Comparison keys in decreasing priority.
-    pub by: Vec<OrderComparison>,
-    /// Name of the output position column.
-    pub position: ryo_table::ColumnName,
-    /// Name of the output rank column.
-    pub rank: ryo_table::ColumnName,
-    /// Name of the output distance between successive ranks.
-    pub step: ryo_table::ColumnName,
-}
+use crate::operator_catalog::types::OrderArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &OrderArguments) -> StepInputs {
@@ -264,4 +246,4 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     }
 }
 
-item!(Order, OrderArguments);
+item!(OrderItem, Order, OrderArguments);

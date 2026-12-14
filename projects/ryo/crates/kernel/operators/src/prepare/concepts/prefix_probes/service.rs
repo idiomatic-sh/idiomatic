@@ -5,12 +5,12 @@ use super::schema::{
 };
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
-use crate::operator_catalog::collections::operators::axis::item::AxisArguments;
 use crate::operator_catalog::concepts::arguments::types::{Direction, ProbeMark, RowCondition};
 use crate::operator_catalog::concepts::columns::service::borrowed_ordinal;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::constants::AXIS_ID;
+use crate::operator_catalog::types::AntijoinArguments;
+use crate::operator_catalog::types::AxisArguments;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;

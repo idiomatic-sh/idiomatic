@@ -1,31 +1,9 @@
-//! Arguments of the as-of operator.
-use crate::operator_catalog::concepts::arguments::types::AsOfBound;
-use crate::operator_catalog::concepts::arguments::types::OutputColumn;
+//! Catalog and execution behavior for the as-of operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::columns::schema::ShapedInput;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
-use crate::prepare::concepts::steps::types::StepNumber;
 
-/// `as-of`: each left row with the nearest right row of its key on the order the bound names.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct AsOfArguments {
-    /// The rows each answered once.
-    pub left: StepNumber,
-    /// The rows searched.
-    pub right: StepNumber,
-    /// The left key's columns.
-    pub left_on: Vec<ryo_table::ColumnName>,
-    /// The right key's columns.
-    pub right_on: Vec<ryo_table::ColumnName>,
-    /// The left order column.
-    pub left_order: ryo_table::ColumnName,
-    /// The right order column.
-    pub right_order: ryo_table::ColumnName,
-    /// Which right row is the nearest.
-    pub bound: AsOfBound,
-    /// The columns written, each from one side.
-    pub output: Vec<OutputColumn>,
-}
+use crate::operator_catalog::types::AsOfArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &AsOfArguments) -> StepInputs {
@@ -40,7 +18,7 @@ fn shape(arguments: &AsOfArguments, shapes: &[&Shape]) -> Result<Shape, Operator
     sided(shapes, &arguments.output)
 }
 
-item!(AsOf, AsOfArguments);
+item!(AsOfItem, AsOf, AsOfArguments);
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
     super::super::interface::AsOfKernel for Owner

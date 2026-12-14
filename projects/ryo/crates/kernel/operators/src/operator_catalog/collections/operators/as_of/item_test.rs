@@ -92,10 +92,30 @@ fn restricted_reads_require_a_file_key_and_ignore_absent_or_excluded_file_words(
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::AsOf,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(AsOf, super::factory::new),
         crate::OperatorName::AsOf,
         &[0, 1],
         crate::cases::projected(&[("origin", CellKind::Node), ("peer", CellKind::Node)]),
         crate::cases::Recipe::Read,
+    );
+}
+
+#[test]
+fn inputs_preserve_left_and_right_even_when_reversed() {
+    use super::super::interface::OperatorsItem as _;
+    let arguments = crate::AsOfArguments {
+        left: 2.into(),
+        right: 1.into(),
+        left_on: Vec::new(),
+        right_on: Vec::new(),
+        left_order: "time".to_owned().into(),
+        right_order: "time".to_owned().into(),
+        bound: AsOfBound::Before,
+        output: Vec::new(),
+    };
+    assert_eq!(
+        super::factory::new(&arguments).inputs(),
+        crate::StepInputs(vec![2.into(), 1.into()])
     );
 }

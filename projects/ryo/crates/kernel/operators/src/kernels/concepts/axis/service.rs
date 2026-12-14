@@ -1,10 +1,10 @@
 //! Hierarchy axis traversal over native syntax trees and materialized edge rows.
-use crate::operator_catalog::collections::operators::axis::item::AxisArguments;
 use crate::operator_catalog::concepts::arguments::types::{Direction, ExistsMark};
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::concepts::columns::service::{borrowed_ordinal, row_numbers};
 use crate::operator_catalog::constants::{AXIS_CHILD, AXIS_ID};
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::AxisArguments;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{BoundNode, BoundSource, PreparedProgram, TreeForm};
 use crate::run::interface::PlanInputs;

@@ -1,6 +1,6 @@
 //! Literal rows retain dictionary identity, declared column order and zero-width multiplicity.
-use super::item::{Rows, RowsArguments, SharedRows};
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
+use crate::operator_catalog::types::{RowsArguments, SharedRows};
 use crate::test_worker;
 use crate::{ConstantRow, NodeTable, OperatorCall, OperatorFault, Resources as _};
 use instrumentation::Off;
@@ -24,7 +24,7 @@ fn literals(names: &[&str], rows: &[&[&str]]) -> SharedRows {
 fn literal_width_before_intern() {
     let arguments = literals(&["one", "two"], &[&["old", "again"], &["wrong"]]);
     let mut symbols = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let result = Rows.prepare(&arguments, &[], &mut symbols);
+    let result = super::factory::new(&arguments).prepare(&[], &mut symbols);
     assert!(matches!(result, Err(OperatorFault::LiteralRowWidth)));
     assert_eq!(
         OperatorFault::LiteralRowWidth.to_string(),
@@ -128,7 +128,8 @@ fn rows_succeeds() -> Result<(), OperatorFault> {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &Rows,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(Rows, super::factory::new),
         crate::OperatorName::Rows,
         &[],
         crate::cases::projected(&[("name", ryo_table::CellKind::Symbol)]),

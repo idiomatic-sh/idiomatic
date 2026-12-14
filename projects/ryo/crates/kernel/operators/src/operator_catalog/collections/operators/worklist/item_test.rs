@@ -1,7 +1,9 @@
 //! Historical queued-walk and finite lattice checks through the real column-based execution.
-use super::item::{WorkQueue, WorklistArguments, run};
+use super::item::run;
+use super::types::WorkQueue;
 use crate::cases::check;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
+use crate::operator_catalog::types::WorklistArguments;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{OperatorCall, OperatorFault, StepInputs};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
@@ -64,9 +66,11 @@ fn execute(
     ]);
     let lattice_shape = schema(&[("hi", state), ("lo", state)]);
     let declaration = declaration();
-    let mut out = TestWriter::new(
-        &super::item::Worklist.shape(&declaration, &[&root_shape, &edge_shape, &lattice_shape])?,
-    );
+    let mut out = TestWriter::new(&super::factory::new(&declaration).shape(&[
+        &root_shape,
+        &edge_shape,
+        &lattice_shape,
+    ])?);
     run(
         &declaration,
         crate::operator_catalog::concepts::columns::schema::ShapedInput {
@@ -189,7 +193,8 @@ fn cycles_and_multiple_minimal_upper_bounds_are_refused() {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::Worklist,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(Worklist, super::factory::new),
         crate::OperatorName::Worklist,
         &[0, 1, 2],
         crate::cases::projected(&[
@@ -202,4 +207,122 @@ fn operator_contract() {
         ]),
         crate::cases::Recipe::Read,
     );
+}
+
+/// Check the schema through the private worklist operations.
+pub(crate) fn check_lattice(
+    scratch: &mut crate::operator_catalog::concepts::worklist_lattice::schema::Lattice,
+) {
+    use super::item::{bottom, join_states, read_lattice, state_id, state_word};
+
+    let shape = Shape::from(vec![
+        ShapeColumn {
+            name: String::from("lo").into(),
+            kind: CellKind::Number,
+        },
+        ShapeColumn {
+            name: String::from("hi").into(),
+            kind: CellKind::Number,
+        },
+    ]);
+    let chain = TestTable::from_rows(&shape, &[&[0, 1], &[1, 2]]);
+    let chain_reader = chain.reader();
+    let order = read_lattice(scratch, &chain_reader, 0.into(), 1.into())
+        .expect("valid chain")
+        .expect("nonempty lattice");
+    let low = bottom(&order);
+    let mid = state_id(&order, 1.into()).expect("mid state");
+    let top = state_id(&order, 2.into()).expect("top state");
+    assert_eq!(state_word(&order, low).expect("bottom word"), 0.into());
+    assert_eq!(join_states(&order, low, mid).expect("join"), mid);
+    assert_eq!(join_states(&order, mid, top).expect("join"), top);
+
+    let cycle = TestTable::from_rows(&shape, &[&[0, 1], &[1, 0]]);
+    let cycle_reader = cycle.reader();
+    assert!(matches!(
+        read_lattice(scratch, &cycle_reader, 0.into(), 1.into()),
+        Err(OperatorFault::NotALattice)
+    ));
+}
+
+/// Check the schema through the private worklist operations.
+pub(crate) fn check_traversal(
+    traversal: &mut crate::operator_catalog::concepts::worklist_traversal::schema::Traversal,
+) {
+    use super::item::{bottom, emit, next, reach, read_lattice, start, state};
+    use crate::operator_catalog::concepts::worklist_lattice::schema::Lattice;
+    use crate::operator_catalog::concepts::worklist_traversal::schema::{
+        Scheduled, TransitionOutput,
+    };
+    use crate::test_tables::Store;
+    use ryo_table::{TableColumns as _, Tables as _};
+
+    let lattice_shape = Shape::from(vec![
+        ShapeColumn {
+            name: String::from("lo").into(),
+            kind: CellKind::Number,
+        },
+        ShapeColumn {
+            name: String::from("hi").into(),
+            kind: CellKind::Number,
+        },
+    ]);
+    let lattice_table = TestTable::from_rows(&lattice_shape, &[&[0, 1]]);
+    let lattice_reader = lattice_table.reader();
+    let mut lattice = Lattice::default();
+    let order = read_lattice(&mut lattice, &lattice_reader, 0.into(), 1.into())
+        .expect("valid lattice")
+        .expect("nonempty");
+    start(traversal, 0.into(), 10.into(), bottom(&order));
+    assert!(matches!(next(traversal), Some(Scheduled::Root(_))));
+    assert_eq!(
+        state(traversal, 10.into()).expect("root state"),
+        bottom(&order)
+    );
+    let reached = reach(traversal, &order, 0.into(), 20.into(), 1.into())
+        .expect("valid reach")
+        .expect("first transition emits");
+    assert!(matches!(next(traversal), Some(Scheduled::Target(_))));
+    assert!(
+        reach(traversal, &order, 0.into(), 20.into(), 1.into())
+            .expect("repeat reach")
+            .is_none()
+    );
+    assert_ne!(reached, bottom(&order));
+
+    let key_shape = Shape::from(vec![ShapeColumn {
+        name: String::from("k").into(),
+        kind: CellKind::Number,
+    }]);
+    let key_table = TestTable::from_rows(&key_shape, &[&[7]]);
+    let reader = key_table.reader();
+    let keys = [reader.column(0.into())];
+    let mut store = Store::<false>::default();
+    let out_shape = Shape::from(
+        ["k", "root", "from", "to", "rank", "before", "after"]
+            .map(|name| ShapeColumn {
+                name: String::from(name).into(),
+                kind: CellKind::Number,
+            })
+            .to_vec(),
+    );
+    let prepared = store.prepare(&out_shape);
+    let mut writer = store.write(&prepared, 1.into());
+    emit(
+        &mut writer,
+        &[CellKind::Number],
+        0.into(),
+        &keys,
+        &TransitionOutput {
+            origin: 10.into(),
+            from: 10.into(),
+            to: 20.into(),
+            rank: 1.into(),
+            before: 0.into(),
+            reached: 1.into(),
+            kinds: [CellKind::Number, CellKind::Number],
+        },
+    );
+    let table = ryo_table::TableWrite::finish(writer);
+    assert_eq!(table.rows_as_words(), vec![vec![7, 10, 10, 20, 1, 0, 1]]);
 }

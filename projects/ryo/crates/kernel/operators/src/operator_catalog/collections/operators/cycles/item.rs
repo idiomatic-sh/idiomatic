@@ -1,20 +1,10 @@
-//! Arguments of the cycles operator.
+//! Catalog and execution behavior for the cycles operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::columns::service::{first, named};
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::concepts::steps::types::StepNumber;
 use ryo_table::Shape;
 
-/// The input step and endpoint names written in the query.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct CyclesArguments {
-    /// The step containing the edge table.
-    pub edges: StepNumber,
-    /// The column containing each edge origin.
-    pub source: ryo_table::ColumnName,
-    /// The column containing each edge destination.
-    pub destination: ryo_table::ColumnName,
-}
+use crate::operator_catalog::types::CyclesArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &CyclesArguments) -> StepInputs {
@@ -31,7 +21,7 @@ fn shape(arguments: &CyclesArguments, shapes: &[&Shape]) -> Result<Shape, Operat
     .into())
 }
 
-item!(Cycles, CyclesArguments);
+item!(CyclesItem, Cycles, CyclesArguments);
 
 impl<
     Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments

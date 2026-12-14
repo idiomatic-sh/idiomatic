@@ -1,25 +1,8 @@
-//! Arguments of the fits-rendered operator.
-use crate::compare::types::{LiteralText, WholeNumber};
+//! Catalog and execution behavior for the fits-rendered operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 
-/// `fits-rendered`: the rows whose texts, rendered with literals between them, fit on one line.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct FitsRenderedArguments {
-    /// The rows.
-    pub from: StepNumber,
-    /// The text columns rendered.
-    pub texts: Vec<ryo_table::ColumnName>,
-    /// The literals between them.
-    pub literals: Vec<LiteralText>,
-    /// The span whose line is measured.
-    pub span: ryo_table::ColumnName,
-    /// The longest line.
-    pub max_line: WholeNumber,
-    /// The width of a tab.
-    pub tab_width: WholeNumber,
-}
+use crate::operator_catalog::types::FitsRenderedArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &FitsRenderedArguments) -> StepInputs {
@@ -170,4 +153,4 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     }
 }
 
-item!(FitsRendered, FitsRenderedArguments);
+item!(FitsRenderedItem, FitsRendered, FitsRenderedArguments);

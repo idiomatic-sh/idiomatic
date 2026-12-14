@@ -1,35 +1,7 @@
-//! Arguments of the subtree-class operator.
+//! Catalog and execution behavior for the subtree-class operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
 
-/// `subtree-class`: each root with the class of the subtree below it, two roots of one class exactly
-/// when their subtrees are equal: the same label at every node (a leaf's label read from the leaves),
-/// the same children, each reached by the same step of the edges.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SubtreeClassArguments {
-    /// The roots.
-    pub from: StepNumber,
-    /// The tree's edges.
-    pub relation: StepNumber,
-    /// The nodes and their labels.
-    pub labels: StepNumber,
-    /// The leaves and their labels.
-    pub leaves: StepNumber,
-    /// The label columns of a node.
-    pub label: Vec<ColumnName>,
-    /// The label columns of a leaf.
-    pub leaf_label: Vec<ColumnName>,
-    /// The columns of an edge that tell its step from a node to a child.
-    pub step: Vec<ColumnName>,
-    /// The column the class is written to.
-    pub output: ColumnName,
-    /// The node column of the labels and the leaves.
-    pub id: ColumnName,
-    /// The parent column of an edge.
-    pub parent: ColumnName,
-    /// The child column of an edge.
-    pub child: ColumnName,
-}
+use crate::operator_catalog::types::SubtreeClassArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &SubtreeClassArguments) -> StepInputs {
@@ -57,7 +29,7 @@ use crate::operator_catalog::concepts::columns::service::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_relations::NodeId;
-use ryo_table::{CellWord, ColumnName, ColumnRead, RowNumber, TableRead, TableWrite};
+use ryo_table::{CellWord, ColumnRead, RowNumber, TableRead, TableWrite};
 use std::hash::Hasher as _;
 
 /// Labels and edges remain stored in their original columns until a reachable node needs them.
@@ -341,7 +313,7 @@ where
     Ok(())
 }
 
-item!(SubtreeClass, SubtreeClassArguments);
+item!(SubtreeClassItem, SubtreeClass, SubtreeClassArguments);
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
     super::super::interface::SubtreeClassKernel for Owner

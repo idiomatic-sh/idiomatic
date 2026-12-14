@@ -224,7 +224,8 @@ fn repeated_number_or_spelling_keeps_one_digest() -> Result<(), OperatorFault> {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::GroupDigest,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(GroupDigest, super::factory::new),
         crate::OperatorName::GroupDigest,
         &[0],
         crate::cases::projected(&[
@@ -233,5 +234,29 @@ fn operator_contract() {
             ("count", CellKind::Number),
         ]),
         crate::cases::Recipe::Read,
+    );
+}
+
+/// Exercise the digest writer for the historical aggregate field-order contract.
+pub(crate) fn check_digest_order(source_path: &str) {
+    use crate::test_dispatch::numeric_shape;
+    use ryo_table::TableWrite as _;
+    let mut writer = crate::test_tables::TestWriter::new(&numeric_shape(2));
+    let source = TestTable::from_rows(&numeric_shape(0), &[&[]]);
+    let keys: &[crate::test_tables::TestCursor<'_>] = &[];
+    super::item::write_digest(
+        &source,
+        0.into(),
+        &[],
+        keys,
+        (-5_i64).cast_unsigned().into(),
+        3_usize.into(),
+        &mut writer,
+    );
+    crate::cases::check(
+        source_path,
+        "digest_precedes_count",
+        &vec![vec![(-5_i64).cast_unsigned(), 3]],
+        &writer.finish().rows_as_words(),
     );
 }

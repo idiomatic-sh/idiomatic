@@ -1,9 +1,9 @@
 //! Worker operations for traversal readers and reusable scratch.
-use crate::operator_catalog::collections::operators::ordered_dfs::item::OrderedDfsArguments;
-use crate::operator_catalog::collections::operators::subtree_class::item::SubtreeClassArguments;
-use crate::operator_catalog::collections::operators::worklist::item::WorklistArguments;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OrderedDfsArguments;
+use crate::operator_catalog::types::SubtreeClassArguments;
+use crate::operator_catalog::types::WorklistArguments;
 use crate::prepare::types::BoundNode;
 use ryo_table::Tables;
 /// Dispatch the traversal operators over the supplied physical inputs.

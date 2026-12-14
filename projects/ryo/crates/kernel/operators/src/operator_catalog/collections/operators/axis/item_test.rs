@@ -399,7 +399,8 @@ mod graph;
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::Axis,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(Axis, super::factory::new),
         crate::OperatorName::Axis,
         &[0, 1, 2],
         crate::cases::appended(&[("related", CellKind::Node)]),

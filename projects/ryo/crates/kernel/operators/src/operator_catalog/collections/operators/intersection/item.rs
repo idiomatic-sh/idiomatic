@@ -1,6 +1,7 @@
 //! Operations for intersection calls.
-use super::super::difference::item::SetArguments;
+use super::super::interface::OperatorsItem as _;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::types::SetArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &SetArguments) -> StepInputs {
@@ -15,8 +16,15 @@ fn shape(arguments: &SetArguments, shapes: &[&Shape]) -> Result<Shape, OperatorF
     Ok(by_step(&arguments.written_inputs, shapes, arguments.left)?.clone())
 }
 
-use crate::operator_catalog::collections::operators::difference::item::bind_recipe;
-item!(Intersection, SetArguments, bind_recipe);
+/// Both set operations use the same column mapping.
+fn bind_recipe(
+    arguments: &SetArguments,
+    inputs: &[&Shape],
+    symbols: &mut impl ryo_symbols::Intern,
+) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault> {
+    super::super::difference::factory::new(arguments).prepare(inputs, symbols)
+}
+item!(IntersectionItem, Intersection, SetArguments, bind_recipe);
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
     super::super::interface::IntersectionKernel for Owner
@@ -29,17 +37,11 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         order: &[ryo_table::ColumnNumber],
         writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
     ) -> Result<(), OperatorFault> {
+        use super::super::interface::DifferenceKernel as _;
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                super::super::difference::item::members(
-                    self,
-                    left,
-                    right,
-                    order,
-                    ryo_table::RowHit::Hit,
-                    writer,
-                )
+                self.members(left, right, order, ryo_table::RowHit::Hit, writer)
             })
     }
 }

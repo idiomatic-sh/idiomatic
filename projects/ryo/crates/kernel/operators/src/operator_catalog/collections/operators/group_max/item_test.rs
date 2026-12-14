@@ -10,7 +10,7 @@ fn maximum_keeps_all_signed_ties_in_input_order() {
         order: "1".to_owned().into(),
     };
     assert_eq!(
-        super::item::GroupMax.inputs(&arguments),
+        super::factory::new(&arguments).inputs(),
         crate::StepInputs(vec![0.into()])
     );
     let call = OperatorCall::GroupMax(arguments);
@@ -35,7 +35,8 @@ fn maximum_keeps_all_signed_ties_in_input_order() {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::GroupMax,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(GroupMax, super::factory::new),
         crate::OperatorName::GroupMax,
         &[0],
         crate::test_operations::schema(),

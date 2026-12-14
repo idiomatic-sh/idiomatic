@@ -1,21 +1,8 @@
-//! Arguments of the render-syntax operator.
-use crate::compare::types::LiteralText;
+//! Catalog and execution behavior for the render-syntax operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 
-/// `render-syntax`: every input row with the source text of a node rendered for a context.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct RenderSyntaxArguments {
-    /// The rows.
-    pub from: StepNumber,
-    /// The node column.
-    pub node: ryo_table::ColumnName,
-    /// The context it is rendered for.
-    pub context: LiteralText,
-    /// The column the text is written to.
-    pub output: ryo_table::ColumnName,
-}
+use crate::operator_catalog::types::RenderSyntaxArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &RenderSyntaxArguments) -> StepInputs {
@@ -104,4 +91,4 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     }
 }
 
-item!(RenderSyntax, RenderSyntaxArguments);
+item!(RenderSyntaxItem, RenderSyntax, RenderSyntaxArguments);

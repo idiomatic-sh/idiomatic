@@ -1,17 +1,8 @@
-//! Arguments of the extend operator.
+//! Catalog and execution behavior for the extend operator.
 use crate::compare::types::{PlanConstant, PlanNumber};
-use crate::operator_catalog::concepts::arguments::types::ExtendedValue;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
 
-/// `extend`: every input row with constant columns added.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct ExtendArguments {
-    /// The rows extended.
-    pub from: StepNumber,
-    /// The columns added, in the order the query wrote them.
-    pub values: Vec<ExtendedValue>,
-}
+use crate::operator_catalog::types::ExtendArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &ExtendArguments) -> StepInputs {
@@ -83,4 +74,4 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     }
 }
 
-item!(Extend, ExtendArguments);
+item!(ExtendItem, Extend, ExtendArguments);

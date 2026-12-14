@@ -1,8 +1,8 @@
 //! Static discovery and precomputation of closed partition-keyed subgraphs at `prepare` time.
-use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
 use crate::operator_catalog::collections::operators::select;
 use crate::operator_catalog::concepts::arguments::types::{CountMark, ProbeMark};
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
+use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::steps::types::PlanNodeId;
@@ -149,7 +149,8 @@ fn partition_select_inputs(
     let BoundOperation::Select(selection) = &node.binding.as_deref()?.as_ref().data else {
         return None;
     };
-    let mapped = select::item::mapped(selection, column)?;
+    let mapped =
+        crate::operator_catalog::concepts::select_execution::service::mapped(selection, column)?;
     let first = PartitionEdge {
         ordinal: mapped.source,
         column: mapped.column,

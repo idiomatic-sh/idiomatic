@@ -1,19 +1,7 @@
-//! Arguments of the span-bounds operator.
+//! Catalog and execution behavior for the span-bounds operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
 
-/// `span-bounds`: every input row with the start and the end of one of its spans.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SpanBoundsArguments {
-    /// The rows.
-    pub from: StepNumber,
-    /// The span column.
-    pub span: ryo_table::ColumnName,
-    /// The column its start is written to.
-    pub start_output: ryo_table::ColumnName,
-    /// The column its end is written to.
-    pub end_output: ryo_table::ColumnName,
-}
+use crate::operator_catalog::types::SpanBoundsArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &SpanBoundsArguments) -> StepInputs {
@@ -89,4 +77,4 @@ pub(super) fn write(
     Ok(())
 }
 
-item!(SpanBounds, SpanBoundsArguments);
+item!(SpanBoundsItem, SpanBounds, SpanBoundsArguments);

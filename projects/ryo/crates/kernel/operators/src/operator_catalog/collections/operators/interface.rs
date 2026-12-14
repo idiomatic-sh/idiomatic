@@ -77,38 +77,52 @@ use ryo_table::Shape;
 /// }
 /// ```
 pub(crate) trait OperatorsItem {
-    /// The matching variant's parameters.
-    type Arguments;
     /// The stable typed operator identity.
     const NAME: OperatorName;
+    /// Read the identity through an opaque item returned by the member factory.
+    fn name(&self) -> OperatorName;
     /// Which producer references the caller wrote, retaining order and repetitions.
-    fn inputs(&self, arguments: &Self::Arguments) -> StepInputs;
+    fn inputs(&self) -> StepInputs;
     /// Output schema for this call over these source schemas.
-    fn shape(&self, arguments: &Self::Arguments, inputs: &[&Shape])
-    -> Result<Shape, OperatorFault>;
+    fn shape(&self, inputs: &[&Shape]) -> Result<Shape, OperatorFault>;
     /// Bind the kernel's reusable recipe against this plan's names and dictionary.
     fn prepare(
         &self,
-        arguments: &Self::Arguments,
         inputs: &[&Shape],
         symbols: &mut impl Intern,
     ) -> Result<BoundOperation, OperatorFault>;
 }
 
-/// Connect a typed operation to its local implementations. A row-only operation has no recipe.
+/// Bind one typed call without cloning the authored arguments.
 macro_rules! item {
-    ($name:ident,$arguments:ident) => { item!(@impl $name, $arguments, |_,_,_| Ok(crate::kernels::concepts::recipe::types::BoundOperation::Read)); };
-    ($name:ident,$arguments:ident,$bind:expr) => { item!(@impl $name, $arguments, $bind); };
-    (@impl $name:ident,$arguments:ident,$bind:expr) => {
-        /// Operations associated with this operator's typed calls.
-        #[derive(Clone, Debug)]
-        pub(crate) struct $name;
-        impl crate::operator_catalog::collections::operators::interface::OperatorsItem for $name {
-            type Arguments=$arguments;
-            const NAME:crate::operator_catalog::concepts::name::types::OperatorName=crate::operator_catalog::concepts::name::types::OperatorName::$name;
-            fn inputs(&self, arguments:&Self::Arguments)->crate::operator_catalog::concepts::arguments::types::StepInputs { inputs(arguments) }
-            fn shape(&self, arguments:&Self::Arguments,inputs:&[&ryo_table::Shape])->Result<ryo_table::Shape,crate::operator_catalog::errors::OperatorFault>{shape(arguments,inputs)}
-            fn prepare(&self, arguments:&Self::Arguments,inputs:&[&ryo_table::Shape],symbols:&mut impl ryo_symbols::Intern)->Result<crate::kernels::concepts::recipe::types::BoundOperation,crate::operator_catalog::errors::OperatorFault>{($bind)(arguments,inputs,symbols)}
+    ($owner:ident, $name:ident, $arguments:ident) => {
+        item!(@impl $owner, $name, $arguments, |_, _, _| Ok(crate::kernels::concepts::recipe::types::BoundOperation::Read));
+    };
+    ($owner:ident, $name:ident, $arguments:ident, $bind:expr) => {
+        item!(@impl $owner, $name, $arguments, $bind);
+    };
+    (@impl $owner:ident, $name:ident, $arguments:ident, $bind:expr) => {
+        /// Operations on the arguments of this call.
+        pub(super) struct $owner<'a>(pub(super) &'a $arguments);
+
+        impl crate::operator_catalog::collections::operators::interface::OperatorsItem for $owner<'_> {
+            const NAME: crate::operator_catalog::concepts::name::types::OperatorName = crate::operator_catalog::concepts::name::types::OperatorName::$name;
+            fn name(&self) -> crate::operator_catalog::concepts::name::types::OperatorName {
+                Self::NAME
+            }
+            fn inputs(&self) -> crate::operator_catalog::concepts::arguments::types::StepInputs {
+                inputs(self.0)
+            }
+            fn shape(&self, inputs: &[&ryo_table::Shape]) -> Result<ryo_table::Shape, crate::operator_catalog::errors::OperatorFault> {
+                shape(self.0, inputs)
+            }
+            fn prepare(
+                &self,
+                inputs: &[&ryo_table::Shape],
+                symbols: &mut impl ryo_symbols::Intern,
+            ) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, crate::operator_catalog::errors::OperatorFault> {
+                ($bind)(self.0, inputs, symbols)
+            }
         }
     };
 }
@@ -420,6 +434,16 @@ pub(crate) trait FitsRenderedKernel {
 
 /// Retain every row tied for the minimum signed order in its group.
 pub(crate) trait GroupMinKernel {
+    /// Select every tied row at the requested end of each group.
+    fn extreme(
+        &self,
+        source: &impl TableColumns,
+        shape: &Shape,
+        arguments: &Self::Arguments,
+        order_by: crate::operator_catalog::concepts::arguments::types::SortDirection,
+        file_domain: FileDomain,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
     /// Grouping keys and signed order column.
     type Arguments;
     /// Retain every row tied for the minimum signed order in its group.
@@ -450,6 +474,15 @@ pub(crate) trait GroupMaxKernel {
 
 /// Keep distinct left rows missing from the right input.
 pub(crate) trait DifferenceKernel {
+    /// Keep left rows according to a membership probe.
+    fn members(
+        &self,
+        left: &impl TableColumns,
+        right: &impl TableColumns,
+        order: &[ryo_table::ColumnNumber],
+        expected: ryo_table::RowHit,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
     /// Keep distinct left rows missing from the right input.
     fn difference(
         &self,

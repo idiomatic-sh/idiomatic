@@ -129,7 +129,8 @@ fn extend_refuses() {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::Extend,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(Extend, super::factory::new),
         crate::OperatorName::Extend,
         &[0],
         crate::cases::appended(&[("extra", ryo_table::CellKind::Symbol)]),

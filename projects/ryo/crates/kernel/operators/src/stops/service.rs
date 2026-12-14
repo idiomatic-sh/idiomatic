@@ -732,7 +732,7 @@ fn condition(bound: &crate::prepare::types::BoundNode) -> Option<&crate::compare
     let step = bound.binding.as_ref()?;
     match &step.as_ref().as_ref().data {
         crate::kernels::concepts::recipe::types::BoundOperation::Select(select) => {
-            Some(crate::operator_catalog::collections::operators::select::item::condition(select))
+            Some(crate::operator_catalog::concepts::select_execution::service::condition(select))
         }
         crate::kernels::concepts::recipe::types::BoundOperation::Read
         | crate::kernels::concepts::recipe::types::BoundOperation::Pattern(_)

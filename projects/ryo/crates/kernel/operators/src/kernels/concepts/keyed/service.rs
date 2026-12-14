@@ -5,7 +5,6 @@ use super::schema::{
 };
 use crate::kernels::concepts::keyed::interface::KeyedKernels;
 use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
-use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
 use crate::operator_catalog::collections::operators::interface::AntijoinKernel as _;
 use crate::operator_catalog::collections::operators::interface::UnionKernel as _;
 use crate::operator_catalog::collections::operators::select;
@@ -13,6 +12,7 @@ use crate::operator_catalog::concepts::arguments::types::CountMark;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::{BoundNode, PreparedProgram, Producer, StepScope};
@@ -39,7 +39,7 @@ fn form<'a>(
                 })
                 && !matches!(node.producers.as_slice(), [Producer::Node(first), Producer::Node(other)] if first == other) =>
         {
-            let term = select::item::mapped(bound, column)?;
+            let term = crate::operator_catalog::concepts::select_execution::service::mapped(bound, column)?;
             if let ProbeMark::Probed(probed) = arguments.probe
                 && term.source == probed
             {

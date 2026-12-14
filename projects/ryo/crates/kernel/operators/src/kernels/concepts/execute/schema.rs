@@ -1,9 +1,9 @@
 //! Pull-planning schemas and resumable kernel state for operator dispatch.
 use crate::kernels::concepts::keyed::schema::{PairProbePhase, PendingAnti, PendingPairFrame};
-use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
-use crate::operator_catalog::collections::operators::render_syntax::item::RenderSyntaxArguments;
 use crate::operator_catalog::collections::operators::select::types::SelectArguments;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
+use crate::operator_catalog::types::AntijoinArguments;
+use crate::operator_catalog::types::RenderSyntaxArguments;
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use ryo_table::Tables;
 

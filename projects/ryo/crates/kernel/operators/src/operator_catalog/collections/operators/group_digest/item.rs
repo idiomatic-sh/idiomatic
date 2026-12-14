@@ -1,23 +1,9 @@
-//! Arguments of the group-digest operator.
+//! Catalog and execution behavior for the group-digest operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::service as groups;
 
-/// Partition keys and result names for distinct-value digests.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct GroupDigestArguments {
-    /// Input step furnishing the source rows.
-    pub from: StepNumber,
-    /// Columns identifying each partition, in written order.
-    pub keys: Vec<ryo_table::ColumnName>,
-    /// Column containing the values to count and digest once.
-    pub distinct: ryo_table::ColumnName,
-    /// Name of the output digest column.
-    pub digest: ryo_table::ColumnName,
-    /// Name of the output count column.
-    pub count: ryo_table::ColumnName,
-}
+use crate::operator_catalog::types::GroupDigestArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &GroupDigestArguments) -> StepInputs {
@@ -127,7 +113,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
 }
 
 /// The aggregate emits the complete digest bit pattern before the signed count.
-pub(crate) fn write_digest(
+pub(super) fn write_digest(
     source: &impl ryo_table::StoredRead,
     first: ryo_table::RowNumber,
     columns: &[ryo_table::ColumnNumber],
@@ -146,4 +132,4 @@ pub(crate) fn write_digest(
     );
 }
 
-item!(GroupDigest, GroupDigestArguments);
+item!(GroupDigestItem, GroupDigest, GroupDigestArguments);

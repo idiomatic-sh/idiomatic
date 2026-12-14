@@ -5,9 +5,6 @@ use crate::kernels::concepts::storage::schema::{
 };
 use crate::kernels::schema::{Adjacency, Destinations, Endpoints, GraphScratch, Search};
 use crate::operator_catalog::collections::operators;
-use crate::operator_catalog::collections::operators::ordered_dfs::item::OrderedDfsArguments;
-use crate::operator_catalog::collections::operators::subtree_class::item::SubtreeClassArguments;
-use crate::operator_catalog::collections::operators::worklist::item::WorklistArguments;
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::concepts::columns::service::{
     bind_columns, clear_partitions, emit_partitioned, enter_partition, lookup_partition,
@@ -15,6 +12,9 @@ use crate::operator_catalog::concepts::columns::service::{
 };
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OrderedDfsArguments;
+use crate::operator_catalog::types::SubtreeClassArguments;
+use crate::operator_catalog::types::WorklistArguments;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::writers::service::writer;
 use crate::run::service::publish;

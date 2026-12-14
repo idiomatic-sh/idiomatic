@@ -2,8 +2,8 @@
 
 use super::schema::RestrictedTarget;
 use super::schema::{PendingAnti, ProbeEligibility};
-use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::BoundNode;
 use crate::prepare::types::PreparedProgram;

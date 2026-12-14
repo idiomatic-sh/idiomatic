@@ -2126,8 +2126,8 @@ fn extend_vals(
     src: PlanNodeId,
     pairs: Vec<(&str, PlanConstant)>,
 ) -> PlanNodeId {
-    use crate::operator_catalog::collections::operators::extend::item::ExtendArguments;
     use crate::operator_catalog::concepts::arguments::types::ExtendedValue;
+    use crate::operator_catalog::types::ExtendArguments;
     plan.push(
         OperatorCall::Extend(ExtendArguments {
             from: 0.into(),
@@ -2171,7 +2171,7 @@ fn filter_cnt_eq(plan: &mut OwnedPlan<'_>, src: PlanNodeId, lit: i64) -> PlanNod
 #[test]
 fn wave_c3d_extend_and_union_parity() {
     use crate::compare::types::{LiteralText, PlanNumber};
-    use crate::operator_catalog::collections::operators::union::item::UnionArguments;
+    use crate::operator_catalog::types::UnionArguments;
 
     let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
@@ -2257,8 +2257,8 @@ fn wave_c3d_extend_and_union_parity() {
 
 #[test]
 fn wave_c3d_child_count_group_count_parity() {
-    use crate::operator_catalog::collections::operators::group_count::item::GroupCountArguments;
     use crate::operator_catalog::concepts::arguments::types::CountedRows;
+    use crate::operator_catalog::types::GroupCountArguments;
 
     let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
@@ -2335,8 +2335,8 @@ fn wave_c3d_child_count_group_count_parity() {
 #[test]
 fn wave_c3d_six_reg_chain_and_source_matches_parity() {
     use crate::compare::types::LiteralText;
-    use crate::operator_catalog::collections::operators::source_matches::item::SourceMatchesArguments;
     use crate::operator_catalog::concepts::arguments::types::OptionalColumn;
+    use crate::operator_catalog::types::SourceMatchesArguments;
 
     let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
@@ -2432,9 +2432,9 @@ fn wave_c3d_six_reg_chain_and_source_matches_parity() {
 
 #[test]
 fn wave_c3d_union_and_group_count_preserve_invalid_span_faults() {
-    use crate::operator_catalog::collections::operators::group_count::item::GroupCountArguments;
-    use crate::operator_catalog::collections::operators::union::item::UnionArguments;
     use crate::operator_catalog::concepts::arguments::types::CountedRows;
+    use crate::operator_catalog::types::GroupCountArguments;
+    use crate::operator_catalog::types::UnionArguments;
 
     let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let (kv, fv) = (
@@ -2516,8 +2516,8 @@ fn wave_c3d_union_and_group_count_preserve_invalid_span_faults() {
 
 #[test]
 fn wave_c3d_union_single_bag_branch_deduplicates() {
-    use crate::operator_catalog::collections::operators::project::item::ProjectArguments;
-    use crate::operator_catalog::collections::operators::union::item::UnionArguments;
+    use crate::operator_catalog::types::ProjectArguments;
+    use crate::operator_catalog::types::UnionArguments;
 
     let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let (kv, fv) = (
@@ -2590,8 +2590,8 @@ fn push_source_matches_step(
     pat: &str,
 ) -> PlanNodeId {
     use crate::compare::types::LiteralText;
-    use crate::operator_catalog::collections::operators::source_matches::item::SourceMatchesArguments;
     use crate::operator_catalog::concepts::arguments::types::OptionalColumn;
+    use crate::operator_catalog::types::SourceMatchesArguments;
 
     plan.push(
         OperatorCall::SourceMatches(SourceMatchesArguments {

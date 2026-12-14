@@ -211,7 +211,8 @@ fn refuses() {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::Words,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(Words, super::factory::new),
         crate::OperatorName::Words,
         &[0],
         crate::cases::appended(&[("word", CellKind::Symbol)]),

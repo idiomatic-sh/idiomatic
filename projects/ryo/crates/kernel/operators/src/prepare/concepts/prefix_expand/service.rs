@@ -2,11 +2,11 @@
 
 use crate::compare::types::{Comparator, PlanConstant, PlanNumber};
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
-use crate::operator_catalog::collections::operators::extend::item::ExtendArguments;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::operator_catalog::concepts::arguments::types::{CountedRows, OptionalColumn};
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
+use crate::operator_catalog::types::AntijoinArguments;
+use crate::operator_catalog::types::ExtendArguments;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix::constants::MAX_UNION_BRANCHES;
 use crate::prepare::concepts::prefix::schema::{

@@ -1,21 +1,9 @@
-//! Arguments of the rank operator.
+//! Catalog and execution behavior for the rank operator.
 use crate::compare::types::PlanConstant;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 
-/// Input ranking sets and the output rank column.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct RankArguments {
-    /// Input step furnishing the source rows.
-    pub from: StepNumber,
-    /// Column to read on this input.
-    pub column: ryo_table::ColumnName,
-    /// Groups of values in rank order.
-    pub sets: PlanConstant,
-    /// Name of the resulting column.
-    pub output: ryo_table::ColumnName,
-}
+use crate::operator_catalog::types::RankArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &RankArguments) -> StepInputs {
@@ -92,9 +80,14 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     }
 }
 
-item!(Rank, RankArguments, |arguments: &RankArguments, _, _| {
-    Ok(crate::kernels::concepts::recipe::types::BoundOperation::Ranks(ranks(&arguments.sets)))
-});
+item!(
+    RankItem,
+    Rank,
+    RankArguments,
+    |arguments: &RankArguments, _, _| {
+        Ok(crate::kernels::concepts::recipe::types::BoundOperation::Ranks(ranks(&arguments.sets)))
+    }
+);
 
 /// Resolve repeated layer memberships in authored order.
 fn ranks(sets: &PlanConstant) -> Result<RankLayers, OperatorFault> {

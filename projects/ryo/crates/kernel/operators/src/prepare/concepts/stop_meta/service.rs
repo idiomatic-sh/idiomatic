@@ -1,7 +1,6 @@
 //! Precomputation of static `StopFlags`, `StopDeps`, and frame-gate producer metadata.
 
 use crate::compare::types::{Comparator, Membership, Scalar};
-use crate::operator_catalog::collections::operators::select;
 use crate::operator_catalog::concepts::arguments::types::FileDomain;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::types::{CountMark, CountedRows, OperatorCall};
@@ -235,7 +234,7 @@ fn select_condition(bound: &BoundNode) -> Option<&Scalar> {
     let step = bound.binding.as_ref()?;
     match &step.as_ref().as_ref().data {
         crate::kernels::concepts::recipe::types::BoundOperation::Select(selection) => {
-            Some(select::item::condition(selection))
+            Some(crate::operator_catalog::concepts::select_execution::service::condition(selection))
         }
         crate::kernels::concepts::recipe::types::BoundOperation::Read
         | crate::kernels::concepts::recipe::types::BoundOperation::Pattern(_)

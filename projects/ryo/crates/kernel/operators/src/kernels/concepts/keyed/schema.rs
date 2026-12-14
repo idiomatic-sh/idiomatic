@@ -1,8 +1,8 @@
 //! Data contracts for keyed antijoin probe targets and pending nested frames.
-use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
 use crate::operator_catalog::collections::operators::select::types::{
     ProjectedColumn, SelectArguments,
 };
+use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::BoundNode;
 use ryo_table::{ColumnNumber, Tables};

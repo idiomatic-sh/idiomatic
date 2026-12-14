@@ -1,6 +1,7 @@
 //! Observe physical source spans, dictionary growth and refusal before the next row.
-use super::item::{SourceMatchesArguments, absolute_span, occurrences};
+use super::item::{absolute_span, occurrences};
 use super::types::{FollowingByte, MatchRange, OccurrenceRow, Search};
+use crate::operator_catalog::types::SourceMatchesArguments;
 use crate::{
     NodeTable, OperatorCall, OperatorFault, OptionalColumn, PlanInput, Resources as _,
     test_tables::TestTable, test_worker,
@@ -399,7 +400,8 @@ fn physical_captures() {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::SourceMatches,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(SourceMatches, super::factory::new),
         crate::OperatorName::SourceMatches,
         &[0],
         crate::cases::appended(&[("output", CellKind::Span)]),

@@ -1,23 +1,11 @@
-//! Arguments of the closure operator.
+//! Catalog and execution behavior for the closure operator.
 use crate::operator_catalog::concepts::arguments::types::EdgeKeys;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::columns::service::{first, named, pick};
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::concepts::steps::types::StepNumber;
-use ryo_table::{ColumnName, Shape};
+use ryo_table::Shape;
 
-/// The input step and endpoint names written in the query.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct EdgeArguments {
-    /// The step containing the edge table.
-    pub edges: StepNumber,
-    /// The column containing each edge origin.
-    pub source: ColumnName,
-    /// The column containing each edge destination.
-    pub destination: ColumnName,
-    /// The ordered columns identifying independent graphs.
-    pub keys: EdgeKeys,
-}
+use crate::operator_catalog::types::EdgeArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &EdgeArguments) -> StepInputs {
@@ -38,7 +26,7 @@ fn shape(arguments: &EdgeArguments, shapes: &[&Shape]) -> Result<Shape, Operator
     Ok(output.into())
 }
 
-item!(Closure, EdgeArguments);
+item!(ClosureItem, Closure, EdgeArguments);
 
 impl<
     Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments

@@ -1,18 +1,8 @@
-//! Arguments of the words operator.
+//! Catalog and execution behavior for the words operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 
-/// Input text and the output column for each word.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct WordsArguments {
-    /// Input step furnishing the source rows.
-    pub from: StepNumber,
-    /// Column containing the input spelling.
-    pub text: ryo_table::ColumnName,
-    /// Name of the output word column.
-    pub word: ryo_table::ColumnName,
-}
+use crate::operator_catalog::types::WordsArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &WordsArguments) -> StepInputs {
@@ -107,4 +97,4 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     }
 }
 
-item!(Words, WordsArguments);
+item!(WordsItem, Words, WordsArguments);

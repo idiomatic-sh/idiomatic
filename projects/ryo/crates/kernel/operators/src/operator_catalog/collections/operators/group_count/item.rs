@@ -1,21 +1,9 @@
-//! Arguments of the group-count operator.
+//! Catalog and execution behavior for the group-count operator.
 use crate::operator_catalog::concepts::arguments::types::CountedRows;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::service as groups;
 
-/// `group-count`: one row per key, with how many rows (or distinct values of a column) it has.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct GroupCountArguments {
-    /// The rows counted.
-    pub from: StepNumber,
-    /// The key columns.
-    pub keys: Vec<ryo_table::ColumnName>,
-    /// The column the count is written to.
-    pub count: ryo_table::ColumnName,
-    /// What is counted.
-    pub distinct: CountedRows,
-}
+use crate::operator_catalog::types::GroupCountArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &GroupCountArguments) -> StepInputs {
@@ -118,4 +106,4 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     }
 }
 
-item!(GroupCount, GroupCountArguments);
+item!(GroupCountItem, GroupCount, GroupCountArguments);

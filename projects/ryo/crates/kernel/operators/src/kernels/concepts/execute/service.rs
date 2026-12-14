@@ -321,7 +321,7 @@ fn pull_request(ordinal: SourceOrdinal, kind: PullKind) -> PullRequest {
 fn next_axis_pull<D, S, P, R>(
     run: &crate::kernels::types::Evaluation<'_, D, S, P, R>,
     node: &BoundNode,
-    args: &crate::operator_catalog::collections::operators::axis::item::AxisArguments,
+    args: &crate::operator_catalog::types::AxisArguments,
     primary: Option<&S::Reader<'_>>,
     extras: &[Option<S::Reader<'_>>; 3],
 ) -> Result<Option<PullRequest>, OperatorFault>
@@ -358,7 +358,7 @@ where
 
 /// Decide the next pull for `Call::Worklist` given already-pulled `extras`.
 fn next_worklist_pull<S>(
-    args: &crate::operator_catalog::collections::operators::worklist::item::WorklistArguments,
+    args: &crate::operator_catalog::types::WorklistArguments,
     extras: &[Option<S::Reader<'_>>; 3],
 ) -> Result<Option<PullRequest>, OperatorFault>
 where
@@ -467,7 +467,7 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
         &self,
         run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
         node: &BoundNode,
-        args: &crate::operator_catalog::collections::operators::axis::item::AxisArguments,
+        args: &crate::operator_catalog::types::AxisArguments,
         source: &S::Reader<'_>,
         domain: Option<S::Reader<'r>>,
         edge_rows: Option<S::Reader<'r>>,

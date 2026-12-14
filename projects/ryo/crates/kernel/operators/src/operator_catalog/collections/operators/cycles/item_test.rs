@@ -195,8 +195,8 @@ fn domain_cycles_service_test_succeeds() {
     let mut args = arguments();
     std::mem::swap(&mut args.source, &mut args.destination);
     let input = shape();
-    let result = super::item::Cycles
-        .shape(&args, &[&input])
+    let result = super::factory::new(&args)
+        .shape(&[&input])
         .expect("named endpoints");
     let names = ryo_table::table::service::columns(&result)
         .iter()
@@ -223,7 +223,8 @@ fn domain_physical_plan_collections_kernels_components_item_test_succeeds() {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::Cycles,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(Cycles, super::factory::new),
         crate::OperatorName::Cycles,
         &[0],
         crate::cases::projected(&[("parent", CellKind::Node), ("child", CellKind::Node)]),

@@ -1,19 +1,7 @@
-//! Arguments of the span-between operator.
+//! Catalog and execution behavior for the span-between operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
 
-/// `span-between`: every input row with the span from the start of one span to the end of another.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SpanBetweenArguments {
-    /// The rows.
-    pub from: StepNumber,
-    /// The span whose start begins it.
-    pub start: ryo_table::ColumnName,
-    /// The span whose end ends it.
-    pub end: ryo_table::ColumnName,
-    /// The column it is written to.
-    pub output: ryo_table::ColumnName,
-}
+use crate::operator_catalog::types::SpanBetweenArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &SpanBetweenArguments) -> StepInputs {
@@ -103,4 +91,4 @@ pub(super) fn write(
     Ok(())
 }
 
-item!(SpanBetween, SpanBetweenArguments);
+item!(SpanBetweenItem, SpanBetween, SpanBetweenArguments);

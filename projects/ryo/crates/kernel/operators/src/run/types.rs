@@ -280,9 +280,9 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
     /// Scratch row ordinals for indexed gathers.
     pub numbers: Vec<ryo_table::RowNumber>,
     /// Reusable finite-lattice evaluation scratch.
-    pub worklist: crate::operator_catalog::collections::operators::worklist::item::WorkQueue,
+    pub worklist: crate::operator_catalog::collections::operators::worklist::types::WorkQueue,
     /// Reusable depth-first traversal scratch.
-    pub ordered_walk: crate::operator_catalog::collections::operators::ordered_dfs::item::Walk,
+    pub ordered_walk: crate::operator_catalog::collections::operators::ordered_dfs::types::Walk,
     /// Worker-local adjacency and reachability scratch.
     pub graph: crate::kernels::schema::GraphScratch,
     /// Deduplicated store-specific prepared writer schemas keyed by canonical `Shape`.

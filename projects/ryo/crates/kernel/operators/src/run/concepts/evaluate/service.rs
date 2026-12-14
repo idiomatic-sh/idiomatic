@@ -85,7 +85,7 @@ where
     if let crate::kernels::concepts::recipe::types::BoundOperation::Select(selection) =
         &mut step.as_mut().data
     {
-        crate::operator_catalog::collections::operators::select::item::retain_answers(
+        crate::operator_catalog::concepts::select_execution::service::retain_answers(
             selection,
             &mut state.answers,
         );

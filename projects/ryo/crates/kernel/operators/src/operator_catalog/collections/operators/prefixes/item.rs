@@ -1,22 +1,8 @@
-//! Arguments of the prefixes operator.
-use crate::compare::types::LiteralText;
+//! Catalog and execution behavior for the prefixes operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 
-/// `prefixes`: each input row once for every dotted prefix of a text column: the text itself and each
-/// part of it that ends before a separator.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct PrefixesArguments {
-    /// The rows.
-    pub from: StepNumber,
-    /// The text column.
-    pub text: ryo_table::ColumnName,
-    /// The separator.
-    pub separator: LiteralText,
-    /// The column each prefix is written to.
-    pub output: ryo_table::ColumnName,
-}
+use crate::operator_catalog::types::PrefixesArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &PrefixesArguments) -> StepInputs {
@@ -101,4 +87,4 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     }
 }
 
-item!(Prefixes, PrefixesArguments);
+item!(PrefixesItem, Prefixes, PrefixesArguments);

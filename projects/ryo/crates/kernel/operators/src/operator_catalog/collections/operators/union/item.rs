@@ -1,21 +1,11 @@
-//! Arguments of the union operator.
+//! Catalog and execution behavior for the union operator.
 use super::types::UnionSource;
 use crate::operator_catalog::collections::operators::interface::UnionKernel;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
-use crate::prepare::concepts::steps::types::StepNumber;
 use instrumentation::Instruments as _;
 
-/// `union`: the rows of two or more inputs, each once.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct UnionArguments {
-    /// The first input (determines output column order).
-    pub left: StepNumber,
-    /// The second input.
-    pub right: StepNumber,
-    /// Additional flattened inputs beyond the first two.
-    pub extra: Vec<StepNumber>,
-}
+use crate::operator_catalog::types::UnionArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &UnionArguments) -> StepInputs {
@@ -71,7 +61,7 @@ where
     Ok(())
 }
 
-item!(Union, UnionArguments, bind_recipe);
+item!(UnionItem, Union, UnionArguments, bind_recipe);
 
 /// Resolve this operation's immutable fields while its input schemas and query dictionary are available.
 fn bind_recipe(

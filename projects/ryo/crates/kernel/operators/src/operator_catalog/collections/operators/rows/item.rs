@@ -1,37 +1,9 @@
-//! Arguments of the rows operator.
-use crate::operator_catalog::concepts::arguments::types::ConstantRow;
+//! Catalog and execution behavior for the rows operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::name::types::OperatorName;
 use crate::operator_catalog::errors::OperatorFault;
 
-/// `rows`: a constant table.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct RowsArguments {
-    /// The rows, each its cells in column order.
-    pub rows: Vec<ConstantRow>,
-    /// The columns.
-    pub columns: Vec<ryo_table::ColumnName>,
-}
-
-/// Literal rows shared between plan records.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SharedRows(RowStorage);
-
-/// Literal records shared between plans which read the same authored rows.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct RowStorage(pub std::sync::Arc<RowsArguments>);
-
-impl AsRef<RowStorage> for SharedRows {
-    fn as_ref(&self) -> &RowStorage {
-        &self.0
-    }
-}
-
-impl From<RowsArguments> for SharedRows {
-    fn from(value: RowsArguments) -> Self {
-        Self(RowStorage(std::sync::Arc::new(value)))
-    }
-}
+use crate::operator_catalog::types::SharedRows;
 
 use super::super::interface::OperatorsItem;
 use crate::kernels::concepts::recipe::types::BoundOperation;
@@ -42,15 +14,17 @@ use ryo_table::{CellKind, Shape};
 
 /// A literal table has no upstream relation and obtains its symbols once during binding.
 #[derive(Clone, Debug)]
-pub(crate) struct Rows;
-impl OperatorsItem for Rows {
-    type Arguments = SharedRows;
+pub(super) struct RowsItem<'a>(pub(super) &'a SharedRows);
+impl OperatorsItem for RowsItem<'_> {
     const NAME: OperatorName = OperatorName::Rows;
-    fn inputs(&self, _: &SharedRows) -> StepInputs {
+    fn name(&self) -> OperatorName {
+        Self::NAME
+    }
+    fn inputs(&self) -> StepInputs {
         StepInputs(Vec::new())
     }
-    fn shape(&self, arguments: &SharedRows, _: &[&Shape]) -> Result<Shape, OperatorFault> {
-        let rows = arguments.as_ref().0.as_ref();
+    fn shape(&self, _: &[&Shape]) -> Result<Shape, OperatorFault> {
+        let rows = self.0.as_ref().0.as_ref();
         Ok(rows
             .columns
             .iter()
@@ -60,11 +34,10 @@ impl OperatorsItem for Rows {
     }
     fn prepare(
         &self,
-        arguments: &SharedRows,
         _: &[&Shape],
         symbols: &mut impl Intern,
     ) -> Result<BoundOperation, OperatorFault> {
-        let arguments = arguments.as_ref().0.as_ref();
+        let arguments = self.0.as_ref().0.as_ref();
         let mut rows = Vec::with_capacity(arguments.rows.len());
         for row in &arguments.rows {
             if row.cells.len() != arguments.columns.len() {

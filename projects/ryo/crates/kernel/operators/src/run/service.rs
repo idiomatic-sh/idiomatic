@@ -151,14 +151,8 @@ where
     crate::run::concepts::resources::service::clear(&mut state.projected);
     crate::run::concepts::resources::service::shrink_graph_scratch(&mut state.graph);
     let graph_cap = ryo_table::Count::from(SOFT_CAP_GRAPH);
-    crate::operator_catalog::collections::operators::worklist::item::shrink_to_cap(
-        &mut state.worklist,
-        graph_cap,
-    );
-    crate::operator_catalog::collections::operators::ordered_dfs::item::shrink_to_cap(
-        &mut state.ordered_walk,
-        graph_cap,
-    );
+    shrink_worklist(&mut state.worklist, graph_cap);
+    shrink_ordered_dfs(&mut state.ordered_walk, graph_cap);
     clear_known(&mut state.known, &mut state.known_epoch);
     if let Some(prefix) = state.prefix.as_deref_mut() {
         crate::run::concepts::prefix::service::end_file_and_shrink(prefix);
@@ -564,9 +558,9 @@ where
         temporaries: Vec::new(),
         prefix: None,
         worklist:
-            crate::operator_catalog::collections::operators::worklist::item::WorkQueue::default(),
+            crate::operator_catalog::collections::operators::worklist::types::WorkQueue::default(),
         ordered_walk:
-            crate::operator_catalog::collections::operators::ordered_dfs::item::Walk::default(),
+            crate::operator_catalog::collections::operators::ordered_dfs::types::Walk::default(),
         graph: crate::kernels::schema::GraphScratch::default(),
         steps: Vec::new(),
         answers: crate::compare::types::AnswerBank::default(),
@@ -796,5 +790,55 @@ pub(crate) fn publish_optional<D, S, P, R>(
     match value {
         None => run.output = NodeTable::Empty,
         Some(table) => publish(run, table),
+    }
+}
+
+/// Shrink oversized DFS scratch buffers back to `cap` at file boundaries; small files do no work.
+fn shrink_ordered_dfs(
+    walk: &mut crate::operator_catalog::collections::operators::ordered_dfs::types::Walk,
+    cap: ryo_table::Count,
+) {
+    let limit = usize::from(cap);
+    shrink_vec(&mut walk.ordered, cap);
+    if walk.outgoing.capacity() > limit {
+        walk.outgoing.clear();
+        walk.outgoing.shrink_to(limit, |entry| entry.hash.0);
+    }
+    if walk.visited.capacity() > limit {
+        walk.visited.clear();
+        walk.visited.shrink_to(limit);
+    }
+    if walk.roots_seen.groups.capacity() > limit {
+        walk.roots_seen.groups.clear();
+        walk.roots_seen
+            .groups
+            .shrink_to(limit, |entry| entry.hash.0);
+    }
+    shrink_vec(&mut walk.stack, cap);
+}
+
+/// Shrink oversized worklist scratch buffers back to `cap` at file boundaries; small files do no work.
+fn shrink_worklist(
+    queue: &mut crate::operator_catalog::collections::operators::worklist::types::WorkQueue,
+    cap: ryo_table::Count,
+) {
+    let limit = usize::from(cap);
+    shrink_vec(&mut queue.roots, cap);
+    shrink_vec(&mut queue.edges, cap);
+    shrink_vec(&mut queue.lattice.states, cap);
+    shrink_vec(&mut queue.lattice.above, cap);
+    shrink_vec(&mut queue.lattice.joins, cap);
+    shrink_vec(&mut queue.lattice.counts, cap);
+    if queue.traversal.held.capacity() > limit {
+        queue.traversal.held.clear();
+        queue.traversal.held.shrink_to(limit);
+    }
+    if queue.traversal.queue.capacity() > limit {
+        queue.traversal.queue.clear();
+        queue.traversal.queue.shrink_to(limit);
+    }
+    if queue.traversal.emitted.capacity() > limit {
+        queue.traversal.emitted.clear();
+        queue.traversal.emitted.shrink_to(limit);
     }
 }

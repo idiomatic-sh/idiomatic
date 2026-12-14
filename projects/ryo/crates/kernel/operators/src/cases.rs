@@ -98,41 +98,24 @@ pub(crate) enum Recipe {
     Rows,
 }
 
-/// Select a typed fixture by its call variant, independently of the catalog's dispatch.
-pub(crate) trait OperatorFixture: OperatorsItem {
-    /// The variant's authored arguments, only for its own implementation.
-    fn sample(call: &OperatorCall) -> Option<&Self::Arguments>;
-}
-
-/// The closed collection binds each concrete type to exactly one variant.
-/// No separate list can pair an item with its sibling's input.
-macro_rules! fixture_arguments {
-    ($( $variant:ident($arguments:ident) => $module:ident, $word:literal; )+) => {
-        $(
-            impl OperatorFixture for crate::operator_catalog::collections::operators::$module::item::$variant {
-                fn sample(call: &OperatorCall) -> Option<&Self::Arguments> {
-                    if let OperatorCall::$variant(args) = call {
-                        Some(args)
-                    } else {
-                        None
-                    }
-                }
-            }
-        )+
+/// Each test chooses its own variant and factory independently of catalog dispatch.
+macro_rules! sample {
+    ($variant:ident, $factory:path) => {
+        |call| match call {
+            crate::OperatorCall::$variant(arguments) => Some($factory(arguments)),
+            _ => None,
+        }
     };
 }
-crate::operator_catalog::schema::collection!(fixture_arguments);
+pub(crate) use sample;
 
-/// Exercise the concrete item's entire typed interface before issuing a test receipt.
-pub(crate) fn check_operator<T>(
-    subject: &T,
-    expected: OperatorName,
-    sources: &[usize],
-    output: Shape,
-    recipe: Recipe,
-) where
-    T: OperatorFixture,
-{
+/// Authored calls and a malformed literal row for the negative preparation check.
+pub(crate) struct OperatorCalls {
+    valid: Vec<OperatorCall>,
+    invalid: OperatorCall,
+}
+
+pub(crate) fn operator_calls() -> OperatorCalls {
     let mut calls = crate::test_operations::calls();
     // Preserve the repeated first input after the reordered right-hand side.
     for call in &mut calls {
@@ -140,19 +123,44 @@ pub(crate) fn check_operator<T>(
             union.extra.push(union.left);
         }
     }
+    let invalid = OperatorCall::Rows(
+        crate::RowsArguments {
+            columns: vec!["key".to_owned().into()],
+            rows: vec![crate::ConstantRow { cells: Vec::new() }],
+        }
+        .into(),
+    );
+    OperatorCalls {
+        valid: calls,
+        invalid,
+    }
+}
+
+/// Exercise the concrete item's entire typed interface before issuing a test receipt.
+pub(crate) fn check_operator<'a, T>(
+    calls: &'a OperatorCalls,
+    sample: fn(&'a OperatorCall) -> Option<T>,
+    expected: OperatorName,
+    sources: &[usize],
+    output: Shape,
+    recipe: Recipe,
+) where
+    T: OperatorsItem,
+{
     let mut selected = calls
+        .valid
         .iter()
-        .filter_map(|call| T::sample(call).map(|args| (call, args)));
-    let (call, args) = selected
+        .filter_map(|call| sample(call).map(|item| (call, item)));
+    let (call, subject) = selected
         .next()
         .expect("one authored fixture for this member");
     assert!(selected.next().is_none(), "ambiguous authored fixture");
     let kit = instrumentation::recording::Recorder::default();
     let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), kit.clone());
-    assert_eq!(T::NAME, expected, "concrete operator identity");
+    assert_eq!(subject.name(), expected, "concrete operator identity");
     assert_eq!(catalog.name(call), expected);
     let ids = crate::StepInputs(sources.iter().copied().map(Into::into).collect());
-    assert_eq!(subject.inputs(args), ids, "ordered producer references");
+    assert_eq!(subject.inputs(), ids, "ordered producer references");
     assert_eq!(catalog.inputs(call), ids);
     let input = crate::test_operations::schema();
     let count = if expected == OperatorName::Base {
@@ -165,38 +173,32 @@ pub(crate) fn check_operator<T>(
     if let Some(right) = shapes.get_mut(1) {
         *right = &reversed;
     }
-    assert_eq!(subject.shape(args, &shapes).as_ref(), Ok(&output));
+    assert_eq!(subject.shape(&shapes).as_ref(), Ok(&output));
     assert_eq!(catalog.shape(call, &shapes), Ok(output));
     let mut symbols =
         DictionaryFactory::new(kit.clone()).layer(&ryo_symbols::FrozenDictionary::default());
     let bound = subject
-        .prepare(args, &shapes, &mut symbols)
+        .prepare(&shapes, &mut symbols)
         .expect("valid operator binding");
     check_recipe(recipe, bound, &symbols);
     if expected == OperatorName::Rows {
-        let invalid = OperatorCall::Rows(
-            crate::RowsArguments {
-                columns: vec!["key".to_owned().into()],
-                rows: vec![crate::ConstantRow { cells: Vec::new() }],
-            }
-            .into(),
-        );
-        let bad_args = T::sample(&invalid).expect("literal rows");
+        let malformed = sample(&calls.invalid).expect("literal rows");
         assert_eq!(
-            subject
-                .prepare(bad_args, &[], &mut symbols)
-                .expect_err("short row"),
+            malformed.prepare(&[], &mut symbols).expect_err("short row"),
             OperatorFault::LiteralRowWidth
         );
     } else {
-        assert_eq!(subject.shape(args, &[]), Err(OperatorFault::MissingInput));
+        assert_eq!(subject.shape(&[]), Err(OperatorFault::MissingInput));
         assert_eq!(catalog.shape(call, &[]), Err(OperatorFault::MissingInput));
     }
     let snapshot = kit.snapshot().expect("balanced schema requests");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     let requests = if expected == OperatorName::Rows { 1 } else { 2 };
     assert_eq!(points["operators.catalog.shape"].calls, requests);
-    ryo_replay::report::contract_subject(std::any::type_name_of_val(&check_operator::<T>), subject);
+    ryo_replay::report::contract_subject(
+        std::any::type_name_of_val(&check_operator::<T>),
+        &subject,
+    );
 }
 
 /// Inspect prepared values independently of catalog dispatch and execution.
@@ -234,7 +236,11 @@ fn check_recipe(expected: Recipe, bound: BoundOperation, symbols: &impl ryo_symb
 fn compatible_arguments_cannot_substitute_another_operator() {
     let failure = std::panic::catch_unwind(|| {
         check_operator(
-            &crate::operator_catalog::collections::operators::group_max::item::GroupMax,
+            &operator_calls(),
+            sample!(
+                GroupMax,
+                crate::operator_catalog::collections::operators::group_max::factory::new
+            ),
             OperatorName::GroupMin,
             &[0],
             crate::test_operations::schema(),
@@ -254,7 +260,11 @@ fn compatible_arguments_cannot_substitute_another_operator() {
 fn union_rejects_the_right_sources_in_the_wrong_order() {
     let failure = std::panic::catch_unwind(|| {
         check_operator(
-            &crate::operator_catalog::collections::operators::union::item::Union,
+            &operator_calls(),
+            sample!(
+                Union,
+                crate::operator_catalog::collections::operators::union::factory::new
+            ),
             OperatorName::Union,
             &[1, 0, 0],
             crate::test_operations::schema(),

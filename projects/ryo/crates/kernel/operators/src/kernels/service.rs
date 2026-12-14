@@ -36,7 +36,6 @@ use crate::kernels::concepts::unary::interface::UnaryKernels as _;
 use crate::kernels::interface::Kernels;
 use crate::kernels::types::{Evaluation, KernelRun, Replacements, Swapped};
 use crate::operator_catalog::collections::operators;
-use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
 use crate::operator_catalog::collections::operators::interface::{
     BaseKernel as _, SelectKernel as _,
 };
@@ -50,6 +49,7 @@ use crate::operator_catalog::concepts::select_execution::service::{
 };
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::BoundNode;
@@ -2060,7 +2060,8 @@ impl<
         use crate::run::concepts::native_keyed::service::NativePartner;
         let kept_ord = select_order::kept_ordinal(partner);
         let owner = run.node;
-        let condition = operators::select::item::condition(select);
+        let condition =
+            crate::operator_catalog::concepts::select_execution::service::condition(select);
         let partner_slot = &run.frame_slots[1];
         let native = if state.pair_probe.is_none() {
             crate::run::concepts::native_keyed::service::partner(
@@ -2162,7 +2163,8 @@ impl<
         R: Resources<Instruments = P::Instruments>,
     {
         let owner = run.node;
-        let condition = operators::select::item::condition(select);
+        let condition =
+            crate::operator_catalog::concepts::select_execution::service::condition(select);
         let partner = select_order::choose_pair_partner(
             run.program,
             node,
@@ -2276,7 +2278,7 @@ impl<
             let (source, bucket_col) = match self.select_bucket(
                 run,
                 0.into(),
-                operators::select::item::condition(select),
+                crate::operator_catalog::concepts::select_execution::service::condition(select),
                 &slot,
             )? {
                 BucketedScan::Matched(bucketed) => (bucketed.reader, Some(bucketed.column)),

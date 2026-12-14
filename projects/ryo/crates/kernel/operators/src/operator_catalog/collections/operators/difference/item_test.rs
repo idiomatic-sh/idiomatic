@@ -18,7 +18,8 @@ fn difference_case_table() -> Result<(), crate::OperatorFault> {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::Difference,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(Difference, super::factory::new),
         crate::OperatorName::Difference,
         &[0, 1],
         crate::test_operations::schema(),

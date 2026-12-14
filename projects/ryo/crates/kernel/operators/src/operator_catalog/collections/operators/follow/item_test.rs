@@ -29,7 +29,7 @@ fn evaluate(
         destination: "to".to_owned().into(),
         keys: crate::EdgeKeys::Written(keys.iter().map(|name| (*name).to_owned().into()).collect()),
     };
-    let result = super::item::Follow.shape(&arguments, &[&input])?;
+    let result = super::factory::new(&arguments).shape(&[&input])?;
     let mut output = TestWriter::new(&result);
     let partitions = match &arguments.keys {
         crate::EdgeKeys::Written(names) => names.as_slice(),
@@ -106,7 +106,8 @@ fn scenario_follow_answers_each_source_s_fixed_points_and_no_row_for_a_dead_end(
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::Follow,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(Follow, super::factory::new),
         crate::OperatorName::Follow,
         &[0],
         crate::cases::projected(&[("parent", CellKind::Node), ("child", CellKind::Node)]),

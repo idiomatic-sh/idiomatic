@@ -33,7 +33,8 @@ fn minimum_keeps_all_signed_ties_in_input_order() {
 #[test]
 fn operator_contract() {
     crate::cases::check_operator(
-        &super::item::GroupMin,
+        &crate::cases::operator_calls(),
+        crate::cases::sample!(GroupMin, super::factory::new),
         crate::OperatorName::GroupMin,
         &[0],
         crate::test_operations::schema(),

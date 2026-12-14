@@ -1,20 +1,8 @@
-//! Arguments of the group-ordinal operator.
+//! Catalog and execution behavior for the group-ordinal operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::service as groups;
 
-/// `group-ordinal`: every row with its place among the rows of its key, in the order column's order.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct GroupOrdinalArguments {
-    /// The rows.
-    pub from: StepNumber,
-    /// The key columns.
-    pub keys: Vec<ryo_table::ColumnName>,
-    /// The order column.
-    pub order: ryo_table::ColumnName,
-    /// The column the place is written to.
-    pub output: ryo_table::ColumnName,
-}
+use crate::operator_catalog::types::GroupOrdinalArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &GroupOrdinalArguments) -> StepInputs {
@@ -96,4 +84,4 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     }
 }
 
-item!(GroupOrdinal, GroupOrdinalArguments);
+item!(GroupOrdinalItem, GroupOrdinal, GroupOrdinalArguments);

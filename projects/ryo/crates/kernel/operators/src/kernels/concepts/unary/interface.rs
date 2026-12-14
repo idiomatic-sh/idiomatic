@@ -60,7 +60,7 @@ pub(crate) trait UnaryKernels {
         &self,
         run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
         node: &crate::prepare::types::BoundNode,
-        args: &crate::operator_catalog::collections::operators::render_syntax::item::RenderSyntaxArguments,
+        args: &crate::operator_catalog::types::RenderSyntaxArguments,
         source: &S::Reader<'_>,
     ) -> Result<(), OperatorFault>
     where

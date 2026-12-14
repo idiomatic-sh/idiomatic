@@ -12,25 +12,13 @@ use crate::operator_catalog::concepts::columns::service::{
 };
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::concepts::steps::types::StepNumber;
 use instrumentation::Instruments as _;
 use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead, DirectSlice, KeyReach, RowCount,
-    RowHit, RowNumber, Shape, TableColumns, TableRead, table::service::columns,
+    CellKind, CellWord, ColumnNumber, ColumnRead, DirectSlice, KeyReach, RowCount, RowHit,
+    RowNumber, Shape, TableColumns, TableRead, table::service::columns,
 };
 
-/// `antijoin`: the rows of the left input whose key no row of the right input has.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct AntijoinArguments {
-    /// The rows kept.
-    pub left: StepNumber,
-    /// The rows that remove them.
-    pub right: StepNumber,
-    /// The left key's columns.
-    pub left_on: Vec<ColumnName>,
-    /// The right key's columns, in the same order.
-    pub right_on: Vec<ColumnName>,
-}
+use crate::operator_catalog::types::AntijoinArguments;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &AntijoinArguments) -> StepInputs {
@@ -622,7 +610,7 @@ fn order_key_pairs(
     pairs
 }
 
-item!(Antijoin, AntijoinArguments);
+item!(AntijoinItem, Antijoin, AntijoinArguments);
 
 impl<Owner: OperationInstruments> AntijoinKernel for Owner {
     type Arguments = AntijoinArguments;
