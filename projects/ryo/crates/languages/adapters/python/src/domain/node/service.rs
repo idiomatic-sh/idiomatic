@@ -7,12 +7,9 @@ use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
 use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
-use crate::domain::node_categories::interface::NodeCategories as _;
-use crate::domain::node_categories::service::NodeCategoriesService;
-use crate::domain::nodes::types::Category;
 use crate::domain::nodes::types::Node as TypedNode;
 use crate::domain::syntax::constants::{EVERYTHING, IDENTIFIERS_INCOMPLETE};
-use crate::domain::syntax::service::{kind_bits, kind_of};
+use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ruff_python_ast::token::TokenKind;
@@ -63,14 +60,6 @@ impl NodeIndexServicePort for NodeService {
 }
 
 impl NodeServicePort for NodeService {
-    type Children<'i, I: ryo_language::Instruments + 'i> = NodeCategoriesService<'i, I>;
-    fn children<'i, I>(&self, instruments: &'i I) -> Self::Children<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        NodeCategoriesService::new(instruments)
-    }
-
     type Writer<'i, I: ryo_language::Instruments + 'i> =
         super::types::IdentifierWriter<'i, I, Self>;
 
@@ -497,20 +486,5 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::WriteNo
             }
         }
         self.instruments.leave(mark, &[]);
-    }
-}
-
-impl<I: ryo_language::Instruments> super::interface::ExpressionChildren
-    for NodeCategoriesService<'_, I>
-{
-    fn expressions_of(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> impl Iterator<Item = Position> {
-        let table = file.table;
-        table.children_of(id).iter().copied().filter(move |&child| {
-            matches!(kind_of(table.kind_of(child)), Kind::Node(node) if self.category(node) == Category::Expression)
-        })
     }
 }

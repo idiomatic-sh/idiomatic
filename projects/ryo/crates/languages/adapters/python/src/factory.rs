@@ -234,6 +234,7 @@ where
 {
     let (bindings, keyed) =
         semantic_rows(nodes, Arc::clone(&lexical), ModelNamesService, kit.clone());
+    let children = || crate::domain::node_categories::factory::new(kit.clone());
     let arguments = || CallArgumentWriter::new(nodes, kit.clone());
     let evaluation = crate::domain::annotation_evaluation::factory::new(nodes, kit.clone());
     let syntax = crate::domain::semantic_syntax::factory::new(nodes, kit.clone());
@@ -301,9 +302,9 @@ where
             ModelNamesService,
             crate::domain::token_links::service::TokenLinksService,
         ),
-        annotates: relations::annotates::factory::new(kit.clone(), nodes),
-        assigns: relations::assigns::factory::new(kit.clone(), nodes),
-        static_call: relations::static_call::factory::new(kit.clone(), nodes),
+        annotates: relations::annotates::factory::new(kit.clone(), nodes, children()),
+        assigns: relations::assigns::factory::new(kit.clone(), nodes, children()),
+        static_call: relations::static_call::factory::new(kit.clone(), nodes, children()),
         bytes_literal: relations::bytes_literal::factory::new(kit.clone(), literals.clone()),
         call_argument: relations::call_argument::factory::new(kit.clone(), arguments()),
         comment: relations::comment::factory::new(kit.clone(), nodes),

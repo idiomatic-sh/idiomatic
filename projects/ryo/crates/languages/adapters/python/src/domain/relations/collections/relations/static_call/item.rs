@@ -5,7 +5,7 @@ use crate::domain::model_view::interface::BuildModel as _;
 
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
-use crate::domain::node::interface::ExpressionChildren as _;
+use crate::domain::node_categories::interface::NodeCategoriesServicePort;
 
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
@@ -24,22 +24,31 @@ use crate::domain::node::types::Numbered;
 use ruff_python_ast::AnyNodeRef;
 
 /// Reads the `static-call` rows of one Python file from its syntax tree.
-pub(super) struct StaticCallItem<I, G> {
+pub(super) struct StaticCallItem<I, G, C> {
     /// Worker recorder.
     instruments: I,
     /// Worker node reader.
     nodes: G,
+    /// Expression selection bound to this worker.
+    children: C,
 }
 
-impl<I, G> StaticCallItem<I, G> {
+impl<I, G, C> StaticCallItem<I, G, C> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, nodes: G) -> Self {
-        Self { instruments, nodes }
+    pub(super) const fn new(instruments: I, nodes: G, children: C) -> Self {
+        Self {
+            instruments,
+            nodes,
+            children,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServicePort>
-    ryo_language::FillItem for StaticCallItem<I, G>
+impl<
+    I: ryo_language::Instruments,
+    G: crate::domain::node::interface::NodeServicePort,
+    C: NodeCategoriesServicePort,
+> ryo_language::FillItem for StaticCallItem<I, G, C>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
@@ -53,7 +62,7 @@ impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServic
         ) {
             /// One row of the relation.
             type Row = <ryo_language::StaticCall as ryo_language::RelationsItem>::Row;
-            let children = self.nodes.children(kit);
+            let children = &self.children;
             file.builder.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
             let scope_of = &file.model.lexical.scope_of;
             let names = &mut file.buffers.text;

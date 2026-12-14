@@ -27,14 +27,6 @@ pub(crate) trait NodeIndexServicePort {
 
 /// Read a walked syntax tree and its typed nodes.
 pub(crate) trait NodeServicePort: NodeIndexServicePort {
-    /// A lazy reader of expression children bound to the requesting worker.
-    type Children<'i, I: ryo_language::Instruments + 'i>: ExpressionChildren;
-
-    /// Share one classifier across a relation's child reads.
-    fn children<'i, I>(&self, instruments: &'i I) -> Self::Children<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// Batch writer bound to the requesting worker.
     type Writer<'i, I: ryo_language::Instruments + 'i>: WriteNode;
 
@@ -203,15 +195,4 @@ pub(crate) trait WriteNode {
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::IdentifierRow>,
     );
-}
-
-/// Select children lazily with the relation's category reader.
-pub(crate) trait ExpressionChildren {
-    /// The expressions that are children of the node `id`, in the order the table lists them: the first is what `nth(.., 0)` named
-    /// in the element table.
-    fn expressions_of(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> impl Iterator<Item = Position>;
 }

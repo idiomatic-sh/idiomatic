@@ -1,5 +1,7 @@
 //! The `node` service's cases: the field a token fills under the node that holds it, and what a walked file answers for an id.
 
+mod coordinates;
+
 use super::interface::NodeServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::node::types::Numbered;
@@ -94,6 +96,104 @@ fn subject(service: &impl NodeServicePort, asked: Input) -> Result<Value, Failur
 
 /// Check coordinate and lookup round trips through the selected implementation.
 fn check(service: &impl NodeServicePort) {
+    use crate::domain::labels::types::Field;
+    use crate::domain::nodes::types::Node;
+    use crate::domain::syntax::types::Kind;
+    use crate::fixtures::contracts::{node, projection_words, symbol};
+    use crate::fixtures::syntax_files::SyntaxFixture;
+    use ryo_language::{ByteSpan, CellWord, NameText, Offset};
+
+    let source = "value = other\n";
+    let parsed = ruff_python_parser::parse_unchecked(
+        source,
+        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
+    );
+    let fixture = SyntaxFixture::new(source, parsed.syntax());
+    let file = fixture.file();
+    let [module, assignment, target, value] = file.nodes else {
+        panic!("an assignment with two names")
+    };
+    let expected = [*module, *assignment, *target, *value];
+    let numbered = [0, 1, 2, 3].map(|index: usize| Numbered {
+        id: Position::from(u32::try_from(index).expect("small fixture")),
+        node: expected[index],
+    });
+    let names = [numbered[2], numbered[3]];
+    let kind = Kind::Node(Node::Name);
+    let id = Position::from(3);
+    let key = CellWord::from(u64::from(node(3)));
+    let span = ByteSpan {
+        start: Offset::from(8),
+        end: Offset::from(13),
+    };
+    let text = NameText::from("other");
+    let mut words = projection_words();
+    let interned = symbol(&mut words, "other");
+    assert_eq!(service.id_of(*value), Some(id));
+    assert_eq!(service.table_id(file.tree.segments, id), id);
+    assert_eq!(service.place_of_id(file.tree, id), Some(id));
+    assert_eq!(service.keyed_id(file.file, key), Some(id));
+    assert_eq!(service.keyed_place(file.file, file.tree, key), Some(id));
+    assert_eq!(service.keyed_node(&file, key), Some(id));
+    // Four nodes, two names, two spaces, equals and newline.
+    assert_eq!(service.own_end(&file), Position::from(10));
+    assert_eq!(service.node_at(&file, id), Some(*value));
+    assert_eq!(service.typed_nodes(&file).collect::<Vec<_>>(), numbered);
+    assert_eq!(
+        service.nodes_of_kind(&file, kind).collect::<Vec<_>>(),
+        names
+    );
+    assert_eq!(service.semantic_node(&file, id), Some(*value));
+    assert_eq!(
+        service
+            .semantic_nodes_of_kind(&file, kind)
+            .collect::<Vec<_>>(),
+        names
+    );
+    assert_eq!(service.span_at(&file, id), span);
+    assert_eq!(service.node_cell(&file, id), node(3));
+    assert_eq!(service.text_between(&file, span.start, span.end), text);
+    assert_eq!(service.written(&file, id), text);
+    assert_eq!(service.word(&mut words, text), interned);
+    assert_eq!(
+        service.token_field(*value, TokenKind::Identifier, Token::Name),
+        Field::Id
+    );
+    let scopes = [Position::from(1); 4];
+    assert_eq!(service.scope_id(&file, &scopes, id), Position::from(1));
+
+    let mut nodes = Vec::new();
+    assert_ne!(nodes, expected);
+    service.collect_mod_nodes(parsed.syntax(), &mut nodes);
+    assert_eq!(nodes, expected);
+
+    let exprs = [ruff_python_parser::parse_expression("T")
+        .expect("annotation")
+        .into_syntax()];
+    let expression = [AnyNodeRef::from(exprs[0].body.as_ref())];
+    let mut embedded = Vec::new();
+    assert_ne!(embedded, expression);
+    service.collect_expr_nodes(&exprs, &mut embedded);
+    assert_eq!(embedded, expression);
+
+    let ast = super::types::WalkedAst {
+        module: Some(parsed.syntax().clone()),
+        embedded: Vec::new(),
+        node_count: ryo_language::Count::from(4_usize),
+        parents: file.tree.parents.to_vec(),
+        ends: file.tree.ends.to_vec(),
+        segments: Vec::new(),
+        annotations: file.tree.annotations,
+        declarations: file.tree.declarations,
+        text: file.text,
+        completeness: file.completeness,
+    };
+    assert_eq!(service.index_ast(&ast).nodes, expected);
+
+    check_round_trips(service);
+}
+
+fn check_round_trips(service: &impl NodeServicePort) {
     with_file("value = 42\n", &mut |file| {
         let mut count = 0_usize;
         for Numbered { id, node } in service.typed_nodes(file) {

@@ -5,7 +5,7 @@ use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
 use crate::domain::model_view::interface::BuildModel as _;
 
-use crate::domain::node::interface::ExpressionChildren as _;
+use crate::domain::node_categories::interface::NodeCategoriesServicePort;
 
 use crate::domain::nodes::types::Node;
 use ryo_language::TreeRead as _;
@@ -21,22 +21,31 @@ use crate::domain::node::types::Numbered;
 use ruff_python_ast::AnyNodeRef;
 
 /// Reads the `assigns` rows of one Python file from its syntax tree.
-pub(super) struct AssignsItem<I, G> {
+pub(super) struct AssignsItem<I, G, C> {
     /// Worker recorder.
     instruments: I,
     /// Worker node reader.
     nodes: G,
+    /// Expression selection bound to this worker.
+    children: C,
 }
 
-impl<I, G> AssignsItem<I, G> {
+impl<I, G, C> AssignsItem<I, G, C> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, nodes: G) -> Self {
-        Self { instruments, nodes }
+    pub(super) const fn new(instruments: I, nodes: G, children: C) -> Self {
+        Self {
+            instruments,
+            nodes,
+            children,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServicePort>
-    ryo_language::FillItem for AssignsItem<I, G>
+impl<
+    I: ryo_language::Instruments,
+    G: crate::domain::node::interface::NodeServicePort,
+    C: NodeCategoriesServicePort,
+> ryo_language::FillItem for AssignsItem<I, G, C>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
@@ -50,7 +59,7 @@ impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServic
         ) {
             /// One row of the relation.
             type Row = <ryo_language::Assigns as ryo_language::RelationsItem>::Row;
-            let children = self.nodes.children(kit);
+            let children = &self.children;
             file.builder.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
             let scope_of = &file.model.lexical.scope_of;
             let joined = &mut file.buffers.text;
@@ -98,8 +107,11 @@ impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServic
     }
 }
 
-impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServicePort>
-    AssignsItem<I, G>
+impl<
+    I: ryo_language::Instruments,
+    G: crate::domain::node::interface::NodeServicePort,
+    C: NodeCategoriesServicePort,
+> AssignsItem<I, G, C>
 {
     /// The nearest function or lambda the node `id` is in, or the module, as a table id.
     fn function_owner(

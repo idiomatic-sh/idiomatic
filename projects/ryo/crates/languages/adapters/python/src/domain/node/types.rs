@@ -67,7 +67,7 @@ impl<I> Clone for SyntaxFile<'_, I> {
 }
 
 /// A syntax node of a walked file: its id and its typed node.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Numbered<'f> {
     /// The id the walk gave it.
     pub(crate) id: Position,
