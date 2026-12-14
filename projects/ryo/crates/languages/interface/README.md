@@ -1,12 +1,31 @@
 # idiomatic-sh-ryo-language
 
-This crate defines how language providers recognize files and report syntax and project data to Ryo. The walk takes its recognition policy from a provider so each language can decide which paths to read before opening a file.
+This crate defines how language providers recognize files and report syntax and project data to Ryo. The walk takes its recognition policy from a provider so each language can decide which paths to read before opening a file. The registration factory binds the checked walk to its project engine. The caller chooses how to register that pair.
 
 ## Usage example
 
 ```rust
-use ryo_language::walk::interface::LanguageServicePort;
+use ryo_language::walk::interface::{LanguageServicePort, WalkUseCase};
+use ryo_language::{
+    Dictionaries, Instruments, LanguageBuild, LanguageConnection, LanguageName,
+    NumberedWalk, OrdinaryRegistration, ProjectEngine, RegistrationServicePort,
+};
 use ryo_language::{Recognition, SourcePath};
+
+fn connect<I, W, D>(
+    name: LanguageName,
+    build: LanguageBuild,
+    walk: NumberedWalk<W, I, D>,
+    project: impl ProjectEngine + 'static,
+) -> LanguageConnection<I>
+where
+    I: Instruments,
+    W: WalkUseCase<Instruments = I>,
+    D: Dictionaries<Instruments = I>,
+{
+    let mut registrar = OrdinaryRegistration;
+    ryo_language::factory::new(&mut registrar, name, build, walk, project).register()
+}
 
 struct SourceFiles;
 

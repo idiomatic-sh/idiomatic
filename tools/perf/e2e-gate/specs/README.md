@@ -12,7 +12,7 @@ let result = plan.plan(request)?;
 
 ## What one command generates
 
-Select the domain parts that exist, then scaffold the owning crate once. The spec supplies their modules, factories, test harnesses and replay entry points. Supply the real implementations, dependencies, measurement points, fixtures and independent answers. A draft with empty behavior slots must still fail its checks.
+Select the domain parts that exist, then scaffold the owning crate once. The spec supplies their modules, factories, tests and workload files. The CLI and SDK generate a benchmark target with a `compile_error!` where the author must connect the dispatcher. A new capture adds a manifest. It does not generate a working replay or its expected output. Supply the real implementations, dependencies, measurement points, fixtures and independent answers. A draft with empty behavior slots must still fail its checks.
 
 These counts come from fresh directories with the same selections on hosted TM 0.1.6 and the [unreleased child selection fix](https://github.com/idiomatic-sh/idiomatic/pull/854). They exclude an optional new capture. Adding `--set case=check/input` wrote one more file at `tests/fixtures/check/input/case.toml` in every row on both versions. Reuse a suitable existing capture when possible. Every component still needs its own runnable selector.
 

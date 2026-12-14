@@ -629,6 +629,34 @@ impl crate::Dictionaries for RegistrationDictionaries {
 }
 
 #[test]
+fn binding_a_language_does_not_publish_it_before_registration() {
+    let kit = RegistrationProbe::default();
+    let walk = NumberedWalk::new(
+        CountingWalk {
+            language: NativeExtension(".src"),
+            parses: Arc::new(AtomicUsize::new(0)),
+            instruments: kit.clone(),
+        },
+        DictionaryFactory::new(kit.clone()),
+        kit.clone(),
+    )
+    .expect("checked walk");
+    let mut registrar = crate::OrdinaryRegistration;
+    let pending = crate::factory::new(
+        &mut registrar,
+        LanguageName::from(String::from("registered")),
+        LanguageBuild::from(String::from("build")),
+        walk,
+        crate::LinkedProject::new(StubProjectUseCase, kit.clone()),
+    );
+    assert_eq!(kit.0.load(Ordering::SeqCst), 0);
+    let linked = crate::RegistrationServicePort::register(pending);
+    assert_eq!(kit.0.load(Ordering::SeqCst), 2);
+    assert_eq!(linked.name().as_ref(), "registered");
+    assert_eq!(linked.build().as_ref(), "build");
+}
+
+#[test]
 fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engines() {
     let kit = RegistrationProbe::default();
     let layers = Arc::new(AtomicUsize::new(0));

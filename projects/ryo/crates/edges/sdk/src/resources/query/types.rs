@@ -112,7 +112,9 @@ impl<K: Instruments> LanguageRegistrations<K> {
         let numbered =
             NumberedWalk::new(walk, self.workers.dictionaries.clone(), self.kit.clone())?;
         let project = make_project(self.kit.clone());
-        self.push_connection(numbered.into_connection(name, build, project))
+        let mut registrar = ProviderRegistrar;
+        let pending = ryo_language::factory::new(&mut registrar, name, build, numbered, project);
+        self.push_connection(ryo_language::RegistrationServicePort::register(pending))
     }
 
     /// Validates uniqueness and named-relation compatibility before appending a new connection.

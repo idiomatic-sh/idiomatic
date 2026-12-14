@@ -768,7 +768,9 @@ impl ReplayCase<RecordingKit> for RegistrationReplay {
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let (name, build, walk, project) = state.take()?;
-        Some(walk.into_connection(name, build, project))
+        let mut registrar = ryo_language::OrdinaryRegistration;
+        let pending = ryo_language::factory::new(&mut registrar, name, build, walk, project);
+        Some(ryo_language::RegistrationServicePort::register(pending))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

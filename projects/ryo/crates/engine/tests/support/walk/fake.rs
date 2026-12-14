@@ -344,11 +344,15 @@ where
         kit,
     )
     .expect("demo walk links");
-    walk.into_connection(
+    let mut registrar = ryo_language::OrdinaryRegistration;
+    let pending = ryo_language::factory::new(
+        &mut registrar,
         LanguageName::from(name.to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
+        walk,
         NoopProjectEngine,
-    )
+    );
+    ryo_language::RegistrationServicePort::register(pending)
 }
 
 /// Static `FileProject` double observing files as present.

@@ -8,6 +8,7 @@ use instrumentation::Instruments;
 use ryo_relations::LanguageName;
 
 /// Executes a registration once, after its inputs have been bound.
+#[must_use = "the language is only registered when register is called"]
 pub trait RegistrationServicePort {
     /// Result chosen by the caller's registration policy.
     type Registered;

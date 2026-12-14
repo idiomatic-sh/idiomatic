@@ -246,51 +246,33 @@ where
 }
 ```
 
-The registrar chooses the result. Its associated `Pending` type binds the selected workers, project, dictionaries and instruments in the shared crate’s constructor. In the proof, `link!` calls this constructor and invokes `register()` on the resulting session. No dependency enters through the operation.
+### What registration runs today
+
+The [link macro](../../../../projects/ryo/crates/languages/interface/src/connection/service.rs) checks the fixed vocabulary first. A failure returns before the registrar can publish anything. On success it passes the checked walk and linked project to the [shared factory](../../../../projects/ryo/crates/languages/interface/src/factory.rs). The [registration contract](../../../../projects/ryo/crates/languages/interface/src/walk/concepts/numbered/interface.rs) lets the caller choose the result. Registration consumes the bound inputs once.
 
 ```rust
-// Shared registration contracts
-pub trait RegistrationServicePort {
-    type Registered;
-    fn register(self) -> Self::Registered;
-}
+// The caller can select the ordinary registry, a typed inspector or a test double.
+let pending = ryo_language::factory::new(registrar, name, build, checked_walk, project);
+let result = ryo_language::RegistrationServicePort::register(pending);
+```
 
-pub trait LanguageRegistration<I> {
-    type Registered;
-    type Pending<'a, W, P, D>: From<(&'a mut Self, W, P, D, I)>
-        + RegistrationServicePort<Registered = Self::Registered>
-    where
-        Self: 'a,
-        W: WalkFactoryServicePort<Worker: walk::interface::WalkUseCase<Instruments = I>>,
-        P: project::interface::ProjectUseCase,
-        D: Dictionaries<Instruments = I>;
+The ordinary policy creates a connection with the checked walk’s instruments. The CLI, SDK and registration replay use that policy. A typed inspector can read the concrete walk and project before conversion. The generated provider fixture calls the same provider factory and leaves the worker dependencies for the author to fill.
+
+```rust
+// src/fixtures/contracts.rs
+pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
+    let kit = QuietKit;
+    let dependencies = compile_error!("TM: bind the worker dependencies to the test kit");
+    let dictionaries = ryo_language::DictionaryFactory::new(kit);
+    crate::factory::new(kit, dependencies, dictionaries, &mut ryo_language::OrdinaryRegistration)
 }
 ```
 
-```rust
-// Shared language interface crate, src/factory.rs
-use crate::project::interface::ProjectUseCase;
-use crate::walk::interface::WalkUseCase;
-use crate::{Dictionaries, LanguageRegistration, RegistrationServicePort, WalkFactoryServicePort};
+The [fixture rule](../../../../projects/ryo/tastemaker/specs/language/0.5.29/rules/fixture-registration/rule.toml) requires the returned connection to come from the provider factory. A different registrar is allowed. Dropping the factory result and returning a separate connection fails.
 
-pub fn new<I, R, W, P, D>(
-    registrar: &mut R,
-    walk: W,
-    project: P,
-    dictionaries: D,
-    kit: I,
-) -> impl RegistrationServicePort<Registered = R::Registered>
-where
-    R: LanguageRegistration<I>,
-    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
-    P: ProjectUseCase,
-    D: Dictionaries<Instruments = I>,
-{
-    R::Pending::from((registrar, walk, project, dictionaries, kit))
-}
-```
+### Target worker binding
 
-An ordinary registrar returns a connection. A test registrar can instead return checked results from its configured workers. The isolated proof used a three-value result to verify two visits on one worker and a third visit on a fresh worker.
+The production walk today implements `WalkUseCase`. The generated provider and benchmark describe the proposed worker factory. That migration still needs to bind `WalkFactoryServicePort` to the checked walk, including the benchmark registrar. The earlier isolated proof bound the unvalidated factory, project, dictionaries and kit. It used a three-value result to verify two visits on one worker and a third on a fresh worker.
 
 For typed registration, supply the edge’s own `LanguageRegistration` implementation. It receives the validated `NumberedWalk` and project engine before conversion to a connection. The two calls below illustrate independent choices of inputs.
 

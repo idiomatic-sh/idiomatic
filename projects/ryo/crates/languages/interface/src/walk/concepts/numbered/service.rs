@@ -48,6 +48,7 @@ use ryo_table::{Count, NameText, Position};
 use ryo_tree::{ElementForm, FileTree, KindBits, TokenText, TreeRead as _, TreeText as _};
 
 /// One checked walk and its matching project, waiting to be linked.
+#[derive(Debug)]
 pub struct RegistrationService<W, I, D, P>
 where
     I: Instruments,
@@ -114,8 +115,12 @@ where
     type Registered = LanguageConnection<I>;
 
     fn register(self) -> Self::Registered {
-        self.walk
-            .into_connection(self.name, self.build, self.project)
+        ConnectionBuilder::new(self.walk.instruments.clone()).connect(
+            self.name,
+            self.build,
+            self.walk,
+            self.project,
+        )
     }
 }
 
@@ -151,20 +156,6 @@ where
             base,
             instruments,
         })
-    }
-
-    /// Share this checked walk and its paired project engine using the walk's registration kit.
-    #[must_use = "retain the linked language in the registry"]
-    pub fn into_connection<P>(
-        self,
-        name: LanguageName,
-        build: LanguageBuild,
-        project: P,
-    ) -> LanguageConnection<I>
-    where
-        P: ProjectEngine + 'static,
-    {
-        ConnectionBuilder::new(self.instruments.clone()).connect(name, build, self, project)
     }
 
     /// Opens one per-worker typed reader retaining the concrete `Fillers::File` consumer path.
