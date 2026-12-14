@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Direct contract checks of returned functions · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [5a5aee34b](https://github.com/idiomatic-sh/idiomatic/commit/5a5aee34b) on [#919](https://github.com/idiomatic-sh/idiomatic/pull/919). The shared service-contract-test rule 0.1.4 recognizes a direct call to a returned opaque function and a comparison with independent data. The inherited evidence spec, six crate specs, kernel and lock move together. The Ryo implementation and expectations match the parent. |
+| Review | Opus found that a function parameter’s own return type could mask a missing answer. The check now follows the outer signature. Added coverage for nested inputs, shadowing, local aliases, wrong receivers, fake subjects, dependent answers, transformations, FnMut and FnOnce. This is syntax evidence. Arbitrary external aliases are unresolved and non-opaque callables stay outside this extension. |
+| Local | All 119 rule scenarios passed. The isolated classifier and label case dropped from one finding to zero. TM 0.1.7 validated 319 root versions and 391 in Ryo, including cached proofs. The repository root check passed. Asymptote’s workspace Tastemaker check failed in Ryo with 10,538 new and 346 resolved against its baseline. Root, Asymptote and Tastemaker each had zero new findings. Six fresh scaffolds produced 274 files, growing to 280 with one case each. A second render preserved all hashes including 20 edited factories. |
+| Workspace | TM found 10,569 violations (1 net cleared since #919, 4,682 since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 1 findings and added 0. All 50 suppressions remain. The sole change against the parent is the Rust classifier’s direct comparison. The 11 new Python contract findings from the parent still need work. |
+| Remote | [The parent CI run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49331001193) started on the published commit. Verify both heads separately. Keep all other contract and construction findings visible. |
+
 ### Worker-owned grammar traversal and field classification · 2026-12-14
 
 | Evidence | Result |
