@@ -808,7 +808,7 @@ fn exercise_semantic_passes(
     language: &crate::support::contract::FixtureLanguage<PointLog>,
     log: &PointLog,
 ) {
-    check_semantic_passes(language, log, "x = 1\nx\n", 1, 1, 1);
+    check_semantic_passes(language, log, "x = 1\nx\n", 1, 1, 1, 1);
     // The nonlocal target skips middle. Rebuild definitions with its corrected owner.
     check_semantic_passes(
         language,
@@ -819,6 +819,8 @@ fn exercise_semantic_passes(
         5,
         // Each of the three return statements reads one name.
         3,
+        // Flow also reads the augmented target and records the nonlocal declaration.
+        5,
     );
 }
 
@@ -830,7 +832,10 @@ fn check_semantic_passes(
     definition_passes: usize,
     bindings: usize,
     reads: usize,
+    flow_lookups: usize,
 ) {
+    const BINDING_SCOPE: &str =
+        "ryo_python::domain::model_declarations::service::ModelDeclarationsService.binding_scope";
     let mut lexical = vec![
         "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical",
         "ryo_python::domain::model_lexical::service::LexicalBuilder.build",
@@ -838,10 +843,7 @@ fn check_semantic_passes(
     ];
     for pass in 0..definition_passes {
         lexical.push("ryo_python::domain::model_definitions::service::DefinitionsBuilder.build");
-        lexical.extend(std::iter::repeat_n(
-            "ryo_python::domain::model_declarations::service::ModelDeclarationsService.binding_scope",
-            bindings,
-        ));
+        lexical.extend(std::iter::repeat_n(BINDING_SCOPE, bindings));
         if pass == 0 {
             lexical.push(
                 "ryo_python::domain::model_definitions::service::ModelDefinitionsService.routed",
@@ -854,12 +856,13 @@ fn check_semantic_passes(
         "ryo_python::domain::model_resolution::service::ModelResolutionService.resolve",
         reads,
     ));
-    let flow = [
+    let mut flow = vec![
         "ryo_python::domain::model_schedule::service::ModelScheduleService.build",
         "ryo_python::domain::model_flow::service::FlowBuilder.build",
         "ryo_python::domain::model_reaching::service::MutationBuilder.list_mutations",
         "ryo_python::domain::model_frames::service::FrameInterpreter.interpret",
     ];
+    flow.extend(std::iter::repeat_n(BINDING_SCOPE, flow_lookups));
     let mut reader = language.walk().open();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
     let mut symbols = Symbols::default();
