@@ -117,13 +117,27 @@ let test-sites = union(left=test-lines,right=expression-lines);
 let checker-sites = select s.owner as owner,s.pos as pos,e.id as call from test-sites as s join edges as e on s.id=e.parent where e.kind="path-expr";
 let supplied-names = select s.file as file,s.call as call,r.name as name from supplied as s join refs-only as r on s.id=r.id;
 let supplied-locals = select s.file as file,s.call as call,s.name as name,c.owner as owner,c.pos as pos from supplied-names as s join checker-sites as c on s.call=c.call;
-let test-lets = select l.owner as owner,l.id as id,l.pos as pos from test-lines as l join nodes as n on l.id=n.id where n.kind="let-stmt";
+let all-test-lets = select l.owner as owner,l.id as id,l.pos as pos from test-lines as l join nodes as n on l.id=n.id where n.kind="let-stmt";
+let inactive-lets = select declaration as id from "decorates" where target="cfg" and matches(arguments,"^\s*any\s*[(]\s*[)]\s*$");
+let test-lets = antijoin(left=all-test-lets,right=inactive-lets,left-on=["id"],right-on=["id"]);
 let test-patterns = select l.owner as owner,l.pos as pos,l.id as stmt,e.id as id from test-lets as l join edges as e on l.id=e.parent where glob_any(e.kind,"*-pat");
-let pattern-words = axis(from=test-patterns,relation="syntax-child",direction=descendant,domain=words);
-let test-names = select p.owner as owner,p.pos as pos,p.stmt as stmt,p.id as pattern,w.text as name from pattern-words as p join words as w on p.related=w.id;
-let visible-names = select c.file as file,c.call as call,t.stmt as stmt,t.pattern as pattern from supplied-locals as c join test-names as t on c.owner=t.owner and c.name=t.name where t.pos<c.pos;
+let ident-pats = select id from nodes where kind="ident-pat";
+let nested-pats = axis(from=test-patterns,relation="syntax-child",direction=descendant,domain=ident-pats);
+let nested-ids = select owner,pos,stmt,id,related as binding from nested-pats;
+let direct-ids = select p.owner as owner,p.pos as pos,p.stmt as stmt,p.id as id,p.id as binding from test-patterns as p join ident-pats as i on p.id=i.id;
+let all-ids = union(left=nested-ids,right=direct-ids);
+let binding-ids = select p.owner as owner,p.pos as pos,p.stmt as stmt,p.id as pattern,e.id as id from all-ids as p join edges as e on p.binding=e.parent where e.kind="name";
+let binding-parts = select b.owner as owner,b.pos as pos,b.stmt as stmt,b.pattern as pattern,e.child as id from binding-ids as b join "syntax-child" as e on b.id=e.parent;
+let test-names = select p.owner as owner,p.pos as pos,p.stmt as stmt,p.pattern as pattern,w.text as name from binding-parts as p join words as w on p.id=w.id;
+let statement-macros = select s.owner as owner,s.pos as pos,e.id as id from test-lines as s join edges as e on s.id=e.parent where glob_any(e.kind,"{macro-call,macro-expr}");
+let expansion-words = axis(from=statement-macros,relation="syntax-child",direction=descendant,domain=words);
+let expansions = select m.owner as owner,m.pos as pos,w.text as name from expansion-words as m join words as w on m.related=w.id;
+let expanded-names = select s.call as call,m.pos as pos from supplied-locals as s join expansions as m on s.owner=m.owner and s.name=m.name where m.pos<s.pos;
+let visible-names = select c.file as file,c.call as call,t.stmt as stmt,t.pattern as pattern,t.pos as pos from supplied-locals as c join test-names as t on c.owner=t.owner and c.name=t.name where t.pos<c.pos;
 let shadows-at-call = select l.call as call from visible-names as l join visible-names as r on l.call=r.call where l.stmt!=r.stmt;
-let unique-names = antijoin(left=visible-names,right=shadows-at-call,left-on=["call"],right-on=["call"]);
+let intervening = select t.call as call from visible-names as t join expanded-names as e on t.call=e.call where e.pos>t.pos;
+let shadowed-names = union(left=shadows-at-call,right=intervening);
+let unique-names = antijoin(left=visible-names,right=shadowed-names,left-on=["call"],right-on=["call"]);
 let modifiers = select e.parent as id from "syntax-child" as e join tree as t on e.child=t.id where glob_any(t.kind,"{mut-kw,ref-kw,at,attr}");
 let simple-names = select u.file as file,u.call as call,u.stmt as stmt,u.pattern as pattern from unique-names as u join nodes as n on u.pattern=n.id where n.kind="ident-pat";
 let immutable = antijoin(left=simple-names,right=modifiers,left-on=["pattern"],right-on=["id"]);
@@ -2371,5 +2385,97 @@ given.files.'src/read/service_test.rs' = '''
     check(&sink, &probe);
 }
 fn check(sink: &impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); sink.put(3); assert_eq!(seen.get(), 3); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shared-macro"
+scenario = "An intervening macro could introduce a new binding for its input."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let unit = super::factory::new(kit); rebind!(unit); check(&unit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shared-field"
+scenario = "A field label does not bind a value with the same name."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let unit = super::factory::new(kit); let Cfg { unit: label } = other; check(&unit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+
+[[scenarios]]
+id = "shared-configuration"
+scenario = "A statically disabled shadow does not replace the value."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let unit = super::factory::new(kit); #[cfg(any())] let unit = fake(); check(&unit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+
+[[scenarios]]
+id = "shared-ref"
+scenario = "A borrowed pattern is not an owned local."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let ref unit = super::factory::new(kit); check(&unit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shared-at"
+scenario = "A binding with a subpattern cannot substitute for the plain local."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let unit @ _ = super::factory::new(kit); check(&unit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shared-typed"
+scenario = "A type annotation preserves the initializer."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let unit: ReadService = super::factory::new(kit); check(&unit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+
+[[scenarios]]
+id = "shared-twice"
+scenario = "Each call checks the same immutable factory output."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let unit = super::factory::new(kit); check(&unit); check(&unit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+
+[[scenarios]]
+id = "shared-disabled-check"
+scenario = "A gated check cannot witness a local."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let unit = super::factory::new(kit); #[cfg(any())] check(&unit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
 '''
 then.findings = [{ path = "src/read/service.rs" }]
