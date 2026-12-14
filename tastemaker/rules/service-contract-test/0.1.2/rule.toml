@@ -87,13 +87,18 @@ let statements = select b.owner as owner,e.id as id,e.kind as kind from bodies a
 let expressions = select s.owner as owner,e.id as id,e.kind as kind from statements as s join edges as e on s.id=e.parent where s.kind="expr-stmt";
 let statements-and-expressions = union(left=statements,right=expressions);
 let calls = antijoin(left=statements-and-expressions,right=gates,left-on=["id"],right-on=["id"]);
-let names-to-watch = select id from words where glob_any(text,"{check,assert_eq,todo,unimplemented,compile_error}");
+let names-to-watch = select id from words where glob_any(text,"{check,assert_eq,assert_ne,todo,unimplemented,compile_error}");
 let role-functions = union(left=tests,right=checkers);
 let proof-statements = select c.owner as owner,c.id as id,c.kind as kind from statements-and-expressions as c join role-functions as f on c.owner=f.id;
-let declarations-only = select owner,id from proof-statements where glob_any(kind,"{let-stmt,fn,macro-rules,macro-def,use}");
+let local-values = select owner,id from proof-statements where glob_any(kind,"{let-stmt,use}");
+let named-items = select l.owner as owner,e.id as id from proof-statements as l join edges as e on l.id=e.parent where glob_any(l.kind,"{fn,macro-rules,macro-def}") and e.kind="name";
+let declarations-only = union(left=local-values,right=named-items);
 let obscured = axis(from=declarations-only,relation="syntax-child",direction=descendant,domain=names-to-watch);
 let hidden-local = select owner from obscured;
-let file-declarations = select t.file as file,t.id as id from top as t join proofs-by-role as r on t.file=r.file where glob_any(t.kind,"{macro-rules,macro-def,use}");
+let file-items = select t.file as file,t.id as id,t.kind as kind from top as t join proofs-by-role as r on t.file=r.file;
+let file-uses = select file,id from file-items where kind="use";
+let file-macros = select t.file as file,e.id as id from file-items as t join edges as e on t.id=e.parent where glob_any(t.kind,"{macro-rules,macro-def}") and e.kind="name";
+let file-declarations = union(left=file-uses,right=file-macros);
 let file-bindings = axis(from=file-declarations,relation="syntax-child",direction=descendant,domain=names-to-watch);
 let hidden-file = select f.id as owner from file-bindings as b join role-functions as f on b.file=f.file;
 let hidden-names = union(left=hidden-local,right=hidden-file);
@@ -1357,3 +1362,16 @@ fn check(input: impl super::interface::InputsServicePort) {
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "helper-assertion"
+scenario = "A helper macro that calls assert_eq does not replace the checker’s assertion."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    macro_rules! more { ($n:expr) => { assert_eq!(reader.read($n), Ok(1)); } }
+    more!(0);
+    assert_eq!(reader.read(5), Ok(6));
+    assert_eq!(reader.read(255), Err(Failure::Overflow));
+}
+'''
