@@ -23,8 +23,6 @@ templates = [
   # The README's Usage, run against the built binary (the crate spec's end-to-end target, which ran it, is gone).
   { template = "readme-test", file = "tests/readme.rs", description = "The product README's Usage, each command run and its output compared." },
   { template = "command-line-contract", file = "tests/command_line.rs", params = { product = { param = "product" }, library = { param = "library" } }, description = "The generated contract test over the built binary: what the Command Line Interface Guidelines (clig.dev) ask of every command line when it runs." },
-  # The replay test: one module per concern, run against recorded answers.
-  { template = "replay-suite", file = "tests/replay/{suite}.rs", exclude = ["tests/replay/main.rs"], count = { min = 0 }, description = "One module of the product's replay test." },
   { template = "outcome", file = "src/outcome.rs", description = "The one type every command's `run` returns, turning `Success`, `Failure` and `Error` into the exit codes 0, 1 and 2." },
   # Every answer printed through one `--format` switch.
   { template = "output", file = "src/output.rs", params = { markdown = { param = "markdown" } }, description = "The only module that prints: every command hands it an answer and the `--format` its caller chose." },
@@ -63,7 +61,7 @@ rules = [
   { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "command-module" }, { placed-by = "output-render" }, { placed-by = "render-adapters" }, { placed-by = "render-adapter-module" }], params = { case-table = "refused" }, description = "Renderer and command namespaces contain module declarations only." },
   { rule = "idiomatic.arch/component-module@0.1.0", include = [{ placed-by = "command-module" }], params = { implementation = "command" }, description = "Keep the implementation private and expose its component constructor within the crate." },
   { rule = "entry-dispatch", params = { library = { param = "library" } }, include = ["src/main.rs", "src/resources.rs"], description = "Check the startup and dispatch calls in the command tree." },
-  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["src/main.rs", "src/resources.rs", "src/edge.rs", "src/languages.rs", "src/timings.rs", "src/timings_test.rs", "src/output.rs", "src/output_test.rs", "src/outcome.rs", "src/outcome_test.rs", "src/output/**/*.rs", "src/outcome/*.rs", "src/timings/*.rs", "src/resources/*.rs", "src/resources/*/*.rs", "tests/smoke.rs", "tests/command_tree.rs", "tests/readme.rs", "tests/command_line.rs", "tests/replay/*.rs"], exclude = ["tests/replay/main.rs"], description = "Complete each CLI slot. The nested command owns the files in its directory." },
+  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["src/main.rs", "src/resources.rs", "src/edge.rs", "src/languages.rs", "src/timings.rs", "src/timings_test.rs", "src/output.rs", "src/output_test.rs", "src/outcome.rs", "src/outcome_test.rs", "src/output/**/*.rs", "src/outcome/*.rs", "src/timings/*.rs", "src/resources/*.rs", "src/resources/*/*.rs", "tests/smoke.rs", "tests/command_tree.rs", "tests/readme.rs", "tests/command_line.rs"], description = "Complete each CLI slot. The nested command owns the files in its directory." },
   { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "Every Rust file of the command line is a module its crate roots reach: a file no `mod` declares is never compiled." },
   # The command line's own files: the lists, the module files, the infrastructure and the benches. A command's directory is placed by the `command` spec, and that spec's rules read it.
   { rule = "idiomatic.arch/validation-at-edges@0.1.0", include = ["src/**"], exclude = ["src/resources/*/*/**", "**/*_test.rs"], description = "A `TryFrom`, an `impl FromStr` or a fallible constructor appears in no file of the command line's own: it belongs to a command's schemas.rs, which the `command` spec checks." },
@@ -92303,3 +92301,17 @@ then.findings = [
   { rule = "idiomatic.arch/cli#closed", path = "apps/beacon/src/resources/lamp/shine.rs" },
   { rule = "idiomatic.arch/test-group-namespace", path = "apps/beacon/src/resources/lamp/dim.rs", line = 2 },
 ]
+
+[[scenarios]]
+id = "unclaimed-replay-module"
+scenario = "An arbitrary helper has no CLI role merely because it sits under tests/replay."
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [
+  { spec = "idiomatic.arch/cli", include = ["apps/{app}"], params = { probe = "light", languages = "none", library = "beacon", markdown = "absent", product = "beacon", writes = [] } },
+]
+'''
+given.files."apps/beacon/tests/replay/normalize.rs" = "pub fn normalize(line: &str) -> String { line.trim().to_owned() }"
+then.only = ["idiomatic.arch/cli#closed"]
+then.findings = [{ rule = "idiomatic.arch/cli#closed", path = "apps/beacon/tests/replay/normalize.rs" }]

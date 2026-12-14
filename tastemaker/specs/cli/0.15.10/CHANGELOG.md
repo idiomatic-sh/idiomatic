@@ -1,5 +1,7 @@
 ## 0.15.10
 
+Remove the unrestricted tests/replay file placement. Product replay specs own their test files.
+
 Require resources and command declarations to have a matching directory.
 
 Close the renderer directory over the presentation roles. Each declared format requires its own implementation and its own test.
