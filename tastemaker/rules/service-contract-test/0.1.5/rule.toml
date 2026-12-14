@@ -107,7 +107,32 @@ let call-sites = select c.owner as owner,e.id as id from unobscured as c join ed
 let invoked = select s.id as id,t.file as file from call-sites as s join tests as t on s.owner=t.id;
 let checks = select i.file as file,i.id as id from invoked as i join "static-call" as c on i.id=c.occurrence where c.target="check";
 let supplied = select c.file as file,c.id as call,a.expression as id from checks as c join "call-argument" as a on c.id=a.call where a.position=0;
-let borrowed = select s.file as file,s.call as call,e.id as id from supplied as s join edges as e on s.id=e.parent where e.kind="call-expr";
+let ref-paths = select r.parent as id,p.id as path from edges as r join edges as p on r.id=p.parent where r.kind="path-expr" and p.kind="path";
+let refs = select p.id as id,r.target as name from ref-paths as p join "reference" as r on p.path=r.occurrence;
+let refs-only = select r.id as id,r.name as name from refs as r join nodes as n on r.id=n.id where n.kind="ref-expr";
+let lines = select b.owner as checker,e.id as stmt,e.pos as pos from bodies as b join edges as e on b.id=e.parent;
+let test-lines = select l.checker as owner,l.stmt as id,l.pos as pos from lines as l join tests as t on l.checker=t.id;
+let expression-lines = select l.owner as owner,e.id as id,l.pos as pos from test-lines as l join edges as e on l.id=e.parent where e.kind="call-expr";
+let test-sites = union(left=test-lines,right=expression-lines);
+let checker-sites = select s.owner as owner,s.pos as pos,e.id as call from test-sites as s join edges as e on s.id=e.parent where e.kind="path-expr";
+let supplied-names = select s.file as file,s.call as call,r.name as name from supplied as s join refs-only as r on s.id=r.id;
+let supplied-locals = select s.file as file,s.call as call,s.name as name,c.owner as owner,c.pos as pos from supplied-names as s join checker-sites as c on s.call=c.call;
+let test-lets = select l.owner as owner,l.id as id,l.pos as pos from test-lines as l join nodes as n on l.id=n.id where n.kind="let-stmt";
+let test-patterns = select l.owner as owner,l.pos as pos,l.id as stmt,e.id as id from test-lets as l join edges as e on l.id=e.parent where glob_any(e.kind,"*-pat");
+let pattern-words = axis(from=test-patterns,relation="syntax-child",direction=descendant,domain=words);
+let test-names = select p.owner as owner,p.pos as pos,p.stmt as stmt,p.id as pattern,w.text as name from pattern-words as p join words as w on p.related=w.id;
+let visible-names = select c.file as file,c.call as call,t.stmt as stmt,t.pattern as pattern from supplied-locals as c join test-names as t on c.owner=t.owner and c.name=t.name where t.pos<c.pos;
+let shadows-at-call = select l.call as call from visible-names as l join visible-names as r on l.call=r.call where l.stmt!=r.stmt;
+let unique-names = antijoin(left=visible-names,right=shadows-at-call,left-on=["call"],right-on=["call"]);
+let modifiers = select e.parent as id from "syntax-child" as e join tree as t on e.child=t.id where glob_any(t.kind,"{mut-kw,ref-kw,at,attr}");
+let simple-names = select u.file as file,u.call as call,u.stmt as stmt,u.pattern as pattern from unique-names as u join nodes as n on u.pattern=n.id where n.kind="ident-pat";
+let immutable = antijoin(left=simple-names,right=modifiers,left-on=["pattern"],right-on=["id"]);
+let unconditional = antijoin(left=immutable,right=modifiers,left-on=["stmt"],right-on=["id"]);
+let checker-extras = select c.id as call from checks as c join "call-argument" as a on c.id=a.call where a.position>0;
+let one-subject = antijoin(left=unconditional,right=checker-extras,left-on=["call"],right-on=["call"]);
+let named-factories = select u.file as file,u.call as call,e.id as id from one-subject as u join edges as e on u.stmt=e.parent where e.kind="call-expr";
+let inline-factories = select s.file as file,s.call as call,e.id as id from supplied as s join edges as e on s.id=e.parent where e.kind="call-expr";
+let borrowed = union(left=inline-factories,right=named-factories);
 let constructors = select b.file as file,b.id as expr,b.call as call,e.id as id from borrowed as b join edges as e on b.id=e.parent where e.kind="path-expr";
 let bindings = select b.file as file,b.expr as expr,b.call as call,c.target as target from constructors as b join "static-call" as c on b.id=c.occurrence;
 let local = select p.path as path,b.file as file,b.expr as expr,b.call as call,b.target as target from bindings as b join proofs-by-role as p on b.file=p.file;
@@ -196,9 +221,6 @@ let valued = antijoin(left=returns,right=empty,left-on=["ty"],right-on=["ty"]);
 let commands = antijoin(left=operations,right=valued,left-on=["id"],right-on=["id"]);
 
 let second-arg = select c.id as call,a.expression as id from checks as c join "call-argument" as a on c.id=a.call where a.position=1;
-let ref-paths = select r.parent as id,p.id as path from edges as r join edges as p on r.id=p.parent where r.kind="path-expr" and p.kind="path";
-let refs = select p.id as id,r.target as name from ref-paths as p join "reference" as r on p.path=r.occurrence;
-let refs-only = select r.id as id,r.name as name from refs as r join nodes as n on r.id=n.id where n.kind="ref-expr";
 let observed-args = select a.call as call,r.name as name from second-arg as a join refs-only as r on a.id=r.id;
 let factory-lists = select f.call as call,a.id as id from factories as f join edges as a on f.id=a.parent where a.kind="arg-list";
 let collaborators = select l.call as call,e.id as id from factory-lists as l join edges as e on l.id=e.parent;
@@ -227,7 +249,6 @@ let reads-after = select r.getter as getter,r.checker as checker,r.site as site,
 let single-answer = select site from tokens where pos=7 and glob_any(kind,"{r-paren,comma}");
 let simple-reads = select r.getter as getter,r.call as call,r.checker as checker,r.site as site,r.file as file,r.port as port,t.text as answer from reads-after as r join tokens as t on r.site=t.site where t.pos=6 and not glob_any(t.kind,"{r-paren,comma,token-tree}");
 let independent-reads = select r.getter as getter,r.answer as answer,r.call as call,r.checker as checker,r.site as site,r.file as file,r.port as port from simple-reads as r join single-answer as t on r.site=t.site;
-let lines = select b.owner as checker,e.id as stmt,e.pos as pos from bodies as b join edges as e on b.id=e.parent;
 let line-exprs = select l.checker as checker,l.pos as pos,e.id as id from lines as l join edges as e on l.stmt=e.parent where glob_any(e.kind,"{method-call-expr,macro-expr}");
 let simple-lines = select checker,pos,stmt as id from lines;
 let placed = union(left=simple-lines,right=line-exprs);
@@ -472,7 +493,7 @@ proofs = { type = "list<table>", description = "Alternative test locations presc
 [diagnostic]
 primary = "path"
 message = "The shared checker does not prove {service} implements {port}::{operation}."
-help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test]. In fn check(service: &impl {port}), compare service.method(...) directly with independent expected values using assert_eq!. Call a returned function directly and compare its result. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(). For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For Result, check Ok and Err. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
+help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test] or, for a single borrowed subject, bind the same factory result once with let service = super::factory::new(...) and call check(&service). In fn check(service: &impl {port}), compare service.method(...) directly with independent expected values using assert_eq!. Call a returned function directly and compare its result. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(). For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For Result, check Ok and Err. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
 
 [given]
 files.'src/reader/service.rs' = '''
@@ -2194,3 +2215,161 @@ given.files.'src/read/service_test.rs' = '''
 #[test] fn observes() { check(&super::factory::new(kit)); }
 fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(three), 5); }
 '''
+
+[[scenarios]]
+id = "shared-local"
+scenario = "A single immutable binding serves both the checker and the case table."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let unit = super::factory::new(kit); check(&unit); run_cases(&unit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+
+[[scenarios]]
+id = "shared-tail"
+scenario = "The checker can be the final expression in the test."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let item = super::factory::new(kit); check(&item) }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+
+[[scenarios]]
+id = "shared-substitution"
+scenario = "A factory beside a substituted value does not prove the substitute."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let actual = super::factory::new(kit); let other = fake(); check(&other); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shared-shadow"
+scenario = "A new binding can hide the factory subject."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let unit = super::factory::new(kit); let unit = fake(); check(&unit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shared-pattern-shadow"
+scenario = "A destructuring binding can hide the subject."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let unit = super::factory::new(kit); let (unit, _) = pair(); check(&unit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shared-mutable"
+scenario = "Mutable locals can be reassigned before checking."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let mut unit = super::factory::new(kit); unit = fake(); check(&unit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shared-dormant"
+scenario = "An inactive initializer cannot establish the subject."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { #[cfg(any())] let unit = super::factory::new(kit); check(&unit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shared-late"
+scenario = "A later factory binding cannot justify an earlier check."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { check(&unit); let unit = super::factory::new(kit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shared-wrong-scope"
+scenario = "A different test owns its own local."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let unit = super::factory::new(kit); } #[test] fn other() { check(&unit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shared-wrong-factory"
+scenario = "An unrelated component may have the same constructor name."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let unit = other::factory::new(kit); check(&unit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shared-derived"
+scenario = "A wrapper can substitute its own value."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let unit = substitute(super::factory::new(kit)); check(&unit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shared-unchecked"
+scenario = "Passing the right binding cannot excuse a constant assertion."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let unit = super::factory::new(kit); check(&unit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(Ok(4), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shared-observer"
+scenario = "A named local cannot certify a separate observer by spelling. Commands must bind the observer in the same expression."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&self, n: usize) { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() {
+    let sink = super::factory::new(kit, Writer(&probe));
+    let probe = other;
+    check(&sink, &probe);
+}
+fn check(sink: &impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); sink.put(3); assert_eq!(seen.get(), 3); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]

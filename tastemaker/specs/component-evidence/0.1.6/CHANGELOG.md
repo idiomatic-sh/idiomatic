@@ -1,3 +1,7 @@
+## 0.1.6
+
+Follow an immutable local from a component factory to its borrowed service checker.
+
 ## 0.1.5
 
 Recognize direct checks of values computed by returned Rust functions.
