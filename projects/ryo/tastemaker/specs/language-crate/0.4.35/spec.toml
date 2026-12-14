@@ -545,3 +545,19 @@ calls = 1
 '''
 then.only = ["idiomatic.arch/component-replay", "idiomatic.ryo/provider-fill-replays"]
 then.findings = [{ rule = "idiomatic.ryo/provider-fill-replays", path = "adapters/demo/src/domain/relations/collections/relations/paths/item.rs" }]
+
+[[scenarios]]
+id = "one-factory-per-implementation"
+scenario = "A port-level factory cannot supply a missing adapter factory."
+given.files.'adapters/demo/src/outbound/cache.rs' = ''
+given.files.'adapters/demo/src/outbound/cache/interface.rs' = ''
+given.files.'adapters/demo/src/outbound/cache/fixtures/contract.rs' = ''
+given.files.'adapters/demo/src/outbound/cache/adapters.rs' = ''
+given.files.'adapters/demo/src/outbound/cache/factory.rs' = ''
+given.files.'adapters/demo/src/outbound/cache/adapters/memory.rs' = ''
+given.files.'adapters/demo/src/outbound/cache/adapters/memory/adapter.rs' = ''
+given.files.'adapters/demo/src/outbound/cache/adapters/disk.rs' = ''
+given.files.'adapters/demo/src/outbound/cache/adapters/disk/adapter.rs' = ''
+given.files.'adapters/demo/src/outbound/cache/adapters/disk/factory.rs' = ''
+then.only = ["idiomatic.arch/port-layout"]
+then.findings = [{ rule = "idiomatic.arch/port-layout", path = 'adapters/demo/src/outbound/cache/adapters/memory.rs' }]
