@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Inject the TypeScript import reader · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Import reader](https://github.com/idiomatic-sh/idiomatic/commit/91a6bcaa9) and [test diagnostics](https://github.com/idiomatic-sh/idiomatic/commit/8d625d182) above [#882](https://github.com/idiomatic-sh/idiomatic/pull/882). The worker creates a private note extractor using the selected syntax reader and its recorder. The static string relation still selects its own syntax reader pending a change to the shared fill contract. |
+| Local | Provider formatting, all-target Clippy with warnings denied, tests and allocation checks passed. The saved TypeScript audit passed **1,079 checks** including wrong answers. Bypassing the selected reader in the worker closure failed the swap test with zero decodes instead of one. The restored path emitted the expected module and span. |
+| Review | Opus raised possible escaped-identifier drift. The old text operation read the original spelling. The test covers literal and escaped require calls, unrelated calls and the second argument. The constant moved to the syntax owner to avoid a dependency cycle. |
+| TM | The intermediate provider scan went from 1,223 to 1,198 findings. The combined scan must verify the final review edits. The public provider factory still chooses the production reader. |
+| Remote | [#876](https://github.com/idiomatic-sh/idiomatic/actions/runs/49222977700/job/151428777119) and [#877](https://github.com/idiomatic-sh/idiomatic/actions/runs/49223906158/job/151431721694) both reported 3,435 public contract violations, 14 factory violations and 4,523 signature references outside the contracts. The latter also flagged 22 timings. These are outstanding CI failures. |
+
 ### Bind and replay the complete numbered visit · 2026-12-14
 
 | Evidence | Result |
