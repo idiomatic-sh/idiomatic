@@ -2479,3 +2479,15 @@ fn check(service: &impl ReadServicePort) {
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shared-shorthand"
+scenario = "A shorthand field pattern introduces a new binding."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { let unit = super::factory::new(kit); let Cfg { unit } = other; check(&unit); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
