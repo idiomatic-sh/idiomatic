@@ -13,21 +13,46 @@ use ryo_language::{
 /// Minimal `LanguageRegistration` capturing the concrete registered walk name and kind count.
 struct CaptureRegistration;
 
+/// Inputs held until the provider commits its registration.
+type RegistrationInputs<'a, W, P> = (
+    &'a mut CaptureRegistration,
+    LanguageName,
+    LanguageBuild,
+    W,
+    P,
+);
+
+/// Retain the concrete walk and project together with the test registrar.
+struct PendingRegistration<'a, W, P>(RegistrationInputs<'a, W, P>);
+
+impl<'a, W, P> From<RegistrationInputs<'a, W, P>> for PendingRegistration<'a, W, P> {
+    fn from(inputs: RegistrationInputs<'a, W, P>) -> Self {
+        Self(inputs)
+    }
+}
+
 impl<I: Instruments> LanguageRegistration<I> for CaptureRegistration {
     type Registered = (LanguageName, usize);
-
-    fn register<W, P, D>(
-        &mut self,
-        name: LanguageName,
-        _build: LanguageBuild,
-        walk: NumberedWalk<W, I, D>,
-        _project: P,
-    ) -> Self::Registered
+    type Pending<'a, W, P, D>
+        = PendingRegistration<'a, NumberedWalk<W, I, D>, P>
     where
+        Self: 'a,
         W: WalkUseCase<Instruments = I>,
         D: ryo_language::Dictionaries<Instruments = I>,
-        P: ProjectEngine + 'static,
-    {
+        P: ProjectEngine + 'static;
+}
+
+impl<I: Instruments, W, P, D> ryo_language::RegistrationServicePort
+    for PendingRegistration<'_, NumberedWalk<W, I, D>, P>
+where
+    W: WalkUseCase<Instruments = I>,
+    D: ryo_language::Dictionaries<Instruments = I>,
+    P: ProjectEngine + 'static,
+{
+    type Registered = (LanguageName, usize);
+
+    fn register(self) -> Self::Registered {
+        let (_registrar, name, _build, walk, _project) = self.0;
         (name, usize::from(walk.kind_count()))
     }
 }

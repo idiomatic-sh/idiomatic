@@ -188,23 +188,48 @@ struct CapturingRegistrar {
     names: Vec<String>,
 }
 
+/// Inputs held until the provider commits its registration.
+type RegistrationInputs<'a, W, P> = (
+    &'a mut CapturingRegistrar,
+    ryo_language::LanguageName,
+    ryo_language::LanguageBuild,
+    W,
+    P,
+);
+
+/// Retain the concrete walk and project together with the test registrar.
+struct PendingRegistration<'a, W, P>(RegistrationInputs<'a, W, P>);
+
+impl<'a, W, P> From<RegistrationInputs<'a, W, P>> for PendingRegistration<'a, W, P> {
+    fn from(inputs: RegistrationInputs<'a, W, P>) -> Self {
+        Self(inputs)
+    }
+}
+
 impl<I: Instruments> LanguageRegistration<I> for CapturingRegistrar {
     type Registered = String;
-
-    fn register<W, P, D>(
-        &mut self,
-        name: ryo_language::LanguageName,
-        _build: ryo_language::LanguageBuild,
-        _walk: NumberedWalk<W, I, D>,
-        _project: P,
-    ) -> Self::Registered
+    type Pending<'a, W, P, D>
+        = PendingRegistration<'a, NumberedWalk<W, I, D>, P>
     where
+        Self: 'a,
         W: ryo_language::walk::interface::WalkUseCase<Instruments = I>,
         D: ryo_language::Dictionaries<Instruments = I>,
-        P: ryo_language::connection::concepts::manifest::interface::ProjectEngine + 'static,
-    {
+        P: ryo_language::connection::concepts::manifest::interface::ProjectEngine + 'static;
+}
+
+impl<I: Instruments, W, P, D> ryo_language::RegistrationServicePort
+    for PendingRegistration<'_, NumberedWalk<W, I, D>, P>
+where
+    W: ryo_language::walk::interface::WalkUseCase<Instruments = I>,
+    D: ryo_language::Dictionaries<Instruments = I>,
+    P: ryo_language::connection::concepts::manifest::interface::ProjectEngine + 'static,
+{
+    type Registered = String;
+
+    fn register(self) -> Self::Registered {
+        let (registrar, name, _build, _walk, _project) = self.0;
         let label = format!("{name:?}");
-        self.names.push(label.clone());
+        registrar.names.push(label.clone());
         label
     }
 }
