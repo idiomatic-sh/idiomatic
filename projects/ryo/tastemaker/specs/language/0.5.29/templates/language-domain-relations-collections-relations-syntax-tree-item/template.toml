@@ -6,27 +6,46 @@ content = '''
 
 use ryo_language::walk::interface::SyntaxServicePort;
 use crate::domain::syntax::types::{{ stem }}File;
-use ryo_language::{Intern as _, Position, Symbol, SyntaxTree, SyntaxTreeRow, TextBytes, TreeRead as _};
+use ryo_language::{FillError, FillItem, Instruments, Intern, PointName, Position, Symbol, SyntaxTree, SyntaxTreeRow, TextBytes, TreeRead as _};
 
-/// Register this provider's file view and injected reader with the dispatcher.
-pub(crate) struct SyntaxTreeItem<I>(core::marker::PhantomData<I>);
+pub(super) struct SyntaxTreeItem<I, S, W> {
+    instruments: I,
+    syntax: S,
+    words: W,
+    pending: Vec<Position>,
+}
 
-ryo_language::fills! {
-    SyntaxTreeItem<I> => SyntaxTree, file('f, {{ stem }}File<'f>)
-    readers(syntax: SyntaxServicePort) |file, words, rows| {
-        file.pending.push(Position::from(0_u32));
-        while let Some(at) = file.pending.pop() {
-            let kind = <&str>::from(syntax.kind(file.table, at));
-            let text = <&[u8]>::from(syntax.token_text(file.table, file.source, at));
-            rows.write(SyntaxTreeRow {
-                id: syntax.node(file.file, at),
-                kind: Symbol::from(u32::from(words.intern(TextBytes::from(kind.as_bytes())))),
-                text: Symbol::from(u32::from(words.intern(TextBytes::from(text)))),
-                file: file.file,
-                span: file.table.span_of(at),
-            });
-            file.pending.extend(file.table.children_of(at).iter().rev().copied());
-        }
+impl<I, S, W> SyntaxTreeItem<I, S, W> {
+    pub(super) const fn new(instruments: I, syntax: S, words: W) -> Self {
+        Self { instruments, syntax, words, pending: Vec::new() }
+    }
+}
+
+impl<I: Instruments, S: SyntaxServicePort, W: Intern> FillItem for SyntaxTreeItem<I, S, W> {
+    type Relation = SyntaxTree;
+    type File<'a> = {{ stem }}File<'a>;
+    type Rows = Vec<SyntaxTreeRow>;
+
+    fn fill(&mut self, file: &mut Self::File<'_>) -> Result<Self::Rows, FillError> {
+        let Self { instruments, syntax, words, pending } = self;
+        instruments.measure(PointName::from(module_path!()), || {
+            pending.clear();
+            pending.push(Position::from(0_u32));
+            let mut rows = Vec::new();
+            while let Some(at) = pending.pop() {
+                let kind = <&str>::from(syntax.kind(file.table, at));
+                let text = <&[u8]>::from(syntax.token_text(file.table, file.source, at));
+                rows.push(SyntaxTreeRow {
+                    id: syntax.node(file.file, at),
+                    kind: Symbol::from(u32::from(words.intern(TextBytes::from(kind.as_bytes())))),
+                    text: Symbol::from(u32::from(words.intern(TextBytes::from(text)))),
+                    file: file.file,
+                    span: file.table.span_of(at),
+                });
+                pending.extend(file.table.children_of(at).iter().rev().copied());
+            }
+            Ok(rows)
+        })
     }
 }
 '''
@@ -46,27 +65,46 @@ given.files.'src/domain/relations/collections/relations/syntax_tree/item.rs' = '
 
 use ryo_language::walk::interface::SyntaxServicePort;
 use crate::domain::syntax::types::DemoFile;
-use ryo_language::{Intern as _, Position, Symbol, SyntaxTree, SyntaxTreeRow, TextBytes, TreeRead as _};
+use ryo_language::{FillError, FillItem, Instruments, Intern, PointName, Position, Symbol, SyntaxTree, SyntaxTreeRow, TextBytes, TreeRead as _};
 
-/// Register this provider's file view and injected reader with the dispatcher.
-pub(crate) struct SyntaxTreeItem<I>(core::marker::PhantomData<I>);
+pub(super) struct SyntaxTreeItem<I, S, W> {
+    instruments: I,
+    syntax: S,
+    words: W,
+    pending: Vec<Position>,
+}
 
-ryo_language::fills! {
-    SyntaxTreeItem<I> => SyntaxTree, file('f, DemoFile<'f>)
-    readers(syntax: SyntaxServicePort) |file, words, rows| {
-        file.pending.push(Position::from(0_u32));
-        while let Some(at) = file.pending.pop() {
-            let kind = <&str>::from(syntax.kind(file.table, at));
-            let text = <&[u8]>::from(syntax.token_text(file.table, file.source, at));
-            rows.write(SyntaxTreeRow {
-                id: syntax.node(file.file, at),
-                kind: Symbol::from(u32::from(words.intern(TextBytes::from(kind.as_bytes())))),
-                text: Symbol::from(u32::from(words.intern(TextBytes::from(text)))),
-                file: file.file,
-                span: file.table.span_of(at),
-            });
-            file.pending.extend(file.table.children_of(at).iter().rev().copied());
-        }
+impl<I, S, W> SyntaxTreeItem<I, S, W> {
+    pub(super) const fn new(instruments: I, syntax: S, words: W) -> Self {
+        Self { instruments, syntax, words, pending: Vec::new() }
+    }
+}
+
+impl<I: Instruments, S: SyntaxServicePort, W: Intern> FillItem for SyntaxTreeItem<I, S, W> {
+    type Relation = SyntaxTree;
+    type File<'a> = DemoFile<'a>;
+    type Rows = Vec<SyntaxTreeRow>;
+
+    fn fill(&mut self, file: &mut Self::File<'_>) -> Result<Self::Rows, FillError> {
+        let Self { instruments, syntax, words, pending } = self;
+        instruments.measure(PointName::from(module_path!()), || {
+            pending.clear();
+            pending.push(Position::from(0_u32));
+            let mut rows = Vec::new();
+            while let Some(at) = pending.pop() {
+                let kind = <&str>::from(syntax.kind(file.table, at));
+                let text = <&[u8]>::from(syntax.token_text(file.table, file.source, at));
+                rows.push(SyntaxTreeRow {
+                    id: syntax.node(file.file, at),
+                    kind: Symbol::from(u32::from(words.intern(TextBytes::from(kind.as_bytes())))),
+                    text: Symbol::from(u32::from(words.intern(TextBytes::from(text)))),
+                    file: file.file,
+                    span: file.table.span_of(at),
+                });
+                pending.extend(file.table.children_of(at).iter().rev().copied());
+            }
+            Ok(rows)
+        })
     }
 }
 '''
@@ -79,27 +117,46 @@ given.files.'src/domain/relations/collections/relations/syntax_tree/item.rs' = '
 
 use ryo_language::walk::interface::SyntaxServicePort;
 use crate::domain::syntax::types::DemoFile;
-use ryo_language::{Intern as _, Position, Symbol, SyntaxTree, SyntaxTreeRow, TextBytes, TreeRead as _};
+use ryo_language::{FillError, FillItem, Instruments, Intern, PointName, Position, Symbol, SyntaxTree, SyntaxTreeRow, TextBytes, TreeRead as _};
 
-/// Register this provider's file view and injected reader with the dispatcher.
-pub(crate) struct SyntaxTreeItem<I>(core::marker::PhantomData<I>);
+pub(super) struct SyntaxTreeItem<I, S, W> {
+    instruments: I,
+    syntax: S,
+    words: W,
+    pending: Vec<Position>,
+}
 
-ryo_language::fills! {
-    SyntaxTreeItem<I> => SyntaxTree, file('f, DemoFile<'f>)
-    readers(syntax: SyntaxServicePort) |file, words, rows| {
-        file.pending.push(Position::from(0_u32));
-        while let Some(at) = file.pending.pop() {
-            let kind = <&str>::from(syntax.kind(file.table, at));
-            let text = <&[u8]>::from(syntax.token_text(file.table, file.source, at));
-            rows.write(SyntaxTreeRow {
-                id: syntax.node(file.file, at),
-                kind: Symbol::from(u32::from(words.intern(TextBytes::from(kind.as_bytes())))),
-                text: Symbol::from(u32::from(words.intern(TextBytes::from(text)))),
-                file: file.file,
-                span: file.table.span_of(at),
-            });
-            file.pending.extend(file.table.children_of(at).iter().rev().copied());
-        }
+impl<I, S, W> SyntaxTreeItem<I, S, W> {
+    pub(super) const fn new(instruments: I, syntax: S, words: W) -> Self {
+        Self { instruments, syntax, words, pending: Vec::new() }
+    }
+}
+
+impl<I: Instruments, S: SyntaxServicePort, W: Intern> FillItem for SyntaxTreeItem<I, S, W> {
+    type Relation = SyntaxTree;
+    type File<'a> = DemoFile<'a>;
+    type Rows = Vec<SyntaxTreeRow>;
+
+    fn fill(&mut self, file: &mut Self::File<'_>) -> Result<Self::Rows, FillError> {
+        let Self { instruments, syntax, words, pending } = self;
+        instruments.measure(PointName::from(module_path!()), || {
+            pending.clear();
+            pending.push(Position::from(0_u32));
+            let mut rows = Vec::new();
+            while let Some(at) = pending.pop() {
+                let kind = <&str>::from(syntax.kind(file.table, at));
+                let text = <&[u8]>::from(syntax.token_text(file.table, file.source, at));
+                rows.push(SyntaxTreeRow {
+                    id: syntax.node(file.file, at),
+                    kind: Symbol::from(u32::from(words.intern(TextBytes::from(kind.as_bytes())))),
+                    text: Symbol::from(u32::from(words.intern(TextBytes::from(text)))),
+                    file: file.file,
+                    span: file.table.span_of(at),
+                });
+                pending.extend(file.table.children_of(at).iter().rev().copied());
+            }
+            Ok(rows)
+        })
     }
 }
 

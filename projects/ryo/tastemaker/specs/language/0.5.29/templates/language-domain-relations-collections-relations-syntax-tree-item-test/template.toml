@@ -4,7 +4,7 @@ content = '''
 //! The `syntax_tree` item's cases, every row as its cells, and the collection's shared cases.
 
 use super::super::fixtures::contract::check;
-use super::item::SyntaxTreeItem;
+use crate::fixtures::contract::QuietKit;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::reading::{SHOWN, reading};
 use crate::fixtures::contract::{Reading, want_file, want_name, want_node, want_span};
@@ -59,8 +59,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
-    check::<SyntaxTreeItem<crate::fixtures::contract::QuietKit>>();
-    reading::<SyntaxTreeItem<crate::fixtures::contract::QuietKit>>(source)
+    let syntax = crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService::default());
+    use ryo_language::Dictionaries as _;
+    let words = ryo_language::DictionaryFactory::new(QuietKit).layer(&ryo_language::FrozenDictionary::default());
+    let mut item = super::factory::new(QuietKit, syntax, words);
+    check(&mut item);
+    reading(&mut item, source)
 }
 
 #[test]
@@ -79,7 +83,7 @@ given.files.'src/domain/relations/collections/relations/syntax_tree/item_test.rs
 //! The `syntax_tree` item's cases, every row as its cells, and the collection's shared cases.
 
 use super::super::fixtures::contract::check;
-use super::item::SyntaxTreeItem;
+use crate::fixtures::contract::QuietKit;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::reading::{SHOWN, reading};
 use crate::fixtures::contract::{Reading, want_file, want_name, want_node, want_span};
@@ -134,8 +138,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
-    check::<SyntaxTreeItem<crate::fixtures::contract::QuietKit>>();
-    reading::<SyntaxTreeItem<crate::fixtures::contract::QuietKit>>(source)
+    let syntax = crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService::default());
+    use ryo_language::Dictionaries as _;
+    let words = ryo_language::DictionaryFactory::new(QuietKit).layer(&ryo_language::FrozenDictionary::default());
+    let mut item = super::factory::new(QuietKit, syntax, words);
+    check(&mut item);
+    reading(&mut item, source)
 }
 
 #[test]
@@ -151,7 +159,7 @@ given.files.'src/domain/relations/collections/relations/syntax_tree/item_test.rs
 //! The `syntax_tree` item's cases, every row as its cells, and the collection's shared cases.
 
 use super::super::fixtures::contract::check;
-use super::item::SyntaxTreeItem;
+use crate::fixtures::contract::QuietKit;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::reading::{SHOWN, reading};
 use crate::fixtures::contract::{Reading, want_file, want_name, want_node, want_span};
@@ -206,8 +214,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
-    check::<SyntaxTreeItem<crate::fixtures::contract::QuietKit>>();
-    reading::<SyntaxTreeItem<crate::fixtures::contract::QuietKit>>(source)
+    let syntax = crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService::default());
+    use ryo_language::Dictionaries as _;
+    let words = ryo_language::DictionaryFactory::new(QuietKit).layer(&ryo_language::FrozenDictionary::default());
+    let mut item = super::factory::new(QuietKit, syntax, words);
+    check(&mut item);
+    reading(&mut item, source)
 }
 
 #[test]

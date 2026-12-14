@@ -2,6 +2,9 @@ description = "Register this provider's captures with the replay runner."
 why = "The conformance target accepts replay arguments. Its provider owns the selectors, production calls and independent answers."
 content = '''
 use ryo_replay::{ReplayError, Suite};
+{% if scaffold | default(false) %}
+pub(crate) type Provider = compile_error!("TM: supply the measured RowProvider used by the relation checker and replays");
+{% endif -%}
 
 pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
 {% if scaffold | default(false) %}

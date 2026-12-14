@@ -56,7 +56,7 @@ templates = [
   { alias = "growth-entry", template = "idiomatic.ryo/provider-test-entry@0.1.0", file = "tests/growth.rs", count = { when = { condition = "growth-proof" }, then = 1, else = 0 }, params = { target = "growth" }, description = "Run the provider growth proof." },
   { alias = "support-allocation", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/allocation.rs", params = { purpose = "Measure retained memory and allocation scaling on the pinned corpus." }, description = "Measure retained memory and allocation scaling on the pinned corpus." },
   { alias = "support-conformance", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/conformance.rs", params = { purpose = "Compare provider behavior with its reference cases." }, description = "Compare provider behavior with its reference cases." },
-  { alias = "support-contract", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/contract.rs", params = { purpose = "Share typed expected rows and the measuring kit between integration tests." }, description = "Share typed expected rows and the measuring kit between integration tests." },
+  { alias = "support-contract", template = "relation-expectations", file = "tests/support/contract.rs", description = "Share typed expected rows and the measuring kit between integration tests." },
   { alias = "support-numbered", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/numbered.rs", params = { purpose = "Verify numbered visits through the linked provider." }, description = "Verify numbered visits through the linked provider." },
   { alias = "support-points", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/points.rs", params = { purpose = "Check instrumentation counts and balanced measuring points." }, description = "Check instrumentation counts and balanced measuring points." },
   { alias = "support-relations", template = "relation-registry", file = "tests/support/relations.rs", description = "Register each concrete relation with independently authored expected rows." },
@@ -835,7 +835,11 @@ pub(crate) fn check<Item: ryo_language::FillItem>(item: &mut Item) {
 files.'demo/src/domain/relations/collections/relations/syntax_tree/factory.rs' = '''
 //! Construct the checked syntax relation.
 use ryo_language::FillItem;
-pub(crate) fn new<I: ryo_language::Instruments>(kit: I) -> impl FillItem { super::item::SyntaxTreeItem::new(kit) }
+pub(crate) fn new<I: ryo_language::Instruments, S: ryo_language::walk::interface::SyntaxServicePort, W: ryo_language::Intern>(
+    kit: I, syntax: S, words: W,
+) -> impl FillItem {
+    super::item::SyntaxTreeItem::new(kit, syntax, words)
+}
 '''
 files.'demo/src/fixtures/relations/syntax_tree.rs' = 'include!("../../../tests/fixtures/relations/syntax_tree/expected.rs");'
 files.'demo/src/domain/relations/collections/relations/function/item.rs' = '''
@@ -893,27 +897,46 @@ files.'demo/src/domain/relations/collections/relations/syntax_tree/item.rs' = ''
 
 use ryo_language::walk::interface::SyntaxServicePort;
 use crate::domain::syntax::types::DemoFile;
-use ryo_language::{Intern as _, Position, Symbol, SyntaxTree, SyntaxTreeRow, TextBytes, TreeRead as _};
+use ryo_language::{FillError, FillItem, Instruments, Intern, PointName, Position, Symbol, SyntaxTree, SyntaxTreeRow, TextBytes, TreeRead as _};
 
-/// Register this provider's file view and injected reader with the dispatcher.
-pub(crate) struct SyntaxTreeItem<I>(core::marker::PhantomData<I>);
+pub(super) struct SyntaxTreeItem<I, S, W> {
+    instruments: I,
+    syntax: S,
+    words: W,
+    pending: Vec<Position>,
+}
 
-ryo_language::fills! {
-    SyntaxTreeItem<I> => SyntaxTree, file('f, DemoFile<'f>)
-    readers(syntax: SyntaxServicePort) |file, words, rows| {
-        file.pending.push(Position::from(0_u32));
-        while let Some(at) = file.pending.pop() {
-            let kind = <&str>::from(syntax.kind(file.table, at));
-            let text = <&[u8]>::from(syntax.token_text(file.table, file.source, at));
-            rows.write(SyntaxTreeRow {
-                id: syntax.node(file.file, at),
-                kind: Symbol::from(u32::from(words.intern(TextBytes::from(kind.as_bytes())))),
-                text: Symbol::from(u32::from(words.intern(TextBytes::from(text)))),
-                file: file.file,
-                span: file.table.span_of(at),
-            });
-            file.pending.extend(file.table.children_of(at).iter().rev().copied());
-        }
+impl<I, S, W> SyntaxTreeItem<I, S, W> {
+    pub(super) const fn new(instruments: I, syntax: S, words: W) -> Self {
+        Self { instruments, syntax, words, pending: Vec::new() }
+    }
+}
+
+impl<I: Instruments, S: SyntaxServicePort, W: Intern> FillItem for SyntaxTreeItem<I, S, W> {
+    type Relation = SyntaxTree;
+    type File<'a> = DemoFile<'a>;
+    type Rows = Vec<SyntaxTreeRow>;
+
+    fn fill(&mut self, file: &mut Self::File<'_>) -> Result<Self::Rows, FillError> {
+        let Self { instruments, syntax, words, pending } = self;
+        instruments.measure(PointName::from(module_path!()), || {
+            pending.clear();
+            pending.push(Position::from(0_u32));
+            let mut rows = Vec::new();
+            while let Some(at) = pending.pop() {
+                let kind = <&str>::from(syntax.kind(file.table, at));
+                let text = <&[u8]>::from(syntax.token_text(file.table, file.source, at));
+                rows.push(SyntaxTreeRow {
+                    id: syntax.node(file.file, at),
+                    kind: Symbol::from(u32::from(words.intern(TextBytes::from(kind.as_bytes())))),
+                    text: Symbol::from(u32::from(words.intern(TextBytes::from(text)))),
+                    file: file.file,
+                    span: file.table.span_of(at),
+                });
+                pending.extend(file.table.children_of(at).iter().rev().copied());
+            }
+            Ok(rows)
+        })
     }
 }
 '''
@@ -921,7 +944,7 @@ files.'demo/src/domain/relations/collections/relations/syntax_tree/item_test.rs'
 //! The `syntax_tree` item's cases, every row as its cells, and the collection's shared cases.
 
 use super::super::fixtures::contract::check;
-use super::item::SyntaxTreeItem;
+use crate::fixtures::contract::QuietKit;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::reading::{SHOWN, reading};
 use crate::fixtures::contract::{Reading, want_file, want_name, want_node, want_span};
@@ -976,8 +999,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
-    check::<SyntaxTreeItem<crate::fixtures::contract::QuietKit>>();
-    reading::<SyntaxTreeItem<crate::fixtures::contract::QuietKit>>(source)
+    let syntax = crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService::default());
+    use ryo_language::Dictionaries as _;
+    let words = ryo_language::DictionaryFactory::new(QuietKit).layer(&ryo_language::FrozenDictionary::default());
+    let mut item = super::factory::new(QuietKit, syntax, words);
+    check(&mut item);
+    reading(&mut item, source)
 }
 
 #[test]

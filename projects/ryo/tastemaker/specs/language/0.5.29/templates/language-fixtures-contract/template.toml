@@ -46,7 +46,11 @@ pub(crate) struct Expected {
     pub(crate) reading: Reading,
 }
 
-pub(crate) type Reading = compile_error!("TM: define the collected rows and causes for one item");
+#[derive(Debug, PartialEq)]
+pub(crate) struct Reading {
+    pub(crate) rows: Vec<Vec<compile_error!("TM: bind the provider's decoded comparable cell type")>>,
+    pub(crate) causes: Vec<compile_error!("TM: bind the typed reasons for incomplete reads")>,
+}
 pub(crate) type Walked = compile_error!("TM: record the complete ordered parser tree with kinds and spans");
 pub(crate) type OracleRows = compile_error!("TM: define decoded provider rows for comparison with the independent oracle");
 pub(crate) type LibraryWalk = fn(&str) -> Walked;
