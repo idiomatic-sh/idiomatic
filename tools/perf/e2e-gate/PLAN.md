@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Bind Python annotation and key services to the selected reader · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [1f6adec93](https://github.com/idiomatic-sh/idiomatic/commit/1f6adec93) on [#934](https://github.com/idiomatic-sh/idiomatic/pull/934). Python now constructs the annotation evaluator, key classifier and numeric normalizer through their own service ports and factories. The relation reader retains these services. The annotation iterator borrows the tree and scratch and keeps the measurement open until the consumer releases it. |
+| Review | Opus reviewed both the original and corrected patch. The prior callback already ran inside the annotation span. Production point tests confirm annotation traversal under its reader, key classification under the constant reader and one float normalization during combined demand. The integer path does not run that normalization. A partially consumed iterator closes its measurement and the next traversal reuses the scratch with no stale exclusions. Further work includes direct model and key choices inside the classifier and concrete services on the file view. |
+| Local | Strict all-target, all-feature Clippy and Python tests passed, including 148 unit tests, two numbered traversal tests, five point tests and the doctest. Independently selected all 192 Python component operations. All 192 captures accepted their stored answers and rejected their changed answers. |
+| Workspace | TM found 9,647 violations (34 net cleared since #934, 5,604 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 35 findings and added 1. Suppressions moved from 40 to 40. The one added diagnostic is a changed message for the existing length finding. The walk implementation shrank from 1,497 lines to 1,482. No new suppression was added. |
+| Remote | [#934](https://github.com/idiomatic-sh/idiomatic/actions/runs/49357526323) passed the root check. Its product checks and verification of this head are separate. |
+
 ### Match borrowed Rust members in the collection verifier · 2026-12-14
 
 | Evidence | Result |
