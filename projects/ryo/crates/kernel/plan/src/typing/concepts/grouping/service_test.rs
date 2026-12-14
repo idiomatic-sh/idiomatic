@@ -1,6 +1,6 @@
 //! Unit tests for grouping, ordering, semantic rendering, and span projection typing.
 
-use super::interface::GroupingServicePort as _;
+use super::interface::GroupingServicePort;
 use crate::cases::{check_query, typing_state};
 use crate::typing::concepts::select::interface::SelectServicePort as _;
 use crate::typing::types::OpName;
@@ -57,4 +57,109 @@ fn typing_operators_validates_group_count_and_span_bounds() {
     assert_eq!(names, vec!["file", "cnt"]);
     assert_eq!(crate::cases::count_enters(&log.events(), point), 1);
     assert_eq!(crate::cases::count_leaves(&log.events(), point), 1);
+}
+
+#[test]
+fn grouping_contract() {
+    check(&super::factory::new(&instrumentation::Off));
+}
+
+fn check(service: &impl GroupingServicePort) {
+    use crate::typing::service_test::{local_step, missing_input, operator_input, operator_query};
+    use ryo_table::CellKind::{File, Node, Number, Span, Symbol};
+
+    let count_query = operator_query(r#"group-count(from=n, keys=["file"], count="cnt")"#);
+    let (count_state, count_name, count_call) =
+        operator_input(&count_query, &[("file", File), ("id", Node)]);
+    let count_expected = local_step(count_name, &[("file", File), ("cnt", Number)]);
+    let count_unbound = typing_state(&count_query);
+    assert_eq!(
+        service.type_group_or_order(&count_state, count_name, OpName("group-count"), count_call),
+        Ok(count_expected)
+    );
+    assert_eq!(
+        service.type_group_or_order(
+            &count_unbound,
+            count_name,
+            OpName("group-count"),
+            count_call
+        ),
+        Err(missing_input(&count_unbound))
+    );
+
+    let bounds_query =
+        operator_query(r#"span-bounds(from=n, span="span", start-output="lo", end-output="hi")"#);
+    let (bounds_state, bounds_name, bounds_call) =
+        operator_input(&bounds_query, &[("file", File), ("span", Span)]);
+    let bounds_expected = local_step(
+        bounds_name,
+        &[
+            ("file", File),
+            ("span", Span),
+            ("lo", Number),
+            ("hi", Number),
+        ],
+    );
+    let bounds_unbound = typing_state(&bounds_query);
+    assert_eq!(
+        service.type_span_bounds(&bounds_state, bounds_name, bounds_call),
+        Ok(bounds_expected)
+    );
+    assert_eq!(
+        service.type_span_bounds(&bounds_unbound, bounds_name, bounds_call),
+        Err(missing_input(&bounds_unbound))
+    );
+
+    let render_query = operator_query(
+        r#"render-syntax(from=n, node="id", context="assignment-target", output="rendered")"#,
+    );
+    let (render_state, render_name, render_call) =
+        operator_input(&render_query, &[("id", Node), ("file", File)]);
+    let render_expected = local_step(
+        render_name,
+        &[("id", Node), ("file", File), ("rendered", Symbol)],
+    );
+    let render_unbound = typing_state(&render_query);
+    assert_eq!(
+        service.type_render_syntax(&render_state, render_name, render_call),
+        Ok(render_expected)
+    );
+    assert_eq!(
+        service.type_render_syntax(&render_unbound, render_name, render_call),
+        Err(missing_input(&render_unbound))
+    );
+
+    let fit_query = operator_query(
+        r#"fits-rendered(from=n, texts=["text"], literals=["(",")"], span="span", max-line=80, tab-width=4)"#,
+    );
+    let (fit_state, fit_name, fit_call) =
+        operator_input(&fit_query, &[("text", Symbol), ("span", Span)]);
+    let fit_expected = local_step(fit_name, &[("text", Symbol), ("span", Span)]);
+    let fit_unbound = typing_state(&fit_query);
+    assert_eq!(
+        service.type_fits_rendered(&fit_state, fit_name, fit_call),
+        Ok(fit_expected)
+    );
+    assert_eq!(
+        service.type_fits_rendered(&fit_unbound, fit_name, fit_call),
+        Err(missing_input(&fit_unbound))
+    );
+
+    let span_query =
+        operator_query(r#"span-between(from=n, start="span", end="span", output="range")"#);
+    let (span_state, span_name, span_call) =
+        operator_input(&span_query, &[("file", File), ("span", Span)]);
+    let span_expected = local_step(
+        span_name,
+        &[("file", File), ("span", Span), ("range", Span)],
+    );
+    let span_unbound = typing_state(&span_query);
+    assert_eq!(
+        service.type_span_between(&span_state, span_name, span_call),
+        Ok(span_expected)
+    );
+    assert_eq!(
+        service.type_span_between(&span_unbound, span_name, span_call),
+        Err(missing_input(&span_unbound))
+    );
 }

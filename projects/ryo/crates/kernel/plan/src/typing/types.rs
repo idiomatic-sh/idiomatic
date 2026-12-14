@@ -231,7 +231,7 @@ pub(crate) struct ClosedWordSet {
 }
 
 /// Completed work and source attribution when a statement session refuses a query.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct TypingRefusal {
     /// Hosted declarations and statements successfully typed before the fault.
     pub steps: StepCount,

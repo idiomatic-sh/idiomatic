@@ -269,3 +269,126 @@ fn const_typing_service_accepts_a_query_with_select_and_call() {
         ["span", "file"]
     );
 }
+
+use crate::typing::types::{NativeEdges, TypedStep, TypingState};
+use ryo_operators::StepScope;
+use ryo_relations::Vocabulary;
+use ryo_relations::description::types::ColumnDescription;
+use ryo_ryoql::{Call, CheckedQuery, Expression, StepName};
+use ryo_table::{CellKind, ColumnName};
+
+impl PartialEq for TypedStep {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.scope == other.scope
+            && self.native_edges == other.native_edges
+            && self.fields.len() == other.fields.len()
+            && self.fields.iter().zip(&other.fields).all(|(lhs, rhs)| {
+                lhs.name == rhs.name && lhs.kind == rhs.kind && lhs.words == rhs.words
+            })
+    }
+}
+
+/// A local step with an explicit ordered schema and unrestricted vocabulary.
+pub(super) fn local_step(name: &StepName, columns: &[(&str, CellKind)]) -> TypedStep {
+    TypedStep {
+        name: Some(name.clone()),
+        scope: StepScope::PerFile,
+        native_edges: NativeEdges::Other,
+        fields: columns
+            .iter()
+            .map(|&(column, kind)| ColumnDescription {
+                name: ColumnName::from(column.to_owned()),
+                kind,
+                words: Vocabulary::Open,
+            })
+            .collect(),
+    }
+}
+
+/// Parse a real operator in a program with one named input.
+pub(super) fn operator_query(expression: &str) -> CheckedQuery {
+    check_query(&format!(
+        r#"let n = select * from "syntax-tree";
+let result = {expression};
+emit result subject file key(span);"#
+    ))
+}
+
+/// Bind only the declared input schema. The checker determines the result independently.
+pub(super) fn operator_input<'q>(
+    query: &'q CheckedQuery,
+    columns: &[(&str, CellKind)],
+) -> (TypingState<'q>, &'q StepName, &'q Call) {
+    let mut state = crate::cases::typing_state(query);
+    let input = &query.linked.steps[0];
+    let result = &query.linked.steps[1];
+    let Expression::Call(call) = &result.expression else {
+        panic!("expected operator")
+    };
+    state.steps.push(local_step(&input.name, columns));
+    (state, &result.name, call)
+}
+
+/// The operator cannot read the named step before it is typed.
+pub(super) fn missing_input(state: &TypingState<'_>) -> crate::TypingError {
+    crate::TypingError::UnknownStep {
+        name: crate::WrittenText::from("n".to_owned()),
+        span: state.span,
+    }
+}
+
+#[test]
+fn statement_typing_contract() {
+    use instrumentation::Off;
+    check(&super::factory::new(
+        crate::factory::select(&Off),
+        crate::factory::calls(&Off),
+        super::concepts::checks::factory::new(&Off),
+    ));
+}
+
+fn check(service: &impl super::interface::StatementTypingServicePort) {
+    use crate::typing::types::{PreparedTyping, TypingRefusal};
+    use crate::{LocatedFault, TypedQuery, TypingError, WrittenText};
+    use ryo_operators::StepCount;
+    let query = check_query(crate::cases::ALPHA_ROOT_QUERY);
+    let state = crate::cases::typing_state(&query);
+    let prepared = PreparedTyping {
+        query: &query,
+        catalog_steps: state.catalog_steps,
+        closed_words: state.closed_words,
+        hosted: state.steps,
+    };
+    assert_eq!(
+        service.run_typing(prepared),
+        Ok(TypedQuery {
+            steps: StepCount::from(1_u64),
+            headings: ["id", "file", "span"]
+                .map(|name| ColumnName::from(name.to_owned()))
+                .to_vec()
+        })
+    );
+    let mut invalid = query.clone();
+    invalid.linked.emit.subject = ColumnName::from("absent".to_owned());
+    let invalid_state = crate::cases::typing_state(&invalid);
+    let invalid_prepared = PreparedTyping {
+        query: &invalid,
+        catalog_steps: invalid_state.catalog_steps,
+        closed_words: invalid_state.closed_words,
+        hosted: invalid_state.steps,
+    };
+    assert_eq!(
+        service.run_typing(invalid_prepared),
+        Err(TypingRefusal {
+            steps: StepCount::from(1_u64),
+            fault: Box::new(LocatedFault {
+                origin: invalid.linked.emit_origin.clone(),
+                error: TypingError::UnknownColumn {
+                    name: WrittenText::from("absent".to_owned()),
+                    span: invalid.linked.emit.span
+                }
+            })
+        })
+    );
+}

@@ -25,12 +25,12 @@ use ryo_table::{CellKind, Count};
 
 /// Validate filters and infer scalar operand kinds.
 #[derive(Debug)]
-pub(super) struct ConditionsService<'i, I> {
+pub(super) struct ConditionTypingService<'i, I> {
     /// Shared with the typing service.
     instruments: &'i I,
 }
 
-impl<'i, I: Instruments> ConditionsService<'i, I> {
+impl<'i, I: Instruments> ConditionTypingService<'i, I> {
     /// Bind the query's recorder and direct dependencies.
     pub(super) const fn new(instruments: &'i I) -> Self {
         Self { instruments }
@@ -146,7 +146,7 @@ impl<'i, I: Instruments> ConditionsService<'i, I> {
     }
 }
 
-impl<I: Instruments> ConditionsServicePort for ConditionsService<'_, I> {
+impl<I: Instruments> ConditionsServicePort for ConditionTypingService<'_, I> {
     /// Type every condition in a `where` clause (preserving `NegatedCondition` on judge).
     fn check_conditions(
         &self,

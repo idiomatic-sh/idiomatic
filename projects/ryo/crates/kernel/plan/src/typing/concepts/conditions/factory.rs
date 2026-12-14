@@ -5,5 +5,5 @@ use instrumentation::Instruments;
 
 /// Bind the query's recorder and direct dependencies.
 pub(crate) fn new(instruments: &impl Instruments) -> impl ConditionsServicePort {
-    super::service::ConditionsService::new(instruments)
+    super::service::ConditionTypingService::new(instruments)
 }

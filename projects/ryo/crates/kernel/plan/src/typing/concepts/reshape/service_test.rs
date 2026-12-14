@@ -1,6 +1,6 @@
 //! Unit tests for table reshaping operator typing (`project`, `extend`, `rows`, `capture`).
 
-use super::interface::ReshapeServicePort as _;
+use super::interface::ReshapeServicePort;
 use crate::cases::{check_query, typing_state};
 use crate::typing::concepts::select::interface::SelectServicePort as _;
 use crate::typing::types::OpName;
@@ -52,4 +52,28 @@ fn type_reshape_validates_extend_and_project_columns() {
     assert_eq!(names, vec!["file", "span", "tag"]);
     assert_eq!(crate::cases::count_enters(&log.events(), point), 2);
     assert_eq!(crate::cases::count_leaves(&log.events(), point), 2);
+}
+
+#[test]
+fn reshape_contract() {
+    check(&super::factory::new(&instrumentation::Off));
+}
+
+fn check(service: &impl ReshapeServicePort) {
+    use crate::typing::service_test::{local_step, missing_input, operator_input, operator_query};
+    use ryo_table::CellKind::{File, Node, Span};
+
+    let query = operator_query(r#"project(from=n, columns=["span","file"])"#);
+    let (state, name, call) =
+        operator_input(&query, &[("id", Node), ("file", File), ("span", Span)]);
+    let expected = local_step(name, &[("span", Span), ("file", File)]);
+    let unbound = typing_state(&query);
+    assert_eq!(
+        service.type_reshape(&state, name, OpName("project"), call),
+        Ok(expected)
+    );
+    assert_eq!(
+        service.type_reshape(&unbound, name, OpName("project"), call),
+        Err(missing_input(&unbound))
+    );
 }

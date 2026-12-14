@@ -1,6 +1,6 @@
 //! Unit tests for `select`, `join`, and fragment relation contract typing.
 
-use super::interface::SelectServicePort as _;
+use super::interface::SelectServicePort;
 use crate::cases::{ALPHA_ROOT_QUERY, check_query, typing_state};
 use ryo_ryoql::Expression;
 
@@ -40,7 +40,7 @@ fn select_propagates_a_replacement_resolvers_refusal_before_checking_filters() {
             state: &TypingState<'_>,
             source: &QuerySource,
         ) -> Result<TypedStep, TypingError> {
-            assert!(state.steps.is_empty());
+            assert_eq!(state.steps, Vec::<TypedStep>::new());
             Err(TypingError::UnknownStep {
                 name: crate::WrittenText::from(String::from("hidden")),
                 span: source.span,
@@ -74,4 +74,85 @@ fn select_propagates_a_replacement_resolvers_refusal_before_checking_filters() {
         ),
         0
     );
+}
+
+#[test]
+fn select_contract() {
+    use crate::typing::concepts::{conditions, resolve};
+    let kit = &instrumentation::Off;
+    check(&super::factory::new(
+        kit,
+        resolve::factory::new(kit),
+        conditions::factory::new(kit),
+    ));
+}
+
+fn check(service: &impl SelectServicePort) {
+    use crate::typing::service_test::local_step;
+    use ryo_table::CellKind;
+    let frag = "input nodes: relation<id: node, file: file, span: span>;
+output relation<id: node, file: file, span: span>;
+let kept = select id, file, span from nodes;
+return kept;";
+    let query = crate::cases::check_query_with(
+        r#"import keep from "shared/keep";
+let n = select id, file, span from "syntax-tree";
+let a = keep(nodes=n);
+emit a subject file key(span);"#,
+        &[("shared/keep", frag)],
+        vec![],
+        vec![],
+        vec![],
+    );
+    let contract = &query.linked.fragment_contracts[0];
+    let mut state = typing_state(&query);
+    state.span = query.linked.steps[1].span;
+    let columns = [
+        ("id", CellKind::Node),
+        ("file", CellKind::File),
+        ("span", CellKind::Span),
+    ];
+    let source = local_step(&query.linked.steps[0].name, &columns);
+    let result = &query.linked.steps[1];
+    let Expression::Select(select) = &result.expression else {
+        panic!("expected select")
+    };
+    let mut wrong = source.clone();
+    wrong.fields[0].kind = CellKind::Number;
+    state.steps.push(wrong);
+    let mut origin = contract.origin.clone();
+    origin.span = contract.inputs[0].span;
+    assert_eq!(
+        service.check_fragment_inputs(&state, contract),
+        Err(crate::TypingError::FragmentContract {
+            origin: Box::new(origin),
+            message: crate::WrittenText::from(
+                "expected column `id` of type `node`, found `id` of type `Number`".to_owned()
+            )
+        })
+    );
+    state.steps.clear();
+    assert_eq!(
+        service.type_select(&state, &result.name, select),
+        Err(crate::TypingError::UnknownStep {
+            name: crate::WrittenText::from("n".to_owned()),
+            span: query.linked.steps[1].span
+        })
+    );
+    state.steps.push(source);
+    assert_eq!(service.check_fragment_inputs(&state, contract), Ok(()));
+    let projected = local_step(&result.name, &columns);
+    assert_eq!(
+        service.type_select(&state, &result.name, select),
+        Ok(projected.clone())
+    );
+    assert_eq!(
+        service.check_fragment_output(&state, contract),
+        Err(crate::TypingError::FragmentContract {
+            origin: Box::new(contract.origin.clone()),
+            message: crate::WrittenText::from("the returned step was not produced".to_owned())
+        })
+    );
+    state.steps.push(projected);
+    assert_eq!(service.check_fragment_output(&state, contract), Ok(()));
 }

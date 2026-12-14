@@ -1,6 +1,6 @@
 //! Unit tests for typing state initialization and step/relation resolution.
 
-use super::interface::ResolveServicePort as _;
+use super::interface::ResolveServicePort;
 use crate::cases::{ALPHA_ROOT_QUERY, check_query, typing_state};
 use crate::typing::concepts::resolve::service::{resolve_relation_step, step_identity};
 use crate::typing::types::RelationLookupKey;
@@ -53,4 +53,38 @@ fn source_resolves_catalog_columns_and_reports_a_missing_prior_step() {
     ));
     assert_eq!(crate::cases::count_enters(&log.events(), point), 2);
     assert_eq!(crate::cases::count_leaves(&log.events(), point), 2);
+}
+
+#[test]
+fn resolve_contract() {
+    check(&super::factory::new(&instrumentation::Off));
+}
+
+fn check(service: &impl ResolveServicePort) {
+    use crate::typing::service_test::local_step;
+    use ryo_ryoql::Expression;
+    use ryo_table::CellKind;
+    let query = check_query(
+        r#"let n = select id, file from "syntax-tree";
+let m = select * from n;
+emit m subject file key(id);"#,
+    );
+    let mut state = typing_state(&query);
+    state.span = query.linked.steps[1].span;
+    let Expression::Select(select) = &query.linked.steps[1].expression else {
+        panic!("expected select")
+    };
+    let step = local_step(
+        &query.linked.steps[0].name,
+        &[("id", CellKind::Node), ("file", CellKind::File)],
+    );
+    assert_eq!(
+        service.resolve_source(&state, &select.from),
+        Err(crate::TypingError::UnknownStep {
+            name: crate::WrittenText::from("n".to_owned()),
+            span: query.linked.steps[1].span
+        })
+    );
+    state.steps.push(step.clone());
+    assert_eq!(service.resolve_source(&state, &select.from), Ok(step));
 }

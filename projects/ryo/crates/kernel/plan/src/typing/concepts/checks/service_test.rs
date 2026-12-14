@@ -1,6 +1,6 @@
 //! Unit tests for typing argument lookup, column checks, and scope helpers.
 
-use super::interface::ChecksServicePort as _;
+use super::interface::ChecksServicePort;
 use crate::typing::concepts::checks::service::{
     ensure_new_column, find_column, has_file_or_node, open_col,
 };
@@ -63,4 +63,34 @@ fn output_checks_preserve_field_order_and_require_subject_and_every_key() {
     ));
     assert_eq!(crate::cases::count_enters(&log.events(), point), 3);
     assert_eq!(crate::cases::count_leaves(&log.events(), point), 3);
+}
+
+#[test]
+fn checks_contract() {
+    check(&super::factory::new(&instrumentation::Off));
+}
+
+fn check(service: &impl ChecksServicePort) {
+    use ryo_table::ColumnName;
+    let fields = [
+        open_col(ArgWord("file".to_owned()), CellKind::File),
+        open_col(ArgWord("id".to_owned()), CellKind::Node),
+    ];
+    let file = ColumnName::from("file".to_owned());
+    let id = ColumnName::from("id".to_owned());
+    let span = QuerySpan {
+        start: 3_usize.into(),
+        end: 7_usize.into(),
+    };
+    assert_eq!(
+        service.output_headings(&fields, &file, std::slice::from_ref(&id), span),
+        Ok(vec![file.clone(), id.clone()])
+    );
+    assert_eq!(
+        service.output_headings(&fields[..1], &file, &[id], span),
+        Err(crate::TypingError::UnknownColumn {
+            name: crate::WrittenText::from("id".to_owned()),
+            span
+        })
+    );
 }

@@ -1,6 +1,6 @@
 //! Unit tests for filter conditions, scalar operand typing, and vocabulary checks.
 
-use super::interface::ConditionsServicePort as _;
+use super::interface::ConditionsServicePort;
 use crate::cases::{check_query, typing_state};
 use crate::typing::concepts::checks::service::open_col;
 use crate::typing::types::ArgWord;
@@ -43,4 +43,57 @@ fn check_conditions_accepts_text_equality_and_refuses_kind_mismatch() {
     assert!(matches!(err, crate::TypingError::KindMismatch { .. }));
     assert_eq!(crate::cases::count_enters(&log.events(), point), 2);
     assert_eq!(crate::cases::count_leaves(&log.events(), point), 2);
+}
+
+#[test]
+fn conditions_contract() {
+    check(&super::factory::new(&instrumentation::Off));
+}
+
+fn check(service: &impl ConditionsServicePort) {
+    use crate::typing::types::OperandKind;
+    use ryo_ryoql::{Condition, WrittenOperand};
+    let query = check_query(
+        r#"let n = select file, span from "syntax-tree" where lower(kind) = "text";
+emit n subject file key(span);"#,
+    );
+    let state = typing_state(&query);
+    let Expression::Select(select) = &query.linked.steps[0].expression else {
+        panic!("expected select")
+    };
+    let Condition::Test(filter) = &select.filters[0] else {
+        panic!("expected filter")
+    };
+    let WrittenOperand::Function(applied) = &filter.left else {
+        panic!("expected function")
+    };
+    let fields = [open_col(ArgWord("kind".to_owned()), CellKind::Symbol)];
+    let missing = crate::TypingError::UnknownColumn {
+        name: crate::WrittenText::from("kind".to_owned()),
+        span: state.span,
+    };
+    assert_eq!(
+        service.type_operand(&state, &applied.arguments[0], &fields, &[], &[]),
+        Ok(OperandKind::Column(CellKind::Symbol))
+    );
+    assert_eq!(
+        service.type_operand(&state, &applied.arguments[0], &[], &[], &[]),
+        Err(missing.clone())
+    );
+    assert_eq!(
+        service.type_applied(&state, applied, &fields, &[], &[]),
+        Ok(OperandKind::Text)
+    );
+    assert_eq!(
+        service.type_applied(&state, applied, &[], &[], &[]),
+        Err(missing.clone())
+    );
+    assert_eq!(
+        service.check_conditions(&state, &select.filters, &fields, &[], &[]),
+        Ok(())
+    );
+    assert_eq!(
+        service.check_conditions(&state, &select.filters, &[], &[], &[]),
+        Err(missing)
+    );
 }

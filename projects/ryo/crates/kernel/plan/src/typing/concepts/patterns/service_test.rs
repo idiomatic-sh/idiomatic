@@ -1,6 +1,6 @@
 //! Unit tests for regex-backed `source-matches` and `replace` typing.
 
-use super::interface::PatternsServicePort as _;
+use super::interface::PatternsServicePort;
 use crate::cases::{check_query, typing_state};
 use crate::typing::concepts::select::interface::SelectServicePort as _;
 use ryo_ryoql::Expression;
@@ -52,4 +52,51 @@ fn type_replace_accepts_valid_regex_and_refuses_invalid_regex() {
     assert!(matches!(err, crate::TypingError::InvalidRegex { .. }));
     assert_eq!(crate::cases::count_enters(&log.events(), point), 2);
     assert_eq!(crate::cases::count_leaves(&log.events(), point), 2);
+}
+
+#[test]
+fn patterns_contract() {
+    check(&super::factory::new(&instrumentation::Off));
+}
+
+fn check(service: &impl PatternsServicePort) {
+    use crate::typing::service_test::{local_step, missing_input, operator_input, operator_query};
+    use ryo_table::CellKind::{File, Span, Symbol};
+
+    let replace_query = operator_query(
+        r#"replace(from=n, text="text", pattern="a", replacement="b", output="out")"#,
+    );
+    let (replace_state, replace_name, replace_call) =
+        operator_input(&replace_query, &[("file", File), ("text", Symbol)]);
+    let replace_expected = local_step(
+        replace_name,
+        &[("file", File), ("text", Symbol), ("out", Symbol)],
+    );
+    let replace_unbound = typing_state(&replace_query);
+    assert_eq!(
+        service.type_replace(&replace_state, replace_name, replace_call),
+        Ok(replace_expected)
+    );
+    assert_eq!(
+        service.type_replace(&replace_unbound, replace_name, replace_call),
+        Err(missing_input(&replace_unbound))
+    );
+
+    let matches_query =
+        operator_query(r#"source-matches(from=n, span="span", pattern="todo", output="hit")"#);
+    let (matches_state, matches_name, matches_call) =
+        operator_input(&matches_query, &[("file", File), ("span", Span)]);
+    let matches_expected = local_step(
+        matches_name,
+        &[("file", File), ("span", Span), ("hit", Span)],
+    );
+    let matches_unbound = typing_state(&matches_query);
+    assert_eq!(
+        service.type_source_matches(&matches_state, matches_name, matches_call),
+        Ok(matches_expected)
+    );
+    assert_eq!(
+        service.type_source_matches(&matches_unbound, matches_name, matches_call),
+        Err(missing_input(&matches_unbound))
+    );
 }

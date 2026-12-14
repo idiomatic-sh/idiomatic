@@ -1,6 +1,6 @@
 //! Unit tests for call operator dispatch and set/antijoin/join typing.
 
-use super::interface::CallsServicePort as _;
+use super::interface::CallsServicePort;
 use crate::cases::{check_query, typing_state};
 use crate::typing::concepts::select::interface::SelectServicePort as _;
 use ryo_ryoql::Expression;
@@ -85,5 +85,33 @@ fn project_uses_the_injected_reshape_recorder() {
             "ryo_plan::typing::concepts::calls::service::type_call"
         ),
         1
+    );
+}
+
+#[test]
+fn calls_contract() {
+    use crate::typing::concepts::{graph, grouping, patterns, reshape};
+    let kit = &instrumentation::Off;
+    check(&super::factory::new(
+        kit,
+        graph::factory::new(kit),
+        grouping::factory::new(kit),
+        patterns::factory::new(kit),
+        reshape::factory::new(kit),
+    ));
+}
+
+fn check(service: &impl CallsServicePort) {
+    use crate::typing::service_test::{local_step, missing_input, operator_input, operator_query};
+    use ryo_table::CellKind::{File, Node};
+
+    let query = operator_query(r#"project(from=n, columns=["file"])"#);
+    let (state, name, call) = operator_input(&query, &[("id", Node), ("file", File)]);
+    let expected = local_step(name, &[("file", File)]);
+    let unbound = typing_state(&query);
+    assert_eq!(service.type_call(&state, name, call), Ok(expected));
+    assert_eq!(
+        service.type_call(&unbound, name, call),
+        Err(missing_input(&unbound))
     );
 }

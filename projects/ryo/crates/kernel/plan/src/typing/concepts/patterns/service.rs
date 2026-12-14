@@ -40,19 +40,19 @@ struct SourceMatchesOutputs {
 
 /// Validate patterns and infer the columns produced by matching and replacement.
 #[derive(Debug)]
-pub(super) struct PatternsService<'i, I> {
+pub(super) struct PatternTypingService<'i, I> {
     /// Shared with the typing service.
     instruments: &'i I,
 }
 
-impl<'i, I: Instruments> PatternsService<'i, I> {
+impl<'i, I: Instruments> PatternTypingService<'i, I> {
     /// Bind the query's recorder and direct dependencies.
     pub(super) const fn new(instruments: &'i I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> PatternsServicePort for PatternsService<'_, I> {
+impl<I: Instruments> PatternsServicePort for PatternTypingService<'_, I> {
     /// Type `replace`, validating literal regex syntax.
     fn type_replace(
         &self,
