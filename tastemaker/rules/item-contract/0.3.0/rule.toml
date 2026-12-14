@@ -1,5 +1,5 @@
 description = "Every implementation in an enrolled collection has a typed reference case registered in its central contract suite."
-why = "A missing test cannot declare its own obligation. Enumerate the placed production files, then check their member directories against direct oracle calls supplied to typed case constructors. The named positive test passes that registry to the shared checker. Executing the test proves its behavioral assertions."
+why = "A missing test cannot declare its own obligation. Enumerate the placed production files, then check their member directories against direct oracle calls supplied to typed case constructors. The active named positive test passes that registry directly to the shared checker. Registration calls appear directly in the runner or in its returned collection. Executing the test proves its behavioral assertions."
 
 query = '''
 param implementations: set<string>;
@@ -23,9 +23,33 @@ let all-files = capture(from=relevant, path="path", pattern="{*full}", captures=
 let names = extend(from=all-files, values={"k": "scope"});
 let at = select f.path as file, r.scope as scope from names as f join scopes as r on f.k = r.k where starts_with(f.full, concat(r.scope, "/"));
 let owned-items = select i.path as path, i.member as member, a.scope as scope from items as i join at as a on i.path = a.file;
+let tree-nodes = select id,kind from "syntax-tree" where text="";
+let edges = select c.parent as parent,n.id as id,n.kind as kind from "syntax-child" as c join tree-nodes as n on c.child=n.id;
+let top = select e.id as id,e.parent as root from edges as e join tree-nodes as n on e.parent=n.id where n.kind="source-file" and e.kind="fn";
+let guarded = select declaration as id,occurrence from "decorates" where glob_any(target,"{ignore,cfg_attr,should_panic,cfg}");
+let enabled = select occurrence from "decorates" where target="cfg" and matches(arguments,"\A\s*test\s*\z");
+let gates = antijoin(left=guarded,right=enabled,left-on=["occurrence"],right-on=["occurrence"]);
+let eligible = antijoin(left=top,right=gates,left-on=["root"],right-on=["id"]);
+let live = antijoin(left=eligible,right=gates,left-on=["id"],right-on=["id"]);
+let functions = select f.id as id,f.file as file,f.name as name from live as a join "function" as f on a.id=f.id;
+let blocks = select f.id as owner,e.id as id from functions as f join edges as e on f.id=e.parent where e.kind="block-expr";
+let bodies = select b.owner as owner,e.id as id from blocks as b join edges as e on b.id=e.parent where e.kind="stmt-list";
+let statements = select b.owner as owner,e.id as id,e.kind as kind from bodies as b join edges as e on b.id=e.parent;
+let unguarded = antijoin(left=statements,right=gates,left-on=["id"],right-on=["id"]);
+let expressions = select s.owner as owner,e.id as id,e.kind as kind from unguarded as s join edges as e on s.id=e.parent where s.kind="expr-stmt";
+let direct = union(left=unguarded,right=expressions);
+let invoked = antijoin(left=direct,right=gates,left-on=["id"],right-on=["id"]);
+let sites = select c.owner as owner,e.id as id from invoked as c join edges as e on c.id=e.parent where c.kind="call-expr" and e.kind="path-expr";
 let calls = select occurrence, target, file, owner from "static-call" where glob_any(file, $registries);
-let runners = select id from "defines" where name = $runner;
-let entries = select c.occurrence as occurrence, c.file as file from calls as c join runners as r on c.owner = r.id where c.target = $registration;
+let runners = select id from functions where name = $runner;
+let arrays = select i.owner as owner,e.id as id from unguarded as i join edges as e on i.id=e.parent where i.kind="call-expr" and e.kind="arg-list";
+let lists = select a.owner as owner,e.id as id from arrays as a join edges as e on a.id=e.parent where e.kind="array-expr";
+let elements = select l.owner as owner,e.id as id from lists as l join edges as e on l.id=e.parent where e.kind="call-expr";
+let present = antijoin(left=elements,right=gates,left-on=["id"],right-on=["id"]);
+let grouped = select p.owner as owner,e.id as id from present as p join edges as e on p.id=e.parent where e.kind="path-expr";
+let registrations = union(left=sites,right=grouped);
+let live-calls = select c.occurrence as occurrence,c.file as file,c.owner as owner,c.target as target from calls as c join registrations as r on c.occurrence=r.id;
+let entries = select c.occurrence as occurrence, c.file as file from live-calls as c join runners as r on c.owner = r.id where c.target = $registration;
 let arguments = select a.expression as expr, e.file as file from entries as e join "call-argument" as a on e.occurrence = a.call where a.position = 1;
 let children = select c.child as callee, a.file as file from arguments as a join "syntax-child" as c on a.expr = c.parent;
 let supplied = select call.target as target, c.file as file from children as c join calls as call on c.callee = call.occurrence;
@@ -35,9 +59,9 @@ let qualified = union(left=modules, right=objects);
 let registered = select member, file from qualified where method = $oracle;
 let members = select r.member as member, a.scope as scope from registered as r join at as a on r.file = a.file;
 let test-calls = select occurrence, target, owner, file from "static-call" where glob_any(file, $tests);
-let checked = select occurrence, owner from test-calls where target = $check;
+let checked = select c.occurrence as occurrence,c.owner as owner from test-calls as c join sites as s on c.occurrence=s.id where c.target=$check;
 let marks = select declaration from "decorates" where glob_any(file, $tests) and target = $test-marker;
-let named-tests = select id from "defines" where name = $entry;
+let named-tests = select id from functions where name = $entry;
 let covered-test = select t.id as id from named-tests as t join marks as m on t.id = m.declaration;
 let active = select t.occurrence as occurrence from checked as t join covered-test as m on t.owner = m.id;
 let inputs = select a.expression as expr from active as t join "call-argument" as a on t.occurrence = a.call where a.position = 0;
@@ -121,4 +145,79 @@ id = "other-test"
 scenario = "A different test's call cannot replace the positive suite entry."
 given.files."pkg/tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
 given.files."pkg/tests/suite.rs" = "#[test] fn negative() { verify(registry::cases()); }"
+then.findings = [{ path = "pkg/src/collection/alpha/item.rs" }]
+
+[[scenarios]]
+id = "returned-array"
+scenario = "Exercise the returned array case in the central suite."
+given.files."pkg/tests/units.rs" = "fn cases() { Vec::from([case_of(Choice::Alpha, alpha::expected())]) }"
+given.files."pkg/tests/suite.rs" = "#[cfg(test)] #[test] fn exercised() { verify(registry::cases()) }"
+
+[[scenarios]]
+id = "ignored"
+scenario = "Exercise the ignored case in the central suite."
+given.files."pkg/tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
+given.files."pkg/tests/suite.rs" = "#[ignore] #[test] fn exercised() { verify(registry::cases()); }"
+then.findings = [{ path = "pkg/src/collection/alpha/item.rs" }]
+
+[[scenarios]]
+id = "disabled"
+scenario = "Exercise the disabled case in the central suite."
+given.files."pkg/tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
+given.files."pkg/tests/suite.rs" = "#[cfg(any())] #[test] fn exercised() { verify(registry::cases()); }"
+then.findings = [{ path = "pkg/src/collection/alpha/item.rs" }]
+
+[[scenarios]]
+id = "conditional"
+scenario = "Exercise the conditional case in the central suite."
+given.files."pkg/tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
+given.files."pkg/tests/suite.rs" = "#[cfg_attr(test, ignore)] #[test] fn exercised() { verify(registry::cases()); }"
+then.findings = [{ path = "pkg/src/collection/alpha/item.rs" }]
+
+[[scenarios]]
+id = "panic"
+scenario = "Exercise the panic case in the central suite."
+given.files."pkg/tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
+given.files."pkg/tests/suite.rs" = "#[should_panic] #[test] fn exercised() { verify(registry::cases()); }"
+then.findings = [{ path = "pkg/src/collection/alpha/item.rs" }]
+
+[[scenarios]]
+id = "unused-closure"
+scenario = "Exercise the unused closure case in the central suite."
+given.files."pkg/tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
+given.files."pkg/tests/suite.rs" = " #[test] fn exercised() { let unused = || verify(registry::cases()); }"
+then.findings = [{ path = "pkg/src/collection/alpha/item.rs" }]
+
+[[scenarios]]
+id = "disabled-registration"
+scenario = "Exercise the disabled registration case in the central suite."
+given.files."pkg/tests/units.rs" = "fn cases() { Vec::from([#[cfg(any())] case_of(Choice::Alpha, alpha::expected())]) }"
+given.files."pkg/tests/suite.rs" = " #[test] fn exercised() { verify(registry::cases()); }"
+then.findings = [{ path = "pkg/src/collection/alpha/item.rs" }]
+
+[[scenarios]]
+id = "disabled-check"
+scenario = "Exercise the disabled check case in the central suite."
+given.files."pkg/tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
+given.files."pkg/tests/suite.rs" = " #[test] fn exercised() { #[cfg(any())] verify(registry::cases()); }"
+then.findings = [{ path = "pkg/src/collection/alpha/item.rs" }]
+
+[[scenarios]]
+id = "unreachable-registration"
+scenario = "Exercise the unreachable registration case in the central suite."
+given.files."pkg/tests/units.rs" = "fn cases() { if false { case_of(Choice::Alpha, alpha::expected()); } }"
+given.files."pkg/tests/suite.rs" = " #[test] fn exercised() { verify(registry::cases()); }"
+then.findings = [{ path = "pkg/src/collection/alpha/item.rs" }]
+
+[[scenarios]]
+id = "disabled-file"
+scenario = "A crate-level gate disables every test in the suite."
+given.files."pkg/tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
+given.files."pkg/tests/suite.rs" = "#![cfg(any())] #[test] fn exercised() { verify(registry::cases()); }"
+then.findings = [{ path = "pkg/src/collection/alpha/item.rs" }]
+
+[[scenarios]]
+id = "discarded-array"
+scenario = "A discarded array contributes no members to the returned suite."
+given.files."pkg/tests/units.rs" = "fn cases() { Vec::from([case_of(Choice::Alpha, alpha::expected())]); Vec::new() }"
 then.findings = [{ path = "pkg/src/collection/alpha/item.rs" }]
