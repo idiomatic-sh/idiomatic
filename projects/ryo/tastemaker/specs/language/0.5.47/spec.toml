@@ -1009,7 +1009,7 @@ files.'demo/src/domain/syntax/service.rs' = '''
 use super::{kind_name, kind_of};
 
 use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{ByteSlice, Cells, ElementForm, FileId, Instruments, NodeId, Position, TreeRead as _, TreeView};
+use ryo_language::{ByteSlice, Cells, ElementForm, FileId, FileTree, Instruments, NodeId, Position, TreeRead as _, WalkVocabulary};
 
 /// Reads syntax using the provider's node encoding and kit.
 pub(super) struct SyntaxService<I, C> {
@@ -1025,6 +1025,10 @@ impl<I: Instruments, C: Cells> SyntaxService<I, C> {
 }
 
 impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary { kinds: kind_names(&self.instruments), ..WalkVocabulary::default() }
+    }
+
     fn node(&self, file: FileId, at: Position) -> NodeId {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::), stringify!(SyntaxService.node)).into(),
@@ -1032,20 +1036,20 @@ impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
         )
     }
 
-    fn kind(&self, table: &TreeView<'_>, at: Position) -> ryo_language::NameText<'static> {
+    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> ryo_language::NameText<'static> {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::), stringify!(SyntaxService.kind)).into(),
             || kind_name(kind_of(table.kind_of(at))),
         )
     }
 
-    fn token_text<'a>(&self, table: &TreeView<'_>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
+    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::), stringify!(SyntaxService.token_text)).into(),
             || {
                 if table.form_of(at) == ElementForm::Token {
                     let span = table.span_of(at);
-                    ByteSlice::from(&<&[u8]>::from(source)[usize::from(span.start)..usize::from(span.end)])
+                    ByteSlice::from(<&[u8]>::from(source).get(usize::from(span.start)..usize::from(span.end)).unwrap_or_default())
                 } else {
                     ByteSlice::from([].as_slice())
                 }
@@ -13807,7 +13811,7 @@ given.files.'demo/src/domain/syntax/service.rs' = '''
 use super::{kind_name, kind_of};
 
 use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{ByteSlice, Cells, ElementForm, FileId, Instruments, NodeId, Position, TreeRead as _, TreeView};
+use ryo_language::{ByteSlice, Cells, ElementForm, FileId, FileTree, Instruments, NodeId, Position, TreeRead as _, WalkVocabulary};
 
 /// Reads syntax using the provider's node encoding and kit.
 pub(super) struct SyntaxService<I, C> {
@@ -13823,6 +13827,10 @@ impl<I: Instruments, C: Cells> SyntaxService<I, C> {
 }
 
 impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary { kinds: kind_names(&self.instruments), ..WalkVocabulary::default() }
+    }
+
     fn node(&self, file: FileId, at: Position) -> NodeId {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::), stringify!(SyntaxService.node)).into(),
@@ -13830,20 +13838,20 @@ impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
         )
     }
 
-    fn kind(&self, table: &TreeView<'_>, at: Position) -> ryo_language::NameText<'static> {
+    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> ryo_language::NameText<'static> {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::), stringify!(SyntaxService.kind)).into(),
             || kind_name(kind_of(table.kind_of(at))),
         )
     }
 
-    fn token_text<'a>(&self, table: &TreeView<'_>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
+    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::), stringify!(SyntaxService.token_text)).into(),
             || {
                 if table.form_of(at) == ElementForm::Token {
                     let span = table.span_of(at);
-                    ByteSlice::from(&<&[u8]>::from(source)[usize::from(span.start)..usize::from(span.end)])
+                    ByteSlice::from(<&[u8]>::from(source).get(usize::from(span.start)..usize::from(span.end)).unwrap_or_default())
                 } else {
                     ByteSlice::from([].as_slice())
                 }

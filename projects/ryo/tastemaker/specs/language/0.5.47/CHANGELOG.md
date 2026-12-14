@@ -1,3 +1,7 @@
+## 0.5.47
+
+Use the walk syntax contract for the registered vocabulary and syntax reads over borrowed file trees.
+
 ## 0.5.46
 
 Accept borrowed fact sources directly in numbered file consumers.

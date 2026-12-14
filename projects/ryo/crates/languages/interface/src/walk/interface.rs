@@ -1,17 +1,18 @@
 //! Registration metadata, reusable provider state and the request-only walk contract.
 
-use crate::author::types::SourcePath;
+use crate::author::types::{ByteSlice, SourcePath};
 use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, SkippedDirectory,
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
 use crate::connection::errors::WalkError;
 use crate::connection::interface::Fillers;
 use crate::connection::types::{FileRelation, ProjectUse, Recognition, WalkRequest};
-use ryo_relations::{Expansions, OptionalCapability, Relation, UnknownName};
-use ryo_table::Count;
-use ryo_tree::FileTreeWriter;
+use instrumentation::Instruments;
+use ryo_relations::{Expansions, FileId, NodeId, OptionalCapability, Relation, UnknownName};
+use ryo_table::{Count, NameText, Position};
+use ryo_tree::{FileTree, FileTreeWriter};
 
 /// Lifecycle contract for per-worker scratch buffers reused across file walks.
 ///
@@ -29,6 +30,26 @@ pub trait LanguageServicePort {
     /// Reports whether the provider reads this path directly.
     #[must_use = "returns whether the language recognizes this path"]
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition;
+}
+
+/// The worker owns the grammar and cell encoder. Reads borrow a completed file tree.
+pub trait SyntaxServicePort {
+    /// Ordered names indexed by the same codes used to write the tree.
+    fn vocabulary(&self) -> WalkVocabulary;
+
+    /// Encode a file and position as the identifier used by relation rows.
+    fn node(&self, file: FileId, at: Position) -> NodeId;
+
+    /// Look up the grammar name for a tree element.
+    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> NameText<'static>;
+
+    /// Borrow a token's exact bytes. Return an empty slice for non-tokens or unavailable spans.
+    fn token_text<'a>(
+        &self,
+        table: &FileTree<impl Instruments>,
+        source: ByteSlice<'a>,
+        at: Position,
+    ) -> ByteSlice<'a>;
 }
 
 /// Constructs independently owned file walkers with a stable grammar and configuration.
