@@ -5,7 +5,7 @@ use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
 
 /// Stream the requested facts in syntax order.
-pub(crate) trait LiteralExpressionParsingServicePort: Send + Sync + 'static {
+pub(crate) trait LiteralExpressionParsingServicePort {
     /// Node coordinates shared with the traversing reader.
     type Nodes: crate::domain::node::interface::NodeServicePort;
 

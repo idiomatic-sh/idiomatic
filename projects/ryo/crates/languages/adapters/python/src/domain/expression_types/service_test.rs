@@ -94,7 +94,7 @@ fn expected_projection() -> Projected<ryo_language::ExpressionTypeRow> {
         rows: vec![ryo_language::ExpressionTypeRow {
             id: occurrence,
             resolution: symbol(&mut vocabulary, "unknown"),
-            type_: ryo_language::Symbol::from(0),
+            type_: symbol(&mut vocabulary, ""),
             file: file_id,
             span,
         }],

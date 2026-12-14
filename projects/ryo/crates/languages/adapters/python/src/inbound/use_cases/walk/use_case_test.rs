@@ -1039,7 +1039,7 @@ fn projected_demands_and_selected_import_reader() {
 
     use ryo_language::{FillItem as _, Fillers as _};
     let source = "import os, tomllib\n# example\n@decorate\ndef f(x: int):\n    name = 'ok'\n    return show(x, 42, b'abc', f'hello {x}')\n";
-    let walk = python_walk();
+    let walk = crate::fixtures::contracts::walk_with_nodes(crate::domain::node::factory::new());
     let worker = &walk.ports.direct;
     let mut visits = 0_usize;
     crate::fixtures::syntax_files::with_file(source, &mut |syntax| {
@@ -1224,7 +1224,7 @@ fn indexed_views_share_analysis_and_materialize_once() -> Result<Value, Failure>
 
     let mut probe = ProjectionProbe(0);
     walked_with(
-        &python_walk(),
+        &crate::fixtures::contracts::walk_with_nodes(crate::domain::node::factory::new()),
         "sample.py",
         b"def f(x):\n    return x + 1\n",
         &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),

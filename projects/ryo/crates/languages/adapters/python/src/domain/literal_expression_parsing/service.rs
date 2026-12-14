@@ -37,7 +37,7 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> LiteralExpressionParsingS
     }
 }
 
-impl<I: ryo_language::Instruments, N: NodeServicePort + Send + Sync + 'static>
+impl<I: ryo_language::Instruments, N: NodeServicePort>
     super::interface::LiteralExpressionParsingServicePort
     for LiteralExpressionParsingService<I, N>
 {

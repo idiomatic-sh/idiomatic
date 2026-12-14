@@ -14,7 +14,6 @@ use ryo_language::{Dictionary, RawFormatFieldRow, Rows, SyntaxCompleteness};
 use ryo_language::{Missing, ReportText};
 
 /// Whether every token of a string was parsed.
-/// Whether every token of a string was parsed.
 pub(crate) fn segments_whole(parses: &[Option<FormatParseResult>]) -> SyntaxCompleteness {
     let unavailable = |parsed: &Option<FormatParseResult>| {
         matches!(parsed, None | Some(FormatParseResult::Unavailable))
@@ -26,7 +25,6 @@ pub(crate) fn segments_whole(parses: &[Option<FormatParseResult>]) -> SyntaxComp
     }
 }
 
-/// Whether the file was read whole by its parser and lexer.
 /// Whether the file was read whole by its parser and lexer.
 pub(crate) fn source_whole(
     file: &SyntaxFile<'_, impl ryo_language::Instruments>,
@@ -85,8 +83,8 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> RawFormatService<I, N> {
     }
 }
 
-impl<I: ryo_language::Instruments, N: NodeServicePort + Send + Sync + 'static>
-    super::interface::RawFormatServicePort for RawFormatService<I, N>
+impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::RawFormatServicePort
+    for RawFormatService<I, N>
 {
     type Nodes = N;
 

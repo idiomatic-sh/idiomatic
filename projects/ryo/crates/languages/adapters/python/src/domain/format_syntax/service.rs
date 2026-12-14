@@ -156,8 +156,8 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> FormatSyntaxService<I, N>
     }
 }
 
-impl<I: ryo_language::Instruments, N: NodeServicePort + Send + Sync + 'static>
-    super::interface::FormatSyntaxServicePort for FormatSyntaxService<I, N>
+impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::FormatSyntaxServicePort
+    for FormatSyntaxService<I, N>
 {
     type Nodes = N;
 

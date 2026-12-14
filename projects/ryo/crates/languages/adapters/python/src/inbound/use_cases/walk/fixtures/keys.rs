@@ -209,7 +209,7 @@ fn class_fill(
 /// The next file pass must again produce exactly the complete row in both demand modes.
 fn check_class_refusal(relation: Relation, reason: &str) {
     let source = "1\n";
-    let walk = python_walk();
+    let walk = crate::fixtures::contracts::walk_with_nodes(crate::domain::node::factory::new());
     let mut buffers = FillBuffers::default();
     let mut visits = 0_usize;
     viewed(

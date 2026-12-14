@@ -58,7 +58,7 @@ fn expected_projection() -> Projected<ryo_language::RawFormatFieldRow> {
             segment: node(4),
             segment_ordinal: ryo_language::Integer::from(0),
             segment_field_ordinal: ryo_language::Integer::from(0),
-            flags: ryo_language::Symbol::from(0),
+            flags: symbol(&mut vocabulary, ""),
         }],
         partial: 0,
     }

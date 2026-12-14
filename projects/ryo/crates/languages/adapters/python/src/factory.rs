@@ -331,11 +331,26 @@ where
     }
 }
 
+/// Build the standard format writer using the linked provider's node selection.
+fn fstrings<I>(
+    nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
+    instruments: I,
+) -> <PythonSemantics as SemanticProvider<I>>::FStrings
+where
+    I: Instruments,
+{
+    crate::domain::standard_format_spec::service::FStringWriter::new(
+        nodes,
+        crate::domain::spec_facts::service::SpecFactsService::new(nodes, instruments.clone()),
+        instruments,
+    )
+}
+
 /// Bind the syntax worker and its semantic passes for both entry points.
-pub(crate) fn worker_ports<I, A>(
+pub(crate) fn worker_ports<I, A, G>(
     instruments: I,
     language: A,
-    nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
+    nodes: G,
     settings: crate::settings::Settings,
 ) -> WalkPorts<
     impl crate::outbound::syntax::interface::SyntaxOutboundPort<I>,
@@ -351,12 +366,15 @@ pub(crate) fn worker_ports<I, A>(
     + Sync
     + 'static,
     impl FillsServicePort<I>,
-    impl FormatSyntaxServicePort<Nodes = crate::domain::node::service::NodeService>,
-    impl RawFormatServicePort<Nodes = crate::domain::node::service::NodeService>,
-    impl LiteralExpressionParsingServicePort<Nodes = crate::domain::node::service::NodeService>,
+    impl FormatSyntaxServicePort<Nodes = G> + Send + Sync + 'static,
+    impl RawFormatServicePort<Nodes = G> + Send + Sync + 'static,
+    impl LiteralExpressionParsingServicePort<Nodes = G> + Send + Sync + 'static,
 >
 where
     I: Instruments,
+    G: crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static,
+    PythonSemantics: SemanticProvider<I, Nodes = G>,
+    <PythonSemantics as SemanticProvider<I>>::Builder: Clone + Send + Sync + 'static,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 {
     let builder = model_builder(instruments.clone());
@@ -368,11 +386,7 @@ where
             nodes,
             instruments.clone(),
         ),
-        fstrings: crate::domain::standard_format_spec::service::FStringWriter::new(
-            nodes,
-            crate::domain::spec_facts::service::SpecFactsService::new(nodes, instruments.clone()),
-            instruments.clone(),
-        ),
+        fstrings: fstrings(nodes, instruments.clone()),
         direct: direct_walk(instruments.clone(), nodes, Arc::clone(&lexical)),
         evaluations:
             crate::domain::annotation_evaluation::service::AnnotationEvaluationService::new(

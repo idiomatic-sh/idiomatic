@@ -26,7 +26,7 @@ const FLOW_RELATIONS: [Relation; 6] = [
 /// Verifies `fills_are_complete` ignores `FlowState::Incomplete` while flow-dependent fills report `Partial`.
 pub(in super::super) fn check_flow_incomplete_partial() -> String {
     let source = "def f(x):\n    y = x + 1\n    return y\n";
-    let walk = crate::fixtures::contracts::walk();
+    let walk = crate::fixtures::contracts::walk_with_nodes(crate::domain::node::factory::new());
     let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut buffers = FillBuffers::default();
     let mut issues = Vec::new();

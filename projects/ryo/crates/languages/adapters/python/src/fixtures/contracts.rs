@@ -3,7 +3,6 @@
 use super::contract::QuietKit;
 use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
 use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
-use crate::domain::node::service::NodeService;
 use crate::domain::raw_format::interface::RawFormatServicePort;
 use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkProviderService};
 use crate::outbound::brace_format::interface::BraceFormatPort;
@@ -12,6 +11,7 @@ use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::settings::Settings;
+use crate::types::{PythonSemantics, SemanticProvider};
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
 
@@ -43,7 +43,17 @@ type FixtureWalk<S, N, B, F, L, A, E, H, R, D, P, T> =
 
 /// Builds the concrete `WalkProviderServicePort` over Python's default parser settings and quiet instruments.
 #[must_use = "caller walks Python files through this use case"]
-pub(crate) fn walk() -> FixtureWalk<
+pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkProviderServicePort<
+    Instruments = QuietKit,
+    Scratch = crate::inbound::use_cases::walk::use_case::PythonWalkScratch,
+> {
+    walk_with_nodes(crate::domain::node::factory::new())
+}
+
+/// Expose linked ports to tests that build indexed views directly.
+pub(crate) fn walk_with_nodes<G>(
+    nodes: G,
+) -> FixtureWalk<
     impl SyntaxOutboundPort<QuietKit>,
     impl NotesPort,
     impl BraceFormatPort,
@@ -56,14 +66,19 @@ pub(crate) fn walk() -> FixtureWalk<
     + Sync
     + 'static,
     impl crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort<QuietKit>,
-    impl FormatSyntaxServicePort<Nodes = NodeService>,
-    impl RawFormatServicePort<Nodes = NodeService>,
-    impl LiteralExpressionParsingServicePort<Nodes = NodeService>,
-> {
+    impl FormatSyntaxServicePort<Nodes = G> + Send + Sync + 'static,
+    impl RawFormatServicePort<Nodes = G> + Send + Sync + 'static,
+    impl LiteralExpressionParsingServicePort<Nodes = G> + Send + Sync + 'static,
+>
+where
+    PythonSemantics: SemanticProvider<QuietKit, Nodes = G>,
+    G: crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static,
+    <PythonSemantics as SemanticProvider<QuietKit>>::Builder: Clone + Send + Sync + 'static,
+{
     WalkProviderService::new(crate::factory::worker_ports(
         QuietKit,
         crate::domain::language::factory::new(QuietKit),
-        NodeService,
+        nodes,
         Settings::default(),
     ))
 }
@@ -86,7 +101,7 @@ pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProvide
     crate::inbound::use_cases::walk::factory::new(crate::factory::worker_ports(
         QuietKit,
         SelectedFile,
-        NodeService,
+        crate::domain::node::factory::new(),
         Settings::default(),
     ))
 }
@@ -125,7 +140,7 @@ pub(crate) fn lookup()
     crate::domain::lookup_path::factory::new(
         crate::domain::model_lexical::service::ModelLexicalService,
         crate::domain::model_names::service::ModelNamesService,
-        crate::factory::lexical_facts(NodeService, QuietKit),
+        crate::factory::lexical_facts(crate::domain::node::factory::new(), QuietKit),
         crate::domain::model_declarations::service::ModelDeclarationsService,
         crate::domain::model_definitions::service::ModelDefinitionsService,
         QuietKit,
@@ -223,12 +238,30 @@ impl<T> ryo_language::Rows<T> for Projected<T> {
     }
 }
 
-/// Fresh dictionary for a single syntax projection.
+/// Predeclare the projection vocabulary independently of writer traversal order.
+/// Reserve symbol zero for the fixed empty word before interning other labels.
 pub(crate) fn projection_words() -> ryo_language::Dictionary<QuietKit> {
-    ryo_language::Dictionaries::layer(
+    let mut words = ryo_language::Dictionaries::layer(
         &ryo_language::DictionaryFactory::new(QuietKit),
         &ryo_language::FrozenDictionary::default(),
-    )
+    );
+    for text in [
+        "",
+        "decoded-string",
+        "deferred-type-expression",
+        "malformed",
+        "none",
+        "parsed",
+        "percent-string",
+        "positional",
+        "python-string-annotation",
+        "s",
+        "unknown",
+        "whole-host",
+    ] {
+        let _declared = symbol(&mut words, text);
+    }
+    words
 }
 
 /// Verify every captured row and the nested writer on the production worker recorder.

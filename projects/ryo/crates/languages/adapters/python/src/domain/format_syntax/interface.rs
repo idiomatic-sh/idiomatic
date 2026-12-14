@@ -6,7 +6,7 @@ use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
 
 /// Project the grammar into the requested rows on demand.
-pub(crate) trait FormatSyntaxServicePort: Send + Sync + 'static {
+pub(crate) trait FormatSyntaxServicePort {
     /// Node coordinates shared with the traversing reader.
     type Nodes: crate::domain::node::interface::NodeServicePort;
 

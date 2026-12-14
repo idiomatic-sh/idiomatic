@@ -7,7 +7,7 @@ use crate::domain::node::types::SyntaxFile;
 use ryo_language::{Dictionary, RawFormatFieldRow, Rows};
 
 /// Write a complete raw field request.
-pub(crate) trait RawFormatServicePort: Send + Sync + 'static {
+pub(crate) trait RawFormatServicePort {
     /// Node coordinates shared with the traversing reader.
     type Nodes: crate::domain::node::interface::NodeServicePort;
 

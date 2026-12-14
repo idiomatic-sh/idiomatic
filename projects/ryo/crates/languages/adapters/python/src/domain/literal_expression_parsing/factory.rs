@@ -7,7 +7,7 @@ use crate::domain::node::interface::NodeServicePort;
 pub(crate) fn new<N>(
     nodes: N,
     instruments: impl ryo_language::Instruments,
-) -> impl LiteralExpressionParsingServicePort<Nodes = N>
+) -> impl LiteralExpressionParsingServicePort<Nodes = N> + Send + Sync + 'static
 where
     N: NodeServicePort + Send + Sync + 'static,
 {
