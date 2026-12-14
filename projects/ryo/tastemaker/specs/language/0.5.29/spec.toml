@@ -2837,8 +2837,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -3157,8 +3163,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -3790,8 +3802,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -4072,8 +4090,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -4371,8 +4395,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 
 #[test]
@@ -4896,8 +4926,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -5265,8 +5301,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -5720,8 +5762,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -6274,8 +6322,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -6635,8 +6689,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -6959,8 +7019,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -7280,8 +7346,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -7601,8 +7673,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -7878,8 +7956,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -8187,8 +8271,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -8551,8 +8641,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -8914,8 +9010,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -9338,8 +9440,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -9878,8 +9986,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -10403,8 +10517,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -10936,8 +11056,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -11463,8 +11589,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -11852,8 +11984,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -12252,8 +12390,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -12629,8 +12773,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -13065,8 +13215,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -13461,8 +13617,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -13825,8 +13987,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -14216,8 +14384,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -14616,8 +14790,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -14985,8 +15165,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -15759,8 +15945,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -16534,8 +16726,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -17183,8 +17381,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -17957,8 +18161,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -18731,8 +18941,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -19055,8 +19271,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -19445,8 +19667,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
@@ -19833,8 +20061,14 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("allocation checks must pass");
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
+    );
 }
 '''
 given.files.'demo/tests/conformance.rs' = '''
