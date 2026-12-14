@@ -151,6 +151,10 @@ pub(crate) struct BraceSpecText(pub String);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct BraceFieldCount(pub usize);
 
+/// Position of a string token within its literal, starting at zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SegmentOrdinal(pub(crate) usize);
+
 /// One source token from a literal with complete grammar answers.
 #[derive(Debug)]
 pub(crate) struct RawSegment {
@@ -159,7 +163,7 @@ pub(crate) struct RawSegment {
     /// String token in the source file.
     pub(crate) token: ryo_language::Position,
     /// Token position within its literal, starting at zero.
-    pub(crate) ordinal: usize,
+    pub(crate) ordinal: SegmentOrdinal,
     /// Grammar answer for the original token spelling.
     pub(crate) result: crate::domain::format_syntax::types::FormatParseResult,
 }

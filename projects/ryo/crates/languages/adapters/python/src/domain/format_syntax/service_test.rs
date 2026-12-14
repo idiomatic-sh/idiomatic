@@ -46,7 +46,7 @@ fn subject(input: Input) -> (usize, &'static str) {
     let mut consumed = 0;
     let flags: FormatFlags = input
         .chars()
-        .map_while(|character| FormatFlag::try_from(FormatCharacter(character)).ok())
+        .map_while(|character| Option::<FormatFlag>::from(FormatCharacter(character)))
         .inspect(|_| consumed += 1)
         .collect();
     (consumed, FlagSpelling::from(flags).0)

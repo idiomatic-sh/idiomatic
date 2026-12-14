@@ -129,6 +129,10 @@ fn unmatched_mapping_and_overflow_are_diagnostics() {
 }
 
 fn flags_are_preserved_without_reordering_the_grammar_or_applying_precedence() {
+    let starred = parsed("%+*s");
+    assert_eq!(FlagSpelling::from(starred.fields[0].flags).0, "+");
+    assert_eq!(starred.fields[0].width, FormatQuantityMode::Star);
+    assert_eq!(starred.fields[0].conversion.0, 's');
     let plain = parsed("%s");
     assert_eq!(FlagSpelling::from(plain.fields[0].flags).0, "");
     let combined = parsed("%0- +#10r");

@@ -13,6 +13,12 @@ type Failure = ();
 /// Case rows checking significant vs non-significant expression tokens.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
+        name: CaseName("name_is_significant"),
+        word: Word::Succeeds,
+        input: || Token::Name,
+        expect: Expect::Value(Some(Token::Name)),
+    },
+    Case {
         name: CaseName("plus_operator_is_significant"),
         word: Word::Succeeds,
         input: || Token::Plus,
@@ -34,9 +40,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classifies whether `token` contributes to structural expression shape.
 fn subject(token: Input) -> Value {
-    ShapeToken::try_from(token)
-        .ok()
-        .map(|significant| significant.0)
+    Option::<ShapeToken>::from(token).map(|significant| significant.0)
 }
 
 /// A module and expression statement precede the string, then its token follows.

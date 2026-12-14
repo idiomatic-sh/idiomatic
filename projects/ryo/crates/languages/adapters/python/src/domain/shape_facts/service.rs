@@ -339,7 +339,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
                     );
                 }
             } else if let Kind::Token(token) = kind_of(bits)
-                && ShapeToken::try_from(token).is_ok()
+                && Option::<ShapeToken>::from(token).is_some()
             {
                 let spelling = match file.table.decoded_of(*child) {
                     TokenText::Decoded(decoded) => decoded,

@@ -9,7 +9,7 @@ use crate::fixtures::contracts::Projected;
 /// A raw string token.
 type Input = &'static str;
 /// The body, as text.
-type Value = &'static str;
+type Value = Option<&'static str>;
 /// Nothing is refused.
 type Failure = ();
 
@@ -19,26 +19,30 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_bytes_token_has_no_format_body"),
         word: Word::Succeeds,
         input: || "rb'%d'",
-        expect: Expect::Value("None"),
+        expect: Expect::Value(None),
     },
     Case {
         name: CaseName("a_triple_quoted_token_has_its_inner_body"),
         word: Word::Succeeds,
         input: || "'''%s'''",
-        expect: Expect::Value("Some(\"%s\")"),
+        expect: Expect::Value(Some("%s")),
+    },
+    Case {
+        name: CaseName("an_empty_body_is_present"),
+        word: Word::Succeeds,
+        input: || "r''",
+        expect: Expect::Value(Some("")),
+    },
+    Case {
+        name: CaseName("a_mismatched_envelope_has_no_body"),
+        word: Word::Succeeds,
+        input: || r#"'%s""#,
+        expect: Expect::Value(None),
     },
 ];
 
-fn subject(token: Input) -> &'static str {
-    Box::leak(
-        format!(
-            "{:?}",
-            RawFormatBody::try_from(RawFormatToken(token))
-                .ok()
-                .map(|each| each.0)
-        )
-        .into_boxed_str(),
-    )
+fn subject(token: Input) -> Value {
+    Option::<RawFormatBody<'_>>::from(RawFormatToken(token)).map(|body| body.0)
 }
 
 /// The module, statement, expression and string literal occupy indices zero through three.
@@ -107,7 +111,7 @@ fn check(service: &impl RawFormatServicePort) {
     let segments = std::iter::once(Some(super::types::RawSegment {
         id,
         token,
-        ordinal: 0,
+        ordinal: super::types::SegmentOrdinal(0),
         result: crate::fixtures::contracts::positional_string(),
     }));
     let mut emitted = Projected::default();

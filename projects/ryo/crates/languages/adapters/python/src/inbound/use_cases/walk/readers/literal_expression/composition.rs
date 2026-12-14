@@ -71,7 +71,7 @@ where
                     ryo_language::TokenText::Decoded(text) => text,
                     ryo_language::TokenText::AsWritten => self.nodes.written(file, *token),
                 };
-                RawFormatBody::try_from(RawFormatToken(<&str>::from(spelling))).is_err()
+                Option::<RawFormatBody<'_>>::from(RawFormatToken(<&str>::from(spelling))).is_none()
             })
         {
             return LiteralParseOutcome::Unavailable;

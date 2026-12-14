@@ -1,8 +1,8 @@
 //! Parse preserved logical token spellings without decoding or concatenating bodies.
 use super::constants::INCOMPLETE;
 
-use super::types::RawSegment;
 use super::types::{RawFormatBody, RawFormatToken};
+use super::types::{RawSegment, SegmentOrdinal};
 use crate::domain::format_syntax::types::FormatParseResult;
 use crate::domain::format_syntax::types::{ArgumentSelection, FlagSpelling};
 use crate::domain::model_names::interface::ModelNames as _;
@@ -14,42 +14,35 @@ use ryo_language::{Dictionary, RawFormatFieldRow, Rows, SyntaxCompleteness};
 use ryo_language::{Missing, ReportText};
 
 /// Check the ordinary string-token envelope and borrow its raw body unchanged.
-fn body(token: RawFormatToken<'_>) -> Option<RawFormatBody<'_>> {
-    let token = token.0;
-    let bytes = token.as_bytes();
-    let prefix = usize::from(matches!(bytes.first(), Some(b'r' | b'R' | b'u' | b'U')));
-    let quoted = token.get(prefix..)?;
-    let quote = *quoted.as_bytes().first()?;
-    if !matches!(quote, b'\'' | b'"') {
-        return None;
-    }
-    let width = if quoted
-        .as_bytes()
-        .get(..3)
-        .is_some_and(|first| first.iter().all(|byte| *byte == quote))
-    {
-        3
-    } else {
-        1
-    };
-    let end = quoted.len().checked_sub(width)?;
-    if end < width
-        || !quoted
+impl<'a> From<RawFormatToken<'a>> for Option<RawFormatBody<'a>> {
+    fn from(RawFormatToken(token): RawFormatToken<'a>) -> Self {
+        let bytes = token.as_bytes();
+        let prefix = usize::from(matches!(bytes.first(), Some(b'r' | b'R' | b'u' | b'U')));
+        let quoted = token.get(prefix..)?;
+        let quote = *quoted.as_bytes().first()?;
+        if !matches!(quote, b'\'' | b'"') {
+            return None;
+        }
+        let width = if quoted
             .as_bytes()
-            .get(end..)?
-            .iter()
-            .all(|byte| *byte == quote)
-    {
-        return None;
-    }
-    quoted.get(width..end).map(RawFormatBody)
-}
-
-impl<'a> TryFrom<RawFormatToken<'a>> for RawFormatBody<'a> {
-    type Error = RawFormatToken<'a>;
-
-    fn try_from(token: RawFormatToken<'a>) -> Result<Self, Self::Error> {
-        body(token).ok_or(token)
+            .get(..3)
+            .is_some_and(|first| first.iter().all(|byte| *byte == quote))
+        {
+            3
+        } else {
+            1
+        };
+        let end = quoted.len().checked_sub(width)?;
+        if end < width
+            || !quoted
+                .as_bytes()
+                .get(end..)?
+                .iter()
+                .all(|byte| *byte == quote)
+        {
+            return None;
+        }
+        quoted.get(width..end).map(RawFormatBody)
     }
 }
 
@@ -119,7 +112,7 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::RawForm
             let Some(RawSegment {
                 id,
                 token,
-                ordinal: segment_index,
+                ordinal: SegmentOrdinal(segment_index),
                 result,
             }) = segment
             else {

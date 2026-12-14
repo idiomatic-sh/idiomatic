@@ -103,16 +103,16 @@ impl<'a> From<&'a FormatArgument> for ArgumentSelection<'a> {
     }
 }
 
-impl TryFrom<FormatCharacter> for FormatFlag {
-    type Error = FormatCharacter;
-    fn try_from(character: FormatCharacter) -> Result<Self, Self::Error> {
+/// A non-flag starts the next part of the conversion specification.
+impl From<FormatCharacter> for Option<FormatFlag> {
+    fn from(character: FormatCharacter) -> Self {
         match character.0 {
-            ' ' => Ok(Self::Space),
-            '#' => Ok(Self::Alternate),
-            '+' => Ok(Self::Sign),
-            '-' => Ok(Self::Left),
-            '0' => Ok(Self::Zero),
-            _ => Err(character),
+            ' ' => Some(FormatFlag::Space),
+            '#' => Some(FormatFlag::Alternate),
+            '+' => Some(FormatFlag::Sign),
+            '-' => Some(FormatFlag::Left),
+            '0' => Some(FormatFlag::Zero),
+            _ => None,
         }
     }
 }

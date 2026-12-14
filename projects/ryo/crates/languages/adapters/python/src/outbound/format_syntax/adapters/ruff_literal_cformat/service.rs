@@ -124,7 +124,7 @@ fn parse_field(
     let key = mapping_key(cursor)?;
 
     let flags: FormatFlags = std::iter::from_fn(|| {
-        let flag = FormatFlag::try_from(peek(cursor)?.value).ok()?;
+        let flag = Option::<FormatFlag>::from(peek(cursor)?.value)?;
         let _flag = advance(cursor);
         Some(flag)
     })
