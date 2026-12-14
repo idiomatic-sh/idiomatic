@@ -12,10 +12,10 @@ where
 {
     /// Static routing plan chosen by the provider composition root.
     pub(super) plan: core::marker::PhantomData<fn() -> D>,
-    /// Underlying language project use case.
-    pub(super) project: P,
+    /// The crate root borrows this provider alongside the dispatcher's instruments.
+    pub(crate) project: P,
     /// Measuring adapter injected at link time.
-    pub(super) dispatcher: ManifestDispatcher<I>,
+    pub(crate) dispatcher: ManifestDispatcher<I>,
 }
 
 impl<P, I, D> fmt::Debug for LinkedProject<P, I, D>
@@ -55,6 +55,6 @@ ryo_relations::each_relation!(manifest_plan);
 /// All manifest readers in a linked project share the kit chosen at construction.
 #[derive(Debug)]
 pub struct ManifestDispatcher<I> {
-    /// Injected by the connection root.
-    pub(super) instruments: I,
+    /// The crate root lends this same kit to the project entry collector.
+    pub(crate) instruments: I,
 }

@@ -1,20 +1,17 @@
-//! Bind the selected constructors without constructing an unused sibling.
+//! Construct the collector for the selected project entry source.
 
-use super::concepts::inputs::interface::ProjectInputsServicePort;
-use crate::author::concepts::files::interface::FilesServicePort;
-use crate::author::concepts::project_context::interface::ProjectContextServicePort;
+use super::interface::{ProjectEntryServicePort, ProjectEntrySource};
+use super::service::ProjectEntryService;
 use instrumentation::Instruments;
 
-/// Only the constructor chosen by the caller will consume the kit.
-pub(crate) fn new<I, F, C>(
-    kit: I,
-    files: impl FnOnce(I) -> F,
-    context: impl FnOnce(I) -> C,
-) -> impl ProjectInputsServicePort
+/// Use the linked project's recorder for the lifetime of its borrowed entry writer.
+pub(crate) fn new<'a, I, P>(
+    instruments: &'a I,
+    source: ProjectEntrySource<'a, P>,
+) -> impl ProjectEntryServicePort + 'a
 where
     I: Instruments,
-    F: FilesServicePort + Send + Sync + 'static,
-    C: ProjectContextServicePort + Send + Sync + 'static,
+    P: ?Sized,
 {
-    super::concepts::inputs::factory::new(kit, files, context)
+    ProjectEntryService::new(instruments, source)
 }

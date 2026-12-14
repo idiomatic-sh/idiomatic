@@ -110,14 +110,15 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         Scenario::PrimaryRoleAndEntries => {
             let role = language.primary_role(SourcePath::from("package.json"));
             let mut entries = ProjectEntries::default();
-            ryo_language::ProjectEntryService::new(&QuietKit).collect(
-                &language.entry_source(),
-                &request,
-                &mut entries,
+            let no_entries = matches!(
+                language.entry_source(),
+                ryo_language::ProjectEntrySource::Absent
             );
             let linked = LinkedProject::new(language, QuietKit);
+            linked.project_entries(&request, &mut entries);
             Ok(
                 if role == PrimaryFileRole::Source
+                    && no_entries
                     && entries.0.is_empty()
                     && linked.per_file_support() == PerFileSupport::Unsupported
                 {

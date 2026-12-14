@@ -1,13 +1,16 @@
 //! Unit tests for `absent`, `reads_manifests`, and the `reads!` macro.
 
+use super::interface::ProjectEntryServicePort;
 use super::service::{absent, reads_manifests};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath,
 };
 use crate::connection::concepts::manifest::types::{ManifestInput, ProjectRequest, SupportAnswer};
+use crate::{FilePath, ProjectEntries, ProjectEntrySource};
 use ryo_relations::workspace_member::{WorkspaceMember, WorkspaceMemberRow};
 use ryo_relations::{AbsenceCause, FileId, Missing, ReportText, Rows};
+use std::cell::Cell;
 
 struct FilteredMembers;
 
@@ -207,11 +210,12 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
     );
 }
 
-#[test]
-fn project_entries_preserve_prior_paths_and_count_only_provider_writes() {
-    use crate::{FilePath, ProjectEntries, ProjectEntryService, ProjectEntrySource};
-    let kit = instrumentation::recording::Recorder::default();
-    let collector = ProjectEntryService::new(&kit);
+/// Verify that only a selected writer runs and its paths follow all existing entries.
+fn check(
+    collector: &impl ProjectEntryServicePort,
+    calls: &Cell<usize>,
+    absent: &impl ProjectEntryServicePort,
+) {
     let prior = FilePath::from("prior".to_owned());
     let files = [FilePath::from("new".to_owned())];
     let request = ProjectRequest {
@@ -226,18 +230,28 @@ fn project_entries_preserve_prior_paths_and_count_only_provider_writes() {
         wanted: &[],
     };
     let mut entries = ProjectEntries(vec![prior.clone()]);
-    collector.collect(
-        &ProjectEntrySource::<FilePath>::Absent,
-        &request,
-        &mut entries,
-    );
+    absent.collect(&request, &mut entries);
     assert_eq!(entries.0.as_slice(), std::slice::from_ref(&prior));
-    let source = ProjectEntrySource::Provider(&prior, |path, input, out| {
-        out.0.extend_from_slice(input.files);
-        out.0.push(path.clone());
-    });
-    collector.collect(&source, &request, &mut entries);
+    assert_ne!(calls.get(), 1);
+    collector.collect(&request, &mut entries);
+    assert_eq!(calls.get(), 1);
     assert_eq!(entries.0, [prior.clone(), files[0].clone(), prior]);
+}
+
+#[test]
+fn project_entries_preserve_prior_paths_and_count_only_provider_writes() {
+    let kit = instrumentation::recording::Recorder::default();
+    let calls = Cell::new(0);
+    let append = |counter: &Cell<usize>, input: &ProjectRequest<'_>, out: &mut ProjectEntries| {
+        counter.set(counter.get() + 1);
+        out.0.extend_from_slice(input.files);
+        out.0.push(FilePath::from("prior".to_owned()));
+    };
+    check(
+        &super::factory::new(&kit, ProjectEntrySource::Provider(&calls, append)),
+        &calls,
+        &super::factory::new(&kit, ProjectEntrySource::<FilePath>::Absent),
+    );
     let snapshot = kit.snapshot().expect("entry writer closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["language.project.append"];
     assert_eq!(point.calls, 1);

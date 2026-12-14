@@ -113,7 +113,6 @@ pub use project::concepts::linked::types::{
     LinkedProject, ManifestDispatcher, ManifestPlan, RegisteredManifest,
 };
 pub use project::interface::{NoPerFileProject, PerFileHandle, PerFileProject, ProjectEntrySource};
-pub use project::service::ProjectEntryService;
 pub use project::service::{absent, reads_manifests};
 
 pub use walk::concepts::numbered::interface::{LanguageRegistration, RegistrationServicePort};

@@ -88,6 +88,12 @@ pub enum ProjectEntrySource<'p, P: ?Sized> {
     Provider(&'p P, EntryWriter<P>),
 }
 
+/// Append the selected provider's observation paths to the shared buffer.
+pub(crate) trait ProjectEntryServicePort {
+    /// Preserve existing paths, writer order and duplicates until shared deduplication.
+    fn collect(&self, request: &ProjectRequest<'_>, entries: &mut ProjectEntries);
+}
+
 /// Repository manifest and cross-file project contract implemented by a language crate.
 pub trait ProjectUseCase: Send + Sync {
     /// Derived manifest state produced by `resolve` and passed to manifest readers for this run.

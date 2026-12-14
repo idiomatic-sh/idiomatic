@@ -16,7 +16,9 @@ use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome,
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
-use crate::project::interface::{PerFileHandle, PerFileProject as _, ProjectUseCase};
+use crate::project::interface::{
+    PerFileHandle, PerFileProject as _, ProjectEntryServicePort as _, ProjectUseCase,
+};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
@@ -335,10 +337,6 @@ where
         if self.wants_any_supported(request.wanted) == WantedMatch::Unmatched {
             return;
         }
-        crate::project::service::ProjectEntryService::new(&self.dispatcher.instruments).collect(
-            &self.project.entry_source(),
-            request,
-            entries,
-        );
+        self.entry_collector().collect(request, entries);
     }
 }

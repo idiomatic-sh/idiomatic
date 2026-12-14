@@ -186,11 +186,11 @@ pub(in super::super) fn batch_observations_match_receipt() -> String {
         wanted: &wanted,
     };
     let mut entries = ProjectEntries::default();
-    ryo_language::ProjectEntryService::new(&QuietKit).collect(
-        &contract.entry_source(),
-        &request,
-        &mut entries,
-    );
+    let ryo_language::ProjectEntrySource::Provider(provider, append) = contract.entry_source()
+    else {
+        return "missing-entry-writer".to_owned();
+    };
+    append(provider, &request, &mut entries);
     let mut file_entries = ProjectEntries::default();
     contract.file_entries(&request, FileId::from(0_u32), &notes[0], &mut file_entries);
     let entries_match = file_entries.0 == entries.0;
@@ -329,11 +329,11 @@ pub(in super::super) fn file_read_alone_matches_whole() -> String {
             ..skeleton
         };
         let mut candidates = ProjectEntries::default();
-        ryo_language::ProjectEntryService::new(&QuietKit).collect(
-            &contract.entry_source(),
-            &whole,
-            &mut candidates,
-        );
+        let ryo_language::ProjectEntrySource::Provider(provider, append) = contract.entry_source()
+        else {
+            return "missing-entry-writer".to_owned();
+        };
+        append(provider, &whole, &mut candidates);
         let whole_observed = observed_for_files(&candidates, &files);
         whole.observed_entries = &whole_observed;
         let resolved = match contract.resolve(&whole) {
@@ -422,11 +422,11 @@ pub(in super::super) fn project_entries_prunes_absent_parent_children() -> Strin
         wanted: &wanted,
     };
     let mut project_entries = ProjectEntries::default();
-    ryo_language::ProjectEntryService::new(&QuietKit).collect(
-        &contract.entry_source(),
-        &given_req,
-        &mut project_entries,
-    );
+    let ryo_language::ProjectEntrySource::Provider(provider, append) = contract.entry_source()
+    else {
+        return "missing-entry-writer".to_owned();
+    };
+    append(provider, &given_req, &mut project_entries);
     let project_absent_children = project_entries
         .0
         .iter()

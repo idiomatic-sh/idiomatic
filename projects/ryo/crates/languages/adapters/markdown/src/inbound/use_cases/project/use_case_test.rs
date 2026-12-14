@@ -78,13 +78,14 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
     match scenario {
         Scenario::EmptyResolve => {
             let mut entries = ProjectEntries::default();
-            ryo_language::ProjectEntryService::new(&QuietKit).collect(
-                &contract.entry_source(),
-                &request,
-                &mut entries,
+            let no_entries = matches!(
+                contract.entry_source(),
+                ryo_language::ProjectEntrySource::Absent
             );
             let resolved = contract.resolve(&request)?;
-            if contract.manifests().is_empty() && resolved.refused.is_empty() {
+            let no_manifests = contract.manifests().is_empty();
+            LinkedProject::new(contract, QuietKit).project_entries(&request, &mut entries);
+            if no_entries && entries.0.is_empty() && no_manifests && resolved.refused.is_empty() {
                 Ok("0,0")
             } else {
                 Ok("unexpected")

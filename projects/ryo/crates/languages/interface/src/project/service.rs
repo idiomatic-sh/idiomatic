@@ -1,6 +1,8 @@
-//! Project support constructors (`absent`, `reads_manifests`) and `reads!` macros.
+//! Collect project entries and provide manifest support constructors and the `reads!` macros.
 
-use super::interface::{NoPerFileProject, PerFileProject};
+use super::interface::{
+    NoPerFileProject, PerFileProject, ProjectEntryServicePort, ProjectEntrySource,
+};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{Bytes, ObservedEntries, ProjectEntries};
 use crate::connection::concepts::manifest::types::{
@@ -9,34 +11,31 @@ use crate::connection::concepts::manifest::types::{
 use crate::connection::errors::ProjectError;
 use ryo_relations::{AbsenceCause, CatalogMembership, FileId, Relation, RowWriter};
 
-use super::interface::ProjectEntrySource;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 
 /// Collects paths for one selected project before shared sorting and deduplication.
 #[derive(Debug)]
-pub struct ProjectEntryService<'i, I> {
+pub(super) struct ProjectEntryService<'i, I, P: ?Sized> {
     /// Instruments borrowed from the linked project's dispatcher.
     instruments: &'i I,
+    /// Provider and writer selected for this project.
+    source: ProjectEntrySource<'i, P>,
 }
 
-impl<'i, I: Instruments> ProjectEntryService<'i, I> {
-    /// Borrow the linked language's instrument kit.
-    #[must_use = "the service must be used to collect project entries"]
-    pub const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<'i, I, P: ?Sized> ProjectEntryService<'i, I, P> {
+    /// Borrow the linked project's instruments and provider together.
+    pub(super) const fn new(instruments: &'i I, source: ProjectEntrySource<'i, P>) -> Self {
+        Self {
+            instruments,
+            source,
+        }
     }
+}
 
-    /// Append one provider's paths in their original order, including duplicates.
-    pub fn collect<P>(
-        &self,
-        source: &ProjectEntrySource<'_, P>,
-        request: &ProjectRequest<'_>,
-        entries: &mut ProjectEntries,
-    ) where
-        P: ?Sized,
-    {
-        if let ProjectEntrySource::Provider(project, append) = source {
+impl<I: Instruments, P: ?Sized> ProjectEntryServicePort for ProjectEntryService<'_, I, P> {
+    fn collect(&self, request: &ProjectRequest<'_>, entries: &mut ProjectEntries) {
+        if let ProjectEntrySource::Provider(project, append) = &self.source {
             let start = self
                 .instruments
                 .enter(PointName::from(LanguagePoint::ProjectAppend));

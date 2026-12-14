@@ -59,12 +59,10 @@ fn subject((): Input) -> Result<Value, Failure> {
         wanted: &[],
     };
     let mut entries = ProjectEntries::default();
-    ryo_language::ProjectEntryService::new(&QuietKit).collect(
-        &language.entry_source(),
-        &request,
-        &mut entries,
+    let no_entries = matches!(
+        language.entry_source(),
+        ryo_language::ProjectEntrySource::Absent
     );
-    assert!(entries.0.is_empty(), "HTML declares no project entries");
     let resolved = language.resolve(&request)?;
     assert_eq!(
         resolved.observed_entries.as_slice(),
@@ -73,6 +71,11 @@ fn subject((): Input) -> Result<Value, Failure> {
     );
     let manifest_count = language.manifests().len();
     let linked_project = LinkedProject::new(language, QuietKit);
+    linked_project.project_entries(&request, &mut entries);
+    assert!(
+        no_entries && entries.0.is_empty(),
+        "HTML declares no project entries"
+    );
     let manifest_relations = [
         Relation::PackageDependency,
         Relation::WorkspaceMember,

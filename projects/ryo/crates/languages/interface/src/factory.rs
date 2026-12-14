@@ -3,15 +3,31 @@
 use crate::author::concepts::symbol_table::interface::{SymbolTable, TokenWordWorkers};
 use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::author::concepts::{files, project_context};
+use crate::project::interface::{ProjectEntryServicePort, ProjectUseCase};
 use crate::walk::interface::WalkProviderServicePort;
-use crate::{Instruments, NumberedWalk, ProjectInputsServicePort, WalkFactoryServicePort};
+use crate::{
+    Instruments, LinkedProject, NumberedWalk, ProjectInputsServicePort, WalkFactoryServicePort,
+};
 
 /// Select one production project input. Each provider accepts its two inputs independently.
 pub fn new<I>(kit: I) -> impl ProjectInputsServicePort
 where
     I: Instruments,
 {
-    crate::project::factory::new(kit, files::factory::new, project_context::factory::new)
+    crate::project::concepts::inputs::factory::new(
+        kit,
+        files::factory::new,
+        project_context::factory::new,
+    )
+}
+
+impl<P: ProjectUseCase, I: Instruments, D> LinkedProject<P, I, D> {
+    /// Bind the selected provider's writer to this linked project's recorder.
+    /// Both borrows point into `self`, so bind them only after the demand check.
+    /// Storing the collector at link time would make the project self-referential.
+    pub(crate) fn entry_collector(&self) -> impl ProjectEntryServicePort + '_ {
+        crate::project::factory::new(&self.dispatcher.instruments, self.project.entry_source())
+    }
 }
 
 impl<W, I, D, S: SymbolTable> TokenWordWorkers for NumberedWalk<W, I, D, S>
