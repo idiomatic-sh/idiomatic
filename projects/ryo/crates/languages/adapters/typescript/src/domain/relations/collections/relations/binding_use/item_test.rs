@@ -55,5 +55,12 @@ fn subject(source: &Input) -> Value {
 
 #[test]
 fn succeeds() {
+    super::super::fixtures::contract::check_projection::<BindingUse>(
+        CASES,
+        concat!(
+            env!("CARGO_CRATE_NAME"),
+            "::domain::bindings::service::BindingsService.indexed"
+        ),
+    );
     run(CASES, Word::Succeeds, |source| Ok(subject(&source)));
 }

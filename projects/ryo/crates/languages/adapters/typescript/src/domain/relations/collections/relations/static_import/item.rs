@@ -27,7 +27,7 @@ impl<I, M> StaticImportItem<I, M> {
 impl<I, M> FillItem for StaticImportItem<I, M>
 where
     I: Instruments,
-    M: ImportsServicePort,
+    M: ImportsServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::StaticImport;

@@ -42,9 +42,9 @@ impl<I, V, S, N> VisibilitiesService<I, V, S, N> {
 impl<I, V, S, N> VisibilitiesService<I, V, S, N>
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
-    N: NameFactsServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
 {
     /// Whether node `at` produces a `defines` row of its own.
     fn defined(
@@ -139,10 +139,12 @@ where
 impl<I, V, S, N> VisibilitiesServicePort for VisibilitiesService<I, V, S, N>
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
-    N: NameFactsServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
 {
+    type Instruments = I;
+
     fn visibility_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,

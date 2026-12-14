@@ -27,7 +27,7 @@ impl<I, E> ExpressionShapeItem<I, E> {
 impl<I, E> FillItem for ExpressionShapeItem<I, E>
 where
     I: Instruments,
-    E: ExpressionShapesServicePort,
+    E: ExpressionShapesServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::ExpressionShape;

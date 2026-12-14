@@ -7,6 +7,9 @@ use ryo_language::Symbol;
 
 /// Operations over lazily parsed regular-expression pattern elements.
 pub(crate) trait PatternsServicePort: Clone + Send + Sync + 'static {
+    /// Recorder selected by the worker that owns this reader.
+    type Instruments: ryo_language::Instruments;
+
     /// Project all `pattern_parse` rows of one file.
     fn pattern_parse_rows(
         &self,

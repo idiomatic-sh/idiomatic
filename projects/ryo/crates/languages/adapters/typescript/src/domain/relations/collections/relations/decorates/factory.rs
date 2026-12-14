@@ -3,7 +3,7 @@
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
-    decorations: impl crate::domain::decorations::interface::DecorationsServicePort,
+    decorations: impl crate::domain::decorations::interface::DecorationsServicePort<Instruments = I>,
 ) -> impl for<'f> ryo_language::FillItem<
     Instruments = I,
     Relation = ryo_language::Decorates,

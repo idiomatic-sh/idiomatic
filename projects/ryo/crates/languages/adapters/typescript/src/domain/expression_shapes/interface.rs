@@ -7,6 +7,9 @@ use ryo_language::Position;
 
 /// Operations building structural shape keys for TypeScript AST nodes.
 pub(crate) trait ExpressionShapesServicePort: Clone + Send + Sync + 'static {
+    /// Recorder selected by the worker that owns this reader.
+    type Instruments: ryo_language::Instruments;
+
     /// Stream the requested rows for one complete file.
     fn expression_shape_rows(
         &self,

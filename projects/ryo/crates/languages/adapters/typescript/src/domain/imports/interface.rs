@@ -6,6 +6,9 @@ use ryo_language::{Position, Symbol};
 
 /// Operations reading import bindings and module specifiers from a TypeScript syntax tree.
 pub(crate) trait ImportsServicePort: Clone + Send + Sync + 'static {
+    /// Recorder selected by the worker that owns this reader.
+    type Instruments: ryo_language::Instruments;
+
     /// Stream all static import rows for the requested file.
     fn static_import_rows(
         &self,

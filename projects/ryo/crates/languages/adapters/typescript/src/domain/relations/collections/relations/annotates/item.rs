@@ -23,7 +23,7 @@ impl<I, N> AnnotatesItem<I, N> {
 impl<I, N> FillItem for AnnotatesItem<I, N>
 where
     I: Instruments,
-    N: NameFactsServicePort,
+    N: NameFactsServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::Annotates;

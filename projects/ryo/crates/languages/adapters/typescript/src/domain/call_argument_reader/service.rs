@@ -40,10 +40,12 @@ impl<I, V, S, N> CallArgumentReaderService<I, V, S, N> {
 impl<I, V, S, N> CallArgumentReaderServicePort for CallArgumentReaderService<I, V, S, N>
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
-    N: NameFactsServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
 {
+    type Instruments = I;
+
     fn call_argument_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,

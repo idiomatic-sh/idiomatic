@@ -3,7 +3,9 @@
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
-    arguments: impl crate::domain::call_argument_reader::interface::CallArgumentReaderServicePort,
+    arguments: impl crate::domain::call_argument_reader::interface::CallArgumentReaderServicePort<
+        Instruments = I,
+    >,
 ) -> impl for<'f> ryo_language::FillItem<
     Instruments = I,
     Relation = ryo_language::CallArgument,

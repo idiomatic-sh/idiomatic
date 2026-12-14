@@ -34,8 +34,8 @@ impl<I, V, N> CommentItem<I, V, N> {
 impl<I, V, N> FillItem for CommentItem<I, V, N>
 where
     I: Instruments,
-    V: FileViewServicePort,
-    N: NameFactsServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::Comment;

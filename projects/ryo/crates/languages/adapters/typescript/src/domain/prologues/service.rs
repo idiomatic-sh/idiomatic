@@ -40,9 +40,9 @@ impl<I, V, S, N> ProloguesService<I, V, S, N> {
 impl<I, V, S, N> ProloguesService<I, V, S, N>
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
-    N: NameFactsServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
 {
     /// String literal node that forms the entirety of expression statement `at`.
     fn literal_of(
@@ -82,10 +82,12 @@ where
 impl<I, V, S, N> ProloguesServicePort for ProloguesService<I, V, S, N>
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
-    N: NameFactsServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
 {
+    type Instruments = I;
+
     fn directive_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,

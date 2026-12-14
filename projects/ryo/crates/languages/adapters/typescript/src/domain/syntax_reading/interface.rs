@@ -11,6 +11,9 @@ use ryo_language::{
 
 /// Operations for reading a walked `TypeScriptFile`'s syntax tree and interning words into `WordSink`.
 pub(crate) trait SyntaxReadingServicePort: Clone + Send + Sync + 'static {
+    /// Recorder selected by the worker that owns this reader.
+    type Instruments: ryo_language::Instruments;
+
     /// Builds a `WordSink` borrowing `words` and clearing `built` while retaining its capacity.
     fn word_sink<'w, K>(
         &self,

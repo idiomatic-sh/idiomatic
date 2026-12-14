@@ -180,6 +180,7 @@ struct TracedSyntax<S> {
 }
 
 impl<S: SyntaxReadingServicePort> SyntaxReadingServicePort for TracedSyntax<S> {
+    type Instruments = S::Instruments;
     fn numeric_literal_rows(
         &self,
         file: &TypeScriptFile<'_, impl Instruments>,

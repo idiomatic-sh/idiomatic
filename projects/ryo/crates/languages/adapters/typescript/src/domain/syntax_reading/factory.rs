@@ -5,8 +5,8 @@ use super::interface::SyntaxReadingServicePort;
 /// Bind the worker recorder and selected inputs.
 pub(crate) fn new<I>(
     instruments: I,
-    views: impl crate::domain::file_view::interface::FileViewServicePort,
-) -> impl SyntaxReadingServicePort
+    views: impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+) -> impl SyntaxReadingServicePort<Instruments = I>
 where
     I: ryo_language::Instruments,
 {

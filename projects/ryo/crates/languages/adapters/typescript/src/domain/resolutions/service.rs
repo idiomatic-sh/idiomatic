@@ -41,11 +41,13 @@ impl<I, V, S, N, B> ResolutionsService<I, V, S, N, B> {
 impl<I, V, S, N, B> ResolutionsServicePort for ResolutionsService<I, V, S, N, B>
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
-    N: NameFactsServicePort,
-    B: BindingsServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
+    B: BindingsServicePort<Instruments = I>,
 {
+    type Instruments = I;
+
     fn resolves_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,

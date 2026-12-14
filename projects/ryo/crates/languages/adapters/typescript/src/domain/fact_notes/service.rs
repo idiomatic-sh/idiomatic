@@ -18,7 +18,9 @@ pub(super) struct FactNotesService<S, I> {
     instruments: I,
 }
 
-impl<S: SyntaxReadingServicePort, I: ryo_language::Instruments> FactNotesService<S, I> {
+impl<S: SyntaxReadingServicePort<Instruments = I>, I: ryo_language::Instruments>
+    FactNotesService<S, I>
+{
     /// Bind collaborators once per worker.
     pub(super) const fn new(syntax: S, instruments: I) -> Self {
         Self {
@@ -94,8 +96,8 @@ fn spelled(
     ImportSpelling(text.split_whitespace().collect::<String>().into())
 }
 
-impl<S: SyntaxReadingServicePort, I: ryo_language::Instruments> FactNotesServicePort
-    for FactNotesService<S, I>
+impl<S: SyntaxReadingServicePort<Instruments = I>, I: ryo_language::Instruments>
+    FactNotesServicePort for FactNotesService<S, I>
 {
     fn noted(&self, tree: &TypeScriptFile<'_, impl ryo_language::Instruments>) -> Note {
         let start = self

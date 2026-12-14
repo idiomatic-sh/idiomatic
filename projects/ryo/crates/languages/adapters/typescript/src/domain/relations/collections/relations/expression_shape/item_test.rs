@@ -62,5 +62,12 @@ fn subject(source: &Input) -> Value {
 
 #[test]
 fn succeeds() {
+    super::super::fixtures::contract::check_projection::<ExpressionShape>(
+        CASES,
+        concat!(
+            env!("CARGO_CRATE_NAME"),
+            "::domain::expression_shapes::service::ExpressionShapesService.expression_shape_rows"
+        ),
+    );
     run(CASES, Word::Succeeds, |source| Ok(subject(&source)));
 }

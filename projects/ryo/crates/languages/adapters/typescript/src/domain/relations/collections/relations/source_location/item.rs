@@ -49,7 +49,7 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
 impl<I, V> FillItem for SourceLocationItem<I, V>
 where
     I: Instruments,
-    V: FileViewServicePort,
+    V: FileViewServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::SourceLocation;

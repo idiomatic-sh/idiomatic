@@ -55,5 +55,12 @@ fn subject(source: &Input) -> Value {
 
 #[test]
 fn succeeds() {
+    super::super::fixtures::contract::check_projection::<Function>(
+        CASES,
+        concat!(
+            env!("CARGO_CRATE_NAME"),
+            "::domain::scopes::service::ScopeWriter.function_rows"
+        ),
+    );
     run(CASES, Word::Succeeds, |source| Ok(subject(&source)));
 }

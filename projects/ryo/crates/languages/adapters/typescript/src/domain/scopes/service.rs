@@ -42,10 +42,12 @@ impl<I, V, S, N> ScopesService<I, V, S, N> {
 impl<I, V, S, N> ScopesServicePort for ScopesService<I, V, S, N>
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
-    N: NameFactsServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
 {
+    type Instruments = I;
+
     fn opens(&self, kind: Kind) -> LexicalScope {
         if matches!(
             kind,

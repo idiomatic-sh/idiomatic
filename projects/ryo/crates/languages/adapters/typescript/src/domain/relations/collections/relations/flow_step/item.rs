@@ -32,8 +32,8 @@ impl<I, V, S> FlowStepItem<I, V, S> {
 impl<I, V, S> FillItem for FlowStepItem<I, V, S>
 where
     I: Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::FlowStep;

@@ -26,7 +26,7 @@ impl<I, L> FunctionItem<I, L> {
 impl<I, L> FillItem for FunctionItem<I, L>
 where
     I: Instruments,
-    L: ScopesServicePort,
+    L: ScopesServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::Function;

@@ -6,6 +6,9 @@ use ryo_language::{Position, Symbol};
 
 /// Operations over call arguments in TypeScript ASTs.
 pub(crate) trait CallArgumentReaderServicePort: Clone + Send + Sync + 'static {
+    /// Recorder selected by the worker that owns this reader.
+    type Instruments: ryo_language::Instruments;
+
     /// Stream all call argument rows for the requested file.
     fn call_argument_rows(
         &self,

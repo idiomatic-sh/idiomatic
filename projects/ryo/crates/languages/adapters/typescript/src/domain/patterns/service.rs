@@ -39,9 +39,11 @@ impl<I, V, S> PatternsService<I, V, S> {
 impl<I, V, S> PatternsServicePort for PatternsService<I, V, S>
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
 {
+    type Instruments = I;
+
     fn pattern_parse_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,

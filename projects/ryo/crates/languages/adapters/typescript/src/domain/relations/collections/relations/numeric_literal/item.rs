@@ -26,7 +26,7 @@ impl<I, S> NumericLiteralItem<I, S> {
 impl<I, S> FillItem for NumericLiteralItem<I, S>
 where
     I: Instruments,
-    S: SyntaxReadingServicePort,
+    S: SyntaxReadingServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::NumericLiteral;

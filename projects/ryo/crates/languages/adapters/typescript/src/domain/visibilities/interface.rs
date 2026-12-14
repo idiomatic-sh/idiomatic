@@ -7,6 +7,9 @@ use ryo_language::{ByteSpan, Position, Symbol};
 
 /// Operations extracting visibility modifiers from a TypeScript syntax tree.
 pub(crate) trait VisibilitiesServicePort: Clone + Send + Sync + 'static {
+    /// Recorder selected by the worker that owns this reader.
+    type Instruments: ryo_language::Instruments;
+
     /// Stream all visibility rows for the requested file.
     fn visibility_rows(
         &self,

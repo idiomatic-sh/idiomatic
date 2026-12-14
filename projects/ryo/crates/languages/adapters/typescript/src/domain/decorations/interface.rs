@@ -6,6 +6,9 @@ use ryo_language::{Position, Symbol};
 
 /// Operations reading decorator arguments from a TypeScript syntax tree.
 pub(crate) trait DecorationsServicePort: Clone + Send + Sync + 'static {
+    /// Recorder selected by the worker that owns this reader.
+    type Instruments: ryo_language::Instruments;
+
     /// Stream all decorates rows for the requested file.
     fn decorates_rows(
         &self,

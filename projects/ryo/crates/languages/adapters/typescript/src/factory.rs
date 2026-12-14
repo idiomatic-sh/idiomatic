@@ -80,7 +80,7 @@ where
     I: Instruments,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
-    S: crate::domain::syntax_reading::interface::SyntaxReadingServicePort,
+    S: crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
 {
     move || {
         build_worker(
@@ -96,7 +96,7 @@ pub(crate) fn tree_readers<I>(
     instruments: I,
 ) -> (
     impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
-    impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort,
+    impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
 )
 where
     I: Instruments,
@@ -113,8 +113,8 @@ pub(crate) fn relation_readers<I, V, S>(
 ) -> impl RelationReadersServicePort<I> + use<I, V, S>
 where
     I: Instruments,
-    V: crate::domain::file_view::interface::FileViewServicePort,
-    S: crate::domain::syntax_reading::interface::SyntaxReadingServicePort,
+    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    S: crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
 {
     use crate::domain;
     use crate::domain::relations::collections::relations as rows;
@@ -194,7 +194,7 @@ fn build_worker<I>(
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     (views, syntax_reader): (
         impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
-        impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort,
+        impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
     ),
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
 where

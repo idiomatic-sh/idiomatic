@@ -44,11 +44,13 @@ impl<I, V, S, N, L> ImportsService<I, V, S, N, L> {
 impl<I, V, S, N, L> ImportsServicePort for ImportsService<I, V, S, N, L>
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
-    N: NameFactsServicePort,
-    L: ScopesServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
+    L: ScopesServicePort<Instruments = I>,
 {
+    type Instruments = I;
+
     fn static_import_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,

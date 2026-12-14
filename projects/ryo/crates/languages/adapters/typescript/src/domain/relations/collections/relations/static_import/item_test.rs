@@ -55,5 +55,12 @@ fn subject(source: &Input) -> Value {
 
 #[test]
 fn succeeds() {
+    super::super::fixtures::contract::check_projection::<StaticImport>(
+        CASES,
+        concat!(
+            env!("CARGO_CRATE_NAME"),
+            "::domain::imports::service::ImportsService.static_import_rows"
+        ),
+    );
     run(CASES, Word::Succeeds, |source| Ok(subject(&source)));
 }

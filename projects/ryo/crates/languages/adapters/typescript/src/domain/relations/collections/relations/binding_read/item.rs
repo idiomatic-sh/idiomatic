@@ -53,11 +53,11 @@ impl<I, V, S, N, L, B> BindingReadItem<I, V, S, N, L, B> {
 impl<I, V, S, N, L, B> FillItem for BindingReadItem<I, V, S, N, L, B>
 where
     I: Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
-    N: NameFactsServicePort,
-    L: ScopesServicePort,
-    B: BindingsServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
+    L: ScopesServicePort<Instruments = I>,
+    B: BindingsServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::BindingRead;

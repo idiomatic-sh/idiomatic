@@ -36,9 +36,9 @@ impl<I, V, N, L> AssignsItem<I, V, N, L> {
 impl<I, V, N, L> FillItem for AssignsItem<I, V, N, L>
 where
     I: Instruments,
-    V: FileViewServicePort,
-    N: NameFactsServicePort,
-    L: ScopesServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
+    L: ScopesServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::Assigns;

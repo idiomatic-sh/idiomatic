@@ -6,6 +6,9 @@ use ryo_language::{Position, Symbol};
 
 /// Operations identifying prologue directives in a TypeScript syntax tree.
 pub(crate) trait ProloguesServicePort: Clone + Send + Sync + 'static {
+    /// Recorder selected by the worker that owns this reader.
+    type Instruments: ryo_language::Instruments;
+
     /// Stream the requested rows for one complete file.
     fn directive_rows(
         &self,

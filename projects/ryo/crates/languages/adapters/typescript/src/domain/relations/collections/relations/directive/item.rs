@@ -26,7 +26,7 @@ impl<I, P> DirectiveItem<I, P> {
 impl<I, P> FillItem for DirectiveItem<I, P>
 where
     I: Instruments,
-    P: ProloguesServicePort,
+    P: ProloguesServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::Directive;

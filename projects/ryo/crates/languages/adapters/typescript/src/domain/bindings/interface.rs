@@ -9,6 +9,9 @@ use std::cell::{Ref, RefCell};
 
 /// Operations over lexical bindings and semantic resolutions in a TypeScript syntax tree.
 pub(crate) trait BindingsServicePort: Clone + Send + Sync + 'static {
+    /// Recorder selected by the worker that owns this reader.
+    type Instruments: ryo_language::Instruments;
+
     /// Definitions bound by declaration `at`.
     fn definitions<'a>(
         &'a self,

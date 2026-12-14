@@ -28,7 +28,7 @@ impl<I, S> FlowEdgeItem<I, S> {
 impl<I, S> FillItem for FlowEdgeItem<I, S>
 where
     I: Instruments,
-    S: SyntaxReadingServicePort,
+    S: SyntaxReadingServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::FlowEdge;

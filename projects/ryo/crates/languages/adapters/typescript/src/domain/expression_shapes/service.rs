@@ -66,9 +66,9 @@ fn class_of(key: &ShapeKeyBuffer<'_>, child: Position) -> Option<Position> {
 impl<I, V, S, N> ExpressionShapesService<I, V, S, N>
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
-    N: NameFactsServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
 {
     /// Shape word contributed by a token, or `None` for comments, gaps, parentheses, or redundant numeric digits.
     fn token_word(
@@ -104,10 +104,12 @@ where
 impl<I, V, S, N> ExpressionShapesServicePort for ExpressionShapesService<I, V, S, N>
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
-    N: NameFactsServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
 {
+    type Instruments = I;
+
     fn expression_shape_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,

@@ -69,10 +69,12 @@ impl<I, S, N, L> BindingsService<I, S, N, L> {
 impl<I, S, N, L> BindingsServicePort for BindingsService<I, S, N, L>
 where
     I: ryo_language::Instruments,
-    S: SyntaxReadingServicePort,
-    N: NameFactsServicePort,
-    L: ScopesServicePort,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
+    L: ScopesServicePort<Instruments = I>,
 {
+    type Instruments = I;
+
     fn definitions<'a>(
         &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,

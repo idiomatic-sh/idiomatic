@@ -41,10 +41,10 @@ impl<I, V, S, L, B> BindingUseItem<I, V, S, L, B> {
 impl<I, V, S, L, B> FillItem for BindingUseItem<I, V, S, L, B>
 where
     I: Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
-    L: ScopesServicePort,
-    B: BindingsServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    L: ScopesServicePort<Instruments = I>,
+    B: BindingsServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::BindingUse;

@@ -8,6 +8,9 @@ use ryo_language::{NodeId, Position, Symbol};
 
 /// Operations over lexical environments and declared functions.
 pub(crate) trait ScopesServicePort: Clone + Send + Sync + 'static {
+    /// Recorder selected by the worker that owns this reader.
+    type Instruments: ryo_language::Instruments;
+
     /// Whether `kind` introduces a new lexical scope.
     fn opens(&self, kind: Kind) -> LexicalScope;
     /// Nearest enclosing lexical scope position (root owns itself).

@@ -27,7 +27,7 @@ impl<I, R> ResolvesItem<I, R> {
 impl<I, R> FillItem for ResolvesItem<I, R>
 where
     I: Instruments,
-    R: ResolutionsServicePort,
+    R: ResolutionsServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::Resolves;

@@ -37,8 +37,10 @@ impl<I, V> SyntaxReadingService<I, V> {
 impl<I, V> SyntaxReadingServicePort for SyntaxReadingService<I, V>
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort,
+    V: FileViewServicePort<Instruments = I>,
 {
+    type Instruments = I;
+
     fn word_sink<'w, K>(
         &self,
         words: &'w mut Dictionary<K>,

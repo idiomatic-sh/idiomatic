@@ -41,10 +41,10 @@ impl<I, V, S, N, L> StringLiteralItem<I, V, S, N, L> {
 impl<I, V, S, N, L> FillItem for StringLiteralItem<I, V, S, N, L>
 where
     I: Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
-    N: NameFactsServicePort,
-    L: ScopesServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
+    L: ScopesServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::StringLiteral;
@@ -61,7 +61,6 @@ where
             type Row = <ryo_language::StringLiteral as RelationsItem>::Row;
             let file = &*file;
             let mut word_buf = file.model.word_buf.borrow_mut();
-            // FillItem has no worker receiver. Keep its static reader explicit until that contract changes.
             let mut words = self.syntax.word_sink(words, &mut word_buf);
             for at in self.views.of_kinds(
                 file,

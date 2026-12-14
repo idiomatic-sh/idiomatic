@@ -44,8 +44,8 @@ impl<I, V, S> NameFactsService<I, V, S> {
 impl<I, V, S> NameFactsService<I, V, S>
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
 {
     /// No-substitution template literal's cooked value, decoded on its token.
     fn template(
@@ -68,9 +68,11 @@ where
 impl<I, V, S> NameFactsServicePort for NameFactsService<I, V, S>
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
 {
+    type Instruments = I;
+
     fn nodes<'a>(
         &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,

@@ -7,6 +7,9 @@ use ryo_language::{DeclarationKind, NameText, Position, Symbol};
 
 /// Operations extracting static names and syntactic roles from a TypeScript tree.
 pub(crate) trait NameFactsServicePort: Clone + Send + Sync + 'static {
+    /// Recorder selected by the worker that owns this reader.
+    type Instruments: ryo_language::Instruments;
+
     /// Direct AST node children of `at`, excluding tokens and extras.
     fn nodes<'a>(
         &'a self,

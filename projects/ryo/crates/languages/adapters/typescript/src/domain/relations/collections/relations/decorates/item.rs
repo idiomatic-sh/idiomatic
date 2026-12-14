@@ -26,7 +26,7 @@ impl<I, D> DecoratesItem<I, D> {
 impl<I, D> FillItem for DecoratesItem<I, D>
 where
     I: Instruments,
-    D: DecorationsServicePort,
+    D: DecorationsServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::Decorates;

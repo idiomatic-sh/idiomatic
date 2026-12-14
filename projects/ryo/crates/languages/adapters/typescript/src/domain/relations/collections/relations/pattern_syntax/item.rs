@@ -26,7 +26,7 @@ impl<I, T> PatternSyntaxItem<I, T> {
 impl<I, T> FillItem for PatternSyntaxItem<I, T>
 where
     I: Instruments,
-    T: PatternsServicePort,
+    T: PatternsServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::PatternSyntax;

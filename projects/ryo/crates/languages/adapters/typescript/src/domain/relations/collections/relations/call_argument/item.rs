@@ -26,7 +26,7 @@ impl<I, A> CallArgumentItem<I, A> {
 impl<I, A> FillItem for CallArgumentItem<I, A>
 where
     I: Instruments,
-    A: CallArgumentReaderServicePort,
+    A: CallArgumentReaderServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::CallArgument;

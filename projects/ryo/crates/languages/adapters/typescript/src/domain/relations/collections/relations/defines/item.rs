@@ -40,10 +40,10 @@ impl<I, V, S, N, B> DefinesItem<I, V, S, N, B> {
 impl<I, V, S, N, B> FillItem for DefinesItem<I, V, S, N, B>
 where
     I: Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
-    N: NameFactsServicePort,
-    B: BindingsServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
+    B: BindingsServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::Defines;

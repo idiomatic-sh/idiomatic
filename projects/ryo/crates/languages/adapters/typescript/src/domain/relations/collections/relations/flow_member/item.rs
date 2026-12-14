@@ -24,7 +24,7 @@ impl<I, V> FlowMemberItem<I, V> {
 impl<I, V> FillItem for FlowMemberItem<I, V>
 where
     I: Instruments,
-    V: FileViewServicePort,
+    V: FileViewServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::FlowMember;

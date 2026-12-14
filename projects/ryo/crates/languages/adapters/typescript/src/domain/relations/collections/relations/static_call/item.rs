@@ -40,10 +40,10 @@ impl<I, V, S, N, L> StaticCallItem<I, V, S, N, L> {
 impl<I, V, S, N, L> FillItem for StaticCallItem<I, V, S, N, L>
 where
     I: Instruments,
-    V: FileViewServicePort,
-    S: SyntaxReadingServicePort,
-    N: NameFactsServicePort,
-    L: ScopesServicePort,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
+    L: ScopesServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::StaticCall;

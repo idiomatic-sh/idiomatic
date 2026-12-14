@@ -26,7 +26,7 @@ impl<I, H> VisibilityItem<I, H> {
 impl<I, H> FillItem for VisibilityItem<I, H>
 where
     I: Instruments,
-    H: VisibilitiesServicePort,
+    H: VisibilitiesServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::Visibility;

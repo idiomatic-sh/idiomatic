@@ -23,7 +23,7 @@ impl<I, N> InheritsItem<I, N> {
 impl<I, N> FillItem for InheritsItem<I, N>
 where
     I: Instruments,
-    N: NameFactsServicePort,
+    N: NameFactsServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = ryo_language::Inherits;

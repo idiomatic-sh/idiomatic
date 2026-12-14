@@ -33,3 +33,22 @@ pub(crate) fn check(
     assert_eq!(rows, source.expected.rows, "{folder}");
     rows.len()
 }
+
+/// Replay the first pinned input with independent worker and storage recorders.
+pub(crate) fn check_projection<R>(
+    cases: &[crate::cases::Case<Source, usize, ()>],
+    name: &'static str,
+) where
+    R: ryo_language::RelationsItem,
+    ryo_language::CatalogMembership: From<[R; 0]>,
+{
+    let point = ryo_replay::PointProbe::new(name);
+    let reader = crate::fixtures::contracts::probe(point.worker(), point.storage());
+    let sample = (cases.first().expect("relation fixture").input)();
+    let count = check(&sample, |path, text| {
+        point
+            .verify_once(|| reader.reading::<R>(path, text))
+            .expect("worker records the projection once")
+    });
+    assert_ne!(count, 0, "a measured projection must produce rows");
+}
