@@ -416,9 +416,8 @@ then.findings = [
 id = "item-names-in-data"
 scenario = "Operator items do not reserve the same name for generic inputs or enum variants in other components."
 given.files.'crates/kernel/demo/src/catalog/item.rs' = 'impl OperatorsItem for Entry {}'
-given.files.'crates/kernel/demo/src/model/types.rs' = 'pub enum Event { Entry }'
 given.files.'crates/kernel/demo/src/model/service.rs' = '''
-use super::types::Event;
+enum Event { Entry }
 fn read<Entry>(rows: &[Entry]) { let _ = Event::Entry; }
 fn fixed(item: &crate::catalog::item::Entry) {}
 '''

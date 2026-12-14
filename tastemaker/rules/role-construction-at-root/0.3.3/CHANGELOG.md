@@ -1,6 +1,6 @@
 ## 0.3.3
 
-Keep scoped type parameters and declared enum variants distinct from concrete roles with the same name.
+Keep scoped type parameters and verified same-file enum variants distinct from concrete roles with the same name. Require lexical evidence for local imports and leave cross-file enum paths unresolved.
 
 ## 0.3.2
 
