@@ -46,6 +46,7 @@ providers/grove/
     ├── conformance.rs
     ├── routes.rs
     ├── support.rs
+    ├── support/replay.rs
     └── fixtures/
         ├── corpus/
         ├── relations/paths/expected.rs
@@ -443,6 +444,49 @@ fn succeeds() {
 ```
 
 The shared cases cover valid and incomplete text. State the expected tree, spans and recovery diagnostics independently of the parser. The runner accepts a mutable closure so each case can use the configured writer. Once all comparisons pass, the checker records the concrete subject. TM requires both calls and CI checks the passing test, checker and subject.
+
+## Replay dispatch
+
+The provider declares the same Cargo selection for every language. Bind the replay runner in the package's development dependencies when filling the scaffold.
+
+```toml
+[package.metadata.ryo.performance.component-replay]
+kind = "test"
+name = "conformance"
+```
+
+The conformance executable handles test discovery, passes selected operations to `support::run("replay", …)` and runs ordinary conformance otherwise. The selected branch returns the verdict immediately. The support arm converts the error while preserving success or failure.
+
+```rust
+// tests/conformance.rs, inside main
+if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+    return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+}
+
+// tests/support.rs, inside the match on check
+"replay" => replay::run(root.0).map_err(|error| error.to_string()),
+```
+
+The replay arm returns the verdict from `tests/support/replay.rs`. For example, a provider with a captured path classification can register it as follows.
+
+```rust
+use ryo_replay::{ReplayError, Suite};
+
+pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
+    let mut suite = Suite::from_env(std::io::stdout())?;
+    suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
+        std::path::Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
+    )?;
+    suite.finish()
+}
+```
+
+Supply the provider's `ProjectRole` binding and captured input with an independent classification. Register each additional operation before returning the suite result. TM checks the route and registration structure. The replay tools verify dispatch, the recorded operation and rejection of a wrong expected value. For CSS, run both checks from the repository root.
+
+```sh
+python3 ci/scripts/checks/component_replays.py --package idiomatic-sh-ryo-css --case project.primary_role
+python3 ci/scripts/checks/replay_audit.py --package idiomatic-sh-ryo-css --case project.primary_role
+```
 
 ## Constructor checks
 

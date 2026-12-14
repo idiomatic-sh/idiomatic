@@ -19,7 +19,8 @@ name = "ryo_{{ lang }}"
 # Bind the provider contracts and selected parser here.
 
 [dev-dependencies]
-# Bind the conformance, allocation and benchmark tools here.
+# Bind ryo_replay to the workspace replay runner.
+# Bind the allocation and benchmark tools here.
 
 [[test]]
 name = "allocation"
@@ -46,6 +47,10 @@ workspace = true
 schema = "divan-timing/v1"
 workloads = { generated_every_relation = [2500, 10000] }
 metrics = ["median-ns"]
+
+[package.metadata.ryo.performance.component-replay]
+kind = "test"
+name = "conformance"
 {% else -%}
 [package]
 name = "idiomatic-sh-ryo-{{ lang }}"
@@ -94,6 +99,10 @@ workspace = true
 schema = "divan-timing/v1"
 workloads = { generated_every_relation = [2500, 10000] }
 metrics = ["median-ns"]
+
+[package.metadata.ryo.performance.component-replay]
+kind = "test"
+name = "conformance"
 {% endif -%}
 '''
 
@@ -156,6 +165,10 @@ schema = "divan-timing/v1"
 workloads = { generated_every_relation = [2500, 10000] }
 metrics = ["median-ns"]
 
+[package.metadata.ryo.performance.component-replay]
+kind = "test"
+name = "conformance"
+
 '''
 
 [[scenarios]]
@@ -213,6 +226,10 @@ workspace = true
 schema = "divan-timing/v1"
 workloads = { generated_every_relation = [2500, 10000] }
 metrics = ["median-ns"]
+
+[package.metadata.ryo.performance.component-replay]
+kind = "test"
+name = "conformance"
 
 # More.
 '''
@@ -277,5 +294,68 @@ schema = "unrecognised"
 workloads = { generated_every_relation = [2500, 10000] }
 metrics = ["median-ns"]
 
+[package.metadata.ryo.performance.component-replay]
+kind = "test"
+name = "conformance"
+
 '''
 then.findings = [{ rule = 'language-cargo#template', path = 'Cargo.toml' }]
+
+[[scenarios]]
+id = "missing-replay-target"
+scenario = "The provider benchmark cannot replace the conformance replay target."
+given.files.'Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-demo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = true
+autobenches = false
+autotests = false
+
+[lib]
+name = "ryo_demo"
+
+[dependencies]
+strum.workspace = true
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface" }
+
+[dev-dependencies]
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
+dhat.workspace = true
+divan.workspace = true
+
+[[test]]
+name = "allocation"
+harness = false
+
+[[test]]
+name = "conformance"
+harness = false
+
+[[test]]
+name = "routes"
+harness = false
+
+[[bench]]
+name = "provider"
+path = "benchmarks/provider/bench.rs"
+harness = false
+
+[lints]
+workspace = true
+
+# Established generated parser timing identities; native CPU/RSS are not inferred from Divan.
+[package.metadata.ryo.performance]
+schema = "divan-timing/v1"
+workloads = { generated_every_relation = [2500, 10000] }
+metrics = ["median-ns"]
+
+'''
+then.findings = [
+  { rule = 'language-cargo#template', path = 'Cargo.toml' },
+  { rule = 'language-cargo#template', path = 'Cargo.toml' },
+  { rule = 'language-cargo#template', path = 'Cargo.toml' },
+]

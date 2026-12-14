@@ -1,6 +1,6 @@
 ## 0.5.29
 
-Bind the worker to caller-selected implementations through shared, statically dispatched contracts. Scaffold the shared syntax checker and run it inside the case runner for both the parser and the fake.
+Bind the worker to caller-selected implementations through shared, statically dispatched contracts. Scaffold the shared syntax checker and run it inside the case runner for both the parser and the fake. Route selected replays through conformance, declare the test selector and require a provider suite that registers a case and returns its verdict.
 
 ## 0.5.28
 

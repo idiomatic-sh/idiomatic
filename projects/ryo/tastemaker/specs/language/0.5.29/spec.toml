@@ -33,7 +33,8 @@ templates = [
   { alias = "frozen-rows", template = "language-tree", file = "tests/frozen/rows.digests", description = "The frozen row digests of the language's fixtures and corpus, checked by `tests/routes.rs`." },
   { alias = "frozen-files", template = "language-tree", file = "tests/frozen/{*file}", exclude = ["tests/frozen/rows.digests"], count = { min = 0 }, description = "Optional additional frozen digest and metadata records beside `tests/frozen/rows.digests` (such as `adapter.digests`, `completeness.tsv` and `metadata.tsv`)." },
   { alias = "support-root", template = "language-test-support", file = "tests/support.rs", description = "Required local test support root for the language provider's tests." },
-  { alias = "support-files", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/support/{*file}", count = { min = 0 }, description = "Submodules of the language provider's local test support." },
+  { template = "language-replay", file = "tests/support/replay.rs", description = "Register captured provider operations in the replay suite." },
+  { alias = "support-files", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/support/{*file}", exclude = ["tests/support/replay.rs"], count = { min = 0 }, description = "Submodules of the language provider's local test support." },
   { template = "language-tastemaker", file = "tastemaker.toml", params = { lang = { param = "lang" } }, description = "The language's own placement: the parser and tool crates it reads with, declared once." },
   { template = "language-source-allowances", file = "src/tastemaker.toml", description = "The source scope's import allowance: the library of each syntax adapter, and with them exactly the crates the language's own placement declares (`source-import-allowlist`). Placed here, so a scaffold writes it with the rest of the language." },
   { template = "language-conformance-test", file = "tests/conformance.rs", params = { lang = { param = "lang" } }, description = "The conformance row of the language contract: each answer the language gives for the catalog is held to its fixtures." },
@@ -103,13 +104,14 @@ templates = [
   { template = "language-relation-input", file = "tests/fixtures/relations/{relation}/input.*", description = "`tests/fixtures/relations/{relation}/input.*` of a language: `input.<extension>`, or `input.<file name>` for a file the language reads only by its whole name (`input.go.mod`)." },
 ]
 rules = [
+  { rule = "replay-route", include = ["tests/conformance.rs", "tests/support.rs", "tests/support/replay.rs"], description = "Route selected replay invocations to provider registration." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = ["src/domain/syntax/factory.rs"], params = { contracts = ["*ServicePort"] }, description = "Expose one constructor returning the component contract." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = [{ placed-by = "vocabulary-component-construction" }], params = { contracts = ["*ServicePort"] }, description = "Return the service port." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = [{ placed-by = "vocabulary-component-construction" }], description = "Fill each additional service constructor." },
   { rule = "idiomatic.arch/component-module@0.1.0", include = ["src/inbound/use_cases/*.rs"], params = { implementation = "use_case" }, description = "Keep the use case private." },
   { rule = "idiomatic.arch/component-module@0.1.0", include = ["src/domain/language.rs", "src/domain/syntax.rs"], params = { implementation = "service" }, description = "Keep the service implementation private." },
   { rule = "idiomatic.arch/component-module@0.1.0", include = ["src/outbound/*/adapters/*.rs"], params = { implementation = "adapter" }, description = "Keep the implementation private and expose only its crate-visible factory." },
-  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = [{ placed-by = "syntax-component-construction" }, { placed-by = "relation-rows" }, { placed-by = "language-allocation-test" }, { placed-by = "language-routes-test" }, { placed-by = "language-conformance-test" }, { placed-by = "support-root" }, { placed-by = "language-domain-extras-types" }, { placed-by = "language-domain-nodes-constants" }, { placed-by = "language-domain-nodes-vocabulary-test" }, { placed-by = "language-domain-nodes-types" }, { placed-by = "language-domain-relations-collections-relations-fixtures-contract" }, { placed-by = "language-domain-syntax-constants" }, { placed-by = "language-domain-syntax" }, { placed-by = "language-domain-syntax-service" }, { placed-by = "language-domain-syntax-service-test" }, { placed-by = "language-domain-syntax-types" }, { placed-by = "language-domain-tokens-constants" }, { placed-by = "language-domain-tokens-vocabulary-test" }, { placed-by = "language-domain-tokens-types" }, { placed-by = "language-fixtures" }, { placed-by = "language-fixtures-contract" }, { placed-by = "language-fixtures-contracts" }, { placed-by = "language-kinds" }, { placed-by = "language-fixtures-reading" }, { placed-by = "language-relations" }, { placed-by = "boundary-construction" }, { placed-by = "language-outbound-syntax-adapters-library-adapter" }, { placed-by = "language-outbound-syntax-adapters-library-adapter-test" }, { placed-by = "language-outbound-syntax-adapters-library-constants" }, { placed-by = "language-outbound-syntax-adapters-library-fixtures-oracle" }, { placed-by = "language-outbound-syntax-adapters-library-fixtures-walk" }, { placed-by = "language-outbound-syntax-adapters-library-schemas" }, { placed-by = "language-outbound-syntax-adapters-library-schemas-test" }, { placed-by = "language-outbound-syntax-adapters-library-types" }, { placed-by = "language-outbound-syntax-fixtures-contract" }, { placed-by = "language-outbound-syntax-fixtures-fake" }, { placed-by = "language-outbound-syntax-fixtures-fake-test" }, { placed-by = "language-outbound-syntax-interface" }], description = "Report each unanswered provider, adapter, vocabulary or test input at its source." },
+  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = [{ placed-by = "syntax-component-construction" }, { placed-by = "relation-rows" }, { placed-by = "language-allocation-test" }, { placed-by = "language-routes-test" }, { placed-by = "language-conformance-test" }, { placed-by = "support-root" }, { placed-by = "language-replay" }, { placed-by = "language-domain-extras-types" }, { placed-by = "language-domain-nodes-constants" }, { placed-by = "language-domain-nodes-vocabulary-test" }, { placed-by = "language-domain-nodes-types" }, { placed-by = "language-domain-relations-collections-relations-fixtures-contract" }, { placed-by = "language-domain-syntax-constants" }, { placed-by = "language-domain-syntax" }, { placed-by = "language-domain-syntax-service" }, { placed-by = "language-domain-syntax-service-test" }, { placed-by = "language-domain-syntax-types" }, { placed-by = "language-domain-tokens-constants" }, { placed-by = "language-domain-tokens-vocabulary-test" }, { placed-by = "language-domain-tokens-types" }, { placed-by = "language-fixtures" }, { placed-by = "language-fixtures-contract" }, { placed-by = "language-fixtures-contracts" }, { placed-by = "language-kinds" }, { placed-by = "language-fixtures-reading" }, { placed-by = "language-relations" }, { placed-by = "boundary-construction" }, { placed-by = "language-outbound-syntax-adapters-library-adapter" }, { placed-by = "language-outbound-syntax-adapters-library-adapter-test" }, { placed-by = "language-outbound-syntax-adapters-library-constants" }, { placed-by = "language-outbound-syntax-adapters-library-fixtures-oracle" }, { placed-by = "language-outbound-syntax-adapters-library-fixtures-walk" }, { placed-by = "language-outbound-syntax-adapters-library-schemas" }, { placed-by = "language-outbound-syntax-adapters-library-schemas-test" }, { placed-by = "language-outbound-syntax-adapters-library-types" }, { placed-by = "language-outbound-syntax-fixtures-contract" }, { placed-by = "language-outbound-syntax-fixtures-fake" }, { placed-by = "language-outbound-syntax-fixtures-fake-test" }, { placed-by = "language-outbound-syntax-interface" }], description = "Report each unanswered provider, adapter, vocabulary or test input at its source." },
   { rule = "idiomatic.arch/crate-public-surface@0.1.2", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures/**", "**/fixtures.rs"], params = { role = "provider" }, description = "Expose provider linking and registration. Keep the walk and project implementations private." },
   { rule = "idiomatic.arch/contract-type-ownership@0.1.1", include = ["src/lib.rs", "src/factory.rs", "src/settings.rs", "src/settings/**/*.rs", "src/inbound/use_cases/*/interface.rs", "src/inbound/use_cases/*/types.rs", "src/inbound/use_cases/*/errors.rs"], description = "Provider signatures and inbound contracts use public vocabulary." },
   { rule = "idiomatic.arch/factory-boundary@0.1.1", params = { contracts = ["Registered"] }, include = ["src/lib.rs", "src/factory.rs"], description = "Expose factory::new with the result type selected by the caller’s registrar." },
@@ -335,6 +337,10 @@ workspace = true
 schema = "divan-timing/v1"
 workloads = { generated_every_relation = [2500, 10000] }
 metrics = ["median-ns"]
+
+[package.metadata.ryo.performance.component-replay]
+kind = "test"
+name = "conformance"
 '''
 files.'demo/README.md' = '''
 # idiomatic-sh-ryo-demo
@@ -2326,9 +2332,29 @@ files.'demo/tests/frozen/rows.digests' = '''
 syntax_tree	0000000000000000000000000000000000000000000000000000000000000000
 '''
 files.'demo/tests/support.rs' = '''
+mod allocation;
+mod conformance;
+pub(crate) mod replay;
+mod routes;
 pub(crate) struct ManifestDir(pub(crate) &'static str);
-pub(crate) fn run(target: &str, manifest_dir: ManifestDir) -> Result<(), String> {
-    Err(format!("unbound {target} in {}", manifest_dir.0))
+
+pub(crate) fn run(check: &str, root: ManifestDir) -> Result<(), String> {
+    match check {
+        "replay" => replay::run(root.0).map_err(|error| error.to_string()),
+        "allocation" => allocation::check_allocations(root.0),
+        "conformance" => conformance::run(root.0),
+        "routes" => routes::run(root.0),
+        _ => Err(format!("unknown target {check}")),
+    }
+}
+'''
+files.'demo/tests/support/replay.rs' = '''
+use ryo_replay::{ReplayError, Suite};
+
+pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
+    let mut suite = Suite::from_env(std::io::stdout())?;
+    suite.run::<ReadCase>(std::path::Path::new(manifest_dir).join("tests/fixtures/read/case.toml"))?;
+    suite.finish()
 }
 '''
 files.'demo/tests/routes.rs' = '''
@@ -2821,9 +2847,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -3138,9 +3167,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -3444,9 +3476,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -4047,9 +4082,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 
 #[test]
@@ -4346,9 +4384,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -4865,9 +4906,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -5231,9 +5275,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -5683,9 +5730,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -6234,9 +6284,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -6592,9 +6645,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -6913,9 +6969,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -7231,9 +7290,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/README.md' = '''
@@ -7549,9 +7611,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -7823,9 +7888,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -8129,9 +8197,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -8231,6 +8302,10 @@ workspace = true
 schema = "divan-timing/v1"
 workloads = { generated_every_relation = [2500, 10000] }
 metrics = ["median-ns"]
+
+[package.metadata.ryo.performance.component-replay]
+kind = "test"
+name = "conformance"
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
@@ -8486,9 +8561,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -8846,9 +8924,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -8960,6 +9041,10 @@ workspace = true
 schema = "divan-timing/v1"
 workloads = { generated_every_relation = [2500, 10000] }
 metrics = ["median-ns"]
+
+[package.metadata.ryo.performance.component-replay]
+kind = "test"
+name = "conformance"
 '''
 given.files.'demo/README.md' = '''
 # idiomatic-sh-ryo-demo
@@ -9263,9 +9348,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -9800,9 +9888,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -10322,9 +10413,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -10852,9 +10946,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -11376,9 +11473,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -11762,9 +11862,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -12159,9 +12262,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -12533,9 +12639,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -12966,9 +13075,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -13359,9 +13471,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -13720,9 +13835,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -14108,9 +14226,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -14505,9 +14626,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -14871,9 +14995,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -15642,9 +15769,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -16414,9 +16544,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -17060,9 +17193,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -17831,9 +17967,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -18602,9 +18741,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -18923,9 +19065,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -19310,9 +19455,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -19695,9 +19843,12 @@ given.files.'demo/tests/conformance.rs' = '''
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout()).map_err(|e| e.to_string())? { return Ok(()); }
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
-        .expect("conformance checks must pass");
 }
 '''
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
@@ -19828,6 +19979,10 @@ workspace = true
 schema = "divan-timing/v1"
 workloads = { generated_every_relation = [2500, 10000] }
 metrics = ["median-ns"]
+
+[package.metadata.ryo.performance.component-replay]
+kind = "test"
+name = "conformance"
 '''
 then.only = ['idiomatic.ryo/language-test-entries']
 then.findings = [
@@ -20052,3 +20207,16 @@ pub(super) fn expected() -> Vec<Expected> { vec![syntax_tree::expected()] }
 '''
 then.only = ['idiomatic.ryo/language/language-relations#template']
 then.findings = [{ rule = 'idiomatic.ryo/language/language-relations#template', path = 'demo/src/fixtures/relations.rs' }]
+
+[[scenarios]]
+id = "unrouted-replay"
+scenario = "A conformance-only executable cannot replay selected operations."
+given.files.'demo/tests/conformance.rs' = '''
+mod support;
+fn main() {
+    support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
+        .expect("conformance checks must pass");
+}
+'''
+then.only = ["idiomatic.ryo/language/replay-route"]
+then.findings = [{ rule = "idiomatic.ryo/language/replay-route", path = "demo/tests/conformance.rs" }]

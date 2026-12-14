@@ -17,6 +17,7 @@ Reproduce a broken guarantee and add a regression where the fault lives. Fix TM 
 | CLI timings and empty concept lists | The CLI timing test lacked three required helpers. A domain or adapter with no children received a comment-only `concepts.rs`. | Corrected both scaffolds locally. On TM 0.1.6 the timing template matches and both domains omit the empty namespace. |
 | Domain benchmark scaffold wrote nothing | On TM 0.1.6 the domain proof placements all had zero minimums and no subject scaffold. A generated crate had no tests or replay dispatch. | [Domain templates](specs/domain.md#executable-evidence) now emit the named subject, both suites and the replay module. Removing the target or claiming its file under a different Cargo target trips TM. A filled example passed both replay checks. |
 | Allocation cases shared one process | Two ordinary Rust tests can start the process-wide profiler concurrently. | Each generated allocation case now runs in an isolated process. Eleven concurrent runs passed. Adding a heap allocation to one case failed only that case. |
+| Provider conformance ignored replay selection | The provider template lacked the Cargo selector and a route to the replay suite. | [Provider dispatch](specs/language.md#replay-dispatch) now generates both. Deleting the selector or dispatch failed TM. The rule also rejects a discarded result and an unconditional fallback success. A filled CSS trial passed conformance and rejected a wrong classification. |
 
 ## Improvements after Ryo
 
