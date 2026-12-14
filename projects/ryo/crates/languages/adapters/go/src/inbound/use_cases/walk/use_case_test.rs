@@ -10,7 +10,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{selected_walk, walk};
-use crate::outbound::syntax::types::SyntaxSource;
+
 use ryo_language::TreeRead as _;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
@@ -265,7 +265,7 @@ where
     }
     let summary = Reader::new(selected, QuietKit).fill(
         path,
-        SyntaxSource(b"package p\nfunc alpha() {}\n"),
+        ByteSlice::from(b"package p\nfunc alpha() {}\n".as_slice()),
         Relation::Function,
         Demand::Exists,
     )?;
@@ -324,7 +324,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::DemandColumns => {
             let summary = Reader::new(instance, QuietKit).fill(
                 SourcePath::from("sample.go"),
-                SyntaxSource(b"package p\nfunc alpha() {}\n"),
+                ByteSlice::from(b"package p\nfunc alpha() {}\n".as_slice()),
                 Relation::Function,
                 all_columns(Count::from(4_usize)),
             )?;
@@ -333,7 +333,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::DemandExists => {
             let summary = Reader::new(instance, QuietKit).fill(
                 SourcePath::from("sample.go"),
-                SyntaxSource(b"package p\nfunc alpha() {}\n"),
+                ByteSlice::from(b"package p\nfunc alpha() {}\n".as_slice()),
                 Relation::Function,
                 Demand::Exists,
             )?;
@@ -342,7 +342,9 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::GoModWalk => {
             let summary = Reader::new(instance, QuietKit).fill(
                 SourcePath::from("go.mod"),
-                SyntaxSource(b"module example.com/app\nrequire example.com/a v1.0.0\n"),
+                ByteSlice::from(
+                    b"module example.com/app\nrequire example.com/a v1.0.0\n".as_slice(),
+                ),
                 Relation::Mapping,
                 all_columns(Count::from(5_usize)),
             )?;

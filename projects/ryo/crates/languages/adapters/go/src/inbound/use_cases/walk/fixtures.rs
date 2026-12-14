@@ -1,7 +1,7 @@
 //! Test support for the per-file `walk` use case: helper visitor for exercising `WalkUseCase::walk`.
 
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::outbound::syntax::types::SyntaxSource;
+
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, CatalogMembership, ColumnNumber, ColumnSet, Count, Demand, FactAnswer,
@@ -85,7 +85,7 @@ impl<W: WalkProviderServicePort> Reader<W> {
     pub(crate) fn fill(
         &self,
         path: SourcePath<'_>,
-        source: SyntaxSource<'_>,
+        source: ByteSlice<'_>,
         relation: Relation,
         demand: Demand,
     ) -> Result<FillSummary, WalkError> {
@@ -107,7 +107,7 @@ impl<W: WalkProviderServicePort> Reader<W> {
         let request = WalkRequest {
             path,
             file: FileId::from(0_u32),
-            source: ByteSlice::from(source.0),
+            source,
             fields: FieldRequest::Wanted,
         };
         ryo_language::walk::factory::new(walk, &mut tree, &mut scratch, &mut visitor)
@@ -138,7 +138,7 @@ impl<W: WalkProviderServicePort> Reader<W> {
     {
         let result = self.fill(
             SourcePath::from(path),
-            SyntaxSource(source.as_bytes()),
+            ByteSlice::from(source.as_bytes()),
             R::relation(),
             all_columns(Count::from(R::columns().len())),
         );

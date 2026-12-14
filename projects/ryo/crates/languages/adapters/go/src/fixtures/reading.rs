@@ -1,17 +1,13 @@
 //! Exercise the production walk and catalog dispatch for a Go relation.
 
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::syntax::service::{kind_bits, kinds as syntax_kinds};
+use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::walk_with;
 use crate::inbound::use_cases::walk::fixtures::{FillSummary, Reader};
-use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
-use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{
-    ByteSlice, FileId, FileTree, Position, TreeRead as _, count_from_le_bytes, finished,
-};
+use ryo_language::walk::interface::{SyntaxOutboundPort, WalkProviderServicePort};
+use ryo_language::{ByteSlice, FileId, FileTree, Position, TreeRead as _};
 use ryo_language::{CatalogMembership, RelationsItem};
 
 /// Build the production reader with separately measured worker and storage.
@@ -45,8 +41,8 @@ where
 
 /// Bind the parser and the same projections as the provider worker.
 pub(crate) fn parser_with(
-    source: impl ryo_language::Trees + Send + Sync,
-) -> impl crate::outbound::syntax::interface::SyntaxOutboundPort {
+    source: impl ryo_language::Trees + Send + Sync + 'static,
+) -> impl SyntaxOutboundPort<QuietKit, Scratch: ryo_language::WalkScratch> {
     let grammar = crate::domain::grammar::factory::new(QuietKit);
     let (shapes, order) = crate::factory::tree_shapes(
         QuietKit,
@@ -60,15 +56,10 @@ pub(crate) fn parser_with(
 
 /// The file tree the adapter reads `bytes` into.
 pub(crate) fn tree_of(bytes: &[u8]) -> FileTree<QuietKit> {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut scratch = Default::default();
-    let mut writer = ryo_language::writer(
-        &mut tree,
-        count_from_le_bytes(syntax_kinds().count().to_le_bytes()),
-    );
-    parser_with(ryo_language::TreesService).read(SyntaxSource(bytes), &mut scratch, &mut writer);
-    let _built = finished(&mut writer);
-    tree
+    crate::outbound::syntax::fixtures::contract::tree_of(
+        &parser_with(ryo_language::TreesService),
+        bytes,
+    )
 }
 
 /// Attach the original bytes and a stable file identity.

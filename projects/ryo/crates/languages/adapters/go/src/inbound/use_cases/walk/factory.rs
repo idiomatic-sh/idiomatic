@@ -5,8 +5,8 @@ use super::use_case::{GoScratch, WalkPorts, WalkProviderService};
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::roles::interface::RolesServicePort;
 use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
+use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::walk::interface::{LanguageServicePort, WalkProviderServicePort};
 
 /// Keep the selected ports for the lifetime of this worker.
@@ -15,7 +15,7 @@ pub(crate) fn new<S, N, I, L, F, R, K, B>(
 ) -> impl WalkProviderServicePort<Instruments = I, Scratch = GoScratch<S::Scratch>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort + 'static,
+    S: SyntaxOutboundPort<I, Scratch: ryo_language::WalkScratch>,
     N: NotesPort + 'static,
     R: FillsServicePort<I>,
     B: FileViewServicePort<I> + Send + Sync + 'static,

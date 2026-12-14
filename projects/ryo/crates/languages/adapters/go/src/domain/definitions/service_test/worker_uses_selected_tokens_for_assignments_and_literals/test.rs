@@ -48,9 +48,8 @@ impl<T: crate::domain::string_token::interface::StringTokenServicePort>
 
 fn subject(source: Input) -> Value {
     use crate::inbound::use_cases::walk::fixtures::{Reader, all_columns};
-    use crate::outbound::syntax::types::SyntaxSource;
     use ryo_language::{
-        Assigns, Relation, RelationsItem as _, SourcePath, StringLiteral,
+        Assigns, ByteSlice, Relation, RelationsItem as _, SourcePath, StringLiteral,
         WalkFactoryServicePort as _,
     };
     let ordinary = crate::fixtures::contracts::walk();
@@ -70,12 +69,11 @@ fn subject(source: Input) -> Value {
     .map(|(relation, columns)| {
         let request = || all_columns(Count::from(columns));
         let path = SourcePath::from("item.go");
-        let Ok(all) = ordinary.fill(path, SyntaxSource(source.as_bytes()), relation, request())
-        else {
+        let bytes = ByteSlice::from(source.as_bytes());
+        let Ok(all) = ordinary.fill(path, bytes, relation, request()) else {
             panic!("the Go walk must read the source")
         };
-        let Ok(filtered) = raw.fill(path, SyntaxSource(source.as_bytes()), relation, request())
-        else {
+        let Ok(filtered) = raw.fill(path, bytes, relation, request()) else {
             panic!("the raw string walk must read the source")
         };
         (usize::from(all.rows), usize::from(filtered.rows))

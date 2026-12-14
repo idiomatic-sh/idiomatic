@@ -18,11 +18,10 @@ use crate::domain::syntax::service::{kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::GoPoint;
 use ryo_language::walk::interface::{
-    LanguageServicePort, WalkProviderServicePort, WalkScratch, WalkUseCase,
+    LanguageServicePort, SyntaxOutboundPort, SyntaxReadServicePort as _, WalkProviderServicePort,
+    WalkScratch, WalkUseCase,
 };
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness, Fillers,
@@ -124,7 +123,7 @@ impl<S, N, I, L, F, R, K, B> WalkProviderServicePort
     for WalkProviderService<WalkPorts<S, N, I, L, F, R, K, B>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort + 'static,
+    S: SyntaxOutboundPort<I, Scratch: WalkScratch>,
     N: NotesPort + 'static,
     R: FillsServicePort<I>,
     B: FileViewServicePort<I> + Send + Sync + 'static,
@@ -222,7 +221,7 @@ impl<S, N, I, L, F, R, K, B, V> WalkUseCase
     for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, N, I, L, F, R, K, B>>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort + 'static,
+    S: SyntaxOutboundPort<I, Scratch: WalkScratch>,
     N: NotesPort + 'static,
     R: FillsServicePort<I>,
     B: FileViewServicePort<I> + Send + Sync + 'static,
@@ -241,19 +240,18 @@ where
                 .ports
                 .instruments
                 .enter(PointName::from(GoPoint::Syntax));
-            if file_kind == GoFileKind::Module {
+            let syntax_result = if file_kind == GoFileKind::Module {
                 provider
                     .ports
                     .modfile
                     .read(request.source, &mut GoTreeWriter { builder: tree });
+                Ok(())
             } else {
-                let bytes = <&[u8]>::from(request.source);
-                provider
-                    .ports
-                    .syntax
-                    .read(SyntaxSource(bytes), &mut scratch.syntax, tree);
-            }
+                S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.syntax))
+                    .read(&request)
+            };
             provider.ports.instruments.leave(start, &[]);
+            syntax_result?;
         }
         // A role is read from the siblings, those after the element too: it is given once the tree is written.
         {

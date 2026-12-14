@@ -8,7 +8,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::fixtures::contract::{QuietKit, Walked};
 use crate::fixtures::reading::{parser_with, tree_of};
-use crate::outbound::syntax::fixtures::contract::check;
+use crate::outbound::syntax::fixtures::contract::{self, check};
 
 use ryo_language::{ElementForm, FileTree, Position, TreeRead as _, TreeText as _};
 use std::sync::{
@@ -426,7 +426,7 @@ fn check_source_reader() {
     check(&measured);
     assert_eq!(
         log.0.load(Ordering::Relaxed),
-        crate::outbound::syntax::fixtures::contract::CASES.len()
+        contract::CASES.len() + contract::REUSE.len()
     );
 }
 

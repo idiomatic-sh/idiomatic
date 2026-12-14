@@ -23,8 +23,7 @@ use crate::domain::syntax::interface::Output;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::domain::tree_shapes::interface::TreeShapesServicePort;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 
 use super::constants::{
     BYTE_ORDER_MARK, MISSING, NEEDS_COMMA, NOT_UTF8, OUTSIDE_FUNCTION, UNREADABLE, UNTERMINATED,
@@ -184,14 +183,12 @@ where
         usize::try_from(u32::from(from)).unwrap_or(usize::MAX),
         usize::try_from(u32::from(to)).unwrap_or(usize::MAX),
     );
-    let bytes = cursor.bytes;
+    let bytes: &[u8] = cursor.bytes.into();
     // The byte order mark that opens a file is white space, as `go/scanner` reads it.
     let mark = BYTE_ORDER_MARK.len_utf8();
     if at == 0
         && stop >= mark
-        && bytes
-            .0
-            .starts_with(BYTE_ORDER_MARK.encode_utf8(&mut [0; 4]).as_bytes())
+        && bytes.starts_with(BYTE_ORDER_MARK.encode_utf8(&mut [0; 4]).as_bytes())
     {
         out.token(
             Kind::Extra(Extra::Whitespace),
@@ -206,7 +203,7 @@ where
         let read = at < readable_usize;
         let limit = if read { stop.min(readable_usize) } else { stop };
         let space = |byte: &_| WHITE_SPACE.contains(byte);
-        let first = bytes.0.get(at).copied().unwrap_or(b' ');
+        let first = bytes.get(at).copied().unwrap_or(b' ');
         let kind = if !read {
             Kind::Extra(Extra::Error)
         } else if space(&first) {
@@ -216,7 +213,7 @@ where
         };
         let mut next = at + 1;
         if read {
-            while next < limit && bytes.0.get(next).is_some_and(space) == space(&first) {
+            while next < limit && bytes.get(next).is_some_and(space) == space(&first) {
                 next += 1;
             }
         } else {
@@ -297,14 +294,14 @@ where
 fn write_tree<O>(
     found: &AstPieces,
     base: Base,
-    bytes: SyntaxSource<'_>,
+    bytes: ByteSlice<'_>,
     readable: ByteIndex,
     open: &mut Vec<Offset>,
     out: &mut O,
 ) where
     O: Output,
 {
-    let length = offset(byte_index(Count::from(bytes.0.len())));
+    let length = offset(byte_index(Count::from(<&[u8]>::from(bytes).len())));
     let base = u32::try_from(base.0).unwrap_or(u32::MAX);
     let shifted = |index: ByteIndex| offset(ByteIndex(index.0.saturating_add(base)));
     let mut cursor = WriteCursor {
@@ -430,31 +427,78 @@ impl ryo_language::WalkScratch for TreeSitterScratch {
     }
 }
 
-impl<I, T, G, S, A> SyntaxOutboundPort for SyntaxTreeSitterGoAdapter<I, T, G, S, A>
+impl<I, T, G, S, A> SyntaxOutboundPort<I> for SyntaxTreeSitterGoAdapter<I, T, G, S, A>
 where
     I: ryo_language::Instruments,
-    T: Trees + Send + Sync,
-    G: GrammarAssemblyServicePort + Send + Sync,
-    S: TreeShapesServicePort + Send + Sync,
-    A: PieceOrderingServicePort + Send + Sync,
+    T: Trees + Send + Sync + 'static,
+    G: GrammarAssemblyServicePort + Send + Sync + 'static,
+    S: TreeShapesServicePort + Send + Sync + 'static,
+    A: PieceOrderingServicePort + Send + Sync + 'static,
 {
     type Scratch = TreeSitterScratch;
 
+    type Reader<'a, 'tree: 'a> = SyntaxTreeSitterGoReader<'a, 'tree, I, T, G, S, A>;
+}
+
+/// The writer and parser scratch are borrowed only for this visit.
+pub(super) struct SyntaxTreeSitterGoReader<'a, 'tree, I, T, G, S, A> {
+    /// Parser and collaborators selected by the provider.
+    worker: &'a SyntaxTreeSitterGoAdapter<I, T, G, S, A>,
+    /// Engine output for this file.
+    writer: &'a mut FileTreeWriter<'tree, I>,
+    /// Reusable parser and traversal buffers.
+    scratch: &'a mut TreeSitterScratch,
+}
+
+impl<'a, 'tree, I, T, G, S, A>
+    From<(
+        &'a SyntaxTreeSitterGoAdapter<I, T, G, S, A>,
+        &'a mut FileTreeWriter<'tree, I>,
+        &'a mut TreeSitterScratch,
+    )> for SyntaxTreeSitterGoReader<'a, 'tree, I, T, G, S, A>
+{
+    fn from(
+        (worker, writer, scratch): (
+            &'a SyntaxTreeSitterGoAdapter<I, T, G, S, A>,
+            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut TreeSitterScratch,
+        ),
+    ) -> Self {
+        Self {
+            worker,
+            writer,
+            scratch,
+        }
+    }
+}
+
+impl<I, T, G, S, A> SyntaxReadServicePort for SyntaxTreeSitterGoReader<'_, '_, I, T, G, S, A>
+where
+    I: ryo_language::Instruments,
+    T: Trees,
+    G: GrammarAssemblyServicePort,
+    S: TreeShapesServicePort,
+    A: PieceOrderingServicePort,
+{
     fn read(
-        &self,
-        text: SyntaxSource<'_>,
-        scratch: &mut Self::Scratch,
-        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
-    ) {
+        &mut self,
+        request: &ryo_language::WalkRequest<'_>,
+    ) -> Result<(), ryo_language::WalkError> {
+        let scratch = &mut *self.scratch;
+        let text = request.source;
+        let bytes: &[u8] = text.into();
         let mark = self
+            .worker
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(SyntaxTreeSitterGoAdapter.read)
             )));
-        let out = &mut GoTreeWriter { builder };
-        let readable_text = self.source.readable_text(ByteSlice::from(text.0));
+        let out = &mut GoTreeWriter {
+            builder: self.writer,
+        };
+        let readable_text = self.worker.source.readable_text(text);
         let readable = <&str>::from(readable_text.0);
         let (base, content) = match readable.strip_prefix(BYTE_ORDER_MARK) {
             Some(rest) => (Base(BYTE_ORDER_MARK.len_utf8()), rest),
@@ -472,20 +516,21 @@ where
         if let Some(go_parser) = scratch.parser.as_mut()
             && let Some(tree) = go_parser.parse(content, None)
         {
-            let concrete = self.grammar.assemble(
+            let concrete = self.worker.grammar.assemble(
                 GoText(content),
                 &mut scratch.nodes,
                 records(&tree, &mut scratch.open_concrete, &mut scratch.reports),
             );
             drop(tree);
-            self.shapes
+            self.worker
+                .shapes
                 .find_into(&concrete, &mut scratch.pieces, &mut scratch.pending);
             if concrete.nodes.capacity() <= RETAINED_CONCRETE_CAP {
                 scratch.nodes = concrete.nodes;
             } else {
                 drop(concrete);
             }
-            self.order.arrange(&mut scratch.pieces);
+            self.worker.order.arrange(&mut scratch.pieces);
         }
         let readable_len = byte_index(Count::from(readable.len()));
         write_tree(
@@ -508,14 +553,15 @@ where
                 offset(readable_len),
             );
         }
-        if readable.len() < text.0.len() {
+        if readable.len() < bytes.len() {
             out.diagnose(
                 NameText::from(NOT_UTF8),
                 offset(readable_len),
-                offset(byte_index(Count::from(text.0.len()))),
+                offset(byte_index(Count::from(bytes.len()))),
             );
         }
         say(out, base, &scratch.reports);
-        self.instruments.leave(mark, &[]);
+        self.worker.instruments.leave(mark, &[]);
+        Ok(())
     }
 }

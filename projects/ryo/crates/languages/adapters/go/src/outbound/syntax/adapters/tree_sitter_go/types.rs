@@ -3,7 +3,7 @@
 use crate::domain::grammar::types::{ByteIndex, Index, Raw};
 use crate::domain::pieces::types::AstPieces;
 use crate::domain::tree_shapes::types::ShapeVisit;
-use crate::outbound::syntax::types::SyntaxSource;
+
 use ryo_language::Offset;
 use tree_sitter::Parser;
 
@@ -73,7 +73,7 @@ pub(super) struct WriteCursor<'b> {
     /// How many bytes of the file the library read.
     pub readable: ByteIndex,
     /// The file's bytes.
-    pub bytes: SyntaxSource<'b>,
+    pub bytes: ryo_language::ByteSlice<'b>,
 }
 
 /// Per-worker reusable parser and bounded-capacity scratch buffers for `SyntaxTreeSitterGoAdapter`.
