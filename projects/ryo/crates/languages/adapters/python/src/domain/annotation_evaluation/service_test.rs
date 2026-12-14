@@ -215,7 +215,7 @@ fn check_node_index() -> Result<[EvaluationRow; 2], Failure> {
             QuietKit,
         );
         assert_eq!(redirected.has_annotation(file.table), Flag::Lowered);
-        assert!(rows(&redirected, file.table).is_empty());
+        assert_eq!(rows(&redirected, file.table), Vec::<EvaluationRow>::new());
     });
     actual.try_into().map_err(|_unexpected| ())
 }
