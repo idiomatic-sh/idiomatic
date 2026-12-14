@@ -53,13 +53,7 @@ impl LowerEnv for UnpackEnv {
     type Operators = OperatorCatalogService<Off>;
     type Expand = <crate::fixtures::Environment<Off> as LowerEnv>::Expand;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<Off>,
-        Off,
-    >;
+    type Typing = <super::kind_check::Environment<Off> as LowerEnv>::Typing;
     type Passes = PassesService<Off>;
     type Partition = ReplayPartition;
     type Instruments = Off;
