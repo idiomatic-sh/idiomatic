@@ -62,11 +62,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Looks up the canonical fixed word for each binding classification.
 fn subject(ask: Input) -> &'static str {
+    let lookups = crate::factory::model_lookups(QuietKit);
     let (bindings, _) = crate::factory::semantic_rows(
         NodeService,
-        crate::factory::lexical_facts(NodeService, QuietKit),
+        crate::factory::lexical_facts(NodeService, &lookups),
         ModelNamesService,
-        QuietKit,
+        &lookups,
     );
 
     let text = match ask {
@@ -160,13 +161,14 @@ fn check(service: &impl BindingFactsServicePort) {
 
 #[test]
 fn succeeds() {
-    let facts = crate::factory::lexical_facts(NodeService, QuietKit);
+    let lookups = crate::factory::model_lookups(QuietKit);
+    let facts = crate::factory::lexical_facts(NodeService, &lookups);
     let lookup = std::sync::Arc::new(crate::domain::lookup_path::factory::new(
         ModelLexicalService,
         ModelNamesService,
         std::sync::Arc::clone(&facts),
-        crate::domain::model_declarations::service::ModelDeclarationsService,
-        crate::domain::model_definitions::service::ModelDefinitionsService,
+        lookups.declarations,
+        lookups.definitions,
         QuietKit,
     ));
     check(&super::factory::new(

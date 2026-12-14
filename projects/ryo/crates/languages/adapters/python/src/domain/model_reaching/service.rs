@@ -5,8 +5,8 @@ use super::interface::ModelReaching;
 use super::types::{
     Binds, FlowCandidate, FlowReadState, FlowSource, MutationList, ReachModel, RegionRepeat,
 };
-use crate::domain::model_declarations::interface::ModelDeclarations;
-use crate::domain::model_definitions::interface::ModelDefinitions;
+use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
+use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
 use crate::domain::model_frames::interface::FrameLookup;
 use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_names::interface::ModelNames;
@@ -41,8 +41,8 @@ pub(crate) struct ModelReachingService<I, L, D, C, F, N> {
 impl<
     I: ryo_language::Instruments,
     L: ModelLexical,
-    D: ModelDefinitions,
-    C: ModelDeclarations,
+    D: ModelDefinitionsServicePort,
+    C: ModelDeclarationsServicePort,
     F: FrameLookup,
     N: ModelNames,
 > ModelReachingService<I, L, D, C, F, N>
@@ -145,8 +145,8 @@ impl<
 impl<
     I: ryo_language::Instruments,
     L: ModelLexical,
-    D: ModelDefinitions,
-    C: ModelDeclarations,
+    D: ModelDefinitionsServicePort,
+    C: ModelDeclarationsServicePort,
     F: FrameLookup,
     N: ModelNames,
 > ModelReaching for ModelReachingService<I, L, D, C, F, N>
@@ -359,8 +359,8 @@ impl<
 impl<
     I: ryo_language::Instruments,
     L: ModelLexical,
-    D: ModelDefinitions,
-    C: ModelDeclarations,
+    D: ModelDefinitionsServicePort,
+    C: ModelDeclarationsServicePort,
     F: FrameLookup,
     N: ModelNames,
 > super::interface::ListMutations for ModelReachingService<I, L, D, C, F, N>

@@ -1,12 +1,14 @@
 //! The `definitions` service's cases: the definitions a parsed source makes of a name in its module, in source order.
 
-use super::interface::ModelDefinitions as _;
-use super::service::ModelDefinitionsService;
+use super::interface::ModelDefinitionsServicePort;
 use super::types::DefinitionWord;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_lexical::constants::MODULE;
+use crate::domain::model_lexical::interface::ModelLexical as _;
+use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_names::interface::FindName as _;
 use crate::domain::model_names::service::ModelNamesService;
+use crate::fixtures::contract::QuietKit;
 
 use crate::domain::model_view::interface::SemanticsAccess as _;
 use crate::domain::model_view::types::ModelPart;
@@ -59,11 +61,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((source, name): Input) -> Value {
+    let lookups = crate::factory::model_lookups(QuietKit);
     let mut words = Vec::new();
     viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
         source,
         FileId::from(0),
         &mut |view| {
@@ -71,8 +72,9 @@ fn subject((source, name): Input) -> Value {
             let Some(code) = ModelNamesService.find(&model.names, NameText::from(name)) else {
                 return;
             };
-            for definition in
-                ModelDefinitionsService.definitions_of(&model.definitions, MODULE, code)
+            for definition in lookups
+                .definitions
+                .definitions_of(&model.definitions, MODULE, code)
             {
                 words.extend(
                     model
@@ -87,7 +89,59 @@ fn subject((source, name): Input) -> Value {
     Box::leak(words.into_boxed_slice())
 }
 
+/// Exercise the production port against a parsed module with known bindings.
+fn check(service: &impl ModelDefinitionsServicePort) {
+    use crate::outbound::syntax::fixtures::model_view::{IndexedModel, module};
+    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let parsed = module(crate::fixtures::contracts::REBIND, fixture.settings);
+    let indexed = IndexedModel::new(&mut fixture, &parsed);
+    let mut file = indexed.view(&mut fixture, FileId::from(0));
+    let read = file.semantics(ModelPart::Lexical);
+    let model = read.model;
+    let at = ryo_language::Position::from(5);
+    let name = ModelLexicalService.name_of(&model.lexical, at);
+    let expected = super::types::NameDefinition {
+        at,
+        name,
+        owner: MODULE,
+        kind: ryo_language::DeclarationKind::Variable,
+        word: DefinitionWord::Variable,
+        named: ryo_language::ByteSpan {
+            start: ryo_language::Offset::from(6),
+            end: ryo_language::Offset::from(7),
+        },
+    };
+    let codes = [
+        super::types::DefinitionCode(0),
+        super::types::DefinitionCode(1),
+    ];
+    assert_eq!(
+        service.definition_of(&model.definitions, at),
+        Some(&expected)
+    );
+    assert_eq!(
+        service.definitions_of(&model.definitions, MODULE, name),
+        codes
+    );
+    assert_eq!(
+        service.place_of(&model.definitions, super::types::DefinitionCode(1)),
+        at
+    );
+    let mut lexical = model.lexical.clone();
+    assert_eq!(
+        service.routed(&mut lexical, &model.definitions, read.tree),
+        super::types::Routing::Kept
+    );
+}
+
 #[test]
 fn succeeds() {
+    let declarations =
+        crate::domain::model_declarations::factory::new(ModelLexicalService, QuietKit);
+    check(&super::factory::new(
+        ModelLexicalService,
+        declarations,
+        QuietKit,
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

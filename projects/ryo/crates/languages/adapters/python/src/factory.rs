@@ -4,10 +4,8 @@ use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
 use crate::domain::literal_facts::service::LiteralWriter;
-use crate::domain::model_declarations::interface::ModelDeclarations;
 use crate::domain::model_declarations::service::ModelDeclarationsService;
 use crate::domain::model_declarations::types::DeclarationsBuilder;
-use crate::domain::model_definitions::interface::ModelDefinitions;
 use crate::domain::model_definitions::service::ModelDefinitionsService;
 use crate::domain::model_definitions::types::DefinitionsBuilder;
 use crate::domain::model_flow::service::ModelFlowService;
@@ -17,7 +15,6 @@ use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_lexical::types::LexicalBuilder;
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_reaching::service::ModelReachingService;
-use crate::domain::model_resolution::interface::ModelResolution;
 use crate::domain::model_resolution::service::ModelResolutionService;
 use crate::domain::model_resolution::types::ResolutionBuilder;
 use crate::domain::model_schedule::service::ModelScheduleService;
@@ -144,20 +141,26 @@ const fn cells() -> impl ryo_language::Cells + Send + Sync + 'static {
 }
 
 /// Assemble relation readers for an indexed file.
-pub(crate) fn direct_walk<I>(
-    instruments: I,
+pub(crate) fn direct_walk<I, L>(
+    model: &ModelLookups<I>,
     nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
-    lexical: Arc<impl LexicalFactsServicePort + Send + Sync + 'static>,
+    lexical: Arc<L>,
 ) -> crate::types::PythonWalk<
     I,
-    impl FillsServicePort<I>,
-    impl crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
+    impl FillsServicePort<I> + use<I, L>,
+    impl crate::domain::indent_region::interface::IndentRegionServicePort
+    + Send
+    + Sync
+    + 'static
+    + use<I, L>,
 >
 where
     I: Instruments,
+    L: LexicalFactsServicePort + Send + Sync + 'static,
 {
+    let instruments = model.instruments.clone();
     let literals = LiteralWriter::new(nodes, instruments.clone());
-    let readers = relation_readers(instruments.clone(), nodes, literals.clone(), lexical);
+    let readers = relation_readers(model, nodes, literals.clone(), lexical);
     crate::types::PythonWalk {
         nodes,
         indentation: crate::domain::indent_region::factory::new(
@@ -177,18 +180,23 @@ where
 }
 
 /// Select lexical projections for both the relation readers and typing forms.
-pub(crate) fn lexical_facts(
-    nodes: impl crate::domain::node::interface::NodeServicePort + Clone + Send + Sync + 'static,
-    instruments: impl Instruments,
-) -> Arc<impl LexicalFactsServicePort + Send + Sync + 'static> {
+pub(crate) fn lexical_facts<I, G>(
+    nodes: G,
+    model: &ModelLookups<I>,
+) -> Arc<impl LexicalFactsServicePort + Send + Sync + 'static + use<I, G>>
+where
+    I: Instruments,
+    G: crate::domain::node::interface::NodeServicePort + Clone + Send + Sync + 'static,
+{
+    let instruments = model.instruments.clone();
     Arc::new(crate::domain::lexical_facts::factory::new(
-        ModelLexicalService,
-        ModelNamesService,
+        model.lexical,
+        model.names,
         nodes,
         cells(),
-        ModelResolutionService,
+        model.resolution.clone(),
         crate::domain::lexical_facts::interface::LexicalVocabulary {
-            batch: crate::domain::model_names::factory::new(ModelNamesService, instruments.clone()),
+            batch: crate::domain::model_names::factory::new(model.names, instruments.clone()),
             origins: crate::domain::unresolved_names::factory::new(
                 crate::domain::unresolved_names::service::UnresolvedNamesService,
                 instruments.clone(),
@@ -203,28 +211,45 @@ pub(crate) fn lexical_facts(
 }
 
 /// Share the same lexical and binding choices between whole-file and keyed reads.
-pub(crate) fn semantic_rows(
-    nodes: impl crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static,
-    lexical: Arc<impl LexicalFactsServicePort + Send + Sync + 'static>,
-    names: impl crate::domain::model_names::interface::FindName + Clone + Send + Sync + 'static,
-    instruments: impl Instruments,
+pub(crate) fn semantic_rows<I, G, L, N>(
+    nodes: G,
+    lexical: Arc<L>,
+    names: N,
+    model: &ModelLookups<I>,
 ) -> (
     Arc<
-        impl crate::domain::binding_facts::interface::BindingFactsServicePort + Send + Sync + 'static,
+        impl crate::domain::binding_facts::interface::BindingFactsServicePort
+        + Send
+        + Sync
+        + 'static
+        + use<I, G, L, N>,
     >,
-    Arc<impl crate::domain::keyed_rows::interface::KeyedRowsServicePort + Send + Sync + 'static>,
-) {
+    Arc<
+        impl crate::domain::keyed_rows::interface::KeyedRowsServicePort
+        + Send
+        + Sync
+        + 'static
+        + use<I, G, L, N>,
+    >,
+)
+where
+    I: Instruments,
+    G: crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static,
+    L: LexicalFactsServicePort + Send + Sync + 'static,
+    N: crate::domain::model_names::interface::FindName + Clone + Send + Sync + 'static,
+{
+    let instruments = model.instruments.clone();
     let lookup = Arc::new(crate::domain::lookup_path::factory::new(
-        ModelLexicalService,
-        ModelNamesService,
+        model.lexical,
+        model.names,
         Arc::clone(&lexical),
-        ModelDeclarationsService,
-        ModelDefinitionsService,
+        model.declarations.clone(),
+        model.definitions.clone(),
         instruments.clone(),
     ));
     let bindings = Arc::new(crate::domain::binding_facts::factory::new(
-        ModelLexicalService,
-        ModelNamesService,
+        model.lexical,
+        model.names,
         Arc::clone(&lexical),
         Arc::clone(&lookup),
         instruments.clone(),
@@ -242,17 +267,18 @@ pub(crate) fn semantic_rows(
 }
 
 /// Bind every catalog reader once to the worker's instruments and projections.
-pub(crate) fn relation_readers<I>(
-    kit: I,
+pub(crate) fn relation_readers<I, L>(
+    model: &ModelLookups<I>,
     nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
     literals: <PythonSemantics as SemanticProvider<I>>::Literals,
-    lexical: Arc<impl LexicalFactsServicePort + Send + Sync + 'static>,
-) -> impl RelationReadersServicePort<I>
+    lexical: Arc<L>,
+) -> impl RelationReadersServicePort<I> + use<I, L>
 where
     I: Instruments,
+    L: LexicalFactsServicePort + Send + Sync + 'static,
 {
-    let (bindings, keyed) =
-        semantic_rows(nodes, Arc::clone(&lexical), ModelNamesService, kit.clone());
+    let kit = model.instruments.clone();
+    let (bindings, keyed) = semantic_rows(nodes, Arc::clone(&lexical), model.names, model);
     let links = crate::domain::token_links::factory::new(kit.clone());
     let layout = || crate::domain::layout_facts::factory::new(nodes, links.clone(), kit.clone());
     let children = || crate::domain::node_categories::factory::new(kit.clone());
@@ -317,7 +343,7 @@ where
         token_link: relations::token_link::factory::new(
             kit.clone(),
             nodes,
-            ModelNamesService,
+            model.names,
             links.clone(),
             layout(),
         ),
@@ -394,8 +420,9 @@ where
     <PythonSemantics as SemanticProvider<I>>::Builder: Clone + Send + Sync + 'static,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 {
-    let builder = model_builder(instruments.clone());
-    let lexical = lexical_facts(nodes, instruments.clone());
+    let model = model_lookups(instruments.clone());
+    let builder = model_builder(&model);
+    let lexical = lexical_facts(nodes, &model);
     WalkPorts {
         formats: crate::domain::format_syntax::factory::new(nodes, instruments.clone()),
         raw_fields: crate::domain::raw_format::factory::new(nodes, instruments.clone()),
@@ -404,7 +431,7 @@ where
             instruments.clone(),
         ),
         fstrings: fstrings(nodes, instruments.clone()),
-        direct: direct_walk(instruments.clone(), nodes, Arc::clone(&lexical)),
+        direct: direct_walk(&model, nodes, Arc::clone(&lexical)),
         terminals: crate::domain::terminal_facts::service::TerminalFactsService::new(
             nodes,
             instruments.clone(),
@@ -427,7 +454,7 @@ where
             nodes,
             crate::domain::string_annotations::factory::new(
                 builder.clone(),
-                ModelLexicalService,
+                model.lexical,
                 lexical,
                 crate::domain::semantic_syntax::factory::new(nodes, instruments.clone()),
                 instruments.clone(),
@@ -472,6 +499,66 @@ where
     })
 }
 
+/// Providers bound once for both the whole-file passes and the relation readers.
+type Declarations<I> = ModelDeclarationsService<I, ModelLexicalService>;
+/// Indexed definitions with the same declaration rules.
+type Definitions<I> = ModelDefinitionsService<I, ModelLexicalService, Declarations<I>>;
+/// Resolution over the worker's namespace and definition indexes.
+type Resolution<I> = ModelResolutionService<
+    I,
+    ModelLexicalService,
+    Declarations<I>,
+    Definitions<I>,
+    ModelNamesService,
+>;
+
+/// The composition root's shared model readers.
+pub(crate) struct ModelLookups<I> {
+    /// Read syntax and scope positions.
+    lexical: ModelLexicalService,
+    /// Intern and classify names.
+    names: ModelNamesService,
+    /// Redirect global and nonlocal bindings.
+    pub(crate) declarations: Declarations<I>,
+    /// Read and route indexed definitions.
+    pub(crate) definitions: Definitions<I>,
+    /// Resolve individual reads and the whole-file model.
+    pub(crate) resolution: Resolution<I>,
+    /// Recorder supplied by the worker.
+    instruments: I,
+}
+
+/// Bind a single set of lookups for all consumers on the worker.
+pub(crate) fn model_lookups<I>(instruments: I) -> ModelLookups<I>
+where
+    I: Instruments,
+{
+    let lexical = ModelLexicalService;
+    let names = ModelNamesService;
+    let declarations =
+        crate::domain::model_declarations::factory::new(lexical, instruments.clone());
+    let definitions = crate::domain::model_definitions::factory::new(
+        lexical,
+        declarations.clone(),
+        instruments.clone(),
+    );
+    let resolution = crate::domain::model_resolution::factory::new(
+        lexical,
+        declarations.clone(),
+        definitions.clone(),
+        names,
+        instruments.clone(),
+    );
+    ModelLookups {
+        lexical,
+        names,
+        declarations,
+        definitions,
+        resolution,
+        instruments,
+    }
+}
+
 impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
     type FStrings = crate::domain::standard_format_spec::service::FStringWriter<
         I,
@@ -483,53 +570,40 @@ impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
     type Builder = ModelBuilder<
         I,
         <ModelLexicalService as ModelLexical>::Builder<I, ModelLexicalService, ModelNamesService>,
-        <ModelDeclarationsService as ModelDeclarations>::Builder<
-            I,
-            ModelLexicalService,
-            ModelDeclarationsService,
-        >,
-        <ModelDefinitionsService as ModelDefinitions>::Builder<
-            I,
-            ModelLexicalService,
-            ModelDeclarationsService,
-            ModelNamesService,
-        >,
-        <ModelResolutionService as ModelResolution>::Builder<
-            I,
-            ModelLexicalService,
-            ModelResolutionService,
-        >,
-        ModelScheduleService<I, ModelLexicalService, ModelDefinitionsService>,
+        DeclarationsBuilder<I, ModelLexicalService, Declarations<I>>,
+        DefinitionsBuilder<I, ModelLexicalService, Declarations<I>, ModelNamesService>,
+        ResolutionBuilder<I, ModelLexicalService, Resolution<I>>,
+        ModelScheduleService<I, ModelLexicalService, Definitions<I>>,
         ModelFlowService<
             I,
             ModelLexicalService,
-            ModelDefinitionsService,
-            ModelDeclarationsService,
+            Definitions<I>,
+            Declarations<I>,
             ModelFramesService<I>,
             ModelReachingService<
                 I,
                 ModelLexicalService,
-                ModelDefinitionsService,
-                ModelDeclarationsService,
+                Definitions<I>,
+                Declarations<I>,
                 ModelFramesService<I>,
                 ModelNamesService,
             >,
         >,
         ModelNamesService,
-        ModelDefinitionsService,
+        Definitions<I>,
     >;
 }
 
 /// Bind all semantic stages once when linking a Python provider.
-pub(crate) fn model_builder<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::Builder
+pub(crate) fn model_builder<I>(
+    model: &ModelLookups<I>,
+) -> <PythonSemantics as SemanticProvider<I>>::Builder
 where
     I: Instruments,
 {
-    let resolution = ModelResolutionService;
-    let lexical = ModelLexicalService;
-    let declarations = ModelDeclarationsService;
-    let definitions = ModelDefinitionsService;
-    let names = ModelNamesService;
+    let instruments = model.instruments.clone();
+    let lexical = model.lexical;
+    let names = model.names;
     let frames = ModelFramesService::new(instruments.clone());
     let lexical_pass = LexicalBuilder {
         lexical,
@@ -538,18 +612,18 @@ where
     };
     let declarations_pass = DeclarationsBuilder {
         lexical,
-        declarations,
+        declarations: model.declarations.clone(),
         instruments: instruments.clone(),
     };
     let definitions_pass = DefinitionsBuilder {
         lexical,
-        declarations,
+        declarations: model.declarations.clone(),
         names,
         instruments: instruments.clone(),
     };
     let resolution_pass = ResolutionBuilder {
         lexical,
-        resolution,
+        resolution: model.resolution.clone(),
         instruments: instruments.clone(),
     };
     ModelBuilder {
@@ -557,16 +631,20 @@ where
         declarations: declarations_pass,
         definitions: definitions_pass,
         resolution: resolution_pass,
-        schedule: ModelScheduleService::new(lexical, definitions, instruments.clone()),
+        schedule: ModelScheduleService::new(
+            lexical,
+            model.definitions.clone(),
+            instruments.clone(),
+        ),
         flow: ModelFlowService::new(
             lexical,
-            definitions,
-            declarations,
+            model.definitions.clone(),
+            model.declarations.clone(),
             frames.clone(),
             ModelReachingService::new(
                 lexical,
-                definitions,
-                declarations,
+                model.definitions.clone(),
+                model.declarations.clone(),
                 frames,
                 names,
                 instruments.clone(),
@@ -574,7 +652,7 @@ where
             instruments.clone(),
         ),
         names,
-        routing: definitions,
+        routing: model.definitions.clone(),
         instruments,
     }
 }

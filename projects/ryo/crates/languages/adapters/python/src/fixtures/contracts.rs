@@ -134,12 +134,13 @@ where
 /// Select the real namespace traversal for semantic row tests.
 pub(crate) fn lookup()
 -> impl crate::domain::lookup_path::interface::LookupPathServicePort + Send + Sync + 'static {
+    let lookups = crate::factory::model_lookups(QuietKit);
     crate::domain::lookup_path::factory::new(
         crate::domain::model_lexical::service::ModelLexicalService,
         crate::domain::model_names::service::ModelNamesService,
-        crate::factory::lexical_facts(crate::domain::node::factory::new(), QuietKit),
-        crate::domain::model_declarations::service::ModelDeclarationsService,
-        crate::domain::model_definitions::service::ModelDefinitionsService,
+        crate::factory::lexical_facts(crate::domain::node::factory::new(), &lookups),
+        lookups.declarations,
+        lookups.definitions,
         QuietKit,
     )
 }

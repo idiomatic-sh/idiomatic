@@ -130,17 +130,19 @@ fn subject((source, timing): Input) -> Value {
         &mut |view| {
             let tree = view.tree;
             let model = view.semantics(ModelPart::Lexical).model;
-            crate::factory::model_builder(crate::fixtures::contract::QuietKit)
-                .schedule
-                .build(
-                    &mut schedule,
-                    ScheduleSource {
-                        lexical: &model.lexical,
-                        definitions: &model.definitions,
-                        tree,
-                        timing,
-                    },
-                );
+            crate::factory::model_builder(&crate::factory::model_lookups(
+                crate::fixtures::contract::QuietKit,
+            ))
+            .schedule
+            .build(
+                &mut schedule,
+                ScheduleSource {
+                    lexical: &model.lexical,
+                    definitions: &model.definitions,
+                    tree,
+                    timing,
+                },
+            );
         },
     );
     Box::leak(schedule.steps.iter().map(|step| step.action).collect())

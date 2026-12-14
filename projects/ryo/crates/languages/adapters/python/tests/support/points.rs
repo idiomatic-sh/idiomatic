@@ -808,13 +808,17 @@ fn exercise_semantic_passes(
     language: &crate::support::contract::FixtureLanguage<PointLog>,
     log: &PointLog,
 ) {
-    check_semantic_passes(language, log, "x = 1\nx\n", 1);
+    check_semantic_passes(language, log, "x = 1\nx\n", 1, 1, 1);
     // The nonlocal target skips middle. Rebuild definitions with its corrected owner.
     check_semantic_passes(
         language,
         log,
         "def outer():\n    x = 1\n    def middle():\n        def inner():\n            nonlocal x\n            x += 1\n            return x\n        return inner\n    return middle\n",
         2,
+        // Three functions and two assignments bind names on each pass.
+        5,
+        // Each of the three return statements reads one name.
+        3,
     );
 }
 
@@ -824,17 +828,32 @@ fn check_semantic_passes(
     log: &PointLog,
     source: &str,
     definition_passes: usize,
+    bindings: usize,
+    reads: usize,
 ) {
     let mut lexical = vec![
         "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical",
         "ryo_python::domain::model_lexical::service::LexicalBuilder.build",
         "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build",
     ];
-    lexical.extend(std::iter::repeat_n(
-        "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build",
-        definition_passes,
+    for pass in 0..definition_passes {
+        lexical.push("ryo_python::domain::model_definitions::service::DefinitionsBuilder.build");
+        lexical.extend(std::iter::repeat_n(
+            "ryo_python::domain::model_declarations::service::ModelDeclarationsService.binding_scope",
+            bindings,
+        ));
+        if pass == 0 {
+            lexical.push(
+                "ryo_python::domain::model_definitions::service::ModelDefinitionsService.routed",
+            );
+        }
+    }
+    let mut resolution =
+        vec!["ryo_python::domain::model_resolution::service::ResolutionBuilder.build"];
+    resolution.extend(std::iter::repeat_n(
+        "ryo_python::domain::model_resolution::service::ModelResolutionService.resolve",
+        reads,
     ));
-    let resolution = ["ryo_python::domain::model_resolution::service::ResolutionBuilder.build"];
     let flow = [
         "ryo_python::domain::model_schedule::service::ModelScheduleService.build",
         "ryo_python::domain::model_flow::service::FlowBuilder.build",

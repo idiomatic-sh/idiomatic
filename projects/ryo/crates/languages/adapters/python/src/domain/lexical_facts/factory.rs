@@ -4,7 +4,7 @@ use super::interface::{LexicalFactsServicePort, LexicalVocabulary};
 use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_names::interface::ModelNames;
 use crate::domain::model_names::interface::NameBatchServicePort;
-use crate::domain::model_resolution::interface::ModelResolution;
+use crate::domain::model_resolution::interface::ModelResolutionServicePort;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::qualification::interface::BuiltinWriterServicePort;
 use crate::domain::unresolved_names::interface::OriginSymbolsServicePort;
@@ -15,7 +15,7 @@ pub(crate) fn new(
     names: impl ModelNames + Send + Sync + 'static,
     nodes: impl NodeServicePort + Send + Sync + 'static,
     cells: impl ryo_language::Cells + Send + Sync + 'static,
-    resolution: impl ModelResolution + Send + Sync + 'static,
+    resolution: impl ModelResolutionServicePort + Send + Sync + 'static,
     vocabulary: LexicalVocabulary<
         impl NameBatchServicePort + Send + Sync + 'static,
         impl OriginSymbolsServicePort + Send + Sync + 'static,

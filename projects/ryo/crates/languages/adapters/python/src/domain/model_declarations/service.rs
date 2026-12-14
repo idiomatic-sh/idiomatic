@@ -1,10 +1,9 @@
 //! The `declarations` service of the model: bound whole-file pass and read operations. A `global` or a `nonlocal`
 //! routes the bindings of a name to another namespace; a deletion leaves the origin of its name unproven after it.
 
-use super::interface::{BindingScopes, ModelDeclarations};
+use super::interface::{BindingScopes, ModelDeclarationsServicePort};
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::interface::ModelLexical;
-use crate::domain::model_lexical::service::ModelLexicalService;
 
 use crate::domain::model_lexical::types::{
     LexicalModel, NameHazard, NamespaceKey, NodeClass, ScopeForm, ScopeRedirect, TypedTree,
@@ -12,41 +11,55 @@ use crate::domain::model_lexical::types::{
 use crate::domain::model_names::types::NameCode;
 use ryo_language::Position;
 
-/// The `model_declarations` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelDeclarationsService;
+/// Worker-bound declarations operations.
+#[derive(Clone, Debug)]
+pub(crate) struct ModelDeclarationsService<I, L> {
+    /// Read syntax positions and lexical scopes.
+    lexical: L,
+    /// Recorder selected by the provider.
+    instruments: I,
+}
 
-impl ModelDeclarations for ModelDeclarationsService {
-    type Builder<I: ryo_language::Instruments, L: ModelLexical, C: BindingScopes> =
-        super::types::DeclarationsBuilder<I, L, C>;
+impl<I: ryo_language::Instruments, L: ModelLexical> ModelDeclarationsService<I, L> {
+    /// Bind the worker's model readers once.
+    pub(super) const fn new(lexical: L, instruments: I) -> Self {
+        Self {
+            lexical,
+            instruments,
+        }
+    }
+}
 
+impl<I: ryo_language::Instruments, L: ModelLexical> ModelDeclarationsServicePort
+    for ModelDeclarationsService<I, L>
+{
     fn lexical_scope(
         &self,
         model: &LexicalModel,
         tree: TypedTree<'_, '_>,
         at: Position,
     ) -> Position {
-        let mut scope = ModelLexicalService.scope_at(model, at);
-        let parent = ModelLexicalService.parent_of(tree, at);
-        if ModelLexicalService.entry(&model.class, parent) == NodeClass::NamedExpr
+        let mut scope = self.lexical.scope_at(model, at);
+        let parent = self.lexical.parent_of(tree, at);
+        if self.lexical.entry(&model.class, parent) == NodeClass::NamedExpr
             && u32::from(parent).saturating_add(1) == u32::from(at)
         {
             while matches!(
-                ModelLexicalService.scope_form(ModelLexicalService.entry(&model.class, scope)),
+                self.lexical
+                    .scope_form(self.lexical.entry(&model.class, scope)),
                 Some(ScopeForm::Comprehension | ScopeForm::Generator)
             ) {
-                scope = ModelLexicalService.scope_at(model, scope);
+                scope = self.lexical.scope_at(model, scope);
             }
         }
         scope
     }
 
     fn function_around(&self, model: &LexicalModel, scope: Position) -> Position {
-        let mut around = ModelLexicalService.scope_at(model, scope);
-        while ModelLexicalService.entry(&model.class, around) != NodeClass::FunctionDef
-            && around != MODULE
+        let mut around = self.lexical.scope_at(model, scope);
+        while self.lexical.entry(&model.class, around) != NodeClass::FunctionDef && around != MODULE
         {
-            around = ModelLexicalService.scope_at(model, around);
+            around = self.lexical.scope_at(model, around);
         }
         around
     }
@@ -125,7 +138,9 @@ impl<I: ryo_language::Instruments, L: ModelLexical, C: BindingScopes>
     }
 }
 
-impl BindingScopes for ModelDeclarationsService {
+impl<I: ryo_language::Instruments, L: ModelLexical> BindingScopes
+    for ModelDeclarationsService<I, L>
+{
     fn binding_scope(
         &self,
         model: &LexicalModel,
@@ -133,6 +148,13 @@ impl BindingScopes for ModelDeclarationsService {
         at: Position,
         name: NameCode,
     ) -> Position {
-        self.redirected(model, self.lexical_scope(model, tree, at), name)
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ModelDeclarationsService.binding_scope)
+            )),
+            || self.redirected(model, self.lexical_scope(model, tree, at), name),
+        )
     }
 }

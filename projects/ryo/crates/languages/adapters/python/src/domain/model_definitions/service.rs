@@ -1,16 +1,14 @@
 //! The `definitions` service of the model: bound whole-file pass and read operations.
 
 use super::constants::NO_DEFINITION;
-use super::interface::{DefinitionRules, ModelDefinitions};
+use super::interface::{DefinitionRules, ModelDefinitionsServicePort};
 use super::types::{
     DefinitionCode, DefinitionModel, DefinitionRange, DefinitionWord, NameDefinition,
     PlacedParameter, Routing,
 };
-use crate::domain::model_declarations::interface::{BindingScopes, ModelDeclarations as _};
-use crate::domain::model_declarations::service::ModelDeclarationsService;
+use crate::domain::model_declarations::interface::{BindingScopes, ModelDeclarationsServicePort};
 use crate::domain::model_lexical::constants::{MODULE, NO_NODE, WILDCARD};
 use crate::domain::model_lexical::interface::ModelLexical;
-use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_names::interface::FindName;
 use crate::domain::syntax::constants::DOT;
 
@@ -23,64 +21,85 @@ use crate::domain::model_names::types::{NameCode, NameTable};
 use ruff_python_ast::{AnyNodeRef, Identifier, ParameterWithDefault};
 use ryo_language::{ByteSpan, Count, DeclarationKind, NameText, Offset, Position};
 
-/// The scope whose block binds the definition `definition` before any `global` or `nonlocal`: a parameter's and a type
-/// parameter's is their owner.
-fn written_in(
-    model: &LexicalModel,
-    tree: TypedTree<'_, '_>,
-    definition: &NameDefinition,
-) -> Position {
-    if matches!(
-        definition.kind,
-        DeclarationKind::Parameter | DeclarationKind::TypeParameter
-    ) {
-        definition.owner
-    } else {
-        ModelDeclarationsService.lexical_scope(model, tree, definition.at)
-    }
+/// Worker-bound definitions operations.
+#[derive(Clone, Debug)]
+pub(crate) struct ModelDefinitionsService<I, L, C> {
+    /// Read syntax positions and lexical scopes.
+    lexical: L,
+    /// Follow global and nonlocal declarations.
+    declarations: C,
+    /// Recorder selected by the provider.
+    instruments: I,
 }
 
-/// The function the `nonlocal` name `name` of the scope `scope` is bound in: the nearest enclosing function whose block binds
-/// the name, passing through a function that declares it `nonlocal` too; none when a function declares it `global` first or
-/// none binds it (the parser's error).
-fn nonlocal_target(
-    model: &LexicalModel,
-    definitions: &DefinitionModel,
-    tree: TypedTree<'_, '_>,
-    scope: Position,
-    name: NameCode,
-) -> Option<Position> {
-    let mut around = ModelDeclarationsService.function_around(model, scope);
-    while around != MODULE {
-        match ModelDeclarationsService.redirect_of(model, around, name) {
-            Some(ScopeRedirect::Global) => return None,
-            None if ModelDefinitionsService
-                .definitions_of(definitions, around, name)
-                .iter()
-                .any(|code| {
-                    definitions
-                        .all
-                        .get(usize::from(*code))
-                        .is_some_and(|found| written_in(model, tree, found) == around)
-                }) =>
-            {
-                return Some(around);
-            }
-            Some(ScopeRedirect::Nonlocal) | None => {}
+impl<I: ryo_language::Instruments, L: ModelLexical, C: ModelDeclarationsServicePort>
+    ModelDefinitionsService<I, L, C>
+{
+    /// Bind the worker's model readers once.
+    pub(super) const fn new(lexical: L, declarations: C, instruments: I) -> Self {
+        Self {
+            lexical,
+            declarations,
+            instruments,
         }
-        around = ModelDeclarationsService.function_around(model, around);
     }
-    None
+
+    /// The scope whose block binds the definition `definition` before any `global` or `nonlocal`: a parameter's and a type
+    /// parameter's is their owner.
+    fn written_in(
+        &self,
+        model: &LexicalModel,
+        tree: TypedTree<'_, '_>,
+        definition: &NameDefinition,
+    ) -> Position {
+        if matches!(
+            definition.kind,
+            DeclarationKind::Parameter | DeclarationKind::TypeParameter
+        ) {
+            definition.owner
+        } else {
+            self.declarations.lexical_scope(model, tree, definition.at)
+        }
+    }
+
+    /// The function the `nonlocal` name `name` of the scope `scope` is bound in: the nearest enclosing function whose block binds
+    /// the name, passing through a function that declares it `nonlocal` too; none when a function declares it `global` first or
+    /// none binds it (the parser's error).
+    fn nonlocal_target(
+        &self,
+        model: &LexicalModel,
+        definitions: &DefinitionModel,
+        tree: TypedTree<'_, '_>,
+        scope: Position,
+        name: NameCode,
+    ) -> Option<Position> {
+        let mut around = self.declarations.function_around(model, scope);
+        while around != MODULE {
+            match self.declarations.redirect_of(model, around, name) {
+                Some(ScopeRedirect::Global) => return None,
+                None if self
+                    .definitions_of(definitions, around, name)
+                    .iter()
+                    .any(|code| {
+                        definitions
+                            .all
+                            .get(usize::from(*code))
+                            .is_some_and(|found| self.written_in(model, tree, found) == around)
+                    }) =>
+                {
+                    return Some(around);
+                }
+                Some(ScopeRedirect::Nonlocal) | None => {}
+            }
+            around = self.declarations.function_around(model, around);
+        }
+        None
+    }
 }
 
-/// The `model_definitions` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelDefinitionsService;
-
-impl ModelDefinitions for ModelDefinitionsService {
-    type Builder<I: ryo_language::Instruments, L: ModelLexical, D: BindingScopes, N: FindName> =
-        super::types::DefinitionsBuilder<I, L, D, N>;
-
+impl<I: ryo_language::Instruments, L: ModelLexical, C: ModelDeclarationsServicePort>
+    ModelDefinitionsServicePort for ModelDefinitionsService<I, L, C>
+{
     fn definition_of<'a>(
         &self,
         model: &'a DefinitionModel,
@@ -88,7 +107,7 @@ impl ModelDefinitions for ModelDefinitionsService {
     ) -> Option<&'a NameDefinition> {
         let code = model
             .of_node
-            .get(usize::from(ModelLexicalService.index_of(at)))
+            .get(usize::from(self.lexical.index_of(at)))
             .copied()?;
         model.all.get(usize::from(code))
     }
@@ -99,34 +118,45 @@ impl ModelDefinitions for ModelDefinitionsService {
         definitions: &DefinitionModel,
         tree: TypedTree<'_, '_>,
     ) -> Routing {
-        let mut moved = Vec::new();
-        for (key, redirect) in &model.declared {
-            if *redirect != ScopeRedirect::Nonlocal {
-                continue;
-            }
-            if let Some(target) = nonlocal_target(model, definitions, tree, key.scope, key.name)
-                && target != ModelDeclarationsService.function_around(model, key.scope)
-            {
-                moved.push((*key, target));
-            }
-        }
-        if moved.is_empty() {
-            return Routing::Kept;
-        }
-        model.targets.extend(moved);
-        for number in 0..model.hazards.len() {
-            let Some(hazard) = model.hazards.get(number).copied() else {
-                continue;
-            };
-            if hazard.name != NO_NAME {
-                let scope =
-                    ModelDeclarationsService.binding_scope(model, tree, hazard.at, hazard.name);
-                if let Some(slot) = model.hazards.get_mut(number) {
-                    slot.scope = scope;
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ModelDefinitionsService.routed)
+            )),
+            || {
+                let mut moved = Vec::new();
+                for (key, redirect) in &model.declared {
+                    if *redirect != ScopeRedirect::Nonlocal {
+                        continue;
+                    }
+                    if let Some(target) =
+                        self.nonlocal_target(model, definitions, tree, key.scope, key.name)
+                        && target != self.declarations.function_around(model, key.scope)
+                    {
+                        moved.push((*key, target));
+                    }
                 }
-            }
-        }
-        Routing::Moved
+                if moved.is_empty() {
+                    return Routing::Kept;
+                }
+                model.targets.extend(moved);
+                for number in 0..model.hazards.len() {
+                    let Some(hazard) = model.hazards.get(number).copied() else {
+                        continue;
+                    };
+                    if hazard.name != NO_NAME {
+                        let scope =
+                            self.declarations
+                                .binding_scope(model, tree, hazard.at, hazard.name);
+                        if let Some(slot) = model.hazards.get_mut(number) {
+                            slot.scope = scope;
+                        }
+                    }
+                }
+                Routing::Moved
+            },
+        )
     }
 
     fn definitions_of<'a>(

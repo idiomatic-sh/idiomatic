@@ -72,10 +72,11 @@ fn subject(asked: Input) -> &'static str {
             .map(|each| each.id)
             .collect();
         let mut imports = FormImports::default();
+        let lookups = crate::factory::model_lookups(crate::fixtures::contract::QuietKit);
         let annotations = super::factory::new(
-            crate::factory::model_builder(crate::fixtures::contract::QuietKit),
+            crate::factory::model_builder(&lookups),
             crate::domain::model_lexical::service::ModelLexicalService,
-            crate::factory::lexical_facts(NodeService, crate::fixtures::contract::QuietKit),
+            crate::factory::lexical_facts(NodeService, &lookups),
             crate::domain::semantic_syntax::factory::new(
                 NodeService,
                 crate::fixtures::contract::QuietKit,
@@ -163,10 +164,11 @@ fn check(service: &impl StringAnnotationsServicePort) {
 #[test]
 fn succeeds() {
     use crate::fixtures::contract::QuietKit;
+    let lookups = crate::factory::model_lookups(QuietKit);
     check(&super::factory::new(
-        crate::factory::model_builder(QuietKit),
+        crate::factory::model_builder(&lookups),
         crate::domain::model_lexical::service::ModelLexicalService,
-        crate::factory::lexical_facts(NodeService, QuietKit),
+        crate::factory::lexical_facts(NodeService, &lookups),
         crate::domain::semantic_syntax::factory::new(NodeService, QuietKit),
         QuietKit,
     ));

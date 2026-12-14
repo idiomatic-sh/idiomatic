@@ -7,7 +7,7 @@ use crate::domain::model::types::{
     BindingAction, BindingAnnotationTiming, BindingPhase, BindingPhaseKind, BindingSchedule,
     BindingStep,
 };
-use crate::domain::model_definitions::interface::ModelDefinitions;
+use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
 use crate::domain::model_lexical::interface::ModelLexical;
 
 use crate::domain::model_lexical::constants::MODULE;
@@ -40,7 +40,7 @@ pub(crate) struct ModelScheduleService<I, L, D> {
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDefinitions>
+impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDefinitionsServicePort>
     ModelScheduleService<I, L, D>
 {
     /// Bind the provider's semantic operations and measuring kit.
@@ -572,7 +572,7 @@ impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDefinitions>
         }
     }
 }
-impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDefinitions> ModelSchedule
+impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDefinitionsServicePort> ModelSchedule
     for ModelScheduleService<I, L, D>
 {
     fn build(&self, model: &mut BindingSchedule, source: ScheduleSource<'_, '_, '_>) {

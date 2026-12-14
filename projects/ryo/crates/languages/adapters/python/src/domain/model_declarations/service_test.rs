@@ -1,12 +1,12 @@
 //! The `declarations` service's cases: where the innermost function of a parsed source binds a name.
 
-use super::interface::ModelDeclarations as _;
-use super::service::ModelDeclarationsService;
+use super::interface::ModelDeclarationsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_names::interface::FindName as _;
 use crate::domain::model_names::service::ModelNamesService;
+use crate::fixtures::contract::QuietKit;
 
 use crate::domain::model_lexical::types::{NodeClass, ScopeRedirect};
 
@@ -60,11 +60,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((source, name): Input) -> Value {
+    let lookups = crate::factory::model_lookups(QuietKit);
     let mut answer = None;
     viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
         source,
         FileId::from(0),
         &mut |view| {
@@ -76,7 +75,7 @@ fn subject((source, name): Input) -> Value {
                 .rposition(|class| *class == NodeClass::FunctionDef);
             let code = ModelNamesService.find(&model.names, NameText::from(name));
             if let (Some(function), Some(code)) = (function, code) {
-                answer = ModelDeclarationsService.redirect_of(
+                answer = lookups.declarations.redirect_of(
                     &model.lexical,
                     Position::from(u32::try_from(function).unwrap_or(u32::MAX)),
                     code,
@@ -128,11 +127,10 @@ const NAMESPACES: &[Case<Input, Where, Failure>] = &[
 ];
 
 fn bound_in((source, name): Input) -> Where {
+    let lookups = crate::factory::model_lookups(QuietKit);
     let mut answer = "";
     viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
         source,
         FileId::from(0),
         &mut |view| {
@@ -145,7 +143,7 @@ fn bound_in((source, name): Input) -> Where {
                 .rposition(|class| *class == NodeClass::FunctionDef);
             let code = ModelNamesService.find(&model.names, NameText::from(name));
             if let (Some(function), Some(code)) = (function, code) {
-                let scope = ModelDeclarationsService.redirected(
+                let scope = lookups.declarations.redirected(
                     &model.lexical,
                     Position::from(u32::try_from(function).unwrap_or(u32::MAX)),
                     code,
@@ -165,8 +163,48 @@ fn bound_in((source, name): Input) -> Where {
     Box::leak(answer.to_owned().into_boxed_str())
 }
 
+/// Exercise the production port against a parsed module with known bindings.
+fn check(service: &impl ModelDeclarationsServicePort) {
+    use crate::outbound::syntax::fixtures::model_view::{IndexedModel, module};
+    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let parsed = module("def f():\n    global x\n    x = 1\n", fixture.settings);
+    let indexed = IndexedModel::new(&mut fixture, &parsed);
+    let mut file = indexed.view(&mut fixture, FileId::from(0));
+    let read = file.semantics(ModelPart::Lexical);
+    let model = read.model;
+    let function = Position::from(1);
+    let at = Position::from(
+        u32::try_from(
+            model
+                .lexical
+                .class
+                .iter()
+                .rposition(|class| *class == NodeClass::Name)
+                .expect("assignment target"),
+        )
+        .expect("position"),
+    );
+    let name = ModelLexicalService.name_of(&model.lexical, at);
+    let module = crate::domain::model_lexical::constants::MODULE;
+    assert_eq!(
+        service.lexical_scope(&model.lexical, read.tree, at),
+        function
+    );
+    assert_eq!(service.function_around(&model.lexical, function), module);
+    assert_eq!(
+        service.redirect_of(&model.lexical, function, name),
+        Some(ScopeRedirect::Global)
+    );
+    assert_eq!(service.redirected(&model.lexical, function, name), module);
+    assert_eq!(
+        service.binding_scope(&model.lexical, read.tree, at, name),
+        module
+    );
+}
+
 #[test]
 fn succeeds() {
+    check(&super::factory::new(ModelLexicalService, QuietKit));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     run(NAMESPACES, Word::Succeeds, |input| Ok(bound_in(input)));
 }

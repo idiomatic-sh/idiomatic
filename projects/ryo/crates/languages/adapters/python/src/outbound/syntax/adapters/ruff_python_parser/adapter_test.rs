@@ -300,10 +300,11 @@ fn annotations(
 + Sync
 + 'static {
     let nodes = crate::domain::node::factory::new();
+    let lookups = crate::factory::model_lookups(kit.clone());
     crate::domain::string_annotations::factory::new(
-        crate::factory::model_builder(kit.clone()),
+        crate::factory::model_builder(&lookups),
         crate::domain::model_lexical::service::ModelLexicalService,
-        crate::factory::lexical_facts(nodes, kit.clone()),
+        crate::factory::lexical_facts(nodes, &lookups),
         crate::domain::semantic_syntax::factory::new(nodes, kit.clone()),
         kit,
     )

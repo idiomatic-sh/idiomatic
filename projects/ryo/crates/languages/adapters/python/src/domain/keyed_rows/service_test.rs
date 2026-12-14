@@ -52,11 +52,12 @@ fn reader(
     names: impl FindName + Clone + Send + Sync + 'static,
     instruments: impl ryo_language::Instruments,
 ) -> Arc<impl KeyedRowsServicePort> {
+    let lookups = crate::factory::model_lookups(instruments);
     crate::factory::semantic_rows(
         NodeService,
-        crate::factory::lexical_facts(NodeService, instruments.clone()),
+        crate::factory::lexical_facts(NodeService, &lookups),
         names,
-        instruments,
+        &lookups,
     )
     .1
 }
@@ -185,13 +186,14 @@ fn check(service: &impl KeyedRowsServicePort) {
 
 #[test]
 fn succeeds() {
-    let facts = crate::factory::lexical_facts(NodeService, QuietKit);
+    let lookups = crate::factory::model_lookups(QuietKit);
+    let facts = crate::factory::lexical_facts(NodeService, &lookups);
     let lookup = Arc::new(crate::domain::lookup_path::factory::new(
         ModelLexicalService,
         ModelNamesService,
         Arc::clone(&facts),
-        crate::domain::model_declarations::service::ModelDeclarationsService,
-        crate::domain::model_definitions::service::ModelDefinitionsService,
+        lookups.declarations,
+        lookups.definitions,
         QuietKit,
     ));
     let bindings = Arc::new(crate::domain::binding_facts::factory::new(

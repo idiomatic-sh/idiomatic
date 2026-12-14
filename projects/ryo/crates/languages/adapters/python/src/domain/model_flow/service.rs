@@ -7,8 +7,8 @@ use super::types::{
     FlowContext, FlowEvent, FlowEventKind, FlowModel, FlowRead, FlowShadow, FlowState, FlowUse,
     KeyPlace, ShadowForm, UseForm,
 };
-use crate::domain::model_declarations::interface::ModelDeclarations;
-use crate::domain::model_definitions::interface::ModelDefinitions;
+use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
+use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
 use crate::domain::model_frames::interface::{FrameTraversal as _, ModelFrames};
 use crate::domain::model_frames::types::FrameAction;
 use crate::domain::model_lexical::interface::ModelLexical;
@@ -45,8 +45,8 @@ pub(crate) struct ModelFlowService<I, L, D, C, F, R> {
 impl<
     I: ryo_language::Instruments,
     L: ModelLexical,
-    D: ModelDefinitions,
-    C: ModelDeclarations,
+    D: ModelDefinitionsServicePort,
+    C: ModelDeclarationsServicePort,
     F: ModelFrames,
     R: ModelReaching,
 > ModelFlowService<I, L, D, C, F, R>
@@ -374,8 +374,8 @@ impl<
 impl<
     I: ryo_language::Instruments,
     L: ModelLexical,
-    D: ModelDefinitions,
-    C: ModelDeclarations,
+    D: ModelDefinitionsServicePort,
+    C: ModelDeclarationsServicePort,
     F: ModelFrames,
     R: ModelReaching,
 > ModelFlow for ModelFlowService<I, L, D, C, F, R>
@@ -423,8 +423,8 @@ impl<
 impl<
     I: ryo_language::Instruments,
     L: ModelLexical,
-    D: ModelDefinitions,
-    C: ModelDeclarations,
+    D: ModelDefinitionsServicePort,
+    C: ModelDeclarationsServicePort,
     F: ModelFrames,
     R: ModelReaching,
 > super::interface::BuildFlow for ModelFlowService<I, L, D, C, F, R>

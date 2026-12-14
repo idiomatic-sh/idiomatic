@@ -6,8 +6,8 @@
 //! over the semantic model, for the walk's fillers. The walk's contract holds the two to the same rows.
 use super::interface::LookupPathServicePort;
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
-use crate::domain::model_declarations::interface::ModelDeclarations;
-use crate::domain::model_definitions::interface::ModelDefinitions;
+use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
+use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
 use crate::domain::model_flow::types::{FlowContext, FlowRead};
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::interface::ModelLexical;
@@ -40,8 +40,8 @@ impl<
     L: ModelLexical,
     N: ModelNames,
     P: LexicalFactsServicePort,
-    D: ModelDeclarations,
-    A: ModelDefinitions,
+    D: ModelDeclarationsServicePort,
+    A: ModelDefinitionsServicePort,
 > LookupPathService<I, L, N, P, D, A>
 {
     /// Bind the selected collaborators and recorder for this worker.
@@ -165,8 +165,8 @@ impl<
     L: ModelLexical,
     N: ModelNames,
     P: LexicalFactsServicePort,
-    D: ModelDeclarations,
-    A: ModelDefinitions,
+    D: ModelDeclarationsServicePort,
+    A: ModelDefinitionsServicePort,
 > LookupPathServicePort for LookupPathService<I, L, N, P, D, A>
 {
     fn context_word(&self, context: FlowContext) -> NameText<'static> {

@@ -225,13 +225,14 @@ fn check(service: &impl LookupPathServicePort) {
 
 #[test]
 fn succeeds() {
-    let facts = crate::factory::lexical_facts(NodeService, QuietKit);
+    let lookups = crate::factory::model_lookups(QuietKit);
+    let facts = crate::factory::lexical_facts(NodeService, &lookups);
     check(&super::factory::new(
         ModelLexicalService,
         ModelNamesService,
         facts,
-        crate::domain::model_declarations::service::ModelDeclarationsService,
-        crate::domain::model_definitions::service::ModelDefinitionsService,
+        lookups.declarations,
+        lookups.definitions,
         QuietKit,
     ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));

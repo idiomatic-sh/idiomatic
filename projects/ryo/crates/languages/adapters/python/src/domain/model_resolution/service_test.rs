@@ -1,10 +1,11 @@
 //! The `resolution` service's cases: the one definition the static rule gives the last name a parsed source reads.
 
-use super::interface::ModelResolution as _;
-use super::service::ModelResolutionService;
+use super::interface::ModelResolutionServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::model_definitions::interface::ModelDefinitions as _;
-use crate::domain::model_definitions::service::ModelDefinitionsService;
+use crate::domain::model_definitions::interface::ModelDefinitionsServicePort as _;
+use crate::domain::model_lexical::interface::ModelLexical as _;
+use crate::domain::model_lexical::service::ModelLexicalService;
+use crate::fixtures::contract::QuietKit;
 
 use crate::domain::model_lexical::types::{NameUse, NodeClass};
 use crate::domain::model_view::interface::SemanticsAccess as _;
@@ -49,11 +50,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
+    let lookups = crate::factory::model_lookups(QuietKit);
     let mut answer = None;
     viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
         source,
         ryo_language::file_id_from_le_bytes((0_u32).to_le_bytes()),
         &mut |view| {
@@ -64,19 +64,63 @@ fn subject(source: Input) -> Value {
             });
             answer = last
                 .and_then(|number| {
-                    ModelResolutionService.resolved_at(
+                    lookups.resolution.resolved_at(
                         &model.resolution,
                         Position::from(u32::try_from(number).unwrap_or(u32::MAX)),
                     )
                 })
-                .and_then(|found| ModelDefinitionsService.definition_of(&model.definitions, found))
+                .and_then(|found| lookups.definitions.definition_of(&model.definitions, found))
                 .map(|definition| u32::from(definition.named.start));
         },
     );
     answer
 }
 
+/// Exercise the production port against a parsed module with known bindings.
+fn check(service: &impl ModelResolutionServicePort) {
+    use crate::outbound::syntax::fixtures::model_view::{IndexedModel, module};
+    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let parsed = module(crate::fixtures::contracts::REBIND, fixture.settings);
+    let indexed = IndexedModel::new(&mut fixture, &parsed);
+    let mut file = indexed.view(&mut fixture, ryo_language::FileId::from(0));
+    let read = file.semantics(ModelPart::Resolution);
+    let model = read.model;
+    let at = Position::from(8);
+    let name = ModelLexicalService.name_of(&model.lexical, at);
+    let binding = Some(Position::from(5));
+    assert_eq!(service.resolved_at(&model.resolution, at), binding);
+    assert_eq!(
+        service.resolve(&model.definitions, &model.lexical, read.tree, at, name),
+        binding
+    );
+    assert_eq!(
+        service.proof_of(
+            &model.definitions,
+            &model.lexical,
+            &model.names,
+            at,
+            name,
+            binding
+        ),
+        super::types::OriginProof::Proven
+    );
+}
+
 #[test]
 fn succeeds() {
+    let declarations =
+        crate::domain::model_declarations::factory::new(ModelLexicalService, QuietKit);
+    let definitions = crate::domain::model_definitions::factory::new(
+        ModelLexicalService,
+        declarations.clone(),
+        QuietKit,
+    );
+    check(&super::factory::new(
+        ModelLexicalService,
+        declarations,
+        definitions,
+        crate::domain::model_names::service::ModelNamesService,
+        QuietKit,
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

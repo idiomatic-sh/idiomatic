@@ -54,7 +54,8 @@ fn subject(source: Input) -> usize {
     let mut count = 0_usize;
     viewed(&mut fixture, source, FileId::from(0_u32), &mut |view| {
         let mut sink = ScopeSink::default();
-        crate::factory::lexical_facts(NodeService, QuietKit).scope_rows(view, &mut sink);
+        crate::factory::lexical_facts(NodeService, &crate::factory::model_lookups(QuietKit))
+            .scope_rows(view, &mut sink);
         count = sink.0.len();
     });
     count
@@ -220,6 +221,7 @@ fn check(service: &impl LexicalFactsServicePort) {
 
 #[test]
 fn succeeds() {
+    let lookups = crate::factory::model_lookups(QuietKit);
     let vocabulary = super::interface::LexicalVocabulary {
         batch: crate::domain::model_names::factory::new(ModelNamesService, QuietKit),
         origins: crate::domain::unresolved_names::factory::new(
@@ -236,7 +238,7 @@ fn succeeds() {
         ModelNamesService,
         NodeService,
         ryo_language::CellsService,
-        crate::domain::model_resolution::service::ModelResolutionService,
+        lookups.resolution,
         vocabulary,
         QuietKit,
     ));
@@ -250,7 +252,10 @@ fn succeeds() {
 fn unknown_path_in_the_qualified_name_reader() {
     const POINT: &str = "ryo_python::domain::unresolved_names::service::OriginSymbols.unknown_path";
     let point = ryo_replay::PointProbe::new(POINT);
-    let service = crate::factory::lexical_facts(NodeService, point.worker().at_point(POINT));
+    let service = crate::factory::lexical_facts(
+        NodeService,
+        &crate::factory::model_lookups(point.worker().at_point(POINT)),
+    );
     let mut words = ryo_language::Dictionaries::layer(
         &ryo_language::DictionaryFactory::new(point.storage()),
         &ryo_language::FrozenDictionary::default(),
@@ -268,7 +273,8 @@ fn unknown_path_in_the_qualified_name_reader() {
 
 /// A keyed lookup does not require the whole-file resolution pass.
 fn single_resolution_works_before_the_resolution_pass() {
-    let service = crate::factory::lexical_facts(NodeService, QuietKit);
+    let service =
+        crate::factory::lexical_facts(NodeService, &crate::factory::model_lookups(QuietKit));
     let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
     let parsed = module(REBIND, fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);

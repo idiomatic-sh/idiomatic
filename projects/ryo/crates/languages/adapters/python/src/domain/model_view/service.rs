@@ -5,7 +5,7 @@ use super::interface::{BuildModel, ModelView};
 use super::types::{Built, ModelPart, ModelRead, PartState, SemanticModel};
 use crate::domain::model_declarations::interface::BuildDeclarations;
 use crate::domain::model_definitions::interface::BuildDefinitions;
-use crate::domain::model_definitions::interface::ModelDefinitions;
+use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
 
 use crate::domain::model_flow::interface::ModelFlow;
 use crate::domain::model_lexical::interface::BuildLexical;
@@ -49,7 +49,7 @@ impl<
     S: ModelSchedule,
     F: ModelFlow,
     N: ModelNames,
-    A: ModelDefinitions,
+    A: ModelDefinitionsServicePort,
 > BuildModel for super::types::ModelBuilder<I, L, C, D, R, S, F, N, A>
 {
     type Instruments = I;

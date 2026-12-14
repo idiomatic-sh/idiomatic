@@ -201,8 +201,10 @@ fn subject(input: Input) -> Value {
         FileId::from(0),
         &mut |view| {
             for part in parts {
-                crate::factory::model_builder(crate::fixtures::contract::QuietKit)
-                    .built(&mut model, &mut state, *part, view.tree);
+                crate::factory::model_builder(&crate::factory::model_lookups(
+                    crate::fixtures::contract::QuietKit,
+                ))
+                .built(&mut model, &mut state, *part, view.tree);
             }
         },
     );
@@ -211,6 +213,7 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    nested_lookups();
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
@@ -302,7 +305,7 @@ fn with_schedule(
     let mut state = Built::default();
     let calls = std::cell::Cell::new(0);
     let probe = FlowProbe::default();
-    let bound = crate::factory::model_builder(probe.clone());
+    let bound = crate::factory::model_builder(&crate::factory::model_lookups(probe.clone()));
     let custom = ModelBuilder {
         lexical: bound.lexical,
         declarations: bound.declarations,
@@ -324,7 +327,7 @@ fn with_schedule(
         &mut |view| {
             let mut standard = SemanticModel::default();
             let mut original = Built::default();
-            crate::factory::model_builder(QuietKit).built(
+            crate::factory::model_builder(&crate::factory::model_lookups(QuietKit)).built(
                 &mut standard,
                 &mut original,
                 ModelPart::Flow,
@@ -375,6 +378,7 @@ impl crate::domain::model_resolution::interface::ResolveName for SelectedPositio
 }
 
 /// Track the exact reader selected by each pass, without changing the parser's data.
+#[derive(Clone, Copy)]
 struct LexicalProbe<'a>(&'a std::cell::Cell<usize>);
 
 impl ModelLexical for LexicalProbe<'_> {
@@ -384,6 +388,7 @@ impl ModelLexical for LexicalProbe<'_> {
         N: crate::domain::model_names::interface::InternNames,
     > = crate::domain::model_lexical::types::LexicalBuilder<I, L, N>;
     fn index_of(&self, at: Position) -> Count {
+        self.0.set(self.0.get().saturating_add(1));
         ModelLexicalService.index_of(at)
     }
     fn id_of<'a>(&self, node: impl Into<AnyNodeRef<'a>>) -> Position {
@@ -454,7 +459,7 @@ fn with_lookups() -> Value {
     let declarations = std::cell::Cell::new(0);
     let definitions = std::cell::Cell::new(0);
     let resolution = std::cell::Cell::new(0);
-    let bound = crate::factory::model_builder(QuietKit);
+    let bound = crate::factory::model_builder(&crate::factory::model_lookups(QuietKit));
     let custom = super::types::ModelBuilder {
         lexical: bound.lexical,
         declarations: DeclarationsBuilder {
@@ -513,4 +518,70 @@ fn with_lookups() -> Value {
             .any(|definition| definition.name == NameCode(47))
     );
     (state, model.schedule.steps.len())
+}
+
+/// The whole-file pass can use ordinary traversal while each nested lookup uses its own reader.
+fn nested_lookups() {
+    use crate::domain::model_declarations::interface::BindingScopes as _;
+    use crate::domain::model_definitions::interface::ModelDefinitionsServicePort as _;
+    use crate::domain::model_names::service::ModelNamesService;
+    use crate::domain::model_resolution::interface::ResolveName as _;
+    use crate::domain::model_view::interface::SemanticsAccess as _;
+    use crate::fixtures::contract::QuietKit;
+    use crate::outbound::syntax::fixtures::model_view::{IndexedModel, module};
+    use std::cell::Cell;
+    const POINT: &str =
+        "ryo_python::domain::model_resolution::service::ModelResolutionService.resolve";
+
+    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let parsed = module(crate::fixtures::contracts::REBIND, fixture.settings);
+    let indexed = IndexedModel::new(&mut fixture, &parsed);
+    let mut file = indexed.view(&mut fixture, FileId::from(0));
+    let read = file.semantics(ModelPart::Lexical);
+    let lexical = &read.model.lexical;
+    let name = ModelLexicalService.name_of(lexical, Position::from(8));
+    let target = Position::from(5);
+    let scopes = Cell::new(0);
+    let positions = Cell::new(0);
+    let reads = Cell::new(0);
+    let declarations =
+        crate::domain::model_declarations::factory::new(LexicalProbe(&scopes), QuietKit);
+    assert_eq!(
+        declarations.binding_scope(lexical, read.tree, target, name),
+        Position::from(0)
+    );
+    assert!(scopes.get() > 0);
+
+    let definitions = crate::domain::model_definitions::factory::new(
+        LexicalProbe(&positions),
+        declarations.clone(),
+        QuietKit,
+    );
+    let found = definitions
+        .definition_of(&read.model.definitions, target)
+        .expect("second assignment");
+    assert_eq!(u32::from(found.named.start), 6);
+    assert_eq!(positions.get(), 1);
+
+    let point = ryo_replay::PointProbe::new(POINT);
+    let resolution = crate::domain::model_resolution::factory::new(
+        LexicalProbe(&reads),
+        declarations,
+        definitions,
+        ModelNamesService,
+        point.worker().at_point(POINT),
+    );
+    let result = point
+        .verify_once(|| {
+            resolution.resolve(
+                &read.model.definitions,
+                lexical,
+                read.tree,
+                Position::from(8),
+                name,
+            )
+        })
+        .expect("one recorded lookup");
+    assert_eq!(result, Some(target));
+    assert!(reads.get() > 0);
 }

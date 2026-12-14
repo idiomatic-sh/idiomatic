@@ -11,7 +11,7 @@ use crate::domain::model_definitions::types::{DefinitionWord, NameDefinition};
 use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_names::interface::ModelNames;
 use crate::domain::model_names::interface::NameBatchServicePort;
-use crate::domain::model_resolution::interface::ModelResolution;
+use crate::domain::model_resolution::interface::ModelResolutionServicePort;
 use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::name_facts::constants as refinements;
 use crate::domain::node::interface::NodeServicePort;
@@ -102,7 +102,7 @@ impl<
     N: ModelNames,
     G: NodeServicePort,
     C: Cells,
-    R: ModelResolution,
+    R: ModelResolutionServicePort,
     W: NameBatchServicePort,
     U: OriginSymbolsServicePort,
     Q: BuiltinWriterServicePort,
@@ -218,7 +218,7 @@ impl<
     N: ModelNames,
     G: NodeServicePort,
     C: Cells,
-    R: ModelResolution,
+    R: ModelResolutionServicePort,
     W: NameBatchServicePort,
     U: OriginSymbolsServicePort,
     Q: BuiltinWriterServicePort,

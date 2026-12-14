@@ -1,15 +1,11 @@
 //! The `model_declarations` concept's interface.
 
-use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::{LexicalModel, ScopeRedirect, TypedTree};
 use crate::domain::model_names::types::NameCode;
 use ryo_language::Position;
 
 /// The `model_declarations` concept interface.
-pub(crate) trait ModelDeclarations: BindingScopes {
-    /// Whole-file declaration pass. Its lexical input controls statement traversal, separate from binding lookup.
-    type Builder<I: ryo_language::Instruments, L: ModelLexical, C: BindingScopes>: BuildDeclarations;
-
+pub(crate) trait ModelDeclarationsServicePort: BindingScopes {
     /// The scope whose namespace the node `at` binds in, before any `global` or `nonlocal`: a named expression's target binds
     /// outside the comprehensions around it.
     #[must_use = "returns a value that should be used by the caller"]

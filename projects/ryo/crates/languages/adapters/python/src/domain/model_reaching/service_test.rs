@@ -39,6 +39,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
+    let lookups = crate::factory::model_lookups(crate::fixtures::contract::QuietKit);
     let mut reach = ReachModel::default();
     viewed(
         &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
@@ -51,8 +52,8 @@ fn subject(source: Input) -> Value {
             let model = view.semantics(ModelPart::Flow).model;
             crate::domain::model_reaching::service::ModelReachingService::new(
                 crate::domain::model_lexical::service::ModelLexicalService,
-                crate::domain::model_definitions::service::ModelDefinitionsService,
-                crate::domain::model_declarations::service::ModelDeclarationsService,
+                lookups.definitions.clone(),
+                lookups.declarations.clone(),
                 crate::domain::model_frames::service::ModelFramesService::new(
                     crate::fixtures::contract::QuietKit,
                 ),
