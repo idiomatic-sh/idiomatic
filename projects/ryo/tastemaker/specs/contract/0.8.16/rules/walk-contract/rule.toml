@@ -4,7 +4,7 @@ params = { trait = { type = "string", description = "The inbound trait assigned 
 query = '''
 param trait: string;
 param role: string;
-let required = select path as file from "filesystem.file" where $trait = "ryo_language::walk::interface::WalkUseCase" or ($role = "list" and matches(path, "\A(?:.*/use_cases/[^/]+/)?readers(?:\.rs\z|/)"));
+let required = select path as file from "filesystem.file" where $trait = "ryo_language::walk::interface::WalkUseCase" or ($role = "list" and matches(path, "\A(?:(?:.*/)?use_cases/[^/]+/)?readers(?:\.rs|/.*\.rs)\z"));
 emit required subject "file" key("file");
 '''
 [diagnostic]
@@ -53,3 +53,16 @@ id = "partial"
 scenario = "Even a non-Rust file keeps the walk scope visible."
 given.files.'partial/notes.txt' = ''
 then.findings = [{ path = "partial/notes.txt" }]
+
+[[scenarios]]
+id = "project-documentation"
+scenario = "A non-source file cannot declare a project reader."
+given.params = { trait = "ryo_language::project::interface::ProjectUseCase", role = "list" }
+given.files.'use_cases/project/readers/README.md' = ''
+
+[[scenarios]]
+id = "relative"
+scenario = "A project reader activates its list from a relative use-cases root."
+given.params = { trait = "ryo_language::project::interface::ProjectUseCase", role = "list" }
+given.files.'use_cases/project/readers/format.rs' = ''
+then.findings = [{ path = "use_cases/project/readers/format.rs" }]

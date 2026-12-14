@@ -21874,3 +21874,11 @@ given.files.'demo/src/fixtures/relations/syntax_tree.rs' = 'include!("../../../t
 given.files.'demo/tests/fixtures/relations/paths/expected.rs' = 'pub(super) fn expected() -> Expected { rows() }'
 then.only = ["idiomatic.ryo/provider-fixture-owners"]
 then.findings = [{ rule = "idiomatic.ryo/provider-fixture-owners", path = "demo/src/fixtures/relations/syntax_tree.rs" }]
+
+[[scenarios]]
+id = "deleted-walk-scope"
+scenario = "Deleting every file in the walk use case fails the parent contract count."
+given.at = "other"
+given.files.'other/src/inbound/use_cases/walk.rs' = 'pub(crate) mod readers;'
+then.only = ["idiomatic.ryo/contract(walk-contract)#count"]
+then.findings = [{ rule = "idiomatic.ryo/contract(walk-contract)#count", path = "other" }]
