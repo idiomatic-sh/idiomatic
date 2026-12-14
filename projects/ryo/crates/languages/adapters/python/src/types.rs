@@ -56,7 +56,7 @@ macro_rules! readers {
             /// String token projection shared with the source-based grammars.
             pub(crate) literals: <PythonSemantics as SemanticProvider<I>>::Literals,
             $(
-                #[doc = concat!("Reader for ", stringify!($relation), ".")]
+                /// Reader bound to the worker for this relation.
                 pub(crate) $name: <PythonSemantics as SemanticProvider<I>>::$relation,
             )*
         }
@@ -64,7 +64,7 @@ macro_rules! readers {
         /// Static type selection for the linked provider's semantic stages.
         pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
             $(
-                #[doc = concat!("Reader for ", stringify!($relation), ".")]
+                /// Reader implementation selected at worker construction.
                 type $relation: for<'f> ryo_language::$contract<
                     Instruments = I,
                     File<'f> = IndexedFile<'f, I>,

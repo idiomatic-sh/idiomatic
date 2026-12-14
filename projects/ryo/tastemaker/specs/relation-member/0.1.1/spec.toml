@@ -1,7 +1,7 @@
 description = "One language relation and its local, independently checked examples."
 why = "A relation is discovered by directory. Give each implementation one caller-bound factory and a sibling proof in addition to its typed fixture and replay checks."
 templates = [
-  { template = "factory", file = "factory.rs", description = "Bind the caller's instruments and dependencies once." },
+  { alias = "component-construction", template = "factory", file = "factory.rs", description = "Bind the caller's instruments and dependencies once." },
   { template = "implementation", file = "item.rs", description = "Implement this relation through the provider contract." },
   { template = "proof", file = "item_test.rs", description = "Check independent expected rows and the shared behavior." },
   { template = "idiomatic.arch/constants@0.1.0", file = "constants.rs", count = { min = 0 }, description = "A relation may have no constants of its own." },

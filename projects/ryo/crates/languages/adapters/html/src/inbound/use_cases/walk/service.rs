@@ -18,7 +18,7 @@ macro_rules! readers {
         /// Readers chosen by the caller when creating the worker.
         pub(crate) struct Readers<$($relation),*> {
             $(
-                #[doc = concat!("The bound `", stringify!($module), "` reader.")]
+                /// Reader bound to the worker for this relation.
                 pub(crate) $module: $relation,
             )*
         }
@@ -29,13 +29,13 @@ macro_rules! readers {
             I: ryo_language::Instruments,
         {
             $(
-                #[doc = concat!("Reader for `", stringify!($module), "`.")]
+                /// Reader implementation selected at worker construction.
                 type $relation: for<'f> ryo_language::FillItem<
                     Instruments = I,
                     Relation = ryo_language::$relation,
                     File<'f> = HtmlFile<'f, I>,
                 > + Send + Sync + 'static;
-                #[doc = concat!("Borrow the `", stringify!($module), "` reader.")]
+                /// Borrow the selected reader for this relation.
                 fn $module(&self) -> &Self::$relation;
             )*
         }

@@ -277,7 +277,7 @@ macro_rules! readers {
         /// Typed access to the configured readers.
         pub(crate) trait RelationReadersServicePort<I: Instruments>: Send + Sync + 'static {
             $(
-                #[doc = concat!("Reader for ", stringify!($relation), ".")]
+                /// Borrow the selected reader for this relation.
                 fn $name(&self) -> &impl for<'a> FillItem<
                     Instruments = I,
                     Relation = ryo_language::$relation,
@@ -289,7 +289,7 @@ macro_rules! readers {
         /// Readers constructed at the provider edge.
         pub(crate) struct RelationReaders<$($relation),*> {
             $(
-                #[doc = concat!("Reader for ", stringify!($relation), ".")]
+                /// Reader bound to the worker for this relation.
                 pub(crate) $name: $relation,
             )*
         }

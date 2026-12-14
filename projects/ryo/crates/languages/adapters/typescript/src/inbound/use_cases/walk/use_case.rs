@@ -84,7 +84,7 @@ macro_rules! readers {
         /// The readers a TypeScript walk borrows to answer relation requests.
         pub(crate) trait RelationReadersServicePort<I: Instruments>: Send + Sync + 'static {
             $(
-                #[doc = concat!("Reader for ", stringify!($relation), ".")]
+                /// Borrow the selected reader for this relation.
                 fn $name(&self) -> &impl for<'f> FillItem<Instruments = I, Relation = ryo_language::$relation, File<'f> = TypeScriptFile<'f, I>>;
             )*
         }
@@ -92,7 +92,7 @@ macro_rules! readers {
         /// The concrete reader choices supplied by the worker factory.
         pub(crate) struct RelationReaders<$($relation),*> {
             $(
-                #[doc = concat!("Reader for ", stringify!($relation), ".")]
+                /// Reader bound to the worker for this relation.
                 pub(crate) $name: $relation,
             )*
         }
