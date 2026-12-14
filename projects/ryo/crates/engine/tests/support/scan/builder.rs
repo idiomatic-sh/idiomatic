@@ -94,7 +94,7 @@ impl<I: Instruments> DemoOpeners<I> {
         Self {
             walk: Arc::new(
                 NumberedWalk::new(
-                    DemoWalkFactory(core::marker::PhantomData),
+                    DemoWalkFactory(kit.clone()),
                     ryo_symbols::DictionaryFactory::new(kit.clone()),
                     kit,
                 )

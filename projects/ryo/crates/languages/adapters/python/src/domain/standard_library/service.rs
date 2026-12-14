@@ -4,10 +4,10 @@ use super::constants;
 use super::interface::StandardLibrary;
 use super::types::{ModulePath, StandardLibraryMembership, TargetVersion};
 use crate::domain::model::types::TextBuffer;
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
-use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::name_facts::interface::WriteNameFacts;
+
+use crate::domain::node::interface::NodeServicePort;
+
 use crate::domain::node::types::Numbered;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Node;
@@ -18,15 +18,6 @@ use crate::domain::syntax::types::Kind;
 pub(crate) struct StandardLibraryService;
 
 impl StandardLibrary for StandardLibraryService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::StandardImportWriter<'i, I>;
-
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::StandardImportWriter { instruments }
-    }
-
     fn contains(
         &self,
         target: TargetVersion,
@@ -56,8 +47,30 @@ impl StandardLibrary for StandardLibraryService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteStandardLibrary
-    for super::types::StandardImportWriter<'_, I>
+/// Projects standard library with the worker's node reader and instruments.
+#[derive(Debug)]
+pub(crate) struct StandardImportWriter<I, G, N> {
+    /// Worker-selected node access.
+    nodes: G,
+    /// Worker-selected recorder.
+    instruments: I,
+    /// Import name reader.
+    names: N,
+}
+
+impl<I, G, N> StandardImportWriter<I, G, N> {
+    /// Bind the projection at worker construction.
+    pub(crate) const fn new(nodes: G, instruments: I, names: N) -> Self {
+        Self {
+            nodes,
+            instruments,
+            names,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, G: NodeServicePort, N: WriteNameFacts>
+    super::interface::WriteStandardLibrary for StandardImportWriter<I, G, N>
 {
     fn standard_library_import_rows(
         &self,
@@ -76,14 +89,14 @@ impl<I: ryo_language::Instruments> super::interface::WriteStandardLibrary
                 stringify!(::),
                 stringify!(StandardImportWriter.standard_library_import_rows)
             )));
-        for Numbered { id, .. } in NodeService.nodes_of_kind(syntax, Kind::Node(Node::Alias)) {
-            let Some(found) = NameFactsService.imported(syntax, id, names) else {
+        for Numbered { id, .. } in self.nodes.nodes_of_kind(syntax, Kind::Node(Node::Alias)) {
+            let Some(found) = self.names.imported(syntax, id, names) else {
                 continue;
             };
             match StandardLibraryService.contains(target, ModulePath(<&str>::from(found.target))) {
                 StandardLibraryMembership::Standard => rows.write(Row {
-                    occurrence: NodeService.node_cell(syntax, id),
-                    target: NodeService.word(words, found.target),
+                    occurrence: self.nodes.node_cell(syntax, id),
+                    target: self.nodes.word(words, found.target),
                     file: syntax.file,
                 }),
                 StandardLibraryMembership::Other => {}

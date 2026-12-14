@@ -42,3 +42,19 @@ pub(crate) trait BuildModel {
         tree: TypedTree<'_, '_>,
     );
 }
+
+/// A worker-bound relation on an indexed Python file.
+pub(crate) trait PythonFill<I: ryo_language::Instruments>
+where
+    ryo_language::CatalogMembership: From<[Self::Relation; 0]>,
+{
+    /// Relation supplied by this reader.
+    type Relation: ryo_language::RelationsItem;
+    /// Write all rows in source order.
+    fn fill(
+        &self,
+        file: &mut <super::types::PythonWalk<I> as ryo_language::Fillers>::File<'_>,
+        words: &mut ryo_language::Dictionary<I>,
+        rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
+    );
+}

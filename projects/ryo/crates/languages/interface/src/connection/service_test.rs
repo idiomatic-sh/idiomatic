@@ -179,7 +179,8 @@ compact_methods! {
     }
     fn verify_render_outcomes() {
         let (mut state, mut words, context) = (MockState::new(0_u32), DictionaryFactory::new(Off).layer(&FrozenDictionary::default()), RenderContext::from("expr".to_owned()));
-        let mut source = ConnectionService.file_source::<MockWalk<_>, Off>(&mut state, &Off);
+        let selected = MockWalk(Off);
+        let mut source = selected.file_source(&mut state);
         let mut render = |node: u32| source.render(RenderRequest { node: Position::from(node), context: &context }, &mut words);
         assert!(matches!(render(0_u32), Ok(RenderOutcome::Rendered(_))), "rendered");
         assert!(matches!(render(1_u32), Ok(RenderOutcome::NotApplicable)), "na");
@@ -193,7 +194,8 @@ compact_methods! {
         let mut store = test_tables::open_worker(probe.clone());
         let prepared = store.prepare(&token_link_shape());
         let (mut state, mut words) = (MockState::new(7_u32), DictionaryFactory::new(Off).layer(&FrozenDictionary::default()));
-        let mut source = ConnectionService.file_source::<MockWalk<_>, Off>(&mut state, &Off);
+        let selected = MockWalk(Off);
+        let mut source = selected.file_source(&mut state);
         for demand in demands {
             probe.reset();
             let mut sink = store.write_filled(&prepared);
@@ -215,8 +217,10 @@ compact_methods! {
         let mut store = test_tables::open_worker(probe.clone());
         let prepared = store.prepare(&token_link_shape());
         let kit = instrumentation::recording::Recorder::default();
-        let (mut state, mut words) = (MockState::new(4_u32), DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default()));
-        let mut source = ConnectionService.file_source::<MockWalk<_>, _>(&mut state, &kit);
+        let storage = instrumentation::recording::Recorder::default();
+        let (mut state, mut words) = (MockState::new(4_u32), DictionaryFactory::new(storage.clone()).layer(&FrozenDictionary::default()));
+        let selected = MockWalk(kit.clone());
+        let mut source = selected.file_source(&mut state);
         let mut expect = |rel: Relation, demand: &Demand, want: (FactAnswer, usize)| {
             let mut sink = store.write_filled(&prepared);
             let answer = source.fill(rel, demand, &mut words, &mut sink);
@@ -241,6 +245,16 @@ compact_methods! {
         let points = &snapshot.threads[&std::thread::current().id()].points;
         let fill = &points["language.fill.token_link"];
         assert_eq!(fill.calls, 3);
+        let whole = concat!(module_path!(), "::TokenLinkFill.fill");
+        let keyed = concat!(module_path!(), "::TokenLinkFill.fill_key");
+        assert_eq!(points[whole].calls, 2);
+        assert_eq!(points[keyed].calls, 1);
+        let dictionary = storage.snapshot().expect("dictionary measurements closed");
+        for log in dictionary.threads.values() {
+            assert!(!log.points.contains_key(whole));
+            assert!(!log.points.contains_key(keyed));
+            assert!(!log.points.contains_key("language.fill.token_link"));
+        }
         assert_eq!(fill.counts["rows"], 7);
         assert_eq!(fill.outcomes["written"], 3);
         let refused = &points["language.fill.syntax_tree"];
@@ -260,7 +274,8 @@ compact_methods! {
         let mut state = MockState::new(2_u32);
         let mut named_words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
         let mut run_named = |mock: &mut MockState| {
-            let mut source = ConnectionService.file_source::<MockWalk<_>, Off>(mock, &Off);
+            let selected = MockWalk(Off);
+            let mut source = selected.file_source(mock);
             let (mut sink_a, mut sink_b) = (store.write_filled(&prepared), store.write_filled(&prepared));
             let req = NamedRequest { relations: &[&SCHEMA_A, &SCHEMA_B], words: &mut named_words };
             source.named(req, &mut [&mut sink_a, &mut sink_b])
@@ -274,7 +289,8 @@ compact_methods! {
         let kit = instrumentation::recording::Recorder::default();
         let mut file = ();
         let mut unsupported_words=DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default());
-        let mut unsupported = ConnectionService.file_source::<UnrenderedWalk<_>, _>(&mut file, &kit);
+        let selected = UnrenderedWalk(kit.clone());
+        let mut unsupported = selected.file_source(&mut file);
         let mut sink = store.write_filled(&prepared);
         let request = NamedRequest { relations: &[&SCHEMA_A, &SCHEMA_B], words: &mut unsupported_words };
         assert_eq!(unsupported.named(request, &mut [&mut sink]), vec![Err(WalkError::Unsupported), Err(WalkError::Unsupported)]);
@@ -288,7 +304,7 @@ compact_methods! {
     }
 }
 
-struct MockWalk<I>(std::marker::PhantomData<I>);
+struct MockWalk<I>(I);
 struct MockState {
     file: FileId,
     short_named: bool,
@@ -343,6 +359,9 @@ impl<I: Instruments> SyntaxRenderer<MockWalk<I>> for MockWalk<I> {
 
 impl<I: Instruments> Fillers for MockWalk<I> {
     type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.0
+    }
     type File<'f> = MockState;
     type Renderer = Self;
     ryo_relations::each_relation!(no_fillers_except_token_link_group);
@@ -385,8 +404,8 @@ impl<I: Instruments> Fillers for MockWalk<I> {
     }
 
     compact_methods! {
-        fn token_link(instruments: &impl Instruments,file: &mut Self::File<'_>, words: &mut Dictionary<I>, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            ConnectionService.filled_keyed::<TokenLinkFill<I>>(instruments, file, words, demand, rows)
+        fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary<I>, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
+            ConnectionService.filled_keyed::<TokenLinkFill<I>>(&self.0, file, words, demand, rows)
         }
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
@@ -460,10 +479,13 @@ fn file_source_forwards_render_outcomes() {
     verify_render_outcomes();
 }
 
-struct UnrenderedWalk<I>(std::marker::PhantomData<I>);
+struct UnrenderedWalk<I>(I);
 
 impl<I: Instruments> Fillers for UnrenderedWalk<I> {
     type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.0
+    }
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);
@@ -492,7 +514,8 @@ impl<I: Instruments> Fillers for UnrenderedWalk<I> {
 fn unsupported_renderer_returns_canonical_unrendered_outcome() {
     let mut state = ();
     let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
-    let mut source = ConnectionService.file_source::<UnrenderedWalk<_>, Off>(&mut state, &Off);
+    let selected = UnrenderedWalk(Off);
+    let mut source = selected.file_source(&mut state);
     let context = RenderContext::from("expr".to_owned());
     let outcome = source
         .render(
@@ -528,11 +551,13 @@ fn note_dispatch_preserves_an_existing_prefix_and_forwards_the_source_once() {
     let bytes = ByteSlice::from(&b"hello"[..]);
     let mut output = Bytes::from(b"kept:".to_vec());
     let mut empty = ();
-    let mut absent = ConnectionService.file_source::<UnrenderedWalk<_>, Off>(&mut empty, &Off);
+    let unrendered = UnrenderedWalk(Off);
+    let mut absent = unrendered.file_source(&mut empty);
     absent.notes(finished, bytes, &mut output);
     assert_eq!(output, Bytes::from(b"kept:".to_vec()));
     let mut state = MockState::new(7);
-    let mut source = ConnectionService.file_source::<MockWalk<_>, Off>(&mut state, &Off);
+    let selected = MockWalk(Off);
+    let mut source = selected.file_source(&mut state);
     source.notes(finished, bytes, &mut output);
     assert_eq!(output, Bytes::from(b"kept:hello".to_vec()));
 }

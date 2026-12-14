@@ -36,10 +36,3 @@ pub(crate) struct ParameterPlace {
     /// The function or lambda whose parameter it is.
     pub callable: ryo_language::Position,
 }
-
-/// Writes one batch with the worker's instruments.
-#[derive(Debug)]
-pub(crate) struct CallArgumentWriter<'i, I> {
-    /// Kit selected when linking the provider.
-    pub(crate) instruments: &'i I,
-}

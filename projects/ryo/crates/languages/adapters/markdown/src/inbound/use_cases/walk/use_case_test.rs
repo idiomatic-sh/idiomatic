@@ -184,6 +184,7 @@ where
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut tree = writer(&mut file_tree, Count::from(kinds().count()));
     let mut visitor = UnsupportedNamedVisitor {
+        worker: instance,
         unknown: FileRelation {
             name: ryo_language::name_ref_literal(b"not-a-markdown-relation"),
             columns: &[],

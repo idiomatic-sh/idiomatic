@@ -12,6 +12,7 @@ struct MissingCapabilities;
 
 impl Fillers for MissingCapabilities {
     type Instruments = instrumentation::Off;
+    fn instruments(&self) -> &Self::Instruments { &instrumentation::Off }
     type File<'f> = ();
     type Renderer = ryo_language::NoSyntaxRenderer;
 

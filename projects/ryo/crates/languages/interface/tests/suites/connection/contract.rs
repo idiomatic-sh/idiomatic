@@ -213,7 +213,7 @@ fn language_enters_every_point() {
     let kit = PointLog::default();
     let connection = ryo_language::link!(
         "fixture",
-        walk: FixtureWalk::factory(),
+        walk: FixtureWalk::factory(kit.clone()),
         project: FixtureProject::primary(ProjectMode::Normal),
         dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
@@ -250,7 +250,7 @@ fn multi_language_linking_and_shared_skips() {
     let kit = PointLog::default();
     let first = ryo_language::link!(
         "alpha",
-        walk: FixtureWalk::factory(),
+        walk: FixtureWalk::factory(kit.clone()),
         project: FixtureProject::primary(ProjectMode::Normal),
         dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
@@ -258,7 +258,7 @@ fn multi_language_linking_and_shared_skips() {
     .expect("alpha links");
     let second = ryo_language::link!(
         "beta",
-        walk: SecondWalk::factory(),
+        walk: SecondWalk::factory(kit.clone()),
         project: FixtureProject::secondary(ProjectMode::Normal),
         dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
@@ -366,8 +366,8 @@ fn visit_fixed<R>(
 #[test]
 fn fixed_words_remain_stable_across_files_and_languages() {
     let kit = PointLog::default();
-    let provider_a = FixtureWalk::factory();
-    let provider_b = SecondWalk::factory();
+    let provider_a = FixtureWalk::factory(kit.clone());
+    let provider_b = SecondWalk::factory(kit.clone());
     let vocab_a = crate::subject::Fillers::vocabulary(&provider_a());
     let vocab_b = crate::subject::Fillers::vocabulary(&provider_b());
     let first = NumberedWalk::new(provider_a, DictionaryFactory::new(kit.clone()), kit.clone())

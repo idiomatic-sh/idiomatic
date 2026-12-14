@@ -1,7 +1,7 @@
 //! The contracts of the language over its own ports, for this provider's own unit tests.
 
 use super::contract::QuietKit;
-use crate::domain::model_view::types::PythonWalk;
+use crate::domain::model_view::types::ProviderWalk;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::brace_format::interface::BraceFormatPort;
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
@@ -29,7 +29,7 @@ pub(crate) fn linked()
 
 /// Builds the concrete `WalkProviderServicePort` over Python's default parser settings and quiet instruments.
 #[must_use = "caller walks Python files through this use case"]
-pub(crate) fn walk() -> PythonWalk<
+pub(crate) fn walk() -> ProviderWalk<
     WalkPorts<
         impl SyntaxOutboundPort<QuietKit>,
         impl NotesPort,

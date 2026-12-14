@@ -29,7 +29,9 @@ where
 }
 
 /// Visitor filling `TokenLink` to observe the cell written for `next-token`.
-struct FirstLinkVisitor<'a> {
+struct FirstLinkVisitor<'a, W> {
+    /// Worker whose parsed model is being exercised.
+    worker: &'a W,
     /// Shared words layer.
     words: &'a mut Dictionary<QuietKit>,
     /// Captured first link kind cell.
@@ -37,7 +39,7 @@ struct FirstLinkVisitor<'a> {
 }
 
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for FirstLinkVisitor<'_>
+    for FirstLinkVisitor<'_, W>
 {
     fn visit<'file>(
         &mut self,
@@ -45,7 +47,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     ) where
         W: 'file,
     {
-        let mut facts = ConnectionService.file_source::<W, _>(file.model, &QuietKit);
+        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
         let mut sink = ColumnSink::default();
         let demand = whole_demand(Relation::TokenLink);
         let answer = facts.fill(Relation::TokenLink, &demand, self.words, &mut sink);
@@ -76,6 +78,7 @@ where
         clear(&mut words);
         let _own = words.intern(TextBytes::from(source.as_bytes()));
         let mut visitor = FirstLinkVisitor {
+            worker: walk,
             words: &mut words,
             cell: None,
         };
@@ -127,13 +130,15 @@ where
 }
 
 /// Visitor filling every catalog relation on a walked file.
-struct AllRelationsVisitor<'a> {
+struct AllRelationsVisitor<'a, W> {
+    /// Worker whose parsed model is being exercised.
+    worker: &'a W,
     /// Shared words layer.
     words: &'a mut Dictionary<QuietKit>,
 }
 
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for AllRelationsVisitor<'_>
+    for AllRelationsVisitor<'_, W>
 {
     fn visit<'file>(
         &mut self,
@@ -141,7 +146,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     ) where
         W: 'file,
     {
-        let mut facts = ConnectionService.file_source::<W, _>(file.model, &QuietKit);
+        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
         for relation in CatalogService.all() {
             let demand = whole_demand(*relation);
             let mut sink = ColumnSink::default();
@@ -163,7 +168,10 @@ pub(in super::super) fn declared() -> Result<String, WalkError> {
     };
     for (_path, bytes) in fixture_sources().map_err(|_unread| WalkError::Library)? {
         clear(&mut words);
-        let mut visitor = AllRelationsVisitor { words: &mut words };
+        let mut visitor = AllRelationsVisitor {
+            worker: &walk,
+            words: &mut words,
+        };
         walked_with(
             &walk,
             "input.py",

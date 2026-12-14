@@ -6,8 +6,8 @@ use crate::fixtures::contracts::walk as python_walk;
 use crate::fixtures::grown::{GrownShape, SHAPES, grown_source};
 use crate::fixtures::walking::{walk_words, walked_with, whole_demand};
 use ryo_language::{
-    Catalog as _, CatalogService, Connection as _, ConnectionService, Count, Dictionary,
-    FactAnswer, FactSource as _, Relation, TreeRead as _, WalkError, clear,
+    Catalog as _, CatalogService, Count, Dictionary, FactAnswer, FactSource as _, Relation,
+    TreeRead as _, WalkError, clear,
 };
 use std::collections::BTreeMap;
 
@@ -18,7 +18,9 @@ const ELEMENTS: Count = ryo_language::count_from_le_bytes((2_048_usize).to_le_by
 const SCALE: usize = 4_usize;
 
 /// Visitor recording element count and row counts for every answered catalog relation.
-struct CountVisitor<'a> {
+struct CountVisitor<'a, W> {
+    /// Worker whose parsed model is being exercised.
+    worker: &'a W,
     /// Shared words layer.
     words: &'a mut Dictionary<QuietKit>,
     /// Total elements written to the tree.
@@ -28,7 +30,7 @@ struct CountVisitor<'a> {
 }
 
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for CountVisitor<'_>
+    for CountVisitor<'_, W>
 {
     fn visit<'file>(
         &mut self,
@@ -36,7 +38,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     ) where
         W: 'file,
     {
-        let mut facts = ConnectionService.file_source::<W, _>(file.model, &QuietKit);
+        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
         self.elements = usize::from(file.tree.element_count());
         for &relation in CatalogService.all() {
             let demand = whole_demand(relation);
@@ -65,6 +67,7 @@ fn measure(
     clear(&mut words);
     let source = grown_source(shape, asked);
     let mut visitor = CountVisitor {
+        worker: &walk,
         words: &mut words,
         elements: 0_usize,
         counts: BTreeMap::new(),

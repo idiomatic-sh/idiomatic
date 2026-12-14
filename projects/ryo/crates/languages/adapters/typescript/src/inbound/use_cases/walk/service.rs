@@ -347,15 +347,16 @@ where
 
 /// Generates whole-relation filler methods delegating through `ConnectionService.filled`.
 macro_rules! written {
-    ($with:path; $( $module:ident: $relation:ident => $item:path; )*) => {
+    ($this:ident, $kit:expr, $with:path; $( $module:ident: $relation:ident => $item:path; )*) => {
         $(
             fn $module(
-                instruments: &impl ryo_language::Instruments,
+                &$this,
                 file: &mut Self::File<'_>,
                 words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
+                let instruments = $kit;
                 let start = instruments.enter(ryo_language::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($module)
                 )));
@@ -374,7 +375,7 @@ macro_rules! absent {
     ($( $module:ident: $relation:ident => $cause:ident; )*) => {
         $(
             fn $module(
-                _instruments: &impl ryo_language::Instruments,
+                &self,
                 _file: &mut Self::File<'_>,
                 _words: &mut Dictionary<I>,
                 _demand: &Demand,
@@ -444,6 +445,7 @@ macro_rules! each_absent {
 /// Expands all filled and absent relation methods shared by `TypeScriptWalk<()>` and `TypeScriptWalk<WalkPorts<..>>`.
 macro_rules! typescript_fillers_body {
     (
+        worker: $this:ident, $kit:expr,
         syntax: $syntax_with:path,
         semantics: $sem_with:path,
         flow_graph: $flow_graph_with:path,
@@ -452,6 +454,7 @@ macro_rules! typescript_fillers_body {
         source_location: $loc_with:path,
     ) => {
         written! {
+            $this, $kit,
             $syntax_with;
             comment: Comment => crate::domain::relations::collections::relations::comment::item::CommentItem<I>;
             numeric_literal: NumericLiteral => crate::domain::relations::collections::relations::numeric_literal::item::NumericLiteralItem<I>;
@@ -475,6 +478,7 @@ macro_rules! typescript_fillers_body {
         }
 
         written! {
+            $this, $kit,
             $sem_with;
             resolves: Resolves => crate::domain::relations::collections::relations::resolves::item::ResolvesItem<I>;
             binding_read: BindingRead => crate::domain::relations::collections::relations::binding_read::item::BindingReadItem<I>;
@@ -483,18 +487,21 @@ macro_rules! typescript_fillers_body {
         }
 
         written! {
+            $this, $kit,
             $flow_graph_with;
             flow_block: FlowBlock => crate::domain::relations::collections::relations::flow_block::item::FlowBlockItem<I>;
             flow_edge: FlowEdge => crate::domain::relations::collections::relations::flow_edge::item::FlowEdgeItem<I>;
         }
 
         written! {
+            $this, $kit,
             $flow_nodes_with;
             flow_member: FlowMember => crate::domain::relations::collections::relations::flow_member::item::FlowMemberItem<I>;
             flow_step: FlowStep => crate::domain::relations::collections::relations::flow_step::item::FlowStepItem<I>;
         }
 
         written! {
+            $this, $kit,
             $pat_with;
             pattern_syntax: PatternSyntax => crate::domain::relations::collections::relations::pattern_syntax::item::PatternSyntaxItem<I>;
             pattern_child: PatternChild => crate::domain::relations::collections::relations::pattern_child::item::PatternChildItem<I>;
@@ -502,6 +509,7 @@ macro_rules! typescript_fillers_body {
         }
 
         written! {
+            $this, $kit,
             $loc_with;
             source_location: SourceLocation => SourceLocationItem<I>;
         }
@@ -645,6 +653,9 @@ fn vocabulary_of(kinds: ryo_language::WalkKinds, fields: FieldNames) -> WalkVoca
 
 impl<I: Instruments> Fillers for TypeScriptWalk<I> {
     type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.ports
+    }
     type File<'f>
         = TypeScriptFile<'f, I>
     where
@@ -653,6 +664,7 @@ impl<I: Instruments> Fillers for TypeScriptWalk<I> {
     type Renderer = NoSyntaxRenderer;
 
     typescript_fillers_body! {
+        worker: self, &self.ports,
         syntax: with_direct,
         semantics: with_direct,
         flow_graph: with_direct,
@@ -706,6 +718,9 @@ where
     I: Instruments,
 {
     type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.ports.instruments
+    }
     type File<'f>
         = TypeScriptWalkFile<'f, S, S::Scratch, WalkNotes<N, F>, I>
     where
@@ -714,6 +729,7 @@ where
     type Renderer = NoSyntaxRenderer;
 
     typescript_fillers_body! {
+        worker: self, &self.ports.instruments,
         syntax: with_syntax_only,
         semantics: TypeScriptWalkFile::with_semantics,
         flow_graph: TypeScriptWalkFile::with_flow_graph,

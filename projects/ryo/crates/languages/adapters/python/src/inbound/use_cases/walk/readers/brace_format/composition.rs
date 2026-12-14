@@ -10,8 +10,7 @@ use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::NodeServicePort;
 
 use crate::domain::raw_format::constants::BRACE_INCOMPLETE as INCOMPLETE;
 use crate::domain::relations::types::PythonFile;
@@ -30,7 +29,10 @@ use crate::domain::{nodes::types::Node, syntax::types::Kind};
 use crate::outbound::brace_format::interface::BraceFormatPort;
 
 /// Fills `brace-format-parse` and `brace-format-field` rows through an injected `BraceFormatPort`.
-pub(crate) struct BraceFormatReader<'p, B> {
+pub(crate) struct BraceFormatReader<'p, B, G> {
+    /// Selected syntax reader.
+    pub(crate) nodes: &'p G,
+
     /// Injected brace-format parser port.
     pub(crate) port: &'p B,
 }
@@ -159,7 +161,7 @@ fn selector_name(selector: &BraceSelector) -> ryo_language::NameText<'_> {
     })
 }
 
-impl<B> BraceFormatReader<'_, B>
+impl<B, G: NodeServicePort> BraceFormatReader<'_, B, G>
 where
     B: BraceFormatPort,
 {
@@ -173,8 +175,7 @@ where
         F: FnMut(ryo_language::Position, Option<&BraceFormatResult>, DynamicInput),
     {
         for kind in [Node::Constant, Node::JoinedStr] {
-            for Numbered { id, node } in NodeService.semantic_nodes_of_kind(file, Kind::Node(kind))
-            {
+            for Numbered { id, node } in self.nodes.semantic_nodes_of_kind(file, Kind::Node(kind)) {
                 let value = match LiteralFactsService.format_spec_value(node, joined) {
                     Some(spec) => Some(spec),
                     None => LiteralFactsService.string_value(node, joined),
@@ -198,7 +199,7 @@ where
             '_,
             impl ryo_language::Instruments,
             impl crate::domain::model_view::interface::BuildModel,
-            impl crate::domain::node::interface::NodeServicePort,
+            impl NodeServicePort,
         >,
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::BraceFormatParseRow>,
@@ -213,7 +214,7 @@ where
                 let labels = outcome(parsed, unknown);
                 let found = counts(parsed);
                 rows.write(ryo_language::BraceFormatParseRow {
-                    id: NodeService.node_cell(&syntax, id),
+                    id: self.nodes.node_cell(&syntax, id),
                     representation: ModelNamesService.fixed_word(
                         words,
                         memo,
@@ -226,7 +227,7 @@ where
                     keyword_count: found.keyword,
                     nested_field_count: found.nested,
                     file: syntax.file,
-                    span: NodeService.span_at(&syntax, id),
+                    span: self.nodes.span_at(&syntax, id),
                 });
             },
         );
@@ -245,7 +246,7 @@ where
             '_,
             impl ryo_language::Instruments,
             impl crate::domain::model_view::interface::BuildModel,
-            impl crate::domain::node::interface::NodeServicePort,
+            impl NodeServicePort,
         >,
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::BraceFormatFieldRow>,
@@ -262,7 +263,7 @@ where
                 };
                 for field in &parsed.fields {
                     rows.write(ryo_language::BraceFormatFieldRow {
-                        id: NodeService.node_cell(&syntax, id),
+                        id: self.nodes.node_cell(&syntax, id),
                         ordinal: ryo_language::Integer::from(
                             i64::try_from(field.ordinal.0).unwrap_or(i64::MAX),
                         ),
@@ -279,9 +280,9 @@ where
                         ),
                         selector_index: selector_index(&field.selector),
                         index_overflow: selector_overflow(&field.selector),
-                        selector_name: NodeService.word(words, selector_name(&field.selector)),
+                        selector_name: self.nodes.word(words, selector_name(&field.selector)),
                         file: syntax.file,
-                        span: NodeService.span_at(&syntax, id),
+                        span: self.nodes.span_at(&syntax, id),
                     });
                 }
             },

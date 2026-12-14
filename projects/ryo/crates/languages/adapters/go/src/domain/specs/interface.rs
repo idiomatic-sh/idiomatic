@@ -2,17 +2,10 @@
 
 use super::types::{Declares, Underlying};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use ryo_language::{NodeId, Position, Symbol};
+use ryo_language::{NodeId, Position};
 
 /// Operations for reading Go `ValueSpec`, `TypeSpec`, and `ImportSpec` declarations.
 pub(crate) trait Specs {
-    /// The file writer associated with these syntax readers.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteResolutions;
-    /// Borrow the enclosing worker's kit for a file batch.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// Returns what the enclosing `GenDecl` of `spec` declares.
     fn declares(
         &self,
@@ -66,14 +59,6 @@ pub(crate) trait Specs {
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         ident: Position,
-    ) -> Option<Position>;
-    /// Resolves the innermost `TypeSpec` binding `name` enclosing `at`.
-    fn binding_of(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
-        at: Position,
-        name: Symbol,
     ) -> Option<Position>;
     /// Returns the owning `TypeSpec`, `FuncDecl`, or file `NodeId` enclosing `at`.
     fn holder(&self, tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position)

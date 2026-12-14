@@ -3,15 +3,14 @@
 
 use super::super::service::fills_are_complete_of;
 use crate::domain::model_flow::types::FlowState;
-use crate::domain::model_view::types::{Analysed, Built, FillBuffers, PartState, PythonWalk};
+use crate::domain::model_view::types::{Analysed, Built, FillBuffers, PartState};
 use crate::domain::node::types::{SyntaxFile, Wholeness};
 use crate::domain::relations::types::PythonFile;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::{
-    CellWord, ColumnNumber, Connection as _, ConnectionService, Demand, FactAnswer,
-    FactSource as _, FileId, FillCompleteness, FrozenDictionary, NameText, Relation,
-    SyntaxCompleteness,
+    CellWord, ColumnNumber, Demand, FactAnswer, FactSource as _, FileId, FillCompleteness,
+    FrozenDictionary, NameText, Relation, SyntaxCompleteness,
 };
 
 /// Relations requiring flow analysis.
@@ -84,8 +83,9 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
             &ryo_language::DictionaryFactory::new(QuietKit),
             &FrozenDictionary::default(),
         );
-        let mut fact_source =
-            ConnectionService.file_source::<PythonWalk<QuietKit>, _>(&mut file, &QuietKit);
+        let reader =
+            crate::factory::direct_walk(QuietKit, crate::domain::node::service::NodeService);
+        let mut fact_source = ryo_language::Fillers::file_source(&reader, &mut file);
         if fact_source.fills_are_complete() != FillCompleteness::Complete {
             issues.push(
                 "FactSource::fills_are_complete must ignore FlowState::Incomplete".to_owned(),

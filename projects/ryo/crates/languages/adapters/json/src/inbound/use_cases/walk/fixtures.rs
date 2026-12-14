@@ -5,9 +5,9 @@ use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
-    ByteSlice, ColumnNumber, ColumnSet, Connection as _, Count, Demand, FactAnswer,
-    FactSource as _, FieldRequest, FileId, FileRelation, Flag, FrozenDictionary, NamedRequest,
-    Relation, SourcePath, WalkError, WalkRequest, writer,
+    ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource as _, FieldRequest,
+    FileId, FileRelation, Flag, FrozenDictionary, NamedRequest, Relation, SourcePath, WalkError,
+    WalkRequest, writer,
 };
 
 /// Summary of one `fill_with` invocation.
@@ -31,7 +31,9 @@ pub(crate) fn all_columns(count: Count) -> Demand {
 }
 
 /// Visitor that fills one relation inside `WalkUseCase::walk`.
-struct SingleFillVisitor<'a> {
+struct SingleFillVisitor<'a, W> {
+    /// Same worker that owns the parsed model.
+    pub(super) worker: &'a W,
     /// Relation to fill.
     relation: Relation,
     /// Column demand.
@@ -41,7 +43,7 @@ struct SingleFillVisitor<'a> {
 }
 
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for SingleFillVisitor<'_>
+    for SingleFillVisitor<'_, W>
 {
     fn visit<'file>(
         &mut self,
@@ -49,7 +51,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     ) where
         W: 'file,
     {
-        let mut facts = ryo_language::ConnectionService.file_source::<W, _>(file.model, &QuietKit);
+        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
         let mut words = ryo_language::Dictionaries::layer(
             &ryo_language::DictionaryFactory::new(QuietKit),
             &FrozenDictionary::default(),
@@ -91,6 +93,7 @@ where
         fields: FieldRequest::Wanted,
     };
     let mut visitor = SingleFillVisitor {
+        worker: walk,
         relation,
         demand,
         summary: None,
@@ -101,7 +104,9 @@ where
 }
 
 /// Visitor probing `FactSource::named` for an unsupported named relation.
-pub(crate) struct UnsupportedNamedVisitor {
+pub(crate) struct UnsupportedNamedVisitor<'a, W> {
+    /// Same worker that owns the parsed model.
+    pub(super) worker: &'a W,
     /// Named relation to request.
     pub(crate) unknown: FileRelation,
     /// Raised when `FactSource::named` returns `[Err(WalkError::Unsupported)]`.
@@ -109,7 +114,7 @@ pub(crate) struct UnsupportedNamedVisitor {
 }
 
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for UnsupportedNamedVisitor
+    for UnsupportedNamedVisitor<'_, W>
 {
     fn visit<'file>(
         &mut self,
@@ -117,7 +122,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     ) where
         W: 'file,
     {
-        let mut facts = ryo_language::ConnectionService.file_source::<W, _>(file.model, &QuietKit);
+        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
         let mut words = ryo_language::Dictionaries::layer(
             &ryo_language::DictionaryFactory::new(QuietKit),
             &FrozenDictionary::default(),
@@ -153,8 +158,16 @@ impl ryo_language::Instruments for OrdinalPasses {
     fn outcome(&self, _point: Self::Start, _outcome: ryo_language::OutcomeName) {}
 }
 
+/// Bind one instrumented worker for the repeated ordinal checks.
+pub(super) struct OrdinalVisitor<'a, W> {
+    /// Worker under test.
+    pub(super) worker: &'a W,
+    /// Observe the worker's ordinal passes.
+    pub(super) probe: &'a OrdinalPasses,
+}
+
 impl<W: ryo_language::Fillers<Instruments = OrdinalPasses>> ryo_language::ParsedVisitServicePort<W>
-    for OrdinalPasses
+    for OrdinalVisitor<'_, W>
 {
     fn visit<'file>(
         &mut self,
@@ -162,12 +175,12 @@ impl<W: ryo_language::Fillers<Instruments = OrdinalPasses>> ryo_language::Parsed
     ) where
         W: 'file,
     {
-        let mut facts = ryo_language::ConnectionService.file_source::<W, _>(file.model, self);
+        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(self.clone()),
+            &ryo_language::DictionaryFactory::new(self.probe.clone()),
             &FrozenDictionary::default(),
         );
-        let before = self.0.load(std::sync::atomic::Ordering::Relaxed);
+        let before = self.probe.0.load(std::sync::atomic::Ordering::Relaxed);
         for (relation, passes) in [
             (Relation::Comment, 0),
             (Relation::Entry, 1),
@@ -181,7 +194,7 @@ impl<W: ryo_language::Fillers<Instruments = OrdinalPasses>> ryo_language::Parsed
                 FactAnswer::Answered(ryo_language::FillExtent::Asked)
             ));
             assert_eq!(
-                self.0.load(std::sync::atomic::Ordering::Relaxed),
+                self.probe.0.load(std::sync::atomic::Ordering::Relaxed),
                 before + passes
             );
         }

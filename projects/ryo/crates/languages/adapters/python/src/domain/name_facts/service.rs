@@ -8,8 +8,8 @@ use crate::domain::name_facts::constants::{
     KEYWORD_ONLY, POSITIONAL_ONLY, POSITIONAL_OR_KEYWORD, VAR_KEYWORD, VAR_POSITIONAL,
 };
 use crate::domain::name_facts::types::{ParameterPlace, Refinement};
-use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::NodeServicePort;
+
 use crate::domain::syntax::constants::EVERYTHING;
 use crate::domain::unresolved_names::constants::DOT;
 use crate::domain::unresolved_names::types::{Dottedness, Unresolved};
@@ -41,15 +41,6 @@ const fn place(
 pub(crate) struct NameFactsService;
 
 impl NameFacts for NameFactsService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::CallArgumentWriter<'i, I>;
-
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::CallArgumentWriter { instruments }
-    }
-
     fn dotted(&self, expression: &Expr, dotted_name: &mut TextBuffer) -> Dottedness {
         if let Expr::Name(name) = expression {
             dotted_name.0.push_str(name.id.as_str());
@@ -66,16 +57,70 @@ impl NameFacts for NameFactsService {
         }
     }
 
+    fn base(&self, expression: &Expr, dotted_name: &mut TextBuffer) -> Option<Unresolved> {
+        dotted_name.0.clear();
+        let named = if matches!(expression, Expr::Starred(_)) {
+            return Some(Unresolved::StarBase);
+        } else if let Expr::Subscript(subscript) = expression {
+            if matches!(&*subscript.slice, Expr::NumberLiteral(_)) {
+                Dottedness::Other
+            } else {
+                NameFactsService.dotted(&subscript.value, dotted_name)
+            }
+        } else {
+            NameFactsService.dotted(expression, dotted_name)
+        };
+        match named {
+            Dottedness::Dotted => None,
+            Dottedness::Other => {
+                dotted_name.0.clear();
+                Some(Unresolved::DynamicBase)
+            }
+        }
+    }
+
+    fn passed<'a>(&self, argument: &'a Expr) -> Option<NameText<'a>> {
+        let mut current = argument;
+        while let Expr::Starred(starred) = current {
+            current = &starred.value;
+        }
+        if let Expr::Name(name) = current {
+            Some(NameText::from(name.id.as_str()))
+        } else {
+            None
+        }
+    }
+}
+
+/// Projects name facts with the worker's node reader and instruments.
+#[derive(Debug)]
+pub(crate) struct CallArgumentWriter<I, G> {
+    /// Worker-selected node access.
+    nodes: G,
+    /// Worker-selected recorder.
+    instruments: I,
+}
+
+impl<I, G> CallArgumentWriter<I, G> {
+    /// Bind the projection at worker construction.
+    pub(crate) const fn new(nodes: G, instruments: I) -> Self {
+        Self { nodes, instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments, G: NodeServicePort> super::interface::WriteNameFacts
+    for CallArgumentWriter<I, G>
+{
     fn imported<'b>(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         id: Position,
         names: &'b mut TextBuffer,
     ) -> Option<ImportedName<'b>> {
-        let AnyNodeRef::Alias(alias) = NodeService.node_at(file, id)? else {
+        let AnyNodeRef::Alias(alias) = self.nodes.node_at(file, id)? else {
             return None;
         };
-        let from = match NodeService.node_at(file, (file.table).parent_of(id)) {
+        let from = match self.nodes.node_at(file, (file.table).parent_of(id)) {
             Some(AnyNodeRef::StmtImportFrom(statement)) => Some(statement),
             Some(_) | None => None,
         };
@@ -120,7 +165,7 @@ impl NameFacts for NameFactsService {
         id: Position,
         names: &'b mut TextBuffer,
     ) -> Option<Decoration<'b>> {
-        let AnyNodeRef::Decorator(decorator) = NodeService.node_at(file, id)? else {
+        let AnyNodeRef::Decorator(decorator) = self.nodes.node_at(file, id)? else {
             return None;
         };
         names.0.clear();
@@ -142,7 +187,7 @@ impl NameFacts for NameFactsService {
             if close >= open {
                 names
                     .0
-                    .push_str(<&str>::from(NodeService.text_between(file, open, close)));
+                    .push_str(<&str>::from(self.nodes.text_between(file, open, close)));
             }
         }
         let (name, arguments) = names.0.split_at_checked(split)?;
@@ -152,40 +197,6 @@ impl NameFacts for NameFactsService {
         })
     }
 
-    fn base(&self, expression: &Expr, dotted_name: &mut TextBuffer) -> Option<Unresolved> {
-        dotted_name.0.clear();
-        let named = if matches!(expression, Expr::Starred(_)) {
-            return Some(Unresolved::StarBase);
-        } else if let Expr::Subscript(subscript) = expression {
-            if matches!(&*subscript.slice, Expr::NumberLiteral(_)) {
-                Dottedness::Other
-            } else {
-                NameFactsService.dotted(&subscript.value, dotted_name)
-            }
-        } else {
-            NameFactsService.dotted(expression, dotted_name)
-        };
-        match named {
-            Dottedness::Dotted => None,
-            Dottedness::Other => {
-                dotted_name.0.clear();
-                Some(Unresolved::DynamicBase)
-            }
-        }
-    }
-
-    fn passed<'a>(&self, argument: &'a Expr) -> Option<NameText<'a>> {
-        let mut current = argument;
-        while let Expr::Starred(starred) = current {
-            current = &starred.value;
-        }
-        if let Expr::Name(name) = current {
-            Some(NameText::from(name.id.as_str()))
-        } else {
-            None
-        }
-    }
-
     fn parameter_place(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
@@ -193,16 +204,16 @@ impl NameFacts for NameFactsService {
     ) -> Option<ParameterPlace> {
         let mut holder = (file.table).parent_of(id);
         if matches!(
-            NodeService.node_at(file, holder),
+            self.nodes.node_at(file, holder),
             Some(AnyNodeRef::ParameterWithDefault(_))
         ) {
             holder = (file.table).parent_of(holder);
         }
-        let AnyNodeRef::Parameters(parameters) = NodeService.node_at(file, holder)? else {
+        let AnyNodeRef::Parameters(parameters) = self.nodes.node_at(file, holder)? else {
             return None;
         };
         let callable = (file.table).parent_of(holder);
-        let is = |parameter: &Parameter| NodeService.id_of(parameter) == Some(id);
+        let is = |parameter: &Parameter| self.nodes.id_of(parameter) == Some(id);
         let mut ordinal = 0_i64;
         for each in &parameters.posonlyargs {
             if is(&each.parameter) {
@@ -269,22 +280,18 @@ impl NameFacts for NameFactsService {
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         id: Position,
     ) -> Integer {
-        let decorators = match NodeService.node_at(file, (file.table).parent_of(id)) {
+        let decorators = match self.nodes.node_at(file, (file.table).parent_of(id)) {
             Some(AnyNodeRef::StmtFunctionDef(function)) => function.decorator_list.as_slice(),
             Some(AnyNodeRef::StmtClassDef(class)) => class.decorator_list.as_slice(),
             Some(_) | None => &[],
         };
         let ordinal = decorators
             .iter()
-            .position(|each| NodeService.id_of(each) == Some(id))
+            .position(|each| self.nodes.id_of(each) == Some(id))
             .unwrap_or(0);
         Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX))
     }
-}
 
-impl<I: ryo_language::Instruments> super::interface::WriteNameFacts
-    for super::types::CallArgumentWriter<'_, I>
-{
     fn call_argument_rows(
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
@@ -300,8 +307,9 @@ impl<I: ryo_language::Instruments> super::interface::WriteNameFacts
                 stringify!(::),
                 stringify!(CallArgumentWriter.call_argument_rows)
             )));
-        for Numbered { id, node } in
-            NodeService.semantic_nodes_of_kind(syntax, Kind::Node(Node::Call))
+        for Numbered { id, node } in self
+            .nodes
+            .semantic_nodes_of_kind(syntax, Kind::Node(Node::Call))
         {
             let AnyNodeRef::ExprCall(call) = node else {
                 continue;
@@ -311,21 +319,19 @@ impl<I: ryo_language::Instruments> super::interface::WriteNameFacts
                     ArgOrKeyword::Arg(expression) => expression,
                     ArgOrKeyword::Keyword(keyword) => &keyword.value,
                 };
-                let Some(place) = NodeService.id_of(expression) else {
+                let Some(place) = self.nodes.id_of(expression) else {
                     continue;
                 };
-                let at = NodeService.table_id(syntax.tree.segments, place);
+                let at = self.nodes.table_id(syntax.tree.segments, place);
                 rows.write(Row {
-                    call: NodeService.node_cell(syntax, id),
+                    call: self.nodes.node_cell(syntax, id),
                     position: Integer::from(i64::try_from(position).unwrap_or(i64::MAX)),
-                    expression: NodeService.node_cell(syntax, at),
+                    expression: self.nodes.node_cell(syntax, at),
                     passes: NameFactsService
                         .passed(expression)
-                        .map_or(ryo_language::NO_SYMBOL, |name| {
-                            NodeService.word(words, name)
-                        }),
+                        .map_or(ryo_language::NO_SYMBOL, |name| self.nodes.word(words, name)),
                     file: syntax.file,
-                    span: NodeService.span_at(syntax, at),
+                    span: self.nodes.span_at(syntax, at),
                 });
             }
         }

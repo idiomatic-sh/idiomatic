@@ -36,6 +36,7 @@ mod private_language {
 
     impl Fillers for HiddenWalk {
         type Instruments = instrumentation::Off;
+        fn instruments(&self) -> &Self::Instruments { &instrumentation::Off }
         type File<'f> = HiddenFileModel<'f>;
         type Renderer = ryo_language::NoSyntaxRenderer;
 

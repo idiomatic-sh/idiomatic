@@ -1,14 +1,14 @@
 //! The `literal_facts` service's cases: what the literals of a source are and hold.
 
-use super::interface::LiteralFacts as _;
+use super::interface::{LiteralFacts as _, WriteLiteralFacts as _};
 use super::service::LiteralFactsService;
 use super::types::StringValue;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
-use crate::domain::numeric_literals::interface::{NumericLiterals as _, WriteNumericLiterals as _};
-use crate::domain::numeric_literals::service::NumericLiteralsService;
+use crate::domain::numeric_literals::interface::WriteNumericLiterals as _;
+use crate::domain::numeric_literals::service::NumericLiteralWriter;
 
 use crate::domain::node::types::Numbered;
 use crate::fixtures::syntax_files::with_file;
@@ -44,7 +44,9 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let (mut buffer, mut pieces) = (TextBuffer::default(), Vec::new());
-        let numbers = NumericLiteralsService.writer(&crate::fixtures::contract::QuietKit);
+        let numbers = NumericLiteralWriter::new(NodeService, crate::fixtures::contract::QuietKit);
+        let literals =
+            super::service::LiteralWriter::new(NodeService, crate::fixtures::contract::QuietKit);
         for Numbered { id, node } in NodeService.typed_nodes(file) {
             if let Some(found) = numbers.number(file, id, &mut buffer) {
                 let exact = found.exact == Flag::Raised;
@@ -61,7 +63,7 @@ fn subject(source: Input) -> &'static str {
             }
             match LiteralFactsService.string_value(node, &mut buffer) {
                 Some(StringValue::Known(text)) => {
-                    let loads = LiteralFactsService.specifier(file, id) == Flag::Raised;
+                    let loads = literals.specifier(file, id) == Flag::Raised;
                     shown.push(format!("holds {:?} loads={loads}", <&str>::from(text)));
                 }
                 Some(StringValue::Interpolated) => shown.push("interpolates".to_owned()),
@@ -71,7 +73,7 @@ fn subject(source: Input) -> &'static str {
                 shown.push(format!("hex {}", buffer.0));
             }
             pieces.clear();
-            LiteralFactsService.fragments(node, |piece| pieces.push(piece));
+            literals.fragments(node, |piece| pieces.push(piece));
             shown.extend(
                 pieces
                     .iter()

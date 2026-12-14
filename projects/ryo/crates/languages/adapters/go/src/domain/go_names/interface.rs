@@ -15,14 +15,7 @@ pub(crate) trait StringTokenServicePort {
 }
 
 /// Operations for deriving interned names, comments, directives, and unresolved symbols in Go.
-pub(crate) trait GoNames: StringTokenServicePort {
-    /// The file writer associated with these syntax readers.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteNames;
-    /// Borrow the kit from the enclosing worker for a requested batch.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
+pub(crate) trait GoNames {
     /// Interns a derived name into a project-level `Symbols` table.
     fn named_symbol(&self, symbols: &mut Symbols, text: NameText<'_>) -> Symbol;
     /// Returns the declared unknown symbol for `reason`.
@@ -59,13 +52,6 @@ pub(crate) trait GoNames: StringTokenServicePort {
         symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Symbol;
-    /// Returns the target import path symbol of an `ImportSpec`.
-    fn import_target(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<Symbol>;
     /// Returns the identifier symbol of an `Ident` node.
     fn name_of(
         &self,

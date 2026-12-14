@@ -67,6 +67,9 @@ struct FakeFile {
 
 impl<I: instrumentation::Instruments> Fillers for FakeWalk<I> {
     type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.instruments
+    }
     type File<'f> = FakeFile;
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);

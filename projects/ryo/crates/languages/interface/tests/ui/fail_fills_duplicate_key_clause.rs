@@ -9,6 +9,7 @@ struct DuplicateKeyWalk;
 
 impl Fillers for DuplicateKeyWalk {
     type Instruments = instrumentation::Off;
+    fn instruments(&self) -> &Self::Instruments { &instrumentation::Off }
     type File<'f> = ();
     type Renderer = ryo_language::NoSyntaxRenderer;
 

@@ -184,7 +184,7 @@ where
 fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
     let kit = PointLog::default();
     let walk = NumberedWalk::new(
-        FixtureWalk::factory(),
+        FixtureWalk::factory(kit.clone()),
         DictionaryFactory::new(kit.clone()),
         kit.clone(),
     )
@@ -364,7 +364,7 @@ fn record_then_verify_named_corpus() {
 
 #[test]
 fn declared_relation_folders() {
-    let walk = FixtureWalk::new();
+    let walk = FixtureWalk::new(PointLog::default());
     assert_eq!(
         resolve_relation_folder("token-link", &walk),
         Ok("token_link".to_owned()),

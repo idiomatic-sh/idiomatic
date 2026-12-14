@@ -23,19 +23,20 @@ macro_rules! written {
     ($( $module:ident: $relation:ident; )*) => {
         $(
             fn $module(
-                instruments: &impl ryo_language::Instruments,
+                &self,
                 file: &mut Self::File<'_>,
                 words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
+                let instruments = &self.ports.instruments;
                 let start = instruments.enter(ryo_language::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($module)
                 )));
                 file.ensure_elements();
                 {
-                    let mut scope = file.ports.files.fill_relation(&mut file.view);
-                    file.ports.readers.$module().fill(scope.parts(), words, rows);
+                    let mut scope = self.ports.files.fill_relation(&mut file.view);
+                    self.ports.readers.$module().fill(scope.parts(), words, rows);
                 }
                 let answer = Fill::Written(match demand {
                     Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
@@ -53,7 +54,7 @@ macro_rules! absent {
     ($( $module:ident: $relation:ident => $cause:ident; )*) => {
         $(
             fn $module(
-                _instruments: &impl ryo_language::Instruments,
+                &self,
                 _file: &mut Self::File<'_>,
                 _words: &mut Dictionary<I>,
                 _demand: &Demand,
@@ -83,6 +84,9 @@ where
     I: ryo_language::Instruments,
 {
     type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.ports.instruments
+    }
     type File<'f>
         = WalkFile<'f, WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>, I>
     where

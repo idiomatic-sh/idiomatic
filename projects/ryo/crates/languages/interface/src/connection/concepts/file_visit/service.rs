@@ -9,7 +9,6 @@ use crate::connection::concepts::typed_reader::interface::NumberedConsumer;
 use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::vocabulary::types::FieldNames;
 use crate::connection::interface::{FactSource as _, Fillers};
-use crate::connection::service::ProviderFactSource;
 use crate::connection::types::{NoteRequest, WordRequest};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_operators::TextCarriage;
@@ -86,7 +85,7 @@ where
             model,
         } = file;
         let source = request.source;
-        let mut facts = ProviderFactSource::<W, I>::new(model, instruments);
+        let mut facts = self.provider.file_source(model);
         let completeness = facts.completeness();
         let count = usize::from(tree.element_count());
         self.state.elements = CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX));

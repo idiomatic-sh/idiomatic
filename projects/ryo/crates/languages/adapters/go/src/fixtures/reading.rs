@@ -1,40 +1,29 @@
-//! Reading a source with the language's own walk, for tests of relation items.
+//! Exercise the production walk and catalog dispatch for a Go relation.
 
-use crate::domain::file_view::types::GoWalk;
 use crate::fixtures::contracts::walk;
 use crate::inbound::use_cases::walk::fixtures::{FillSummary, all_columns, fill_with};
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::{
-    AbsenceCause, CatalogMembership, Count, FactAnswer, FillItem, RelationsItem, SourcePath,
-};
+use ryo_language::{CatalogMembership, Count, RelationsItem, SourcePath};
 
-/// The path every source is read as, which a file cell of a row shows.
-pub(crate) const SHOWN: &str = "item.go";
-
-/// Reads `source` with the language's own walk for `Item`'s relation, returning the `FactAnswer`.
+/// Request all columns of a typed relation.
 ///
 /// # Panics
 ///
-/// Panics if walking `source` returns a `WalkError`.
-#[must_use = "returns the fact fill answer produced by walking the sample source"]
-pub(crate) fn reading<Item>(source: &'static str) -> FactAnswer
+/// Panics if the worker refuses a sample.
+pub(crate) fn reading<R>(path: &str, source: &str) -> FillSummary
 where
-    Item: FillItem<Walk = GoWalk<crate::fixtures::contract::QuietKit>>,
-    CatalogMembership: From<[Item::Relation; 0]>,
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
 {
-    let relation = <Item::Relation as RelationsItem>::relation();
-    let walk = walk();
-    let count = Count::from(<Item::Relation as RelationsItem>::columns().len());
-    let filled = fill_with(
-        &walk,
-        SourcePath::from(SHOWN),
+    let result = fill_with(
+        &walk(),
+        SourcePath::from(path),
         SyntaxSource(source.as_bytes()),
-        relation,
-        all_columns(count),
+        R::relation(),
+        all_columns(Count::from(R::columns().len())),
     );
-    assert!(filled.is_ok(), "reading sample failed: {filled:?}");
-    match filled {
-        Ok(FillSummary { answer, .. }) => answer,
-        Err(_) => FactAnswer::Refused(AbsenceCause::NotYetRead),
-    }
+    let Ok(summary) = result else {
+        panic!("sample walk failed")
+    };
+    summary
 }

@@ -8,6 +8,7 @@ use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_names::types::{FactWords, NameTable};
 use crate::domain::model_resolution::types::ResolutionModel;
 use crate::domain::standard_library::types::TargetVersion;
+use crate::types::{PythonSemantics, SemanticProvider};
 use ryo_language::{FileId, FileTree};
 use std::cell::RefCell;
 
@@ -121,9 +122,51 @@ use ryo_language::{Position, ShapeWord};
 
 /// The Python language as the engine walks it, over the ports `P` its walk calls. The fillers borrow their file services from the linked walk.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct PythonWalk<P> {
+pub(crate) struct ProviderWalk<P> {
     /// The ports the walk calls.
     pub(crate) ports: P,
+}
+
+/// The worker's direct relation readers, also used for already indexed files.
+pub(crate) struct PythonWalk<I: ryo_language::Instruments> {
+    /// Recorder for direct relation calls.
+    pub(crate) instruments: I,
+    /// The same syntax reader used by the relation items and format grammars.
+    pub(crate) nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
+    /// String token projection shared with the source-based grammars.
+    pub(crate) literals: <PythonSemantics as SemanticProvider<I>>::Literals,
+    /// Reader for annotates.
+    pub(crate) annotates: <PythonSemantics as SemanticProvider<I>>::Annotates,
+    /// Reader for assigns.
+    pub(crate) assigns: <PythonSemantics as SemanticProvider<I>>::Assigns,
+    /// Reader for static call.
+    pub(crate) static_call: <PythonSemantics as SemanticProvider<I>>::StaticCall,
+    /// Reader for bytes literal.
+    pub(crate) bytes_literal: <PythonSemantics as SemanticProvider<I>>::BytesLiteral,
+    /// Reader for call argument.
+    pub(crate) call_argument: <PythonSemantics as SemanticProvider<I>>::CallArgument,
+    /// Reader for comment.
+    pub(crate) comment: <PythonSemantics as SemanticProvider<I>>::Comment,
+    /// Reader for decorates.
+    pub(crate) decorates: <PythonSemantics as SemanticProvider<I>>::Decorates,
+    /// Reader for identifier.
+    pub(crate) identifier: <PythonSemantics as SemanticProvider<I>>::Identifier,
+    /// Reader for interpolated string literal.
+    pub(crate) interpolated_string_literal:
+        <PythonSemantics as SemanticProvider<I>>::InterpolatedStringLiteral,
+    /// Reader for literal properties.
+    pub(crate) literal_properties: <PythonSemantics as SemanticProvider<I>>::LiteralProperties,
+    /// Reader for numeric literal.
+    pub(crate) numeric_literal: <PythonSemantics as SemanticProvider<I>>::NumericLiteral,
+    /// Reader for parameter.
+    pub(crate) parameter: <PythonSemantics as SemanticProvider<I>>::Parameter,
+    /// Reader for standard library import.
+    pub(crate) standard_library_import:
+        <PythonSemantics as SemanticProvider<I>>::StandardLibraryImport,
+    /// Reader for static import.
+    pub(crate) static_import: <PythonSemantics as SemanticProvider<I>>::StaticImport,
+    /// Reader for string literal.
+    pub(crate) string_literal: <PythonSemantics as SemanticProvider<I>>::StringLiteral,
 }
 
 /// Which analyses of the whole file have been run for the file in hand: each is run once, by the first fill by key that reads

@@ -90,18 +90,21 @@ macro_rules! all_but_alloc {
 
 impl Fillers for AllocDemoWalk {
     type Instruments = InstrumentsOff;
+    fn instruments(&self) -> &Self::Instruments {
+        &InstrumentsOff
+    }
     type File<'f> = AllocFileState<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_alloc);
 
     fn function(
-        instruments: &impl ryo_language::Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<InstrumentsOff>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<AllocFunctionItem>(instruments, file, words, demand, rows)
+        ConnectionService.filled::<AllocFunctionItem>(&InstrumentsOff, file, words, demand, rows)
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {

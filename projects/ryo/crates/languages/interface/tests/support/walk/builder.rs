@@ -180,7 +180,10 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
         let kit = kit.at_point(
             "ryo_language::walk::concepts::parse_memory::service::ParseMemoryService.check_multiplier",
         );
-        let walk = BatchWalkFactory::new(std::collections::HashMap::from([(0_u32, file)]));
+        let walk = BatchWalkFactory::new(
+            kit.clone(),
+            std::collections::HashMap::from([(0_u32, file)]),
+        );
         let linked = ryo_language::link!(
             "bench-lang",
             walk: walk,
@@ -268,11 +271,14 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
         let tiny = capture.file("line.txt")?.to_vec();
         let large = tiny.repeat(repeat);
         let kit = kit.at_point("ryo_language::walk::concepts::parse_memory::service::ParseMemoryService.check_scratch_high_water_shrink");
-        let walk = BatchWalkFactory::new(std::collections::HashMap::from([
-            (0_u32, fixture_file(&tiny)?),
-            (1_u32, fixture_file(&large)?),
-            (2_u32, fixture_file(&tiny)?),
-        ]));
+        let walk = BatchWalkFactory::new(
+            kit.clone(),
+            std::collections::HashMap::from([
+                (0_u32, fixture_file(&tiny)?),
+                (1_u32, fixture_file(&large)?),
+                (2_u32, fixture_file(&tiny)?),
+            ]),
+        );
         let linked = ryo_language::link!(
             "bench-lang",
             walk: walk,

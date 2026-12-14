@@ -299,18 +299,21 @@ macro_rules! all_but_function {
 
 impl Fillers for ExtWalk {
     type Instruments = Off;
+    fn instruments(&self) -> &Self::Instruments {
+        &Off
+    }
     type File<'f> = ExtFileState<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_function);
 
     fn function(
-        instruments: &impl ryo_language::Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<Off>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<ExtFunctionItem>(instruments, file, words, demand, rows)
+        ConnectionService.filled::<ExtFunctionItem>(&Off, file, words, demand, rows)
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {

@@ -37,7 +37,7 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut owned = Vec::new();
-        let facts = SpecFactsService::new(&crate::fixtures::contract::QuietKit);
+        let facts = SpecFactsService::new(NodeService, QuietKit);
         facts.owned_fields(file, &mut owned);
         for group in owned.chunk_by(|left, right| left.owner == right.owner) {
             for each in group {
@@ -58,4 +58,117 @@ fn subject(source: Input) -> &'static str {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+use crate::domain::labels::types::Field;
+use crate::domain::node::interface::NodeIndexServicePort;
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{
+    Count, FieldCode, Instruments, MeasurementCount, OutcomeName, PointName, Position,
+};
+use std::cell::RefCell;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+/// Record the worker's interpolation pass.
+#[derive(Clone, Debug, Default)]
+struct FieldKit(Arc<AtomicUsize>);
+
+impl Instruments for FieldKit {
+    type Start = PointName;
+    fn enter(&self, point: PointName) -> Self::Start {
+        assert_eq!(
+            point,
+            PointName::from(
+                "ryo_python::domain::spec_facts::service::SpecFactsService.owned_fields"
+            )
+        );
+        assert_eq!(self.0.fetch_add(1, Ordering::SeqCst), 0);
+        point
+    }
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
+        assert_eq!(
+            start,
+            PointName::from(
+                "ryo_python::domain::spec_facts::service::SpecFactsService.owned_fields"
+            )
+        );
+        assert_eq!(counts.len(), 0);
+        assert_eq!(self.0.fetch_add(1, Ordering::SeqCst), 1);
+    }
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+/// Override just the format-spec field while recording the traversal.
+struct FieldIndex<'a> {
+    requested: &'a RefCell<Vec<Field>>,
+    spec: Field,
+}
+impl NodeIndexServicePort for FieldIndex<'_> {
+    fn index_of(&self, position: Position) -> Count {
+        NodeService.index_of(position)
+    }
+    fn field_code(&self, field: Field) -> FieldCode {
+        self.requested.borrow_mut().push(field);
+        NodeService.field_code(if field == Field::FormatSpec {
+            self.spec
+        } else {
+            field
+        })
+    }
+}
+
+#[test]
+fn worker_index_controls_nested_field_ownership() {
+    with_file("f'{x:{width}}'\n", &mut |file| {
+        let requests = RefCell::new(Vec::new());
+        let kit = FieldKit::default();
+        let ordinary = SpecFactsService::new(NodeService, QuietKit);
+        let linked = SpecFactsService::new(
+            FieldIndex {
+                requested: &requests,
+                spec: Field::FormatSpec,
+            },
+            kit.clone(),
+        );
+        let mut expected = Vec::new();
+        let mut actual = Vec::new();
+        ordinary.owned_fields(file, &mut expected);
+        linked.owned_fields(file, &mut actual);
+        assert_eq!(actual, expected);
+        assert_eq!(kit.0.load(Ordering::SeqCst), 2);
+        assert_eq!(*requests.borrow(), [Field::FormatSpec; 3]);
+        let [outer, inner] = actual.as_slice() else {
+            panic!("expected two interpolations")
+        };
+        assert_eq!(outer.owner, inner.owner);
+        assert_eq!(
+            <&str>::from(NodeService.written(file, outer.owner)),
+            "f'{x:{width}}'"
+        );
+        assert_eq!(
+            linked.parent_place(file, &actual, *inner),
+            Some(super::types::SpecOrdinal(0))
+        );
+        requests.borrow_mut().clear();
+        let redirected = SpecFactsService::new(
+            FieldIndex {
+                requested: &requests,
+                spec: Field::Annotation,
+            },
+            QuietKit,
+        );
+        redirected.owned_fields(file, &mut actual);
+        let [carrier, nested] = actual.as_slice() else {
+            panic!("expected two interpolations")
+        };
+        assert_ne!(carrier.owner, nested.owner);
+        assert_eq!(*requests.borrow(), [Field::FormatSpec; 2]);
+        assert_eq!(
+            <&str>::from(NodeService.written(file, nested.field)),
+            "{width}"
+        );
+    });
 }

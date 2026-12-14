@@ -45,19 +45,6 @@ impl<W: Fillers + ?Sized> SyntaxRenderer<W> for NoSyntaxRenderer {
 }
 
 impl Connection for ConnectionService {
-    fn file_source<'a, 'f, W, I>(
-        &self,
-        file: &'a mut W::File<'f>,
-        instruments: &'a I,
-    ) -> impl FactSource<Instruments = I> + 'a
-    where
-        W: Fillers<Instruments = I>,
-        I: Instruments,
-        'f: 'a,
-    {
-        ProviderFactSource::<W, I>::new(file, instruments)
-    }
-
     fn fixed(&self, names: &FixedNames, word: FixedWord) -> TextId {
         let place = u32::from(word);
         debug_assert!(
@@ -135,12 +122,14 @@ impl Connection for ConnectionService {
     }
 }
 
-/// Concrete `FactSource` lent by `Connection::file_source`.
-pub(crate) struct ProviderFactSource<'a, 'f, W, I>
+/// Concrete `FactSource` lent by `connection::factory::new`.
+pub(super) struct ProviderFactSource<'a, 'f, W, I>
 where
     W: Fillers<Instruments = I>,
     'f: 'a,
 {
+    /// Worker selected when this reader was opened.
+    worker: &'a W,
     /// Language's per-file state lent for the visit.
     file: &'a mut W::File<'f>,
     /// Measuring kit held by the language walk.
@@ -153,21 +142,25 @@ where
     I: Instruments,
 {
     /// Bind only this model to the registered reader for the duration of its visit.
-    pub(crate) const fn new(file: &'a mut W::File<'f>, instruments: &'a I) -> Self {
-        Self { file, instruments }
+    pub(super) fn new(worker: &'a W, file: &'a mut W::File<'f>) -> Self {
+        Self {
+            worker,
+            file,
+            instruments: worker.instruments(),
+        }
     }
 }
 
 /// Emits one monomorphized `Fillers` dispatch arm for a `Filled` catalog relation.
 macro_rules! fill_arm {
     (
-        $module:ident, $walk:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident, $instruments:ident
+        $module:ident, $walk:ident, $worker:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident, $instruments:ident
         item $item:ident, row $row:tt, column $column:tt, expected $expected:tt,
         class $class:ident, scope $scope:ident, notes $notes:ident, form NodeTable $nodes:tt,
         columns $columns:tt
     ) => {};
     (
-        $module:ident, $walk:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident, $instruments:ident
+        $module:ident, $walk:ident, $worker:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident, $instruments:ident
         item $item:ident, row $row:tt, column $column:tt, expected $expected:tt,
         class $class:ident, scope $scope:ident, notes $notes:ident, form Filled $key:tt,
         size $size:ident, keys $keys:tt,
@@ -177,7 +170,7 @@ macro_rules! fill_arm {
             type Item = crate::$item;
             const WIDTH: usize = [ $( ::core::stringify!($field) ),* ].len();
             struct Arm<'a, 'f, W: Fillers<Instruments=I>, I: Instruments> {
-                instruments: &'a I,
+                worker: &'a W,
                 file: &'a mut W::File<'f>,
                 words: &'a mut Dictionary<I>,
                 demand: &'a Demand,
@@ -190,12 +183,12 @@ macro_rules! fill_arm {
                     self,
                     rows: &mut impl ryo_relations::Rows<<Item as ryo_relations::RelationsItem>::Row>,
                 ) -> Fill {
-                    W::$module(self.instruments, self.file, self.words, self.demand, rows)
+                    self.worker.$module(self.file, self.words, self.demand, rows)
                 }
             }
             return crate::connection::concepts::filler_writer::service::ColumnFill::new($out,$instruments)
                 .run::<Item, WIDTH>(Arm::<$walk, _> {
-                    instruments: $instruments,
+                    worker: $worker,
                     file: $file,
                     words: $words,
                     demand: $demand,
@@ -220,9 +213,10 @@ macro_rules! file_source_answers {
                 words: &mut Dictionary<I>,
                 out: &mut (impl TableFill + ?Sized),
             ) -> FillResult {
+                let worker = self.worker;
                 let file = &mut *self.file;
                 let instruments = self.instruments;
-                $( $( ::ryo_relations::$module!(fill_arm, $module, W, file, relation, demand, words, out, instruments); )* )*
+                $( $( ::ryo_relations::$module!(fill_arm, $module, W, worker, file, relation, demand, words, out, instruments); )* )*
                 FillResult {
                     answer: FactAnswer::Refused(AbsenceCause::NoSuchConstruct),
                     rows: CountAmount::from(0_u64),

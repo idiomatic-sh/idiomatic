@@ -1,11 +1,9 @@
 //! Implementation of `Specs`.
 
 use super::interface::Specs;
-use super::types::ResolutionWriter;
 use super::types::{Declares, Underlying};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use crate::domain::go_names::interface::GoNames as _;
-use crate::domain::go_names::service::GoNamesService;
+use crate::domain::go_names::interface::GoNames;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{before, kind, nodes, parent, token, tokens};
 use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
@@ -28,53 +26,7 @@ fn name_count(tree: &WalkedTree<'_, impl ryo_language::Instruments>, spec: Posit
     )
 }
 
-/// The name the `TypeSpec` at `spec` declares.
-fn name_of_spec(
-    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-    symbols: &WalkWords<'_, impl ryo_language::Instruments>,
-    spec: Position,
-) -> Option<Symbol> {
-    GoNamesService.name_of(tree, symbols, SpecsService.name(tree, spec)?)
-}
-
-/// The `type` spec of the declaration `declaration` that is named `name`.
-fn spec_named(
-    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-    symbols: &WalkWords<'_, impl ryo_language::Instruments>,
-    declaration: Position,
-    name: Symbol,
-) -> Option<Position> {
-    nodes(tree, declaration).find(|each| {
-        kind(tree, *each) == Kind::Node(Node::TypeSpec)
-            && name_of_spec(tree, symbols, *each) == Some(name)
-    })
-}
-
-/// The type declaration of the scope `scope` that is named `name`.
-fn declares_type(
-    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-    symbols: &WalkWords<'_, impl ryo_language::Instruments>,
-    scope: Position,
-    name: Symbol,
-) -> Option<Position> {
-    nodes(tree, scope).find_map(|each| match kind(tree, each) {
-        Kind::Node(Node::GenDecl) => spec_named(tree, symbols, each, name),
-        Kind::Node(Node::DeclStmt) => nodes(tree, each)
-            .filter(|inner| kind(tree, *inner) == Kind::Node(Node::GenDecl))
-            .find_map(|inner| spec_named(tree, symbols, inner, name)),
-        Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
-    })
-}
-
 impl Specs for SpecsService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = ResolutionWriter<'i, I>;
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        ResolutionWriter { instruments }
-    }
-
     fn declares(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
@@ -188,25 +140,6 @@ impl Specs for SpecsService {
         typed.filter(|each| *each == ident)
     }
 
-    fn binding_of(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
-        at: Position,
-        name: Symbol,
-    ) -> Option<Position> {
-        let mut above = at;
-        while parent(tree, above) != above {
-            above = parent(tree, above);
-            if matches!(kind(tree, above), Kind::Node(Node::File | Node::BlockStmt))
-                && let Some(found) = declares_type(tree, symbols, above, name)
-            {
-                return Some(found);
-            }
-        }
-        None
-    }
-
     fn holder(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
@@ -226,7 +159,23 @@ impl Specs for SpecsService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteResolutions for ResolutionWriter<'_, I> {
+/// Worker-bound reader for specs.
+#[derive(Debug)]
+pub(super) struct ResolutionWriter<I, N> {
+    /// Recorder selected at worker construction.
+    instruments: I,
+    /// Worker-selected names.
+    names: N,
+}
+impl<I, N> ResolutionWriter<I, N> {
+    /// Bind this reader once for the worker.
+    pub(super) const fn new(instruments: I, names: N) -> Self {
+        Self { instruments, names }
+    }
+}
+impl<I: ryo_language::Instruments, N: GoNames> super::interface::WriteResolutions
+    for ResolutionWriter<I, N>
+{
     fn resolves_rows(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
@@ -244,10 +193,10 @@ impl<I: ryo_language::Instruments> super::interface::WriteResolutions for Resolu
             let Some(typed) = SpecsService.written_as_type(tree, at) else {
                 continue;
             };
-            let Some(name) = GoNamesService.name_of(tree, words, typed) else {
+            let Some(name) = self.names.name_of(tree, words, typed) else {
                 continue;
             };
-            let Some(definition) = SpecsService.binding_of(tree, words, at, name) else {
+            let Some(definition) = self.binding_of(tree, words, at, name) else {
                 continue;
             };
             rows.write(ryo_language::ResolvesRow {
@@ -260,5 +209,69 @@ impl<I: ryo_language::Instruments> super::interface::WriteResolutions for Resolu
             });
         }
         self.instruments.leave(start, &[]);
+    }
+}
+
+impl<I, N: GoNames> ResolutionWriter<I, N> {
+    /// The name the `TypeSpec` at `spec` declares.
+    fn name_of_spec(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
+        spec: Position,
+    ) -> Option<Symbol> {
+        self.names
+            .name_of(tree, symbols, SpecsService.name(tree, spec)?)
+    }
+
+    /// The `type` spec of the declaration `declaration` that is named `name`.
+    fn spec_named(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
+        declaration: Position,
+        name: Symbol,
+    ) -> Option<Position> {
+        nodes(tree, declaration).find(|each| {
+            kind(tree, *each) == Kind::Node(Node::TypeSpec)
+                && self.name_of_spec(tree, symbols, *each) == Some(name)
+        })
+    }
+
+    /// The type declaration of the scope `scope` that is named `name`.
+    fn declares_type(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
+        scope: Position,
+        name: Symbol,
+    ) -> Option<Position> {
+        nodes(tree, scope).find_map(|each| match kind(tree, each) {
+            Kind::Node(Node::GenDecl) => self.spec_named(tree, symbols, each, name),
+            Kind::Node(Node::DeclStmt) => nodes(tree, each)
+                .filter(|inner| kind(tree, *inner) == Kind::Node(Node::GenDecl))
+                .find_map(|inner| self.spec_named(tree, symbols, inner, name)),
+            Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
+        })
+    }
+
+    /// Read the binding of for this declaration.
+    fn binding_of(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
+        at: Position,
+        name: Symbol,
+    ) -> Option<Position> {
+        let mut above = at;
+        while parent(tree, above) != above {
+            above = parent(tree, above);
+            if matches!(kind(tree, above), Kind::Node(Node::File | Node::BlockStmt))
+                && let Some(found) = self.declares_type(tree, symbols, above, name)
+            {
+                return Some(found);
+            }
+        }
+        None
     }
 }

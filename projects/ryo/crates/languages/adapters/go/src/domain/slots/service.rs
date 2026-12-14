@@ -5,8 +5,7 @@ use super::types::{FieldSlot, Referencing};
 use crate::domain::assignments::interface::Assignments as _;
 use crate::domain::assignments::service::AssignmentsService;
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use crate::domain::go_names::interface::GoNames as _;
-use crate::domain::go_names::service::GoNamesService;
+use crate::domain::go_names::interface::GoNames;
 use crate::domain::go_names::types::{Dottedness, Unresolved};
 use crate::domain::nodes::types::Node;
 use crate::domain::roles::interface::Roles as _;
@@ -24,17 +23,18 @@ use crate::domain::tokens::types::Token;
 use ryo_language::Position;
 use ryo_language::TreeRead as _;
 
-/// Classify identifier slots and write one file's references.
+/// Worker-bound reader for slots.
 #[derive(Debug)]
-pub(crate) struct SlotsService<'i, I> {
-    /// Instruments selected when linking the provider.
-    instruments: &'i I,
+pub(super) struct SlotsService<I, N> {
+    /// Recorder selected at worker construction.
+    instruments: I,
+    /// Worker-selected names.
+    names: N,
 }
-
-impl<'i, I> SlotsService<'i, I> {
-    /// Borrow the instruments from the requesting worker.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<I, N> SlotsService<I, N> {
+    /// Bind this reader once for the worker.
+    pub(super) const fn new(instruments: I, names: N) -> Self {
+        Self { instruments, names }
     }
 }
 
@@ -70,7 +70,7 @@ fn longest(
     .then_some(at)
 }
 
-impl<I: ryo_language::Instruments> Slots for SlotsService<'_, I> {
+impl<I: ryo_language::Instruments, N: GoNames> Slots for SlotsService<I, N> {
     fn slot_of(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
@@ -129,7 +129,7 @@ impl<I: ryo_language::Instruments> Slots for SlotsService<'_, I> {
         at: Position,
     ) -> Referencing {
         if kind(tree, at) == Kind::Node(Node::SelectorExpr) {
-            return if GoNamesService.dottedness(tree, at) == Dottedness::Dotted
+            return if self.names.dottedness(tree, at) == Dottedness::Dotted
                 && longest(tree, at).is_some()
             {
                 Referencing::Used
@@ -160,12 +160,12 @@ impl<I: ryo_language::Instruments> Slots for SlotsService<'_, I> {
             for &at in tree.table.ids_of_kind(kind_bits(wanted)) {
                 let target = match self.referencing(tree, at) {
                     Referencing::Used => {
-                        let Some(target) = GoNamesService.dotted(tree, words, at) else {
+                        let Some(target) = self.names.dotted(tree, words, at) else {
                             continue;
                         };
                         target
                     }
-                    Referencing::Unclear => GoNamesService.unknown(Unresolved::AmbiguousKey),
+                    Referencing::Unclear => self.names.unknown(Unresolved::AmbiguousKey),
                     Referencing::Other => continue,
                 };
                 rows.write(ryo_language::ReferenceRow {

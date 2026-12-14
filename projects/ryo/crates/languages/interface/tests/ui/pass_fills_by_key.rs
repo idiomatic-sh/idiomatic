@@ -53,6 +53,7 @@ ryo_language::fills! {
 
 impl Fillers for KeyedWalk {
     type Instruments = instrumentation::Off;
+    fn instruments(&self) -> &Self::Instruments { &instrumentation::Off }
     type File<'f> = KeyedFile;
     type Renderer = ryo_language::NoSyntaxRenderer;
 

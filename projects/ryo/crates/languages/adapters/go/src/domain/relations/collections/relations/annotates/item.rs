@@ -1,19 +1,43 @@
 //! The `annotates` relation of the language: the type of each named parameter, result, receiver and field, and of each name a `var` or
 //! `const` gives a type, as written; for what has no name (a result of a type alone), the type of the field.
 
-use crate::domain::definitions::interface::Definitions as _;
-use crate::domain::definitions::service::DefinitionsService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::GoWalk;
+
+use crate::domain::definitions::interface::Definitions;
+use crate::domain::file_view::interface::FillItem;
 use ryo_language::Annotates;
 
 /// The reader the `parse` contract hands the `annotates` relation to, which reads its rows from a file's tree.
-pub(crate) struct AnnotatesItem<I>(core::marker::PhantomData<I>);
+pub(super) struct AnnotatesItem<I, R> {
+    /// Worker recorder.
+    instruments: I,
+    /// Bound domain reader.
+    reader: R,
+}
+impl<I, R> AnnotatesItem<I, R> {
+    /// Bind the worker inputs.
+    pub(super) const fn new(instruments: I, reader: R) -> Self {
+        Self {
+            instruments,
+            reader,
+        }
+    }
+}
 
-ryo_language::fills! {
-    AnnotatesItem<I> => Annotates, walk(GoWalk<I>) |file, words, rows, kit| {
-        let words = FileViewService.words(words, file.scratch);
-        DefinitionsService::new(kit).annotates_rows(&file.tree, &words, rows);
+impl<I: ryo_language::Instruments, R: Definitions + Send + Sync + 'static> FillItem<I>
+    for AnnotatesItem<I, R>
+{
+    type Relation = Annotates;
+    ryo_language::fills! {
+        bound AnnotatesItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut crate::domain::file_view::types::GoFile<'_, I>,
+            words: &mut ryo_language::Dictionary<I>,
+            rows: &mut impl ryo_language::Rows<ryo_language::AnnotatesRow>,
+        ) {
+            let words = FileViewService.words(words, file.scratch);
+            self.reader.annotates_rows(&file.tree, &words, rows);
+        }
     }
 }

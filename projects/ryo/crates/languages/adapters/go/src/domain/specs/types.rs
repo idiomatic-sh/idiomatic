@@ -25,10 +25,3 @@ pub(crate) enum Underlying {
     /// Any other type.
     Other,
 }
-
-/// Writer bound to one worker request.
-#[derive(Debug)]
-pub(crate) struct ResolutionWriter<'i, I> {
-    /// Instruments selected when linking the provider.
-    pub(crate) instruments: &'i I,
-}

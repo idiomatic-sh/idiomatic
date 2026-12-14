@@ -17,10 +17,10 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
 use ryo_language::walk::interface::{WalkProviderServicePort as _, WalkUseCase as _};
 use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnSet, Connection as _, Count,
-    Demand, FactAnswer, FactSource as _, FieldRequest, FileId, FileTree, FileTreeWriter,
-    FrozenDictionary, LanguageNaming, NoteRequest, ProjectUse, Recognition, Relation, SourcePath,
-    SourceWords, WalkError, WalkRequest, writer,
+    ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnSet, Count, Demand, FactAnswer,
+    FactSource as _, FieldRequest, FileId, FileTree, FileTreeWriter, FrozenDictionary,
+    LanguageNaming, NoteRequest, ProjectUse, Recognition, Relation, SourcePath, SourceWords,
+    WalkError, WalkRequest, writer,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use strum::EnumCount as _;
@@ -510,7 +510,9 @@ fn all_columns(relation: Relation) -> Demand {
 }
 
 /// Visitor filling a slice of relations and returning the row count of each.
-struct FillListVisit<'a> {
+struct FillListVisit<'a, W> {
+    /// Same worker that owns the parsed model.
+    pub(super) worker: &'a W,
     /// Relations to fill in order.
     relations: &'a [Relation],
     /// Row counts recorded for each relation.
@@ -518,7 +520,7 @@ struct FillListVisit<'a> {
 }
 
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for FillListVisit<'_>
+    for FillListVisit<'_, W>
 {
     fn visit<'file>(
         &mut self,
@@ -526,7 +528,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     ) where
         W: 'file,
     {
-        let mut facts = ryo_language::ConnectionService.file_source::<W, _>(file.model, &QuietKit);
+        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
         let frozen = FrozenDictionary::default();
         let mut words = ryo_language::Dictionaries::layer(
             &ryo_language::DictionaryFactory::new(QuietKit),
@@ -553,6 +555,7 @@ where
 {
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut visitor = FillListVisit {
+        worker: walk,
         relations: &[Relation::BindingRead],
         counts: Vec::new(),
     };
@@ -612,6 +615,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
     let mut tree_writer = writer(&mut tree, kind_count);
     let mut scratch = TypeScriptScratch::default();
     let mut visit = FillListVisit {
+        worker: &walk,
         relations,
         counts: Vec::new(),
     };

@@ -210,6 +210,7 @@ where
         ryo_language::count_from_le_bytes(kinds().count().to_le_bytes()),
     );
     let mut visitor = UnsupportedNamedVisitor {
+        worker: instance,
         unknown,
         unsupported: Flag::Lowered,
     };

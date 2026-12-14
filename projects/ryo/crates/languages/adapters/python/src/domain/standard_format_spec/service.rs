@@ -11,10 +11,10 @@ use crate::domain::literal_facts::service::LiteralFactsService;
 use crate::domain::literal_facts::types::StringValue;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::NodeServicePort;
+
 use crate::domain::spec_facts::constants::{FSTRING, NO_TEXT};
-use crate::domain::spec_facts::interface::SpecFacts as _;
+use crate::domain::spec_facts::interface::SpecFacts;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
 use crate::domain::unresolved_names::types::Unresolved;
@@ -25,17 +25,6 @@ use ruff_python_ast::AnyNodeRef;
 pub(crate) struct StandardFormatSpecService;
 
 impl StandardFormatSpec for StandardFormatSpecService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::FStringWriter<'i, I>;
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::FStringWriter {
-            instruments,
-            facts: crate::domain::spec_facts::service::SpecFactsService::new(instruments),
-        }
-    }
-
     fn label(&self, outcome: StandardSpecOutcome) -> ryo_language::NameText<'static> {
         ryo_language::NameText::from(match outcome {
             StandardSpecOutcome::Recognized => RECOGNIZED,
@@ -43,39 +32,6 @@ impl StandardFormatSpec for StandardFormatSpecService {
             StandardSpecOutcome::InvalidType(_) => INVALID_TYPE,
             StandardSpecOutcome::OtherError => OTHER_ERROR,
         })
-    }
-
-    fn conversion_word(
-        &self,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
-        conversion: Option<FormatCharacter>,
-    ) -> ryo_language::Symbol {
-        let mut buffer = [0_u8; 4];
-        NodeService.word(
-            words,
-            conversion.map_or(ryo_language::NameText::from(NO_TEXT), |each| {
-                ryo_language::NameText::from(&*each.0.encode_utf8(&mut buffer))
-            }),
-        )
-    }
-
-    fn invalid_type_word(
-        &self,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
-        outcome: StandardSpecOutcome,
-    ) -> ryo_language::Symbol {
-        let mut buffer = [0_u8; 4];
-        NodeService.word(
-            words,
-            match outcome {
-                StandardSpecOutcome::InvalidType(character) => {
-                    ryo_language::NameText::from(&*character.0.encode_utf8(&mut buffer))
-                }
-                StandardSpecOutcome::Recognized
-                | StandardSpecOutcome::Dynamic
-                | StandardSpecOutcome::OtherError => ryo_language::NameText::from(NO_TEXT),
-            },
-        )
     }
 
     fn recognize(
@@ -159,9 +115,64 @@ impl StandardFormatSpec for StandardFormatSpecService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteFString
-    for super::types::FStringWriter<'_, I>
+/// Project interpolation rows using the selected field and node readers.
+#[derive(Debug)]
+pub(crate) struct FStringWriter<I, G, F> {
+    /// Worker recorder.
+    instruments: I,
+    /// Read typed nodes and intern words.
+    nodes: G,
+    /// Interpolation ownership and ordering.
+    facts: F,
+}
+
+impl<I, G, F> FStringWriter<I, G, F> {
+    /// Bind the two readers once per worker.
+    pub(crate) const fn new(nodes: G, facts: F, instruments: I) -> Self {
+        Self {
+            instruments,
+            nodes,
+            facts,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, G: NodeServicePort, F: SpecFacts> super::interface::WriteFString
+    for FStringWriter<I, G, F>
 {
+    fn conversion_word(
+        &self,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        conversion: Option<FormatCharacter>,
+    ) -> ryo_language::Symbol {
+        let mut buffer = [0_u8; 4];
+        self.nodes.word(
+            words,
+            conversion.map_or(ryo_language::NameText::from(NO_TEXT), |each| {
+                ryo_language::NameText::from(&*each.0.encode_utf8(&mut buffer))
+            }),
+        )
+    }
+
+    fn invalid_type_word(
+        &self,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        outcome: StandardSpecOutcome,
+    ) -> ryo_language::Symbol {
+        let mut buffer = [0_u8; 4];
+        self.nodes.word(
+            words,
+            match outcome {
+                StandardSpecOutcome::InvalidType(character) => {
+                    ryo_language::NameText::from(&*character.0.encode_utf8(&mut buffer))
+                }
+                StandardSpecOutcome::Recognized
+                | StandardSpecOutcome::Dynamic
+                | StandardSpecOutcome::OtherError => ryo_language::NameText::from(NO_TEXT),
+            },
+        )
+    }
+
     fn fstring_rows(
         &self,
         input: super::types::FStringInput<'_, '_, impl ryo_language::Instruments>,
@@ -186,20 +197,20 @@ impl<I: ryo_language::Instruments> super::interface::WriteFString
         for group in owned.chunk_by(|left, right| left.owner == right.owner) {
             for (ordinal, each) in group.iter().enumerate() {
                 let Some(AnyNodeRef::InterpolatedElement(interpolation)) =
-                    NodeService.node_at(syntax, each.field)
+                    self.nodes.node_at(syntax, each.field)
                 else {
                     continue;
                 };
                 let Some(spec) = &interpolation.format_spec else {
                     continue;
                 };
-                let Some(origin) = NodeService.id_of(&**spec) else {
+                let Some(origin) = self.nodes.id_of(&**spec) else {
                     continue;
                 };
                 let (value, outcome) =
                     match LiteralFactsService.format_spec_value(AnyNodeRef::from(&**spec), text) {
                         Some(StringValue::Known(text)) => (
-                            NodeService.word(words, text),
+                            self.nodes.word(words, text),
                             StandardFormatSpecService.recognize(
                                 FormatSpecText(<&str>::from(text)),
                                 false.into(),
@@ -214,14 +225,14 @@ impl<I: ryo_language::Instruments> super::interface::WriteFString
                     };
                 let parent = self.facts.parent_place(syntax, group, *each);
                 rows.write(ryo_language::FormatSpecificationRow {
-                    id: NodeService.node_cell(syntax, each.owner),
+                    id: self.nodes.node_cell(syntax, each.owner),
                     ordinal: ryo_language::Integer::from(
                         i64::try_from(ordinal).unwrap_or(i64::MAX),
                     ),
                     parent_ordinal: ryo_language::Integer::from(
                         parent.map_or(-1, |place| i64::try_from(place.0).unwrap_or(i64::MAX)),
                     ),
-                    origin: NodeService.node_cell(syntax, origin),
+                    origin: self.nodes.node_cell(syntax, origin),
                     source_kind: ModelNamesService.fixed_word(
                         words,
                         memo,
@@ -233,18 +244,18 @@ impl<I: ryo_language::Instruments> super::interface::WriteFString
                         memo,
                         StandardFormatSpecService.label(outcome),
                     ),
-                    invalid_type: StandardFormatSpecService.invalid_type_word(words, outcome),
+                    invalid_type: self.invalid_type_word(words, outcome),
                     selector: ModelNamesService.fixed_word(
                         words,
                         memo,
                         ryo_language::NameText::from(NO_TEXT),
                     ),
-                    conversion: StandardFormatSpecService.conversion_word(
+                    conversion: self.conversion_word(
                         words,
                         interpolation.conversion.to_char().map(FormatCharacter),
                     ),
                     file: syntax.file,
-                    span: NodeService.span_at(syntax, origin),
+                    span: self.nodes.span_at(syntax, origin),
                 });
             }
         }

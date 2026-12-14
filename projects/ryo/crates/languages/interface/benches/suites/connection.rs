@@ -45,25 +45,22 @@ macro_rules! conn_no_fillers_except_token_link {
 
 impl<I: Instruments> Fillers for ConnWalk<I> {
     type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.0
+    }
     type File<'f> = ConnFileState;
     type Renderer = Self;
 
     ryo_relations::each_relation!(conn_no_fillers_except_token_link);
 
     fn token_link(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
-        ConnectionService.filled_keyed::<ConnTokenLinkFill<I>>(
-            instruments,
-            file,
-            words,
-            demand,
-            rows,
-        )
+        ConnectionService.filled_keyed::<ConnTokenLinkFill<I>>(&self.0, file, words, demand, rows)
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
@@ -330,7 +327,8 @@ where
             links: file.links.clone(),
             named_rows: file.links.len(),
         };
-        let mut source = ConnectionService.file_source::<ConnWalk<_>, I>(&mut state, kit);
+        let selected = ConnWalk(kit.clone());
+        let mut source = selected.file_source(&mut state);
 
         let mut sink = store.write_filled(&link_shape);
         let answer = source.fill(Relation::TokenLink, &subset, &mut words, &mut sink);
@@ -411,7 +409,7 @@ where
 {
     let Ok(connection) = link!(
         "bench-lang",
-        walk: || ConnWalk(std::marker::PhantomData),
+        walk: crate::connection_fake::ConnFactory(kit.clone()),
         project: ConnProject,
         dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
@@ -528,7 +526,8 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
     bencher.bench_local(|| {
         ryo_symbols::intern::service::clear(&mut words);
         ryo_symbols::intern::service::clear(&mut named_words);
-        let mut source = ConnectionService.file_source::<ConnWalk<_>, Off>(&mut state, &Off);
+        let selected = ConnWalk(Off);
+        let mut source = selected.file_source(&mut state);
 
         let mut sink = store.write_filled(&link_shape);
         let _ans = source.fill(Relation::TokenLink, &subset, &mut words, &mut sink);
@@ -580,7 +579,8 @@ impl ReplayCase<RecordingKit> for FillReplay {
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let FillInput(file, words, demand, kit, store, shape) = state;
         let mut sink = store.write_filled(shape);
-        let mut source = ConnectionService.file_source::<ConnWalk<_>, _>(file, kit);
+        let selected = ConnWalk(kit.clone());
+        let mut source = selected.file_source(file);
         let answer = source.fill(Relation::TokenLink, demand, words, &mut sink);
         (answer, store.filled(sink))
     }

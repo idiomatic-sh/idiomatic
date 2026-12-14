@@ -39,7 +39,7 @@ pub(crate) trait Definitions {
     ) -> Option<Declaration>;
     /// Iterates constant/variable declarations at a `ValueSpec`.
     fn value_declarations<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a;
@@ -51,13 +51,13 @@ pub(crate) trait Definitions {
     ) -> Option<Declaration>;
     /// Iterates field/parameter/method/type-parameter declarations at a `Field`.
     fn field_declarations<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a;
     /// Iterates short variable / range / type-switch variable declarations at `at`.
     fn variable_declarations<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a;
@@ -76,13 +76,13 @@ pub(crate) trait Definitions {
     ) -> impl Iterator<Item = Annotation> + 'a;
     /// Iterates string-literal declaration initializers at `at`.
     fn initializers<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Assignment> + 'a;
     /// Iterates every declaration emitted by `at`.
     fn declarations<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a;

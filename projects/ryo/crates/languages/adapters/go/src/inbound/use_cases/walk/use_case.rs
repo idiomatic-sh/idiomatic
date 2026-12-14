@@ -3,7 +3,7 @@
 //! The walk reads `go.mod` directly and uses the syntax port for Go source files.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::{FileView, OpenFile as _};
+use crate::domain::file_view::interface::{FileView, FillItem, OpenFile as _};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{GoFillScratch, GoWalk, GoWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
@@ -41,7 +41,7 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the Go walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I, L, F>
+pub(crate) struct WalkPorts<S, N, I, L, F, R>
 where
     I: Instruments,
 {
@@ -55,6 +55,8 @@ where
     pub(crate) views: <FileViewService as FileView>::Opener<I>,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
+    /// Catalog readers selected at worker construction.
+    pub(crate) readers: R,
     /// Per-file project note collaborators, composed once at link time.
     pub(crate) notes: WalkNotes<N, F>,
     /// Measuring kit injected at link time.
@@ -97,11 +99,12 @@ impl<S: WalkScratch> WalkScratch for GoScratch<S> {
     }
 }
 
-impl<S, N, I, L, F> WalkProviderServicePort for GoWalk<WalkPorts<S, N, I, L, F>>
+impl<S, N, I, L, F, R> WalkProviderServicePort for GoWalk<WalkPorts<S, N, I, L, F, R>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
+    R: RelationReadersServicePort<I>,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {
@@ -191,14 +194,16 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, N, I, L, F, V> WalkUseCase for WalkUseCaseImpl<'_, '_, GoWalk<WalkPorts<S, N, I, L, F>>, V>
+impl<S, N, I, L, F, R, V> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, GoWalk<WalkPorts<S, N, I, L, F, R>>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
+    R: RelationReadersServicePort<I>,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
-    V: ParsedVisitServicePort<GoWalk<WalkPorts<S, N, I, L, F>>>,
+    V: ParsedVisitServicePort<GoWalk<WalkPorts<S, N, I, L, F, R>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -264,4 +269,59 @@ where
         });
         Ok(())
     }
+}
+
+/// Pair each catalog relation with its worker-owned reader.
+macro_rules! readers {
+    ($( $name:ident: $relation:ident; )*) => {
+        /// Typed access to the configured readers.
+        pub(crate) trait RelationReadersServicePort<I: Instruments>: Send + Sync + 'static {
+            $(
+                #[doc = concat!("Reader for ", stringify!($relation), ".")]
+                fn $name(&self) -> &impl FillItem<I, Relation = ryo_language::$relation>;
+            )*
+        }
+
+        /// Readers constructed at the provider edge.
+        pub(crate) struct RelationReaders<$($relation),*> {
+            $(
+                #[doc = concat!("Reader for ", stringify!($relation), ".")]
+                pub(crate) $name: $relation,
+            )*
+        }
+
+        impl<I, $($relation),*> RelationReadersServicePort<I> for RelationReaders<$($relation),*>
+        where
+            I: Instruments,
+            $($relation: FillItem<I, Relation = ryo_language::$relation>),*
+        {
+            $(
+                fn $name(&self) -> &impl FillItem<I, Relation = ryo_language::$relation> {
+                    &self.$name
+                }
+            )*
+        }
+    };
+}
+
+readers! {
+    annotates: Annotates;
+    assigns: Assigns;
+    call_argument: CallArgument;
+    comment: Comment;
+    defines: Defines;
+    directive: Directive;
+    entry: Entry;
+    function: Function;
+    inherits: Inherits;
+    mapping: Mapping;
+    parameter: Parameter;
+    reference: Reference;
+    resolves: Resolves;
+    scope: Scope;
+    source_location: SourceLocation;
+    static_call: StaticCall;
+    static_import: StaticImport;
+    string_literal: StringLiteral;
+    syntax_error: SyntaxError;
 }

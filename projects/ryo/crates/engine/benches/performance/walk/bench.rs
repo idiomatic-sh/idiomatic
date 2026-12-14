@@ -226,7 +226,8 @@ pub(crate) fn fill_token_links(
     dict: &mut Dictionary<Off>,
 ) -> Result<TestTable, ReplayError> {
     let mut state = WalkFile(file, links, None, &[]);
-    let mut source = ConnectionService.file_source::<ScanWalk<Off>, Off>(&mut state, &Off);
+    let selected = ScanWalk((), Off);
+    let mut source = selected.file_source(&mut state);
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0)])));
     let mut sink = store.write_filled(shape);
     let _answer = source.fill(Relation::TokenLink, &demand, dict, &mut sink);
@@ -246,7 +247,8 @@ pub(crate) fn fill_functions(
     dict: &mut Dictionary<Off>,
 ) -> Result<TestTable, ReplayError> {
     let mut state = WalkFile(file, &[], tree, source_bytes);
-    let mut source = ConnectionService.file_source::<ScanWalk<Off>, Off>(&mut state, &Off);
+    let selected = ScanWalk((), Off);
+    let mut source = selected.file_source(&mut state);
     let demand = Demand::Columns(ColumnSet(Box::new([
         ColumnNumber::from(0),
         ColumnNumber::from(1),
@@ -271,32 +273,36 @@ pub(crate) fn fill_functions(
 
 /// Corpus-backed [`WalkProviderServicePort`] replaying file trees, `function`, and `token-link` rows.
 #[derive(Clone)]
-pub(crate) struct ScanWalk<I>(
-    pub Arc<HashMap<u32, FixtureFile>>,
-    pub core::marker::PhantomData<I>,
-);
-impl<I: Instruments> Fillers for ScanWalk<I> {
+pub(crate) struct ScanWalk<I, Corpus = Arc<HashMap<u32, FixtureFile>>>(pub Corpus, pub I);
+impl<I, Corpus> Fillers for ScanWalk<I, Corpus>
+where
+    I: Instruments,
+    Corpus: Send + Sync + 'static,
+{
     type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.1
+    }
     type File<'f> = WalkFile<'f, I>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_relations::each_relation!(fill_only_bench_relations);
     fn function(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<FunctionFill<I>>(instruments, file, words, demand, rows)
+        ConnectionService.filled::<FunctionFill<I>>(&self.1, file, words, demand, rows)
     }
     fn token_link(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
-        ConnectionService.filled::<TokenLinkFill<I>>(instruments, file, words, demand, rows)
+        ConnectionService.filled::<TokenLinkFill<I>>(&self.1, file, words, demand, rows)
     }
     fn completeness(_: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {

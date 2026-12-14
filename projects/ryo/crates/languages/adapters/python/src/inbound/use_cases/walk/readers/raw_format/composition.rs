@@ -2,12 +2,12 @@
 
 use crate::domain::format_syntax::interface::FormatSyntax as _;
 use crate::domain::format_syntax::service::FormatSyntaxService;
-use crate::domain::literal_facts::interface::LiteralFacts as _;
-use crate::domain::literal_facts::service::LiteralFactsService;
+use crate::domain::literal_facts::interface::WriteLiteralFacts;
+
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::NodeServicePort;
+
 use crate::domain::raw_format::interface::{RawFormat as _, SegmentStream, WriteRawFields as _};
 use crate::domain::raw_format::service::RawFormatService;
 use crate::domain::raw_format::types::RawSegments;
@@ -34,7 +34,12 @@ use ryo_language::{
 };
 
 /// Fills `raw-format-segment` and `raw-format-field` rows through an injected `FormatSyntaxPort`.
-pub(crate) struct RawFormatReader<'p, F> {
+pub(crate) struct RawFormatReader<'p, F, G, T> {
+    /// Selected syntax reader.
+    pub(crate) nodes: &'p G,
+    /// Source string projection.
+    pub(crate) literals: &'p T,
+
     /// Injected percent-format parser port.
     pub(crate) port: &'p F,
 }
@@ -50,7 +55,7 @@ struct SegmentRead<'m> {
     parses: &'m mut Vec<Option<FormatParseResult>>,
 }
 
-impl<F> RawFormatReader<'_, F>
+impl<F, G: NodeServicePort, T: WriteLiteralFacts> RawFormatReader<'_, F, G, T>
 where
     F: FormatSyntaxPort,
 {
@@ -63,11 +68,11 @@ where
         parses: &mut Vec<Option<FormatParseResult>>,
     ) {
         parses.clear();
-        LiteralFactsService.string_tokens(file, node, tokens);
+        self.literals.string_tokens(file, node, tokens);
         parses.extend(tokens.iter().map(|token| {
             let spelling = match ryo_language::TreeText::decoded_of(file.table, *token) {
                 ryo_language::TokenText::Decoded(text) => text,
-                ryo_language::TokenText::AsWritten => NodeService.written(file, *token),
+                ryo_language::TokenText::AsWritten => self.nodes.written(file, *token),
             };
             RawFormatService
                 .body(RawFormatToken(<&str>::from(spelling)))
@@ -101,8 +106,8 @@ where
                 None => NO_CHARACTER,
             };
             rows.write(RawFormatSegmentRow {
-                id: NodeService.node_cell(syntax, id),
-                segment: NodeService.node_cell(syntax, *token),
+                id: self.nodes.node_cell(syntax, id),
+                segment: self.nodes.node_cell(syntax, *token),
                 segment_ordinal: ryo_language::Integer::from(
                     i64::try_from(ordinal).unwrap_or(i64::MAX),
                 ),
@@ -113,7 +118,9 @@ where
                 ),
                 outcome: ModelNamesService.fixed_word(words, read.memo, summary.outcome),
                 error_category: ModelNamesService.fixed_word(words, read.memo, errors.category),
-                error_character: NodeService.word(words, ryo_language::NameText::from(character)),
+                error_character: self
+                    .nodes
+                    .word(words, ryo_language::NameText::from(character)),
                 error_index: errors.index,
                 positional_consumption: ryo_language::Integer::from(
                     i64::try_from(summary.summary.positional_consumption.0).unwrap_or(i64::MAX),
@@ -123,7 +130,7 @@ where
                 dynamic_precision: FormatSyntaxService
                     .property_flag(summary.summary.dynamic_precision),
                 file: syntax.file,
-                span: NodeService.span_at(syntax, *token),
+                span: self.nodes.span_at(syntax, *token),
             });
         }
         RawFormatService.segments_whole(read.parses)
@@ -136,7 +143,7 @@ where
             '_,
             impl ryo_language::Instruments,
             impl crate::domain::model_view::interface::BuildModel,
-            impl crate::domain::node::interface::NodeServicePort,
+            impl NodeServicePort,
         >,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         demand: &Demand,
@@ -154,8 +161,8 @@ where
                     });
             let asked = usize::try_from(u32::from(*column)).unwrap_or(usize::MAX);
             if key_pos == Some(asked) {
-                let found = NodeService.keyed_id(syntax.file, *key).and_then(|id| {
-                    NodeService
+                let found = self.nodes.keyed_id(syntax.file, *key).and_then(|id| {
+                    self.nodes
                         .semantic_node(&syntax, id)
                         .map(|node| Numbered { id, node })
                 });
@@ -186,7 +193,10 @@ where
             tokens: &mut file.buffers.positions,
             parses: &mut file.buffers.format_parses,
         };
-        for numbered in NodeService.semantic_nodes_of_kind(&syntax, Kind::Node(Node::Constant)) {
+        for numbered in self
+            .nodes
+            .semantic_nodes_of_kind(&syntax, Kind::Node(Node::Constant))
+        {
             if self.segment_rows(&syntax, words, &mut read, numbered, rows)
                 == SyntaxCompleteness::Incomplete
             {
@@ -201,9 +211,9 @@ where
 }
 
 /// Each step borrows the buffers until the consumer requests the next literal.
-struct RawStrings<'a, 'f, F, N, I> {
+struct RawStrings<'a, 'f, F, N, I, G, T> {
     /// Parser chosen when the provider was assembled.
-    reader: RawFormatReader<'a, F>,
+    reader: RawFormatReader<'a, F, G, T>,
     /// Walked source whose token spellings the parser receives.
     syntax: &'a SyntaxFile<'f, I>,
     /// Unconsumed constants in semantic order.
@@ -214,7 +224,8 @@ struct RawStrings<'a, 'f, F, N, I> {
     parses: &'a mut Vec<Option<FormatParseResult>>,
 }
 
-impl<'f, F, N, I: ryo_language::Instruments> SegmentStream for RawStrings<'_, 'f, F, N, I>
+impl<'f, F, N, I: ryo_language::Instruments, G: NodeServicePort, T: WriteLiteralFacts> SegmentStream
+    for RawStrings<'_, 'f, F, N, I, G, T>
 where
     F: FormatSyntaxPort,
     N: Iterator<Item = Numbered<'f>>,
@@ -234,14 +245,19 @@ where
 }
 
 /// Link the grammar and field projection to the worker that requested raw fields.
-pub(crate) struct RawFieldReader<'p, F, I> {
+pub(crate) struct RawFieldReader<'p, F, I, G, T> {
+    /// Selected syntax reader.
+    pub(crate) nodes: &'p G,
+    /// Source string projection.
+    pub(crate) literals: &'p T,
+
     /// Injected percent-format grammar.
     pub(crate) port: &'p F,
     /// Project the entire source with one worker kit.
     pub(crate) instruments: &'p I,
 }
 
-impl<F, I> RawFieldReader<'_, F, I>
+impl<F, I, G: NodeServicePort, T: WriteLiteralFacts> RawFieldReader<'_, F, I, G, T>
 where
     F: FormatSyntaxPort,
     I: ryo_language::Instruments,
@@ -253,7 +269,7 @@ where
             '_,
             impl ryo_language::Instruments,
             impl crate::domain::model_view::interface::BuildModel,
-            impl crate::domain::node::interface::NodeServicePort,
+            impl NodeServicePort,
         >,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<RawFormatFieldRow>,
@@ -262,9 +278,15 @@ where
         file.buffers.positions.clear();
         file.buffers.format_parses.clear();
         let strings = RawStrings {
-            reader: RawFormatReader { port: self.port },
+            reader: RawFormatReader {
+                port: self.port,
+                nodes: self.nodes,
+                literals: self.literals,
+            },
             syntax: &syntax,
-            nodes: NodeService.semantic_nodes_of_kind(&syntax, Kind::Node(Node::Constant)),
+            nodes: self
+                .nodes
+                .semantic_nodes_of_kind(&syntax, Kind::Node(Node::Constant)),
             tokens: &mut file.buffers.positions,
             parses: &mut file.buffers.format_parses,
         };

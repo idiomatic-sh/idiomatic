@@ -30,6 +30,7 @@ struct WordsWalk;
 
 impl Fillers for WordsWalk {
     type Instruments = Off;
+    fn instruments(&self) -> &Self::Instruments { &Off }
     type File<'f> = ();
     type Renderer = ryo_language::NoSyntaxRenderer;
 

@@ -1030,7 +1030,7 @@ fn check_worker_pool_over() -> RunVerdict {
 #[derive(Clone, Copy, Default)]
 struct MiniWalk<K>(
     /// Instrument type shared with the runner and worker dictionaries.
-    core::marker::PhantomData<K>,
+    K,
 );
 
 /// Per-file state lent to `MiniWalk`'s fillers.
@@ -1084,18 +1084,21 @@ macro_rules! all_but_mini {
 
 impl<K: Instruments> Fillers for MiniWalk<K> {
     type Instruments = K;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.0
+    }
     type File<'f> = MiniFileState<'f, K>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_mini);
 
     fn function(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<K>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<MiniFunctionItem<K>>(instruments, file, words, demand, rows)
+        ConnectionService.filled::<MiniFunctionItem<K>>(&self.0, file, words, demand, rows)
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
@@ -1303,6 +1306,9 @@ macro_rules! impl_named_stub_walk {
     ($ty:ident, $named:ident) => {
         impl Fillers for $ty {
             type Instruments = InstrumentsOff;
+            fn instruments(&self) -> &Self::Instruments {
+                &InstrumentsOff
+            }
             type File<'f> = ();
             type Renderer = ryo_language::NoSyntaxRenderer;
             ryo_language::each_relation!(ryo_language::no_fillers);
@@ -1464,7 +1470,10 @@ where
     let _ordinal = languages
         .register_provider(|worker, dictionaries, registrar| {
             let numbered = NumberedWalk::new(
-                || MiniWalk(core::marker::PhantomData::<K>),
+                {
+                    let selected = worker.clone();
+                    move || MiniWalk(selected.clone())
+                },
                 dictionaries,
                 worker,
             )?;

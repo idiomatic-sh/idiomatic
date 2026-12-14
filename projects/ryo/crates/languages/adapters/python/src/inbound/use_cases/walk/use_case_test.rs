@@ -17,9 +17,9 @@ use crate::fixtures::walking::walked_with;
 use crate::outbound::syntax::fixtures::library::fixture_sources;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
-    ByteSlice, Connection as _, ConnectionService, Count, FactSource as _, FieldRequest, FileId,
-    KindBits, LanguageNaming, NoteRequest, Offset, Relation, SourcePath, TreeRead as _,
-    VisitRequest, WalkError, WalkRequest, WordRequest, writer,
+    ByteSlice, Count, FactSource as _, FieldRequest, FileId, KindBits, LanguageNaming, NoteRequest,
+    Offset, Relation, SourcePath, TreeRead as _, VisitRequest, WalkError, WalkRequest, WordRequest,
+    writer,
 };
 
 /// Input variants exercised by the `walk` use case case table.
@@ -458,7 +458,7 @@ where
         Err(error) => return format!("linked failed: {error}\n"),
     };
     // Only the registered walk has the format reader. The portless filler shares its grammar.
-    let portless = crate::domain::model_view::types::PythonWalk { ports: QuietKit };
+    let portless = crate::factory::direct_walk(QuietKit, crate::domain::node::service::NodeService);
     assert_eq!(portless.vocabulary(), names);
     assert_eq!(
         portless.coverage(Relation::FormatField),
@@ -599,10 +599,10 @@ where
 fn check_non_eager_completeness() -> Result<Value, Failure> {
     use ryo_language::FillCompleteness;
 
-    struct CompletenessProbe(Option<FillCompleteness>);
+    struct CompletenessProbe<'a, W>(Option<FillCompleteness>, &'a W);
 
     impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-        for CompletenessProbe
+        for CompletenessProbe<'_, W>
     {
         fn visit<'file>(
             &mut self,
@@ -610,7 +610,7 @@ fn check_non_eager_completeness() -> Result<Value, Failure> {
         ) where
             W: 'file,
         {
-            let facts = ConnectionService.file_source::<W, _>(file.model, &QuietKit);
+            let facts = ryo_language::Fillers::file_source(self.1, file.model);
             self.0 = Some(facts.fills_are_complete());
         }
     }
@@ -620,7 +620,7 @@ fn check_non_eager_completeness() -> Result<Value, Failure> {
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
         PythonWalkScratch::default(),
     );
-    let mut probe = CompletenessProbe(None);
+    let mut probe = CompletenessProbe(None, &walk);
     walked_with(
         &walk,
         "sample.py",
@@ -923,5 +923,196 @@ fn check_source_words_declared_columns() {
     assert!(
         checked_rows > 0_usize,
         "contract test must verify emitted identifier rows"
+    );
+}
+
+/// Capture every row and reject partial results on the complete source below.
+struct ProjectedRows<R>(Vec<R>);
+
+impl<R> ryo_language::Rows<R> for ProjectedRows<R> {
+    fn write(&mut self, row: R) {
+        self.0.push(row);
+    }
+    fn partial(&mut self, report: ryo_language::ReportText<'_>, missing: ryo_language::Missing) {
+        panic!("unexpected partial projection {report:?} {missing:?}");
+    }
+    fn partial_at(
+        &mut self,
+        file: FileId,
+        report: ryo_language::ReportText<'_>,
+        missing: ryo_language::Missing,
+    ) {
+        panic!("unexpected partial projection at {file:?} {report:?} {missing:?}");
+    }
+}
+
+/// Observe a worker's release and project membership for the selected catalog.
+struct CatalogProbe<'a, W> {
+    writer: W,
+    observed: &'a std::cell::Cell<crate::domain::standard_library::types::TargetVersion>,
+    release: crate::domain::standard_library::types::TargetVersion,
+}
+
+impl<W: crate::domain::standard_library::interface::WriteStandardLibrary>
+    crate::domain::standard_library::interface::WriteStandardLibrary for CatalogProbe<'_, W>
+{
+    fn standard_library_import_rows(
+        &self,
+        syntax: &crate::domain::node::types::SyntaxFile<'_, impl ryo_language::Instruments>,
+        target: crate::domain::standard_library::types::TargetVersion,
+        names: &mut crate::domain::model::types::TextBuffer,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        rows: &mut impl ryo_language::Rows<ryo_language::StandardLibraryImportRow>,
+    ) {
+        self.observed.set(target);
+        self.writer
+            .standard_library_import_rows(syntax, self.release, names, words, rows);
+    }
+}
+
+/// Require the legacy unkeyed extent and identical ordered rows in all demand modes.
+fn check_projection<R>(
+    relation: Relation,
+    mut read: impl FnMut(&ryo_language::Demand, &mut ProjectedRows<R>) -> ryo_language::Fill,
+) where
+    R: std::fmt::Debug + PartialEq,
+{
+    use ryo_language::{Demand, Fill, FillExtent};
+    let key = Demand::Key {
+        column: ryo_language::ColumnNumber::from(0_u32),
+        key: ryo_language::CellWord::from(0_u64),
+    };
+    let mut all = ProjectedRows(Vec::new());
+    let columns = crate::fixtures::walking::whole_demand(relation);
+    assert_eq!(read(&columns, &mut all), Fill::Written(FillExtent::Asked));
+    assert!(!all.0.is_empty(), "{relation:?}");
+    for (demand, extent) in [
+        (&key, FillExtent::Whole),
+        (&Demand::Exists, FillExtent::Asked),
+    ] {
+        let mut rows = ProjectedRows(Vec::new());
+        assert_eq!(read(demand, &mut rows), Fill::Written(extent));
+        assert_eq!(rows.0, all.0);
+    }
+}
+
+/// All worker projections write their complete ordered result for an undeclared key.
+#[test]
+fn projected_demands_and_selected_import_reader() {
+    use crate::domain::model_view::interface::PythonFill as _;
+    use crate::domain::model_view::types::{Analysed, Built};
+    use crate::domain::node::service::NodeService;
+    use crate::domain::relations::collections::relations::standard_library_import::item::StandardLibraryImportItem;
+    use crate::domain::standard_library::types::{PythonMajor, PythonMinor, TargetVersion};
+
+    use ryo_language::Fillers as _;
+    let source = "import os, tomllib\n# example\n@decorate\ndef f(x: int):\n    name = 'ok'\n    return show(x, 42, b'abc', f'hello {x}')\n";
+    let walk = python_walk();
+    let worker = &walk.ports.direct;
+    let mut visits = 0_usize;
+    crate::fixtures::syntax_files::with_file(source, &mut |syntax| {
+        let mut scratch = PythonWalkScratch::default();
+        visits = visits.saturating_add(1);
+        let target = TargetVersion {
+            major: PythonMajor(3),
+            minor: PythonMinor(11),
+        };
+        let mut file = crate::domain::relations::types::PythonFile {
+            bindings: &walk.ports.bindings,
+            lexical: &walk.ports.lexical,
+            keyed: &walk.ports.keyed,
+            renderer: &walk.ports.renderer,
+            builder: &walk.ports.builder,
+            indentation: &walk.ports.indentation,
+            evaluations: &walk.ports.evaluations,
+            terminals: &walk.ports.terminals,
+            shapes: &walk.ports.shapes,
+            keys: &walk.ports.keys,
+            types: &walk.ports.types,
+            layout: &walk.ports.layout,
+            syntax: *syntax,
+            target,
+            model: &mut scratch.file.model,
+            built: Built::default(),
+            analysed: Analysed::default(),
+            buffers: &mut scratch.file.buffers,
+        };
+        let Ok(mut words) = crate::fixtures::walking::walk_words(&walk) else {
+            panic!("invalid Python vocabulary")
+        };
+        macro_rules! check {
+            ($($method:ident: $relation:ident;)*) => {$(
+                check_projection(Relation::$relation, |demand, rows| {
+                    worker.$method(&mut file, &mut words, demand, rows)
+                });
+            )*};
+        }
+        check! {
+            annotates: Annotates;
+            assigns: Assigns;
+            static_call: StaticCall;
+            bytes_literal: BytesLiteral;
+            call_argument: CallArgument;
+            comment: Comment;
+            decorates: Decorates;
+            identifier: Identifier;
+            interpolated_string_literal: InterpolatedStringLiteral;
+            literal_properties: LiteralProperties;
+            numeric_literal: NumericLiteral;
+            parameter: Parameter;
+            standard_library_import: StandardLibraryImport;
+            static_import: StaticImport;
+            string_literal: StringLiteral;
+        }
+        let mut ordinary = ProjectedRows(Vec::new());
+        worker
+            .standard_library_import
+            .fill(&mut file, &mut words, &mut ordinary);
+        check_import_targets(&ordinary.0, &mut words);
+        // tomllib joined the standard library in Python 3.11.
+        for minor in [11, 10] {
+            let observed = std::cell::Cell::default();
+            let probe = CatalogProbe {
+                writer: crate::domain::standard_library::service::StandardImportWriter::new(
+                    NodeService,
+                    QuietKit,
+                    crate::domain::name_facts::service::CallArgumentWriter::new(
+                        NodeService,
+                        QuietKit,
+                    ),
+                ),
+                observed: &observed,
+                release: TargetVersion {
+                    major: PythonMajor(3),
+                    minor: PythonMinor(minor),
+                },
+            };
+            let selected = StandardLibraryImportItem::new(QuietKit, probe);
+            let mut actual = ProjectedRows(Vec::new());
+            selected.fill(&mut file, &mut words, &mut actual);
+            assert_eq!(observed.get(), target);
+            if minor == 11 {
+                assert_eq!(actual.0, ordinary.0);
+            } else {
+                assert_eq!(actual.0, ordinary.0[..1]);
+            }
+        }
+    });
+    assert_eq!(visits, 1);
+}
+
+/// Both imports belong to Python 3.11 in their source order.
+fn check_import_targets(
+    ordinary: &[ryo_language::StandardLibraryImportRow],
+    words: &mut ryo_language::Dictionary<QuietKit>,
+) {
+    use ryo_language::{Intern as _, TextBytes};
+    let targets = ordinary.iter().map(|row| row.target).collect::<Vec<_>>();
+    assert_eq!(
+        targets,
+        [
+            ryo_language::Symbol::from(u32::from(words.intern(TextBytes::from(&b"os"[..])))),
+            ryo_language::Symbol::from(u32::from(words.intern(TextBytes::from(&b"tomllib"[..]))))
+        ]
     );
 }

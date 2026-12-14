@@ -4,17 +4,41 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::GoWalk;
-use crate::domain::signatures::interface::{Signatures as _, WriteSignatures as _};
-use crate::domain::signatures::service::SignaturesService;
+
+use crate::domain::file_view::interface::FillItem;
+use crate::domain::signatures::interface::WriteSignatures;
 use ryo_language::Parameter;
 
 /// The reader the `parse` contract hands the `parameter` relation to, which reads its rows from a file's tree.
-pub(crate) struct ParameterItem<I>(core::marker::PhantomData<I>);
+pub(super) struct ParameterItem<I, R> {
+    /// Worker recorder.
+    instruments: I,
+    /// Bound domain reader.
+    reader: R,
+}
+impl<I, R> ParameterItem<I, R> {
+    /// Bind the worker inputs.
+    pub(super) const fn new(instruments: I, reader: R) -> Self {
+        Self {
+            instruments,
+            reader,
+        }
+    }
+}
 
-ryo_language::fills! {
-    ParameterItem<I> => Parameter, walk(GoWalk<I>) |file, words, rows, kit| {
-        let words = FileViewService.words(words, file.scratch);
-        SignaturesService.writer(kit).parameter_rows(&file.tree, &words, rows);
+impl<I: ryo_language::Instruments, R: WriteSignatures + Send + Sync + 'static> FillItem<I>
+    for ParameterItem<I, R>
+{
+    type Relation = Parameter;
+    ryo_language::fills! {
+        bound ParameterItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut crate::domain::file_view::types::GoFile<'_, I>,
+            words: &mut ryo_language::Dictionary<I>,
+            rows: &mut impl ryo_language::Rows<ryo_language::ParameterRow>,
+        ) {
+            let words = FileViewService.words(words, file.scratch);
+            self.reader.parameter_rows(&file.tree, &words, rows);
+        }
     }
 }

@@ -23,9 +23,12 @@ pub(crate) fn linked()
 #[must_use = "builds the concrete Go walk for crate unit tests"]
 pub(crate) fn walk()
 -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit> {
-    crate::factory::build_walk(QuietKit, crate::domain::language::factory::new, || {
-        GoNamesService
-    })
+    crate::factory::build_walk(
+        QuietKit,
+        crate::domain::language::factory::new,
+        || GoNamesService,
+        || GoNamesService,
+    )
     .worker()
 }
 
@@ -55,5 +58,11 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
 pub(crate) fn selected_walk()
 -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit> {
-    crate::factory::build_walk(QuietKit, |_| SelectedFile, || GoNamesService).worker()
+    crate::factory::build_walk(
+        QuietKit,
+        |_| SelectedFile,
+        || GoNamesService,
+        || GoNamesService,
+    )
+    .worker()
 }

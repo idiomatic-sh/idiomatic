@@ -3,19 +3,43 @@
 //! variable declaration or a `range` clause declares, each in the function that holds it. The blank identifier declares nothing. An
 //! import of `.` brings in names it cannot list: its name is the unknown value of a dot import.
 
-use crate::domain::definitions::interface::Definitions as _;
-use crate::domain::definitions::service::DefinitionsService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::GoWalk;
+
+use crate::domain::definitions::interface::Definitions;
+use crate::domain::file_view::interface::FillItem;
 use ryo_language::Defines;
 
 /// The reader the `parse` contract hands the `defines` relation to, which reads its rows from a file's tree.
-pub(crate) struct DefinesItem<I>(core::marker::PhantomData<I>);
+pub(super) struct DefinesItem<I, R> {
+    /// Worker recorder.
+    instruments: I,
+    /// Bound domain reader.
+    reader: R,
+}
+impl<I, R> DefinesItem<I, R> {
+    /// Bind the worker inputs.
+    pub(super) const fn new(instruments: I, reader: R) -> Self {
+        Self {
+            instruments,
+            reader,
+        }
+    }
+}
 
-ryo_language::fills! {
-    DefinesItem<I> => Defines, walk(GoWalk<I>) |file, words, rows, kit| {
-        let words = FileViewService.words(words, file.scratch);
-        DefinitionsService::new(kit).defines_rows(&file.tree, &words, rows);
+impl<I: ryo_language::Instruments, R: Definitions + Send + Sync + 'static> FillItem<I>
+    for DefinesItem<I, R>
+{
+    type Relation = Defines;
+    ryo_language::fills! {
+        bound DefinesItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut crate::domain::file_view::types::GoFile<'_, I>,
+            words: &mut ryo_language::Dictionary<I>,
+            rows: &mut impl ryo_language::Rows<ryo_language::DefinesRow>,
+        ) {
+            let words = FileViewService.words(words, file.scratch);
+            self.reader.defines_rows(&file.tree, &words, rows);
+        }
     }
 }

@@ -60,6 +60,15 @@ impl<'i, I: instrumentation::Instruments> FillKeyService<'i, I> {
 #[macro_export]
 macro_rules! fills {
     (
+        bound $item:ident, $this:ident, $worker:ident = $selected:expr;
+        fn $method:ident($( $arg:ident: $ty:ty ),* $(,)?) $body:block
+    ) => {
+        fn $method(&$this, $( $arg: $ty ),*) {
+            let $worker = $selected;
+            $crate::fills!(@measure $worker, $item.$method, $body)
+        }
+    };
+    (
         method $item:ident $(, $worker:ident)?;
         fn $method:ident($( $arg:ident: $ty:ty ),* $(,)?) $body:block
     ) => {
@@ -217,7 +226,7 @@ macro_rules! filler_method {
     ) => {
         /// Writes every row (or one declared key's rows) of this relation for the open file.
         fn $module(
-            _instruments: &impl $crate::Instruments,
+            &self,
             file: &mut Self::File<'_>,
             words: &mut $crate::Dictionary<Self::Instruments>,
             demand: &$crate::Demand,
@@ -239,7 +248,7 @@ macro_rules! no_fillers {
     (@entry semantic_child $row:ident) => {};
     (@entry $module:ident $row:ident) => {
         fn $module(
-            _instruments: &impl $crate::Instruments,
+            &self,
             _file: &mut Self::File<'_>,
             _words: &mut $crate::Dictionary<Self::Instruments>,
             _demand: &$crate::Demand,
@@ -265,7 +274,7 @@ macro_rules! no_filler {
         form Filled $key:tt, size $size:ident, keys $keys:tt, columns $columns:tt
     ) => {
         fn $module(
-            _instruments: &impl $crate::Instruments,
+            &self,
             _file: &mut Self::File<'_>,
             _words: &mut $crate::Dictionary<Self::Instruments>,
             _demand: &$crate::Demand,

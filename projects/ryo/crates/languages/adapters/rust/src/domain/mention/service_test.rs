@@ -14,8 +14,8 @@ use crate::fixtures::decode::Cell;
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
-    ByteSlice, CellKind, Connection as _, FactSource as _, FieldRequest, FileId, FileRows,
-    NamedRequest, SourcePath, WalkRequest,
+    ByteSlice, CellKind, FactSource as _, FieldRequest, FileId, FileRows, NamedRequest, SourcePath,
+    WalkRequest,
 };
 use std::sync::atomic::Ordering;
 
@@ -48,9 +48,9 @@ const EXPECTED: &[MentionExpectedRow] = &[
 ];
 
 /// Visitor invoking `FactSource::named` for `&MENTION`.
-struct MentionVisitor<'a, D> {
-    /// Instruments from the walk under test.
-    kit: &'a CountingKit,
+struct MentionVisitor<'a, W, D> {
+    /// Same worker that owns the parsed model.
+    pub(super) worker: &'a W,
     /// Dictionary for this file's named relation.
     dictionaries: D,
     /// Source bytes being walked.
@@ -70,7 +70,7 @@ struct MentionVisitor<'a, D> {
 impl<
     D: ryo_language::Dictionaries<Instruments = CountingKit>,
     W: ryo_language::Fillers<Instruments = CountingKit>,
-> ryo_language::ParsedVisitServicePort<W> for MentionVisitor<'_, D>
+> ryo_language::ParsedVisitServicePort<W> for MentionVisitor<'_, W, D>
 {
     fn visit<'file>(
         &mut self,
@@ -78,7 +78,7 @@ impl<
     ) where
         W: 'file,
     {
-        let mut facts = ryo_language::ConnectionService.file_source::<W, _>(file.model, self.kit);
+        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
         let mut words = self
             .dictionaries
             .layer(&ryo_language::FrozenDictionary::default());
@@ -118,7 +118,7 @@ fn run_mention(shown: &str, source: &str) -> (bool, usize, Vec<Vec<Cell>>) {
         ryo_language::count_from_le_bytes(kinds().count().to_le_bytes()),
     );
     let mut visitor = MentionVisitor {
-        kit: &instance.ports.instruments,
+        worker: &instance,
         dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
         source: source.as_bytes(),
         shown,

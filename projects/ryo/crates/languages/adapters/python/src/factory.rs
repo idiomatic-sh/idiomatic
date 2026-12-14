@@ -2,6 +2,7 @@
 
 use crate::domain::binding_facts::interface::BindingFacts as _;
 use crate::domain::lexical_facts::interface::LexicalFacts as _;
+use crate::domain::literal_facts::service::LiteralWriter;
 use crate::domain::model_declarations::interface::ModelDeclarations;
 use crate::domain::model_declarations::service::ModelDeclarationsService;
 use crate::domain::model_declarations::types::DeclarationsBuilder;
@@ -20,11 +21,29 @@ use crate::domain::model_resolution::service::ModelResolutionService;
 use crate::domain::model_resolution::types::ResolutionBuilder;
 use crate::domain::model_schedule::service::ModelScheduleService;
 use crate::domain::model_view::types::ModelBuilder;
+use crate::domain::name_facts::service::CallArgumentWriter;
+use crate::domain::numeric_literals::service::NumericLiteralWriter;
+use crate::domain::relations::collections::relations::annotates::item::AnnotatesItem;
+use crate::domain::relations::collections::relations::assigns::item::AssignsItem;
+use crate::domain::relations::collections::relations::bytes_literal::item::BytesLiteralItem;
+use crate::domain::relations::collections::relations::call_argument::item::CallArgumentItem;
+use crate::domain::relations::collections::relations::comment::item::CommentItem;
+use crate::domain::relations::collections::relations::decorates::item::DecoratesItem;
+use crate::domain::relations::collections::relations::identifier::item::IdentifierItem;
+use crate::domain::relations::collections::relations::interpolated_string_literal::item::InterpolatedStringLiteralItem;
+use crate::domain::relations::collections::relations::literal_properties::item::LiteralPropertiesItem;
+use crate::domain::relations::collections::relations::numeric_literal::item::NumericLiteralItem;
+use crate::domain::relations::collections::relations::parameter::item::ParameterItem;
+use crate::domain::relations::collections::relations::standard_library_import::item::StandardLibraryImportItem;
+use crate::domain::relations::collections::relations::static_call::item::StaticCallItem;
+use crate::domain::relations::collections::relations::static_import::item::StaticImportItem;
+use crate::domain::relations::collections::relations::string_literal::item::StringLiteralItem;
+use crate::domain::standard_library::service::StandardImportWriter;
 
 use crate::types::{PythonSemantics, SemanticProvider};
 
 use crate::domain::links::{interface::Links as _, service::LinksService};
-use crate::domain::model_view::types::PythonWalk;
+use crate::domain::model_view::types::ProviderWalk;
 use crate::domain::packages::types::MetadataDemand;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
@@ -127,13 +146,72 @@ where
     }
 }
 
+/// Assemble relation readers for an indexed file.
+pub(crate) fn direct_walk<I>(
+    instruments: I,
+    nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
+) -> crate::domain::model_view::types::PythonWalk<I>
+where
+    I: Instruments,
+{
+    let literals = LiteralWriter::new(nodes, instruments.clone());
+    crate::domain::model_view::types::PythonWalk {
+        nodes,
+        annotates: AnnotatesItem::new(instruments.clone(), nodes),
+        assigns: AssignsItem::new(instruments.clone(), nodes),
+        static_call: StaticCallItem::new(instruments.clone(), nodes),
+        bytes_literal: BytesLiteralItem::new(instruments.clone(), literals.clone()),
+        call_argument: CallArgumentItem::new(
+            instruments.clone(),
+            CallArgumentWriter::new(nodes, instruments.clone()),
+        ),
+        comment: CommentItem::new(instruments.clone(), nodes),
+        decorates: DecoratesItem::new(
+            instruments.clone(),
+            nodes,
+            CallArgumentWriter::new(nodes, instruments.clone()),
+        ),
+        identifier: IdentifierItem::new(instruments.clone(), nodes),
+        interpolated_string_literal: InterpolatedStringLiteralItem::new(
+            instruments.clone(),
+            literals.clone(),
+        ),
+        literal_properties: LiteralPropertiesItem::new(instruments.clone(), literals.clone()),
+        numeric_literal: NumericLiteralItem::new(
+            instruments.clone(),
+            NumericLiteralWriter::new(nodes, instruments.clone()),
+        ),
+        parameter: ParameterItem::new(
+            instruments.clone(),
+            nodes,
+            CallArgumentWriter::new(nodes, instruments.clone()),
+        ),
+        standard_library_import: StandardLibraryImportItem::new(
+            instruments.clone(),
+            StandardImportWriter::new(
+                nodes,
+                instruments.clone(),
+                CallArgumentWriter::new(nodes, instruments.clone()),
+            ),
+        ),
+        static_import: StaticImportItem::new(
+            instruments.clone(),
+            nodes,
+            CallArgumentWriter::new(nodes, instruments.clone()),
+        ),
+        string_literal: StringLiteralItem::new(instruments.clone(), literals.clone()),
+        literals,
+        instruments,
+    }
+}
+
 /// Bind the syntax worker and its semantic passes for both entry points.
 pub(crate) fn build_worker<I, A>(
     instruments: I,
     language: A,
     nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
     settings: crate::settings::Settings,
-) -> PythonWalk<
+) -> ProviderWalk<
     WalkPorts<
         impl crate::outbound::syntax::interface::SyntaxOutboundPort<I>,
         impl crate::outbound::notes::interface::NotesPort,
@@ -150,8 +228,17 @@ where
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 {
     let builder = model_builder(instruments.clone());
-    PythonWalk {
+    ProviderWalk {
         ports: WalkPorts {
+            fstrings: crate::domain::standard_format_spec::service::FStringWriter::new(
+                nodes,
+                crate::domain::spec_facts::service::SpecFactsService::new(
+                    nodes,
+                    instruments.clone(),
+                ),
+                instruments.clone(),
+            ),
+            direct: direct_walk(instruments.clone(), nodes),
             bindings: crate::domain::binding_facts::service::BindingFactsService
                 .writer(instruments.clone()),
             keyed: crate::domain::keyed_rows::service::KeyedRowsService::new(
@@ -251,6 +338,30 @@ where
 }
 
 impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
+    type Annotates = AnnotatesItem<I, Self::Nodes>;
+    type Assigns = AssignsItem<I, Self::Nodes>;
+    type StaticCall = StaticCallItem<I, Self::Nodes>;
+    type BytesLiteral = BytesLiteralItem<I, Self::Literals>;
+    type CallArgument = CallArgumentItem<I, CallArgumentWriter<I, Self::Nodes>>;
+    type Comment = CommentItem<I, Self::Nodes>;
+    type Decorates = DecoratesItem<I, Self::Nodes, CallArgumentWriter<I, Self::Nodes>>;
+    type Identifier = IdentifierItem<I, Self::Nodes>;
+    type InterpolatedStringLiteral = InterpolatedStringLiteralItem<I, Self::Literals>;
+    type LiteralProperties = LiteralPropertiesItem<I, Self::Literals>;
+    type NumericLiteral = NumericLiteralItem<I, NumericLiteralWriter<I, Self::Nodes>>;
+    type Parameter = ParameterItem<I, Self::Nodes, CallArgumentWriter<I, Self::Nodes>>;
+    type StandardLibraryImport = StandardLibraryImportItem<
+        I,
+        StandardImportWriter<I, Self::Nodes, CallArgumentWriter<I, Self::Nodes>>,
+    >;
+    type StaticImport = StaticImportItem<I, Self::Nodes, CallArgumentWriter<I, Self::Nodes>>;
+    type StringLiteral = StringLiteralItem<I, Self::Literals>;
+    type FStrings = crate::domain::standard_format_spec::service::FStringWriter<
+        I,
+        Self::Nodes,
+        crate::domain::spec_facts::service::SpecFactsService<I, Self::Nodes>,
+    >;
+    type Literals = LiteralWriter<I, Self::Nodes>;
     type Nodes = crate::domain::node::service::NodeService;
     type Builder = ModelBuilder<
         I,

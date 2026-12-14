@@ -38,8 +38,100 @@ impl From<PythonPoint> for PointName {
 
 /// Static type selection for the linked provider's borrowed semantic stages.
 pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
+    /// Reader for annotates.
+    type Annotates: crate::domain::model_view::interface::PythonFill<I, Relation = ryo_language::Annotates>
+        + Send
+        + Sync
+        + 'static;
+    /// Reader for assigns.
+    type Assigns: crate::domain::model_view::interface::PythonFill<I, Relation = ryo_language::Assigns>
+        + Send
+        + Sync
+        + 'static;
+    /// Reader for static call.
+    type StaticCall: crate::domain::model_view::interface::PythonFill<I, Relation = ryo_language::StaticCall>
+        + Send
+        + Sync
+        + 'static;
+    /// Reader for bytes literal.
+    type BytesLiteral: crate::domain::model_view::interface::PythonFill<I, Relation = ryo_language::BytesLiteral>
+        + Send
+        + Sync
+        + 'static;
+    /// Reader for call argument.
+    type CallArgument: crate::domain::model_view::interface::PythonFill<I, Relation = ryo_language::CallArgument>
+        + Send
+        + Sync
+        + 'static;
+    /// Reader for comment.
+    type Comment: crate::domain::model_view::interface::PythonFill<I, Relation = ryo_language::Comment>
+        + Send
+        + Sync
+        + 'static;
+    /// Reader for decorates.
+    type Decorates: crate::domain::model_view::interface::PythonFill<I, Relation = ryo_language::Decorates>
+        + Send
+        + Sync
+        + 'static;
+    /// Reader for identifier.
+    type Identifier: crate::domain::model_view::interface::PythonFill<I, Relation = ryo_language::Identifier>
+        + Send
+        + Sync
+        + 'static;
+    /// Reader for interpolated string literal.
+    type InterpolatedStringLiteral: crate::domain::model_view::interface::PythonFill<
+            I,
+            Relation = ryo_language::InterpolatedStringLiteral,
+        > + Send
+        + Sync
+        + 'static;
+    /// Reader for literal properties.
+    type LiteralProperties: crate::domain::model_view::interface::PythonFill<
+            I,
+            Relation = ryo_language::LiteralProperties,
+        > + Send
+        + Sync
+        + 'static;
+    /// Reader for numeric literal.
+    type NumericLiteral: crate::domain::model_view::interface::PythonFill<I, Relation = ryo_language::NumericLiteral>
+        + Send
+        + Sync
+        + 'static;
+    /// Reader for parameter.
+    type Parameter: crate::domain::model_view::interface::PythonFill<I, Relation = ryo_language::Parameter>
+        + Send
+        + Sync
+        + 'static;
+    /// Reader for standard library import.
+    type StandardLibraryImport: crate::domain::model_view::interface::PythonFill<
+            I,
+            Relation = ryo_language::StandardLibraryImport,
+        > + Send
+        + Sync
+        + 'static;
+    /// Reader for static import.
+    type StaticImport: crate::domain::model_view::interface::PythonFill<I, Relation = ryo_language::StaticImport>
+        + Send
+        + Sync
+        + 'static;
+    /// Reader for string literal.
+    type StringLiteral: crate::domain::model_view::interface::PythonFill<I, Relation = ryo_language::StringLiteral>
+        + Send
+        + Sync
+        + 'static;
+    /// Interpolation writer selected for the standard format grammar.
+    type FStrings: crate::domain::standard_format_spec::interface::WriteFString
+        + Send
+        + Sync
+        + 'static;
+    /// One worker-selected projection for token and decoded literal consumers.
+    type Literals: crate::domain::literal_facts::interface::WriteLiteralFacts
+        + Clone
+        + Send
+        + Sync
+        + 'static;
     /// Node access shared by the linked file readers.
-    type Nodes: crate::domain::node::interface::NodeServicePort + Send + Sync + 'static;
+    type Nodes: crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static;
     /// Builder stored on the walk and lent to file views.
     type Builder: crate::domain::model_view::interface::BuildModel<Instruments = I>;
 }

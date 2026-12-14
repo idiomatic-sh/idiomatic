@@ -159,7 +159,7 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
             let _prev = files_map.insert(ordinal, file);
         }
         let walk = NumberedWalk::new(
-            BatchWalkFactory::new(files_map),
+            BatchWalkFactory::new(kit.clone(), files_map),
             DictionaryFactory::new(kit.clone()),
             kit.clone(),
         )
@@ -308,7 +308,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
         let _prev = files_map.insert(idx, file);
     }
     let Ok(walk) = NumberedWalk::new(
-        BatchWalkFactory::new(files_map),
+        BatchWalkFactory::new(Off, files_map),
         DictionaryFactory::new(Off),
         Off,
     ) else {
@@ -555,7 +555,7 @@ impl SingleVisit {
         }
         let kit = kit.at_point(operation.into());
         let walk = NumberedWalk::new(
-            BatchWalkFactory::new(HashMap::from([(0_u32, record)])),
+            BatchWalkFactory::new(kit.clone(), HashMap::from([(0_u32, record)])),
             DictionaryFactory::new(kit.clone()),
             kit.clone(),
         )
@@ -654,7 +654,7 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
             .collect();
         Ok(Preparation {
             prepared: (
-                BatchWalkFactory::new(HashMap::from([(0, record)])),
+                BatchWalkFactory::new(kit.clone(), HashMap::from([(0, record)])),
                 kit,
                 path,
                 source,

@@ -59,7 +59,17 @@ pub(crate) struct ConnFileState {
 }
 
 /// Benchmark `Fillers` + `WalkUseCase` exercising `fills!`, `named`, `render`, and `link!`.
-pub(crate) struct ConnWalk<I>(pub(crate) std::marker::PhantomData<I>);
+pub(crate) struct ConnWalk<I>(pub(crate) I);
+
+/// Binds the same kit for metadata and each replay worker.
+pub(crate) struct ConnFactory<I>(pub(crate) I);
+
+impl<I: instrumentation::Instruments> ryo_language::WalkFactoryServicePort for ConnFactory<I> {
+    type Worker = ConnWalk<I>;
+    fn worker(&self) -> Self::Worker {
+        ConnWalk(self.0.clone())
+    }
+}
 
 /// Keyed `TokenLink` filler declared via `ryo_language::fills!`.
 pub(crate) struct ConnTokenLinkFill<I>(std::marker::PhantomData<I>);
@@ -550,7 +560,7 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
     });
     let numbered = link!(
         tree,
-        walk: crate::numbered_fake::BatchWalkFactory::new(
+        walk: crate::numbered_fake::BatchWalkFactory::new(kit.clone(),
             std::collections::HashMap::new()),
         project: ConnProject,
         dictionaries: DictionaryFactory::new(kit.clone()),
@@ -561,7 +571,7 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
     if let Some(facts) = facts {
         let connection = link!(
             facts,
-            walk: || ConnWalk(std::marker::PhantomData),
+            walk: ConnFactory(kit.clone()),
             project: ConnProject,
             dictionaries: DictionaryFactory::new(kit.clone()),
             instruments: kit.clone(),
@@ -601,7 +611,7 @@ pub(crate) fn grammar_lines(actual: ryo_relations::KindVocabularies) -> Vec<Stri
 pub(crate) type Registration = (
     LanguageName,
     LanguageBuild,
-    NumberedWalk<fn() -> ConnWalk<ComponentKit>, ComponentKit, DictionaryFactory<ComponentKit>>,
+    NumberedWalk<ConnFactory<ComponentKit>, ComponentKit, DictionaryFactory<ComponentKit>>,
     LinkedProject<ConnProject, ComponentKit>,
 );
 
@@ -616,7 +626,7 @@ pub(crate) fn registration(
     let (Some(name), Some(build), None) = (fields.next(), fields.next(), fields.next()) else {
         return Err(ReplayError::new("expected registration name and build"));
     };
-    let factory: fn() -> ConnWalk<ComponentKit> = || ConnWalk(std::marker::PhantomData);
+    let factory = ConnFactory(kit.clone());
     let walk = NumberedWalk::new(factory, DictionaryFactory::new(kit.clone()), kit.clone())
         .map_err(|error| ReplayError::new(error.to_string()))?;
     let project = LinkedProject::new(ConnProject, kit);

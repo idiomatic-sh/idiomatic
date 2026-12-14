@@ -27,6 +27,9 @@ struct StubWalk;
 
 impl Fillers for StubWalk {
     type Instruments = Off;
+    fn instruments(&self) -> &Self::Instruments {
+        &Off
+    }
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);

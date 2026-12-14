@@ -1,15 +1,16 @@
 //! Tests for `DefinitionsService`.
 
 use super::interface::Definitions as _;
-use super::service::DefinitionsService;
 use super::types::DeclarationShape;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::WalkedTree;
+use crate::domain::go_names::service::GoNamesService;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::interface::Output as _;
 use crate::domain::syntax::service::kinds;
 use crate::domain::syntax::types::Kind;
+use crate::fixtures::contract::QuietKit;
 use ryo_language::{ByteSlice, Count, FileId, Offset, Position, finished, writer};
 
 type Input = Node;
@@ -38,9 +39,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(node: Input) -> Value {
-    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut builder = writer(&mut table, Count::from(kinds().count()));
     let mut out = GoTreeWriter {
         builder: &mut builder,
@@ -53,11 +52,83 @@ fn subject(node: Input) -> Value {
         source: ByteSlice::from(b"".as_slice()),
         file: FileId::from(0_u32),
     };
-    DefinitionsService::new(&crate::fixtures::contract::QuietKit)
-        .shape(&tree, Position::from(0_u32))
+    super::factory::new(
+        QuietKit,
+        GoNamesService,
+        GoNamesService,
+        crate::domain::assignments::factory::new(QuietKit, GoNamesService),
+    )
+    .shape(&tree, Position::from(0_u32))
 }
 
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Only recognize raw string literals, so each source has both accepted and rejected strings.
+struct RawStrings;
+
+impl crate::domain::go_names::interface::StringTokenServicePort for RawStrings {
+    fn string_token(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Position> {
+        GoNamesService.string_token(tree, at).filter(|token| {
+            crate::domain::syntax::service::written(tree, *token)
+                .0
+                .starts_with('`')
+        })
+    }
+}
+
+#[test]
+fn worker_uses_selected_tokens_for_assignments_and_literals() {
+    use crate::inbound::use_cases::walk::fixtures::{all_columns, fill_with};
+    use crate::outbound::syntax::types::SyntaxSource;
+    use ryo_language::{
+        Assigns, Relation, RelationsItem as _, SourcePath, StringLiteral,
+        WalkFactoryServicePort as _,
+    };
+    let ordinary = crate::fixtures::contracts::walk();
+    let raw = crate::factory::build_walk(
+        QuietKit,
+        crate::domain::language::factory::new,
+        || GoNamesService,
+        || RawStrings,
+    )
+    .worker();
+    for source in [
+        "package p\nvar a, b = `raw`, \"quoted\"\n",
+        "package p\nfunc f(){ a, b := \"quoted\", `raw` }\n",
+    ] {
+        for (relation, columns) in [
+            (Relation::Assigns, Assigns::columns().len()),
+            (Relation::StringLiteral, StringLiteral::columns().len()),
+        ] {
+            let request = || all_columns(Count::from(columns));
+            let path = SourcePath::from("item.go");
+            let Ok(all) = fill_with(
+                &ordinary,
+                path,
+                SyntaxSource(source.as_bytes()),
+                relation,
+                request(),
+            ) else {
+                panic!("the Go walk must read the source")
+            };
+            let Ok(filtered) = fill_with(
+                &raw,
+                path,
+                SyntaxSource(source.as_bytes()),
+                relation,
+                request(),
+            ) else {
+                panic!("the raw string walk must read the source")
+            };
+            assert_eq!(usize::from(all.rows), 2);
+            assert_eq!(usize::from(filtered.rows), 1, "{relation:?}");
+        }
+    }
 }

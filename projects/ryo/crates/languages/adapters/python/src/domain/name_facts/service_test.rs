@@ -1,6 +1,6 @@
 //! The `name_facts` service's cases: the names the nodes of a source write.
 
-use super::interface::NameFacts as _;
+use super::interface::{NameFacts as _, WriteNameFacts as _};
 use super::service::NameFactsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::TextBuffer;
@@ -45,16 +45,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
+    let writer =
+        super::service::CallArgumentWriter::new(NodeService, crate::fixtures::contract::QuietKit);
     with_file(source, &mut |file| {
         let mut names = TextBuffer::default();
         for Numbered { id, node } in NodeService.typed_nodes(file) {
-            if let Some(found) = NameFactsService.imported(file, id, &mut names) {
+            if let Some(found) = writer.imported(file, id, &mut names) {
                 let binding = found.binding.map_or("*", |name| <&str>::from(name));
                 shown.push(format!("{binding}={}", <&str>::from(found.target)));
             }
-            if let Some(found) = NameFactsService.decoration(file, id, &mut names) {
+            if let Some(found) = writer.decoration(file, id, &mut names) {
                 let target = found.target.map_or("?", |name| <&str>::from(name));
-                let ordinal = i64::from(NameFactsService.decorator_ordinal(file, id));
+                let ordinal = i64::from(writer.decorator_ordinal(file, id));
                 shown.push(format!(
                     "@{ordinal} {target}({})",
                     <&str>::from(found.arguments)
@@ -82,7 +84,7 @@ fn subject(source: Input) -> &'static str {
                     ));
                 }
             }
-            if let Some(place) = NameFactsService.parameter_place(file, id) {
+            if let Some(place) = writer.parameter_place(file, id) {
                 shown.push(format!("{} #{}", place.word.0, i64::from(place.ordinal)));
             }
         }

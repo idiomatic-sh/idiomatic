@@ -32,17 +32,20 @@ fn second_reasons() -> &'static [UnknownName] {
 }
 
 /// Second language double with its own vocabulary, shared `.cache` skip, and distinct fixed words.
-pub(crate) struct SecondWalk;
+pub(crate) struct SecondWalk(PointLog);
 
 impl SecondWalk {
     /// Builds a fresh second-language worker.
-    pub(crate) fn factory() -> impl Fn() -> Self {
-        || Self
+    pub(crate) fn factory(kit: PointLog) -> impl Fn() -> Self {
+        move || Self(kit.clone())
     }
 }
 
 impl Fillers for SecondWalk {
     type Instruments = PointLog;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.0
+    }
     type File<'f> = ();
     type Renderer = ryo_language::NoSyntaxRenderer;
 

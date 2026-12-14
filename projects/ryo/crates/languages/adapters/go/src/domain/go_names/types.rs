@@ -65,10 +65,3 @@ pub(crate) enum NameAdjacency {
     /// Code, a blank line, or nothing but the same line is between them.
     Apart,
 }
-
-/// File-wide go names operations on the borrowed worker kit.
-#[derive(Debug)]
-pub(crate) struct NameWriter<'i, I> {
-    /// Instruments selected when linking the provider.
-    pub(crate) instruments: &'i I,
-}

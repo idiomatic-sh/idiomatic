@@ -62,7 +62,7 @@ impl LanguageServicePort for NativeExtension {
 struct CountingWalk<I> {
     language: NativeExtension,
     parses: Arc<AtomicUsize>,
-    recorder: std::marker::PhantomData<I>,
+    recorder: I,
 }
 
 struct CountingState<'f, I> {
@@ -89,12 +89,15 @@ macro_rules! compact_methods {
 
 impl<I: Instruments> Fillers for CountingWalk<I> {
     type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.recorder
+    }
     type File<'f> = CountingState<'f, I>;
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(no_fillers_except_syntax_error_group);
 
     fn syntax_error(
-        _instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         demand: &Demand,
@@ -310,6 +313,7 @@ fn syntax_error_shape() -> Shape {
 #[test]
 fn visit_parses_once_per_file() {
     let registered = instrumentation::recording::Recorder::default();
+    let chosen = registered.clone();
     let storage = instrumentation::recording::Recorder::default();
     let parses = Arc::new(AtomicUsize::new(0_usize));
     let observed = Arc::clone(&parses);
@@ -317,7 +321,7 @@ fn visit_parses_once_per_file() {
         move || CountingWalk {
             language: NativeExtension(".src"),
             parses: Arc::clone(&observed),
-            recorder: std::marker::PhantomData,
+            recorder: chosen.clone(),
         },
         DictionaryFactory::new(storage.clone()),
         registered.clone(),
@@ -438,7 +442,7 @@ fn detected_visits_use_the_same_recognition_policy_as_registration() {
             NativeExtension(".other")
         },
         parses: Arc::default(),
-        recorder: std::marker::PhantomData,
+        recorder: Off,
     };
     let walk =
         NumberedWalk::new(factory, DictionaryFactory::new(Off), Off).expect("checked provider");
@@ -482,7 +486,7 @@ fn word_request_controls_token_word_population() {
         move || CountingWalk {
             language: NativeExtension(".src"),
             parses: Arc::clone(&parses),
-            recorder: std::marker::PhantomData,
+            recorder: Off,
         },
         DictionaryFactory::new(Off),
         Off,
@@ -537,7 +541,7 @@ fn word_request_controls_token_word_population() {
 fn link_macro_and_unavailable_capability_constant() {
     let (name, build) = crate::link!(
         "sample",
-        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), recorder: std::marker::PhantomData },
+        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), recorder: Off },
         project: StubProjectUseCase,
         dictionaries: DictionaryFactory::new(Off),
         instruments: Off,
@@ -552,7 +556,7 @@ fn link_macro_and_unavailable_capability_constant() {
     assert!(!build.as_ref().is_empty(), "records crate package version");
     let ordinary = crate::link!(
         "sample",
-        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), recorder: std::marker::PhantomData },
+        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), recorder: Off },
         project: StubProjectUseCase,
         dictionaries: DictionaryFactory::new(Off),
         instruments: Off,
@@ -725,11 +729,12 @@ impl crate::Dictionaries for RegistrationDictionaries {
 #[test]
 fn binding_a_language_does_not_publish_it_before_registration() {
     let kit = RegistrationProbe::default();
+    let chosen = kit.clone();
     let walk = NumberedWalk::new(
         move || CountingWalk {
             language: NativeExtension(".src"),
             parses: Arc::new(AtomicUsize::new(0)),
-            recorder: std::marker::PhantomData,
+            recorder: chosen.clone(),
         },
         DictionaryFactory::new(kit.clone()),
         kit.clone(),
@@ -753,9 +758,10 @@ fn binding_a_language_does_not_publish_it_before_registration() {
 #[test]
 fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engines() {
     let kit = RegistrationProbe::default();
+    let chosen = kit.clone();
     let layers = Arc::new(AtomicUsize::new(0));
     let original = crate::link!("registered",
-        walk: move || CountingWalk{language:NativeExtension(".src"),parses:Arc::new(AtomicUsize::new(0)),recorder: std::marker::PhantomData},
+        walk: move || CountingWalk{language:NativeExtension(".src"),parses:Arc::new(AtomicUsize::new(0)),recorder: chosen.clone()},
         project:StubProjectUseCase,
         dictionaries: RegistrationDictionaries {
             factory: DictionaryFactory::new(kit.clone()),

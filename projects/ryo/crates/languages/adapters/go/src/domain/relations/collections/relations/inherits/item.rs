@@ -2,10 +2,10 @@
 //! name it writes, without its pointer and its type arguments. A union or a `~T` in an interface is a constraint, and no base.
 
 use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::interface::FillItem;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{GoWalk, WalkedTree};
-use crate::domain::go_names::interface::GoNames as _;
-use crate::domain::go_names::service::GoNamesService;
+use crate::domain::file_view::types::WalkedTree;
+use crate::domain::go_names::interface::GoNames;
 use crate::domain::nodes::types::Node;
 use crate::domain::roles::interface::Roles as _;
 use crate::domain::roles::service::RolesService;
@@ -17,7 +17,21 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::{Inherits, Position, RelationsItem, TreeRead as _};
 
 /// The reader the `parse` contract hands the `inherits` relation to, which reads its rows from a file's tree.
-pub(crate) struct InheritsItem<I>(core::marker::PhantomData<I>);
+pub(super) struct InheritsItem<I, R> {
+    /// Worker recorder.
+    instruments: I,
+    /// Bound domain reader.
+    reader: R,
+}
+impl<I, R> InheritsItem<I, R> {
+    /// Bind the worker inputs.
+    pub(super) const fn new(instruments: I, reader: R) -> Self {
+        Self {
+            instruments,
+            reader,
+        }
+    }
+}
 
 /// The type declaration that holds the embedded field at `field` of a walked file, or the struct or interface type that does.
 fn walked_declaration(
@@ -30,31 +44,41 @@ fn walked_declaration(
         .unwrap_or_else(|| parent(tree, list))
 }
 
-ryo_language::fills! {
-    InheritsItem<I> => Inherits, walk(GoWalk<I>) |file, words, rows| {
-        /// One row of the relation.
-        type Row = <Inherits as RelationsItem>::Row;
-        let tree = file.tree;
-        let words = FileViewService.words(words, file.scratch);
-        for &at in tree.table.ids_of_kind(kind_bits(Kind::Node(Node::Field))) {
-            if !matches!(
-                SignaturesService.listing(&tree, parent(&tree, at)),
-                Some(Listing::Members | Listing::Methods)
-            ) {
-                continue;
+impl<I: ryo_language::Instruments, R: GoNames + Send + Sync + 'static> FillItem<I>
+    for InheritsItem<I, R>
+{
+    type Relation = Inherits;
+    ryo_language::fills! {
+        bound InheritsItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut crate::domain::file_view::types::GoFile<'_, I>,
+            words: &mut ryo_language::Dictionary<I>,
+            rows: &mut impl ryo_language::Rows<ryo_language::InheritsRow>,
+        ) {
+            /// One row of the relation.
+            type Row = <Inherits as RelationsItem>::Row;
+            let tree = file.tree;
+            let words = FileViewService.words(words, file.scratch);
+            for &at in tree.table.ids_of_kind(kind_bits(Kind::Node(Node::Field))) {
+                if !matches!(
+                    SignaturesService.listing(&tree, parent(&tree, at)),
+                    Some(Listing::Members | Listing::Methods)
+                ) {
+                    continue;
+                }
+                if RolesService.field_names(&tree, at).next().is_some() {
+                    continue;
+                }
+                let Some(base) = RolesService.field_type(&tree, at) else { continue };
+                let Some(target) = self.reader.base_of(&tree, &words, base) else { continue };
+                rows.write(Row {
+                    occurrence: node_cell(&tree, base),
+                    declaration: node_cell(&tree, walked_declaration(&tree, at)),
+                    target,
+                    file: tree.file,
+                    span: span_of(&tree, base),
+                });
             }
-            if RolesService.field_names(&tree, at).next().is_some() {
-                continue;
-            }
-            let Some(base) = RolesService.field_type(&tree, at) else { continue };
-            let Some(target) = GoNamesService.base_of(&tree, &words, base) else { continue };
-            rows.write(Row {
-                occurrence: node_cell(&tree, base),
-                declaration: node_cell(&tree, walked_declaration(&tree, at)),
-                target,
-                file: tree.file,
-                span: span_of(&tree, base),
-            });
         }
     }
 }

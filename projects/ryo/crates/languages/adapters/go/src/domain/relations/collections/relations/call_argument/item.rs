@@ -3,17 +3,41 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::GoWalk;
-use crate::domain::go_names::interface::{GoNames as _, WriteNames as _};
-use crate::domain::go_names::service::GoNamesService;
+
+use crate::domain::file_view::interface::FillItem;
+use crate::domain::go_names::interface::WriteNames;
 use ryo_language::CallArgument;
 
 /// The reader the `parse` contract hands the `call_argument` relation to, which reads its rows from a file's tree.
-pub(crate) struct CallArgumentItem<I>(core::marker::PhantomData<I>);
+pub(super) struct CallArgumentItem<I, R> {
+    /// Worker recorder.
+    instruments: I,
+    /// Bound domain reader.
+    reader: R,
+}
+impl<I, R> CallArgumentItem<I, R> {
+    /// Bind the worker inputs.
+    pub(super) const fn new(instruments: I, reader: R) -> Self {
+        Self {
+            instruments,
+            reader,
+        }
+    }
+}
 
-ryo_language::fills! {
-    CallArgumentItem<I> => CallArgument, walk(GoWalk<I>) |file, words, rows, kit| {
-        let words = FileViewService.words(words, file.scratch);
-        GoNamesService.writer(kit).call_argument_rows(&file.tree, &words, rows);
+impl<I: ryo_language::Instruments, R: WriteNames + Send + Sync + 'static> FillItem<I>
+    for CallArgumentItem<I, R>
+{
+    type Relation = CallArgument;
+    ryo_language::fills! {
+        bound CallArgumentItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut crate::domain::file_view::types::GoFile<'_, I>,
+            words: &mut ryo_language::Dictionary<I>,
+            rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
+        ) {
+            let words = FileViewService.words(words, file.scratch);
+            self.reader.call_argument_rows(&file.tree, &words, rows);
+        }
     }
 }

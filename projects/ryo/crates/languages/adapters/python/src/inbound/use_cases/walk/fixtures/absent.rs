@@ -4,13 +4,12 @@ use super::super::use_case::PythonWalkScratch;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::fixtures::contracts::walk as python_walk;
 use crate::fixtures::walking::{walk_words, walked_with, whole_demand};
-use ryo_language::{
-    AbsenceCause, Connection as _, ConnectionService, Dictionary, FactAnswer, FactSource as _,
-    Relation, WalkError,
-};
+use ryo_language::{AbsenceCause, Dictionary, FactAnswer, FactSource as _, Relation, WalkError};
 
 /// Visitor capturing the `FactAnswer` for a single relation.
-struct AnswerVisitor<'a> {
+struct AnswerVisitor<'a, W> {
+    /// Worker whose parsed model is being exercised.
+    worker: &'a W,
     /// Relation to query.
     relation: Relation,
     /// Shared words dictionary.
@@ -20,7 +19,7 @@ struct AnswerVisitor<'a> {
 }
 
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for AnswerVisitor<'_>
+    for AnswerVisitor<'_, W>
 {
     fn visit<'file>(
         &mut self,
@@ -28,7 +27,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     ) where
         W: 'file,
     {
-        let mut facts = ConnectionService.file_source::<W, _>(file.model, &QuietKit);
+        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
         let demand = whole_demand(self.relation);
         self.answer = Some(facts.fill(
             self.relation,
@@ -48,6 +47,7 @@ pub(in super::super) fn check_absent(relation: Relation) -> Result<String, WalkE
     );
     let mut words = walk_words(&walk).map_err(|_err| WalkError::Library)?;
     let mut visitor = AnswerVisitor {
+        worker: &walk,
         relation,
         words: &mut words,
         answer: None,

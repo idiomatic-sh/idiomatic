@@ -24,12 +24,13 @@ macro_rules! written {
     ($( $module:ident: $relation:ident => $item:path; )*) => {
         $(
             fn $module(
-                instruments: &impl ryo_language::Instruments,
+                &self,
                 file: &mut Self::File<'_>,
                 words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
+                let instruments = &self.views.instruments;
                 let start = instruments.enter(ryo_language::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($module)
                 )));
@@ -46,7 +47,7 @@ macro_rules! absent {
     ($( $module:ident: $relation:ident => $cause:ident; )*) => {
         $(
             fn $module(
-                _instruments: &impl ryo_language::Instruments,
+                &self,
                 _file: &mut Self::File<'_>,
                 _words: &mut Dictionary<I>,
                 _demand: &Demand,
@@ -64,6 +65,9 @@ where
     I: ryo_language::Instruments,
 {
     type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.views.instruments
+    }
     type File<'f>
         = MarkdownFile<'f, FileViews<I>, I>
     where

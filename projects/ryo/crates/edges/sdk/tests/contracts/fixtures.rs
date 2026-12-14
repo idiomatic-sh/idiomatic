@@ -153,18 +153,21 @@ macro_rules! all_but_demo {
 
 impl<K: Instruments> Fillers for DemoWalk<K> {
     type Instruments = K;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.kit
+    }
     type File<'f> = DemoFileState<'f, K>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_demo);
 
     fn function(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<K>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<DemoFunctionItem<K>>(instruments, file, words, demand, rows)
+        ConnectionService.filled::<DemoFunctionItem<K>>(&self.kit, file, words, demand, rows)
     }
 
     fn completeness(file: &Self::File<'_>) -> FileCompleteness {
@@ -398,18 +401,21 @@ ryo_language::fills! {
 
 impl Fillers for BetaWalk {
     type Instruments = Off;
+    fn instruments(&self) -> &Self::Instruments {
+        &Off
+    }
     type File<'f> = BetaFileState<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_demo);
 
     fn function(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<Off>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<BetaFunctionItem>(instruments, file, words, demand, rows)
+        ConnectionService.filled::<BetaFunctionItem>(&Off, file, words, demand, rows)
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {

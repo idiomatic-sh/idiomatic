@@ -1,19 +1,18 @@
-//! Checks the complete answer returned by a provider item fill.
+//! Check a complete relation answer through the worker.
 
-use crate::domain::file_view::types::GoWalk;
-use ryo_language::{CatalogMembership, FillItem, RelationsItem};
+use crate::inbound::use_cases::walk::fixtures::FillSummary;
+use ryo_language::{CatalogMembership, RelationsItem};
 
-/// The selected item must fully answer the requested columns of its sample.
-pub(crate) fn check<Item, I>(answer: &ryo_language::FactAnswer)
+/// Require all columns and an independent row count.
+pub(crate) fn check<R>(summary: &FillSummary, expected: usize)
 where
-    I: ryo_language::Instruments,
-    Item: FillItem<Walk = GoWalk<I>>,
-    CatalogMembership: From<[Item::Relation; 0]>,
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
 {
     assert_eq!(
-        answer,
-        &ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Asked),
-        "{:?}: incomplete item fill",
-        <Item::Relation as RelationsItem>::relation()
+        summary.answer,
+        ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Asked)
     );
+    assert_eq!(usize::from(summary.columns), R::columns().len());
+    assert_eq!(usize::from(summary.rows), expected);
 }

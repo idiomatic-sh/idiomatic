@@ -6,15 +6,14 @@ use crate::domain::indent_region::interface::IndentRegion as _;
 use crate::domain::labels::interface::{Labels as _, OrderedFieldNames as _};
 use crate::domain::labels::service::LabelsService;
 use crate::domain::model_lexical::types::TypedTree;
-use crate::domain::model_view::interface::{BuildModel, SemanticsAccess};
-use crate::domain::model_view::types::{ModelPart, ModelRead, PythonWalk};
+use crate::domain::model_view::interface::{BuildModel, PythonFill as _, SemanticsAccess};
+use crate::domain::model_view::types::{ModelPart, ModelRead, ProviderWalk, PythonWalk};
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::node::types::{SyntaxFile, Wholeness};
 use crate::domain::relations::types::{PythonFile, PythonWalkFile};
 use crate::domain::rendering::interface::Rendering as _;
-use crate::domain::standard_format_spec::interface::StandardFormatSpec as _;
-use crate::domain::standard_format_spec::service::StandardFormatSpecService;
+
 use crate::domain::standard_library::interface::StandardLibrary as _;
 use crate::domain::standard_library::service::StandardLibraryService;
 use crate::domain::standard_library::types::{ModulePath, StandardLibraryMembership};
@@ -127,12 +126,13 @@ macro_rules! written {
     ($with:path; $( $module:ident: $relation:ident => $item:path; )*) => {
         $(
             fn $module(
-                instruments: &impl Instruments,
+                &self,
                 file: &mut Self::File<'_>,
                 words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
+                let instruments = &self.direct().instruments;
                 let start = instruments.enter(ryo_language::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($module)
                 )));
@@ -151,12 +151,13 @@ macro_rules! keyed {
     ($with:path; $( $module:ident: $relation:ident => $item:path; )*) => {
         $(
             fn $module(
-                instruments: &impl Instruments,
+                &self,
                 file: &mut Self::File<'_>,
                 words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
+                let instruments = &self.direct().instruments;
                 let start = instruments.enter(ryo_language::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($module)
                 )));
@@ -175,7 +176,7 @@ macro_rules! absent {
     ($( $module:ident: $relation:ident => $cause:ident; )*) => {
         $(
             fn $module(
-                _instruments: &impl Instruments,
+                &self,
                 _file: &mut Self::File<'_>,
                 _words: &mut Dictionary<I>,
                 _demand: &Demand,
@@ -403,38 +404,81 @@ fn vocabulary_of(
     }
 }
 
+impl<I: Instruments> PythonWalk<I> {
+    /// Direct readers also serve already indexed views.
+    const fn direct(&self) -> &Self {
+        self
+    }
+}
+impl<S, N, I: Instruments, B, F, L, A, E> ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E>> {
+    /// Readers shared by lazy and direct views.
+    const fn direct(&self) -> &PythonWalk<I> {
+        &self.ports.direct
+    }
+}
+
+/// Route direct projections through their worker-bound readers.
+macro_rules! projected {
+    ($with:path; $( $module:ident: $relation:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut Dictionary<I>,
+                demand: &Demand,
+                rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
+            ) -> Fill {
+                let worker = self.direct();
+                let start = worker.instruments.enter(ryo_language::PointName::from(concat!(
+                    module_path!(), stringify!(::), stringify!($module)
+                )));
+                $with(file, |target| worker.$module.fill(target, words, rows));
+                worker.instruments.leave(start, &[]);
+                Fill::Written(match demand {
+                    Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
+                    Demand::Key { .. } => FillExtent::Whole,
+                })
+            }
+        )*
+    };
+}
+
 /// Expands all pure (non-port) filled, keyed, and absent methods for a `Fillers` implementation.
 macro_rules! python_fillers_body {
     ($with:path,$kit:ident) => {
+        projected! {
+            $with;
+            annotates: Annotates;
+            assigns: Assigns;
+            static_call: StaticCall;
+            bytes_literal: BytesLiteral;
+            call_argument: CallArgument;
+            comment: Comment;
+            decorates: Decorates;
+            identifier: Identifier;
+            interpolated_string_literal: InterpolatedStringLiteral;
+            literal_properties: LiteralProperties;
+            numeric_literal: NumericLiteral;
+            parameter: Parameter;
+            standard_library_import: StandardLibraryImport;
+            static_import: StaticImport;
+            string_literal: StringLiteral;
+        }
+
         written! {
             $with;
-            annotates: Annotates => crate::domain::relations::collections::relations::annotates::item::AnnotatesItem<$kit>;
-            assigns: Assigns => crate::domain::relations::collections::relations::assigns::item::AssignsItem<$kit>;
-            static_call: StaticCall => crate::domain::relations::collections::relations::static_call::item::StaticCallItem<$kit>;
             binding_event: BindingEvent => crate::domain::relations::collections::relations::binding_event::item::BindingEventItem<$kit>;
             binding_resolution: BindingResolution => crate::domain::relations::collections::relations::binding_resolution::item::BindingResolutionItem<$kit>;
             binding_use: BindingUse => crate::domain::relations::collections::relations::binding_use::item::BindingUseItem<$kit>;
-            bytes_literal: BytesLiteral => crate::domain::relations::collections::relations::bytes_literal::item::BytesLiteralItem<$kit>;
-            call_argument: CallArgument => crate::domain::relations::collections::relations::call_argument::item::CallArgumentItem<$kit>;
-            comment: Comment => crate::domain::relations::collections::relations::comment::item::CommentItem<$kit>;
             annotation_evaluation: AnnotationEvaluation => crate::domain::relations::collections::relations::annotation_evaluation::item::AnnotationEvaluationItem<$kit>;
             compiler_feature: CompilerFeature => crate::domain::relations::collections::relations::compiler_feature::item::CompilerFeatureItem<$kit>;
-            decorates: Decorates => crate::domain::relations::collections::relations::decorates::item::DecoratesItem<$kit>;
             defines: Defines => crate::domain::relations::collections::relations::defines::item::DefinesItem<$kit>;
             embedded_expression: EmbeddedExpression => crate::domain::relations::collections::relations::embedded_expression::item::EmbeddedExpressionItem<$kit>;
             function_terminal: FunctionTerminal => crate::domain::relations::collections::relations::function_terminal::item::FunctionTerminalItem<$kit>;
-            identifier: Identifier => crate::domain::relations::collections::relations::identifier::item::IdentifierItem<$kit>;
             implicit_symbol: ImplicitSymbol => crate::domain::relations::collections::relations::implicit_symbol::item::ImplicitSymbolItem<$kit>;
-            interpolated_string_literal: InterpolatedStringLiteral => crate::domain::relations::collections::relations::interpolated_string_literal::item::InterpolatedStringLiteralItem<$kit>;
             language_target: LanguageTarget => crate::domain::relations::collections::relations::language_target::item::LanguageTargetItem<$kit>;
-            literal_properties: LiteralProperties => crate::domain::relations::collections::relations::literal_properties::item::LiteralPropertiesItem<$kit>;
-            numeric_literal: NumericLiteral => crate::domain::relations::collections::relations::numeric_literal::item::NumericLiteralItem<$kit>;
-            parameter: Parameter => crate::domain::relations::collections::relations::parameter::item::ParameterItem<$kit>;
             qualified_name: QualifiedName => crate::domain::relations::collections::relations::qualified_name::item::QualifiedNameItem<$kit>;
             source_location: SourceLocation => crate::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem<$kit>;
-            standard_library_import: StandardLibraryImport => crate::domain::relations::collections::relations::standard_library_import::item::StandardLibraryImportItem<$kit>;
-            static_import: StaticImport => crate::domain::relations::collections::relations::static_import::item::StaticImportItem<$kit>;
-            string_literal: StringLiteral => crate::domain::relations::collections::relations::string_literal::item::StringLiteralItem<$kit>;
             syntax_error: SyntaxError => crate::domain::relations::collections::relations::syntax_error::item::SyntaxErrorItem<$kit>;
         }
 
@@ -479,6 +523,9 @@ impl<I: Instruments> ryo_language::SyntaxRenderer<PythonWalk<I>> for PythonWalk<
 // Registered walks must lend the same builder and node reader types.
 impl<I: Instruments> Fillers for PythonWalk<I> {
     type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.instruments
+    }
     type File<'f>
         = PythonFile<
         'f,
@@ -553,15 +600,15 @@ impl<I: Instruments> Fillers for PythonWalk<I> {
 
     fn vocabulary(&self) -> WalkVocabulary {
         vocabulary_of(
-            kind_names(&self.ports),
-            LabelsService.vocabulary(&self.ports).names(),
+            kind_names(&self.instruments),
+            LabelsService.vocabulary(&self.instruments).names(),
         )
     }
 }
 
 impl<S, N, I, B, F, L, A, E>
-    ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L, A, E>>>
-    for PythonWalk<WalkPorts<S, N, I, B, F, L, A, E>>
+    ryo_language::SyntaxRenderer<ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E>>>
+    for ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -594,7 +641,7 @@ where
     }
 }
 
-impl<S, N, I, B, F, L, A, E> Fillers for PythonWalk<WalkPorts<S, N, I, B, F, L, A, E>>
+impl<S, N, I, B, F, L, A, E> Fillers for ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -606,6 +653,9 @@ where
     L: LiteralExpressionPort,
 {
     type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.ports.instruments
+    }
     type File<'f>
         = PythonWalkFile<
         'f,
@@ -625,7 +675,7 @@ where
     python_fillers_body!(with_python_file, I);
 
     fn brace_format_parse(
-        _instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         _demand: &Demand,
@@ -633,13 +683,17 @@ where
     ) -> Fill {
         let port = file.brace_format;
         with_python_file(file, |target| {
-            BraceFormatReader { port }.fill_parse(target, words, rows);
+            BraceFormatReader {
+                port,
+                nodes: &self.direct().nodes,
+            }
+            .fill_parse(target, words, rows);
         });
         Fill::Written(FillExtent::Whole)
     }
 
     fn brace_format_field(
-        _instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         _demand: &Demand,
@@ -647,19 +701,27 @@ where
     ) -> Fill {
         let port = file.brace_format;
         with_python_file(file, |target| {
-            BraceFormatReader { port }.fill_field(target, words, rows);
+            BraceFormatReader {
+                port,
+                nodes: &self.direct().nodes,
+            }
+            .fill_field(target, words, rows);
         });
         Fill::Written(FillExtent::Whole)
     }
 
     fn format_parse(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::FormatParse as RelationsItem>::Row>,
     ) -> Fill {
-        let reader = FormatReader::new(file.format_syntax, instruments);
+        let reader = FormatReader::new(
+            file.format_syntax,
+            &self.ports.instruments,
+            &self.direct().nodes,
+        );
         with_python_file(file, |target| {
             reader.fill_parse(target, words, rows);
         });
@@ -667,13 +729,17 @@ where
     }
 
     fn format_field(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::FormatField as RelationsItem>::Row>,
     ) -> Fill {
-        let reader = FormatReader::new(file.format_syntax, instruments);
+        let reader = FormatReader::new(
+            file.format_syntax,
+            &self.ports.instruments,
+            &self.direct().nodes,
+        );
         with_python_file(file, |target| {
             reader.fill_field(target, words, rows);
         });
@@ -681,7 +747,7 @@ where
     }
 
     fn format_specification(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         _demand: &Demand,
@@ -690,8 +756,9 @@ where
         let port = file.brace_format;
         with_python_file(file, |target| {
             FormatSpecificationReader {
+                nodes: &self.direct().nodes,
                 port,
-                writer: StandardFormatSpecService.writer(instruments),
+                writer: &self.ports.fstrings,
             }
             .fill_spec(target, words, rows);
         });
@@ -699,13 +766,18 @@ where
     }
 
     fn literal_expression_parse(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::LiteralExpressionParse as RelationsItem>::Row>,
     ) -> Fill {
-        let reader = LiteralExpressionReader::new(file.literal_expression, instruments);
+        let reader = LiteralExpressionReader::new(
+            file.literal_expression,
+            &self.ports.instruments,
+            &self.direct().nodes,
+            &self.direct().literals,
+        );
         with_python_file(file, |target| {
             reader.fill_parse(target, words, rows);
         });
@@ -713,7 +785,7 @@ where
     }
 
     fn raw_format_segment(
-        _instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         demand: &Demand,
@@ -721,12 +793,17 @@ where
     ) -> Fill {
         let port = file.format_syntax;
         with_python_file(file, |target| {
-            RawFormatReader { port }.fill_segment(target, words, demand, rows)
+            RawFormatReader {
+                port,
+                nodes: &self.direct().nodes,
+                literals: &self.direct().literals,
+            }
+            .fill_segment(target, words, demand, rows)
         })
     }
 
     fn raw_format_field(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         _demand: &Demand,
@@ -734,7 +811,13 @@ where
     ) -> Fill {
         let port = file.format_syntax;
         with_python_file(file, |target| {
-            RawFieldReader { port, instruments }.fill_field(target, words, rows);
+            RawFieldReader {
+                nodes: &self.direct().nodes,
+                literals: &self.direct().literals,
+                port,
+                instruments: &self.ports.instruments,
+            }
+            .fill_field(target, words, rows);
         });
         Fill::Written(FillExtent::Whole)
     }

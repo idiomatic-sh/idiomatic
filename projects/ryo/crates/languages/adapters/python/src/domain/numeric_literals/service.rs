@@ -6,8 +6,8 @@ use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::NodeServicePort;
+
 use crate::domain::node::types::Numbered;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Node;
@@ -67,15 +67,6 @@ fn canonical_integer(value: NameText<'_>) -> Flag {
 pub(crate) struct NumericLiteralsService;
 
 impl NumericLiterals for NumericLiteralsService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::NumericLiteralWriter<'i, I>;
-
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::NumericLiteralWriter { instruments }
-    }
-
     fn integer_text(&self, integer: &ruff_python_ast::Int, out: &mut TextBuffer) -> Option<()> {
         use std::fmt::Write as _;
         let out = &mut out.0;
@@ -107,8 +98,24 @@ impl NumericLiterals for NumericLiteralsService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteNumericLiterals
-    for super::types::NumericLiteralWriter<'_, I>
+/// Projects numeric literals with the worker's node reader and instruments.
+#[derive(Debug)]
+pub(crate) struct NumericLiteralWriter<I, G> {
+    /// Worker-selected node access.
+    nodes: G,
+    /// Worker-selected recorder.
+    instruments: I,
+}
+
+impl<I, G> NumericLiteralWriter<I, G> {
+    /// Bind the projection at worker construction.
+    pub(crate) const fn new(nodes: G, instruments: I) -> Self {
+        Self { nodes, instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments, G: NodeServicePort> super::interface::WriteNumericLiterals
+    for NumericLiteralWriter<I, G>
 {
     fn number(
         &self,
@@ -116,7 +123,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteNumericLiterals
         id: Position,
         value: &mut TextBuffer,
     ) -> Option<NumberFacts> {
-        let AnyNodeRef::ExprNumberLiteral(literal) = NodeService.semantic_node(file, id)? else {
+        let AnyNodeRef::ExprNumberLiteral(literal) = self.nodes.semantic_node(file, id)? else {
             return None;
         };
         value.0.clear();
@@ -133,13 +140,13 @@ impl<I: ryo_language::Instruments> super::interface::WriteNumericLiterals
                 let mut buffer = FloatBuffer::default();
                 value.0.push_str(<&str>::from(
                     ryo_language::author::concepts::decoded::service::Binary64Writer::new(
-                        self.instruments,
+                        &self.instruments,
                     )
                     .binary64_text(bits, &mut buffer),
                 ));
                 Some(NumberFacts {
                     kind: NameText::from(FLOAT_SCALAR),
-                    exact: exact(NodeService.written(file, id), bits),
+                    exact: exact(self.nodes.written(file, id), bits),
                 })
             }
             Number::Complex { .. } => None,
@@ -163,17 +170,18 @@ impl<I: ryo_language::Instruments> super::interface::WriteNumericLiterals
                 stringify!(::),
                 stringify!(NumericLiteralWriter.numeric_literal_rows)
             )));
-        for Numbered { id, .. } in
-            NodeService.semantic_nodes_of_kind(syntax, Kind::Node(Node::Constant))
+        for Numbered { id, .. } in self
+            .nodes
+            .semantic_nodes_of_kind(syntax, Kind::Node(Node::Constant))
         {
             if let Some(found) = self.number(syntax, id, value) {
                 rows.write(Row {
-                    id: NodeService.node_cell(syntax, id),
+                    id: self.nodes.node_cell(syntax, id),
                     kind: ModelNamesService.fixed_word(words, memo, found.kind),
-                    value: NodeService.word(words, NameText::from(value.0.as_ref())),
+                    value: self.nodes.word(words, NameText::from(value.0.as_ref())),
                     exact_digits: found.exact,
                     file: syntax.file,
-                    span: NodeService.span_at(syntax, id),
+                    span: self.nodes.span_at(syntax, id),
                 });
             }
         }

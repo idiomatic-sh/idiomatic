@@ -33,16 +33,16 @@ pub(crate) const FIELD_NAME: u16 = 1;
 
 /// Local language walk double supporting complete, syntax-recovered, partial, duplicate, and faulted files.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct DemoWalk<I>(core::marker::PhantomData<I>);
+pub(crate) struct DemoWalk<I>(I);
 
 /// Creates a demo walk for each scan worker with the shared instrument type.
-pub(crate) struct DemoWalkFactory<I>(pub(crate) core::marker::PhantomData<I>);
+pub(crate) struct DemoWalkFactory<I>(pub(crate) I);
 
 impl<I: Instruments> ryo_language::WalkFactoryServicePort for DemoWalkFactory<I> {
     type Worker = DemoWalk<I>;
 
     fn worker(&self) -> Self::Worker {
-        DemoWalk(core::marker::PhantomData)
+        DemoWalk(self.0.clone())
     }
 }
 
@@ -126,18 +126,21 @@ macro_rules! all_but_demo {
 
 impl<I: Instruments> Fillers for DemoWalk<I> {
     type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.0
+    }
     type File<'f> = DemoFileState<'f, I>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_demo);
 
     fn function(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<DemoFunctionItem<I>>(instruments, file, words, demand, rows)
+        ConnectionService.filled::<DemoFunctionItem<I>>(&self.0, file, words, demand, rows)
     }
 
     fn completeness(file: &Self::File<'_>) -> FileCompleteness {
@@ -364,7 +367,7 @@ where
     I: Instruments,
 {
     let walk = NumberedWalk::new(
-        DemoWalkFactory(core::marker::PhantomData),
+        DemoWalkFactory(kit.clone()),
         ryo_symbols::DictionaryFactory::new(kit.clone()),
         kit,
     )

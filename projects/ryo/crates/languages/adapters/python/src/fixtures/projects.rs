@@ -6,10 +6,9 @@ use crate::fixtures::contract::QuietKit;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::WalkProviderServicePort as _;
 use ryo_language::{
-    ByteSlice, Bytes, Connection as _, ConnectionService, FactSource as _, FileId, FilePath, Flag,
-    ManifestFile, ManifestInput, ManifestItem, ManifestText, Missing, ProjectRequest,
-    RelationsItem, ReportText, Repository, RootPath, Rows, SourcePath, Symbol, SymbolTable as _,
-    SymbolTableService, Symbols,
+    ByteSlice, Bytes, FactSource as _, FileId, FilePath, Flag, ManifestFile, ManifestInput,
+    ManifestItem, ManifestText, Missing, ProjectRequest, RelationsItem, ReportText, Repository,
+    RootPath, Rows, SourcePath, Symbol, SymbolTable as _, SymbolTableService, Symbols,
 };
 
 /// What an item wrote for a repository.
@@ -158,10 +157,10 @@ impl<Row> Rows<Row> for Sink<Row> {
 }
 
 /// Visitor capturing encoded per-file walk notes.
-struct NotesCollector<'a>(&'a mut Bytes);
+struct NotesCollector<'a, W>(&'a mut Bytes, &'a W);
 
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for NotesCollector<'_>
+    for NotesCollector<'_, W>
 {
     fn visit<'file>(
         &mut self,
@@ -169,7 +168,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     ) where
         W: 'file,
     {
-        let mut facts = ConnectionService.file_source::<W, _>(file.model, &QuietKit);
+        let mut facts = ryo_language::Fillers::file_source(self.1, file.model);
         facts.notes(file.tree, file.request.source, self.0);
     }
 }
@@ -188,7 +187,7 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
     let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut scratch = crate::inbound::use_cases::walk::use_case::PythonWalkScratch::default();
     let mut out = Bytes::default();
-    let mut collector = NotesCollector(&mut out);
+    let mut collector = NotesCollector(&mut out, &walk);
     let walked = super::walking::walked_with(
         &walk,
         path,

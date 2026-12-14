@@ -193,6 +193,7 @@ where
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
+        worker: instance,
         unknown: FileRelation {
             name: ryo_language::name_ref_literal(b"not-a-json-relation"),
             columns: &[],
@@ -384,7 +385,7 @@ fn refuses() {
 }
 
 fn lazy_places() -> Result<&'static str, WalkError> {
-    let mut visits = super::fixtures::OrdinalPasses::default();
+    let visits = super::fixtures::OrdinalPasses::default();
     let walk = crate::factory::build_worker(
         visits.clone(),
         crate::domain::language::factory::new(visits.clone()),
@@ -400,8 +401,16 @@ fn lazy_places() -> Result<&'static str, WalkError> {
             fields: FieldRequest::Wanted,
         };
         let mut writer = ryo_language::writer(&mut tree, Count::from(kind_count_of(&walk)));
-        ryo_language::walk::factory::new(&walk, &mut writer, &mut scratch, &mut visits)
-            .walk(request)?;
+        ryo_language::walk::factory::new(
+            &walk,
+            &mut writer,
+            &mut scratch,
+            &mut super::fixtures::OrdinalVisitor {
+                worker: &walk,
+                probe: &visits,
+            },
+        )
+        .walk(request)?;
     }
     Ok("one pass per file")
 }

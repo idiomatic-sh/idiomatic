@@ -4,9 +4,8 @@ use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
-    ByteSlice, ColumnNumber, ColumnSet, Connection as _, Count, Demand, FactAnswer,
-    FactSource as _, FieldRequest, FileId, FrozenDictionary, Relation, SourcePath, WalkError,
-    WalkRequest, writer,
+    ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource as _, FieldRequest,
+    FileId, FrozenDictionary, Relation, SourcePath, WalkError, WalkRequest, writer,
 };
 
 /// Result of running one walk and filling one relation.
@@ -28,7 +27,9 @@ pub(crate) fn all_columns(count: Count) -> Demand {
 }
 
 /// Parsed file callback capturing a single relation fill during unit tests.
-struct CaptureFill {
+struct CaptureFill<'a, W> {
+    /// Same worker that owns the parsed model.
+    pub(super) worker: &'a W,
     /// Relation to fill.
     relation: Relation,
     /// Demand passed to `FactSource::fill`.
@@ -38,7 +39,7 @@ struct CaptureFill {
 }
 
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for CaptureFill
+    for CaptureFill<'_, W>
 {
     fn visit<'file>(
         &mut self,
@@ -46,7 +47,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     ) where
         W: 'file,
     {
-        let mut facts = ryo_language::ConnectionService.file_source::<W, _>(file.model, &QuietKit);
+        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
         let mut words = ryo_language::Dictionaries::layer(
             &ryo_language::DictionaryFactory::new(QuietKit),
             &FrozenDictionary::default(),
@@ -77,6 +78,7 @@ where
     let mut builder = writer(&mut tree, W::KIND_COUNT);
     let mut scratch = W::Scratch::default();
     let mut capture = CaptureFill {
+        worker: walk,
         relation,
         demand,
         summary: None,

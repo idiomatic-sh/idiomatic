@@ -166,6 +166,7 @@ where
     ));
     let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
+        worker: instance,
         unknown,
         unsupported: Flag::Lowered,
     };
@@ -364,17 +365,13 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
 
 #[test]
 fn succeeds() {
-    let answer = crate::fixtures::reading::reading::<
-        crate::domain::relations::collections::relations::function::item::FunctionItem<
-            crate::fixtures::contract::QuietKit,
-        >,
-    >("package p\nfunc f() {}\n");
+    let summary = crate::fixtures::reading::reading::<ryo_language::Function>(
+        "item.go",
+        "package p\nfunc f() {}\n",
+    );
     crate::domain::relations::collections::relations::fixtures::contract::check::<
-        crate::domain::relations::collections::relations::function::item::FunctionItem<
-            crate::fixtures::contract::QuietKit,
-        >,
-        _,
-    >(&answer);
+        ryo_language::Function,
+    >(&summary, 1);
     run(CASES, Word::Succeeds, subject);
 }
 

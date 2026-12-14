@@ -64,10 +64,3 @@ pub(crate) struct SignatureParam {
     /// The function or function literal whose parameter it is.
     pub callable: Position,
 }
-
-/// File-wide signatures operations on the borrowed worker kit.
-#[derive(Debug)]
-pub(crate) struct SignatureWriter<'i, I> {
-    /// Instruments selected when linking the provider.
-    pub(crate) instruments: &'i I,
-}

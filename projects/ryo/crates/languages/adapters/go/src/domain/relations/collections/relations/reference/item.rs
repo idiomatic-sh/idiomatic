@@ -5,17 +5,41 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::GoWalk;
-use crate::domain::slots::interface::Slots as _;
-use crate::domain::slots::service::SlotsService;
+
+use crate::domain::file_view::interface::FillItem;
+use crate::domain::slots::interface::Slots;
 use ryo_language::Reference;
 
 /// The reader the `parse` contract hands the `reference` relation to, which reads its rows from a file's tree.
-pub(crate) struct ReferenceItem<I>(core::marker::PhantomData<I>);
+pub(super) struct ReferenceItem<I, R> {
+    /// Worker recorder.
+    instruments: I,
+    /// Bound domain reader.
+    reader: R,
+}
+impl<I, R> ReferenceItem<I, R> {
+    /// Bind the worker inputs.
+    pub(super) const fn new(instruments: I, reader: R) -> Self {
+        Self {
+            instruments,
+            reader,
+        }
+    }
+}
 
-ryo_language::fills! {
-    ReferenceItem<I> => Reference, walk(GoWalk<I>) |file, words, rows, kit| {
-        let words = FileViewService.words(words, file.scratch);
-        SlotsService::new(kit).reference_rows(&file.tree, &words, rows);
+impl<I: ryo_language::Instruments, R: Slots + Send + Sync + 'static> FillItem<I>
+    for ReferenceItem<I, R>
+{
+    type Relation = Reference;
+    ryo_language::fills! {
+        bound ReferenceItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut crate::domain::file_view::types::GoFile<'_, I>,
+            words: &mut ryo_language::Dictionary<I>,
+            rows: &mut impl ryo_language::Rows<ryo_language::ReferenceRow>,
+        ) {
+            let words = FileViewService.words(words, file.scratch);
+            self.reader.reference_rows(&file.tree, &words, rows);
+        }
     }
 }

@@ -196,6 +196,7 @@ where
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
+        worker: instance,
         unknown,
         unsupported: Flag::Lowered,
     };

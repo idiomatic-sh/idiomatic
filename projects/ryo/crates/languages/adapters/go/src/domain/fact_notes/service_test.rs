@@ -108,11 +108,13 @@ where
 /// Change only the extractor's reader and observe the decoded worker output.
 fn check_reader_selection() {
     let ordinary = crate::fixtures::contracts::walk();
-    let missing =
-        crate::factory::build_walk(QuietKit, crate::domain::language::factory::new, || {
-            MissingToken
-        })
-        .worker();
+    let missing = crate::factory::build_walk(
+        QuietKit,
+        crate::domain::language::factory::new,
+        || GoNamesService,
+        || MissingToken,
+    )
+    .worker();
     let source = "package p\nimport \"fmt\"\nconst s = \"ignore\"\n";
     let expected = Note {
         imports: vec![ImportNote {

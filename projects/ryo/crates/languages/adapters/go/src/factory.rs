@@ -44,11 +44,12 @@ where
     }
 }
 
-/// Bind the parser and the import-note token reader for each worker.
-pub(crate) fn build_walk<I, L, G>(
+/// Bind the parser and the string token reader for each worker.
+pub(crate) fn build_walk<I, L, N, G>(
     instruments: I,
     language: impl Fn(I) -> L + Send + Sync + 'static,
-    import_tokens: impl Fn() -> G + Send + Sync + 'static,
+    names: impl Fn() -> N + Clone + Send + Sync + 'static,
+    tokens: impl Fn() -> G + Clone + Send + Sync + 'static,
 ) -> impl ryo_language::WalkFactoryServicePort<
     Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
 >
@@ -56,25 +57,84 @@ where
     I: Instruments,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     G: StringTokenServicePort + Send + Sync + 'static,
+    N: crate::domain::go_names::interface::GoNames + Send + Sync + 'static,
 {
     move || {
         build_worker(
             instruments.clone(),
             language(instruments.clone()),
-            import_tokens(),
+            tokens.clone(),
+            names.clone(),
         )
     }
 }
 
 /// Builds the concrete Go walk wired with its parser, notes codec, and measuring kit.
-fn build_worker<I>(
+fn build_worker<I, G, N>(
     instruments: I,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    import_tokens: impl StringTokenServicePort + Send + Sync + 'static,
+    tokens: impl Fn() -> G,
+    names: impl Fn() -> N,
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
 where
     I: Instruments,
+    G: StringTokenServicePort + Send + Sync + 'static,
+    N: crate::domain::go_names::interface::GoNames + Send + Sync + 'static,
 {
+    use crate::domain::relations::collections::relations;
+    use crate::inbound::use_cases::walk::use_case::RelationReaders;
+    let definitions = || {
+        crate::domain::definitions::factory::new(
+            instruments.clone(),
+            names(),
+            tokens(),
+            crate::domain::assignments::factory::new(instruments.clone(), tokens()),
+        )
+    };
+    let name_writer = || {
+        crate::domain::go_names::factory::new(
+            instruments.clone(),
+            names(),
+            tokens(),
+            crate::domain::literals::factory::new(
+                instruments.clone(),
+                crate::domain::literals::service::LiteralsService,
+            ),
+        )
+    };
+    let readers = RelationReaders {
+        annotates: relations::annotates::factory::new(instruments.clone(), definitions()),
+        assigns: relations::assigns::factory::new(instruments.clone(), definitions()),
+        call_argument: relations::call_argument::factory::new(instruments.clone(), name_writer()),
+        comment: relations::comment::factory::new(instruments.clone(), names()),
+        defines: relations::defines::factory::new(instruments.clone(), definitions()),
+        directive: relations::directive::factory::new(instruments.clone()),
+        entry: relations::entry::factory::new(instruments.clone(), names()),
+        function: relations::function::factory::new(
+            instruments.clone(),
+            crate::domain::signatures::factory::new(instruments.clone(), names()),
+        ),
+        inherits: relations::inherits::factory::new(instruments.clone(), names()),
+        mapping: relations::mapping::factory::new(instruments.clone()),
+        parameter: relations::parameter::factory::new(
+            instruments.clone(),
+            crate::domain::signatures::factory::new(instruments.clone(), names()),
+        ),
+        reference: relations::reference::factory::new(
+            instruments.clone(),
+            crate::domain::slots::factory::new(instruments.clone(), names()),
+        ),
+        resolves: relations::resolves::factory::new(
+            instruments.clone(),
+            crate::domain::specs::factory::new(instruments.clone(), names()),
+        ),
+        scope: relations::scope::factory::new(instruments.clone()),
+        source_location: relations::source_location::factory::new(instruments.clone()),
+        static_call: relations::static_call::factory::new(instruments.clone(), name_writer()),
+        static_import: relations::static_import::factory::new(instruments.clone(), name_writer()),
+        string_literal: relations::string_literal::factory::new(instruments.clone(), name_writer()),
+        syntax_error: relations::syntax_error::factory::new(instruments.clone()),
+    };
     GoWalk {
         ports: WalkPorts {
             fields: RolesService.classifier(instruments.clone()),
@@ -87,8 +147,9 @@ where
                 crate::domain::tree_shapes::service::TreeShapesService::new(instruments.clone()),
                 crate::domain::pieces::service::PiecesService.arranger(instruments.clone()),
             ),
+            readers,
             notes: WalkNotes {
-                facts: crate::domain::fact_notes::factory::new(import_tokens, instruments.clone()),
+                facts: crate::domain::fact_notes::factory::new(tokens(), instruments.clone()),
                 codec: postcard(instruments.clone()),
             },
             instruments,
@@ -136,6 +197,7 @@ where
     let walk = build_walk(
         instruments.clone(),
         crate::domain::language::factory::new,
+        || crate::domain::go_names::service::GoNamesService,
         || crate::domain::go_names::service::GoNamesService,
     );
     let project = build_project(instruments.clone(), dependencies);

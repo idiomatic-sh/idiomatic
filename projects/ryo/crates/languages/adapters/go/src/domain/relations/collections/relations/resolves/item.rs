@@ -4,18 +4,41 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::GoWalk;
-use crate::domain::specs::interface::Specs as _;
-use crate::domain::specs::interface::WriteResolutions as _;
-use crate::domain::specs::service::SpecsService;
+
+use crate::domain::file_view::interface::FillItem;
+use crate::domain::specs::interface::WriteResolutions;
 use ryo_language::Resolves;
 
 /// The reader the `parse` contract hands the `resolves` relation to, which reads its rows from a file's tree.
-pub(crate) struct ResolvesItem<I>(core::marker::PhantomData<I>);
+pub(super) struct ResolvesItem<I, R> {
+    /// Worker recorder.
+    instruments: I,
+    /// Bound domain reader.
+    reader: R,
+}
+impl<I, R> ResolvesItem<I, R> {
+    /// Bind the worker inputs.
+    pub(super) const fn new(instruments: I, reader: R) -> Self {
+        Self {
+            instruments,
+            reader,
+        }
+    }
+}
 
-ryo_language::fills! {
-    ResolvesItem<I> => Resolves, walk(GoWalk<I>) |file, words, rows, kit| {
-        let words = FileViewService.words(words, file.scratch);
-        SpecsService.writer(kit).resolves_rows(&file.tree, &words, rows);
+impl<I: ryo_language::Instruments, R: WriteResolutions + Send + Sync + 'static> FillItem<I>
+    for ResolvesItem<I, R>
+{
+    type Relation = Resolves;
+    ryo_language::fills! {
+        bound ResolvesItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut crate::domain::file_view::types::GoFile<'_, I>,
+            words: &mut ryo_language::Dictionary<I>,
+            rows: &mut impl ryo_language::Rows<ryo_language::ResolvesRow>,
+        ) {
+            let words = FileViewService.words(words, file.scratch);
+            self.reader.resolves_rows(&file.tree, &words, rows);
+        }
     }
 }

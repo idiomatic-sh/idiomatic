@@ -8,12 +8,12 @@ use crate::fixtures::contracts::{project, walk};
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
-    AnalyzedSourceRow, ByteSlice, Bytes, Connection as _, FactSource as _, FieldRequest, FileId,
-    FilePackageRow, FilePath, Flag, GivenProjectInventory, ManifestDiagnosticRow, ManifestFile,
-    ManifestInput, ManifestItem, ManifestText, Missing, ObservedEntries, PackageDependencyRow,
-    ProjectRequest, ProjectSearchScope, Relation, ReportText, Repository, RootPath, Rows,
-    SourceDependencyRow, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
-    Symbols, WorkspaceMemberRow,
+    AnalyzedSourceRow, ByteSlice, Bytes, FactSource as _, FieldRequest, FileId, FilePackageRow,
+    FilePath, Flag, GivenProjectInventory, ManifestDiagnosticRow, ManifestFile, ManifestInput,
+    ManifestItem, ManifestText, Missing, ObservedEntries, PackageDependencyRow, ProjectRequest,
+    ProjectSearchScope, Relation, ReportText, Repository, RootPath, Rows, SourceDependencyRow,
+    SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
+    WorkspaceMemberRow,
 };
 
 /// What an item wrote for a repository.
@@ -181,13 +181,15 @@ impl<Row> Rows<Row> for Sink<Row> {
 }
 
 /// Visitor capturing the per-file notes emitted by `walk`.
-struct NoteCapture {
+struct NoteCapture<'a, W> {
+    /// Worker selected at visitor construction.
+    worker: &'a W,
     /// Captured notes bytes.
     notes: Bytes,
 }
 
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for NoteCapture
+    for NoteCapture<'_, W>
 {
     fn visit<'file>(
         &mut self,
@@ -195,7 +197,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     ) where
         W: 'file,
     {
-        let mut facts = ryo_language::ConnectionService.file_source::<W, _>(file.model, &QuietKit);
+        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
         facts.notes(file.tree, file.request.source, &mut self.notes);
     }
 }
@@ -219,6 +221,7 @@ where
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
     let mut capture = NoteCapture {
+        worker: walker,
         notes: Bytes::default(),
     };
     let request = ryo_language::WalkRequest {

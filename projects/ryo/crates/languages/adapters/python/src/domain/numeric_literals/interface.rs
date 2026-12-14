@@ -8,14 +8,6 @@ use ryo_language::Position;
 
 /// The `numeric_literals` concept interface.
 pub(crate) trait NumericLiterals {
-    /// Batch writer bound to the requesting worker.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteNumericLiterals;
-
-    /// Borrow the kit once for a complete file request.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// Write the canonical decimal value from Ruff's parsed integer. Ruff retains
     /// the radix-prefixed token as its payload when the integer exceeds u64.
     fn integer_text(&self, integer: &ruff_python_ast::Int, out: &mut TextBuffer) -> Option<()>;

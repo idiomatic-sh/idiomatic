@@ -135,14 +135,6 @@ fn between(literal: Written<'_>, delimiter: Delimiter) -> Option<Written<'_>> {
 }
 
 impl Literals for LiteralsService {
-    type Decoder<'i, I: ryo_language::Instruments + 'i> = super::types::StringDecoder<'i, I>;
-    fn decoder<'i, I>(&self, instruments: &'i I) -> Self::Decoder<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::StringDecoder { instruments }
-    }
-
     fn unquoted<'a>(&self, literal: Written<'a>) -> Option<Unquoted<'a>> {
         if let Some(content) = between(literal, QUOTE) {
             interpreted(content)
@@ -152,8 +144,24 @@ impl Literals for LiteralsService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::DecodeStrings
-    for super::types::StringDecoder<'_, I>
+/// Decodes a file's literals on the worker that requested them.
+pub(super) struct StringDecoder<I, L> {
+    /// Recorder selected by the worker.
+    instruments: I,
+    /// Interpret individual string spellings.
+    literals: L,
+}
+impl<I, L> StringDecoder<I, L> {
+    /// Bind the stream reader once.
+    pub(super) const fn new(instruments: I, literals: L) -> Self {
+        Self {
+            instruments,
+            literals,
+        }
+    }
+}
+impl<I: ryo_language::Instruments, L: Literals> super::interface::DecodeStrings
+    for StringDecoder<I, L>
 {
     fn decode_strings<'s>(
         &self,
@@ -168,7 +176,7 @@ impl<I: ryo_language::Instruments> super::interface::DecodeStrings
                 stringify!(StringDecoder.decode_strings)
             )));
         for super::types::StringOccurrence { at, literal } in strings {
-            emit(at, LiteralsService.unquoted(literal));
+            emit(at, self.literals.unquoted(literal));
         }
         self.instruments.leave(start, &[]);
     }

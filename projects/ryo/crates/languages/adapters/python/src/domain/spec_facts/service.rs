@@ -4,8 +4,8 @@
 
 use super::interface::SpecFacts;
 use crate::domain::labels::types::Field;
-use crate::domain::node::interface::NodeIndexServicePort as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::NodeIndexServicePort;
+
 use crate::domain::spec_facts::types::{OwnedField, SpecOrdinal};
 
 use crate::domain::node::types::SyntaxFile;
@@ -16,19 +16,21 @@ use ryo_language::{Position, TreeRead as _};
 
 /// The `spec_facts` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct SpecFactsService<'i, I> {
-    /// The kit borrowed by the current request.
-    instruments: &'i I,
+pub(crate) struct SpecFactsService<I, G> {
+    /// The kit selected by the worker.
+    instruments: I,
+    /// Selected field index.
+    nodes: G,
 }
 
-impl<'i, I> SpecFactsService<'i, I> {
+impl<I, G> SpecFactsService<I, G> {
     /// Bind the worker kit without copying it into any field record.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(nodes: G, instruments: I) -> Self {
+        Self { instruments, nodes }
     }
 }
 
-impl<I: ryo_language::Instruments> SpecFacts for SpecFactsService<'_, I> {
+impl<I: ryo_language::Instruments, G: NodeIndexServicePort> SpecFacts for SpecFactsService<I, G> {
     fn owner(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
@@ -38,7 +40,7 @@ impl<I: ryo_language::Instruments> SpecFacts for SpecFactsService<'_, I> {
         let mut above = (file.table).parent_of(at);
         while above != below {
             if kind_of((file.table).kind_of(above)) == Kind::Node(Node::JoinedStr)
-                && (file.table).field_of(above) != NodeService.field_code(Field::FormatSpec)
+                && (file.table).field_of(above) != self.nodes.field_code(Field::FormatSpec)
             {
                 return Some(above);
             }

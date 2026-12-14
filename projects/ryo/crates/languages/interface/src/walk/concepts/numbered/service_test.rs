@@ -51,6 +51,7 @@ macro_rules! stub_walk {
 
         impl Fillers for $name {
             type Instruments = Off;
+            fn instruments(&self) -> &Self::Instruments { &Off }
             type File<'f> = ();
             type Renderer = NoSyntaxRenderer;
             ryo_relations::each_relation!(crate::no_fillers);
@@ -290,6 +291,7 @@ enum Metadata {
 }
 
 struct GatedWalk {
+    recorder: Recorder,
     metadata: Metadata,
     configuration: ParseConfigurationIdentity<'static>,
     vocabulary_reads: AtomicUsize,
@@ -299,6 +301,9 @@ struct GatedWalk {
 
 impl Fillers for GatedWalk {
     type Instruments = Recorder;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.recorder
+    }
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);
@@ -455,10 +460,12 @@ fn test_visit(path: &str, file: u32, naming: LanguageNaming) -> VisitRequest<'_>
 #[test]
 fn rejects_duplicate_visit_and_reuses_the_reader() {
     let kit = Recorder::default();
+    let chosen = kit.clone();
     let resets = Arc::new(AtomicUsize::new(usize::MAX));
     let seen = Arc::clone(&resets);
     let walk = NumberedWalk::new(
         move || GatedWalk {
+            recorder: chosen.clone(),
             metadata: Metadata::Words,
             configuration: NO_CONFIGURATION,
             vocabulary_reads: AtomicUsize::default(),
@@ -501,6 +508,7 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
 #[test]
 fn each_open_owns_one_worker_and_reuses_it_across_files() {
     let kit = Recorder::default();
+    let chosen = kit.clone();
     let created = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&created);
     let resets = [(); 3].map(|()| Arc::new(AtomicUsize::new(usize::MAX)));
@@ -509,6 +517,7 @@ fn each_open_owns_one_worker_and_reuses_it_across_files() {
         move || {
             let slot = count.fetch_add(1, Ordering::SeqCst);
             GatedWalk {
+                recorder: chosen.clone(),
                 metadata: Metadata::Words,
                 configuration: NO_CONFIGURATION,
                 vocabulary_reads: AtomicUsize::default(),
@@ -564,6 +573,7 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
         ),
     ] {
         let kit = Recorder::default();
+        let chosen = kit.clone();
         let calls = AtomicUsize::new(0);
         let observed = Arc::new(AtomicUsize::new(usize::MAX));
         let parsed = Arc::clone(&observed);
@@ -571,6 +581,7 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
             move || {
                 let first = calls.fetch_add(1, Ordering::SeqCst) == 0;
                 GatedWalk {
+                    recorder: chosen.clone(),
                     metadata: if first { Metadata::Deferred } else { metadata },
                     configuration: if first {
                         NO_CONFIGURATION
@@ -607,8 +618,10 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
 #[test]
 fn explicit_vocabulary_reads_still_execute_the_registered_provider() {
     let kit = Recorder::default();
+    let chosen = kit.clone();
     let walk = NumberedWalk::new(
         move || GatedWalk {
+            recorder: chosen.clone(),
             metadata: Metadata::Words,
             configuration: NO_CONFIGURATION,
             vocabulary_reads: AtomicUsize::default(),
@@ -631,8 +644,10 @@ fn explicit_vocabulary_reads_still_execute_the_registered_provider() {
 fn numbered_metadata_belongs_to_the_selected_walk_instance() {
     let make = |metadata| {
         let kit = Recorder::default();
+        let chosen = kit.clone();
         NumberedWalk::new(
             move || GatedWalk {
+                recorder: chosen.clone(),
                 configuration: NO_CONFIGURATION,
                 metadata,
                 vocabulary_reads: AtomicUsize::default(),
@@ -693,12 +708,14 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
 #[test]
 fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
     let kit = Recorder::default();
+    let chosen = kit.clone();
     let resets_seen = Arc::new(AtomicUsize::new(0_usize));
     let cap_seen = Arc::new(AtomicUsize::new(0_usize));
     let resets = Arc::clone(&resets_seen);
     let capacity = Arc::clone(&cap_seen);
     let walk = NumberedWalk::new(
         move || GatedWalk {
+            recorder: chosen.clone(),
             configuration: NO_CONFIGURATION,
             metadata: Metadata::RecognitionOnly,
             vocabulary_reads: AtomicUsize::default(),

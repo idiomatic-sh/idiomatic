@@ -9,28 +9,32 @@ use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
 use crate::domain::literal_facts::types::StringValue;
 use crate::domain::model::types::TextBuffer;
-use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::NodeServicePort;
+
 use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::relations::types::PythonFile;
 use crate::domain::{nodes::types::Node, syntax::types::Kind};
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 
 /// Fills decoded percent-format rows through an injected grammar and writer.
-pub(crate) struct FormatReader<'p, F, I> {
+pub(crate) struct FormatReader<'p, F, I, G> {
+    /// Selected syntax reader.
+    pub(crate) nodes: &'p G,
+
     /// Grammar selected at provider construction.
     port: &'p F,
     /// Projection bound to the requested worker.
     writer: PercentWriter<'p, I>,
 }
 
-impl<'p, P, I: ryo_language::Instruments> FormatReader<'p, P, I>
+impl<'p, P, I: ryo_language::Instruments, G: NodeServicePort> FormatReader<'p, P, I, G>
 where
     P: FormatSyntaxPort,
 {
     /// Bind the injected grammar and worker for one requested relation.
-    pub(crate) fn new(port: &'p P, instruments: &'p I) -> Self {
+    pub(crate) fn new(port: &'p P, instruments: &'p I, nodes: &'p G) -> Self {
         Self {
+            nodes,
             port,
             writer: FormatSyntaxService.writer(instruments),
         }
@@ -56,7 +60,7 @@ where
     ) -> impl Iterator<Item = PercentOutcome> {
         [Node::Constant, Node::JoinedStr]
             .into_iter()
-            .flat_map(move |kind| NodeService.semantic_nodes_of_kind(file, Kind::Node(kind)))
+            .flat_map(move |kind| self.nodes.semantic_nodes_of_kind(file, Kind::Node(kind)))
             .filter_map(move |Numbered { id, node }| {
                 let value = LiteralFactsService.string_value(node, joined)?;
                 Some(self.outcome(id, value))
@@ -70,7 +74,7 @@ where
             '_,
             impl ryo_language::Instruments,
             impl crate::domain::model_view::interface::BuildModel,
-            impl crate::domain::node::interface::NodeServicePort,
+            impl NodeServicePort,
         >,
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatParseRow>,
@@ -88,7 +92,7 @@ where
             '_,
             impl ryo_language::Instruments,
             impl crate::domain::model_view::interface::BuildModel,
-            impl crate::domain::node::interface::NodeServicePort,
+            impl NodeServicePort,
         >,
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatFieldRow>,

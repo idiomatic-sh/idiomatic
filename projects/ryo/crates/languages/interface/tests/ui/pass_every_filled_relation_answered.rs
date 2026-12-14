@@ -49,19 +49,20 @@ ryo_language::fills! {
 
 impl Fillers for CompleteLanguage {
     type Instruments = instrumentation::Off;
+    fn instruments(&self) -> &Self::Instruments { &instrumentation::Off }
     type File<'f> = ();
     type Renderer = ryo_language::NoSyntaxRenderer;
 
     ryo_language::each_relation!(all_but_function);
 
     fn function(
-        instruments: &impl ryo_language::Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<instrumentation::Off>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<FunctionItem>(instruments, file, words, demand, rows)
+        ConnectionService.filled::<FunctionItem>(self.instruments(), file, words, demand, rows)
     }
 
     fn completeness(_: &Self::File<'_>) -> FileCompleteness {

@@ -87,16 +87,16 @@ macro_rules! walk_no_fillers_except_token_link {
 pub(crate) struct BatchWalkFactory<I> {
     /// Corpus indexed once before opening any readers.
     files: Arc<HashMap<u32, FixtureFile>>,
-    /// Type of the recorder selected by the reader.
-    recorder: std::marker::PhantomData<I>,
+    /// Recorder selected for this worker.
+    recorder: I,
 }
 
 impl<I> BatchWalkFactory<I> {
     /// Retain the captured files for all workers.
-    pub(crate) fn new(files: HashMap<u32, FixtureFile>) -> Self {
+    pub(crate) fn new(recorder: I, files: HashMap<u32, FixtureFile>) -> Self {
         Self {
             files: Arc::new(files),
-            recorder: std::marker::PhantomData,
+            recorder,
         }
     }
 }
@@ -107,7 +107,7 @@ impl<I: Instruments> ryo_language::WalkFactoryServicePort for BatchWalkFactory<I
     fn worker(&self) -> Self::Worker {
         BatchWalk {
             files: Arc::clone(&self.files),
-            recorder: self.recorder,
+            recorder: self.recorder.clone(),
         }
     }
 }
@@ -116,25 +116,28 @@ impl<I: Instruments> ryo_language::WalkFactoryServicePort for BatchWalkFactory<I
 pub(crate) struct BatchWalk<I> {
     /// Pre-indexed corpus file records keyed by file ordinal.
     files: Arc<HashMap<u32, FixtureFile>>,
-    /// Type of the recorder selected by the reader.
-    recorder: std::marker::PhantomData<I>,
+    /// Recorder selected for this worker.
+    recorder: I,
 }
 
 impl<I: Instruments> Fillers for BatchWalk<I> {
     type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.recorder
+    }
     type File<'f> = WalkFileState<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
 
     ryo_relations::each_relation!(walk_no_fillers_except_token_link);
 
     fn token_link(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
-        ConnectionService.filled::<BatchTokenLinkFill<I>>(instruments, file, words, demand, rows)
+        ConnectionService.filled::<BatchTokenLinkFill<I>>(&self.recorder, file, words, demand, rows)
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {

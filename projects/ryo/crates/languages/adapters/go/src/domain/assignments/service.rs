@@ -3,6 +3,7 @@
 use super::interface::Assignments;
 use super::types::Operator;
 use crate::domain::file_view::types::WalkedTree;
+use crate::domain::go_names::interface::StringTokenServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{before, kind, nodes, tokens};
 use crate::domain::syntax::types::{Kind, SiblingOrder};
@@ -35,14 +36,6 @@ fn assigns(token: Token) -> Option<Token> {
 }
 
 impl Assignments for AssignmentsService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::StatementWriter<'i, I>;
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::StatementWriter { instruments }
-    }
-
     fn operator(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
@@ -81,16 +74,31 @@ impl Assignments for AssignmentsService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteStatements
-    for super::types::StatementWriter<'_, I>
+/// Worker-bound reader for assignments.
+#[derive(Debug)]
+pub(super) struct StatementWriter<I, T> {
+    /// Recorder selected at worker construction.
+    instruments: I,
+    /// Worker-selected tokens.
+    tokens: T,
+}
+impl<I, T> StatementWriter<I, T> {
+    /// Bind this reader once for the worker.
+    pub(super) const fn new(instruments: I, tokens: T) -> Self {
+        Self {
+            instruments,
+            tokens,
+        }
+    }
+}
+impl<I: ryo_language::Instruments, T: StringTokenServicePort> super::interface::WriteStatements
+    for StatementWriter<I, T>
 {
     fn statement_rows(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::AssignsRow>,
     ) {
-        use crate::domain::go_names::interface::StringTokenServicePort as _;
-        use crate::domain::go_names::service::GoNamesService;
         use crate::domain::scopes::interface::Scopes as _;
         use crate::domain::scopes::service::ScopesService;
         use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
@@ -117,7 +125,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteStatements
                 .zip(AssignmentsService.right(tree, at))
             {
                 if kind(tree, binding) != Kind::Node(Node::Ident)
-                    || GoNamesService.string_token(tree, value).is_none()
+                    || self.tokens.string_token(tree, value).is_none()
                 {
                     continue;
                 }

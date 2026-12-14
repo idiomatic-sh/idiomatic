@@ -43,7 +43,9 @@ fn key_demand(col_idx: usize, key: u64) -> Demand {
 }
 
 /// Visitor comparing keyed fills against whole fills on one walked file.
-struct KeyChecker<'a> {
+struct KeyChecker<'a, W> {
+    /// Worker whose parsed model is being exercised.
+    worker: &'a W,
     /// Fixture path for diagnostics.
     path: &'a str,
     /// Check mode.
@@ -55,7 +57,7 @@ struct KeyChecker<'a> {
 }
 
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for KeyChecker<'_>
+    for KeyChecker<'_, W>
 {
     fn visit<'file>(
         &mut self,
@@ -63,7 +65,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     ) where
         W: 'file,
     {
-        let mut facts = ConnectionService.file_source::<W, _>(file.model, &QuietKit);
+        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
         match self.asked {
             KeyCheck::Relation(relation) => {
                 let mut whole = ColumnSink::default();
@@ -156,6 +158,7 @@ pub(in super::super) fn check_keys(asked: KeyCheck) -> Result<String, WalkError>
     {
         clear(&mut words);
         let mut checker = KeyChecker {
+            worker: &walk,
             path: &path,
             asked,
             words: &mut words,
@@ -181,10 +184,7 @@ use crate::domain::node::types::{SyntaxFile, Wholeness};
 use crate::domain::relations::types::PythonFile;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
-use ryo_language::{
-    Connection as _, ConnectionService, FileId, FrozenDictionary, Missing, NameText, PartialRows,
-    SyntaxCompleteness,
-};
+use ryo_language::{FileId, FrozenDictionary, Missing, NameText, PartialRows, SyntaxCompleteness};
 
 /// Dispatch through the real worker and keep every emitted column, including partial fills.
 fn class_fill(
@@ -194,9 +194,9 @@ fn class_fill(
     words: &mut Dictionary<QuietKit>,
 ) -> (FactAnswer, ColumnSink) {
     let mut sink = ColumnSink::default();
-    let answer = ConnectionService
-        .file_source::<PythonWalk<QuietKit>, _>(file, &QuietKit)
-        .fill(relation, demand, words, &mut sink);
+    let reader = crate::factory::direct_walk(QuietKit, crate::domain::node::service::NodeService);
+    let answer =
+        ryo_language::Fillers::file_source(&reader, file).fill(relation, demand, words, &mut sink);
     (answer, sink)
 }
 

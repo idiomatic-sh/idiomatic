@@ -88,23 +88,29 @@ pub(crate) fn named_shape(relation: &FileRelation) -> Shape {
 /// Primary local fixture language walk supporting `Function`, keyed `TokenLink`, `SyntaxError`, and `fixture_tag`.
 #[derive(Clone)]
 pub(crate) struct FixtureWalk {
+    /// Selected recorder shared with the worker.
+    kit: PointLog,
     /// Optional forced refusal returned from `walk`.
     force_error: Option<WalkError>,
 }
 
 impl FixtureWalk {
     /// Builds a fresh fixture worker.
-    pub(crate) fn factory() -> impl Fn() -> Self {
-        Self::new
+    pub(crate) fn factory(kit: PointLog) -> impl Fn() -> Self {
+        move || Self::new(kit.clone())
     }
 
     /// Creates a healthy fixture worker.
-    pub(crate) const fn new() -> Self {
-        Self { force_error: None }
+    pub(crate) const fn new(kit: PointLog) -> Self {
+        Self {
+            kit,
+            force_error: None,
+        }
     }
     /// Creates workers that refuse every file with `error`.
-    pub(crate) fn refusing(error: WalkError) -> impl Fn() -> Self {
+    pub(crate) fn refusing(error: WalkError, kit: PointLog) -> impl Fn() -> Self {
         move || Self {
+            kit: kit.clone(),
             force_error: Some(error),
         }
     }
@@ -218,18 +224,21 @@ macro_rules! compact_methods {
 
 impl Fillers for FixtureWalk {
     type Instruments = PointLog;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.kit
+    }
     type File<'f> = FixtureFile<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(fixture_default_fillers);
 
     compact_methods! {
-        fn function(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary<PointLog>, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ConnectionService.filled::<FixtureFunction>(instruments, file, words, demand, rows)
+        fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary<PointLog>, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
+            ConnectionService.filled::<FixtureFunction>(&self.kit, file, words, demand, rows)
         }
-        fn token_link(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary<PointLog>, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            ConnectionService.filled_keyed::<FixtureTokenLink>(instruments, file, words, demand, rows)
+        fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary<PointLog>, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
+            ConnectionService.filled_keyed::<FixtureTokenLink>(&self.kit, file, words, demand, rows)
         }
-        fn syntax_error(_instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary<PointLog>, demand: &Demand, rows: &mut impl Rows<SyntaxErrorRow>) -> Fill {
+        fn syntax_error(&self,file: &mut Self::File<'_>, words: &mut Dictionary<PointLog>, demand: &Demand, rows: &mut impl Rows<SyntaxErrorRow>) -> Fill {
             ConnectionService.syntax_error_rows(file.tree, file.file, words, rows);
             Fill::Written(match demand { Demand::Columns(_) | Demand::Exists => FillExtent::Asked, Demand::Key { .. } => FillExtent::Whole })
         }
