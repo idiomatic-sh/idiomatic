@@ -103,6 +103,7 @@ templates = [
   { template = "language-fixtures-reading", file = "src/fixtures/reading.rs", description = "Reading a source with the language's own parse, for the tests of the items of a relation: every row the item writes for it and the causes for which it reads the relation only in part." },
   { template = "language-relations", file = "src/fixtures/relations.rs", description = "The rows each relation the language reads must give for its fixture, one module for each relation, each the `expected.rs` of its fixture." },
   { template = "language-inbound", file = "src/inbound.rs", params = { lang = { param = "lang" } }, description = "The inbound surface: the language's contracts." },
+  { template = "provider-settings", file = "src/settings.rs", count = { min = 0, max = 1 }, description = "A fixed grammar needs no settings. A configurable provider owns one record of caller-selected values." },
   { template = "language-lib", file = "src/lib.rs", description = "Expose the factory and keep the provider modules private." },
   { alias = "boundary-construction", template = "language-factory", file = "src/factory.rs", params = { lang = { param = "lang" } }, description = "Compose the same walk and project use cases for direct linking and registration." },
   { template = "language-outbound", file = "src/outbound.rs", params = { lang = { param = "lang" } }, description = "The outbound ports: the syntax port, which the parser library implements." },
@@ -134,7 +135,7 @@ templates = [
 rules = [
   { rule = "idiomatic.ryo/provider-fixture-owners@0.1.0", include = ["src/fixtures/relations/*.rs", "tests/fixtures/relations/*/expected.rs"], description = "Require each unit relation module to have its own local expected rows." },
   { rule = "idiomatic.ryo/provider-test-targets@0.1.0", include = ["Cargo.toml", "tests/numbered.rs", "tests/points.rs", "tests/growth.rs"], description = "Match the numbered, points and growth proofs with Cargo targets and harness modes." },
-  { alias = "root-proof-filled", rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["src/lib_test.rs", "src/types.rs"], description = "Supply the provider points and a checked factory example." },
+  { alias = "root-proof-filled", rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["src/lib_test.rs", "src/types.rs", "src/settings.rs"], description = "Supply the provider points, selected settings and a checked factory example." },
   { alias = "root-proof-shape", rule = "idiomatic.arch/test-shape@0.1.0", include = ["src/lib_test.rs"], description = "The provider's factory proof follows the same test shape as a component." },
   { alias = "root-value-shape", rule = "idiomatic.arch/hollow-types@0.1.0", include = ["src/types.rs"], description = "Only storage types and their representation conversions are part of the provider data." },
   { alias = "extra-domain-declarations", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "extra-domain-module" }], params = { case-table = "refused" }, description = "Implementations live in role files, never inside a directory declaration." },
@@ -150,6 +151,8 @@ rules = [
   { rule = "idiomatic.arch/crate-public-surface@0.1.2", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures/**", "**/fixtures.rs"], params = { role = "provider" }, description = "Expose provider linking and registration. Keep the walk and project implementations private." },
   { rule = "idiomatic.arch/contract-type-ownership@0.1.1", include = ["src/lib.rs", "src/factory.rs", "src/settings.rs", "src/settings/**/*.rs", "src/inbound/use_cases/*/interface.rs", "src/inbound/use_cases/*/types.rs", "src/inbound/use_cases/*/errors.rs"], description = "Provider signatures and inbound contracts use public vocabulary." },
   { rule = "idiomatic.arch/factory-boundary@0.1.1", params = { contracts = ["Registered"] }, include = ["src/lib.rs", "src/factory.rs"], description = "Expose factory::new with the result type selected by the caller’s registrar." },
+  { rule = "provider-settings", include = ["src/settings.rs"], description = "Require typed settings with defaults and keep services private." },
+  { rule = "settings-input", include = ["src/lib.rs", "src/factory.rs", "src/settings.rs"], description = "Publish and inject the selected settings together." },
   { rule = "worker-construction", include = ["src/factory.rs"], description = "Worker factories construct from their bound dependencies." },
   { rule = "worker-binding", include = ["src/factory.rs"], description = "Bind the private walk constructor directly to the caller-selected parts." },
   { rule = "fixture-registration", include = [{ placed-by = "language-fixtures-contracts" }], description = "Return test connections from the same provider factory as production." },
@@ -21462,3 +21465,19 @@ pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo
 '''
 then.only = ['idiomatic.ryo/language/fixture-registration']
 then.findings = [{ rule = 'idiomatic.ryo/language/fixture-registration', path = 'demo/src/fixtures/contracts.rs', line = 1 }]
+
+[[scenarios]]
+id = "provider-settings-blank"
+scenario = "A provider that selects configuration must fill its settings scaffold."
+given.files.'demo/src/settings.rs' = '''
+compile_error!("TM: supply typed Settings fields, declare pub mod settings and pass settings: crate::settings::Settings to factory::new");
+'''
+then.only = ["idiomatic.arch/unfilled-scaffold"]
+then.findings = [{ rule = "idiomatic.arch/unfilled-scaffold", path = "demo/src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "provider-settings-closed"
+scenario = "Additional files below settings do not become public configuration roles."
+given.files.'demo/src/settings/options.rs' = 'pub enum Mode { Current }'
+then.only = ["idiomatic.ryo/language#closed"]
+then.findings = [{ rule = "idiomatic.ryo/language#closed", path = "demo/src/settings/options.rs" }]
