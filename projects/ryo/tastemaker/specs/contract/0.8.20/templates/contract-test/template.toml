@@ -50,8 +50,8 @@ fn subject(input: Input) -> Result<Value, Failure> {
 {% else %}    let subject = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
 {% endif %}    compile_error!("TM: exercise the {{ part }} contract on input and return the observed result")
@@ -178,8 +178,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -352,8 +352,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {

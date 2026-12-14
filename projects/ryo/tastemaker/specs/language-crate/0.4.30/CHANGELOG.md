@@ -1,3 +1,7 @@
+## 0.4.30
+
+Select each project input through the language crate boundary. Refer only to the classifier and context contracts.
+
 ## 0.4.29
 
 Bind the edge-selected project context and file classifier together. Require a borrowed receipt method for the shared dispatcher and project resolution.

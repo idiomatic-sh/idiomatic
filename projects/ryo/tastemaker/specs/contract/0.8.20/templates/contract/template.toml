@@ -240,7 +240,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = compile_error!("TM: specify the derived project state");
@@ -544,7 +544,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -1415,7 +1415,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -1525,7 +1525,7 @@ impl<E, F, C> ProjectUseCaseImpl<E, F, C> {
 impl<E, F, C> ProjectUseCase for ProjectUseCaseImpl<E, F, C>
 where
     E: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -2061,7 +2061,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -2134,7 +2134,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();

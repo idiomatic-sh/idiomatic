@@ -8,9 +8,9 @@ specs = [
   { spec = "idiomatic.ryo/file-recognition@0.1.5", include = ["src/domain/language"], params = { lang = { param = "lang" } }, description = "Native path classification with the shared domain concept checks." },
   { spec = "idiomatic.ryo/provider-adapter@0.1.2", include = ["src/outbound/{port}/adapters/{implementation}"], count = { min = 0 }, description = "Discover each adapter and apply the same shared contract proof to every port." },
   { alias = "domain-concept", spec = "idiomatic.arch/concept@0.2.10", include = ["src/domain/{concept}"], exclude = ["src/domain/extras", "src/domain/language", "src/domain/nodes", "src/domain/relations", "src/domain/syntax", "src/domain/tokens"], count = { min = 0 }, params = { item-trait = ["relations=ryo_language::FillItem", "manifests=ryo_language::ManifestItem", "links=ryo_language::ManifestItem"], implements = [], contracts = [] }, description = "Every other domain concept of the language is a concept, with its nested parts and groups of cases: the five this spec places itself (the extras, the nodes, the relations, the syntax and the tokens) are left to it." },
-  { alias = "benchmark", spec = "idiomatic.ryo/benchmark@0.2.17", include = ["benchmarks"], count = { min = 1 }, params = { lang = { param = "lang" } }, description = "Comparative lint benchmarks, when this language has begun its rollout; the shared harness audits completeness." },
-  { alias = "walk-contract", spec = "idiomatic.ryo/contract@0.8.19", include = ["src/inbound/use_cases/walk"], params = { lang = { param = "lang" }, trait = "ryo_language::walk::interface::WalkUseCase" }, description = "The provider implements `WalkUseCase` for file visits and lazy syntax facts." },
-  { alias = "project-contract", spec = "idiomatic.ryo/contract@0.8.19", include = ["src/inbound/use_cases/project"], params = { lang = { param = "lang" }, trait = "ryo_language::project::interface::ProjectUseCase" }, description = "The provider implements `ProjectUseCase` for manifest resolution and project relations." },
+  { alias = "benchmark", spec = "idiomatic.ryo/benchmark@0.2.18", include = ["benchmarks"], count = { min = 1 }, params = { lang = { param = "lang" } }, description = "Comparative lint benchmarks, when this language has begun its rollout; the shared harness audits completeness." },
+  { alias = "walk-contract", spec = "idiomatic.ryo/contract@0.8.20", include = ["src/inbound/use_cases/walk"], params = { lang = { param = "lang" }, trait = "ryo_language::walk::interface::WalkUseCase" }, description = "The provider implements `WalkUseCase` for file visits and lazy syntax facts." },
+  { alias = "project-contract", spec = "idiomatic.ryo/contract@0.8.20", include = ["src/inbound/use_cases/project"], params = { lang = { param = "lang" }, trait = "ryo_language::project::interface::ProjectUseCase" }, description = "The provider implements `ProjectUseCase` for manifest resolution and project relations." },
 ]
 templates = [
   { alias = "additional-port-module", template = "idiomatic.arch/part-module@0.1.0", file = "src/outbound/{port:dir}.rs", exclude = ["src/outbound/syntax.rs"], count = { min = 0 }, description = "Declare every additional port beside its directory. A syntax-only provider omits these modules." },
@@ -307,7 +307,7 @@ pub(crate) fn new<I, F, C>(
 ) -> impl ryo_language::project::interface::ProjectUseCase
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     super::use_case::ProjectUseCaseImpl::new(instruments, dependencies.files, dependencies.context)
@@ -421,8 +421,8 @@ fn check<I: ryo_language::Instruments>(
     registrar: &mut impl ryo_language::LanguageRegistration<I, Registered = ryo_language::LanguageConnection<I>>,
 ) -> Result<(), ryo_language::FixedNamesError> {
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit.clone()),
-        context: ryo_language::author::concepts::project_context::factory::new(kit.clone()),
+        files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit.clone())),
+        context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit.clone())),
     };
     let language = ryo_demo::factory::new(kit, dependencies, dictionaries, registrar)?;
     assert_eq!(language.name().as_ref(), "demo");
@@ -2048,7 +2048,7 @@ fn build_project<I, F, C>(
 ) -> impl ProjectUseCase
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     crate::inbound::use_cases::project::factory::new(instruments, dependencies)
@@ -3049,8 +3049,8 @@ where
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit),
-        context: ryo_language::author::concepts::project_context::factory::new(kit),
+        files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit)),
+        context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit)),
     };
     let dictionaries = DictionaryFactory::new(kit);
     let mut registrar = BenchRegistration(Some(BenchInputs {
@@ -3224,7 +3224,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -3329,8 +3329,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -3559,7 +3559,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -3664,8 +3664,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -3897,7 +3897,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -4002,8 +4002,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -4216,7 +4216,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -4321,8 +4321,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -4513,7 +4513,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -4618,8 +4618,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -4827,7 +4827,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -4932,8 +4932,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -5379,8 +5379,8 @@ where
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit),
-        context: ryo_language::author::concepts::project_context::factory::new(kit),
+        files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit)),
+        context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit)),
     };
     let dictionaries = DictionaryFactory::new(kit);
     let mut registrar = BenchRegistration(Some(BenchInputs {
@@ -5554,7 +5554,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -5659,8 +5659,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -6089,8 +6089,8 @@ where
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit),
-        context: ryo_language::author::concepts::project_context::factory::new(kit),
+        files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit)),
+        context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit)),
     };
     let dictionaries = DictionaryFactory::new(kit);
     let mut registrar = BenchRegistration(Some(BenchInputs {
@@ -6636,8 +6636,8 @@ where
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit),
-        context: ryo_language::author::concepts::project_context::factory::new(kit),
+        files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit)),
+        context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit)),
     };
     let dictionaries = DictionaryFactory::new(kit);
     let mut registrar = BenchRegistration(Some(BenchInputs {
@@ -6827,8 +6827,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -7289,8 +7289,8 @@ where
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit),
-        context: ryo_language::author::concepts::project_context::factory::new(kit),
+        files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit)),
+        context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit)),
     };
     let dictionaries = DictionaryFactory::new(kit);
     let mut registrar = BenchRegistration(Some(BenchInputs {
@@ -7464,7 +7464,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -7569,8 +7569,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -7840,7 +7840,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -7945,8 +7945,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -8179,7 +8179,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -8284,8 +8284,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -8515,7 +8515,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -8620,8 +8620,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -8851,7 +8851,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -8956,8 +8956,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -9143,7 +9143,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -9248,8 +9248,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -9469,7 +9469,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -9574,8 +9574,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -9848,7 +9848,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -9953,8 +9953,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -10193,7 +10193,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -10298,8 +10298,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -10378,7 +10378,7 @@ fn build_project<I, F, C>(
 ) -> impl ProjectUseCase
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     crate::inbound::use_cases::project::factory::new(instruments, dependencies)
@@ -10647,7 +10647,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -10752,8 +10752,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -11218,8 +11218,8 @@ where
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit),
-        context: ryo_language::author::concepts::project_context::factory::new(kit),
+        files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit)),
+        context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit)),
     };
     let dictionaries = DictionaryFactory::new(kit);
     let mut registrar = BenchRegistration(Some(BenchInputs {
@@ -11393,7 +11393,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -11498,8 +11498,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -11930,8 +11930,8 @@ where
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit),
-        context: ryo_language::author::concepts::project_context::factory::new(kit),
+        files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit)),
+        context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit)),
     };
     let dictionaries = DictionaryFactory::new(kit);
     let mut registrar = BenchRegistration(Some(BenchInputs {
@@ -12105,7 +12105,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -12210,8 +12210,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -12650,8 +12650,8 @@ where
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit),
-        context: ryo_language::author::concepts::project_context::factory::new(kit),
+        files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit)),
+        context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit)),
     };
     let dictionaries = DictionaryFactory::new(kit);
     let mut registrar = BenchRegistration(Some(BenchInputs {
@@ -12825,7 +12825,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -12930,8 +12930,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -13364,8 +13364,8 @@ where
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit),
-        context: ryo_language::author::concepts::project_context::factory::new(kit),
+        files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit)),
+        context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit)),
     };
     let dictionaries = DictionaryFactory::new(kit);
     let mut registrar = BenchRegistration(Some(BenchInputs {
@@ -13539,7 +13539,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -13644,8 +13644,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -13943,7 +13943,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -14048,8 +14048,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -14282,7 +14282,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -14387,8 +14387,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -14753,7 +14753,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -14858,8 +14858,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -15204,7 +15204,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -15309,8 +15309,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -15544,7 +15544,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -15649,8 +15649,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -15951,7 +15951,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -16056,8 +16056,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -16333,7 +16333,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -16438,8 +16438,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -16739,7 +16739,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -16844,8 +16844,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -17151,7 +17151,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -17256,8 +17256,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -17843,7 +17843,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -17948,8 +17948,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -18737,7 +18737,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -18842,8 +18842,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -19406,7 +19406,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -19511,8 +19511,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -20299,7 +20299,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -20404,8 +20404,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -21192,7 +21192,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -21297,8 +21297,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -21780,7 +21780,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -21885,8 +21885,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -22185,7 +22185,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -22290,8 +22290,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -22588,7 +22588,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
@@ -22693,8 +22693,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
+            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
         },
     );
     let resolved = project.resolve(&ProjectRequest {

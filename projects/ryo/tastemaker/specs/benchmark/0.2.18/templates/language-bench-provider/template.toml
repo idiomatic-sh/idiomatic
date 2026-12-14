@@ -289,8 +289,8 @@ fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
 {% if scaffold | default(false) %}    let dependencies = compile_error!("TM: bind benchmark worker inputs and supply the classifier and context through project()");
 {% else %}    let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit),
-        context: ryo_language::author::concepts::project_context::factory::new(kit),
+        files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit)),
+        context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit)),
     };
 {% endif %}    let dictionaries = DictionaryFactory::new(kit);
     let mut registrar = BenchRegistration(Some(BenchInputs {
@@ -686,8 +686,8 @@ where
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit),
-        context: ryo_language::author::concepts::project_context::factory::new(kit),
+        files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit)),
+        context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit)),
     };
     let dictionaries = DictionaryFactory::new(kit);
     let mut registrar = BenchRegistration(Some(BenchInputs {
@@ -1066,8 +1066,8 @@ where
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit),
-        context: ryo_language::author::concepts::project_context::factory::new(kit),
+        files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit)),
+        context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit)),
     };
     let dictionaries = DictionaryFactory::new(kit);
     let mut registrar = BenchRegistration(Some(BenchInputs {

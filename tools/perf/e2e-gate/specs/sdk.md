@@ -175,8 +175,8 @@ To read Rust files, register the Rust provider before constructing the entries. 
 ```rust
 languages.register_provider(|kit, dictionaries, registrar| {
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit.clone()),
-        context: ryo_language::author::concepts::project_context::factory::new(kit.clone()),
+        files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit.clone())),
+        context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit.clone())),
     };
     ryo_rust::factory::new(kit, dependencies, dictionaries, registrar)
 })?;
