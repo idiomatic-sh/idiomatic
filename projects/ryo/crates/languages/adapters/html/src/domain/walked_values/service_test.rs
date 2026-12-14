@@ -126,10 +126,16 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    let probe = Traversals::default();
+    let view = file_view::factory::new(QuietKit, ryo_language::CellsService);
+    check(
+        &super::factory::new(QuietKit, ObservedView::new(view, &probe)),
+        &probe,
+    );
+    worker_measures_each_writer();
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
-#[test]
 fn worker_measures_each_writer() {
     use crate::domain::relations::collections::relations::fixtures::contract::{
         Source, check_with,
@@ -237,14 +243,4 @@ impl<I: Instruments, V: FileViewServicePort<I>> FileViewServicePort<I> for Obser
     fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol {
         self.inner.word(words, text)
     }
-}
-
-#[test]
-fn injected_view_traverses_once_per_writer() {
-    let probe = Traversals::default();
-    let view = file_view::factory::new(QuietKit, ryo_language::CellsService);
-    check(
-        &super::factory::new(QuietKit, ObservedView::new(view, &probe)),
-        &probe,
-    );
 }

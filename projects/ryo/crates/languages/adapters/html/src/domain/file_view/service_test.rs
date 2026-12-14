@@ -101,10 +101,10 @@ fn subject(input: Input) -> Value {
 #[test]
 fn succeeds() {
     check(&super::factory::new(QuietKit, CellsService));
+    worker_measures_file_completion();
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
-#[test]
 fn worker_measures_file_completion() {
     let answer = crate::fixtures::reading::reading::<ryo_language::Comment>("<!-- hello -->");
     crate::domain::relations::collections::relations::fixtures::contract::check::<
