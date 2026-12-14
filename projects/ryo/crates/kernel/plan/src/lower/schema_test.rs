@@ -1,17 +1,16 @@
 //! Checked rule identifiers retain their spelling and reject blank input.
 use super::errors::RuleIdSchemaError;
-use super::schema::RuleId;
-use super::types::WrittenText;
+use super::types::{RuleId, WrittenText};
 
 #[test]
 fn rule_ids_require_a_nonblank_spelling() {
-    let text = WrittenText::from(String::from("alpha"));
-    assert_eq!(text.as_ref(), "alpha");
-    assert_eq!(text.to_string(), "alpha");
+    let text = WrittenText::from(String::from(" alpha "));
+    assert_eq!(text.as_ref(), " alpha ");
+    assert_eq!(text.to_string(), " alpha ");
     let rule = RuleId::try_from(text.clone()).expect("non-blank rule id");
-    assert_eq!(rule.to_string(), "alpha");
-    assert_eq!(String::from(text), "alpha");
-    for bad in ["", "   \t\n"] {
+    assert_eq!(rule.to_string(), " alpha ");
+    assert_eq!(String::from(text), " alpha ");
+    for bad in ["", "   \t\n", "\u{2003}"] {
         let err = RuleId::try_from(WrittenText::from(String::from(bad)))
             .expect_err("blank rule id must be refused");
         match err {

@@ -6,10 +6,11 @@ use crate::lower::constants::{
     COUNT_ROWS_IN, COUNT_ROWS_OUT, OUTCOME_ACCEPTED, OUTCOME_REFUSED, POINT_EXPANSION, POINT_JUDGE,
     POINT_KIND_CHECK, POINT_LOGICAL, POINT_LOWER, POINT_LOWER_PACK, POINT_PARTITION,
     POINT_PASS_AXES, POINT_PASS_COUNTS, POINT_PASS_SEMIJOINS, POINT_PASS_USES, POINT_TYPING,
-    PlanCount, PlanOutcome, PlanPoint, SYNTHETIC_QUERY,
+    PlanCount, PlanOutcome, PlanPoint,
 };
+use crate::lower::schema::SyntheticQuery;
 use crate::lower::types::{
-    DeclaredShape, PackPrograms, PackRule, RuleContext, RuleId, RuleIdText, RuleRole, WrittenText,
+    DeclaredShape, PackPrograms, PackRule, RuleContext, RuleId, RuleRole, WrittenText,
 };
 use instrumentation::Instruments;
 use instrumentation::{
@@ -39,7 +40,7 @@ impl<I: Instruments> QueryPacks<I> {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::build_judge_pack)).into(),
             || {
-                let rule_id = RuleId::from(RuleIdText::from(SYNTHETIC_QUERY.to_owned()));
+                let rule_id = RuleId::from(SyntheticQuery);
                 let mut params = BTreeMap::new();
                 for param in &query.parameters {
                     drop(params.insert(param.name.clone(), placeholder_value(param.kind)));
@@ -109,12 +110,6 @@ impl From<PlanOutcome> for OutcomeName {
             PlanOutcome::Accepted => const { outcome_literal(OUTCOME_ACCEPTED) },
             PlanOutcome::Refused => const { outcome_literal(OUTCOME_REFUSED) },
         }
-    }
-}
-
-impl fmt::Display for RuleId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_ref().as_ref())
     }
 }
 

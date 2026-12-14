@@ -1,36 +1,17 @@
-//! Checked rule identifiers.
+//! Checked rule identifiers and the reserved identifier for a standalone query.
+
+use super::constants::SYNTHETIC_QUERY;
 use super::errors::RuleIdSchemaError;
-use super::types::WrittenText;
+use super::types::{RuleId, RuleIdText, WrittenText};
+use std::fmt;
 
-/// Private backing storage for [`RuleId`].
-#[derive(Clone, Debug, PartialOrd, Ord, PartialEq, Eq, Hash)]
-pub(crate) struct RuleIdText(String);
+/// A standalone query has a fixed identifier instead of a user-supplied spelling.
+#[derive(Debug)]
+pub(super) struct SyntheticQuery;
 
-impl From<String> for RuleIdText {
-    fn from(value: String) -> Self {
-        Self(value)
-    }
-}
-
-impl AsRef<str> for RuleIdText {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-/// A validated non-blank rule identifier.
-#[derive(Clone, Debug, PartialOrd, Ord, PartialEq, Eq, Hash)]
-pub struct RuleId(RuleIdText);
-
-impl From<RuleIdText> for RuleId {
-    fn from(value: RuleIdText) -> Self {
-        Self(value)
-    }
-}
-
-impl AsRef<RuleIdText> for RuleId {
-    fn as_ref(&self) -> &RuleIdText {
-        &self.0
+impl From<SyntheticQuery> for RuleId {
+    fn from(_: SyntheticQuery) -> Self {
+        Self(RuleIdText(SYNTHETIC_QUERY.to_owned()))
     }
 }
 
@@ -42,7 +23,13 @@ impl TryFrom<WrittenText> for RuleId {
         if text.trim().is_empty() {
             Err(RuleIdSchemaError::Blank)
         } else {
-            Ok(Self(RuleIdText::from(text)))
+            Ok(Self(RuleIdText(text)))
         }
+    }
+}
+
+impl fmt::Display for RuleId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_ref().as_ref())
     }
 }

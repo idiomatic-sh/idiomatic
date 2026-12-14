@@ -59,6 +59,7 @@ fn build_judge_pack_keeps_source_and_declared_columns_and_binds_the_flag() {
     let [rule] = built.pack.rules.as_slice() else {
         panic!("expected one rule")
     };
+    assert_eq!(rule.rule.to_string(), "query");
     assert_eq!(rule.source, checked.source);
     assert_eq!(
         rule.context.parameters[&rule.rule][&flag],

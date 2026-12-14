@@ -142,8 +142,25 @@ pub struct DeclaredShape {
     pub shape: Shape,
 }
 
-pub use super::schema::RuleId;
-pub(crate) use super::schema::RuleIdText;
+/// Private backing storage for [`RuleId`].
+#[derive(Clone, Debug, PartialOrd, Ord, PartialEq, Eq, Hash)]
+pub(super) struct RuleIdText(pub(super) String);
+
+impl AsRef<str> for RuleIdText {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A validated non-blank rule identifier.
+#[derive(Clone, Debug, PartialOrd, Ord, PartialEq, Eq, Hash)]
+pub struct RuleId(pub(super) RuleIdText);
+
+impl AsRef<RuleIdText> for RuleId {
+    fn as_ref(&self) -> &RuleIdText {
+        &self.0
+    }
+}
 
 /// What [`crate::Lower::lower`] returns for one load.
 #[derive(Clone, Debug)]
