@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Scoped concrete-role checks · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Problem | An operator item named `Rows` made other crates' generic parameters with the same spelling appear to be concrete implementations. Enum variants could collide too. Type references to an actual implementation remain subject to the rule. |
+| Fix | [Resolve generic parameters and bound names](https://github.com/idiomatic-sh/idiomatic/commit/2ec661e69) and [limit variant proof to the same file](https://github.com/idiomatic-sh/idiomatic/commit/c3bd17fc5). Keep diagnostics under ambiguous imports, conditional declarations and uncertain cross-file ownership. |
+| Review | Claude Opus found possible false negatives from path-based ownership across independent crate roots, disabled modules and shadowed names. Removed the path inference and added regressions for lexical scope and shadowing. All 33 rule scenarios, 319 shared definitions and 391 Ryo definitions passed on hosted TM 0.1.6. |
+| Local | The final provider implementation on [#900](https://github.com/idiomatic-sh/idiomatic/pull/900) passed the eight scoped Asymptote checks again. The run held 12 performance checks. It did not run the full timing suite. |
+| Remote | [#897](https://github.com/idiomatic-sh/idiomatic/actions/runs/49266734175) and [#898](https://github.com/idiomatic-sh/idiomatic/actions/runs/49269022599) failed the architecture and relation fixture gates. #898 also flagged the two Rust TOML parser cases and TypeScript syntax reading. [#900](https://github.com/idiomatic-sh/idiomatic/actions/runs/49278064442) and [#901](https://github.com/idiomatic-sh/idiomatic/actions/runs/49278084800) have separate runs. |
+| TM | A clean scan changed 12,934 findings to **12,908**, with 50 suppressions and zero undecided. Only the role rule changed, from 1,129 to 1,103 diagnostic records. These 26 resolved findings are rule corrections. There are no production changes. |
+
 ### Relation membership compile-fail fixture · 2026-12-14
 
 | Evidence | Result |
