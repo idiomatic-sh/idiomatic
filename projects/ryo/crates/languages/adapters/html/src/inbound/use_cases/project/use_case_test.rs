@@ -87,10 +87,12 @@ fn subject((): Input) -> Result<Value, Failure> {
         all_no_manifests,
         "all 8 manifest relations must report AbsenceCause::NoManifests"
     );
-    Ok(manifest_count
-        + resolved.refused.len()
-        + resolved.consulted.len()
-        + resolved.unlisted.len())
+    Ok(
+        manifest_count
+            + resolved.refused.len()
+            + resolved.consulted.len()
+            + resolved.unlisted.len(),
+    )
 }
 
 #[test]
