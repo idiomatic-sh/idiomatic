@@ -1,6 +1,6 @@
 //! Worker service implementing `FileViewServicePort` over a walked JSON file tree.
 
-use super::interface::FileViewServicePort;
+use super::interface::{FileViewReadServicePort, FileViewServicePort};
 use super::types::{
     ByteBounds, DecodedString, Decodings, ElementText, JsonFile, JsonScratch, JsonSyntax, Modelled,
     TextSliceBounds,
@@ -35,6 +35,11 @@ where
     I: ryo_language::Instruments,
     C: ryo_language::walk::interface::SyntaxServicePort + Clone + Send + Sync + 'static,
 {
+    type Reader<'worker, 'f>
+        = FileViewReadService<'worker, 'f, Self>
+    where
+        Self: 'worker;
+
     fn kind(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Kind {
         Kind::from(syntax.table.kind_of(at))
     }
@@ -102,18 +107,42 @@ where
             .places
             .insert(ByteBounds { start, end }, TextSliceBounds { from, to });
     }
+}
 
-    fn open<'f>(
-        &self,
+/// A single borrow of the file view worker and its reusable buffers.
+#[derive(Debug)]
+pub(super) struct FileViewReadService<'worker, 'f, V> {
+    /// Worker selected by the provider.
+    worker: &'worker V,
+    /// Storage for this file.
+    scratch: &'f mut JsonScratch,
+}
+
+impl<'worker, 'f, V> From<(&'worker V, &'f mut JsonScratch)>
+    for FileViewReadService<'worker, 'f, V>
+{
+    fn from((worker, scratch): (&'worker V, &'f mut JsonScratch)) -> Self {
+        Self { worker, scratch }
+    }
+}
+
+impl<'f, I, C> FileViewReadServicePort<'f, I> for FileViewReadService<'_, 'f, FileViewService<I, C>>
+where
+    I: ryo_language::Instruments,
+{
+    fn open(
+        self,
         table: &'f ryo_language::FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
-        scratch: &'f mut JsonScratch,
     ) -> JsonFile<'f, I> {
-        let _open = self.instruments.span(ryo_language::PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            stringify!(FileViewService.open)
-        )));
+        let Self { worker, scratch } = self;
+        let _open = worker
+            .instruments
+            .span(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FileViewService.open)
+            )));
         JsonFile {
             syntax: JsonSyntax {
                 table,

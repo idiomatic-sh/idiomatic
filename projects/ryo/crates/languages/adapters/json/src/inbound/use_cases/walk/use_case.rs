@@ -3,6 +3,7 @@
 
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::interface::FileViewReadServicePort as _;
 use crate::domain::file_view::types::{JsonFile, JsonScratch, ParserScratch};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::model::interface::ModelServicePort;
@@ -319,10 +320,8 @@ where
                     .ports
                     .instruments
                     .span(PointName::from(JsonPoint::WalkFinished));
-                provider
-                    .ports
-                    .views
-                    .open(ryo_language::finished(tree), &request, scratch)
+                F::Reader::from((&provider.ports.views, scratch))
+                    .open(ryo_language::finished(tree), &request)
             };
             let finished_tree = file.syntax.table;
             self.visit.visit(ParsedFile {

@@ -3,7 +3,7 @@
 use super::interface::WalkedValuesServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::FileViewServicePort as _;
+use crate::domain::file_view::interface::FileViewReadServicePort as _;
 use crate::domain::file_view::types::{Decodings, JsonSyntax};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
@@ -168,7 +168,8 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>) {
         fields: ryo_language::FieldRequest::Wanted,
     };
     read(&parser, &mut sink, &request, &mut scratch);
-    let mut file = view.open(finished(&mut sink), &request, &mut scratch);
+    let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
+        .open(finished(&mut sink), &request);
     let syntax = &file.syntax;
     let ids = |kind| syntax.table.ids_of_kind(ryo_language::KindBits::from(kind));
     let [root] = <[_; 1]>::try_from(ids(Kind::Node(Node::JsonText))).expect("one document");
@@ -327,7 +328,8 @@ fn measured_places() {
             fields: ryo_language::FieldRequest::Wanted,
         };
         read(&parser, &mut sink, &request, &mut scratch);
-        let mut file = view.open(finished(&mut sink), &request, &mut scratch);
+        let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
+            .open(finished(&mut sink), &request);
         let number = *file
             .syntax
             .table

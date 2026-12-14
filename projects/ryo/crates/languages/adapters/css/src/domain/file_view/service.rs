@@ -1,6 +1,6 @@
 //! Implementation of `FileViewServicePort` over a walked CSS file's `FileTree` and `Decodings`.
 
-use super::interface::FileViewServicePort;
+use super::interface::{FileViewReadServicePort, FileViewServicePort};
 use super::types::{CssFile, CssScratch, Decodings, Syntax, TextIndex, TextRange};
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
@@ -31,6 +31,11 @@ impl<I: ryo_language::Instruments, C> FileViewService<I, C> {
 impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId + Send + Sync + 'static>
     FileViewServicePort<I> for FileViewService<I, C>
 {
+    type Reader<'worker, 'f>
+        = FileViewReadService<'worker, 'f, Self>
+    where
+        Self: 'worker;
+
     fn kind(&self, syntax: &Syntax<'_, I>, at: Position) -> Kind {
         kind_of(syntax.table.kind_of(at))
     }
@@ -88,18 +93,42 @@ impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId + Send + Sy
             },
         );
     }
+}
 
-    fn open<'f>(
-        &self,
+/// A single borrow of the file view worker and its reusable buffers.
+#[derive(Debug)]
+pub(super) struct FileViewReadService<'worker, 'f, V> {
+    /// Worker selected by the provider.
+    worker: &'worker V,
+    /// Storage for this file.
+    scratch: &'f mut CssScratch,
+}
+
+impl<'worker, 'f, V> From<(&'worker V, &'f mut CssScratch)>
+    for FileViewReadService<'worker, 'f, V>
+{
+    fn from((worker, scratch): (&'worker V, &'f mut CssScratch)) -> Self {
+        Self { worker, scratch }
+    }
+}
+
+impl<'f, I, C> FileViewReadServicePort<'f, I> for FileViewReadService<'_, 'f, FileViewService<I, C>>
+where
+    I: ryo_language::Instruments,
+{
+    fn open(
+        self,
         table: &'f ryo_language::FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
-        scratch: &'f mut CssScratch,
     ) -> CssFile<'f, I> {
-        let _open = self.instruments.span(ryo_language::PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            stringify!(FileViewService.open)
-        )));
+        let Self { worker, scratch } = self;
+        let _open = worker
+            .instruments
+            .span(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FileViewService.open)
+            )));
         CssFile {
             syntax: Syntax {
                 table,

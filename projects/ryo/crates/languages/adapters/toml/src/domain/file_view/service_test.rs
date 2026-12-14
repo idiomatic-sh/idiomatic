@@ -1,6 +1,6 @@
 //! Unit cases for `FileViewService`.
 
-use super::interface::FileViewServicePort;
+use super::interface::{FileViewReadServicePort as _, FileViewServicePort};
 use super::types::{DecodedArena, TextSlice, TomlScratch};
 use super::types::{DecodedSlice, Decodings, TomlSyntax, WrittenSlice};
 use crate::cases::{Case, CaseName, Expect, Word, run};
@@ -99,8 +99,9 @@ fn subject(scenario: Input) -> Value {
 }
 
 /// Check the open view, decoded text and relation cells with independent source bytes.
-fn check<I>(service: &impl FileViewServicePort<I>, storage: I)
+fn check<I, V>(service: &V, storage: I)
 where
+    V: FileViewServicePort<I>,
     I: ryo_language::Instruments + std::fmt::Debug,
 {
     let raw = r#""a\nb""#;
@@ -145,8 +146,8 @@ where
         fields: ryo_language::FieldRequest::Wanted,
     };
     assert_eq!(
-        service
-            .open(ryo_language::finished(&mut sink), &request, &mut scratch)
+        V::Reader::from((service, &mut scratch))
+            .open(ryo_language::finished(&mut sink), &request)
             .syntax
             .file,
         FileId::from(2_u32)

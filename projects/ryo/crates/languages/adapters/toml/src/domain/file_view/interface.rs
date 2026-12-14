@@ -9,6 +9,12 @@ use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Offset, Position, Sym
 pub(crate) trait FileViewServicePort<I: ryo_language::Instruments>:
     Clone + Send + Sync + 'static
 {
+    /// Borrows the worker and its scratch for one file.
+    type Reader<'worker, 'f>: FileViewReadServicePort<'f, I>
+        + From<(&'worker Self, &'f mut TomlScratch)>
+    where
+        Self: 'worker;
+
     /// The text of the key the part at `at` says: a bare key is itself, a quoted one is what the library decoded.
     fn key_text<'a>(&self, tree: &TomlSyntax<'a, I>, at: Position) -> KeyText<'a>;
 
@@ -46,11 +52,14 @@ pub(crate) trait FileViewServicePort<I: ryo_language::Instruments>:
 
     /// Keeps what the library decoded of the token over `start..end`.
     fn record(&self, decodings: &mut Decodings, start: Offset, end: Offset, text: DecodedSlice<'_>);
+}
+
+/// Opens one file with the worker and reusable buffers bound at construction.
+pub(crate) trait FileViewReadServicePort<'f, I: ryo_language::Instruments> {
     /// Bind the completed syntax tree to the file's reusable side tables.
-    fn open<'f>(
-        &self,
+    fn open(
+        self,
         table: &'f ryo_language::FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
-        scratch: &'f mut TomlScratch,
     ) -> TomlFile<'f, I>;
 }

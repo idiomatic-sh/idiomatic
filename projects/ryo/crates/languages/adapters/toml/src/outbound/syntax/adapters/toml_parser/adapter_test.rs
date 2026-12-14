@@ -3,6 +3,7 @@
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::interface::FileViewReadServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{
     DecodedSlice, Decodings, TomlFile, TomlScratch, TomlSyntax, WrittenSlice,
@@ -468,6 +469,11 @@ struct CountedTokens<T> {
 }
 
 impl<T: FileViewServicePort<PrefixLog>> FileViewServicePort<PrefixLog> for CountedTokens<T> {
+    type Reader<'worker, 'f>
+        = ObservedReader<'worker, 'f, Self>
+    where
+        Self: 'worker;
+
     fn key_text<'a>(
         &self,
         tree: &TomlSyntax<'a, PrefixLog>,
@@ -515,14 +521,6 @@ impl<T: FileViewServicePort<PrefixLog>> FileViewServicePort<PrefixLog> for Count
     ) -> ryo_language::Symbol {
         self.inner.word(words, text)
     }
-    fn open<'f>(
-        &self,
-        table: &'f FileTree<PrefixLog>,
-        request: &ryo_language::WalkRequest<'f>,
-        scratch: &'f mut TomlScratch,
-    ) -> TomlFile<'f, PrefixLog> {
-        self.inner.open(table, request, scratch)
-    }
 
     fn record(
         &self,
@@ -533,6 +531,33 @@ impl<T: FileViewServicePort<PrefixLog>> FileViewServicePort<PrefixLog> for Count
     ) {
         let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
         self.inner.record(decodings, start, end, text);
+    }
+}
+
+/// Opens a file through the observed worker.
+struct ObservedReader<'worker, 'f, W> {
+    /// Instrumented test worker.
+    worker: &'worker W,
+    /// Reusable file storage.
+    scratch: &'f mut TomlScratch,
+}
+
+impl<'worker, 'f, W> From<(&'worker W, &'f mut TomlScratch)> for ObservedReader<'worker, 'f, W> {
+    fn from((worker, scratch): (&'worker W, &'f mut TomlScratch)) -> Self {
+        Self { worker, scratch }
+    }
+}
+
+impl<'f, V> FileViewReadServicePort<'f, PrefixLog> for ObservedReader<'_, 'f, CountedTokens<V>>
+where
+    V: FileViewServicePort<PrefixLog>,
+{
+    fn open(
+        self,
+        table: &'f FileTree<PrefixLog>,
+        request: &ryo_language::WalkRequest<'f>,
+    ) -> TomlFile<'f, PrefixLog> {
+        V::Reader::from((&self.worker.inner, self.scratch)).open(table, request)
     }
 }
 

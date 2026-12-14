@@ -2,7 +2,7 @@
 //! store, link target resolution, and per-file dictionary interning.
 
 use super::constants::{CURRENT_SEGMENT, EMPTY_DIRECTORY, PARENT_SEGMENT};
-use super::interface::FileViewServicePort;
+use super::interface::{FileViewReadServicePort, FileViewServicePort};
 use super::types::{
     Decodings, JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax, Modelled, RowText,
     TextSlice, TokenSpan,
@@ -49,6 +49,11 @@ impl<
     T: ryo_language::Targets + Clone + Send + Sync + 'static,
 > FileViewServicePort<I> for FileViewService<I, C, T>
 {
+    type Reader<'worker, 'f>
+        = FileViewReadService<'worker, 'f, Self>
+    where
+        Self: 'worker;
+
     fn kind(&self, syntax: &MarkdownSyntax<'_, I>, at: Position) -> Kind {
         kind_of(syntax.table.kind_of(at))
     }
@@ -208,17 +213,43 @@ impl<
         }
         out.0.push_str(rest);
     }
-    fn open<'f>(
-        &self,
+}
+
+/// A single borrow of the file view worker and its reusable buffers.
+#[derive(Debug)]
+pub(super) struct FileViewReadService<'worker, 'f, V> {
+    /// Worker selected by the provider.
+    worker: &'worker V,
+    /// Storage for this file.
+    scratch: &'f mut MarkdownScratch,
+}
+
+impl<'worker, 'f, V> From<(&'worker V, &'f mut MarkdownScratch)>
+    for FileViewReadService<'worker, 'f, V>
+{
+    fn from((worker, scratch): (&'worker V, &'f mut MarkdownScratch)) -> Self {
+        Self { worker, scratch }
+    }
+}
+
+impl<'f, I, C, T> FileViewReadServicePort<'f, I>
+    for FileViewReadService<'_, 'f, FileViewService<I, C, T>>
+where
+    I: ryo_language::Instruments,
+{
+    fn open(
+        self,
         table: &'f ryo_language::FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
-        scratch: &'f mut MarkdownScratch,
     ) -> MarkdownFile<'f, I> {
-        let _open = self.instruments.span(ryo_language::PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            stringify!(FileViewService.open)
-        )));
+        let Self { worker, scratch } = self;
+        let _open = worker
+            .instruments
+            .span(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FileViewService.open)
+            )));
         MarkdownFile {
             syntax: MarkdownSyntax {
                 table,

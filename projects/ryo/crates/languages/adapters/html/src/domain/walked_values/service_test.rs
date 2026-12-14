@@ -2,6 +2,7 @@
 
 use super::interface::WalkedValuesServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::interface::FileViewReadServicePort;
 use crate::domain::file_view::{
     self,
     interface::FileViewServicePort,
@@ -67,7 +68,8 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>, probe: &ViewProbe) {
     let view = file_view::factory::new(QuietKit, |file, at| {
         ryo_language::Cells::node_id(&ryo_language::CellsService, file, at)
     });
-    let mut file = view.open(ryo_language::finished(&mut writer), &request, &mut scratch);
+    let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
+        .open(ryo_language::finished(&mut writer), &request);
     let mut words = ryo_language::Dictionaries::layer(
         &ryo_language::DictionaryFactory::new(QuietKit),
         &FrozenDictionary::default(),
@@ -162,7 +164,8 @@ fn direct_readers_use_the_injected_view() {
     let marker = NodeId::from(901_u64);
     let view = file_view::factory::new(QuietKit, move |_, _| marker);
     let readers = crate::factory::build_readers(QuietKit, ObservedView::new(view.clone(), &probe));
-    let mut file = view.open(ryo_language::finished(&mut writer), &request, &mut scratch);
+    let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
+        .open(ryo_language::finished(&mut writer), &request);
     let mut words = ryo_language::Dictionaries::layer(
         &ryo_language::DictionaryFactory::new(QuietKit),
         &FrozenDictionary::default(),
@@ -265,14 +268,11 @@ impl<V> ObservedView<V> {
 }
 
 impl<I: Instruments, V: FileViewServicePort<I>> FileViewServicePort<I> for ObservedView<V> {
-    fn open<'f>(
-        &self,
-        tree: &'f FileTree<I>,
-        request: &WalkRequest<'f>,
-        scratch: &'f mut HtmlScratch,
-    ) -> HtmlFile<'f, I> {
-        self.inner.open(tree, request, scratch)
-    }
+    type Reader<'worker, 'f>
+        = ObservedReader<'worker, 'f, Self>
+    where
+        Self: 'worker;
+
     fn kind(&self, tree: &FileTree<I>, at: Position) -> Kind {
         self.inner.kind(tree, at)
     }
@@ -311,5 +311,29 @@ impl<I: Instruments, V: FileViewServicePort<I>> FileViewServicePort<I> for Obser
     fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol {
         let _previous = self.probe.words.fetch_add(1, Ordering::Relaxed);
         self.inner.word(words, text)
+    }
+}
+
+/// Opens a file through the observed worker.
+struct ObservedReader<'worker, 'f, W> {
+    /// Instrumented test worker.
+    worker: &'worker W,
+    /// Reusable file storage.
+    scratch: &'f mut HtmlScratch,
+}
+
+impl<'worker, 'f, W> From<(&'worker W, &'f mut HtmlScratch)> for ObservedReader<'worker, 'f, W> {
+    fn from((worker, scratch): (&'worker W, &'f mut HtmlScratch)) -> Self {
+        Self { worker, scratch }
+    }
+}
+
+impl<'f, I: Instruments, V> FileViewReadServicePort<'f, I>
+    for ObservedReader<'_, 'f, ObservedView<V>>
+where
+    V: FileViewServicePort<I>,
+{
+    fn open(self, tree: &'f FileTree<I>, request: &WalkRequest<'f>) -> HtmlFile<'f, I> {
+        V::Reader::from((&self.worker.inner, self.scratch)).open(tree, request)
     }
 }

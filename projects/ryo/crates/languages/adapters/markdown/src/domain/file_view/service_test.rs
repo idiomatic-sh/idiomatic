@@ -1,6 +1,6 @@
 //! The `file_view` service's cases: decoded text storage, slice extraction, target resolution, and heading level reads.
 
-use super::interface::FileViewServicePort;
+use super::interface::{FileViewReadServicePort, FileViewServicePort};
 use super::types::{
     Decodings, JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax, RowText, TextSlice,
 };
@@ -225,7 +225,10 @@ impl ryo_language::Targets for ObservedTargets {
 }
 
 /// Compare the view with a two-level tree and a literal decoded marker.
-fn check(service: &impl FileViewServicePort<QuietKit>) {
+fn check<V>(service: &V)
+where
+    V: FileViewServicePort<QuietKit>,
+{
     use super::types::{DecodedTokenTexts, Modelled, TokenSpan};
     let start = Offset::from(0_u32);
     let end = Offset::from(2_u32);
@@ -272,8 +275,8 @@ fn check(service: &impl FileViewServicePort<QuietKit>) {
         fields: ryo_language::FieldRequest::Wanted,
     };
     assert_eq!(
-        service
-            .open(finished(&mut sink), &request, &mut scratch)
+        V::Reader::from((service, &mut scratch))
+            .open(finished(&mut sink), &request)
             .modelled,
         Modelled::Waiting
     );
@@ -345,6 +348,11 @@ struct ObservedView<V> {
 }
 
 impl<V: FileViewServicePort<QuietKit>> FileViewServicePort<QuietKit> for ObservedView<V> {
+    type Reader<'worker, 'f>
+        = ObservedReader<'worker, 'f, Self>
+    where
+        Self: 'worker;
+
     fn kind(&self, syntax: &MarkdownSyntax<'_, QuietKit>, at: Position) -> Kind {
         self.inner.kind(syntax, at)
     }
@@ -417,14 +425,35 @@ impl<V: FileViewServicePort<QuietKit>> FileViewServicePort<QuietKit> for Observe
         self.inner
             .resolve_target(located, written, out, joined, parts);
     }
-    fn open<'f>(
-        &self,
+}
+
+/// Opens a file through the observed worker.
+struct ObservedReader<'worker, 'f, W> {
+    /// Instrumented test worker.
+    worker: &'worker W,
+    /// Reusable file storage.
+    scratch: &'f mut MarkdownScratch,
+}
+
+impl<'worker, 'f, W> From<(&'worker W, &'f mut MarkdownScratch)>
+    for ObservedReader<'worker, 'f, W>
+{
+    fn from((worker, scratch): (&'worker W, &'f mut MarkdownScratch)) -> Self {
+        Self { worker, scratch }
+    }
+}
+
+impl<'f, V> FileViewReadServicePort<'f, QuietKit> for ObservedReader<'_, 'f, ObservedView<V>>
+where
+    V: FileViewServicePort<QuietKit>,
+{
+    fn open(
+        self,
         table: &'f FileTree<QuietKit>,
         request: &ryo_language::WalkRequest<'f>,
-        scratch: &'f mut MarkdownScratch,
     ) -> MarkdownFile<'f, QuietKit> {
-        let _prior = self.calls.opens.fetch_add(1, Ordering::Relaxed);
-        self.inner.open(table, request, scratch)
+        let _prior = self.worker.calls.opens.fetch_add(1, Ordering::Relaxed);
+        V::Reader::from((&self.worker.inner, self.scratch)).open(table, request)
     }
 }
 

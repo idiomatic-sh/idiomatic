@@ -8,6 +8,12 @@ use ryo_language::{ByteSpan, Dictionary, NodeId, Offset, Position, Symbol};
 pub(crate) trait FileViewServicePort<I: ryo_language::Instruments>:
     Clone + Send + Sync + 'static
 {
+    /// Borrows the worker and its scratch for one file.
+    type Reader<'worker, 'f>: FileViewReadServicePort<'f, I>
+        + From<(&'worker Self, &'f mut JsonScratch)>
+    where
+        Self: 'worker;
+
     /// The kind of the element `at`.
     fn kind(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Kind;
 
@@ -48,12 +54,14 @@ pub(crate) trait FileViewServicePort<I: ryo_language::Instruments>:
         end: Offset,
         text: DecodedString<'_>,
     );
+}
 
+/// Opens one file with the worker and reusable buffers bound at construction.
+pub(crate) trait FileViewReadServicePort<'f, I: ryo_language::Instruments> {
     /// Bind the completed syntax tree to the file's reusable side tables.
-    fn open<'f>(
-        &self,
+    fn open(
+        self,
         table: &'f ryo_language::FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
-        scratch: &'f mut JsonScratch,
     ) -> JsonFile<'f, I>;
 }
