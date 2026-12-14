@@ -382,6 +382,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
 
 #[test]
 fn succeeds() {
+    check_worker_capacity_after_reset();
     run(CASES, Word::Succeeds, subject);
 }
 
@@ -419,4 +420,41 @@ fn lazy_places() -> Result<&'static str, WalkError> {
         .walk(request)?;
     }
     Ok("one pass per file")
+}
+
+/// Bound the storage retained by the entire worker after an unusually large file.
+fn check_worker_capacity_after_reset() {
+    use super::use_case::{
+        SOFT_CAP_DECODED_BYTES, SOFT_CAP_DECODINGS, SOFT_CAP_MODEL_ITEMS, SOFT_CAP_OPEN,
+    };
+    use ryo_language::walk::interface::WalkScratch as _;
+    let mut scratch = JsonScratch::default();
+    scratch
+        .parser
+        .decodings
+        .places
+        .reserve(SOFT_CAP_DECODINGS * 8);
+    scratch
+        .parser
+        .decodings
+        .text
+        .0
+        .reserve(SOFT_CAP_DECODED_BYTES * 4);
+    scratch.parser.open.reserve(SOFT_CAP_OPEN * 8);
+    scratch.model.places.reserve(SOFT_CAP_MODEL_ITEMS * 4);
+    scratch.model.line_starts.reserve(SOFT_CAP_MODEL_ITEMS * 4);
+    let old_capacity = scratch.parser.decodings.places.capacity();
+    scratch.parser.decodings.text.0.push_str("leftover");
+    scratch.reset_after_file();
+    assert_eq!(
+        scratch.parser.decodings,
+        crate::domain::file_view::types::Decodings::default()
+    );
+    assert_eq!(scratch.parser.open.len(), 0);
+    // Hash table capacity rounds up to a bucket count.
+    assert!(scratch.parser.decodings.places.capacity() < old_capacity);
+    assert!(scratch.parser.decodings.text.0.capacity() <= SOFT_CAP_DECODED_BYTES);
+    assert!(scratch.parser.open.capacity() <= SOFT_CAP_OPEN);
+    assert!(scratch.model.places.capacity() <= SOFT_CAP_MODEL_ITEMS);
+    assert!(scratch.model.line_starts.capacity() <= SOFT_CAP_MODEL_ITEMS);
 }

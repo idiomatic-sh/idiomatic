@@ -180,6 +180,7 @@ impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments, V: FileViewServicePort<I>
     pub(super) fn close(&mut self, length: Offset) {
         self.fill_to(length);
         self.builder.leave_node(length);
+        let _: Option<OpenConstruct> = self.open.pop();
     }
 
     /// Records a syntax diagnostic spanning `start..end`.

@@ -25,15 +25,24 @@ impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
     }
 
     fn node(&self, file: FileId, at: Position) -> NodeId {
-        compile_error!("TM: encode the node through the supplied cells and instruments")
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.node)).into(),
+            || self.cells.node_id(file, at),
+        )
     }
 
     fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> NameText<'static> {
-        compile_error!("TM: resolve the provider kind at this position")
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.kind)).into(),
+            || compile_error!("TM: resolve the provider kind at this position"),
+        )
     }
 
     fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
-        compile_error!("TM: return the checked token span in the original bytes")
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.token_text)).into(),
+            || compile_error!("TM: return the checked token span in the original bytes"),
+        )
     }
 }
 {% else -%}

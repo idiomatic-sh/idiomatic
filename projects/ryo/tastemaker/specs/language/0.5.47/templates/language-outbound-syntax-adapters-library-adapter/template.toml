@@ -76,9 +76,10 @@ impl<I: Instruments> SyntaxReadServicePort for Syntax{{ library | pascal }}Reade
         if valid > start {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
-        if valid < length {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, valid, length);
-            builder.diagnose(valid, length, NameText::from(NOT_UTF8));
+        self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
+        if let Some(span) = self.scratch.unread {
+            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
         self.worker.instruments.leave(mark, &[]);
@@ -161,9 +162,10 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, '_, I>
         if valid > start {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
-        if valid < length {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, valid, length);
-            builder.diagnose(valid, length, NameText::from(NOT_UTF8));
+        self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
+        if let Some(span) = self.scratch.unread {
+            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
         self.worker.instruments.leave(mark, &[]);
@@ -244,9 +246,10 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, '_, I>
         if valid > start {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
-        if valid < length {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, valid, length);
-            builder.diagnose(valid, length, NameText::from(NOT_UTF8));
+        self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
+        if let Some(span) = self.scratch.unread {
+            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
         self.worker.instruments.leave(mark, &[]);
@@ -393,9 +396,10 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, '_, I>
         if valid > start {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
-        if valid < length {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, valid, length);
-            builder.diagnose(valid, length, NameText::from(NOT_UTF8));
+        self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
+        if let Some(span) = self.scratch.unread {
+            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
         self.worker.instruments.leave(mark, &[]);
@@ -477,9 +481,10 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, '_, I>
         if valid > start {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
-        if valid < length {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, valid, length);
-            builder.diagnose(valid, length, NameText::from(NOT_UTF8));
+        self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
+        if let Some(span) = self.scratch.unread {
+            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
         self.worker.instruments.leave(mark, &[]);
@@ -557,9 +562,10 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, '_, I>
         if valid > start {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
-        if valid < length {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, valid, length);
-            builder.diagnose(valid, length, NameText::from(NOT_UTF8));
+        self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
+        if let Some(span) = self.scratch.unread {
+            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
         self.worker.instruments.leave(mark, &[]);

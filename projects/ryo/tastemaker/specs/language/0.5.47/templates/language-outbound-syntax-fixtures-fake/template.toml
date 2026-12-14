@@ -58,6 +58,7 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
 {% else %}        let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
         let builder = &mut *self.writer;
+        self.scratch.unread = None;
         let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);
@@ -131,6 +132,7 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
         let builder = &mut *self.writer;
+        self.scratch.unread = None;
         let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);
@@ -202,6 +204,7 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
         let builder = &mut *self.writer;
+        self.scratch.unread = None;
         let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);
@@ -339,6 +342,7 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
         let builder = &mut *self.writer;
+        self.scratch.unread = None;
         let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);
@@ -411,6 +415,7 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
         let builder = &mut *self.writer;
+        self.scratch.unread = None;
         let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);
@@ -479,6 +484,7 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
         let builder = &mut *self.writer;
+        self.scratch.unread = None;
         let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);

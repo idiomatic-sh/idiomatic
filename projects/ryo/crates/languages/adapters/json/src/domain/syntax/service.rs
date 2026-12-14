@@ -30,11 +30,27 @@ impl<I: Instruments, C: ryo_language::Cells> SyntaxService<I, C> {
 
 impl<I: Instruments, C: ryo_language::Cells> SyntaxServicePort for SyntaxService<I, C> {
     fn node(&self, file: FileId, at: Position) -> NodeId {
-        self.cells.node_id(file, at)
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.node)
+            )
+            .into(),
+            || self.cells.node_id(file, at),
+        )
     }
 
     fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> NameText<'static> {
-        kind_name(kind_of(table.kind_of(at)))
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.kind)
+            )
+            .into(),
+            || kind_name(kind_of(table.kind_of(at))),
+        )
     }
 
     fn token_text<'a>(
@@ -43,18 +59,28 @@ impl<I: Instruments, C: ryo_language::Cells> SyntaxServicePort for SyntaxService
         source: ByteSlice<'a>,
         at: Position,
     ) -> ByteSlice<'a> {
-        if table.form_of(at) != ryo_language::ElementForm::Token {
-            return ByteSlice::default();
-        }
-        let span = table.span_of(at);
-        let (Ok(from), Ok(to)) = (
-            usize::try_from(u32::from(span.start)),
-            usize::try_from(u32::from(span.end)),
-        ) else {
-            return ByteSlice::default();
-        };
-        let bytes = <&[u8]>::from(source);
-        ByteSlice::from(bytes.get(from..to).unwrap_or_default())
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.token_text)
+            )
+            .into(),
+            || {
+                if table.form_of(at) != ryo_language::ElementForm::Token {
+                    return ByteSlice::default();
+                }
+                let span = table.span_of(at);
+                let (Ok(from), Ok(to)) = (
+                    usize::try_from(u32::from(span.start)),
+                    usize::try_from(u32::from(span.end)),
+                ) else {
+                    return ByteSlice::default();
+                };
+                let bytes = <&[u8]>::from(source);
+                ByteSlice::from(bytes.get(from..to).unwrap_or_default())
+            },
+        )
     }
 
     fn vocabulary(&self) -> ryo_language::WalkVocabulary {

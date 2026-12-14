@@ -67,16 +67,16 @@ impl<P> WalkProviderService<P> {
 }
 
 /// Maximum decoded-token map capacity retained in `JsonScratch` across files.
-const SOFT_CAP_DECODINGS: usize = 2_048;
+pub(super) const SOFT_CAP_DECODINGS: usize = 2_048;
 
 /// Maximum decoded-text byte capacity retained in `JsonScratch` across files (`16 KiB`).
-const SOFT_CAP_DECODED_BYTES: usize = 16 * 1024;
+pub(super) const SOFT_CAP_DECODED_BYTES: usize = 16 * 1024;
 
 /// Maximum model vector capacity retained in `JsonScratch` across files.
-const SOFT_CAP_MODEL_ITEMS: usize = 4_096;
+pub(super) const SOFT_CAP_MODEL_ITEMS: usize = 4_096;
 
 /// Maximum open-construct stack capacity retained in `JsonScratch` across files.
-const SOFT_CAP_OPEN: usize = 512;
+pub(super) const SOFT_CAP_OPEN: usize = 512;
 
 /// Clears `vec` and shrinks it back to `cap` when oversized.
 #[inline]

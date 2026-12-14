@@ -117,6 +117,14 @@ fn check(service: &impl SyntaxServicePort) {
         NodeId::from(0x2_0000_0001_u64)
     );
     assert_eq!(service.kind(table, root), NameText::from("json-text"));
+    let name = "ryo_json::domain::syntax::service::SyntaxService.token_text";
+    let point = ryo_replay::PointProbe::new(name);
+    let reader = super::factory::new(point.worker().at_point(name), ryo_language::CellsService);
+    let actual = point
+        .verify_once(|| reader.token_text(table, text, token))
+        .expect("one worker token read");
+    assert_eq!(actual, text);
+    assert!(std::ptr::eq(<&[u8]>::from(actual), <&[u8]>::from(text)));
     assert_eq!(service.token_text(table, text, token), text);
     assert_eq!(service.token_text(table, text, root), ByteSlice::default());
     assert_eq!(
@@ -141,14 +149,20 @@ fn succeeds() {
         crate::fixtures::contract::QuietKit,
         ryo_language::CellsService,
     ));
-    let point = ryo_replay::PointProbe::new("ryo_json::domain::syntax::service::kind_names");
-    point
-        .verify_once(|| {
-            check(&super::factory::new(
-                point.worker(),
-                ryo_language::CellsService,
-            ));
-        })
-        .expect("one vocabulary build");
+    for name in [
+        "ryo_json::domain::syntax::service::kind_names",
+        "ryo_json::domain::syntax::service::SyntaxService.node",
+        "ryo_json::domain::syntax::service::SyntaxService.kind",
+    ] {
+        let point = ryo_replay::PointProbe::new(name);
+        point
+            .verify_once(|| {
+                check(&super::factory::new(
+                    point.worker().at_point(name),
+                    ryo_language::CellsService,
+                ));
+            })
+            .expect("one worker measurement for the selected operation");
+    }
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

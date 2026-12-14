@@ -199,7 +199,6 @@ fn check_reuse(
     adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit, Scratch = ParserScratch>,
 ) {
     use crate::fixtures::contract::QuietKit;
-    use ryo_language::walk::interface::WalkScratch as _;
     let mut scratch = JsonScratch::default();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     for (source, decoded, count) in [
@@ -220,24 +219,9 @@ b",
             &mut scratch,
         );
         assert_eq!(usize::from(finished(&mut builder).element_count()), 2);
+        assert_eq!(scratch.parser.open.len(), 0);
         let state = &scratch.parser.decodings;
         assert_eq!(state.text.0, decoded);
         assert_eq!(state.places.len(), count);
     }
-    scratch.parser.decodings.places.reserve(16_384);
-    scratch.parser.decodings.text.0.reserve(65_536);
-    scratch.parser.open.reserve(4_096);
-    scratch.model.places.reserve(16_384);
-    scratch.model.line_starts.reserve(16_384);
-    scratch.reset_after_file();
-    assert_eq!(
-        scratch.parser.decodings,
-        crate::domain::file_view::types::Decodings::default()
-    );
-    assert_eq!(scratch.parser.open.len(), 0);
-    assert!(scratch.parser.decodings.places.capacity() < 16_384);
-    assert!(scratch.parser.decodings.text.0.capacity() <= 16_384);
-    assert!(scratch.parser.open.capacity() <= 512);
-    assert!(scratch.model.places.capacity() <= 4_096);
-    assert!(scratch.model.line_starts.capacity() <= 4_096);
 }
