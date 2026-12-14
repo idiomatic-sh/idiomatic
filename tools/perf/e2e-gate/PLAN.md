@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Go worker file view · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [f666a8488](https://github.com/idiomatic-sh/idiomatic/commit/f666a8488) on [#913](https://github.com/idiomatic-sh/idiomatic/pull/913). The worker finishes the syntax tree, then opens the borrowed file through the injected view. Relation readers keep the selected view and the edge selects coordinate encoding. |
+| Regression | Moving tree completion to the worker exposed a stale production entry in the comment capture. Updated the entry to the actual walk call site, kept the published point and added a worker check for the finish event. |
+| Review | Opus identified the lost recorder type constraint and weak substitution checks. Bind the recorder through the port’s worker type parameter, supply an alternate encoder and verify two CRLF rows. A distinct storage recorder checks attribution. |
+| Local | Formatting, strict Clippy, 68 unit tests, three integration checks and one doctest passed. All 66 component replays passed and rejected wrong answers. |
+| Workspace | TM found 12,286 violations (23 net cleared since #913, 2,965 since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 24 findings and added 1. All 50 suppressions remain. The remaining new location is `CellsService` in the provider factory. The shared relations crate still exposes the concrete codec without an owning factory. Keep this visible until that surface is migrated. |
+| Remote | The [parent](https://github.com/idiomatic-sh/idiomatic/actions/runs/49315738805) passed root and Tastemaker while Ryo and Asymptote were running. Verify this PR on GitHub. Continue the five format providers and address remaining shared collaborator construction at its owning boundary. |
+
 ### Worker measurement scopes · 2026-12-14
 
 | Evidence | Result |
