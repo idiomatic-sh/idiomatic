@@ -1,6 +1,6 @@
 ## 0.3.11
 
-Require a baseline and a replacement case that exercise the real composition path.
+Require a baseline and a replacement case that exercise the real composition path. Use the service implementation name in the entry fixtures.
 
 ## 0.3.10
 

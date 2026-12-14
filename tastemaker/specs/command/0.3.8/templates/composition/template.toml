@@ -1,5 +1,5 @@
 description = "Build the operation and inject the supplied parts through the command constructor."
-why = "Startup selects each workflow. Only the selected command opens its clients through connections. The builder binds the opened clients and supplied dependencies once before dispatch."
+why = "Startup selects each workflow. Only the selected command opens its clients through connections. The builder receives the prepared dependencies and binds them without opening clients."
 content = '''
 //! Composition root for `{{ resource }} {{ part }}`.
 {% if scaffold | default(false) %}
@@ -22,13 +22,9 @@ pub(crate) fn compose<U: {{ part | pascal }}UseCase, T: {{ part | pascal }}Comma
 pub(crate) fn build(
     operation: impl {{ part | pascal }}UseCase,
     settings: Settings,
-{% if present["connections"] | default(false) %}    output: Output,
-) -> Result<impl {{ part | pascal }}CommandServicePort, super::connections::OpenError> {
-    let clients = super::connections::connect(&settings)?;
-    let (settings, output) = compile_error!("TM: bind the opened clients to the supplied settings and output without replacing the selected operation");
-{% else %}    output: Output,
-) -> Result<impl {{ part | pascal }}CommandServicePort, std::convert::Infallible> {
-{% endif %}    Ok(compose({{ resource | pascal }}{{ part | pascal }}Parts { operation, settings, output }, super::factory::new))
+    output: Output,
+) -> impl {{ part | pascal }}CommandServicePort {
+    compose({{ resource | pascal }}{{ part | pascal }}Parts { operation, settings, output }, super::factory::new)
 }
 {% endif %}
 '''
@@ -39,7 +35,7 @@ part = { type = "identifier", from = "directory-name", description = "The comman
 
 [[scenarios]]
 id = 'composition-passes'
-scenario = 'The selected command opens its output through connections and keeps the workflow chosen at startup.'
+scenario = 'Composition takes the prepared output and keeps the workflow chosen at startup.'
 given.file = 'src/resources/query/run/composition.rs'
 given.params = { resource = 'query', part = 'run' }
 given.files.'src/resources/query/run/composition.rs' = '''
@@ -60,10 +56,8 @@ pub(crate) fn compose<U: RunUseCase, T: RunCommandServicePort>(
     bind(parts.operation, parts.settings, parts.output)
 }
 
-pub(crate) fn build(operation: impl RunUseCase, settings: Settings, output: Output) -> Result<impl RunCommandServicePort, super::connections::OpenError> {
-    let clients = super::connections::connect(&settings)?;
-    let output = output.bind(clients.destination);
-    Ok(compose(QueryRunParts { operation, settings, output }, super::factory::new))
+pub(crate) fn build(operation: impl RunUseCase, settings: Settings, output: Output) -> impl RunCommandServicePort {
+    compose(QueryRunParts { operation, settings, output }, super::factory::new)
 }
 '''
 

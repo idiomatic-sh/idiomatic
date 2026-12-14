@@ -3,7 +3,7 @@ why = "Every placed logic file has its test beside it: the output module is the 
 content = '''
 //! Proves how a command's answer is printed in each format, and each error with its next step.
 {% if scaffold | default(false) %}
-compile_error!("TM: test formats and failure remedies");
+compile_error!("TM: check terminal text, exact JSON bytes with the final newline, quiet output, broken pipes, other write failures and error remedies");
 {% endif -%}
 '''
 

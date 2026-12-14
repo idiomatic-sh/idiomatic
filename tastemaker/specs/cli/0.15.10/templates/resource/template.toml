@@ -50,22 +50,6 @@ pub(crate) fn run(
 ) -> Result<{{ resource | pascal }}Command, crate::outcome::Outcome> {
     compile_error!("TM: apply runtime flags from edge to the selected {{ resource }} arguments and report refusals")
 }
-
-pub(crate) fn bind(
-{%- for part in instances.command | default([]) %}
-{%- if part.resource == resource %}
-    {{ part.name }}: impl FnOnce({{ part.name }}::interface::{{ part.name | pascal }}Arguments) -> crate::outcome::Outcome,
-{%- endif %}
-{%- endfor %}
-) -> impl FnOnce({{ resource | pascal }}Command) -> crate::outcome::Outcome {
-    move |command| match command {
-{%- for part in instances.command | default([]) %}
-{%- if part.resource == resource %}
-        {{ resource | pascal }}Command::{{ part.name | pascal }}(arguments) => {{ part.name }}(arguments),
-{%- endif %}
-{%- endfor %}
-    }
-}
 {% else -%}
 pub(crate) fn run(command: {{ resource | pascal }}Command, edge: &crate::edge::Edge) -> crate::outcome::Outcome {
     match command {

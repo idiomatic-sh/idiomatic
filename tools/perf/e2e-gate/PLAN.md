@@ -32,6 +32,12 @@ The [provider scaffold](specs/language.md#replay-dispatch) supplies the Cargo se
 
 Filling the provider allocation scaffold exposed a denied `expect` in its harness-free `main`. The generated entry now asserts the support result just as eight production providers do. A disposable package used the Ryo Clippy configuration and the denied lint. Clippy rejected the original and accepted the correction with warnings denied. The filled executable observed a real allocation with DHAT and rejected an injected support error. The test used an isolated workload. No production allocation baseline changed.
 
+### Edge scaffolds
+
+The [CLI](specs/cli.md) and [SDK](specs/sdk.md) now generate private implementations with service names. The CLI interface owns the parser arguments. The crate factory selects the command and prepares any required clients before passing them into composition. The output path accepts serializable data and no dynamic writer. This affects generated Rust and native fixtures only.
+
+A filled CLI rendered in a disposable Ryo workspace compiled with warnings denied. Supplying two implementations at the public factory produced the expected two exit codes. The same command used a crate-visible connection and the generated private service. Both documentation examples compiled and ran. The output checks verified exact JSON and line termination and distinguished a closed pipe from a permission failure. Native negative controls covered implementation names, missing command arguments, collaborator parameters and refusal cases.
+
 ### Hosted Tastemaker 0.1.6
 
 The [release](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.6) completed. The Linux ARM64 archive matched both the GitHub digest and the published checksums. The installed CLI and all nine tool pins agree. The installer reads the root pin. The [collision reproduction](TASTEMAKER.md#bugs-to-fix-immediately) now rejects both competing writers before creating any files.

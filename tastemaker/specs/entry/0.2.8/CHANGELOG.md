@@ -1,6 +1,6 @@
 ## 0.2.8
 
-Require a baseline and a replacement case that exercise the real composition path.
+Require a baseline and a replacement case that exercise the real composition path. Name the private implementation after its service contract.
 
 ## 0.2.7
 

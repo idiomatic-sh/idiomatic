@@ -3,9 +3,9 @@ why = "A command checks its arguments through schemas, invokes an injected opera
 conditions = { connections = { description = "The operation opens clients.", rule = { rule = "opens-clients", include = ["connections.rs"] } } }
 templates = [
   { template = "connections-test", file = "connections_test.rs", count = { when = { condition = "connections" }, then = 1, else = 0 }, description = "Exercise the opened client and any failure to open it." },
-  { template = "interface", file = "interface.rs", description = "The operation contract exposed to callers." },
+  { template = "interface", file = "interface.rs", description = "The parser arguments and operation contract exposed to callers." },
   { alias = "component-construction", template = "factory", file = "factory.rs", description = "Bind supplied dependencies to the private implementation." },
-  { template = "command", file = "command.rs", imports = { default = "deny", allow = ["clap::*", "interface", "interface::*", "std::*", "core::*", "composition", "connections", "schemas", "crate::outcome", "crate::outcome::*", "crate::output", "crate::output::*", "crate::edge", "crate::edge::*", "crate::languages::*", "instrumentation::*", "*::interface", "*::interface::*", "*::types", "*::types::*", "*::errors", "*::errors::*"] }, description = "The command itself: declares `<Part>Arguments` and runs the injected operation with checked arguments." },
+  { template = "command", file = "command.rs", imports = { default = "deny", allow = ["clap::*", "interface", "interface::*", "std::*", "core::*", "composition", "connections", "schemas", "crate::outcome", "crate::outcome::*", "crate::output", "crate::output::*", "crate::edge", "crate::edge::*", "crate::languages::*", "instrumentation::*", "*::interface", "*::interface::*", "*::types", "*::types::*", "*::errors", "*::errors::*"] }, description = "The command itself: runs the injected operation with checked arguments." },
   { template = "command-test", file = "command_test.rs", description = "The proof of what the command promises its caller, as rows of cases: the command line given and the answer printed or the outcome it ends with, the input it refuses included." },
   { template = "command-snapshot", file = "command_test/frozen/{*snapshot}", count = { min = 0 }, description = "Frozen snapshot fixture for the command's test suite." },
   { template = "composition", file = "composition.rs", description = "Bind the workflow selected at startup, settings and output through the command factory." },
@@ -22,7 +22,7 @@ rules = [
   { rule = "idiomatic.arch/contract-operation-receiver@0.1.0", include = ["interface.rs"], description = "Every operation runs on the configured instance." },
   { rule = "idiomatic.arch/constructor-uses-inputs@0.1.2", include = ["command.rs", "factory.rs"], description = "Bind the supplied collaborators in the operation constructor." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = ["factory.rs"], params = { contracts = ["*CommandServicePort"] }, description = "Only one crate-visible constructor returning the opaque operation contract." },
-  { rule = "argument-visibility", include = ["command.rs"], description = "The resource parser can name the command arguments." },
+  { rule = "argument-visibility", include = ["interface.rs"], description = "The resource parser can name the command arguments." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["*.rs"], description = "Fill every command, composition, schema and test slot before use." },
   { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "Every Rust file of the command is a module the crate reaches: a file its module file does not declare is never compiled." },
   { rule = "idiomatic.arch/composition-wiring@0.1.0", include = ["composition.rs"], description = "Production builders supply replaceable dependencies; compose and its helpers wire only the supplied choices." },
@@ -37,12 +37,19 @@ rules = [
   { rule = "idiomatic.arch/test-shape@0.1.0", include = ["*_test.rs"], description = "Every test of a part is a runner named for a case word over a `CASES` table." },
   { rule = "idiomatic.arch/test-runners-match-rows@0.1.0", include = ["*_test.rs"], description = "A test file has a runner `run(CASES, Word::<word>, subject)` exactly for each case word its `CASES` table has rows of." },
   { rule = "idiomatic.arch/case-expectation@0.1.0", include = ["*_test.rs"], description = "A row of a part's table expects a value or an error variant, never any success." },
-  { rule = "command-refuses", include = ["command.rs", "command_test.rs"], description = "A command that takes free input has a `refuses` row in its test table proving the input it refuses." },
+  { rule = "command-refuses", include = ["interface.rs", "command_test.rs"], description = "A command that takes free input has a `refuses` row in its test table proving the input it refuses." },
 ]
 
 [given]
-files.'src/resources/greeting/show/interface.rs' = 'pub trait ShowCommandServicePort { fn run(&self, arguments: super::command::ShowArguments) -> crate::outcome::Outcome; }'
-files.'src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommand::new(operation) }'
+files.'src/resources/greeting/show/interface.rs' = '''
+#[derive(clap::Args)]
+pub(crate) struct ShowArguments {
+    #[command(flatten)]
+    pub(super) output: crate::output::FormatSwitch,
+}
+pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+'''
+files.'src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 at = 'src/resources/{resource}/{command}'
 files.'Cargo.toml' = '''
 [package]
@@ -225,24 +232,19 @@ given.files.'src/resources/greeting/show/command.rs' = '''
 
 use serde_json::json;
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -434,24 +436,19 @@ scenario = "A types.rs in a command: arguments are in command.rs, untrusted shap
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -658,24 +655,19 @@ scenario = 'A command test with a `rejects` row and no `rejects` runner.'
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -896,24 +888,19 @@ mod composition_test;
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -1144,24 +1131,19 @@ mod composition_test;
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -1390,24 +1372,19 @@ mod composition_test;
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -1626,24 +1603,19 @@ mod composition_test;
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -1762,6 +1734,8 @@ fn succeeds() { run(CASES, Word::Succeeds, subject); }
 given.files.'src/resources/greeting/show/interface.rs' = '''
 //! A promise of the edge.
 
+#[derive(clap::Args)]
+pub(crate) struct ShowArguments;
 /// What the edge offers.
 pub trait ShowUseCase {
     /// Shows the greeting.
@@ -2054,24 +2028,19 @@ mod composition_test;
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -2242,24 +2211,19 @@ mod composition_test;
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -2430,8 +2394,8 @@ fn refuses() {
 }
 '''
 then.findings = [
-  { rule = 'idiomatic.arch/command/command#imports', path = 'src/resources/greeting/show/command.rs', line = 27 },
-  { rule = 'idiomatic.arch/command/command#imports', path = 'src/resources/greeting/show/command.rs', line = 27 },
+  { rule = 'idiomatic.arch/command/command#imports', path = 'src/resources/greeting/show/command.rs', line = 22 },
+  { rule = 'idiomatic.arch/command/command#imports', path = 'src/resources/greeting/show/command.rs', line = 22 },
   { rule = 'idiomatic.arch/command/composition#count', path = 'src/resources/greeting/show' },
 ]
 
@@ -2456,24 +2420,19 @@ mod composition_test;
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -2642,24 +2601,19 @@ scenario = 'A command part without its required schemas_test.rs: the kind needs 
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -2819,24 +2773,19 @@ scenario = 'A complete command: body, test, composition, connections, schemas an
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -3032,24 +2981,19 @@ scenario = 'A composition that picks a production implementation itself instead 
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -3265,24 +3209,19 @@ mod composition_test;
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -3500,24 +3439,19 @@ scenario = 'A composition declaring an empty `Services`.'
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -3740,24 +3674,19 @@ mod composition_test;
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -3962,24 +3891,19 @@ scenario = 'A schemas_test.rs with a `rejects` row and no `rejects` runner.'
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -4184,24 +4108,19 @@ scenario = 'A schemas.rs that does not declare its test beside it.'
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -4428,24 +4347,19 @@ mod composition_test;
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -4609,17 +4523,17 @@ given.files.'src/resources/greeting/show/command.rs' = '''
 #[derive(clap::Args)]
 pub struct ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments, edge: &crate::edge::Edge) -> crate::outcome::Outcome {
         let format = edge.format;
         let request = match arguments.try_into() {
@@ -4815,24 +4729,19 @@ scenario = 'A command naming another item of the resources module than the edge.
 given.files.'src/resources/greeting/show/command.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-/// The arguments of `greeting show`.
-#[derive(clap::Args)]
-pub struct ShowArguments {
-    #[command(flatten)]
-    output: crate::output::FormatSwitch,
-}
+use super::interface::ShowArguments;
 
-pub(super) struct ShowCommand<U> {
+pub(super) struct ShowCommandService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments, edge: &crate::resources::Resources) -> crate::outcome::Outcome {
         let format = arguments.output.format();
         let request = match arguments.try_into() {
@@ -5022,7 +4931,7 @@ fn refuses() {
 }
 '''
 then.findings = [
-  { rule = 'idiomatic.arch/command/command#imports', path = 'src/resources/greeting/show/command.rs', line = 21 },
+  { rule = 'idiomatic.arch/command/command#imports', path = 'src/resources/greeting/show/command.rs', line = 16 },
 ]
 
 [[scenarios]]
@@ -5060,13 +4969,13 @@ pub(crate) struct ShowCommand<U: ShowUseCase> {
     output: Output,
 }
 
-impl<U: ShowUseCase> ShowCommand<U> {
+impl<U: ShowUseCase> ShowCommandService<U> {
     pub(crate) fn new(operation: U, settings: Settings, output: Output) -> Self {
         Self { operation, settings, output }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommand<U> {
+impl<U: ShowUseCase> super::interface::ShowCommandServicePort for ShowCommandService<U> {
     fn run(&self, arguments: ShowArguments) -> Outcome {
         let request = compile_error!("TM: check arguments and self.settings through schemas and report refusals");
         let answer = compile_error!("TM: call self.operation once with the checked request");
@@ -5127,8 +5036,8 @@ pub(crate) struct GreetingShowParts<U: ShowUseCase> {
 
 pub(crate) fn compose<U: ShowUseCase>(
     parts: GreetingShowParts<U>,
-) -> ShowCommand<U> {
-    ShowCommand::new(parts.operation, parts.settings, parts.output)
+) -> ShowCommandService<U> {
+    ShowCommandService::new(parts.operation, parts.settings, parts.output)
 }
 
 pub(crate) fn build(
@@ -5260,7 +5169,6 @@ fn refuses() {
 }
 '''
 then.findings = [
-  { rule = 'command#template', path = 'src/resources/greeting/show/command.rs' },
   { rule = 'idiomatic.arch/unfilled-scaffold', path = 'src/resources/greeting/show/command.rs', line = 4 },
   { rule = 'idiomatic.arch/unfilled-scaffold', path = 'src/resources/greeting/show/command.rs', line = 7 },
   { rule = 'idiomatic.arch/unfilled-scaffold', path = 'src/resources/greeting/show/command.rs', line = 8 },
@@ -5333,7 +5241,7 @@ then.findings = [{ rule = "idiomatic.arch/constructor-uses-inputs", path = "src/
 [[scenarios]]
 id = "discarded-factory-input"
 scenario = "The component factory must use the selected workflow."
-given.files.'src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(workflow: impl ShowUseCase) -> impl ShowCommandServicePort { ShowCommand::new(Other::new()) }'
+given.files.'src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(workflow: impl ShowUseCase) -> impl ShowCommandServicePort { ShowCommandService::new(Other::new()) }'
 then.only = ["idiomatic.arch/constructor-uses-inputs"]
 then.findings = [{ rule = "idiomatic.arch/constructor-uses-inputs", path = "src/resources/greeting/show/factory.rs", line = 1 }]
 

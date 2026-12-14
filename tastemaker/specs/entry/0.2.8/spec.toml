@@ -44,7 +44,7 @@ rules = [
 
 [given]
 files.'src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-files.'src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+files.'src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 at = 'src/resources/{resource}/{entry}'
 files.'Cargo.toml' = '''
 [package]
@@ -247,17 +247,17 @@ fn succeeds() { run(CASES, Word::Succeeds, subject); }
 given.files.'src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -438,17 +438,17 @@ given.files.'src/resources/greeting/show/entry.rs' = '''
 
 use serde_json::json;
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -623,17 +623,17 @@ fn succeeds() { run(CASES, Word::Succeeds, subject); }
 given.files.'src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -855,17 +855,17 @@ fn succeeds() { run(CASES, Word::Succeeds, subject); }
 given.files.'src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -1061,17 +1061,17 @@ fn succeeds() { run(CASES, Word::Succeeds, subject); }
 given.files.'src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -1280,17 +1280,17 @@ fn succeeds() { run(CASES, Word::Succeeds, subject); }
 given.files.'src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -1492,17 +1492,17 @@ fn succeeds() { run(CASES, Word::Succeeds, subject); }
 given.files.'src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -1688,17 +1688,17 @@ fn succeeds() { run(CASES, Word::Succeeds, subject); }
 given.files.'src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         super::composition::compose(super::connections::connect(), super::composition::GreetingShowParts { greeting: "hello" }).show(request)
     }
@@ -2076,17 +2076,17 @@ fn succeeds() { run(CASES, Word::Succeeds, subject); }
 given.files.'src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -2249,17 +2249,17 @@ fn succeeds() { run(CASES, Word::Succeeds, subject); }
 given.files.'src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -2411,17 +2411,17 @@ fn succeeds() { run(CASES, Word::Succeeds, subject); }
 given.files.'src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -2581,17 +2581,17 @@ fn succeeds() { run(CASES, Word::Succeeds, subject); }
 given.files.'src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -2780,17 +2780,17 @@ pub(crate) fn compose(parts: GreetingShowParts) -> impl GreetingShowUseCase {
 given.files.'src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -2969,17 +2969,17 @@ fn succeeds() { run(CASES, Word::Succeeds, subject); }
 given.files.'src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -3191,7 +3191,7 @@ then.findings = [{ rule = "idiomatic.arch/constructor-uses-inputs", path = "src/
 [[scenarios]]
 id = "discarded-factory-input"
 scenario = "The component factory must use the selected workflow."
-given.files.'src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(workflow: impl ShowUseCase) -> impl ShowEntryServicePort { ShowEntry::new(Other::new()) }'
+given.files.'src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(workflow: impl ShowUseCase) -> impl ShowEntryServicePort { ShowEntryService::new(Other::new()) }'
 then.only = ["idiomatic.arch/constructor-uses-inputs"]
 then.findings = [{ rule = "idiomatic.arch/constructor-uses-inputs", path = "src/resources/greeting/show/factory.rs", line = 1 }]
 

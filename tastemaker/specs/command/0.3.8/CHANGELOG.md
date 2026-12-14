@@ -1,6 +1,6 @@
 ## 0.3.8
 
-Require a baseline and a replacement case that exercise the real composition path.
+Require a baseline and a replacement case that exercise the real composition path. Place the parser arguments on the interface and bind the command service through its factory.
 
 ## 0.3.7
 

@@ -2,12 +2,12 @@ description = "The entry factory."
 why = "Expose the operation through its contract. Only its component factory names the implementation."
 content = '''
 {% if scaffold | default(false) %}
-use super::entry::{{ part | pascal }}Entry;
+use super::entry::{{ part | pascal }}EntryService;
 use super::interface::{ {{ part | pascal }}EntryServicePort, {{ part | pascal }}Inputs };
 compile_error!("TM: import the workflow contract for {{ part | pascal }}UseCase");
 
 pub(crate) fn new(workflow: impl {{ part | pascal }}UseCase, inputs: {{ part | pascal }}Inputs) -> impl {{ part | pascal }}EntryServicePort {
-    {{ part | pascal }}Entry::new(workflow, inputs)
+    {{ part | pascal }}EntryService::new(workflow, inputs)
 }
 {% endif %}
 '''
@@ -19,7 +19,7 @@ id = "present"
 scenario = "A discovered operation owns its factory."
 given.file = "src/resources/greeting/show/factory.rs"
 given.params = { part = "show" }
-given.files.'src/resources/greeting/show/factory.rs' = "pub(crate) fn new(value: Input) -> impl ShowEntryServicePort { ShowEntry::new(value) }"
+given.files.'src/resources/greeting/show/factory.rs' = "pub(crate) fn new(value: Input) -> impl ShowEntryServicePort { ShowEntryService::new(value) }"
 
 [[scenarios]]
 id = "missing"

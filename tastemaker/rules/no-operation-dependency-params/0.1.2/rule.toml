@@ -1097,3 +1097,18 @@ then.findings = [
   { path = "src/interface.rs", line = 7 },
   { path = "src/interface.rs", line = 13 },
 ]
+
+[[scenarios]]
+id = "cli-answer-is-data"
+scenario = "A renderer accepts a displayable, serializable value without passing a writer or an encoder service into an operation."
+given.files.'cli/src/output.rs' = '''
+fn present(format: Format, answer: &(impl std::fmt::Display + serde::Serialize), outcome: Outcome) -> Outcome { outcome }
+trait EncodedServicePort {
+    fn json(&self, to: &mut dyn std::io::Write) -> std::io::Result<()>;
+}
+fn print(answer: &impl EncodedServicePort) {}
+'''
+then.findings = [
+  { path = "cli/src/output.rs", line = 3 },
+  { path = "cli/src/output.rs", line = 5 },
+]

@@ -78,19 +78,19 @@ pub mod maps {
 
     mod entry {
         use super::*;
-        pub(super) struct LocateEntry<U> {
+        pub(super) struct LocateEntryService<U> {
             workflow: U,
             inputs: LocateInputs,
         }
 
-        impl<U: LocateUseCase> LocateEntry<U> {
+        impl<U: LocateUseCase> LocateEntryService<U> {
             pub(super) fn new(workflow: U, inputs: LocateInputs) -> Self {
                 Self { workflow, inputs }
             }
 
         }
 
-        impl<U: LocateUseCase> LocateEntryServicePort for LocateEntry<U> {
+        impl<U: LocateUseCase> LocateEntryServicePort for LocateEntryService<U> {
             fn locate(&self, request: LocateRequest) -> Result<LocateReport, LocateError> {
                 if request.input.0 < self.inputs.minimum.0 {
                     return Err(LocateError::BelowMinimum);
@@ -106,7 +106,7 @@ pub mod maps {
         use super::*;
 
         pub(crate) fn new(workflow: impl LocateUseCase, inputs: LocateInputs) -> impl LocateEntryServicePort {
-            entry::LocateEntry::new(workflow, inputs)
+            entry::LocateEntryService::new(workflow, inputs)
         }
     }
 }

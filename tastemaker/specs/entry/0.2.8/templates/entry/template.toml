@@ -6,18 +6,18 @@ content = '''
 use super::interface::{ {{- part | pascal }}EntryServicePort, {{ part | pascal }}Inputs, {{ part | pascal }}Request, {{ part | pascal }}Report, {{ part | pascal }}Error};
 compile_error!("TM: import the workflow's {{ part | pascal }}UseCase contract");
 
-pub(super) struct {{ part | pascal }}Entry<U: {{ part | pascal }}UseCase> {
+pub(super) struct {{ part | pascal }}EntryService<U: {{ part | pascal }}UseCase> {
     workflow: U,
     inputs: {{ part | pascal }}Inputs,
 }
 
-impl<U: {{ part | pascal }}UseCase> {{ part | pascal }}Entry<U> {
+impl<U: {{ part | pascal }}UseCase> {{ part | pascal }}EntryService<U> {
     pub(super) fn new(workflow: U, inputs: {{ part | pascal }}Inputs) -> Self {
         Self { workflow, inputs }
     }
 }
 
-impl<U: {{ part | pascal }}UseCase> {{ part | pascal }}EntryServicePort for {{ part | pascal }}Entry<U> {
+impl<U: {{ part | pascal }}UseCase> {{ part | pascal }}EntryServicePort for {{ part | pascal }}EntryService<U> {
     fn {{ part }}(&self, request: {{ part | pascal }}Request) -> Result<{{ part | pascal }}Report, {{ part | pascal }}Error> {
         let checked = compile_error!("TM: check the SDK request against self.inputs and map it to the workflow request");
         let answer = self.workflow.{{ part }}(checked).map_err({{ part | pascal }}Error::from)?;

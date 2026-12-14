@@ -13,26 +13,23 @@ pub fn new(
     {{ part.resource }}_{{ part.name }}: compile_error!("TM: name the caller-selected {{ part.resource }} {{ part.name }} workflow contract and typed settings and output"),
 {%- endfor %}
 ) -> impl FnOnce(resources::CommandLine) -> std::process::ExitCode {
-    resources::run(
-        start,
-        build,
-{%- for resource in instances.command | default([]) | map(attribute="resource") | unique %}
-        resources::{{ resource }}::bind(
+    move |arguments| {
+        let selected = match resources::run(arguments, start, build) {
+            Ok(selected) => selected,
+            Err(outcome) => return std::process::ExitCode::from(outcome),
+        };
+        let outcome = match selected {
 {%- for part in instances.command | default([]) %}
-{%- if part.resource == resource %}
-            move |arguments| {
-                use resources::{{ resource }}::{{ part.name }}::interface::{{ part.name | pascal }}CommandServicePort as _;
-                let (operation, settings, output) = {{ resource }}_{{ part.name }};
-                match resources::{{ resource }}::{{ part.name }}::composition::build(operation, settings, output) {
-                    Ok(command) => command.run(arguments),
-                    Err(error) => compile_error!("TM: report the {{ resource }} {{ part.name }} setup error and return the failure outcome"),
-                }
-            },
-{%- endif %}
+            resources::Resource::{{ part.resource | pascal }}(resources::{{ part.resource }}::{{ part.resource | pascal }}Command::{{ part.name | pascal }}(arguments)) => {
+                use resources::{{ part.resource }}::{{ part.name }}::interface::{{ part.name | pascal }}CommandServicePort as _;
+                let (operation, settings, output) = {{ part.resource }}_{{ part.name }};
+                let (settings, output) = compile_error!("TM: prepare the supplied settings and output for {{ part.resource }} {{ part.name }}. If clients are required, call resources::{{ part.resource }}::{{ part.name }}::connections::connect(&settings) here and return a failure exit code on error");
+                resources::{{ part.resource }}::{{ part.name }}::composition::build(operation, settings, output).run(arguments)
+            }
 {%- endfor %}
-        ),
-{%- endfor %}
-    )
+        };
+        std::process::ExitCode::from(outcome)
+    }
 }
 {% else %}
 // Bind the required collaborators once. Expose only the contract.

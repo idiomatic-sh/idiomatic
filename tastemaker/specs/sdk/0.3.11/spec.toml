@@ -349,21 +349,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -519,21 +519,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -929,21 +929,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -1099,23 +1099,23 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
 use crate::domain::relation::types::RelationName;
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -1480,21 +1480,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -1650,21 +1650,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -2034,21 +2034,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -2203,21 +2203,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -2583,21 +2583,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -2753,21 +2753,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -3141,21 +3141,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -3311,21 +3311,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -3698,21 +3698,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -3868,21 +3868,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -4258,21 +4258,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -4428,21 +4428,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -4806,21 +4806,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -4976,21 +4976,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -5359,21 +5359,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -5529,21 +5529,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -5960,21 +5960,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -6130,21 +6130,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -6515,21 +6515,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -6688,21 +6688,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -7073,21 +7073,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -7251,21 +7251,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -7672,21 +7672,21 @@ fn subject(_: Input) -> Result<Value, Failure> { Ok(super::connect().greetings.e
 fn succeeds() { run(CASES, Word::Succeeds, subject); }
 '''
 given.files.'sdk/src/resources/farewell/say/interface.rs' = 'pub trait SayEntryServicePort { fn say(&self, request: SayRequest) -> Result<SayReport, SayError>; }'
-given.files.'sdk/src/resources/farewell/say/factory.rs' = 'pub(crate) fn new(operation: impl SayUseCase) -> impl SayEntryServicePort { super::entry::SayEntry::new(operation) }'
+given.files.'sdk/src/resources/farewell/say/factory.rs' = 'pub(crate) fn new(operation: impl SayUseCase) -> impl SayEntryServicePort { super::entry::SayEntryService::new(operation) }'
 given.files.'sdk/src/resources/farewell/say/entry.rs' = '''
 //! `farewell say` uses its injected workflow.
 
-pub(super) struct SayEntry<U> {
+pub(super) struct SayEntryService<U> {
     operation: U,
 }
 
-impl<U: SayUseCase> SayEntry<U> {
+impl<U: SayUseCase> SayEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: SayUseCase> super::interface::SayEntryServicePort for SayEntry<U> {
+impl<U: SayUseCase> super::interface::SayEntryServicePort for SayEntryService<U> {
     fn say(&self, request: SayRequest) -> Result<SayReport, SayError> {
         self.operation.say(request)
     }
@@ -7853,21 +7853,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -8023,21 +8023,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -8410,21 +8410,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -8580,21 +8580,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -8967,21 +8967,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -9137,21 +9137,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -9535,21 +9535,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -9719,21 +9719,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -10107,21 +10107,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -10291,21 +10291,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -10682,21 +10682,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -10852,21 +10852,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn display(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -11242,21 +11242,21 @@ pub(crate) fn connect() -> GreetingListConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/list/interface.rs' = 'pub trait ListEntryServicePort { fn list(&self, request: ListRequest) -> Result<ListReport, ListError>; }'
-given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListEntryServicePort { super::entry::ListEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/list/entry.rs' = '''
 //! `greeting list` uses its injected workflow.
 
-pub(super) struct ListEntry<U> {
+pub(super) struct ListEntryService<U> {
     operation: U,
 }
 
-impl<U: ListUseCase> ListEntry<U> {
+impl<U: ListUseCase> ListEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntry<U> {
+impl<U: ListUseCase> super::interface::ListEntryServicePort for ListEntryService<U> {
     fn list(&self, request: ListRequest) -> Result<ListReport, ListError> {
         self.operation.list(request)
     }
@@ -11412,21 +11412,21 @@ pub(crate) fn connect() -> GreetingShowConnections {
 mod tests;
 '''
 given.files.'sdk/src/resources/greeting/show/interface.rs' = 'pub trait ShowEntryServicePort { fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>; }'
-given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntry::new(operation) }'
+given.files.'sdk/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::entry::ShowEntryService::new(operation) }'
 given.files.'sdk/src/resources/greeting/show/entry.rs' = '''
 //! `greeting show` uses its injected workflow.
 
-pub(super) struct ShowEntry<U> {
+pub(super) struct ShowEntryService<U> {
     operation: U,
 }
 
-impl<U: ShowUseCase> ShowEntry<U> {
+impl<U: ShowUseCase> ShowEntryService<U> {
     pub(super) fn new(operation: U) -> Self {
         Self { operation }
     }
 }
 
-impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntry<U> {
+impl<U: ShowUseCase> super::interface::ShowEntryServicePort for ShowEntryService<U> {
     fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
         self.operation.show(request)
     }
@@ -11583,7 +11583,7 @@ pub use locate::interface::LocateEntryServicePort;
 compile_error!("TM: export LocateRequest from its public contract");
 '''
 given.files.'api/src/resources/maps/locate/interface.rs' = 'pub trait LocateEntryServicePort { fn locate(&self); }'
-given.files.'api/src/resources/maps/locate/factory.rs' = 'pub(crate) fn new(operation: impl LocateUseCase) -> impl LocateEntryServicePort { super::entry::LocateEntry::new(operation) }'
+given.files.'api/src/resources/maps/locate/factory.rs' = 'pub(crate) fn new(operation: impl LocateUseCase) -> impl LocateEntryServicePort { super::entry::LocateEntryService::new(operation) }'
 given.files.'api/src/resources/maps/locate/entry.rs' = '''
 compile_error!("TM: import the inbound LocateUseCase interface");
 compile_error!("TM: define or import LocateRequest");
@@ -11653,7 +11653,7 @@ use super::interface::{LocateEntryServicePort, LocateInputs};
 use coordinates::interface::LocateUseCase;
 
 pub(crate) fn new(workflow: impl LocateUseCase, inputs: LocateInputs) -> impl LocateEntryServicePort {
-    super::entry::LocateEntry::new(workflow, inputs)
+    super::entry::LocateEntryService::new(workflow, inputs)
 }
 '''
 given.files.'api/src/resources/maps/locate/entry.rs' = '''
@@ -11668,12 +11668,12 @@ pub(super) struct LocateEntry<U: LocateUseCase> {
     inputs: LocateInputs,
 }
 
-impl<U: LocateUseCase> LocateEntry<U> {
+impl<U: LocateUseCase> LocateEntryService<U> {
     pub(super) fn new(workflow: U, inputs: LocateInputs) -> Self {
         Self { workflow, inputs }
     }
 }
-impl<U: LocateUseCase> LocateEntryServicePort for LocateEntry<U> {
+impl<U: LocateUseCase> LocateEntryServicePort for LocateEntryService<U> {
     fn locate(&self, request: LocateRequest) -> Result<LocateReport, LocateError> {
         let checked = std::num::NonZeroU32::try_from(super::schemas::LocateSchema(request.0, self.inputs.origin.0))
             .map_err(|_| LocateError::Zero)?;

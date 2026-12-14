@@ -66,7 +66,7 @@ apps/prism
     └── smoke.rs
 ```
 
-The binary selects each workflow, typed settings and output once. The library exports `factory::new`, the command tree, and the typed startup and command-line values. Its private resource dispatchers keep these choices until the user selects a command. Only that command opens its connections. A refusal during argument parsing opens none.
+The binary selects each workflow, typed settings and output once. The library exports `factory::new`, the command tree, and the typed startup and command-line values. The runner returned by the public factory keeps these choices until the resource tree finishes parsing. The selected command’s match arm owns the setup slot. For a command with clients, call its `connections::connect(&settings)` there, handle a failed connection and pass prepared inputs to `composition::build`. A refusal during argument parsing opens nothing.
 
 ```rust
 // main.rs, after startup has selected the dependencies
@@ -78,7 +78,9 @@ let run = beacon::factory::new(
 run(beacon::resources::CommandLine(std::env::args_os().collect()))
 ```
 
-The public factory returns `impl FnOnce(CommandLine) -> ExitCode`. Each resource dispatches to a command through its own `factory::new`. The command receives only its arguments.
+The public factory returns `impl FnOnce(CommandLine) -> ExitCode`. The command interface owns its parser arguments and service port. The selected composition passes the supplied dependencies to the private command factory. The command receives only its arguments.
+
+The caller supplies the output implementation at construction. Pass a schema value implementing `Display` and `serde::Serialize` to presentation. The output module serializes JSON directly to its stream. Verify exact bytes including the final newline and distinguish a closed pipe from a failed write.
 
 Implement presentation, error remedies, timing, progress, paging and dry-run behavior. Supply the parser and runtime dependencies in the owning crate. Complete the unit, binary, tree, README and installation tests. The tree test writes the required `tests/command_tree/surface.txt` when run with `SNAPSHOTS=overwrite`. The example below injects a caller-owned test output. A CLI that owns a renderer uses the [outbound adapter layout](workflow.md#outbound-port-and-adapter) under `src/outbound/output/adapters/<implementation>/`. The renderer factory returns `impl OutputOutboundPort`.
 
@@ -115,20 +117,20 @@ pub mod lamp {
 
     mod command {
         use super::*;
-        pub(super) struct LightCommand<U, O> {
+        pub(super) struct LightCommandService<U, O> {
             operation: U,
             settings: Settings,
             output: O,
         }
 
-        impl<U: LightUseCase, O: OutputOutboundPort> LightCommand<U, O> {
+        impl<U: LightUseCase, O: OutputOutboundPort> LightCommandService<U, O> {
             pub(super) fn new(operation: U, settings: Settings, output: O) -> Self {
                 Self { operation, settings, output }
             }
 
         }
 
-        impl<U: LightUseCase, O: OutputOutboundPort> LightCommandServicePort for LightCommand<U, O> {
+        impl<U: LightUseCase, O: OutputOutboundPort> LightCommandServicePort for LightCommandService<U, O> {
             fn run(&self, arguments: LightArguments) -> Outcome {
                 if arguments.level.0 > self.settings.maximum.0 {
                     return Outcome::Refused;
@@ -143,7 +145,7 @@ pub mod lamp {
         use super::*;
 
         pub(crate) fn new(operation: impl LightUseCase, settings: Settings, output: impl OutputOutboundPort) -> impl LightCommandServicePort {
-            command::LightCommand::new(operation, settings, output)
+            command::LightCommandService::new(operation, settings, output)
         }
     }
 }

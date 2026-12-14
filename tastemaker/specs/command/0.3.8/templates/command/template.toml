@@ -3,36 +3,28 @@ why = "Only the composition root chooses implementations. The command checks arg
 content = '''
 //! The `{{ resource }} {{ part }}` command.
 {% if scaffold | default(false) %}
-use super::interface::{ {{- part | pascal }}CommandServicePort, Output, Settings, Outcome};
+use super::interface::{ {{- part | pascal }}CommandServicePort, {{ part | pascal }}Arguments, Output, Settings, Outcome};
 compile_error!("TM: import the inbound {{ part | pascal }}UseCase contract");
 
-pub(crate) struct {{ part | pascal }}Arguments {
-    pub(super) input: compile_error!("TM: declare the command arguments and parser"),
-}
-
-pub(super) struct {{ part | pascal }}Command<U: {{ part | pascal }}UseCase> {
+pub(super) struct {{ part | pascal }}CommandService<U: {{ part | pascal }}UseCase> {
     operation: U,
     settings: Settings,
     output: Output,
 }
 
-impl<U: {{ part | pascal }}UseCase> {{ part | pascal }}Command<U> {
+impl<U: {{ part | pascal }}UseCase> {{ part | pascal }}CommandService<U> {
     pub(super) fn new(operation: U, settings: Settings, output: Output) -> Self {
         Self { operation, settings, output }
     }
 }
 
-impl<U: {{ part | pascal }}UseCase> {{ part | pascal }}CommandServicePort for {{ part | pascal }}Command<U> {
+impl<U: {{ part | pascal }}UseCase> {{ part | pascal }}CommandServicePort for {{ part | pascal }}CommandService<U> {
     fn run(&self, arguments: {{ part | pascal }}Arguments) -> Outcome {
         let request = compile_error!("TM: check arguments and self.settings through schemas and report refusals");
         let answer = compile_error!("TM: call self.operation once with the checked request");
         compile_error!("TM: present the answer through self.output and return the outcome")
     }
 }
-{% else %}
-{# Omitting visibility matches both pub and pub(crate). The argument-visibility rule rejects private structs. #}
-#[derive(clap::Args)]
-struct {{ part | pascal }}Arguments;
 {% endif %}
 '''
 
@@ -42,29 +34,16 @@ part = { type = "identifier", from = "directory-name", description = "The comman
 
 [[scenarios]]
 id = 'example-command'
-scenario = 'A command declaring pub(crate) or pub <Part>Arguments passes.'
+scenario = 'A command runs with the arguments from its interface.'
 given.file = 'src/resources/greeting/show/command.rs'
 given.params = { resource = 'greeting', part = 'show' }
 given.files.'src/resources/greeting/show/command.rs' = '''
-//! `greeting show`: checks arguments, calls the workflow and presents the result.
-
-#[derive(clap::Args)]
-pub(crate) struct ShowArguments;
+impl<U: ShowUseCase> ShowCommandServicePort for ShowCommandService<U> {
+    fn run(&self, arguments: ShowArguments) -> Outcome {
+        self.operation.show(arguments.into())
+    }
+}
 '''
-
-[[scenarios]]
-id = 'missing-arguments-struct'
-scenario = 'A command without <Part>Arguments fails.'
-given.file = 'src/resources/greeting/show/command.rs'
-given.params = { resource = 'greeting', part = 'show' }
-given.files.'src/resources/greeting/show/command.rs' = '''
-//! `greeting show`.
-
-pub fn run() {}
-'''
-then.findings = [
-  { rule = 'command#template', path = 'src/resources/greeting/show/command.rs' },
-]
 
 [[scenarios]]
 id = 'file-missing'

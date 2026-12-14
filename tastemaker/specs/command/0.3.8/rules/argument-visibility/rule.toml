@@ -15,12 +15,12 @@ primary = "span"
 message = "The resource cannot access these command arguments."
 help = "Declare the argument struct pub(crate) or pub so the resource enum can carry it."
 [given]
-include = ["command.rs"]
+include = ["interface.rs"]
 
 [[scenarios]]
 id = "resource-visible"
 scenario = "Both public surfaces allow a resource to name its command's arguments."
-given.files."command.rs" = '''
+given.files."interface.rs" = '''
 pub struct ScanArguments;
 pub(crate) struct ReadArguments { pub(super) path: String }
 '''
@@ -28,8 +28,8 @@ pub(crate) struct ReadArguments { pub(super) path: String }
 [[scenarios]]
 id = "local-only"
 scenario = "The resource lives above the command module."
-given.files."command.rs" = '''
+given.files."interface.rs" = '''
 struct ReadArguments;
 pub(super) struct SaveArguments;
 '''
-then.findings = [{ path = "command.rs", line = 1 }, { path = "command.rs", line = 2 }]
+then.findings = [{ path = "interface.rs", line = 1 }, { path = "interface.rs", line = 2 }]

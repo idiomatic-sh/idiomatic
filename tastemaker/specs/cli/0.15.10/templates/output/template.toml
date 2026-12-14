@@ -31,19 +31,9 @@ pub struct FormatSwitch {
 
 compile_error!("TM: bind format, JSON and quiet options to the parser");
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Spacing {
-    Compact,
-    Indented,
-}
-
-pub trait EncodedServicePort: std::fmt::Display {
-    fn json(&self, to: &mut dyn std::io::Write, spacing: Spacing) -> std::io::Result<()>;
-}
-
 pub fn present(
     format: Format,
-    answer: &impl EncodedServicePort,
+    answer: &(impl std::fmt::Display + serde::Serialize),
     outcome: crate::outcome::Outcome,
 ) -> crate::outcome::Outcome {
     compile_error!("TM: render answers, handle write errors and report the outcome")
@@ -64,7 +54,7 @@ pub(crate) struct FormatSwitch;
 {% else -%}
 //! How a command's answer is printed: one `--format` switch, the one place an answer is
 //! written. A command hands over its answer and never knows the format: json is
-//! what its `schemas.rs` writes ([`EncodedServicePort`]), {% if markdown == "offered" %}markdown is its text, and {% endif %}terminal is its text, styled
+//! the serialized schema value, {% if markdown == "offered" %}markdown is its text, and {% endif %}terminal is its text, styled
 //! with anstyle where the answer styles it and written through anstream, which keeps
 //! the styles where stdout takes them: a terminal, unless `--no-color`, `NO_COLOR` or
 //! `CLICOLOR` says otherwise, as cargo, uv and ruff do. The variables are anstream's and
@@ -135,32 +125,12 @@ impl FormatSwitch {
     }
 }
 
-/// How an answer's JSON is spaced: on one line for a program, or indented for a person reading a log.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Spacing {
-    /// One line.
-    Compact,
-    /// Indented, two spaces a level.
-    Indented,
-}
-
-/// An answer a command prints: its text, and its JSON, which the command's own `schemas.rs` writes, the one place its
-/// shape is encoded.
-pub trait EncodedServicePort: std::fmt::Display {
-    /// Writes the answer's JSON to `to`, spaced as `spacing` says.
-    ///
-    /// # Errors
-    ///
-    /// When `to` refuses the bytes, or the answer holds a value JSON cannot write.
-    fn json(&self, to: &mut dyn std::io::Write, spacing: Spacing) -> std::io::Result<()>;
-}
-
 /// Prints `answer` on stdout in `format` and ends the command as `outcome`, or as
 /// [`Outcome::Error`] when stdout refuses it: the answer never reached its reader. A
 /// reader that closed the pipe (`| head`) took what it wanted, so the outcome stands.
 pub fn present(
     format: Format,
-    answer: &impl EncodedServicePort,
+    answer: &(impl std::fmt::Display + serde::Serialize),
     outcome: Outcome,
 ) -> Outcome {
     progress::settle();
@@ -252,7 +222,7 @@ pub fn quiet(arguments: &[std::ffi::OsString]) {
 /// Prints `answer` on stdout in `format`.
 fn print(
     format: Format,
-    answer: &impl EncodedServicePort,
+    answer: &(impl std::fmt::Display + serde::Serialize),
 ) -> std::io::Result<()> {
     if format == Format::Terminal {
         return pager::page(answer);
@@ -260,8 +230,8 @@ fn print(
     let mut stdout = anstream::stdout().lock();
     match format {
         Format::Terminal | Format::Quiet => Ok(()),
-        Format::Json => answer
-            .json(&mut stdout, Spacing::Compact)
+        Format::Json => serde_json::to_writer(&mut stdout, answer)
+            .map_err(std::io::Error::from)
             .and_then(|()| writeln!(stdout)),
 {%- if markdown == "offered" %}
         Format::Markdown => stdout.write_all(markdown(answer).as_bytes()),
@@ -294,7 +264,7 @@ given.params = { markdown = 'offered' }
 given.files.'cli/src/output.rs' = '''
 //! How a command's answer is printed: one `--format` switch, the one place an answer is
 //! written. A command hands over its answer and never knows the format: json is
-//! what its `schemas.rs` writes ([`EncodedServicePort`]), markdown is its text, and terminal is its text, styled
+//! the serialized schema value, markdown is its text, and terminal is its text, styled
 //! with anstyle where the answer styles it and written through anstream, which keeps
 //! the styles where stdout takes them: a terminal, unless `--no-color`, `NO_COLOR` or
 //! `CLICOLOR` says otherwise, as cargo, uv and ruff do. The variables are anstream's and
@@ -363,32 +333,12 @@ impl FormatSwitch {
     }
 }
 
-/// How an answer's JSON is spaced: on one line for a program, or indented for a person reading a log.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Spacing {
-    /// One line.
-    Compact,
-    /// Indented, two spaces a level.
-    Indented,
-}
-
-/// An answer a command prints: its text, and its JSON, which the command's own `schemas.rs` writes, the one place its
-/// shape is encoded.
-pub trait EncodedServicePort: std::fmt::Display {
-    /// Writes the answer's JSON to `to`, spaced as `spacing` says.
-    ///
-    /// # Errors
-    ///
-    /// When `to` refuses the bytes, or the answer holds a value JSON cannot write.
-    fn json(&self, to: &mut dyn std::io::Write, spacing: Spacing) -> std::io::Result<()>;
-}
-
 /// Prints `answer` on stdout in `format` and ends the command as `outcome`, or as
 /// [`Outcome::Error`] when stdout refuses it: the answer never reached its reader. A
 /// reader that closed the pipe (`| head`) took what it wanted, so the outcome stands.
 pub fn present(
     format: Format,
-    answer: &impl EncodedServicePort,
+    answer: &(impl std::fmt::Display + serde::Serialize),
     outcome: Outcome,
 ) -> Outcome {
     progress::settle();
@@ -480,7 +430,7 @@ pub fn quiet(arguments: &[std::ffi::OsString]) {
 /// Prints `answer` on stdout in `format`.
 fn print(
     format: Format,
-    answer: &impl EncodedServicePort,
+    answer: &(impl std::fmt::Display + serde::Serialize),
 ) -> std::io::Result<()> {
     if format == Format::Terminal {
         return pager::page(answer);
@@ -488,8 +438,8 @@ fn print(
     let mut stdout = anstream::stdout().lock();
     match format {
         Format::Terminal | Format::Quiet => Ok(()),
-        Format::Json => answer
-            .json(&mut stdout, Spacing::Compact)
+        Format::Json => serde_json::to_writer(&mut stdout, answer)
+            .map_err(std::io::Error::from)
             .and_then(|()| writeln!(stdout)),
         Format::Markdown => stdout.write_all(markdown(answer).as_bytes()),
     }?;
@@ -508,7 +458,7 @@ scenario = 'The rendered template, with markdown absent, passes.'
 given.files.'cli/src/output.rs' = '''
 //! How a command's answer is printed: one `--format` switch, the one place an answer is
 //! written. A command hands over its answer and never knows the format: json is
-//! what its `schemas.rs` writes ([`EncodedServicePort`]), terminal is its text, styled
+//! the serialized schema value, terminal is its text, styled
 //! with anstyle where the answer styles it and written through anstream, which keeps
 //! the styles where stdout takes them: a terminal, unless `--no-color`, `NO_COLOR` or
 //! `CLICOLOR` says otherwise, as cargo, uv and ruff do. The variables are anstream's and
@@ -575,32 +525,12 @@ impl FormatSwitch {
     }
 }
 
-/// How an answer's JSON is spaced: on one line for a program, or indented for a person reading a log.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Spacing {
-    /// One line.
-    Compact,
-    /// Indented, two spaces a level.
-    Indented,
-}
-
-/// An answer a command prints: its text, and its JSON, which the command's own `schemas.rs` writes, the one place its
-/// shape is encoded.
-pub trait EncodedServicePort: std::fmt::Display {
-    /// Writes the answer's JSON to `to`, spaced as `spacing` says.
-    ///
-    /// # Errors
-    ///
-    /// When `to` refuses the bytes, or the answer holds a value JSON cannot write.
-    fn json(&self, to: &mut dyn std::io::Write, spacing: Spacing) -> std::io::Result<()>;
-}
-
 /// Prints `answer` on stdout in `format` and ends the command as `outcome`, or as
 /// [`Outcome::Error`] when stdout refuses it: the answer never reached its reader. A
 /// reader that closed the pipe (`| head`) took what it wanted, so the outcome stands.
 pub fn present(
     format: Format,
-    answer: &impl EncodedServicePort,
+    answer: &(impl std::fmt::Display + serde::Serialize),
     outcome: Outcome,
 ) -> Outcome {
     progress::settle();
@@ -692,7 +622,7 @@ pub fn quiet(arguments: &[std::ffi::OsString]) {
 /// Prints `answer` on stdout in `format`.
 fn print(
     format: Format,
-    answer: &impl EncodedServicePort,
+    answer: &(impl std::fmt::Display + serde::Serialize),
 ) -> std::io::Result<()> {
     if format == Format::Terminal {
         return pager::page(answer);
@@ -700,8 +630,8 @@ fn print(
     let mut stdout = anstream::stdout().lock();
     match format {
         Format::Terminal | Format::Quiet => Ok(()),
-        Format::Json => answer
-            .json(&mut stdout, Spacing::Compact)
+        Format::Json => serde_json::to_writer(&mut stdout, answer)
+            .map_err(std::io::Error::from)
             .and_then(|()| writeln!(stdout)),
     }?;
     stdout.flush()
@@ -714,7 +644,7 @@ scenario = 'A file may carry more than its template, such as how the product say
 given.files.'cli/src/output.rs' = '''
 //! How a command's answer is printed: one `--format` switch, the one place an answer is
 //! written. A command hands over its answer and never knows the format: json is
-//! what its `schemas.rs` writes ([`EncodedServicePort`]), terminal is its text, styled
+//! the serialized schema value, terminal is its text, styled
 //! with anstyle where the answer styles it and written through anstream, which keeps
 //! the styles where stdout takes them: a terminal, unless `--no-color`, `NO_COLOR` or
 //! `CLICOLOR` says otherwise, as cargo, uv and ruff do. The variables are anstream's and
@@ -781,32 +711,12 @@ impl FormatSwitch {
     }
 }
 
-/// How an answer's JSON is spaced: on one line for a program, or indented for a person reading a log.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Spacing {
-    /// One line.
-    Compact,
-    /// Indented, two spaces a level.
-    Indented,
-}
-
-/// An answer a command prints: its text, and its JSON, which the command's own `schemas.rs` writes, the one place its
-/// shape is encoded.
-pub trait EncodedServicePort: std::fmt::Display {
-    /// Writes the answer's JSON to `to`, spaced as `spacing` says.
-    ///
-    /// # Errors
-    ///
-    /// When `to` refuses the bytes, or the answer holds a value JSON cannot write.
-    fn json(&self, to: &mut dyn std::io::Write, spacing: Spacing) -> std::io::Result<()>;
-}
-
 /// Prints `answer` on stdout in `format` and ends the command as `outcome`, or as
 /// [`Outcome::Error`] when stdout refuses it: the answer never reached its reader. A
 /// reader that closed the pipe (`| head`) took what it wanted, so the outcome stands.
 pub fn present(
     format: Format,
-    answer: &impl EncodedServicePort,
+    answer: &(impl std::fmt::Display + serde::Serialize),
     outcome: Outcome,
 ) -> Outcome {
     progress::settle();
@@ -898,7 +808,7 @@ pub fn quiet(arguments: &[std::ffi::OsString]) {
 /// Prints `answer` on stdout in `format`.
 fn print(
     format: Format,
-    answer: &impl EncodedServicePort,
+    answer: &(impl std::fmt::Display + serde::Serialize),
 ) -> std::io::Result<()> {
     if format == Format::Terminal {
         return pager::page(answer);
@@ -906,8 +816,8 @@ fn print(
     let mut stdout = anstream::stdout().lock();
     match format {
         Format::Terminal | Format::Quiet => Ok(()),
-        Format::Json => answer
-            .json(&mut stdout, Spacing::Compact)
+        Format::Json => serde_json::to_writer(&mut stdout, answer)
+            .map_err(std::io::Error::from)
             .and_then(|()| writeln!(stdout)),
     }?;
     stdout.flush()
@@ -932,7 +842,7 @@ given.params = { markdown = 'offered' }
 given.files.'cli/src/output.rs' = '''
 //! How a command's answer is printed: one `--format` switch, the one place an answer is
 //! written. A command hands over its answer and never knows the format: json is
-//! what its `schemas.rs` writes ([`EncodedServicePort`]), terminal is its text, styled
+//! the serialized schema value, terminal is its text, styled
 //! with anstyle where the answer styles it and written through anstream, which keeps
 //! the styles where stdout takes them: a terminal, unless `NO_COLOR` or `CLICOLOR` says
 //! otherwise, as cargo, uv and ruff do.
@@ -967,31 +877,11 @@ impl FormatSwitch {
     }
 }
 
-/// How an answer's JSON is spaced: on one line for a program, or indented for a person reading a log.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Spacing {
-    /// One line.
-    Compact,
-    /// Indented, two spaces a level.
-    Indented,
-}
-
-/// An answer a command prints: its text, and its JSON, which the command's own `schemas.rs` writes, the one place its
-/// shape is encoded.
-pub trait EncodedServicePort: std::fmt::Display {
-    /// Writes the answer's JSON to `to`, spaced as `spacing` says.
-    ///
-    /// # Errors
-    ///
-    /// When `to` refuses the bytes, or the answer holds a value JSON cannot write.
-    fn json(&self, to: &mut dyn std::io::Write, spacing: Spacing) -> std::io::Result<()>;
-}
-
 /// Prints `answer` on stdout in `format` and ends the command as `outcome`, or as
 /// [`Outcome::Error`] when stdout refuses it: the answer never reached its reader.
 pub fn present(
     format: Format,
-    answer: &impl EncodedServicePort,
+    answer: &(impl std::fmt::Display + serde::Serialize),
     outcome: Outcome,
 ) -> Outcome {
     match print(format, answer) {
@@ -1003,13 +893,13 @@ pub fn present(
 /// Prints `answer` on stdout in `format`.
 fn print(
     format: Format,
-    answer: &impl EncodedServicePort,
+    answer: &(impl std::fmt::Display + serde::Serialize),
 ) -> std::io::Result<()> {
     let mut stdout = anstream::stdout().lock();
     match format {
         Format::Terminal => write!(stdout, "{answer}"),
-        Format::Json => answer
-            .json(&mut stdout, Spacing::Compact)
+        Format::Json => serde_json::to_writer(&mut stdout, answer)
+            .map_err(std::io::Error::from)
             .and_then(|()| writeln!(stdout)),
     }?;
     stdout.flush()
@@ -1033,7 +923,7 @@ scenario = 'The file has no --format switch.'
 given.files.'cli/src/output.rs' = '''
 //! How a command's answer is printed: one `--format` switch, the one place an answer is
 //! written. A command hands over its answer and never knows the format: json is
-//! what its `schemas.rs` writes ([`EncodedServicePort`]), terminal is its text, styled
+//! the serialized schema value, terminal is its text, styled
 //! with anstyle where the answer styles it and written through anstream, which keeps
 //! the styles where stdout takes them: a terminal, unless `NO_COLOR` or `CLICOLOR` says
 //! otherwise, as cargo, uv and ruff do.
@@ -1052,31 +942,11 @@ pub enum Format {
     Json,
 }
 
-/// How an answer's JSON is spaced: on one line for a program, or indented for a person reading a log.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Spacing {
-    /// One line.
-    Compact,
-    /// Indented, two spaces a level.
-    Indented,
-}
-
-/// An answer a command prints: its text, and its JSON, which the command's own `schemas.rs` writes, the one place its
-/// shape is encoded.
-pub trait EncodedServicePort: std::fmt::Display {
-    /// Writes the answer's JSON to `to`, spaced as `spacing` says.
-    ///
-    /// # Errors
-    ///
-    /// When `to` refuses the bytes, or the answer holds a value JSON cannot write.
-    fn json(&self, to: &mut dyn std::io::Write, spacing: Spacing) -> std::io::Result<()>;
-}
-
 /// Prints `answer` on stdout in `format` and ends the command as `outcome`, or as
 /// [`Outcome::Error`] when stdout refuses it: the answer never reached its reader.
 pub fn present(
     format: Format,
-    answer: &impl EncodedServicePort,
+    answer: &(impl std::fmt::Display + serde::Serialize),
     outcome: Outcome,
 ) -> Outcome {
     match print(format, answer) {
@@ -1088,13 +958,13 @@ pub fn present(
 /// Prints `answer` on stdout in `format`.
 fn print(
     format: Format,
-    answer: &impl EncodedServicePort,
+    answer: &(impl std::fmt::Display + serde::Serialize),
 ) -> std::io::Result<()> {
     let mut stdout = anstream::stdout().lock();
     match format {
         Format::Terminal => write!(stdout, "{answer}"),
-        Format::Json => answer
-            .json(&mut stdout, Spacing::Compact)
+        Format::Json => serde_json::to_writer(&mut stdout, answer)
+            .map_err(std::io::Error::from)
             .and_then(|()| writeln!(stdout)),
     }?;
     stdout.flush()
@@ -1120,7 +990,7 @@ scenario = 'The format is not a clap value, so --format cannot parse it.'
 given.files.'cli/src/output.rs' = '''
 //! How a command's answer is printed: one `--format` switch, the one place an answer is
 //! written. A command hands over its answer and never knows the format: json is
-//! what its `schemas.rs` writes ([`EncodedServicePort`]), terminal is its text, styled
+//! the serialized schema value, terminal is its text, styled
 //! with anstyle where the answer styles it and written through anstream, which keeps
 //! the styles where stdout takes them: a terminal, unless `NO_COLOR` or `CLICOLOR` says
 //! otherwise, as cargo, uv and ruff do.
@@ -1155,31 +1025,11 @@ impl FormatSwitch {
     }
 }
 
-/// How an answer's JSON is spaced: on one line for a program, or indented for a person reading a log.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Spacing {
-    /// One line.
-    Compact,
-    /// Indented, two spaces a level.
-    Indented,
-}
-
-/// An answer a command prints: its text, and its JSON, which the command's own `schemas.rs` writes, the one place its
-/// shape is encoded.
-pub trait EncodedServicePort: std::fmt::Display {
-    /// Writes the answer's JSON to `to`, spaced as `spacing` says.
-    ///
-    /// # Errors
-    ///
-    /// When `to` refuses the bytes, or the answer holds a value JSON cannot write.
-    fn json(&self, to: &mut dyn std::io::Write, spacing: Spacing) -> std::io::Result<()>;
-}
-
 /// Prints `answer` on stdout in `format` and ends the command as `outcome`, or as
 /// [`Outcome::Error`] when stdout refuses it: the answer never reached its reader.
 pub fn present(
     format: Format,
-    answer: &impl EncodedServicePort,
+    answer: &(impl std::fmt::Display + serde::Serialize),
     outcome: Outcome,
 ) -> Outcome {
     match print(format, answer) {
@@ -1191,13 +1041,13 @@ pub fn present(
 /// Prints `answer` on stdout in `format`.
 fn print(
     format: Format,
-    answer: &impl EncodedServicePort,
+    answer: &(impl std::fmt::Display + serde::Serialize),
 ) -> std::io::Result<()> {
     let mut stdout = anstream::stdout().lock();
     match format {
         Format::Terminal => write!(stdout, "{answer}"),
-        Format::Json => answer
-            .json(&mut stdout, Spacing::Compact)
+        Format::Json => serde_json::to_writer(&mut stdout, answer)
+            .map_err(std::io::Error::from)
             .and_then(|()| writeln!(stdout)),
     }?;
     stdout.flush()
@@ -1221,7 +1071,7 @@ scenario = 'The module declares no progress module, so the progress line is neve
 given.files.'cli/src/output.rs' = '''
 //! How a command's answer is printed: one `--format` switch, the one place an answer is
 //! written. A command hands over its answer and never knows the format: json is
-//! what its `schemas.rs` writes ([`EncodedServicePort`]), terminal is its text, styled
+//! the serialized schema value, terminal is its text, styled
 //! with anstyle where the answer styles it and written through anstream, which keeps
 //! the styles where stdout takes them: a terminal, unless `--no-color`, `NO_COLOR` or
 //! `CLICOLOR` says otherwise, as cargo, uv and ruff do. The variables are anstream's and
@@ -1283,32 +1133,12 @@ impl FormatSwitch {
     }
 }
 
-/// How an answer's JSON is spaced: on one line for a program, or indented for a person reading a log.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Spacing {
-    /// One line.
-    Compact,
-    /// Indented, two spaces a level.
-    Indented,
-}
-
-/// An answer a command prints: its text, and its JSON, which the command's own `schemas.rs` writes, the one place its
-/// shape is encoded.
-pub trait EncodedServicePort: std::fmt::Display {
-    /// Writes the answer's JSON to `to`, spaced as `spacing` says.
-    ///
-    /// # Errors
-    ///
-    /// When `to` refuses the bytes, or the answer holds a value JSON cannot write.
-    fn json(&self, to: &mut dyn std::io::Write, spacing: Spacing) -> std::io::Result<()>;
-}
-
 /// Prints `answer` on stdout in `format` and ends the command as `outcome`, or as
 /// [`Outcome::Error`] when stdout refuses it: the answer never reached its reader. A
 /// reader that closed the pipe (`| head`) took what it wanted, so the outcome stands.
 pub fn present(
     format: Format,
-    answer: &impl EncodedServicePort,
+    answer: &(impl std::fmt::Display + serde::Serialize),
     outcome: Outcome,
 ) -> Outcome {
     progress::settle();
@@ -1400,7 +1230,7 @@ pub fn quiet(arguments: &[std::ffi::OsString]) {
 /// Prints `answer` on stdout in `format`.
 fn print(
     format: Format,
-    answer: &impl EncodedServicePort,
+    answer: &(impl std::fmt::Display + serde::Serialize),
 ) -> std::io::Result<()> {
     if format == Format::Terminal {
         return pager::page(answer);
@@ -1408,8 +1238,8 @@ fn print(
     let mut stdout = anstream::stdout().lock();
     match format {
         Format::Terminal | Format::Quiet => Ok(()),
-        Format::Json => answer
-            .json(&mut stdout, Spacing::Compact)
+        Format::Json => serde_json::to_writer(&mut stdout, answer)
+            .map_err(std::io::Error::from)
             .and_then(|()| writeln!(stdout)),
     }?;
     stdout.flush()

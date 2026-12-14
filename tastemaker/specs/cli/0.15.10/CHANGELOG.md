@@ -1,6 +1,6 @@
 ## 0.15.10
 
-Require a baseline and a replacement case that exercise the real composition path.
+Require a baseline and a replacement case that exercise the real composition path. Compose only the selected command in the crate factory and keep serialization statically dispatched.
 
 ## 0.15.9
 

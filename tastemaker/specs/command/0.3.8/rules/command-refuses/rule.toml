@@ -1,5 +1,5 @@
-description = "A command's test file holds a `refuses` row: a row of its `CASES` table whose case word is `Word::Refuses`, `Case { name, word: Word::Refuses, input, expect }`. A command owes none when the struct its `run` takes, in the `command.rs` beside the test file, has no field that lacks `#[command(...)]` with the option `flatten` or `#[arg(...)]` with the option `value_enum`: a struct with no fields owes none either."
-why = "The command-test template gives the table and the subject, and the runners and the rows are the author's; `unit-cases` asks for a success row, and this rule requires the input refusal as a row, whose name says what is refused and so cannot be fixed by a template. A command whose every argument field is `#[command(flatten)]` or `#[arg(value_enum)]`, or whose arguments struct has no field at all, takes no input clap does not refuse before `run`, so it has no refusal of its own and owes no row; a field with neither is input the command reads itself. Only the struct named by the type of a parameter of the file's top-level `run` decides (by value or by reference), so another struct in the file neither grants nor costs the exemption; and `flatten` or `value_enum` counts only as an option name, alone between the commas of its own attribute's list, never as an option's value (`help = flatten`), inside a nested list, or under another attribute (`#[serde(flatten)]`). Any other command that genuinely refuses nothing records why with an ignore of this rule at the top of its test file. Read syntactically: a row is the identifier `Refuses` inside the constant named `CASES`, so the runner `fn refuses` and a helper outside the table do not count; the rule reads the fields' attributes, not their types, and the row's word, not what its expectation asserts (`case-expectation` reads that)."
+description = "A command's test file holds a `refuses` row: a row of its `CASES` table whose case word is `Word::Refuses`, `Case { name, word: Word::Refuses, input, expect }`. A command owes none when the struct its `run` takes, in the `interface.rs` beside the test file, has no field that lacks `#[command(...)]` with the option `flatten` or `#[arg(...)]` with the option `value_enum`: a struct with no fields owes none either."
+why = "The command-test template gives the table and the subject, and the runners and the rows are the author's; `unit-cases` asks for a success row, and this rule requires the input refusal as a row, whose name says what is refused and so cannot be fixed by a template. A command whose every argument field is `#[command(flatten)]` or `#[arg(value_enum)]`, or whose arguments struct has no field at all, takes no input clap does not refuse before `run`, so it has no refusal of its own and owes no row; a field with neither is input the command reads itself. Only the struct named by the type of a parameter of the command service port's `run` decides (by value or by reference), so another struct in the file neither grants nor costs the exemption; and `flatten` or `value_enum` counts only as an option name, alone between the commas of its own attribute's list, never as an option's value (`help = flatten`), inside a nested list, or under another attribute (`#[serde(flatten)]`). Any other command that genuinely refuses nothing records why with an ignore of this rule at the top of its test file. Read syntactically: a row is the identifier `Refuses` inside the constant named `CASES`, so the runner `fn refuses` and a helper outside the table do not count; the rule reads the fields' attributes, not their types, and the row's word, not what its expectation asserts (`case-expectation` reads that)."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -31,12 +31,14 @@ let struct-children = select r."child" as "child", l."file" as "file", l."id" as
 let struct-names = select l."child" as "name", l."file" as "file", l."struct" as "struct" from struct-children as l join names as r on l."child" = r."id";
 let struct-name-children = select r."child" as "child", l."file" as "file", l."struct" as "struct" from struct-names as l join "syntax-child" as r on l."name" = r."parent";
 let struct-named = select l."file" as "file", l."struct" as "struct", r."text" as "text" from struct-name-children as l join identifiers as r on l."child" = r."id";
-let top-level = select r."child" as "function" from sources as l join "syntax-child" as r on l."id" = r."parent";
+let ports = select id from "defines" where kind = "trait" and ends_with(name, "CommandServicePort");
+let methods = axis(from=functions, relation="syntax-child", direction=nearest-ancestor, domain=ports);
+let operations = select id as function from methods;
 let function-names = select l."function" as "function", l."child" as "name" from function-children as l join names as r on l."child" = r."id";
 let function-name-children = select r."child" as "child", l."function" as "function" from function-names as l join "syntax-child" as r on l."name" = r."parent";
 let run-words = select * from identifiers where text = "run";
 let run-named = select l."function" as "function" from function-name-children as l join run-words as r on l."child" = r."id";
-let run-functions = select l."function" as "function" from run-named as l join top-level as r on l."function" = r."function";
+let run-functions = select l."function" as "function" from run-named as l join operations as r on l."function" = r."function";
 let run-children = select r."child" as "child" from run-functions as l join "syntax-child" as r on l."function" = r."parent";
 let parameter-lists = select * from tree-nodes where kind = "param-list";
 let run-parameter-lists = select l."child" as "list" from run-children as l join parameter-lists as r on l."child" = r."id";
@@ -59,7 +61,7 @@ let run-type-references = select l."child" as "child" from run-type-segment-chil
 let run-type-reference-children = select r."child" as "child" from run-type-references as l join "syntax-child" as r on l."child" = r."parent";
 let run-type-names = select r."file" as "file", r."text" as "text" from run-type-reference-children as l join identifiers as r on l."child" = r."id";
 let arguments-named = select l."file" as "file", l."struct" as "struct" from struct-named as l join run-type-names as r on l."file" = r."file" and l."text" = r."text";
-let arguments-structs = capture(from=arguments-named, path="file", pattern="{*directory}/command.rs", captures=["directory"]);
+let arguments-structs = capture(from=arguments-named, path="file", pattern="{*directory}/interface.rs", captures=["directory"]);
 let field-list-edges = select r."child" as "child", l."directory" as "directory" from arguments-structs as l join "syntax-child" as r on l."struct" = r."parent";
 let field-lists = select * from tree-nodes where kind = "record-field-list";
 let arguments-field-lists = select l."directory" as "directory", l."child" as "list" from field-list-edges as l join field-lists as r on l."child" = r."id";
@@ -124,11 +126,9 @@ message = "{what}"
 help = "Add a row to the `CASES` table of this command_test.rs with the case word `Word::Refuses`: the command line the command refuses and the outcome it ends with. A command that takes input and genuinely refuses none says why at the top of command_test.rs instead: `// ignore: idiomatic.arch/command/command-refuses - <why this command refuses no input>`."
 
 [given]
-include = ['**/command.rs', '**/command_test.rs']
-files.'src/resources/greeting/show/command.rs' = '''
-pub fn run(name: &str) -> bool {
-    !name.is_empty()
-}
+include = ['**/interface.rs', '**/command_test.rs']
+files.'src/resources/greeting/show/interface.rs' = '''
+pub trait ShowCommandServicePort { fn run(&self, name: &str) -> bool; }
 '''
 files.'src/resources/greeting/show/command_test.rs' = '''
 use crate::cases::{Case, Expect, Word, run};
@@ -361,7 +361,7 @@ then.findings = [
 [[scenarios]]
 id = 'parsed-arguments'
 scenario = 'A command whose every argument field is flatten or value_enum owes no refuses row.'
-given.files.'src/resources/greeting/show/command.rs' = '''
+given.files.'src/resources/greeting/show/interface.rs' = '''
 #[derive(Default, clap::Args)]
 pub struct ShowArguments {
     #[command(flatten)]
@@ -371,27 +371,23 @@ pub struct ShowArguments {
     pub format: Format,
 }
 
-pub fn run(arguments: &ShowArguments) -> bool {
-    arguments.output.format() == arguments.format
-}
+pub trait ShowCommandServicePort { fn run(&self, arguments: &ShowArguments) -> bool; }
 '''
 
 [[scenarios]]
 id = 'unit-arguments'
 scenario = 'A command whose arguments struct has no field owes no refuses row.'
-given.files.'src/resources/greeting/show/command.rs' = '''
+given.files.'src/resources/greeting/show/interface.rs' = '''
 #[derive(Clone, Copy, Debug, clap::Args)]
 pub struct ShowArguments;
 
-pub fn run(arguments: ShowArguments) -> bool {
-    true
-}
+pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> bool; }
 '''
 
 [[scenarios]]
 id = 'free-argument'
 scenario = 'One plain field among flatten fields still owes a refuses row.'
-given.files.'src/resources/greeting/show/command.rs' = '''
+given.files.'src/resources/greeting/show/interface.rs' = '''
 #[derive(Default, clap::Args)]
 pub struct ShowArguments {
     #[command(flatten)]
@@ -401,9 +397,7 @@ pub struct ShowArguments {
     pub name: String,
 }
 
-pub fn run(arguments: &ShowArguments) -> bool {
-    !arguments.name.is_empty()
-}
+pub trait ShowCommandServicePort { fn run(&self, arguments: &ShowArguments) -> bool; }
 '''
 then.findings = [
   { path = 'src/resources/greeting/show/command_test.rs' },
@@ -412,7 +406,7 @@ then.findings = [
 [[scenarios]]
 id = 'option-value'
 scenario = "Flatten or value_enum written as an option's value does not exempt."
-given.files.'src/resources/greeting/show/command.rs' = '''
+given.files.'src/resources/greeting/show/interface.rs' = '''
 #[allow(non_upper_case_globals)]
 const flatten: &str = "Who to greet";
 
@@ -422,9 +416,7 @@ pub struct ShowArguments {
     pub name: String,
 }
 
-pub fn run(arguments: &ShowArguments) -> bool {
-    !arguments.name.is_empty()
-}
+pub trait ShowCommandServicePort { fn run(&self, arguments: &ShowArguments) -> bool; }
 '''
 then.findings = [
   { path = 'src/resources/greeting/show/command_test.rs' },
@@ -433,7 +425,7 @@ then.findings = [
 [[scenarios]]
 id = 'option-value-enum'
 scenario = "Value_enum written as an option's value does not exempt either."
-given.files.'src/resources/greeting/show/command.rs' = '''
+given.files.'src/resources/greeting/show/interface.rs' = '''
 #[allow(non_upper_case_globals)]
 const value_enum: &str = "everyone";
 
@@ -443,9 +435,7 @@ pub struct ListArguments {
     pub name: String,
 }
 
-pub fn run(arguments: &ListArguments) -> bool {
-    !arguments.name.is_empty()
-}
+pub trait ShowCommandServicePort { fn run(&self, arguments: &ListArguments) -> bool; }
 '''
 given.files.'src/resources/greeting/show/command_test.rs' = '''
 use crate::cases::{Case, Expect, Word, run};
@@ -490,7 +480,7 @@ then.findings = [
 [[scenarios]]
 id = 'foreign-attribute'
 scenario = "Flatten under an attribute that is not clap's does not exempt."
-given.files.'src/resources/greeting/show/command.rs' = '''
+given.files.'src/resources/greeting/show/interface.rs' = '''
 #[derive(Default, clap::Args, serde::Deserialize)]
 pub struct ShowArguments {
     /// Who to greet.
@@ -498,9 +488,7 @@ pub struct ShowArguments {
     pub name: String,
 }
 
-pub fn run(arguments: &ShowArguments) -> bool {
-    !arguments.name.is_empty()
-}
+pub trait ShowCommandServicePort { fn run(&self, arguments: &ShowArguments) -> bool; }
 '''
 then.findings = [
   { path = 'src/resources/greeting/show/command_test.rs' },
@@ -509,7 +497,7 @@ then.findings = [
 [[scenarios]]
 id = 'other-struct'
 scenario = "Another struct's plain field does not cost the command its exemption."
-given.files.'src/resources/greeting/show/command.rs' = '''
+given.files.'src/resources/greeting/show/interface.rs' = '''
 #[derive(Default, clap::Args)]
 pub struct ShowArguments {
     #[command(flatten)]
@@ -526,15 +514,13 @@ pub struct OtherArguments {
     pub name: String,
 }
 
-pub fn run(arguments: ShowArguments) -> bool {
-    arguments.output.format() == arguments.format
-}
+pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> bool; }
 '''
 
 [[scenarios]]
 id = 'own-plain-field'
 scenario = "Another struct's flatten field does not exempt a command whose own struct has a plain field."
-given.files.'src/resources/greeting/show/command.rs' = '''
+given.files.'src/resources/greeting/show/interface.rs' = '''
 #[derive(Default, clap::Args)]
 pub struct ShowArguments {
     /// Who to greet.
@@ -548,9 +534,7 @@ pub struct OtherArguments {
     output: crate::output::FormatSwitch,
 }
 
-pub fn run(arguments: &ShowArguments) -> bool {
-    !arguments.name.is_empty()
-}
+pub trait ShowCommandServicePort { fn run(&self, arguments: &ShowArguments) -> bool; }
 '''
 then.findings = [
   { path = 'src/resources/greeting/show/command_test.rs' },

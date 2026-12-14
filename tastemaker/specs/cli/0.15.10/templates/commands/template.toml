@@ -24,31 +24,18 @@ pub fn command() -> compile_error!("TM: supply the parser command type") {
     compile_error!("TM: expose the command tree with global flags, version and support")
 }
 
-enum Resource {
+pub(crate) enum Resource {
 {%- for resource in resources %}
     {{ resource | pascal }}({{ resource }}::{{ resource | pascal }}Command),
 {%- endfor %}
 }
 
 pub(crate) fn run(
+    arguments: CommandLine,
     start: StartDirectory,
     build: BuildIdentity,
-{%- for resource in resources %}
-    dispatch_{{ resource }}: impl FnOnce({{ resource }}::{{ resource | pascal }}Command) -> crate::outcome::Outcome,
-{%- endfor %}
-) -> impl FnOnce(CommandLine) -> std::process::ExitCode {
-    move |arguments| {
-        let command = match run_from(arguments, start, build) {
-            Ok(command) => command,
-            Err(outcome) => return std::process::ExitCode::from(outcome),
-        };
-        let outcome = match command {
-{%- for resource in resources %}
-            Resource::{{ resource | pascal }}(command) => dispatch_{{ resource }}(command),
-{%- endfor %}
-        };
-        std::process::ExitCode::from(outcome)
-    }
+) -> Result<Resource, crate::outcome::Outcome> {
+    run_from(arguments, start, build)
 }
 
 fn run_from(

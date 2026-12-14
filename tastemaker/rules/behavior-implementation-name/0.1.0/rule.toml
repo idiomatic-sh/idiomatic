@@ -241,3 +241,28 @@ then.findings = [
   { path = "demo/src/lake/work.rs", line = 6 },
   { path = "demo/src/lake/work.rs", line = 7 },
 ]
+
+[[scenarios]]
+id = "edge-service-owners"
+scenario = "The CLI command and SDK entry implement service ports through private services."
+given.files.'cli/src/resources/lamp/light/command.rs' = '''
+impl<U: LightUseCase> LightCommandServicePort for LightCommandService<U> {}
+'''
+given.files.'sdk/src/resources/maps/locate/entry.rs' = '''
+impl<U: LocateUseCase> LocateEntryServicePort for LocateEntryService<U> {}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "edge-role-alone"
+scenario = "A command or entry name alone omits the service implementation role."
+given.files.'cli/src/resources/lamp/light/command.rs' = '''
+impl<U: LightUseCase> LightCommandServicePort for LightCommand<U> {}
+'''
+given.files.'sdk/src/resources/maps/locate/entry.rs' = '''
+impl<U: LocateUseCase> LocateEntryServicePort for LocateEntry<U> {}
+'''
+then.findings = [
+  { path = "cli/src/resources/lamp/light/command.rs", line = 1 },
+  { path = "sdk/src/resources/maps/locate/entry.rs", line = 1 },
+]
