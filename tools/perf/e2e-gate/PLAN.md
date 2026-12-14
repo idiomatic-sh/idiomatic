@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Direct numbered-file handoff at the edges · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [b4a4d03fe](https://github.com/idiomatic-sh/idiomatic/commit/b4a4d03fe) on [#924](https://github.com/idiomatic-sh/idiomatic/pull/924). The CLI and SDK now forward the borrowed numbered file directly. Both copies of the six-method fact-source adapter and their eight suppressions are gone. The registry callback also uses a generic type and loses its own suppression. |
+| Contract | NumberedConsumer implementations now accept a possibly unsized borrowed source. This is a source change for downstream implementors. Updated the engine, all nine provider benches, their scaffold and the contract suites. The standard From conversion borrows a concrete source for the file lifetime. The existing registry view uses identity conversion. Arbitrary unsized types outside those forms are unsupported. The registry itself still uses dynamic dispatch. |
+| Review | Opus flagged compatibility and suggested forwarding all fact-source methods via a blanket reference implementation. Dropped the experimental second delivery port after TM identified interface and role violations. Opus checked coherence and lifetimes in the final implementation. All six fact operations have explicit implementations. Both delivery paths now exercise the same consumer, including duplicate delivery rejection and reader reuse. |
+| Local | Strict all-target Clippy passed for language, engine, SDK and CLI, along with 556 unit tests. TM validated 393 assets and the root check passed. All six fresh scaffolds preserved 280 files across regeneration. The 1,590 prior capture pairs and 3,672 positive observations survived. |
+| Workspace | TM found 10,161 violations (13 net cleared since #924, 5,090 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 13 findings and added 0. Suppressions moved from 49 to 40. Nine forbidden suppressions and four operation dependency findings cleared. Seven of the removed ignores covered dynamic dispatch and two covered static domain interfaces. |
+| Remote | [#924](https://github.com/idiomatic-sh/idiomatic/actions/runs/49341602722) was running. Verify this head separately. Continue to replace the remaining erased registration and project boundaries. |
+
 ### Provider service contracts and outbound factories · 2026-12-14
 
 | Evidence | Result |
