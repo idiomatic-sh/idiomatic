@@ -776,8 +776,11 @@ impl<I: Instruments> std::ops::DerefMut for IndexedGuard<'_, I> {
 
 impl<I: Instruments> Drop for IndexedGuard<'_, I> {
     fn drop(&mut self) {
-        *self.built = self.file.built;
-        *self.analysed = self.file.analysed;
+        // An interrupted reader may have marked unfinished stages as ready.
+        if !std::thread::panicking() {
+            *self.built = self.file.built;
+            *self.analysed = self.file.analysed;
+        }
     }
 }
 

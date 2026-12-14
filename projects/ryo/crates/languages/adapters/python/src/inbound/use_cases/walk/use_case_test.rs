@@ -1127,7 +1127,7 @@ fn check_import_targets(
     );
 }
 
-/// A direct reborrow and later lazy fills see the same typed index and semantic progress.
+/// Lazy fills reuse the index and publish progress only when a projection finishes normally.
 #[test]
 fn indexed_views_share_analysis_and_materialize_once() {
     use super::readers::fills::interface::IndexedFileServicePort as _;
@@ -1161,6 +1161,20 @@ fn indexed_views_share_analysis_and_materialize_once() {
         {
             self.0 = self.0.saturating_add(1);
             assert!(file.model.typed.get().is_none());
+            let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut view = file.model.indexed();
+                view.built.flow = PartState::Ready;
+                view.analysed.links = PartState::Ready;
+                panic!("interrupted projection");
+            }));
+            let reason = interrupted.expect_err("the projection must unwind");
+            assert_eq!(
+                reason.downcast_ref::<&str>(),
+                Some(&"interrupted projection")
+            );
+            assert_eq!(file.model.built.flow, PartState::Pending);
+            assert_eq!(file.model.analysed.links, PartState::Pending);
+
             let nodes = {
                 let mut view = file.model.indexed();
                 let direct = view.indexed();
