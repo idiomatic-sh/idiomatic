@@ -173,12 +173,12 @@ fn reuse(
             usize::from(tree.element_count()),
             usize::try_from(last + 1).expect("small tree")
         );
-        if errors == 0 {
-            assert_eq!(
-                kind_of(tree.kind_of(Position::from(1_u32))),
-                Kind::Node(Node::Paragraph)
-            );
-        }
+        let first_child = if errors == 0 {
+            Kind::Node(Node::Paragraph)
+        } else {
+            Kind::Extra(Extra::Error)
+        };
+        assert_eq!(kind_of(tree.kind_of(Position::from(1_u32))), first_child);
         for n in 0..=last {
             let at = Position::from(n);
             assert_eq!(u32::from(tree.parent_of(at)), n.saturating_sub(1));
