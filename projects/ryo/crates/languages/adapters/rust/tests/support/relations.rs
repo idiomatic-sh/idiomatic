@@ -108,6 +108,7 @@ pub(crate) fn item_fixtures() -> Vec<RelationFixture> {
         fixture(Relation::Resolves, resolves::expected()),
         fixture(Relation::Scope, scope::expected()),
         fixture(Relation::StaticCall, static_call::expected()),
+        fixture(Relation::SourceLocation, source_location::expected()),
         fixture(Relation::StaticImport, static_import::expected()),
         fixture(Relation::StringLiteral, string_literal::expected()),
         fixture(Relation::SyntaxError, syntax_error::expected()),
@@ -121,7 +122,6 @@ pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
     fixtures.extend([
         fixture(Relation::SemanticChild, semantic_child::expected()),
         fixture(Relation::SemanticSyntax, semantic_syntax::expected()),
-        fixture(Relation::SourceLocation, source_location::expected()),
         fixture(Relation::SyntaxChild, syntax_child::expected()),
         fixture(Relation::SyntaxTree, syntax_tree::expected()),
     ]);
