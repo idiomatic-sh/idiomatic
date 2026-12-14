@@ -264,6 +264,18 @@ impl Storing {
                 }
             },
             Decision::Cross => (Reuse::Cross(MadeAgain::All), ReadAlone::default()),
+            // Some visits cannot produce reusable records. Comparing a partial set can
+            // mistake an unrecorded change for an unchanged cross-file interface.
+            // Both lists follow corpus order, so coverage needs no sorting or allocation.
+            Decision::Check(places)
+                if places.len() != alone.records.len()
+                    || changed
+                        .iter()
+                        .map(input_path)
+                        .ne(alone.records.iter().map(|record| &record.path)) =>
+            {
+                (Reuse::Whole, ReadAlone::default())
+            }
             Decision::Check(_) => {
                 let manifests: Vec<FilePath> =
                     manifests.iter().map(|each| each.path.clone()).collect();

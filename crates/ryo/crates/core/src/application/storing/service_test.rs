@@ -4,7 +4,8 @@ use super::errors::StoringError;
 use super::service::Storing;
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::render::types::Answering;
-use crate::domain::storing::types::Decision;
+use crate::domain::storing::service::records_from;
+use crate::domain::storing::types::{Decision, ReadAlone};
 use crate::outbound::corpus::fixtures::fake::CorpusFake;
 use crate::outbound::lint_store::fixtures::fake::LintStoreFake;
 use crate::outbound::memory::fixtures::fake::MemoryFake;
@@ -17,10 +18,11 @@ use ryo_values::domain::files::service::input_path;
 use ryo_values::domain::files::types::{CorpusFile, ExecutablePermission, FileBytes};
 use ryo_values::domain::plan_parts::types::QueryText;
 use ryo_values::domain::plans::types::Plan;
+use ryo_values::domain::records::types::Freshness;
 use ryo_values::domain::rule_requests::types::{RuleParameters, RuleSpec};
 use ryo_values::domain::runs::types::RuleId;
 use ryo_values::domain::stored_facts::types::Digest;
-use ryo_values::domain::stores::types::Stored;
+use ryo_values::domain::stores::types::{Crossing, Reuse, Stored, StoredFile, StoredRule};
 use std::sync::Arc;
 
 /// Which port of the listing a row makes fail.
@@ -58,6 +60,19 @@ enum PlanAtRead {
     Rewritten,
 }
 
+/// Which changed inputs produced a reusable record during the preliminary visit.
+#[derive(Clone, Copy, Debug)]
+enum Recorded {
+    /// Both files had the same bytes despite a change to their stamps.
+    Both,
+    /// The second file produced no record.
+    First,
+    /// Neither file produced a record.
+    Neither,
+    /// A duplicate record cannot account for the other changed file.
+    Duplicate,
+}
+
 /// What a row of the cases does.
 #[derive(Clone, Copy, Debug)]
 enum Scenario {
@@ -65,6 +80,8 @@ enum Scenario {
     Listing(Failing),
     /// Writes the store under one plan, then decides a warm run over the same rule id and text under the plan named.
     Rerun(PlanAtRead),
+    /// Compare the preliminary records with the files selected for a cross-file check.
+    Changed(Recorded),
 }
 
 /// What a warm run does with what the store kept.
@@ -168,14 +185,80 @@ fn rerun(at: PlanAtRead) -> Result<Value, Failure> {
     }))
 }
 
+/// A cross-file rule over two edited files. Only complete observations can establish reuse.
+fn changed(recorded: Recorded) -> Result<Value, Failure> {
+    use ryo_values::domain::files::types::{FileSize, Nanoseconds};
+    let mut listing = storing(Failing::Nothing).listing(&Answering::Findings)?;
+    let ids = [RuleId("cross".into())];
+    listing.stored = Stored {
+        rules: vec![StoredRule {
+            rule: RuleId("cross".into()),
+            digest: Digest([1; 16]),
+            crossing: Crossing::Across,
+        }],
+        files: listing
+            .files
+            .iter()
+            .map(|input| StoredFile {
+                executable: ExecutablePermission::Unknown,
+                path: input_path(input).clone(),
+                size: FileSize(4),
+                modified: Nanoseconds(0),
+                digest: Digest([2; 16]),
+                interface: Digest([3; 16]),
+                noted: Digest([4; 16]),
+            })
+            .collect(),
+        ..Stored::default()
+    };
+    let decided = Storing::decision(&Answering::Findings, &listing, &listing.stored.rules);
+    assert_eq!(decided.changed.len(), 2);
+    let mut records = records_from(&listing.stored, &ids).unwrap_or_default();
+    assert_eq!(records.len(), 2);
+    match recorded {
+        Recorded::Both => {}
+        Recorded::First => records.truncate(1),
+        Recorded::Neither => records.clear(),
+        Recorded::Duplicate => {
+            records.truncate(1);
+            records.extend_from_within(..);
+        }
+    }
+    let reuse = Storing::reused(
+        decided,
+        Freshness::AsItWas,
+        ReadAlone {
+            records,
+            ..ReadAlone::default()
+        },
+        &listing,
+        &[],
+        &[],
+        &ids,
+    );
+    assert_eq!(
+        reuse.read_again,
+        [FilePath("a.txt".into()), FilePath("b.txt".into())]
+    );
+    Ok(Answer::Rerun(match reuse.again {
+        Reuse::Whole => {
+            assert_eq!(reuse.records.len(), 0);
+            Kept::Rebuilt
+        }
+        Reuse::Again => Kept::Reused,
+        Reuse::Cross(_) => panic!("identical digests need no cross-file recomputation"),
+    }))
+}
+
 fn subject(scenario: Input) -> Result<Value, Failure> {
     let failing = match scenario {
         Scenario::Listing(failing) => failing,
         Scenario::Rerun(at) => return rerun(at),
+        Scenario::Changed(recorded) => return changed(recorded),
     };
     let listing = storing(failing).listing(&Answering::Findings)?;
     let paths: Vec<&FilePath> = listing.files.iter().map(input_path).collect();
-    let order = if paths.windows(2).all(|pair| pair[0] < pair[1]) {
+    let order = if paths.is_sorted_by(|left, right| left < right) {
         Order::ByPath
     } else {
         Order::Other
@@ -232,6 +315,30 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_store_written_under_the_same_plan_is_used_again"),
         word: Word::Succeeds,
         input: || Scenario::Rerun(PlanAtRead::Same),
+        expect: Expect::Value(Answer::Rerun(Kept::Reused)),
+    },
+    Case {
+        name: CaseName("missing_changed_records_invalidate_cross_file_findings"),
+        word: Word::Succeeds,
+        input: || Scenario::Changed(Recorded::Neither),
+        expect: Expect::Value(Answer::Rerun(Kept::Rebuilt)),
+    },
+    Case {
+        name: CaseName("one_missing_record_invalidates_the_whole_comparison"),
+        word: Word::Succeeds,
+        input: || Scenario::Changed(Recorded::First),
+        expect: Expect::Value(Answer::Rerun(Kept::Rebuilt)),
+    },
+    Case {
+        name: CaseName("equal_record_counts_do_not_prove_path_coverage"),
+        word: Word::Succeeds,
+        input: || Scenario::Changed(Recorded::Duplicate),
+        expect: Expect::Value(Answer::Rerun(Kept::Rebuilt)),
+    },
+    Case {
+        name: CaseName("complete_unchanged_digests_preserve_reuse"),
+        word: Word::Succeeds,
+        input: || Scenario::Changed(Recorded::Both),
         expect: Expect::Value(Answer::Rerun(Kept::Reused)),
     },
 ];
