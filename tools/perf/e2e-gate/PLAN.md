@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Bind Python child classification to the worker · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [9d98eb579](https://github.com/idiomatic-sh/idiomatic/commit/9d98eb579) on [#939](https://github.com/idiomatic-sh/idiomatic/pull/939). The assigns, annotates and static_call readers now receive a classifier constructed with the worker recorder. The node port has direct coverage for indexed lookups and file coordinates. |
+| Review | Opus questioned recorder ownership. A probe configured to require a storage event could not check that storage was silent. Tests now count the classifier independently on worker and storage while comparing each reader’s output with pinned rows. Each runs on the worker and produces zero storage calls. |
+| Local | Python passed strict all-target Clippy and all 149 unit tests. The inventory retained all 936 component operations across 24 packages, 1,590 component and capture pairs and 3,672 positive point checks. The worker and storage proofs run inside the existing case runner. |
+| Remaining | IndexedFile still names the node service. Identifier writing still takes a recorder per call, and label and cell choices remain inside the node implementation. |
+| Workspace | TM found 9,327 violations (33 net cleared since #939, 5,924 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 33 findings and added 0. Suppressions moved from 40 to 40. All 33 removals were in Python, including 19 service contract findings and four per-call dependency findings. |
+| Remote | On [#939](https://github.com/idiomatic-sh/idiomatic/actions/runs/49364454881) the root check passed and Ryo was running. Verify this head separately. |
+
 ### Give typed operator calls public owners for their inputs · 2026-12-14
 
 | Evidence | Result |
