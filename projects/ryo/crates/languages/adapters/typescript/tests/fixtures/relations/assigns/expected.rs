@@ -1,6 +1,6 @@
 // The rows `relations/assigns/input.ts` must give.
 
-use super::super::contract::{AssignsExpectedRow, Expected, expected_rows, file, node, span};
+use super::super::reading::{AssignsExpectedRow, Expected, expected_rows, file, node, span};
 
 /// The rows, in the order the language gives them.
 const ROWS: &[AssignsExpectedRow] = &[AssignsExpectedRow {

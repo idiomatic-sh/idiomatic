@@ -1,6 +1,6 @@
 // The rows `relations/scope/input.ts` must give.
 
-use super::super::contract::{Expected, ScopeExpectedRow, expected_rows, file, node, span};
+use super::super::reading::{Expected, ScopeExpectedRow, expected_rows, file, node, span};
 
 /// The rows, in the order the language gives them.
 const ROWS: &[ScopeExpectedRow] = &[

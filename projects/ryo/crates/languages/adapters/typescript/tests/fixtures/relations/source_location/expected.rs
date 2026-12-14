@@ -1,6 +1,6 @@
 // Reuses the independently pinned static_call/input.ts bytes. Coordinates are derived from those bytes and the pre-change tree reader.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, SourceLocationExpectedRow, expected_rows, file, node, number, span,
 };
 

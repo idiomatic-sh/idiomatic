@@ -1,6 +1,6 @@
 // The rows `relations/pattern_syntax/input.ts` must give.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, PatternSyntaxExpectedRow, expected_rows, file, name, node, number, span,
 };
 

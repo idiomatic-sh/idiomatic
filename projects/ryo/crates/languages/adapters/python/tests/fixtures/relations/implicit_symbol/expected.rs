@@ -1,6 +1,6 @@
 // The builtin inventory comes from the pinned independent CPython standard fixture.
 // Environment origins and introduction versions are distinct from an occurrence's availability.
-use super::super::contract::{
+use super::super::reading::{
     Expected, ImplicitSymbolExpectedRow, expected_rows, file, name, node, number,
 };
 

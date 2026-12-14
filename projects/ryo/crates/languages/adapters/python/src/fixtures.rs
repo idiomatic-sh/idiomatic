@@ -17,7 +17,8 @@ pub(crate) mod syntax_files;
 pub(crate) mod table_laws;
 pub(crate) mod walking;
 
-use contract::{Expected, Fixtures, Unfilled};
+use contract::{Fixtures, Unfilled};
+use reading::Expected;
 
 /// The fixtures of the language.
 #[must_use = "caller inspects the language fixture bundle"]

@@ -1,7 +1,7 @@
 // The malformed signature retains a fully tokenized physical input.
 // Parse invalidity is distinct from incomplete lexical coverage; neither error certifies validity.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, SyntaxErrorExpectedRow, expected_rows, file, name, node, span,
 };
 

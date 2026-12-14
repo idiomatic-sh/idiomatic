@@ -1,6 +1,6 @@
 // Independent full rows include normalized payload and exact literal source identity.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, NumericLiteralExpectedRow, expected_rows, file, name, node, span,
 };
 

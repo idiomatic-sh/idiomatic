@@ -1,6 +1,6 @@
 // An integer expression has a known atomic type; no declaration is required.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, ExpressionTypeExpectedRow, expected_rows, file, name, node, span,
 };
 

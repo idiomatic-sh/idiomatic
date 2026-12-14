@@ -1,6 +1,6 @@
 // The rows `relations/directive/input.ts` must give.
 
-use super::super::contract::{DirectiveExpectedRow, Expected, expected_rows, file, name, span};
+use super::super::reading::{DirectiveExpectedRow, Expected, expected_rows, file, name, span};
 
 /// The rows, in the order the language gives them.
 const ROWS: &[DirectiveExpectedRow] = &[

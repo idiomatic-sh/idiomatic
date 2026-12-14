@@ -1,5 +1,5 @@
 // Canonical validated module-prefix future activation is an explicit feature row.
-use super::super::contract::{CompilerFeatureExpectedRow, Expected, expected_rows, file, name};
+use super::super::reading::{CompilerFeatureExpectedRow, Expected, expected_rows, file, name};
 /// Expected `CompilerFeature` rows for these inputs.
 const ROWS: &[CompilerFeatureExpectedRow] = &[
     CompilerFeatureExpectedRow {

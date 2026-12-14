@@ -11,7 +11,8 @@ pub(crate) mod reading;
 pub(crate) mod relations;
 pub(crate) mod workspaces;
 
-use contract::{Expected, Fixtures, Unfilled};
+use contract::{Fixtures, Unfilled};
+use reading::Expected;
 
 /// The fixtures of the language for unit-test wiring.
 #[must_use = "caller inspects the language fixture bundle"]

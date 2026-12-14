@@ -1,8 +1,8 @@
 //! Pinned typed rows for every TypeScript relation fixture.
 
-use super::contract::Expected;
 #[cfg(not(bless))]
 use super::contract::Unfilled;
+use super::reading::Expected;
 
 mod annotates;
 mod assigns;
@@ -100,7 +100,7 @@ pub(crate) fn named(folder: &str) -> Expected {
         .iter()
         .find(|entry| entry.relation == folder)
         .cloned()
-        .unwrap_or_else(|| panic!("missing typed fixture for {folder}"))
+        .expect("typed reference rows for the selected fixture folder")
 }
 
 #[cfg(not(bless))]

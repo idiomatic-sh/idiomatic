@@ -2,8 +2,8 @@
 
 use super::super::fixtures::contract::{Source, check};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::{FlowMemberExpectedRow, expected_rows, file, node, number};
 use crate::fixtures::contracts::probe;
+use crate::fixtures::reading::{FlowMemberExpectedRow, expected_rows, file, node, number};
 use crate::fixtures::relations;
 use ryo_language::{FactAnswer, FillExtent, FlowMember};
 

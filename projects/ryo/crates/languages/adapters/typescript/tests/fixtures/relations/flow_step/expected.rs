@@ -2,7 +2,7 @@
 // `h`: oxc's block after `return;` holds its unreachable mark at place 0 and `foo();` at place 1. `l`: `break outer;` is
 // break-labeled.
 
-use super::super::contract::{Expected, FlowStepExpectedRow, expected_rows, file, name, node, number};
+use super::super::reading::{Expected, FlowStepExpectedRow, expected_rows, file, name, node, number};
 
 /// The rows, in the order the language gives them.
 const ROWS: &[FlowStepExpectedRow] = &[

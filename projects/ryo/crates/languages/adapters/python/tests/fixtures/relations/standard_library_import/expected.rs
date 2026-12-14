@@ -1,5 +1,5 @@
 // A dotted import keeps the real alias node and full target when its root is standard.
-use super::super::contract::{
+use super::super::reading::{
     Expected, StandardLibraryImportExpectedRow, expected_rows, file, name, node,
 };
 

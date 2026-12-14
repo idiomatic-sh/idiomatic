@@ -1,8 +1,8 @@
 //! Typed Python relation fixtures shared with the conformance suite.
 
-use crate::fixtures::contract::Expected;
 #[cfg(not(bless))]
 use crate::fixtures::contract::Unfilled;
+use crate::fixtures::reading::Expected;
 
 mod annotates;
 mod annotation_evaluation;
@@ -125,7 +125,7 @@ pub(crate) fn named(folder: &str) -> Expected {
         .get_or_init(expected)
         .iter()
         .find(|table| table.relation == folder)
-        .unwrap_or_else(|| panic!("missing Python fixture for {folder}"))
+        .expect("typed reference rows for the selected fixture folder")
         .clone()
 }
 

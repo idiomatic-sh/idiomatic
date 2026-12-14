@@ -45,7 +45,7 @@ pub(crate) fn relation_fixture(folder: &str) -> Expected {
     relations::expected()
         .into_iter()
         .find(|reference| reference.relation == folder)
-        .unwrap_or_else(|| panic!("missing typed fixture for {folder}"))
+        .expect("typed reference rows for the selected fixture folder")
 }
 
 /// The rows each relation read from trees is held to.

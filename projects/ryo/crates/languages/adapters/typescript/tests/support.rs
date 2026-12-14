@@ -3,6 +3,10 @@
 mod allocation;
 mod conformance;
 mod contract;
+
+// The unit and integration modules share the same typed row definitions.
+use self::contract as reading;
+
 mod growth;
 mod numbered;
 mod points;

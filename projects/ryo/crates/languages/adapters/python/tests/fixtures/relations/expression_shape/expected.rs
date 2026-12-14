@@ -1,5 +1,5 @@
 // Two source occurrences share one opaque parsed expression class.
-use super::super::contract::{
+use super::super::reading::{
     Expected, ExpressionShapeExpectedRow, expected_rows, file, node, span,
 };
 /// Expected shape class and source span for each occurrence.

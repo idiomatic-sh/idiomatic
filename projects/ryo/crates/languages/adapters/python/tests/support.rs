@@ -3,6 +3,10 @@
 pub(crate) mod allocation;
 pub(crate) mod conformance;
 pub(crate) mod contract;
+
+// The unit and integration modules share the same typed row definitions.
+use self::contract as reading;
+
 pub(crate) mod numbered;
 pub(crate) mod points;
 pub(crate) mod relations;

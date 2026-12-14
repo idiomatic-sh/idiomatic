@@ -1,6 +1,6 @@
 // The rows `relations/parameter/input.py` must give.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, ParameterExpectedRow, expected_rows, file, name, node, number, span,
 };
 

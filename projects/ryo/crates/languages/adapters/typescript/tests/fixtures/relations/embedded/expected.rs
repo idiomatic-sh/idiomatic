@@ -1,5 +1,5 @@
 // Expected comments from both script blocks in each host. The commented-out script is inert.
-use super::super::contract::{CommentExpectedRow, Expected, expected_rows, file, name, node, span};
+use super::super::reading::{CommentExpectedRow, Expected, expected_rows, file, name, node, span};
 
 /// The rows decoded from the original file coordinates.
 const ROWS: &[CommentExpectedRow] = &[

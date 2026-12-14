@@ -1,6 +1,6 @@
 // An adjacent decoded literal belongs to its f-string; the separate plain string has no owner.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, InterpolatedStringLiteralExpectedRow, expected_rows, file, name, node, span,
 };
 

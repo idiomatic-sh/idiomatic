@@ -2,10 +2,10 @@
 
 use super::super::fixtures::contract::{Source, check};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::{
+use crate::fixtures::contracts::probe;
+use crate::fixtures::reading::{
     SourceLocationExpectedRow, expected_rows, file, node, number, span,
 };
-use crate::fixtures::contracts::probe;
 use crate::fixtures::relations;
 use ryo_language::{FactAnswer, FillExtent, SourceLocation};
 

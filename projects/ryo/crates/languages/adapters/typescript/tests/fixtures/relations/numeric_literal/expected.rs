@@ -1,6 +1,6 @@
 // The rows `relations/numeric_literal/input.ts` must give.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, NumericLiteralExpectedRow, expected_rows, file, name, node, span,
 };
 

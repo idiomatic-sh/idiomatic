@@ -1,5 +1,5 @@
 // Program -> expression statement -> call, with a spelled identifier and two delimiters.
-use super::super::contract::{
+use super::super::reading::{
     Expected, SyntaxChildExpectedRow, expected_rows, file, name, node, number,
 };
 

@@ -1,6 +1,6 @@
 // A read refers to the actual preceding assignment target, not the value literal.
 
-use super::super::contract::{
+use super::super::reading::{
     BindingUseExpectedRow, Expected, expected_rows, file, name, node, span,
 };
 

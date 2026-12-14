@@ -1,6 +1,6 @@
 // The rows `relations/comment/input.py` must give.
 
-use super::super::contract::{
+use super::super::reading::{
     CommentExpectedRow, Expected, expected_rows, file, name, node, span,
 };
 

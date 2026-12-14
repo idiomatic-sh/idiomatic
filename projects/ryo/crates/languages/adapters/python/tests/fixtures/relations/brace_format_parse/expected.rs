@@ -1,5 +1,5 @@
 // One brace selector is parsed and linked to its original string occurrence.
-use super::super::contract::{
+use super::super::reading::{
     BraceFormatParseExpectedRow, Expected, expected_rows, file, name, node, number, span,
 };
 /// Expected `BraceFormatParse` rows for these inputs.

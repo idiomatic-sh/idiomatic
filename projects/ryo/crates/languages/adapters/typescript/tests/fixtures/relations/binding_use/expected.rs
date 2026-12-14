@@ -1,6 +1,6 @@
 // The rows `relations/binding_use/input.ts` must give.
 
-use super::super::contract::{
+use super::super::reading::{
     BindingUseExpectedRow, Expected, expected_rows, file, name, node, span,
 };
 

@@ -1,6 +1,6 @@
 // Keep segment/local/global field order; the malformed middle token contributes no valid-prefix fields.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, RawFormatFieldExpectedRow, expected_rows, file, name, node, number, span,
 };
 

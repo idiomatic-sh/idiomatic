@@ -1,7 +1,7 @@
 // Native projection reuses independently specified native syntax rows.
 // The rows `relations/semantic_syntax/input.ts` must give.
 
-use super::super::contract::{
+use super::super::reading::{
     Expected, SemanticSyntaxExpectedRow, expected_rows, file, name, node, span,
 };
 
