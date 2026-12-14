@@ -4,13 +4,11 @@ use crate::cases::{
     lower_service, pack_rule, parse_modules, sample_kinds, single_pack, worker_rule,
 };
 use crate::lower::errors::PlanError;
-use crate::lower::errors::RuleIdSchemaError;
 use crate::lower::interface::Lower as _;
 use crate::lower::service::{node, step_nodes};
 use crate::lower::types::{
     BaseAlias, BindingNumber, BindingSlice, ContextObservation, ContextValue, EmitSubject,
-    LowerRequest, ObservationProducer, PackAlias, PackPrograms, RuleContext, RuleId, RuleRole,
-    WrittenText,
+    LowerRequest, ObservationProducer, PackAlias, PackPrograms, RuleContext, RuleRole,
 };
 use crate::partition::types::{RuleCut, RuleSlice};
 use ryo_operators::{OperatorCall, PlanNodeId, RuleOrdinal, StepNumber};
@@ -20,22 +18,6 @@ use std::collections::BTreeMap;
 
 #[test]
 fn lower_value_wrappers_round_trip() {
-    let text = WrittenText::from(String::from("alpha"));
-    assert_eq!(text.as_ref(), "alpha");
-    assert_eq!(text.to_string(), "alpha");
-    let rule = RuleId::try_from(text.clone()).expect("non-blank rule id");
-    assert_eq!(rule.to_string(), "alpha");
-    assert_eq!(String::from(text), "alpha");
-    for bad in ["", "   \t\n"] {
-        let err = RuleId::try_from(WrittenText::from(String::from(bad)))
-            .expect_err("blank rule id must be refused");
-        match err {
-            RuleIdSchemaError::Blank => {}
-        }
-        assert!(std::error::Error::source(&err).is_none());
-        assert_eq!(err.to_string(), "a rule id is not blank");
-    }
-
     let subject = EmitSubject::from(String::from("file"));
     assert_eq!(subject.as_ref(), "file");
     assert_eq!(String::from(subject), "file");

@@ -8,7 +8,6 @@ use crate::lower::constants::{
     POINT_PASS_AXES, POINT_PASS_COUNTS, POINT_PASS_SEMIJOINS, POINT_PASS_USES, POINT_TYPING,
     PlanCount, PlanOutcome, PlanPoint, SYNTHETIC_QUERY,
 };
-use crate::lower::errors::RuleIdSchemaError;
 use crate::lower::types::{
     DeclaredShape, PackPrograms, PackRule, RuleContext, RuleId, RuleIdText, RuleRole, WrittenText,
 };
@@ -109,20 +108,6 @@ impl From<PlanOutcome> for OutcomeName {
         match outcome {
             PlanOutcome::Accepted => const { outcome_literal(OUTCOME_ACCEPTED) },
             PlanOutcome::Refused => const { outcome_literal(OUTCOME_REFUSED) },
-        }
-    }
-}
-
-// ignore: idiomatic.arch/validation-at-edges - canonical public kernel checked-value constructor pinned in SDK API
-impl TryFrom<WrittenText> for RuleId {
-    type Error = RuleIdSchemaError;
-
-    fn try_from(value: WrittenText) -> Result<Self, Self::Error> {
-        let text = String::from(value);
-        if text.trim().is_empty() {
-            Err(RuleIdSchemaError::Blank)
-        } else {
-            Ok(Self::from(RuleIdText::from(text)))
         }
     }
 }

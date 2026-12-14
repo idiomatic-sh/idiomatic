@@ -233,6 +233,4 @@ impl_from_pair!(FixedWord, u32);
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FixedNames(pub Vec<NameText<'static>>);
 
-/// Validated fixed-name slice where every entry is non-empty and unique.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CheckedNames<'n>(pub(super) &'n [NameText<'n>]);
+pub use super::schema::CheckedNames;

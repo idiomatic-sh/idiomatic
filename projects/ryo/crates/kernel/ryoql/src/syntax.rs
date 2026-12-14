@@ -4,6 +4,9 @@ pub(crate) mod constants;
 pub(crate) mod constants_test;
 pub mod errors;
 pub mod interface;
+mod schema;
+#[cfg(test)]
+mod schema_test;
 pub mod service;
 #[cfg(test)]
 pub(crate) mod service_test;

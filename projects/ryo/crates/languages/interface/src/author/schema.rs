@@ -1,0 +1,33 @@
+//! Checked spellings for a fixed vocabulary.
+use super::errors::FixedNamesError;
+use super::types::FixedWord;
+use ryo_table::NameText;
+
+/// Validated fixed-name slice where every entry is non-empty and unique.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CheckedNames<'n>(pub(super) &'n [NameText<'n>]);
+
+impl<'n> TryFrom<&'n [NameText<'n>]> for CheckedNames<'n> {
+    type Error = FixedNamesError;
+
+    fn try_from(names: &'n [NameText<'n>]) -> Result<Self, Self::Error> {
+        let mut seen = hashbrown::HashMap::<&str, u32>::with_capacity(names.len());
+        for (index, &name) in names.iter().enumerate() {
+            let place = u32::try_from(index).unwrap_or(u32::MAX);
+            let text: &str = name.into();
+            if text.is_empty() {
+                return Err(FixedNamesError::Empty {
+                    place: FixedWord::from(place),
+                });
+            }
+            if let Some(&first) = seen.get(text) {
+                return Err(FixedNamesError::Twice {
+                    first: FixedWord::from(first),
+                    again: FixedWord::from(place),
+                });
+            }
+            let _prev = seen.insert(text, place);
+        }
+        Ok(Self(names))
+    }
+}

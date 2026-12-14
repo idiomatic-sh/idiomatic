@@ -101,27 +101,8 @@ pub struct CatalogSource<'a> {
     /// Source identifier.
     pub name: &'a QuerySourceId,
 }
-/// A nonblank root and its validated, shared module catalog.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RyoQlQuery(QueryDocuments);
-/// Private field storage of `RyoQlQuery`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct QueryDocuments {
-    /// The root document.
-    pub root: QueryModuleSource,
-    /// Immutable imported documents.
-    pub modules: QueryModuleCatalog,
-}
-impl AsRef<QueryDocuments> for RyoQlQuery {
-    fn as_ref(&self) -> &QueryDocuments {
-        &self.0
-    }
-}
-impl From<QueryDocuments> for RyoQlQuery {
-    fn from(value: QueryDocuments) -> Self {
-        Self(value)
-    }
-}
+pub(crate) use super::schema::QueryDocuments;
+pub use super::schema::RyoQlQuery;
 
 /// What a parameter holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

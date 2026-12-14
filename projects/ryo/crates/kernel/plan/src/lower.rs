@@ -9,6 +9,9 @@ mod errors_test;
 /// Public [`crate::Lower`] trait.
 pub mod interface;
 /// Concrete [`crate::LowerService`] and `StepNodes` helpers.
+mod schema;
+#[cfg(test)]
+mod schema_test;
 pub mod service;
 #[cfg(test)]
 mod service_test;

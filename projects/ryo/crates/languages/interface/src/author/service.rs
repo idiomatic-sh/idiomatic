@@ -14,7 +14,6 @@ use super::concepts::symbol_table::service::SymbolTableService;
 use super::concepts::symbol_table::types::SymbolText;
 use super::concepts::targets::service::TargetsService;
 use super::concepts::trees::service::TreesService;
-use super::errors::FixedNamesError;
 use super::types::{
     ByteSlice, Bytes, CheckedNames, EntryObservation, FixedWord, ManifestName, NameNote,
     ObservedEntries, Why,
@@ -162,12 +161,6 @@ impl FixedWord {
 }
 
 impl<'n> CheckedNames<'n> {
-    /// Wraps a validated fixed-name slice inside the `author` module.
-    #[inline]
-    pub(super) const fn new(names: &'n [NameText<'n>]) -> Self {
-        Self(names)
-    }
-
     /// Borrows the validated fixed-name slice inside the crate.
     #[inline]
     pub(crate) const fn as_slice(self) -> &'n [NameText<'n>] {
@@ -333,32 +326,6 @@ pub const fn assert_within_kind_limit(total: KindOffsetWord) {
         total <= limit,
         "kinds! total vocabulary size exceeds KIND_LIMIT",
     );
-}
-
-// ignore: idiomatic.arch/validation-at-edges - canonical public kernel checked-value constructor for language fixed vocabularies
-impl<'n> TryFrom<&'n [NameText<'n>]> for CheckedNames<'n> {
-    type Error = FixedNamesError;
-
-    fn try_from(names: &'n [NameText<'n>]) -> Result<Self, Self::Error> {
-        let mut seen = hashbrown::HashMap::<&str, u32>::with_capacity(names.len());
-        for (index, &name) in names.iter().enumerate() {
-            let place = u32::try_from(index).unwrap_or(u32::MAX);
-            let text: &str = name.into();
-            if text.is_empty() {
-                return Err(FixedNamesError::Empty {
-                    place: FixedWord::from(place),
-                });
-            }
-            if let Some(&first) = seen.get(text) {
-                return Err(FixedNamesError::Twice {
-                    first: FixedWord::from(first),
-                    again: FixedWord::from(place),
-                });
-            }
-            let _prev = seen.insert(text, place);
-        }
-        Ok(Self::new(names))
-    }
 }
 
 /// Creates the immutable base shared by fact and named-relation dictionaries at link time.
