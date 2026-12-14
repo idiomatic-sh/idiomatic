@@ -61,6 +61,7 @@ fn succeeds() {
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
         crate::domain::scopes::service::ScopesService,
+        ryo_language::DecodedService,
         crate::domain::refinements::factory::new(QuietKit),
     );
     check(&super::factory::new(QuietKit, readers));

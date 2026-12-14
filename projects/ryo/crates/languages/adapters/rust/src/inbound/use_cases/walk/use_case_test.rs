@@ -502,6 +502,7 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
         WithoutFunctionNames,
+        ryo_language::DecodedService,
     );
     let ordinary = walk();
     for (relation, columns, own, expanded, cells, derived) in [
@@ -685,6 +686,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
 #[test]
 fn succeeds() {
     check_path_readers();
+    check_numeric_decoder();
     run(CASES, Word::Succeeds, subject);
 }
 
@@ -865,6 +867,7 @@ fn check_path_readers() {
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
         crate::domain::scopes::service::ScopesService,
+        ryo_language::DecodedService,
     );
     let source = include_str!("../../../../tests/fixtures/relations/reference/input.rs");
     let expected = crate::fixtures::relation_fixture("reference").rows;
@@ -902,4 +905,50 @@ fn check_path_readers() {
     // A single visit translates each local binding and its full target.
     assert_eq!(selected.cells.load(Ordering::Relaxed), 2 * bindings.len());
     assert_eq!(selected.own.load(Ordering::Relaxed), 1);
+}
+
+/// One worker choice controls both the parser's spelling and the reader's exactness.
+fn check_numeric_decoder() {
+    use crate::fixtures::contract::QuietKit;
+    use crate::fixtures::decode::{Cell, RewrittenNumber};
+    use ryo_language::NumericLiteral;
+
+    let decoder = RewrittenNumber::default();
+    let worker = crate::factory::build_worker(
+        QuietKit,
+        crate::domain::language::factory::new(QuietKit),
+        crate::factory::file_view(QuietKit, ryo_language::ElementReadsService),
+        ryo_language::ElementReadsService,
+        ryo_language::CellsService,
+        crate::domain::scopes::service::ScopesService,
+        decoder.clone(),
+    );
+    let source = "fn f(){let n=(0xff_u16,1_0.5f64);}";
+    let ordinary = FillProbe::new(&walk(), QuietKit).read::<NumericLiteral>("n.rs", source);
+    let selected = FillProbe::new(&worker, QuietKit).read::<NumericLiteral>("n.rs", source);
+    assert_eq!(decoder.writes.load(Ordering::Relaxed), 1);
+    assert_eq!(decoder.checks.load(Ordering::Relaxed), 1);
+    let [integer, float] = ordinary.as_slice() else {
+        panic!("two numeric literals")
+    };
+    assert_eq!(
+        integer[1..4],
+        [
+            Cell::Name("integer".into()),
+            Cell::Name("255".into()),
+            Cell::Flag(true)
+        ]
+    );
+    assert_eq!(
+        float[1..4],
+        [
+            Cell::Name("float".into()),
+            Cell::Name("10.5".into()),
+            Cell::Flag(true)
+        ]
+    );
+    let mut expected = ordinary;
+    expected[1][2] = Cell::Name("10.500".into());
+    expected[1][3] = Cell::Flag(false);
+    assert_eq!(selected, expected);
 }

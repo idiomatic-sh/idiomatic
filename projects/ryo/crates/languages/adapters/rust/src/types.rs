@@ -85,3 +85,13 @@ pub(crate) struct RustProjectInputs<
 
 /// Dispatch manifest readers for the Rust project model.
 pub(crate) struct RustManifests;
+
+/// The syntax adapter, its screening declarations and the decoder shared with numeric readers.
+pub(crate) struct RustSyntaxInputs<S, D> {
+    /// Parser bound to the worker.
+    pub(crate) syntax: S,
+    /// Source word coverage declared by the parser.
+    pub(crate) source_words: ryo_language::SourceWords,
+    /// Decode the properties written by this parser.
+    pub(crate) decoded: D,
+}

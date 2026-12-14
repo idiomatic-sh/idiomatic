@@ -189,7 +189,13 @@ impl ryo_language::Decoded for RewrittenText<'_> {
 }
 
 /// A numeric decoder with a distinctive spelling and conservative exactness.
-pub(crate) struct RewrittenNumber;
+#[derive(Clone, Default)]
+pub(crate) struct RewrittenNumber {
+    /// Floats formatted into the syntax tree by this worker.
+    pub(crate) writes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// Exactness checks performed during row extraction.
+    pub(crate) checks: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
 
 impl ryo_language::Decoded for RewrittenNumber {
     fn decoded_at<'e>(
@@ -209,6 +215,9 @@ impl ryo_language::Decoded for RewrittenNumber {
             <&str>::from(ryo_language::DecodedService.binary64_text(bits, buffer)),
             "10.5"
         );
+        let _previous = self
+            .writes
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         "10.500".into()
     }
 
@@ -217,6 +226,9 @@ impl ryo_language::Decoded for RewrittenNumber {
         written: ryo_language::NameText<'_>,
         bits: ryo_language::FloatBits,
     ) -> Flag {
+        let _previous = self
+            .checks
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         assert_eq!(<&str>::from(written), "10.5");
         assert_eq!(u64::from(bits), 10.5_f64.to_bits());
         Flag::Lowered
@@ -229,12 +241,25 @@ impl ryo_language::Decoded for RewrittenNumber {
         property: ryo_language::PropertyId,
     ) -> ryo_language::DecodedText<'e> {
         use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
+        use crate::domain::syntax::{service::kind_bits, types::Kind};
+        use crate::domain::tokens::types::Token;
+        use ryo_language::{DecodedText, ElementReads as _, ElementReadsService};
+        // Preserve actual parser output. Only scripted floats lack their numeric properties.
+        let stored = ryo_language::DecodedService.property_at(elements, at, property);
+        if stored != DecodedText::Unrecorded
+            || !ElementReadsService.children(elements, at).any(|child| {
+                ElementReadsService.kind_at(elements, child)
+                    == kind_bits(Kind::Token(Token::FloatNumber))
+            })
+        {
+            return stored;
+        }
         if property == NUMERIC_KIND {
-            ryo_language::DecodedText::Text("float".into())
+            DecodedText::Text("float".into())
         } else if property == NUMERIC_VALUE {
-            ryo_language::DecodedText::Text("10.500".into())
+            DecodedText::Text("10.500".into())
         } else {
-            ryo_language::DecodedService.property_at(elements, at, property)
+            stored
         }
     }
 }

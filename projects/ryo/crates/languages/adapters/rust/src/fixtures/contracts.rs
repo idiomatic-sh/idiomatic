@@ -49,6 +49,7 @@ where
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
         crate::domain::scopes::service::ScopesService,
+        ryo_language::DecodedService,
     )
 }
 

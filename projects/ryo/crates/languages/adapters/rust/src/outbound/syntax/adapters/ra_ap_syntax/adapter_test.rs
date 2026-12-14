@@ -328,10 +328,47 @@ fn check_numbers(decoded: impl ryo_language::Decoded + Send + Sync + 'static, fl
     );
 }
 
+/// An invalid number contributes no properties, and the next valid number still decodes.
+fn check_invalid_numbers() {
+    use crate::domain::nodes::types::Node;
+    use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
+    use crate::domain::syntax::types::Kind;
+    use ryo_language::PropertyText;
+    for raw in [
+        "0x",
+        "1wrong",
+        "340282366920938463463374607431768211456u128",
+    ] {
+        let source = format!("fn f(){{let x=({raw},7);}}");
+        let (tree, _) = recorded_tree(&source, QuietKit);
+        let literals = positions(&tree)
+            .filter(|at| kind_of(tree.kind_of(*at)) == Kind::Node(Node::Literal))
+            .collect::<Vec<_>>();
+        let [bad, good] = literals[..] else {
+            panic!("expected both literal nodes for {raw}")
+        };
+        for key in [NUMERIC_KIND, NUMERIC_VALUE, NUMERIC_SUFFIX] {
+            assert_eq!(
+                tree.property_of(bad, key),
+                PropertyText::Unrecorded,
+                "{raw}"
+            );
+        }
+        assert_eq!(
+            tree.property_of(good, NUMERIC_VALUE),
+            PropertyText::Recorded("7".into())
+        );
+    }
+}
+
 #[test]
 fn succeeds() {
+    check_invalid_numbers();
     check_numbers(ryo_language::DecodedService, "10.5");
-    check_numbers(crate::fixtures::decode::RewrittenNumber, "10.500");
+    check_numbers(
+        crate::fixtures::decode::RewrittenNumber::default(),
+        "10.500",
+    );
     check(|opaque| super::factory::new(opaque, QuietKit, ryo_language::DecodedService).0);
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

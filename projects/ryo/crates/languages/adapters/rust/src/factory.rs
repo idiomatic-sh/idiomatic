@@ -36,7 +36,7 @@ use crate::outbound::manifest::factory::toml;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::pattern_matching::factory::globset;
 use crate::outbound::repository::factory::native;
-use crate::types::RustProjectInputs;
+use crate::types::{RustProjectInputs, RustSyntaxInputs};
 use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::{Instruments, RootPath};
 
@@ -70,6 +70,7 @@ pub(crate) fn relation_readers<I>(
     elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
     cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
     scopes: impl crate::domain::scopes::interface::Scopes + Copy + Send + Sync + 'static,
+    decoded: impl ryo_language::Decoded + Send + Sync + 'static,
     refinements: impl crate::domain::refinements::interface::RefinementsServicePort<Instruments = I>
     + Clone
     + Send
@@ -98,13 +99,8 @@ where
         refinements,
     );
     let scope_rows = ScopeWriter::new(kit.clone(), view.clone(), elements, cells, scopes);
-    let numbers = numeric_literals::factory::new(
-        kit.clone(),
-        view.clone(),
-        elements,
-        cells,
-        ryo_language::DecodedService,
-    );
+    let numbers =
+        numeric_literals::factory::new(kit.clone(), view.clone(), elements, cells, decoded);
     let syntax =
         crate::domain::syntax_rows::factory::new(kit.clone(), view.clone(), elements, cells);
     Readers {
@@ -338,6 +334,7 @@ where
             elements,
             ryo_language::CellsService,
             crate::domain::scopes::service::ScopesService,
+            ryo_language::DecodedService,
         )
     }
 }
@@ -350,6 +347,7 @@ pub(crate) fn build_worker<I>(
     elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
     cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
     scopes: impl crate::domain::scopes::interface::Scopes + Copy + Send + Sync + 'static,
+    decoded: impl ryo_language::Decoded + Clone + Send + Sync + 'static,
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<
     Instruments = I,
     Scratch = walk::use_case::RustScratch,
@@ -357,12 +355,24 @@ pub(crate) fn build_worker<I>(
 where
     I: Instruments,
 {
-    let syntax = crate::outbound::syntax::adapters::ra_ap_syntax::factory::new(
+    let (syntax, source_words) = crate::outbound::syntax::adapters::ra_ap_syntax::factory::new(
         OpaqueMacros(&OPAQUE_MACROS),
         instruments.clone(),
-        ryo_language::DecodedService,
+        decoded.clone(),
     );
-    worker_with_syntax(instruments, language, view, elements, cells, scopes, syntax)
+    worker_with_syntax(
+        instruments,
+        language,
+        view,
+        elements,
+        cells,
+        scopes,
+        RustSyntaxInputs {
+            syntax,
+            source_words,
+            decoded,
+        },
+    )
 }
 
 /// Bind the selected syntax adapter to the same worker graph as the catalog readers.
@@ -373,10 +383,14 @@ pub(crate) fn worker_with_syntax<I>(
     elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
     cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
     scopes: impl crate::domain::scopes::interface::Scopes + Copy + Send + Sync + 'static,
-    (syntax, source_words): (
+    RustSyntaxInputs {
+        syntax,
+        source_words,
+        decoded,
+    }: RustSyntaxInputs<
         impl SyntaxOutboundPort<I, Scratch = ParserScratch>,
-        ryo_language::SourceWords,
-    ),
+        impl ryo_language::Decoded + Send + Sync + 'static,
+    >,
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<
     Instruments = I,
     Scratch = walk::use_case::RustScratch,
@@ -391,6 +405,7 @@ where
         elements,
         cells,
         scopes,
+        decoded,
         refinements,
     );
     let labels = crate::domain::labels::factory::new(instruments.clone());

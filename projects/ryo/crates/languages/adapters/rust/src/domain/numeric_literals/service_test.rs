@@ -61,7 +61,7 @@ fn subject(raw: Input) -> Value {
         crate::factory::file_view(QuietKit, ElementReadsService),
         ElementReadsService,
         CellsService,
-        RewrittenNumber,
+        RewrittenNumber::default(),
     );
     let piece = crate::scripted_tree!(SourceFile { Literal { FloatNumber(raw) } });
     let (elements, mut symbols, text) = table_of(&piece);

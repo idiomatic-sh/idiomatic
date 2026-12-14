@@ -31,6 +31,7 @@ pub(crate) fn declining_walk() -> impl WalkProviderServicePort {
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
         crate::domain::scopes::service::ScopesService,
+        ryo_language::DecodedService,
     )
 }
 
@@ -90,7 +91,11 @@ where
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
         crate::domain::scopes::service::ScopesService,
-        (FailingSyntax, SourceWords::Undeclared),
+        crate::types::RustSyntaxInputs {
+            syntax: FailingSyntax,
+            source_words: SourceWords::Undeclared,
+            decoded: ryo_language::DecodedService,
+        },
     )
 }
 
