@@ -89,7 +89,7 @@ pub(crate) struct WalkPorts<S, E, N, I, L, F, R, K>
 where
     I: Instruments,
 {
-    /// Grammar vocabulary selected when the provider opens.
+    /// Names in the selected syntax adapter's field-code order, including slot zero.
     pub(crate) fields: K,
     /// Relation readers bound when the worker opens.
     pub(crate) fills: R,

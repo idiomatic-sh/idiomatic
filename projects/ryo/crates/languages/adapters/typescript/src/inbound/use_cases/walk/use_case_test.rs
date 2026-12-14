@@ -43,7 +43,7 @@ enum Given {
 /// Case outcome on success.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Outcome {
-    /// Native verdict followed by the verdict with a replacement recognition port.
+    /// Native and selected verdicts, followed by whether the selected worker produced binding rows.
     Selected(Recognition, Recognition, bool),
     /// Recognition verdict returned by `recognizes` / `uses_project`.
     Recognized(Recognition),

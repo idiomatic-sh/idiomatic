@@ -4,6 +4,7 @@ use super::interface::{Fields as _, OrderedFieldNames as _};
 use super::service::FieldsService;
 use super::types::Field;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use ryo_language::Fillers as _;
 
 /// Scenarios checking field numbering and names.
 #[derive(Clone, Copy, Debug)]
@@ -38,7 +39,9 @@ fn subject(scenario: Scenario) -> bool {
         Scenario::SequentialCodes => {
             let names =
                 super::factory::new(crate::fixtures::contract::QuietKit, FieldsService).names();
-            names.0.len() == FieldsService.fields().count()
+            let published = crate::fixtures::contracts::walk().vocabulary();
+            published.fields == names
+                && names.0.len() == FieldsService.fields().count()
                 && FieldsService.fields().enumerate().all(|(idx, field)| {
                     usize::from(u16::from(FieldsService.field_bits(field))) == idx
                         && names.0.get(idx) == Some(&FieldsService.field_name(field))
