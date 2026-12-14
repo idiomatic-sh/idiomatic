@@ -52,11 +52,12 @@ fn subject(node: Input) -> Value {
         source: ByteSlice::from(b"".as_slice()),
         file: FileId::from(0_u32),
     };
-    definitions(crate::domain::scopes::factory::new(QuietKit)).shape(&tree, Position::from(0_u32))
+    definitions(crate::domain::scope_lookup::factory::new(QuietKit))
+        .shape(&tree, Position::from(0_u32))
 }
 
 fn definitions(
-    scopes: impl crate::domain::scopes::interface::ScopesServicePort + Send + Sync + 'static,
+    scopes: impl crate::domain::scope_lookup::interface::ScopeLookupServicePort + Send + Sync + 'static,
 ) -> impl super::interface::Definitions {
     super::factory::new(
         QuietKit,
@@ -65,22 +66,21 @@ fn definitions(
         crate::domain::assignments::factory::new(
             QuietKit,
             GoNamesService,
-            crate::domain::scopes::factory::new(QuietKit),
+            crate::domain::scope_lookup::factory::new(QuietKit),
         ),
         crate::domain::definitions::types::DeclarationReaders {
-            roles: crate::domain::roles::factory::new(
-                QuietKit,
-                crate::domain::siblings::factory::new(QuietKit),
-            ),
+            fields: crate::domain::fields::factory::new(QuietKit),
             scopes,
-            signatures: crate::domain::signatures::factory::new(QuietKit, GoNamesService),
-            specs: crate::domain::specs::factory::new(QuietKit, GoNamesService),
+            signatures: crate::domain::signature_lookup::factory::new(QuietKit),
+            specs: crate::domain::spec_lookup::factory::new(QuietKit),
         },
     )
 }
 
 #[test]
 fn succeeds() {
+    worker_uses_selected_tokens_for_assignments_and_literals();
+    function_owner_comes_from_supplied_scopes();
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
@@ -101,7 +101,6 @@ impl crate::domain::go_names::interface::StringTokenServicePort for RawStrings {
     }
 }
 
-#[test]
 fn worker_uses_selected_tokens_for_assignments_and_literals() {
     use crate::inbound::use_cases::walk::fixtures::{Reader, all_columns};
     use crate::outbound::syntax::types::SyntaxSource;
@@ -146,9 +145,9 @@ fn worker_uses_selected_tokens_for_assignments_and_literals() {
 /// Give each declaration its own scope, without implementing any row writer.
 struct SelfOwned;
 
-impl crate::domain::scopes::interface::ScopesServicePort for SelfOwned {
-    fn scopeness(&self, _kind: Kind) -> crate::domain::scopes::types::Scopeness {
-        crate::domain::scopes::types::Scopeness::Scope
+impl crate::domain::scope_lookup::interface::ScopeLookupServicePort for SelfOwned {
+    fn scopeness(&self, _kind: Kind) -> crate::domain::scope_lookup::types::Scopeness {
+        crate::domain::scope_lookup::types::Scopeness::Scope
     }
     fn enclosing(
         &self,
@@ -174,7 +173,6 @@ impl crate::domain::scopes::interface::ScopesServicePort for SelfOwned {
     }
 }
 
-#[test]
 fn function_owner_comes_from_supplied_scopes() {
     use crate::fixtures::reading::{position, tree_of, walked};
     let source = b"package p\nfunc f() {}\n";

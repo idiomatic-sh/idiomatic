@@ -60,13 +60,10 @@ fn subject(parent_kind: Input) -> Value {
         QuietKit,
         GoNamesService,
         crate::domain::definitions::types::DeclarationReaders {
-            roles: crate::domain::roles::factory::new(
-                QuietKit,
-                crate::domain::siblings::factory::new(QuietKit),
-            ),
-            scopes: crate::domain::scopes::factory::new(QuietKit),
-            signatures: crate::domain::signatures::factory::new(QuietKit, GoNamesService),
-            specs: crate::domain::specs::factory::new(QuietKit, GoNamesService),
+            fields: crate::domain::fields::factory::new(QuietKit),
+            scopes: crate::domain::scope_lookup::factory::new(QuietKit),
+            signatures: crate::domain::signature_lookup::factory::new(QuietKit),
+            specs: crate::domain::spec_lookup::factory::new(QuietKit),
         },
     );
     (slots.slot_of(&tree, ident), slots.referencing(&tree, ident))

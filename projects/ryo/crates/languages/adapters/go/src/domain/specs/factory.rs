@@ -1,12 +1,13 @@
-//! Bind the worker's specs reader once.
+//! Bind the resolutions projection.
+use crate::domain::go_names::interface::GoNames;
+use crate::domain::spec_lookup::interface::SpecLookupServicePort;
 
 use super::interface::SpecsServicePort;
-use crate::domain::go_names::interface::GoNames;
-
-/// Build the reader with the caller's instruments and syntax services.
+/// Bind syntax lookup and worker measurement together.
 pub(crate) fn new(
     instruments: impl ryo_language::Instruments,
-    names: impl GoNames + Clone + Send + Sync + 'static,
-) -> impl SpecsServicePort + super::interface::WriteResolutions + Clone + Send + Sync + 'static {
-    super::service::SpecsService::new(instruments, names)
+    reader: impl SpecLookupServicePort + Send + Sync + 'static,
+    names: impl GoNames + Send + Sync + 'static,
+) -> impl SpecsServicePort + Send + Sync + 'static {
+    super::service::SpecsService::new(instruments, reader, names)
 }

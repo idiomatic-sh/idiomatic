@@ -4,7 +4,7 @@
 
 use crate::domain::file_view::interface::FileViewServicePort;
 
-use crate::domain::signatures::interface::WriteSignatures;
+use crate::domain::signatures::interface::SignaturesServicePort;
 use ryo_language::FillItem;
 use ryo_language::Parameter;
 
@@ -31,7 +31,7 @@ impl<I, V, R> ParameterItem<I, V, R> {
 impl<
     I: ryo_language::Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
-    R: WriteSignatures + Send + Sync + 'static,
+    R: SignaturesServicePort + Send + Sync + 'static,
 > FillItem for ParameterItem<I, V, R>
 {
     type Instruments = I;
@@ -45,7 +45,7 @@ impl<
             rows: &mut impl ryo_language::Rows<ryo_language::ParameterRow>,
         ) {
             let words = self.views.words(words, file.scratch);
-            self.reader.parameter_rows(&file.tree, &words, rows);
+            for row in self.reader.parameter_rows(&file.tree, &words) { rows.write(row); }
         }
     }
 }

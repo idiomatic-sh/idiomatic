@@ -1,10 +1,11 @@
-//! Bind the worker's scopes reader.
+//! Bind the scope rows projection.
+use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
 
 use super::interface::ScopesServicePort;
-
-/// Measure scope rows with the same worker that locates enclosing scopes.
+/// Bind syntax lookup and worker measurement together.
 pub(crate) fn new(
     instruments: impl ryo_language::Instruments,
-) -> impl ScopesServicePort + super::interface::WriteScopes + Clone + Send + Sync + 'static {
-    super::service::ScopesService::new(instruments)
+    reader: impl ScopeLookupServicePort + Send + Sync + 'static,
+) -> impl ScopesServicePort + Send + Sync + 'static {
+    super::service::ScopesService::new(instruments, reader)
 }

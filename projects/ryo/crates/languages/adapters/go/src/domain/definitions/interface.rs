@@ -2,7 +2,7 @@
 
 use super::types::{Annotation, Assignment, Declaration, DeclarationShape};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use crate::domain::signatures::types::SignatureRefinement;
+use crate::domain::signature_lookup::types::SignatureRefinement;
 use ryo_language::{Position, Rows, Symbol};
 
 /// Operations for extracting Go declarations, type annotations, and string-literal assignments.

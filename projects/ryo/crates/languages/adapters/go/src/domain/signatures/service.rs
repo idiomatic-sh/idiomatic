@@ -1,59 +1,19 @@
 //! Implementation of `SignaturesServicePort`.
 
-use super::constants::{PARAMETER, RECEIVER, RESULT, VARIADIC};
-use super::interface::SignaturesServicePort;
-use super::types::{Callable, Listing, Signature, SignatureParam};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use crate::domain::go_names::interface::GoNames;
 use crate::domain::go_names::types::Unresolved;
 use crate::domain::nodes::types::Node;
+use crate::domain::signature_lookup::constants::{PARAMETER, RECEIVER, RESULT, VARIADIC};
+use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
+use crate::domain::signature_lookup::types::{Listing, SignatureParam};
 use crate::domain::syntax::service::word;
-use crate::domain::syntax::service::{child, children, first_token_text, kind, nodes, parent};
+use crate::domain::syntax::service::{child, first_token_text, kind, nodes, parent};
 use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
 use crate::domain::syntax::types::Kind;
-use crate::domain::tokens::types::Token;
 use ryo_language::NameText;
 use ryo_language::TreeRead as _;
 use ryo_language::{Count, Integer, ParameterKind, Position};
-
-/// Whether the list at `list` is written between brackets: the type parameters of a function or a type.
-fn bracketed(
-    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-    list: Position,
-) -> Option<Position> {
-    children(tree, list)
-        .next()
-        .filter(|first| kind(tree, *first) == Kind::Token(Token::Lbrack))
-}
-
-/// The parts of the function type at `function_type`.
-fn of_type(
-    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-    function_type: Position,
-) -> Signature {
-    let named = nodes(tree, function_type).any(|each| kind(tree, each) == Kind::Node(Node::Ident));
-    let mut found = Signature::default();
-    let mut passed = false;
-    for each in nodes(tree, function_type) {
-        if kind(tree, each) == Kind::Node(Node::Ident) {
-            found.name = Some(each);
-            passed = true;
-            continue;
-        }
-        if kind(tree, each) == Kind::Node(Node::FieldList) {
-            if named && !passed {
-                found.receiver = Some(each);
-            } else if bracketed(tree, each).is_some() {
-                found.type_parameters = Some(each);
-            } else if found.parameters.is_none() {
-                found.parameters = Some(each);
-            } else {
-                found.results = Some(each);
-            }
-        }
-    }
-    found
-}
 
 /// How many nodes a field holds: all its names, and then their type.
 fn held(tree: &WalkedTree<'_, impl ryo_language::Instruments>, field: Position) -> Count {
@@ -75,152 +35,27 @@ fn place(before: Count, offset: Count) -> Integer {
     Integer::from(i64::try_from(usize::from(before) + usize::from(offset)).unwrap_or(i64::MAX))
 }
 
-impl<I: ryo_language::Instruments, N: GoNames> SignaturesServicePort for SignaturesService<I, N> {
-    fn signature(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        function: Position,
-    ) -> Signature {
-        let Some(function_type) =
-            nodes(tree, function).find(|each| kind(tree, *each) == Kind::Node(Node::FuncType))
-        else {
-            return Signature::default();
-        };
-        let mut found = of_type(tree, function_type);
-        found.body = child(tree, function, Kind::Node(Node::BlockStmt));
-        found
-    }
-
-    fn listing(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        list: Position,
-    ) -> Option<Listing> {
-        let holder = parent(tree, list);
-        match kind(tree, holder) {
-            Kind::Node(Node::StructType) => Some(Listing::Members),
-            Kind::Node(Node::InterfaceType) => Some(Listing::Methods),
-            Kind::Node(Node::TypeSpec) => Some(Listing::TypeParameters),
-            Kind::Node(Node::FuncType) => {
-                let parts = of_type(tree, holder);
-                [
-                    (parts.receiver, Listing::Receiver),
-                    (parts.type_parameters, Listing::TypeParameters),
-                    (parts.parameters, Listing::Parameters),
-                    (parts.results, Listing::Results),
-                ]
-                .into_iter()
-                .find(|(place, _)| *place == Some(list))
-                .map(|(_, listing)| listing)
-            }
-            Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
-        }
-    }
-
-    fn callable(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        list: Position,
-    ) -> Option<Callable> {
-        let function_type = parent(tree, list);
-        if kind(tree, function_type) != Kind::Node(Node::FuncType) {
-            return None;
-        }
-        let holder = parent(tree, function_type);
-        match kind(tree, holder) {
-            Kind::Node(Node::FuncDecl | Node::FuncLit) => Some(Callable { callable: holder }),
-            Kind::Node(Node::Field)
-                if self.listing(tree, parent(tree, holder)) == Some(Listing::Methods) =>
-            {
-                Some(Callable { callable: holder })
-            }
-            Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
-        }
-    }
-}
-
-/// Worker-bound reader for signatures.
-#[derive(Clone, Debug)]
-pub(super) struct SignaturesService<I, N> {
-    /// Recorder selected at worker construction.
+/// Project rows using the worker's chosen reader.
+#[derive(Clone)]
+pub(super) struct SignaturesService<I, R, N> {
+    /// Recorder for delivery through the last row.
     instruments: I,
-    /// Worker-selected names.
+    /// Syntax lookup.
+    reader: R,
+    /// Name resolution.
     names: N,
 }
-impl<I: ryo_language::Instruments, N> SignaturesService<I, N> {
-    /// Bind this reader once for the worker.
-    pub(super) const fn new(instruments: I, names: N) -> Self {
-        Self { instruments, names }
-    }
-}
-impl<I: ryo_language::Instruments, N: GoNames> super::interface::WriteSignatures
-    for SignaturesService<I, N>
+impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNames>
+    SignaturesService<I, R, N>
 {
-    fn function_rows(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
-        rows: &mut impl ryo_language::Rows<ryo_language::FunctionRow>,
-    ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SignatureWriter.function_rows)
-            )));
-        for &at in tree
-            .table
-            .ids_of_kind(kind_bits(Kind::Node(Node::FuncDecl)))
-        {
-            let Some(identifier) = self.signature(tree, at).name else {
-                continue;
-            };
-            let Some(name) = self.names.name_of(tree, words, identifier) else {
-                continue;
-            };
-            rows.write(ryo_language::FunctionRow {
-                id: node_cell(tree, at),
-                name,
-                file: tree.file,
-                span: span_of(tree, at),
-            });
+    /// Bind once per worker.
+    pub(super) const fn new(instruments: I, reader: R, names: N) -> Self {
+        Self {
+            instruments,
+            reader,
+            names,
         }
-        self.instruments.leave(start, &[]);
     }
-    fn parameter_rows(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
-        rows: &mut impl ryo_language::Rows<ryo_language::ParameterRow>,
-    ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SignatureWriter.parameter_rows)
-            )));
-        for &at in tree.table.ids_of_kind(kind_bits(Kind::Node(Node::Field))) {
-            for parameter in self.parameters(tree, words, at) {
-                let refinement = word(words, NameText::from(parameter.word.0));
-                rows.write(ryo_language::ParameterRow {
-                    id: node_cell(tree, parameter.named),
-                    kind: parameter.kind,
-                    refinement,
-                    name: parameter.name,
-                    ordinal: parameter.ordinal,
-                    owner: node_cell(tree, parameter.callable),
-                    file: tree.file,
-                    span: span_of(tree, parameter.named),
-                });
-            }
-        }
-        self.instruments.leave(start, &[]);
-    }
-}
-
-impl<I: ryo_language::Instruments, N: GoNames> SignaturesService<I, N> {
     /// Read the parameters for this declaration.
     fn parameters<'a>(
         &'a self,
@@ -229,7 +64,10 @@ impl<I: ryo_language::Instruments, N: GoNames> SignaturesService<I, N> {
         field: Position,
     ) -> impl Iterator<Item = SignatureParam> + 'a {
         let list = parent(tree, field);
-        let listed = self.listing(tree, list).zip(self.callable(tree, list));
+        let listed = self
+            .reader
+            .listing(tree, list)
+            .zip(self.reader.callable(tree, list));
         let declared = named(tree, field);
         let declared_len = usize::from(declared);
         let rows = match listed.map(|(listing, _)| listing) {
@@ -276,5 +114,64 @@ impl<I: ryo_language::Instruments, N: GoNames> SignaturesService<I, N> {
                 callable: callable.callable,
             })
         })
+    }
+}
+
+impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNames>
+    super::interface::SignaturesServicePort for SignaturesService<I, R, N>
+{
+    fn function_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+    ) -> impl Iterator<Item = ryo_language::FunctionRow> + 'a {
+        let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(SignatureWriter.function_rows)
+        )));
+        tree.table
+            .ids_of_kind(kind_bits(Kind::Node(Node::FuncDecl)))
+            .iter()
+            .filter_map(move |&at| {
+                let _span = &measurement;
+                let identifier = self.reader.signature(tree, at).name?;
+                let name = self.names.name_of(tree, words, identifier)?;
+                Some(ryo_language::FunctionRow {
+                    id: node_cell(tree, at),
+                    name,
+                    file: tree.file,
+                    span: span_of(tree, at),
+                })
+            })
+    }
+    fn parameter_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+    ) -> impl Iterator<Item = ryo_language::ParameterRow> + 'a {
+        let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(SignatureWriter.parameter_rows)
+        )));
+        tree.table
+            .ids_of_kind(kind_bits(Kind::Node(Node::Field)))
+            .iter()
+            .flat_map(move |&at| self.parameters(tree, words, at))
+            .map(move |parameter| {
+                let _span = &measurement;
+                let refinement = word(words, NameText::from(parameter.word.0));
+                ryo_language::ParameterRow {
+                    id: node_cell(tree, parameter.named),
+                    kind: parameter.kind,
+                    refinement,
+                    name: parameter.name,
+                    ordinal: parameter.ordinal,
+                    owner: node_cell(tree, parameter.callable),
+                    file: tree.file,
+                    span: span_of(tree, parameter.named),
+                }
+            })
     }
 }

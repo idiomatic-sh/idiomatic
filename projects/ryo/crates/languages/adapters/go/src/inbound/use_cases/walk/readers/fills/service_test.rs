@@ -2,7 +2,7 @@
 
 use super::interface::FillsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::definitions::types::DeclarationReaders;
+use crate::domain::definitions::types::{DeclarationReaders, TraversalRows};
 use crate::domain::go_names::service::GoNamesService;
 use crate::domain::relations::collections::relations::fixtures::contract;
 use crate::fixtures::contract::QuietKit;
@@ -57,6 +57,28 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    supplied_readers_own_their_clocks();
+    measured_dispatch();
+
+    let traversal = DeclarationReaders {
+        fields: crate::domain::fields::factory::new(QuietKit),
+        scopes: crate::domain::scope_lookup::factory::new(QuietKit),
+        signatures: crate::domain::signature_lookup::factory::new(QuietKit),
+        specs: crate::domain::spec_lookup::factory::new(QuietKit),
+    };
+    let rows = TraversalRows {
+        scopes: crate::domain::scopes::factory::new(QuietKit, traversal.scopes.clone()),
+        signatures: crate::domain::signatures::factory::new(
+            QuietKit,
+            traversal.signatures.clone(),
+            GoNamesService,
+        ),
+        resolutions: crate::domain::specs::factory::new(
+            QuietKit,
+            traversal.specs.clone(),
+            GoNamesService,
+        ),
+    };
     let readers = crate::factory::relation_readers(
         &QuietKit,
         &|| GoNamesService,
@@ -64,21 +86,13 @@ fn succeeds() {
         crate::domain::file_view::factory::new(QuietKit, |file, at| {
             ryo_language::CellsService.node_id(file, at)
         }),
-        DeclarationReaders {
-            scopes: crate::domain::scopes::factory::new(QuietKit),
-            signatures: crate::domain::signatures::factory::new(QuietKit, GoNamesService),
-            specs: crate::domain::specs::factory::new(QuietKit, GoNamesService),
-            roles: crate::domain::roles::factory::new(
-                QuietKit,
-                crate::domain::siblings::factory::new(QuietKit),
-            ),
-        },
+        traversal,
+        rows,
     );
     check(&super::factory::new(QuietKit, readers));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
-#[test]
 fn measured_dispatch() {
     let point = ryo_replay::PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
@@ -97,7 +111,6 @@ fn measured_dispatch() {
     assert_eq!(usize::from(sample.rows), 3);
 }
 
-#[test]
 fn supplied_readers_own_their_clocks() {
     use crate::inbound::use_cases::walk::fixtures::Reader;
     use ryo_language::{Function, Parameter, Resolves, Scope};
@@ -113,23 +126,37 @@ fn supplied_readers_own_their_clocks() {
         env!("CARGO_CRATE_NAME"),
         "::domain::specs::service::ResolutionWriter.resolves_rows"
     ));
+
+    let traversal = DeclarationReaders {
+        fields: crate::domain::fields::factory::new(QuietKit),
+        scopes: crate::domain::scope_lookup::factory::new(QuietKit),
+        signatures: crate::domain::signature_lookup::factory::new(QuietKit),
+        specs: crate::domain::spec_lookup::factory::new(QuietKit),
+    };
+    let rows = TraversalRows {
+        scopes: crate::domain::scopes::factory::new(scopes.worker(), traversal.scopes.clone()),
+        signatures: crate::domain::signatures::factory::new(
+            signatures.worker(),
+            traversal.signatures.clone(),
+            GoNamesService,
+        ),
+        resolutions: crate::domain::specs::factory::new(
+            specs.worker(),
+            traversal.specs.clone(),
+            GoNamesService,
+        ),
+    };
     let worker = crate::factory::build_worker(
         QuietKit,
         crate::domain::language::factory::new(QuietKit),
         || GoNamesService,
         || GoNamesService,
-        DeclarationReaders {
-            scopes: crate::domain::scopes::factory::new(scopes.worker()),
-            signatures: crate::domain::signatures::factory::new(
-                signatures.worker(),
-                GoNamesService,
-            ),
-            specs: crate::domain::specs::factory::new(specs.worker(), GoNamesService),
-            roles: crate::domain::roles::factory::new(
-                QuietKit,
-                crate::domain::siblings::factory::new(QuietKit),
-            ),
-        },
+        traversal,
+        rows,
+        crate::domain::roles::factory::new(
+            QuietKit,
+            crate::domain::siblings::factory::new(QuietKit),
+        ),
     );
     let reader = Reader::new(worker, QuietKit);
     let input = "package p\ntype T int\nvar x T\nfunc f(a int) {}\n";

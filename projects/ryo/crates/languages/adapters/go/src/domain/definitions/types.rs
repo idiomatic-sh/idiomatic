@@ -1,6 +1,6 @@
 //! The types of the `definitions` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use crate::domain::signatures::types::SignatureRefinement;
+use crate::domain::signature_lookup::types::SignatureRefinement;
 use ryo_language::{DeclarationKind, Position};
 
 /// What the element a reader is given declares, by its kind: the readers branch on it.
@@ -90,11 +90,21 @@ pub(crate) struct Assignment {
 #[derive(Clone, Debug)]
 pub(crate) struct DeclarationReaders<R, C, H, P> {
     /// Parameter names and field types.
-    pub(crate) roles: R,
+    pub(crate) fields: R,
     /// Owners of the current declaration.
     pub(crate) scopes: C,
     /// Callable and parameter-list classification.
     pub(crate) signatures: H,
     /// Bindings in a declaration specification.
     pub(crate) specs: P,
+}
+
+/// Worker projections that stream scope, signature and name-resolution rows.
+pub(crate) struct TraversalRows<S, F, W> {
+    /// File and function scope rows.
+    pub(crate) scopes: S,
+    /// Function and parameter rows.
+    pub(crate) signatures: F,
+    /// References resolved to their bindings.
+    pub(crate) resolutions: W,
 }

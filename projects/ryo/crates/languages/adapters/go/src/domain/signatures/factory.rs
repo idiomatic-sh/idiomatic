@@ -1,13 +1,13 @@
-//! Bind the worker's signatures reader once.
+//! Bind the signature rows projection.
+use crate::domain::go_names::interface::GoNames;
+use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
 
 use super::interface::SignaturesServicePort;
-use crate::domain::go_names::interface::GoNames;
-
-/// Build the reader with the caller's instruments and syntax services.
+/// Bind syntax lookup and worker measurement together.
 pub(crate) fn new(
     instruments: impl ryo_language::Instruments,
+    reader: impl SignatureLookupServicePort + Clone + Send + Sync + 'static,
     names: impl GoNames + Clone + Send + Sync + 'static,
-) -> impl SignaturesServicePort + super::interface::WriteSignatures + Clone + Send + Sync + 'static
-{
-    super::service::SignaturesService::new(instruments, names)
+) -> impl SignaturesServicePort + Clone + Send + Sync + 'static {
+    super::service::SignaturesService::new(instruments, reader, names)
 }

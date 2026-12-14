@@ -10,7 +10,7 @@ pub(crate) fn new(
     names: impl GoNames + Send + Sync + 'static,
     tokens: impl StringTokenServicePort + Send + Sync + 'static,
     decoder: impl DecodeStrings + Send + Sync + 'static,
-    scopes: impl crate::domain::scopes::interface::ScopesServicePort + Send + Sync + 'static,
+    scopes: impl crate::domain::scope_lookup::interface::ScopeLookupServicePort + Send + Sync + 'static,
 ) -> impl WriteNames + Send + Sync + 'static {
     super::service::NameWriter::new(instruments, names, tokens, decoder, scopes)
 }

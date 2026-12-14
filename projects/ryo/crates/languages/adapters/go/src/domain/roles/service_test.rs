@@ -1,11 +1,12 @@
 //! Tests for `RolesService`.
 
-use super::interface::{ClassifyRoles, RolesServicePort};
+use super::interface::RolesServicePort;
 use super::types::AstField;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+
 use crate::domain::{nodes::types::Node, syntax::types::Kind};
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::reading::{position, tree_of, walked};
+
 use ryo_language::Fillers as _;
 use strum::IntoEnumIterator as _;
 
@@ -73,19 +74,9 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
-fn check(service: &(impl RolesServicePort + ClassifyRoles)) {
+fn check(service: &impl RolesServicePort) {
     use crate::domain::syntax::interface::Output as _;
     use ryo_language::{ByteSlice, Count, FieldCode, NameText, Offset, Position, TreeRead as _};
-    let source = b"package p\nfunc f(a, b int) {}\n";
-    let table = tree_of(source);
-    let tree = walked(&table, source);
-    let node = |kind, i| position(&tree, Kind::Node(kind), i);
-    let field = node(Node::Field, 0);
-    assert_eq!(service.field_type(&tree, field), Some(node(Node::Ident, 4)));
-    assert_eq!(
-        service.field_names(&tree, field).collect::<Vec<_>>(),
-        [node(Node::Ident, 2), node(Node::Ident, 3)]
-    );
     assert_eq!(
         service.field_bits(AstField::TypeParams),
         FieldCode::from(70_u16)
@@ -113,7 +104,11 @@ fn check(service: &(impl RolesServicePort + ClassifyRoles)) {
     out.leave(Offset::from(1_u32));
     out.leave(Offset::from(1_u32));
     assert_eq!(
-        service.classify(&mut builder, ByteSlice::from(b"x".as_slice()), tree.file),
+        service.classify(
+            &mut builder,
+            ByteSlice::from(b"x".as_slice()),
+            ryo_language::FileId::from(7_u32)
+        ),
         Count::from(2_usize)
     );
     assert_eq!(

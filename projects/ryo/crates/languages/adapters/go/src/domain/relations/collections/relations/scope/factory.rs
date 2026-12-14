@@ -5,7 +5,7 @@ use ryo_language::FillItem;
 /// Bind the worker's reader for this relation.
 pub(crate) fn new<I>(
     instruments: I,
-    scopes: impl crate::domain::scopes::interface::WriteScopes + Send + Sync + 'static,
+    scopes: impl crate::domain::scopes::interface::ScopesServicePort + Send + Sync + 'static,
 ) -> impl for<'a> FillItem<Instruments = I, Relation = ryo_language::Scope, File<'a> = GoFile<'a, I>>
 + Send
 + Sync

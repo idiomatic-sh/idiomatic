@@ -5,7 +5,7 @@ use super::types::Operator;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::go_names::interface::StringTokenServicePort;
 use crate::domain::nodes::types::Node;
-use crate::domain::scopes::interface::ScopesServicePort;
+use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
 use crate::domain::syntax::service::{before, kind, nodes, tokens};
 use crate::domain::syntax::types::{Kind, SiblingOrder};
 use crate::domain::tokens::types::Token;
@@ -95,7 +95,7 @@ impl<I, T, C> StatementWriter<I, T, C> {
         }
     }
 }
-impl<I: ryo_language::Instruments, T: StringTokenServicePort, C: ScopesServicePort>
+impl<I: ryo_language::Instruments, T: StringTokenServicePort, C: ScopeLookupServicePort>
     super::interface::WriteStatements for StatementWriter<I, T, C>
 {
     fn statement_rows(

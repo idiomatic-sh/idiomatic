@@ -12,17 +12,17 @@ use super::types::{
 use crate::domain::assignments::interface::{Assignments as _, WriteStatements};
 use crate::domain::assignments::service::AssignmentsService;
 use crate::domain::definitions::types::DeclarationReaders;
+use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use crate::domain::go_names::interface::{GoNames, StringTokenServicePort};
 use crate::domain::go_names::types::Blankness;
 use crate::domain::nodes::types::Node;
-use crate::domain::roles::interface::RolesServicePort;
-use crate::domain::scopes::interface::ScopesServicePort;
-use crate::domain::signatures::constants::{PARAMETER, RECEIVER, RESULT, VARIADIC};
-use crate::domain::signatures::interface::SignaturesServicePort;
-use crate::domain::signatures::types::{Listing, SignatureRefinement};
-use crate::domain::specs::interface::SpecsServicePort;
-use crate::domain::specs::types::{Declares, Underlying};
+use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
+use crate::domain::signature_lookup::constants::{PARAMETER, RECEIVER, RESULT, VARIADIC};
+use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
+use crate::domain::signature_lookup::types::{Listing, SignatureRefinement};
+use crate::domain::spec_lookup::interface::SpecLookupServicePort;
+use crate::domain::spec_lookup::types::{Declares, Underlying};
 use crate::domain::syntax::service::{
     ancestors, before, kind, kind_bits, node_cell, nodes, parent, span_of, spanned, token, word,
 };
@@ -49,10 +49,10 @@ impl<
     N,
     T,
     S,
-    R: RolesServicePort,
-    C: ScopesServicePort,
-    H: SignaturesServicePort,
-    P: SpecsServicePort,
+    R: FieldsServicePort,
+    C: ScopeLookupServicePort,
+    H: SignatureLookupServicePort,
+    P: SpecLookupServicePort,
 > DefinitionsService<I, N, T, S, R, C, H, P>
 {
     /// Bind this reader once for the worker.
@@ -98,7 +98,7 @@ impl<
         };
         let variadic = || {
             self.readers
-                .roles
+                .fields
                 .field_type(tree, field)
                 .is_some_and(|each| kind(tree, each) == Kind::Node(Node::Ellipsis))
         };
@@ -140,10 +140,10 @@ impl<
     N: GoNames,
     T: StringTokenServicePort,
     S: WriteStatements,
-    R: RolesServicePort,
-    C: ScopesServicePort,
-    H: SignaturesServicePort,
-    P: SpecsServicePort,
+    R: FieldsServicePort,
+    C: ScopeLookupServicePort,
+    H: SignatureLookupServicePort,
+    P: SpecLookupServicePort,
 > Definitions for DefinitionsService<I, N, T, S, R, C, H, P>
 {
     fn defines_rows(
@@ -395,7 +395,7 @@ impl<
         let meant = self.meaning(tree, at);
         let identified = meant.into_iter().flat_map(move |meant| {
             self.readers
-                .roles
+                .fields
                 .field_names(tree, at)
                 .filter(|each| self.names.blankness(tree, *each) == Blankness::Named)
                 .map(move |named| Declaration {
@@ -407,10 +407,10 @@ impl<
         });
         let embedded = meant
             .filter(|meant| meant.kind == DeclarationKind::Property)
-            .filter(|_| self.readers.roles.field_names(tree, at).next().is_none())
+            .filter(|_| self.readers.fields.field_names(tree, at).next().is_none())
             .and_then(|meant| {
                 self.readers
-                    .roles
+                    .fields
                     .field_type(tree, at)
                     .map(|named| Declaration {
                         defined: defined(DeclarationKind::Property, EMBEDDED_FIELD),
@@ -482,13 +482,13 @@ impl<
             listed,
             Some(Listing::Members | Listing::Receiver | Listing::Parameters | Listing::Results)
         )
-        .then(|| self.readers.roles.field_type(tree, at))
+        .then(|| self.readers.fields.field_type(tree, at))
         .flatten();
         let spec_type = (kind(tree, at) == Kind::Node(Node::ValueSpec))
             .then(|| self.readers.specs.value_type(tree, at))
             .flatten();
         let fields = field_type.into_iter().flat_map(move |annotation| {
-            let mut named = self.readers.roles.field_names(tree, at).peekable();
+            let mut named = self.readers.fields.field_names(tree, at).peekable();
             let unnamed = named.peek().is_none().then_some(Annotation {
                 annotation,
                 target: at,

@@ -1,45 +1,18 @@
-//! Contract for the `signatures` domain concept.
-
-use super::types::{Callable, Listing, Signature};
+//! Stream the rows of a Go relation.
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use ryo_language::Position;
-
-/// Operations for reading Go function signatures, parameter lists, and callable owners.
-pub(crate) trait SignaturesServicePort {
-    /// Returns the parsed parts of a function declaration, literal, or interface method.
-    fn signature(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        function: Position,
-    ) -> Signature;
-    /// Classifies the role of a `FieldList` node.
-    fn listing(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        list: Position,
-    ) -> Option<Listing>;
-    /// Returns the callable node owning a receiver, parameter, or result `FieldList`.
-    fn callable(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        list: Position,
-    ) -> Option<Callable>;
-}
 
 /// Stream the rows of the requested relation in syntax order.
-pub(crate) trait WriteSignatures {
+pub(crate) trait SignaturesServicePort {
     /// Stream function rows from one Go file.
-    fn function_rows(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
-        rows: &mut impl ryo_language::Rows<ryo_language::FunctionRow>,
-    );
+    fn function_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+    ) -> impl Iterator<Item = ryo_language::FunctionRow> + 'a;
     /// Stream parameter rows from one Go file.
-    fn parameter_rows(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
-        rows: &mut impl ryo_language::Rows<ryo_language::ParameterRow>,
-    );
+    fn parameter_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+    ) -> impl Iterator<Item = ryo_language::ParameterRow> + 'a;
 }

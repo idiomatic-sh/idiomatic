@@ -1,68 +1,66 @@
-//! Tests for `ScopesService`.
-
+//! Verify scopes against parsed Go source.
 use super::interface::ScopesServicePort;
-use super::types::Scopeness;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::service::{node_cell, span_of};
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading::{position, tree_of, walked};
-
-type Input = Kind;
-type Value = Scopeness;
+type Input = &'static [u8];
+type Value = usize;
 type Failure = ();
-
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("func_decl_opens_a_scope"),
+        name: CaseName("scopes_populated"),
         word: Word::Succeeds,
-        input: || Kind::Node(Node::FuncDecl),
-        expect: Expect::Value(Scopeness::Scope),
+        input: || b"package p\nfunc f(a int) {}\n",
+        expect: Expect::Value(2),
     },
     Case {
-        name: CaseName("func_lit_opens_a_scope"),
+        name: CaseName("scopes_boundary"),
         word: Word::Succeeds,
-        input: || Kind::Node(Node::FuncLit),
-        expect: Expect::Value(Scopeness::Scope),
-    },
-    Case {
-        name: CaseName("block_stmt_is_inner"),
-        word: Word::Succeeds,
-        input: || Kind::Node(Node::BlockStmt),
-        expect: Expect::Value(Scopeness::Inner),
+        input: || b"package p\n",
+        expect: Expect::Value(1),
     },
 ];
 
-fn subject(kind: Input) -> Value {
-    let service = super::factory::new(QuietKit);
-    service.scopeness(kind)
-}
-
 #[test]
 fn succeeds() {
-    check(&super::factory::new(QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(
+        QuietKit,
+        crate::domain::scope_lookup::factory::new(QuietKit),
+    ));
+    let service = super::factory::new(
+        QuietKit,
+        crate::domain::scope_lookup::factory::new(QuietKit),
+    );
+    run(CASES, Word::Succeeds, |source| {
+        let table = tree_of(source);
+        let tree = walked(&table, source);
+
+        Ok(service.scope_rows(&tree).count())
+    });
 }
 
 fn check(service: &impl ScopesServicePort) {
-    use ryo_language::{Cells as _, CellsService, Position};
-    let source = b"package p\nfunc f(a, b int) {}\n";
+    let source = b"package p\nfunc f(a int) {}\n";
     let table = tree_of(source);
     let tree = walked(&table, source);
-    let node = |kind, i| position(&tree, Kind::Node(kind), i);
+    let node = |kind, index| position(&tree, Kind::Node(kind), index);
+
+    let root = node(Node::File, 0);
     let function = node(Node::FuncDecl, 0);
-    let body = node(Node::BlockStmt, 0);
-    assert_eq!(
-        service.scopeness(Kind::Node(Node::FuncDecl)),
-        Scopeness::Scope
-    );
-    assert_eq!(service.enclosing(&tree, body), function);
-    assert_eq!(
-        service.owner(&tree, body),
-        CellsService.node_id(tree.file, function)
-    );
-    assert_eq!(
-        service.scope_owner(&tree, function),
-        CellsService.node_id(tree.file, Position::from(0_u32))
-    );
+    let file = ryo_language::ScopeRow {
+        parent: node_cell(&tree, root),
+        child: node_cell(&tree, root),
+        file: tree.file,
+        span: span_of(&tree, root),
+    };
+    let local = ryo_language::ScopeRow {
+        parent: node_cell(&tree, root),
+        child: node_cell(&tree, function),
+        file: tree.file,
+        span: span_of(&tree, function),
+    };
+    assert_eq!(service.scope_rows(&tree).collect::<Vec<_>>(), [file, local]);
 }

@@ -1,85 +1,98 @@
-//! Tests for `SignaturesService`.
-
+//! Verify signatures against parsed Go source.
 use super::interface::SignaturesServicePort;
-use super::types::Listing;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::types::WalkedTree;
-use crate::domain::modfile::types::GoTreeWriter;
+
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::interface::Output as _;
-use crate::domain::syntax::service::kinds;
+
+use crate::domain::syntax::service::{node_cell, span_of};
 use crate::domain::syntax::types::Kind;
-use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading::{position, tree_of, walked};
-use ryo_language::{ByteSlice, Count, FileId, Offset, Position, finished, writer};
 
-type Input = ();
-type Value = Option<Listing>;
+type Input = &'static [u8];
+type Value = usize;
 type Failure = ();
-
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("classifies_struct_field_list_as_members"),
-    word: Word::Succeeds,
-    input: || (),
-    expect: Expect::Value(Some(Listing::Members)),
-}];
-
-fn subject((): Input) -> Value {
-    let service = super::factory::new(QuietKit, crate::domain::go_names::service::GoNamesService);
-    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut builder = writer(&mut table, Count::from(kinds().count()));
-    let mut out = GoTreeWriter {
-        builder: &mut builder,
-    };
-    out.enter(Kind::Node(Node::StructType), Offset::from(0_u32));
-    out.token(
-        Kind::Token(Token::Struct),
-        Offset::from(0_u32),
-        Offset::from(6_u32),
-        None,
-    );
-    out.enter(Kind::Node(Node::FieldList), Offset::from(7_u32));
-    out.leave(Offset::from(9_u32));
-    out.leave(Offset::from(9_u32));
-    let built = finished(&mut builder);
-    let tree = WalkedTree {
-        table: built,
-        source: ByteSlice::from(b"struct {}".as_slice()),
-        file: FileId::from(0_u32),
-    };
-    service.listing(&tree, Position::from(1_u32))
-}
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("signatures_populated"),
+        word: Word::Succeeds,
+        input: || b"package p\nfunc f(a int) {}\n",
+        expect: Expect::Value(1),
+    },
+    Case {
+        name: CaseName("signatures_boundary"),
+        word: Word::Succeeds,
+        input: || b"package p\nvar x = func() {}\n",
+        expect: Expect::Value(0),
+    },
+];
 
 #[test]
 fn succeeds() {
     check(&super::factory::new(
         QuietKit,
+        crate::domain::signature_lookup::factory::new(QuietKit),
         crate::domain::go_names::service::GoNamesService,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let service = super::factory::new(
+        QuietKit,
+        crate::domain::signature_lookup::factory::new(QuietKit),
+        crate::domain::go_names::service::GoNamesService,
+    );
+    run(CASES, Word::Succeeds, |source| {
+        let table = tree_of(source);
+        let tree = walked(&table, source);
+
+        let mut dictionary = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::FrozenDictionary::default(),
+        );
+        let mut scratch = crate::domain::file_view::types::GoFillScratch::default();
+        let words = crate::fixtures::reading::words(&mut dictionary, &mut scratch);
+
+        Ok(service.function_rows(&tree, &words).count())
+    });
 }
 
-fn check(service: &impl SignaturesServicePort) {
-    let source = b"package p\nfunc f(a, b int) {}\n";
+fn check(projection: &impl SignaturesServicePort) {
+    let source = b"package p\nfunc f(a int) {}\n";
     let table = tree_of(source);
     let tree = walked(&table, source);
-    let node = |kind, i| position(&tree, Kind::Node(kind), i);
-    let function = node(Node::FuncDecl, 0);
-    let list = node(Node::FieldList, 0);
-    assert_eq!(
-        service.signature(&tree, function),
-        super::types::Signature {
-            name: Some(node(Node::Ident, 1)),
-            parameters: Some(list),
-            body: Some(node(Node::BlockStmt, 0)),
-            ..Default::default()
-        }
+    let node = |kind, index| position(&tree, Kind::Node(kind), index);
+
+    let mut dictionary = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::FrozenDictionary::default(),
     );
-    assert_eq!(service.callable(&tree, Position::from(0_u32)), None);
-    assert_eq!(service.listing(&tree, list), Some(Listing::Parameters));
+    let mut scratch = crate::domain::file_view::types::GoFillScratch::default();
+    let words = crate::fixtures::reading::words(&mut dictionary, &mut scratch);
+
+    let [function_name, parameter_name, refinement] =
+        crate::fixtures::reading::symbols(["f", "a", "parameter"]);
+    let function = node(Node::FuncDecl, 0);
+    let parameter = node(Node::Ident, 2);
+    let declared = ryo_language::FunctionRow {
+        id: node_cell(&tree, function),
+        name: function_name,
+        file: tree.file,
+        span: span_of(&tree, function),
+    };
+    let argument = ryo_language::ParameterRow {
+        id: node_cell(&tree, parameter),
+        name: parameter_name,
+        kind: ryo_language::ParameterKind::Positional,
+        refinement,
+        ordinal: ryo_language::Integer::from(0_i64),
+        owner: declared.id,
+        file: tree.file,
+        span: span_of(&tree, parameter),
+    };
     assert_eq!(
-        service.callable(&tree, list),
-        Some(super::types::Callable { callable: function })
+        projection.function_rows(&tree, &words).collect::<Vec<_>>(),
+        [declared]
+    );
+    assert_eq!(
+        projection.parameter_rows(&tree, &words).collect::<Vec<_>>(),
+        [argument]
     );
 }

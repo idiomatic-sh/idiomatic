@@ -1,4 +1,4 @@
-//! Implementation of `RolesServicePort`: `go/ast` field roles and `Field` name/type helpers.
+//! Implementation of `RolesServicePort`: `go/ast` field roles.
 
 use super::interface::RolesServicePort;
 use super::types::{AstField, Holding};
@@ -6,7 +6,7 @@ use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::siblings::interface::SiblingsServicePort;
 use crate::domain::siblings::types::{DeclarationPart, Match, Standing, WantedSibling};
-use crate::domain::syntax::service::{is_root, is_token, kind, nodes, parent};
+use crate::domain::syntax::service::{is_root, is_token, kind, parent};
 use crate::domain::syntax::types::{Kind, Leaf, Rootness};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
@@ -484,29 +484,6 @@ impl<I: ryo_language::Instruments, S: SiblingsServicePort> RolesService<I, S> {
             Kind::Node(_) => self.node_role(tree, at, holder),
         }
     }
-
-    /// Bind the field writer to the current file and count visited elements.
-    fn fields_for<K>(
-        &self,
-        source: ByteSlice<'_>,
-        file: FileId,
-        classified: &std::cell::Cell<Count>,
-    ) -> impl Fn(&ryo_language::FileTree<K>, Position) -> FieldCode
-    where
-        K: ryo_language::Instruments,
-    {
-        move |table, at| {
-            classified.set(Count::from(usize::from(classified.get()).saturating_add(1)));
-            self.field_bits(self.field_of(
-                &WalkedTree {
-                    table,
-                    source,
-                    file,
-                },
-                at,
-            ))
-        }
-    }
 }
 
 impl<I: ryo_language::Instruments, S: SiblingsServicePort> RolesServicePort for RolesService<I, S> {
@@ -595,39 +572,6 @@ impl<I: ryo_language::Instruments, S: SiblingsServicePort> RolesServicePort for 
         NameText::from(<&'static str>::from(field))
     }
 
-    fn field_type(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        field: Position,
-    ) -> Option<Position> {
-        let (mut last, mut before) = (None, None);
-        for each in nodes(tree, field) {
-            before = last;
-            last = Some(each);
-        }
-        match last {
-            Some(tag) if kind(tree, tag) == Kind::Node(Node::BasicLit) && before.is_some() => {
-                before
-            }
-            other => other,
-        }
-    }
-
-    fn field_names<'a>(
-        &self,
-        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
-        field: Position,
-    ) -> impl Iterator<Item = Position> + 'a {
-        let declared = self.field_type(tree, field);
-        nodes(tree, field)
-            .take_while(move |each| Some(*each) != declared)
-            .filter(|each| kind(tree, *each) == Kind::Node(Node::Ident))
-    }
-}
-
-impl<I: ryo_language::Instruments, S: SiblingsServicePort> super::interface::ClassifyRoles
-    for RolesService<I, S>
-{
     fn vocabulary(&self) -> ryo_language::FieldNames {
         ryo_language::FieldNames(
             AstField::iter()
@@ -650,7 +594,17 @@ impl<I: ryo_language::Instruments, S: SiblingsServicePort> super::interface::Cla
                 stringify!(RoleClassifier.classify)
             )));
         let classified = std::cell::Cell::new(Count::from(0_usize));
-        ryo_language::classify_written_fields(tree, self.fields_for(source, file, &classified));
+        ryo_language::classify_written_fields(tree, |table, at| {
+            classified.set(Count::from(usize::from(classified.get()).saturating_add(1)));
+            self.field_bits(self.field_of(
+                &WalkedTree {
+                    table,
+                    source,
+                    file,
+                },
+                at,
+            ))
+        });
         let total = classified.get();
         self.instruments.leave(start, &[]);
         total

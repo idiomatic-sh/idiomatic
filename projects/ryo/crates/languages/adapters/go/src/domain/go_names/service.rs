@@ -8,7 +8,7 @@ use crate::domain::file_view::types::{DottedBuffer, WalkWords, WalkedTree};
 use crate::domain::literals::interface::DecodeStrings;
 use crate::domain::literals::types::{StringOccurrence, Written};
 use crate::domain::nodes::types::Node;
-use crate::domain::scopes::interface::ScopesServicePort;
+use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
 use crate::domain::syntax::service::{
     child, children, decoded_at, end_at, first_token_text, is_token, kind, nodes, parent, start_at,
     token, word, written,
@@ -454,7 +454,7 @@ impl<
     N: GoNames,
     T: StringTokenServicePort,
     D: DecodeStrings,
-    C: ScopesServicePort,
+    C: ScopeLookupServicePort,
 > super::interface::WriteNames for NameWriter<I, N, T, D, C>
 {
     fn static_import_rows(

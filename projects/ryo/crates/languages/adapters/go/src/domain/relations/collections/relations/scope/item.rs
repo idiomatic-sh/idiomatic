@@ -1,7 +1,7 @@
 //! The `scope` relation of the language: the file, and each function, method and function literal, each under the scope that
 //! encloses it, the file's for the outermost; the file encloses itself. A `go.mod` is a file of the module too, and encloses itself.
 
-use crate::domain::scopes::interface::WriteScopes;
+use crate::domain::scopes::interface::ScopesServicePort;
 use ryo_language::FillItem;
 use ryo_language::Scope;
 
@@ -22,7 +22,7 @@ impl<I, C> ScopeItem<I, C> {
     }
 }
 
-impl<I: ryo_language::Instruments, C: WriteScopes + Send + Sync + 'static> FillItem
+impl<I: ryo_language::Instruments, C: ScopesServicePort + Send + Sync + 'static> FillItem
     for ScopeItem<I, C>
 {
     type Instruments = I;
@@ -35,7 +35,7 @@ impl<I: ryo_language::Instruments, C: WriteScopes + Send + Sync + 'static> FillI
             _words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::ScopeRow>,
         ) {
-            self.scopes.scope_rows(&file.tree, rows);
+            for row in self.scopes.scope_rows(&file.tree) { rows.write(row); }
         }
     }
 }

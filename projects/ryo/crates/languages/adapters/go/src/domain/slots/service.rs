@@ -5,14 +5,14 @@ use super::types::{FieldSlot, Referencing};
 use crate::domain::assignments::interface::Assignments as _;
 use crate::domain::assignments::service::AssignmentsService;
 use crate::domain::definitions::types::DeclarationReaders;
+use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use crate::domain::go_names::interface::GoNames;
 use crate::domain::go_names::types::{Dottedness, Unresolved};
 use crate::domain::nodes::types::Node;
-use crate::domain::roles::interface::RolesServicePort;
-use crate::domain::scopes::interface::ScopesServicePort;
-use crate::domain::signatures::interface::SignaturesServicePort;
-use crate::domain::specs::interface::SpecsServicePort;
+use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
+use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
+use crate::domain::spec_lookup::interface::SpecLookupServicePort;
 use crate::domain::syntax::service::{kind, nodes, parent};
 use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
 use crate::domain::syntax::types::Kind;
@@ -30,8 +30,14 @@ pub(super) struct SlotsService<I, N, R, C, H, P> {
     /// Worker-selected names.
     names: N,
 }
-impl<I, N, R: RolesServicePort, C: ScopesServicePort, H: SignaturesServicePort, P: SpecsServicePort>
-    SlotsService<I, N, R, C, H, P>
+impl<
+    I,
+    N,
+    R: FieldsServicePort,
+    C: ScopeLookupServicePort,
+    H: SignatureLookupServicePort,
+    P: SpecLookupServicePort,
+> SlotsService<I, N, R, C, H, P>
 {
     /// Bind this reader once for the worker.
     pub(super) const fn new(
@@ -84,10 +90,10 @@ fn longest(
 impl<
     I: ryo_language::Instruments,
     N: GoNames,
-    R: RolesServicePort,
-    C: ScopesServicePort,
-    H: SignaturesServicePort,
-    P: SpecsServicePort,
+    R: FieldsServicePort,
+    C: ScopeLookupServicePort,
+    H: SignatureLookupServicePort,
+    P: SpecLookupServicePort,
 > Slots for SlotsService<I, N, R, C, H, P>
 {
     fn slot_of(
@@ -104,7 +110,7 @@ impl<
             Kind::Node(Node::Field)
                 if self
                     .readers
-                    .roles
+                    .fields
                     .field_names(tree, holder)
                     .any(|each| each == ident) =>
             {

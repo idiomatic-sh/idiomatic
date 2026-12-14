@@ -89,3 +89,30 @@ pub(crate) fn position(tree: &WalkedTree<'_, QuietKit>, kind: Kind, ordinal: usi
     };
     pos
 }
+
+/// Use the real dictionary and scratch space for a row projection.
+pub(crate) fn words<'a>(
+    dictionary: &'a mut ryo_language::Dictionary<QuietKit>,
+    scratch: &'a mut crate::domain::file_view::types::GoFillScratch,
+) -> crate::domain::file_view::types::WalkWords<'a, QuietKit> {
+    use crate::domain::file_view::interface::FileViewServicePort as _;
+    use ryo_language::Cells as _;
+    crate::domain::file_view::factory::new(QuietKit, |file, at| {
+        ryo_language::CellsService.node_id(file, at)
+    })
+    .words(dictionary, scratch)
+}
+
+/// Intern the expected spellings in a separate dictionary in encounter order.
+pub(crate) fn symbols<const N: usize>(names: [&str; N]) -> [ryo_language::Symbol; N] {
+    use ryo_language::Intern as _;
+    let mut dictionary = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::FrozenDictionary::default(),
+    );
+    names.map(|name| {
+        ryo_language::Symbol::from(u32::from(
+            dictionary.intern(ryo_language::TextBytes::from(name.as_bytes())),
+        ))
+    })
+}

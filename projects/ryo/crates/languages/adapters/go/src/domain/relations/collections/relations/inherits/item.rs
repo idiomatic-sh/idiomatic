@@ -1,13 +1,13 @@
 //! The `inherits` relation of the language: each type embedded in a struct and each interface embedded in an interface, by the dotted
 //! name it writes, without its pointer and its type arguments. A union or a `~T` in an interface is a constraint, and no base.
 
+use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::go_names::interface::GoNames;
 use crate::domain::nodes::types::Node;
-use crate::domain::roles::interface::RolesServicePort;
-use crate::domain::signatures::interface::SignaturesServicePort;
-use crate::domain::signatures::types::Listing;
+use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
+use crate::domain::signature_lookup::types::Listing;
 use crate::domain::syntax::service::{ancestors, kind, kind_bits, node_cell, parent, span_of};
 use crate::domain::syntax::types::Kind;
 use ryo_language::FillItem;
@@ -22,18 +22,18 @@ pub(super) struct InheritsItem<I, V, R, F, S> {
     /// Bound domain reader.
     reader: R,
     /// Field names and types.
-    roles: F,
+    fields: F,
     /// Embedding list classifier.
     signatures: S,
 }
 impl<I, V, R, F, S> InheritsItem<I, V, R, F, S> {
     /// Bind the worker inputs.
-    pub(super) const fn new(instruments: I, views: V, reader: R, roles: F, signatures: S) -> Self {
+    pub(super) const fn new(instruments: I, views: V, reader: R, fields: F, signatures: S) -> Self {
         Self {
             instruments,
             views,
             reader,
-            roles,
+            fields,
             signatures,
         }
     }
@@ -54,8 +54,8 @@ impl<
     I: ryo_language::Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
     R: GoNames + Send + Sync + 'static,
-    F: RolesServicePort + Send + Sync + 'static,
-    S: SignaturesServicePort + Send + Sync + 'static,
+    F: FieldsServicePort + Send + Sync + 'static,
+    S: SignatureLookupServicePort + Send + Sync + 'static,
 > FillItem for InheritsItem<I, V, R, F, S>
 {
     type Instruments = I;
@@ -79,10 +79,10 @@ impl<
                 ) {
                     continue;
                 }
-                if self.roles.field_names(&tree, at).next().is_some() {
+                if self.fields.field_names(&tree, at).next().is_some() {
                     continue;
                 }
-                let Some(base) = self.roles.field_type(&tree, at) else { continue };
+                let Some(base) = self.fields.field_type(&tree, at) else { continue };
                 let Some(target) = self.reader.base_of(&tree, &words, base) else { continue };
                 rows.write(Row {
                     occurrence: node_cell(&tree, base),

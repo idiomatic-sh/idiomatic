@@ -10,6 +10,6 @@ pub(crate) fn new(
     + Send
     + Sync
     + 'static,
-) -> impl RolesServicePort + super::interface::ClassifyRoles + Clone + Send + Sync + 'static {
+) -> impl RolesServicePort + Clone + Send + Sync + 'static {
     super::service::RolesService::new(instruments, siblings)
 }

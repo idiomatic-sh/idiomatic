@@ -4,7 +4,7 @@
 
 use crate::domain::file_view::interface::FileViewServicePort;
 
-use crate::domain::specs::interface::WriteResolutions;
+use crate::domain::specs::interface::SpecsServicePort;
 use ryo_language::FillItem;
 use ryo_language::Resolves;
 
@@ -31,7 +31,7 @@ impl<I, V, R> ResolvesItem<I, V, R> {
 impl<
     I: ryo_language::Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
-    R: WriteResolutions + Send + Sync + 'static,
+    R: SpecsServicePort + Send + Sync + 'static,
 > FillItem for ResolvesItem<I, V, R>
 {
     type Instruments = I;
@@ -45,7 +45,7 @@ impl<
             rows: &mut impl ryo_language::Rows<ryo_language::ResolvesRow>,
         ) {
             let words = self.views.words(words, file.scratch);
-            self.reader.resolves_rows(&file.tree, &words, rows);
+            for row in self.reader.resolves_rows(&file.tree, &words) { rows.write(row); }
         }
     }
 }
