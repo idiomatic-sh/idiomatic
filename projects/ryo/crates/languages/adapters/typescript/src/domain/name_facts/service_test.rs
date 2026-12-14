@@ -37,7 +37,13 @@ fn subject(service: &impl NameFactsServicePort, raw: Input) -> Value {
 #[test]
 fn succeeds() {
     let (views, syntax) = crate::factory::tree_readers(QuietKit);
-    check(&super::factory::new(QuietKit, views, syntax));
+    check(&super::factory::new(
+        QuietKit,
+        views.clone(),
+        syntax.clone(),
+    ));
+    let service = super::factory::new(QuietKit, views, syntax);
+    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// Check function parameters, type annotations, and a class base.
@@ -48,7 +54,6 @@ fn check(service: &impl NameFactsServicePort) {
 
     use super::types::{NameReference, TokenSpelling};
     use ryo_language::{DeclarationKind, Position};
-    run(CASES, Word::Succeeds, |input| Ok(subject(service, input)));
     let mut sample = declarations();
     let input = sample.file();
     let mut words = dictionary(QuietKit, &["f", "x", "identifier", "T", "B"]);

@@ -74,14 +74,19 @@ fn succeeds() {
     let bindings =
         crate::domain::bindings::factory::new(QuietKit, syntax.clone(), names.clone(), scopes);
     check(&super::factory::new(
-        QuietKit, views, syntax, names, bindings,
+        QuietKit,
+        views.clone(),
+        syntax.clone(),
+        names.clone(),
+        bindings.clone(),
     ));
+    let service = super::factory::new(QuietKit, views, syntax, names, bindings);
+    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// Resolve a class through a distinct type alias holder.
 fn check(service: &impl ResolutionsServicePort) {
     use crate::fixtures::contracts::{dictionary, rows, span};
-    run(CASES, Word::Succeeds, |input| Ok(subject(service, input)));
 
     let (mut tree, semantics) = fixture::linked_type();
     let mut input = tree.file();

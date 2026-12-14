@@ -10,7 +10,7 @@ use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, PatternNode};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::projects::Written;
+use crate::fixtures::contracts::Written;
 use ryo_language::{
     ByteSlice, Count, FieldCode, FileId, Flag, FrozenDictionary, Intern as _, NameText, Offset,
     Position, Symbol, TextBytes, TreeWrite as _, finished, writer,

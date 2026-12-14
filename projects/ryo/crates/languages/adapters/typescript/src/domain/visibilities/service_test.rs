@@ -32,7 +32,14 @@ fn subject(service: &impl VisibilitiesServicePort, (): Input) -> Value {
 #[test]
 fn succeeds() {
     let (views, syntax, names) = fixture::names();
-    check(&super::factory::new(QuietKit, views, syntax, names));
+    check(&super::factory::new(
+        QuietKit,
+        views.clone(),
+        syntax.clone(),
+        names.clone(),
+    ));
+    let service = super::factory::new(QuietKit, views, syntax, names);
+    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// Associate the export keyword with the class it introduces.
@@ -42,7 +49,6 @@ fn check(service: &impl VisibilitiesServicePort) {
     use crate::domain::tokens::types::Token;
     use crate::fixtures::contracts::{dictionary, rows, span};
     use fixture::Element::{Branch, Leaf};
-    run(CASES, Word::Succeeds, |input| Ok(subject(service, input)));
     let mut sample = fixture::sample(
         b"export class C{}",
         &[Branch(

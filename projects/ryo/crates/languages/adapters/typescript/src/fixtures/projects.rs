@@ -1,15 +1,14 @@
 //! Small npm repositories and a manifest reader harness for unit tests.
 
 use super::contract::QuietKit;
-use super::contracts;
+use super::contracts::{self, Written};
 use crate::domain::links::types::Linked;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     ByteSlice, Bytes, FieldRequest, FileId, FilePath, GivenProjectInventory, LanguageNaming,
-    ManifestFile, ManifestInput, ManifestItem, ManifestText, Missing, NoteRequest, ObservedEntries,
-    ProjectRequest, ProjectSearchScope, Relation, RelationsItem, ReportText, Repository, RootPath,
-    Rows, SourcePath, Symbol, SymbolTable as _, SymbolTableService, Symbols, VisitRequest,
-    WalkRequest, WordRequest,
+    ManifestFile, ManifestInput, ManifestItem, ManifestText, NoteRequest, ObservedEntries,
+    ProjectRequest, ProjectSearchScope, Relation, RelationsItem, Repository, RootPath, SourcePath,
+    Symbol, SymbolTable as _, SymbolTableService, Symbols, VisitRequest, WalkRequest, WordRequest,
 };
 
 /// A workspace of npm, pnpm and TypeScript manifests, by path and text, that the project contract reads whole.
@@ -166,38 +165,6 @@ pub(crate) fn request(files: &[(&str, &str)], wanted: Vec<Relation>) -> OwnedPro
             .map(|(path, text)| notes_of(path, text))
             .collect(),
         wanted,
-    }
-}
-
-/// A sink for the rows a manifest relation writes, which keeps them and counts the partial answers.
-#[derive(Debug, PartialEq)]
-pub(crate) struct Written<Row> {
-    /// The rows written, in order.
-    pub(crate) rows: Vec<Row>,
-    /// How many times the relation said its answer was partial.
-    pub(crate) partial: usize,
-    /// Exact cause, file scope when known, and missing-row classification, in emission order.
-    pub(crate) reports: Vec<(Option<u32>, String, Missing)>,
-}
-
-impl<Row> Rows<Row> for Written<Row> {
-    fn write(&mut self, row: Row) {
-        self.rows.push(row);
-    }
-
-    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
-        self.reports.push((
-            Some(u32::from(file)),
-            <&str>::from(report).to_owned(),
-            missing,
-        ));
-        self.partial += 1;
-    }
-
-    fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-        self.reports
-            .push((None, <&str>::from(report).to_owned(), missing));
-        self.partial += 1;
     }
 }
 

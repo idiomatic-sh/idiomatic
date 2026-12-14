@@ -5,6 +5,7 @@ use crate::domain::links::types::Linked;
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::WalkFactoryServicePort as _;
 use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::{FileId, Missing, ReportText, Rows};
 
 /// Use the production factory with quiet instruments for policy and reader checks.
 pub(crate) fn linked()
@@ -187,9 +188,41 @@ where
     words
 }
 
+/// Capture relation rows and incomplete answers in emission order.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Written<Row> {
+    /// The rows written, in order.
+    pub(crate) rows: Vec<Row>,
+    /// How many times the relation said its answer was partial.
+    pub(crate) partial: usize,
+    /// Exact cause, file scope when known, and missing-row classification, in emission order.
+    pub(crate) reports: Vec<(Option<u32>, String, Missing)>,
+}
+
+impl<Row> Rows<Row> for Written<Row> {
+    fn write(&mut self, row: Row) {
+        self.rows.push(row);
+    }
+
+    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
+        self.reports.push((
+            Some(u32::from(file)),
+            <&str>::from(report).to_owned(),
+            missing,
+        ));
+        self.partial += 1;
+    }
+
+    fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
+        self.reports
+            .push((None, <&str>::from(report).to_owned(), missing));
+        self.partial += 1;
+    }
+}
+
 /// An expected sequence of rows with no incomplete answers.
-pub(crate) fn rows<R, const N: usize>(entries: [R; N]) -> super::projects::Written<R> {
-    super::projects::Written {
+pub(crate) fn rows<R, const N: usize>(entries: [R; N]) -> Written<R> {
+    Written {
         rows: entries.into(),
         partial: 0,
         reports: Vec::new(),
@@ -229,27 +262,26 @@ pub(crate) fn linked_type() -> (SyntaxSample, crate::domain::file_view::types::S
         file_view::types::{ReferenceFact, SemanticFacts},
         nodes::types::Node,
     };
-    use Element::Branch;
     let tree = sample(
         b"class X{}; type A = X",
         &[
-            Branch(
+            Element::Branch(
                 Node::ClassDeclaration,
                 0,
                 9,
-                &[Branch(Node::Identifier, 6, 7, &[])],
+                &[Element::Branch(Node::Identifier, 6, 7, &[])],
             ),
-            Branch(
+            Element::Branch(
                 Node::TSTypeAliasDeclaration,
                 11,
                 21,
                 &[
-                    Branch(Node::Identifier, 16, 17, &[]),
-                    Branch(
+                    Element::Branch(Node::Identifier, 16, 17, &[]),
+                    Element::Branch(
                         Node::TSTypeReference,
                         20,
                         21,
-                        &[Branch(Node::Identifier, 20, 21, &[])],
+                        &[Element::Branch(Node::Identifier, 20, 21, &[])],
                     ),
                 ],
             ),

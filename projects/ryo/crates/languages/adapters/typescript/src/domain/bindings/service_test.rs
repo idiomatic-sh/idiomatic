@@ -55,7 +55,14 @@ fn succeeds() {
     let (views, syntax, names) = fixture::names();
     let scopes =
         crate::domain::scopes::factory::new(QuietKit, views.clone(), syntax.clone(), names.clone());
-    check(&super::factory::new(QuietKit, syntax, names, scopes));
+    check(&super::factory::new(
+        QuietKit,
+        syntax.clone(),
+        names.clone(),
+        scopes.clone(),
+    ));
+    let service = super::factory::new(QuietKit, syntax, names, scopes);
+    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// Index both declarations and resolve the type reference without rebuilding.
@@ -63,7 +70,6 @@ fn check(service: &impl BindingsServicePort) {
     use super::types::Definition;
     use crate::fixtures::contracts::dictionary;
     use ryo_language::DeclarationKind;
-    run(CASES, Word::Succeeds, |input| Ok(subject(service, input)));
 
     let (mut sample, semantics) = fixture::linked_type();
     let mut input = sample.file();

@@ -57,7 +57,13 @@ fn subject(
 #[test]
 fn succeeds() {
     let (views, syntax) = crate::factory::tree_readers(QuietKit);
-    check(&super::factory::new(QuietKit, views, syntax));
+    check(&super::factory::new(
+        QuietKit,
+        views.clone(),
+        syntax.clone(),
+    ));
+    let service = super::factory::new(QuietKit, views, syntax);
+    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// Check the carrier, the range endpoint and its relationship.
@@ -69,7 +75,6 @@ fn check(service: &impl PatternsServicePort) {
     use crate::domain::nodes::types::Node;
     use crate::fixtures::contracts::{dictionary, rows, span};
     use fixture::Element::Branch;
-    run(CASES, Word::Succeeds, |input| Ok(subject(service, input)));
 
     let mut tree = fixture::sample(b"/[a-z]/i", &[Branch(Node::Literal, 0, 8, &[])]);
     let mut input = tree.file();

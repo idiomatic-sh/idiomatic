@@ -3,7 +3,7 @@
 use super::interface::FileViewServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::projects::Written;
+use crate::fixtures::contracts::Written;
 use ryo_language::{ByteSpan, FileTrees as _, NodeId};
 use ryo_language::{FrozenDictionary, NameText};
 

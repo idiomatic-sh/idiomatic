@@ -68,7 +68,15 @@ fn succeeds() {
     let (views, syntax, names) = fixture::names();
     let scopes =
         crate::domain::scopes::factory::new(QuietKit, views.clone(), syntax.clone(), names.clone());
-    check(&super::factory::new(QuietKit, views, syntax, names, scopes));
+    check(&super::factory::new(
+        QuietKit,
+        views.clone(),
+        syntax.clone(),
+        names.clone(),
+        scopes.clone(),
+    ));
+    let service = super::factory::new(QuietKit, views, syntax, names, scopes);
+    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// Read the decoded module specifier and default binding in source order.
@@ -76,7 +84,6 @@ fn check(service: &impl ImportsServicePort) {
     use crate::domain::file_view::types::{DecodedEntry, TokenOrdinal};
     use crate::fixtures::contracts::{dictionary, rows, span};
     use fixture::Element::{Branch, Leaf};
-    run(CASES, Word::Succeeds, |input| Ok(subject(service, input)));
     let mut sample = fixture::sample(
         b"import A from 'm';",
         &[Branch(

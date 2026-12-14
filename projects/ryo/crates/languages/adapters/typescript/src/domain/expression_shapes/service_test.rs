@@ -74,14 +74,20 @@ fn subject(service: &impl ExpressionShapesServicePort, (): ()) -> bool {
 #[test]
 fn succeeds() {
     let (views, syntax, names) = fixture::names();
-    check(&super::factory::new(QuietKit, views, syntax, names));
+    check(&super::factory::new(
+        QuietKit,
+        views.clone(),
+        syntax.clone(),
+        names.clone(),
+    ));
+    let service = super::factory::new(QuietKit, views, syntax, names);
+    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// A non-root identifier has one complete shape class.
 fn check(service: &impl ExpressionShapesServicePort) {
     use crate::fixtures::contracts::{dictionary, rows, span};
     use fixture::Element::Branch;
-    run(CASES, Word::Succeeds, |input| Ok(subject(service, input)));
     let mut sample = fixture::sample(b"x", &[Branch(Node::Identifier, 0, 1, &[])]);
 
     let input = sample.file();
