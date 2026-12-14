@@ -19,6 +19,7 @@ pub(crate) trait SlotsServicePort {
         at: Position,
     ) -> Referencing;
     /// Stream reference rows from one Go file.
+    /// The iterator holds the measurement span until the caller drops it.
     fn reference_rows<'a>(
         &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,

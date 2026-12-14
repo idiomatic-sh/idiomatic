@@ -200,11 +200,12 @@ impl<I: ryo_language::Instruments> ConstraintsServicePort for ConstraintsService
             .iter()
             .filter_map(move |&at| {
                 let _span = &measurement;
-                let kind = self.constraint_at(tree, at);
-                if kind == Constraint::Other {
+                if self.constraint_at(tree, at) == Constraint::Other {
                     return None;
                 }
+                // Check placement on source bytes, then derive both fields from the token text.
                 let line = written(tree, at).0;
+                let kind = self.written(ConstraintBytes(line.as_bytes()));
                 Some(ryo_language::DirectiveRow {
                     file: tree.file,
                     span: span_of(tree, at),

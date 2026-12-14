@@ -25,6 +25,7 @@ pub(crate) trait AssignmentsServicePort {
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;
     /// Zip each assignment's targets with its right-hand values, retaining direct strings.
+    /// The iterator holds the measurement span until the caller drops it.
     fn statement_rows<'a>(
         &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,

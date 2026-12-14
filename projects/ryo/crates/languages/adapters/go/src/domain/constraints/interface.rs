@@ -21,6 +21,7 @@ pub(crate) trait ConstraintsServicePort {
         at: Position,
     ) -> Constraint;
     /// Stream recognized header constraints in file order.
+    /// The iterator holds the measurement span until the caller drops it.
     fn directive_rows<'a>(
         &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,

@@ -4,7 +4,7 @@ use crate::domain::grammar::interface::GrammarServicePort;
 use crate::domain::links::types::Linked;
 use crate::domain::pieces::interface::{PieceOrderingServicePort, PiecesServicePort};
 use crate::domain::tree_shapes::interface::TreeShapesServicePort;
-use crate::domain::{assignments, definitions};
+use crate::domain::{assignments, definitions, scopes, signatures, slots, specs};
 use ryo_language::project::interface::ProjectUseCase;
 
 use crate::domain::definitions::types::DeclarationReaders;
@@ -181,7 +181,8 @@ where
     N: ryo_language::Terms + Clone + Send + Sync + 'static,
 {
     use crate::domain::relations::collections::relations::{
-        self, annotates, defines, function, parameter, resolves, static_call, static_import,
+        self, annotates, call_argument, comment, defines, function, parameter, resolves,
+        static_call, static_import,
     };
     let names = crate::domain::go_names::factory::new(
         instruments.clone(),
@@ -193,47 +194,37 @@ where
         ),
         traversal.scopes.clone(),
     );
-    let scope_rows =
-        crate::domain::scopes::factory::new(projection_kit.clone(), traversal.scopes.clone());
-    let signature_rows = crate::domain::signatures::factory::new(
+    let scope_rows = scopes::factory::new(projection_kit.clone(), traversal.scopes.clone());
+    let signature_rows = signatures::factory::new(
         projection_kit.clone(),
         traversal.signatures.clone(),
         names.clone(),
     );
-    let resolutions = crate::domain::specs::factory::new(
+    let resolutions = specs::factory::new(
         projection_kit.clone(),
         traversal.specs.clone(),
         names.clone(),
     );
-    let assignments = || {
-        assignments::factory::new(
-            projection_kit.clone(),
-            tokens.clone(),
-            traversal.scopes.clone(),
-        )
-    };
+    let assignments =
+        |kit| assignments::factory::new(kit, tokens.clone(), traversal.scopes.clone());
     let definitions = || {
         definitions::factory::new(
             instruments.clone(),
             names.clone(),
             tokens.clone(),
-            assignments(),
+            assignments(projection_kit.clone()),
             traversal.clone(),
         )
     };
     Readers {
         annotates: annotates::factory::new(instruments.clone(), views.clone(), definitions()),
         assigns: relations::assigns::factory::new(instruments.clone(), definitions()),
-        call_argument: relations::call_argument::factory::new(
+        call_argument: call_argument::factory::new(
             instruments.clone(),
             views.clone(),
             names.clone(),
         ),
-        comment: relations::comment::factory::new(
-            instruments.clone(),
-            views.clone(),
-            names.clone(),
-        ),
+        comment: comment::factory::new(instruments.clone(), views.clone(), names.clone()),
         defines: defines::factory::new(instruments.clone(), views.clone(), definitions()),
         directive: relations::directive::factory::new(
             instruments.clone(),
@@ -258,10 +249,10 @@ where
         reference: relations::reference::factory::new(
             instruments.clone(),
             views.clone(),
-            crate::domain::slots::factory::new(
+            slots::factory::new(
                 projection_kit.clone(),
                 names.clone(),
-                assignments(),
+                assignments(projection_kit),
                 traversal,
             ),
         ),
