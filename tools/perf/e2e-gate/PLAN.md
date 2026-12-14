@@ -27,6 +27,20 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Worker attribution for every provider reader · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Spec, scaffold and probe](https://github.com/idiomatic-sh/idiomatic/commit/9b188483e), [nine providers](https://github.com/idiomatic-sh/idiomatic/commit/47e8fc79b), [stricter checks](https://github.com/idiomatic-sh/idiomatic/commit/7bc594ffa), [one Python fixture](https://github.com/idiomatic-sh/idiomatic/commit/2b37bae96) and [generic Go fixture](https://github.com/idiomatic-sh/idiomatic/commit/5d045f342) build on [#892](https://github.com/idiomatic-sh/idiomatic/pull/892). |
+| Static coverage | Hosted TM 0.1.6 validated 390 versions. In isolation the member rule flagged all 143 earlier relation tests. The migrated directories had zero findings and zero undecided. TM checks recorder acquisition and use of the measured result. The compiled check establishes which recorder received the named fill. |
+| Runtime rejection | At [2b37bae96](https://github.com/idiomatic-sh/idiomatic/commit/2b37bae96), swapping the worker and storage recorders in every member test caused 143 failures, all with zero matching worker calls and one on storage. The existing row comparison still checks independent expected values. This covers whole fills. Keyed operations and global heap attribution still need separate proof. |
+| Scaffold | Compared six fresh examples with a named capture on hosted 0.1.6 and [#854](https://github.com/idiomatic-sh/idiomatic/pull/854). The workflow needed three extra commands on the release. The candidate generated all 48 files in one command. The completed trees had identical nonblank lines across 280 files. Both preserved 20 edited factories on rerender. Filled and compiled a generated reader, factory, shared check and local test in a disposable crate. Binding storage as the worker failed both inputs. Restoring the worker passed. |
+| Local | Strict Clippy, 1,455 library tests across 16 packages, 45 provider suites, 72 integration checks, workspace check and all 1,795 replay audits across 24 crates passed during the migration. Rechecked affected providers after follow-ups. The six Asymptote checks passed after correcting formatter output. Formatting, doctests, the gate checker, memory allocation and port and collection contracts held all 12 baselines. |
+| Workspace | The scan at [b36c8c131](https://github.com/idiomatic-sh/idiomatic/commit/b36c8c131) went from 13,513 to 13,450 findings. It removed 61 test naming findings and two Python template mismatches, with zero additions by path and rule. Suppressions stayed at 50. Zero undecided. |
+| Review | Claude Opus reviewed the measurement probe, five provider groups and follow-ups. Added rejection cases for unused recorder handles and cached answers. Removed the Go module cycle and made Go storage generic. The Python probe and quiet callers use the same factory. |
+| Next | Resolve the test-only collection contract findings by proving the parent module is test-only. Keep production references and ungated modules detectable. |
+| Remote | [#890 failed](https://github.com/idiomatic-sh/idiomatic/actions/runs/49247796253/job/151510190768) with 3,439 public contract findings, 14 factory findings, 4,526 signature references outside their contracts and eight timing comparisons across engine, Python and TypeScript. Default and all-feature boundary checks reported the same totals. [#891](https://github.com/idiomatic-sh/idiomatic/actions/runs/49250251329) and [#892](https://github.com/idiomatic-sh/idiomatic/actions/runs/49252646171) were still running. The reader change needs its own remote run. |
+
 ### Provider relation contracts and scaffold verification · 2026-12-14
 
 | Evidence | Result |

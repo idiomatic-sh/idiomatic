@@ -129,12 +129,23 @@ mod item;
 mod item_test;
 ```
 
-The provider command writes the selected relation and registers it in both suites. The item factory takes the worker’s instruments and the dependencies that relation uses. The checker and the local cases exercise the same instance. The following excerpt assumes the author has filled in the specific dependencies.
+The provider command writes the selected relation and registers it in both suites. The item factory takes the worker’s instruments and the dependencies that relation uses. The checker and the local cases exercise the same instance. This excerpt shows the `paths` test. The author supplies `dependencies` for that reader. Bind worker collaborators to `point.worker()` and any tree or dictionary storage to `point.storage()`. These are separate instances of the same recorder type.
 
 ```rust
-let mut item = super::factory::new(kit, dependencies);
-check(&mut item);
-run(CASES, Word::Succeeds, |source| Ok(reading(&mut item, source)));
+use crate::fixtures::reading::BoundReader;
+
+let point = ryo_replay::PointProbe::new(concat!(
+    env!("CARGO_CRATE_NAME"),
+    "::domain::relations::collections::relations::paths::item::",
+    stringify!(PathsItem),
+    ".fill"
+));
+let item = super::factory::new(point.worker(), dependencies);
+let reader = BoundReader::new(item, point.storage());
+check(&reader);
+run(CASES, Word::Succeeds, |source| {
+    Ok(point.verify_once(|| reader.reading(source)).expect("one worker fill"))
+});
 ```
 
 The factory exposes the capabilities of its reader. An ordinary reader returns `impl FillItem`. A reader with a declared key returns `impl KeyedFillItem` from the same `factory::new` so the worker can request keyed dispatch. The [keyed example](../../../../projects/ryo/crates/languages/interface/tests/ui/pass_fills_by_key.rs) selects one of three links by source. Both variants get their column order from the catalog declaration.
@@ -615,9 +626,11 @@ self.ports.readers.assigns().filled(&mut file.file, words, demand, rows);
 
 The [Go worker](../../../../projects/ryo/crates/languages/adapters/go/src/inbound/use_cases/walk/service.rs) uses this path for all 19 relations. The [Python worker](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/service.rs) selects 15 projections and five grammar readers. The [Rust worker](../../../../projects/ryo/crates/languages/adapters/rust/src/inbound/use_cases/walk/service.rs) holds 21 relation readers. All nine providers now use the same instance contract. The reader owns its collaborators. The shared dispatch returns `Asked` for a whole request or a matched key and `Whole` when it must scan the relation for an unsupported key. All 143 relation collection members have a factory and a private implementation. The [member proofs](https://github.com/idiomatic-sh/idiomatic/tree/59c7d820c/projects/ryo/crates/languages/adapters) exercise all 143 through the worker. The tests compare decoded rows, preserving duplicates under the conformance suite’s normalization. They do not establish row emission order. Changing one expected file cell per reader caused all 143 tests to fail at the row comparison.
 
-The [Rust example](../../../../projects/ryo/crates/languages/adapters/rust/src/fixtures/reading.rs) binds separate instruments to worker and storage. Each of its 20 readers must report one matching entry and exit on the worker and neither event on storage. Redirecting worker instrumentation to storage failed all 20 tests. Other providers still need equivalent attribution checks. Rust hydration and notes still carry collaborators in file data.
+The [member rule](../../../../projects/ryo/tastemaker/specs/relation-member/0.1.3/rules/measured-reader/rule.toml) checks that each local test takes both recorders from one probe and checks the result of a measured call. Every provider runs `verify_once` in its compiled tests. For each input, the probe requires one complete span for the named whole fill on the worker and zero spans for that name on storage. Other storage operations may run. Separating the recorders catches incorrect wiring even if the rows are right.
 
-Verify each selected reader through the production constructor. Swap a collaborator on the same input, compare exact rows and assert that both whole and keyed measurement points belong to the worker recorder. Keep a distinct recorder on storage to detect incorrect attribution. The [dispatch tests](../../../../projects/ryo/crates/languages/interface/src/connection/service_test.rs) exercise a keyed read and a whole-table fallback.
+All 143 readers across nine providers passed the worker check. Swapping the recorders in a disposable checkout made all 143 fail. The [Python fixture](../../../../projects/ryo/crates/languages/adapters/python/src/fixtures/contracts.rs) uses the same provider factory for quiet and measured tests. The fixture chooses ordinary registration. Keyed fills and end-to-end heap attribution need separate evidence. Rust hydration and notes still carry collaborators in file data.
+
+For a keyed reader, also exercise a supported key through the production constructor. Compare exact rows and require the keyed point on the worker recorder alone. The [dispatch tests](../../../../projects/ryo/crates/languages/interface/src/connection/service_test.rs) exercise a keyed read and a whole-table fallback. Those checks establish dispatch behavior. Each keyed reader still needs its own attribution check.
 
 ### Target dispatch contract
 
