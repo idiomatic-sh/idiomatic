@@ -5,6 +5,7 @@ use super::fixtures::fake_resolve_counts;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::projects::{WORKSPACE, project, request};
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
     EntryObservation, FilePath, ObservedEntries, ObservedEntryState, ProjectContextServicePort,
@@ -94,9 +95,7 @@ fn succeeds() {
                 path: FilePath::from("selected".to_owned()),
                 state: ObservedEntryState::Directory,
             }],
-            context: ryo_language::author::concepts::project_context::factory::new(
-                crate::fixtures::contract::QuietKit,
-            ),
+            context: ryo_language::factory::new(crate::fixtures::contract::QuietKit).context(),
         },
     );
     let result = owned

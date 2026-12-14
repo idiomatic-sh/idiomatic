@@ -1490,7 +1490,7 @@ where
                 worker,
             )?;
             Ok(ryo_language::RegistrationServicePort::register(
-                ryo_language::factory::new(
+                ryo_language::link!(@prepare
                     registrar,
                     LanguageName::from(String::from("mini")),
                     LanguageBuild::from(String::from("mini-test")),

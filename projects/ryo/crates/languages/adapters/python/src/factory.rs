@@ -344,7 +344,7 @@ pub(crate) fn build_project<I, F, C>(
 + ryo_language::project::interface::PerFileProject
 where
     I: Instruments,
-    F: ryo_language::Files + Send + Sync + 'static,
+    F: ryo_language::FilesServicePort + Send + Sync + 'static,
     C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
 {
     project_factory::new(ProjectPorts {
@@ -486,7 +486,7 @@ pub fn new<I, F, C, R>(
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
 where
     I: Instruments,
-    F: ryo_language::Files + Send + Sync + 'static,
+    F: ryo_language::FilesServicePort + Send + Sync + 'static,
     C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
     R: ryo_language::LanguageRegistration<I>,
 {

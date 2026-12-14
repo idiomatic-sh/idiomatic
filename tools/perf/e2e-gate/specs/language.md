@@ -380,6 +380,8 @@ The shared dispatcher calls the same method on unmatched requests without runnin
 
 ### What registration runs today
 
+The [shared language factory](../../../../projects/ryo/crates/languages/interface/src/factory.rs) binds one recorder. Calling `files()` consumes that binding to create a classifier. Calling `context()` on a second binding creates an observation policy. Either field can instead receive an external implementation. Each selected service gets its own recorder and the unselected constructor never runs.
+
 Every provider exposes one public function, `factory::new`. Supply the instruments, project inputs, dictionary factory and registrar. A provider with caller-selectable settings takes those values last. For example, this caller selects Python 3.7 and asks for an ordinary connection.
 
 ```rust
@@ -400,13 +402,13 @@ A fixed grammar needs no settings file. When a provider has a real configuration
 
 The caller chooses the symbol table through the registrar. A custom `LanguageRegistration` supplies its `Table` through `symbol_table(&self)`. The same provider factory accepts either registrar. The worker uses the selected table when the query requests token spellings.
 
-Every call to `link!` now supplies `register: registrar`. The previous form without a registrar no longer compiles. When constructing a numbered walk directly, pass the same registrar to `NumberedWalk::new` and `ryo_language::factory::new`. The walk keeps the table selected at construction.
+Every call to `link!` now supplies `register: registrar`. The previous form without a registrar no longer compiles. When constructing a numbered walk directly, pass the same registrar to `NumberedWalk::new` and `link!(@prepare ...)`. The walk keeps the table selected at construction.
 
-The [link macro](../../../../projects/ryo/crates/languages/interface/src/connection/service.rs) checks the fixed vocabulary first. A failure returns before the registrar can publish anything. On success it passes the checked walk and linked project to the [shared factory](../../../../projects/ryo/crates/languages/interface/src/factory.rs). The [registration contract](../../../../projects/ryo/crates/languages/interface/src/walk/concepts/numbered/interface.rs) lets the caller choose the result. Registration consumes the bound inputs once.
+The [link macro](../../../../projects/ryo/crates/languages/interface/src/connection/service.rs) checks the fixed vocabulary first. A failure returns before the registrar can publish anything. On success it passes the checked walk and linked project to the caller’s pending registration type. The [registration contract](../../../../projects/ryo/crates/languages/interface/src/walk/concepts/numbered/interface.rs) lets the caller choose the result. Registration consumes the bound inputs once.
 
 ```rust
 // The caller can select the ordinary registry, a typed inspector or a test double.
-let pending = ryo_language::factory::new(registrar, name, build, checked_walk, project);
+let pending = ryo_language::link!(@prepare registrar, name, build, checked_walk, project);
 let result = ryo_language::RegistrationServicePort::register(pending);
 ```
 

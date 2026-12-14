@@ -207,10 +207,12 @@ The generic command spec owns the command, its unit cases and its composition te
 The current registry discovers each adapter from its Cargo manifest. It binds the selected file classifier and observation context to each project reader. A provider that declares `src/settings.rs` also receives its typed default settings in the last factory argument. The registry generator has no list of language names.
 
 ```rust
+use ryo_language::ProjectInputsServicePort as _;
+
 let registered = LanguageRegistry::new(
     kit,
-    ryo_language::author::concepts::files::factory::new,
-    ryo_language::author::concepts::project_context::factory::new,
+    |kit| ryo_language::factory::new(kit).files(),
+    |kit| ryo_language::factory::new(kit).context(),
 ).connect()?;
 ```
 

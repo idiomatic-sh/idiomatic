@@ -1,11 +1,11 @@
 //! Owned project inputs and their borrowed engine and port request views.
 use crate::language_capture::{FixtureManifest, check_operation_count};
-use ryo_language::author::concepts::project_context::factory;
 use ryo_language::{
     EntryObservation, FileNote, FilePath, GivenProjectInventory, ManifestFile, ManifestText,
     ObservedEntries, ObservedEntryState, ProjectContextServicePort as _, ProjectRequest,
     ProjectSearchScope, ProjectToRead, Relation, Repository, RootPath,
 };
+use ryo_language::{ProjectInputsServicePort as _, factory};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
@@ -154,7 +154,7 @@ impl ReplayCase<RecordingKit> for ReceiptReplay {
     }
 
     fn run((entries, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        let context = factory::new(kit.clone());
+        let context = factory::new(kit.clone()).context();
         let receipt = context.receipt(entries);
         // Only the batch outlives the local service. Require identical address and length.
         let batch = entries.as_slice();
@@ -217,7 +217,7 @@ impl ReplayCase<RecordingKit> for StateReplay {
     }
 
     fn run((entries, path, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        factory::new(kit.clone()).state(entries, path)
+        factory::new(kit.clone()).context().state(entries, path)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

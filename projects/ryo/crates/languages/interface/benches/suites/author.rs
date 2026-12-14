@@ -7,13 +7,13 @@ use instrumentation::Instruments;
 use ryo_language::author::service::AuthorService;
 use ryo_language::{
     Builders as _, ByteSlice, CellWord, Decoded as _, DecodedText, ElementReads as _, Elements,
-    ExpansionId, ExpansionMarks as _, Files as _, Flag, FloatBits, FloatBuffer, Flow as _,
-    FlowEdgeKind, FlowStepKind, Keys as _, KindBits, ManifestName, NO_FIELD, NO_SYMBOL, NameNote,
-    NameText, Names as _, Noted, Notes as _, ObservedEntries, ObservedEntryState, Offset,
+    ExpansionId, ExpansionMarks as _, FilesServicePort as _, Flag, FloatBits, FloatBuffer,
+    Flow as _, FlowEdgeKind, FlowStepKind, Keys as _, KindBits, ManifestName, NO_FIELD, NO_SYMBOL,
+    NameNote, NameText, Names as _, Noted, Notes as _, ObservedEntries, ObservedEntryState, Offset,
     PlaceLookup, Position, PreparedShapes, PrimaryFileRole, ProjectContextServicePort as _,
-    PropertyId, ReportText, RetainedKeyIndex, ShapeClass, ShapeExtent, ShapeIndex, ShapeStep,
-    ShapeWord, Shapes as _, SourcePath, SymbolTable as _, SymbolText, Symbols, TableBuilder,
-    TargetReach, Targets as _, Trees as _, WrittenTarget,
+    ProjectInputsServicePort as _, PropertyId, ReportText, RetainedKeyIndex, ShapeClass,
+    ShapeExtent, ShapeIndex, ShapeStep, ShapeWord, Shapes as _, SourcePath, SymbolTable as _,
+    SymbolText, Symbols, TableBuilder, TargetReach, Targets as _, Trees as _, WrittenTarget,
 };
 use ryo_language::{Dictionaries as _, DictionaryFactory};
 use ryo_relations::{Name, PlaceNumber, TextHash};
@@ -377,16 +377,15 @@ fn build_lossless_scratch(
 }
 
 /// Exercises remaining `AuthorService` contracts (`Builders::node_property_fmt`, `ExpansionMarks`,
-/// `Files`, `Names::{derived_of,places_of,push_span}`, `ProjectContextServicePort::{receipt,state}`,
+/// `FilesServicePort`, `Names::{derived_of,places_of,push_span}`, `ProjectContextServicePort::{receipt,state}`,
 /// `SymbolTable::{clear_symbols,place_of}`, and `Trees`) on scratch buffers without altering
 /// oracle counts.
 fn exercise_author_contract_coverage(file: &FixtureFile) {
     let decoded_svc = AuthorService::decoded();
     let reads = AuthorService::element_reads();
-    let files_svc = ryo_language::FilesService::new(instrumentation::Off);
+    let files_svc = ryo_language::factory::new(instrumentation::Off).files();
     let name_svc = AuthorService::names();
-    let project_ctx =
-        ryo_language::author::concepts::project_context::factory::new(instrumentation::Off);
+    let project_ctx = ryo_language::factory::new(instrumentation::Off).context();
     let sym_svc = AuthorService::symbol_table();
     let trees_svc = AuthorService::trees();
 

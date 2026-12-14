@@ -3,6 +3,7 @@
 use crate::domain::go_names::service::GoNamesService;
 use crate::domain::links::types::Linked;
 use crate::fixtures::contract::QuietKit;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::WalkFactoryServicePort as _;
 use ryo_language::project::interface::ProjectUseCase;
 
@@ -11,8 +12,8 @@ pub(crate) fn linked()
 -> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
     let kit = QuietKit;
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit),
-        context: ryo_language::author::concepts::project_context::factory::new(kit),
+        files: ryo_language::factory::new(kit).files(),
+        context: ryo_language::factory::new(kit).context(),
     };
     let dictionaries = ryo_language::DictionaryFactory::new(kit);
     crate::factory::new(
@@ -53,8 +54,8 @@ pub(crate) fn project()
     crate::factory::build_project(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::factory::new(QuietKit).files(),
+            context: ryo_language::factory::new(QuietKit).context(),
         },
     )
 }

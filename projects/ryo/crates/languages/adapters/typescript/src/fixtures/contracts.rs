@@ -3,6 +3,7 @@
 use super::contract::QuietKit;
 use crate::domain::links::types::Linked;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::WalkFactoryServicePort as _;
 use ryo_language::project::interface::ProjectUseCase;
 
@@ -21,8 +22,8 @@ where
     I: ryo_language::Instruments,
 {
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(worker.clone()),
-        context: ryo_language::author::concepts::project_context::factory::new(worker.clone()),
+        files: ryo_language::factory::new(worker.clone()).files(),
+        context: ryo_language::factory::new(worker.clone()).context(),
     };
     let dictionaries = ryo_language::DictionaryFactory::new(storage);
     crate::factory::new(
@@ -49,8 +50,8 @@ pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> {
     crate::factory::build_project(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::factory::new(QuietKit).files(),
+            context: ryo_language::factory::new(QuietKit).context(),
         },
     )
 }

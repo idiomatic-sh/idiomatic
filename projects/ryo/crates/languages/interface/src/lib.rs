@@ -23,8 +23,7 @@ pub use author::concepts::element_reads::types::{
 };
 pub use author::concepts::expansion_marks::interface::ExpansionMarks;
 pub use author::concepts::expansion_marks::service::ExpansionMarksService;
-pub use author::concepts::files::interface::Files;
-pub use author::concepts::files::service::FilesService;
+pub use author::concepts::files::interface::FilesServicePort;
 pub use author::concepts::flow::interface::Flow;
 pub use author::concepts::flow::service::FlowService;
 pub use author::concepts::flow::types::{
@@ -112,7 +111,9 @@ pub use project::concepts::linked::interface::ManifestRoute;
 pub use project::concepts::linked::types::{
     LinkedProject, ManifestDispatcher, ManifestPlan, RegisteredManifest,
 };
-pub use project::interface::{NoPerFileProject, PerFileHandle, PerFileProject, ProjectEntrySource};
+pub use project::interface::{
+    NoPerFileProject, PerFileHandle, PerFileProject, ProjectEntrySource, ProjectInputsServicePort,
+};
 pub use project::service::ProjectEntryService;
 pub use project::service::{absent, reads_manifests};
 

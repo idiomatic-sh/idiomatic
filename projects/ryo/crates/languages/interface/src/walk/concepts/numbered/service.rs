@@ -71,7 +71,7 @@ where
     /// Version of the provider that built the walk.
     build: LanguageBuild,
     /// Validated vocabulary and worker dependencies.
-    walk: NumberedWalk<W, I, D, S>,
+    pub(super) walk: NumberedWalk<W, I, D, S>,
     /// Project engine from the same provider.
     project: P,
 }
@@ -126,8 +126,26 @@ where
     }
 }
 
+/// Publishes a prepared ordinary registration using its original worker recorder.
+pub(super) struct PublicationService<T, I> {
+    /// The checked engines and their registration identity.
+    pending: T,
+    /// Measures the creation of the shared connection.
+    connection: ConnectionBuilder<I>,
+}
+
+impl<T, I: Instruments> PublicationService<T, I> {
+    /// Use the registration's own recorder when sharing the engines.
+    pub(super) fn new(instruments: I, pending: T) -> Self {
+        Self {
+            pending,
+            connection: ConnectionBuilder::new(instruments),
+        }
+    }
+}
+
 impl<W, I, D, P, S: SymbolTable + Send + Sync + 'static> RegistrationServicePort
-    for RegistrationService<W, I, D, P, S>
+    for PublicationService<RegistrationService<W, I, D, P, S>, I>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
@@ -137,11 +155,11 @@ where
     type Registered = LanguageConnection<I>;
 
     fn register(self) -> Self::Registered {
-        ConnectionBuilder::new(self.walk.instruments.clone()).connect(
-            self.name,
-            self.build,
-            self.walk,
-            self.project,
+        self.connection.connect(
+            self.pending.name,
+            self.pending.build,
+            self.pending.walk,
+            self.pending.project,
         )
     }
 }

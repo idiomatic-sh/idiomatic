@@ -2,6 +2,7 @@
 //! declarations, not a list a test hands in.
 
 use instrumentation::Off;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::RootPath;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
 use ryo_query::{MemoryBudget, RowLimit, RunRequest, WorkerCount};
@@ -71,8 +72,8 @@ fn every_registered_walk_records_kind_names_inside_the_root_vocabulary_span() {
     let kit = VocabularyTrace::default();
     let registered = LanguageRegistry::new(
         kit.clone(),
-        ryo_language::author::concepts::files::factory::new,
-        ryo_language::author::concepts::project_context::factory::new,
+        |kit| ryo_language::factory::new(kit).files(),
+        |kit| ryo_language::factory::new(kit).context(),
     )
     .connect()
     .expect("link every registered walk");
@@ -103,8 +104,8 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
     let kit = instrumentation::recording::Recorder::default();
     let registered = LanguageRegistry::new(
         kit.clone(),
-        ryo_language::author::concepts::files::factory::new,
-        ryo_language::author::concepts::project_context::factory::new,
+        |kit| ryo_language::factory::new(kit).files(),
+        |kit| ryo_language::factory::new(kit).context(),
     )
     .connect()
     .expect("all nine languages link");
@@ -186,8 +187,8 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
 fn the_linked_languages_declare_their_directories() {
     let registered = LanguageRegistry::new(
         Off,
-        ryo_language::author::concepts::files::factory::new,
-        ryo_language::author::concepts::project_context::factory::new,
+        |kit| ryo_language::factory::new(kit).files(),
+        |kit| ryo_language::factory::new(kit).context(),
     )
     .connect()
     .expect("all nine languages link");
@@ -241,8 +242,8 @@ fn all_registered_languages_report_complete_fills_on_clean_syntax() {
 
     let registered = LanguageRegistry::new(
         Off,
-        ryo_language::author::concepts::files::factory::new,
-        ryo_language::author::concepts::project_context::factory::new,
+        |kit| ryo_language::factory::new(kit).files(),
+        |kit| ryo_language::factory::new(kit).context(),
     )
     .connect()
     .expect("all registered languages link");
@@ -292,8 +293,8 @@ fn source_locations_report_the_html_fragment_file() {
         .expect("write HTML sample");
     let registered = LanguageRegistry::new(
         Off,
-        ryo_language::author::concepts::files::factory::new,
-        ryo_language::author::concepts::project_context::factory::new,
+        |kit| ryo_language::factory::new(kit).files(),
+        |kit| ryo_language::factory::new(kit).context(),
     )
     .connect()
     .expect("registered walks");
@@ -343,8 +344,8 @@ fn source_locations_report_the_html_fragment_file() {
 fn standalone_and_cli_agree_on_provider_order_and_selected_metadata_with_recording_off() {
     let root = LanguageRegistry::new(
         Off,
-        ryo_language::author::concepts::files::factory::new,
-        ryo_language::author::concepts::project_context::factory::new,
+        |kit| ryo_language::factory::new(kit).files(),
+        |kit| ryo_language::factory::new(kit).context(),
     );
     let direct = root.standalone_links().expect("standalone languages");
     let registry = root.connect().expect("CLI language registry");
@@ -382,7 +383,7 @@ fn standalone_and_cli_agree_on_provider_order_and_selected_metadata_with_recordi
 /// Override only the project classifier, leaving every parser and reader unchanged.
 struct SelectedManifest;
 
-impl ryo_language::Files for SelectedManifest {
+impl ryo_language::FilesServicePort for SelectedManifest {
     fn primary_role_from_manifests(
         &self,
         path: ryo_language::SourcePath<'_>,
@@ -402,15 +403,15 @@ fn every_provider_uses_the_classifier_chosen_at_the_edge() {
 
     let ordinary = LanguageRegistry::new(
         Off,
-        ryo_language::author::concepts::files::factory::new,
-        ryo_language::author::concepts::project_context::factory::new,
+        |kit| ryo_language::factory::new(kit).files(),
+        |kit| ryo_language::factory::new(kit).context(),
     )
     .connect()
     .expect("native classifiers");
     let selected = LanguageRegistry::new(
         Off,
         |_| SelectedManifest,
-        ryo_language::author::concepts::project_context::factory::new,
+        |kit| ryo_language::factory::new(kit).context(),
     )
     .connect()
     .expect("injected classifiers");
@@ -489,9 +490,9 @@ fn every_project_uses_the_selected_context_even_when_no_relation_matches() {
     let receipts = Arc::new(AtomicUsize::new(0));
     let registry = LanguageRegistry::new(
         Off,
-        ryo_language::author::concepts::files::factory::new,
+        |kit| ryo_language::factory::new(kit).files(),
         |kit| TruncatedContext {
-            context: ryo_language::author::concepts::project_context::factory::new(kit),
+            context: ryo_language::factory::new(kit).context(),
             receipts: Arc::clone(&receipts),
         },
     );

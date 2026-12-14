@@ -2,6 +2,7 @@
 //! in-memory `RowWriter` and `TableFill` sinks, decoding helpers, and quiet measuring kit.
 
 use super::tables_fake::{Collect, ColumnSink};
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CellWord, Cells as _, CellsService,
     ColumnNumber, ColumnSet, Demand, FileTree, Flag, FrozenDictionary, Instruments, Integer,
@@ -616,8 +617,8 @@ where
     I: Instruments,
 {
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit.clone()),
-        context: ryo_language::author::concepts::project_context::factory::new(kit.clone()),
+        files: ryo_language::factory::new(kit.clone()).files(),
+        context: ryo_language::factory::new(kit.clone()).context(),
     };
     let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
     ryo_rust::factory::new(

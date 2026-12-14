@@ -262,9 +262,10 @@ impl ProjectUseCase for StubProjectUseCase {
     }
 }
 
-struct RecordingRegistrar;
+#[derive(Default)]
+struct RecordingRegistrar(Arc<AtomicUsize>);
 
-struct RecordedLanguage(LanguageName, LanguageBuild);
+struct RecordedLanguage(LanguageName, LanguageBuild, Arc<AtomicUsize>);
 
 impl<I: Instruments> LanguageRegistration<I> for RecordingRegistrar {
     type Table = SymbolTableService;
@@ -294,7 +295,7 @@ where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
 {
     fn from(
-        (_, name, build, _, _): (
+        (registrar, name, build, _, _): (
             &mut RecordingRegistrar,
             LanguageName,
             LanguageBuild,
@@ -302,7 +303,7 @@ where
             P,
         ),
     ) -> Self {
-        Self(name, build)
+        Self(name, build, Arc::clone(&registrar.0))
     }
 }
 
@@ -310,6 +311,7 @@ impl crate::RegistrationServicePort for RecordedLanguage {
     type Registered = (LanguageName, LanguageBuild);
 
     fn register(self) -> Self::Registered {
+        assert_eq!(self.2.fetch_add(1, Ordering::SeqCst), 0);
         (self.0, self.1)
     }
 }
@@ -605,15 +607,17 @@ fn word_request_controls_token_word_population() {
 
 #[test]
 fn link_macro_and_unavailable_capability_constant() {
+    let mut registrar = RecordingRegistrar::default();
     let (name, build) = crate::link!(
         "sample",
         walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), recorder: Off },
         project: StubProjectUseCase,
         dictionaries: DictionaryFactory::new(Off),
         instruments: Off,
-        register: &mut RecordingRegistrar,
+        register: &mut registrar,
     )
     .expect("link! registers through custom LanguageRegistration");
+    assert_eq!(registrar.0.load(Ordering::SeqCst), 1);
     assert_eq!(
         name.as_ref(),
         "sample",
@@ -814,6 +818,34 @@ impl crate::Dictionaries for RegistrationDictionaries {
 }
 
 #[test]
+fn preparing_a_custom_registration_defers_the_selected_policy() {
+    let mut registrar = RecordingRegistrar::default();
+    let walk = NumberedWalk::new(
+        || CountingWalk {
+            language: NativeExtension(".src"),
+            parses: Arc::new(AtomicUsize::new(0)),
+            recorder: Off,
+        },
+        DictionaryFactory::new(Off),
+        &registrar,
+        Off,
+    )
+    .expect("checked walk");
+    let pending: RecordedLanguage = crate::link!(@prepare
+        &mut registrar,
+        LanguageName::from(String::from("custom")),
+        LanguageBuild::from(String::from("caller")),
+        walk,
+        crate::LinkedProject::new(StubProjectUseCase, Off),
+    );
+    assert_eq!(registrar.0.load(Ordering::SeqCst), 0);
+    let (name, build) = crate::RegistrationServicePort::register(pending);
+    assert_eq!(registrar.0.load(Ordering::SeqCst), 1);
+    assert_eq!(name.as_ref(), "custom");
+    assert_eq!(build.as_ref(), "caller");
+}
+
+#[test]
 fn binding_a_language_does_not_publish_it_before_registration() {
     let kit = RegistrationProbe::default();
     let chosen = kit.clone();
@@ -829,7 +861,7 @@ fn binding_a_language_does_not_publish_it_before_registration() {
         kit.clone(),
     )
     .expect("checked walk");
-    let pending = crate::factory::new(
+    let pending = crate::link!(@prepare
         &mut registrar,
         LanguageName::from(String::from("registered")),
         LanguageBuild::from(String::from("build")),

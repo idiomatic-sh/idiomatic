@@ -2,7 +2,9 @@
 
 use crate::language_capture::check_operation_count;
 use crate::linked_fake::MANIFEST_NAMES;
-use ryo_language::{FilePath, Files as _, FilesService, PrimaryFileRole, SourcePath};
+use ryo_language::{
+    FilePath, FilesServicePort as _, PrimaryFileRole, ProjectInputsServicePort as _, SourcePath,
+};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
@@ -17,7 +19,7 @@ impl<const MANIFEST: bool> ReplayCase<RecordingKit> for FileRoleReplay<MANIFEST>
     } else {
         "language.files.suffix"
     });
-    type Prepared = (String, FilesService<ComponentKit>);
+    type Prepared = (String, ComponentKit);
     type Output<'a> = PrimaryFileRole;
     type Expected = PrimaryFileRole;
 
@@ -38,15 +40,17 @@ impl<const MANIFEST: bool> ReplayCase<RecordingKit> for FileRoleReplay<MANIFEST>
             _ => return Err(ReplayError::new("invalid expected role")),
         };
         Ok(Preparation {
-            prepared: (path.to_owned(), FilesService::new(kit.at_point("ryo_language::author::concepts::files::service::FilesService.primary_role_from_manifests"))),
+            prepared: (path.to_owned(), kit.at_point("ryo_language::author::concepts::files::service::FilesService.primary_role_from_manifests")),
             expected,
         })
     }
-    fn run((path, files): &mut Self::Prepared) -> Self::Output<'_> {
-        files.primary_role_from_manifests(
-            SourcePath::from(path.as_str()),
-            MANIFEST_NAMES.iter().copied(),
-        )
+    fn run((path, kit): &mut Self::Prepared) -> Self::Output<'_> {
+        ryo_language::factory::new(kit.clone())
+            .files()
+            .primary_role_from_manifests(
+                SourcePath::from(path.as_str()),
+                MANIFEST_NAMES.iter().copied(),
+            )
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

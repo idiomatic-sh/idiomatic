@@ -88,11 +88,14 @@ fn candidate_inventory_removes_nonadjacent_repeats_without_collapsing_distinct_p
 
 #[test]
 fn both_project_inputs_use_the_recorder_selected_at_registration() {
-    use crate::{Files as _, PrimaryFileRole, ProjectDependencies, SourcePath};
+    use crate::{
+        FilesServicePort as _, PrimaryFileRole, ProjectDependencies, ProjectInputsServicePort as _,
+        SourcePath,
+    };
     let kit = instrumentation::recording::Recorder::default();
     let inputs = ProjectDependencies {
-        files: crate::author::concepts::files::factory::new(kit.clone()),
-        context: super::factory::new(kit.clone()),
+        files: crate::factory::new(kit.clone()).files(),
+        context: crate::factory::new(kit.clone()).context(),
     };
     let batch = ObservedEntries::new(vec![entry("a", ObservedEntryState::Directory)]);
     assert_eq!(

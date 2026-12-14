@@ -2,6 +2,7 @@
 //! in a numbered walk over a JSON file.
 
 use super::contract::QuietKit;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, Instruments, LanguageBuild, LanguageName, LanguageNaming,
@@ -66,8 +67,8 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let (reg_name, reg_kinds) = ryo_json::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::factory::new(QuietKit).files(),
+            context: ryo_language::factory::new(QuietKit).context(),
         },
         ryo_language::DictionaryFactory::new(QuietKit),
         &mut registrar,

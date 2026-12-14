@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-language
 
-This crate defines how language providers recognize files and report syntax and project data to Ryo. The walk takes its recognition policy from a provider so each language can decide which paths to read before opening a file. The registration factory binds the checked walk to its project engine. The caller chooses how to register that pair.
+This crate defines how language providers recognize files and report syntax and project data to Ryo. The walk takes its recognition policy from a provider so each language can decide which paths to read before opening a file. The factory supplies a file classifier and a project context that callers can select independently. The caller selects the registration policy that binds the checked walk to its project engine. The pending registration publishes the pair when the caller invokes `register()`.
 
 ## Usage example
 
@@ -10,7 +10,19 @@ use ryo_language::{
     Dictionaries, Instruments, LanguageBuild, LanguageConnection, LanguageName,
     NumberedWalk, OrdinaryRegistration, ProjectEngine, RegistrationServicePort, WalkFactoryServicePort,
 };
-use ryo_language::{Recognition, SourcePath};
+use ryo_language::{
+    FilesServicePort, ProjectContextServicePort, ProjectDependencies,
+    ProjectInputsServicePort, Recognition, SourcePath,
+};
+
+fn project_inputs<I: Instruments>(
+    kit: I,
+) -> ProjectDependencies<impl FilesServicePort, impl ProjectContextServicePort> {
+    ProjectDependencies {
+        files: ryo_language::factory::new(kit.clone()).files(),
+        context: ryo_language::factory::new(kit).context(),
+    }
+}
 
 fn connect<I, W, D>(
     name: LanguageName,
@@ -27,7 +39,8 @@ where
 {
     let mut registrar = OrdinaryRegistration(ryo_language::SymbolTableService);
     let walk = NumberedWalk::new(workers, dictionaries, &registrar, kit)?;
-    Ok(ryo_language::factory::new(&mut registrar, name, build, walk, project).register())
+    let pending = ryo_language::link!(@prepare &mut registrar, name, build, walk, project);
+    Ok(pending.register())
 }
 
 struct SourceFiles;

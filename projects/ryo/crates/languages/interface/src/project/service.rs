@@ -13,6 +13,48 @@ use super::interface::ProjectEntrySource;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 
+/// Typed, single-use binding of a project input to its caller’s recorder.
+pub(super) struct ProjectInputsService<I, F, C> {
+    /// Recorder selected at the boundary.
+    kit: I,
+    /// Classifier constructor supplied by the root.
+    files: F,
+    /// Observation policy constructor supplied by the root.
+    context: C,
+}
+
+impl<I, F, C> ProjectInputsService<I, F, C>
+where
+    I: Instruments,
+{
+    /// Bind the constructors before the caller requests a service.
+    pub(super) const fn new(kit: I, files: F, context: C) -> Self {
+        Self {
+            kit,
+            files,
+            context,
+        }
+    }
+}
+
+impl<I, F, C, Files, Context> super::interface::ProjectInputsServicePort
+    for ProjectInputsService<I, F, C>
+where
+    I: Instruments,
+    F: FnOnce(I) -> Files,
+    C: FnOnce(I) -> Context,
+    Files: crate::FilesServicePort + Send + Sync + 'static,
+    Context: crate::ProjectContextServicePort + Send + Sync + 'static,
+{
+    fn files(self) -> impl crate::FilesServicePort + Send + Sync + 'static {
+        (self.files)(self.kit)
+    }
+
+    fn context(self) -> impl crate::ProjectContextServicePort + Send + Sync + 'static {
+        (self.context)(self.kit)
+    }
+}
+
 /// Collects paths for one selected project before shared sorting and deduplication.
 #[derive(Debug)]
 pub struct ProjectEntryService<'i, I> {

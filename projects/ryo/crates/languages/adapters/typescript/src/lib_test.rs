@@ -2,6 +2,7 @@
 
 use crate::fixtures::contract::QuietKit;
 use crate::types::TypescriptPoint;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
@@ -129,8 +130,8 @@ fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() {
     let _connection = crate::factory::new(
         trace.clone(),
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(trace.clone()),
-            context: ryo_language::author::concepts::project_context::factory::new(trace.clone()),
+            files: ryo_language::factory::new(trace.clone()).files(),
+            context: ryo_language::factory::new(trace.clone()).context(),
         },
         ryo_language::DictionaryFactory::new(trace.clone()),
         &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
@@ -140,8 +141,8 @@ fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() {
     let _name = crate::factory::new(
         trace.clone(),
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(trace.clone()),
-            context: ryo_language::author::concepts::project_context::factory::new(trace.clone()),
+            files: ryo_language::factory::new(trace.clone()).files(),
+            context: ryo_language::factory::new(trace.clone()).context(),
         },
         ryo_language::DictionaryFactory::new(trace.clone()),
         &mut RootCapturingRegistrar::default(),
@@ -155,10 +156,8 @@ fn linked_succeeds() {
     let connection = crate::factory::new(
         RootQuietInstruments,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(RootQuietInstruments),
-            context: ryo_language::author::concepts::project_context::factory::new(
-                RootQuietInstruments,
-            ),
+            files: ryo_language::factory::new(RootQuietInstruments).files(),
+            context: ryo_language::factory::new(RootQuietInstruments).context(),
         },
         ryo_language::DictionaryFactory::new(RootQuietInstruments),
         &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
@@ -173,10 +172,8 @@ fn register_delivers_typescript_walk() {
     let registered = crate::factory::new(
         RootQuietInstruments,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(RootQuietInstruments),
-            context: ryo_language::author::concepts::project_context::factory::new(
-                RootQuietInstruments,
-            ),
+            files: ryo_language::factory::new(RootQuietInstruments).files(),
+            context: ryo_language::factory::new(RootQuietInstruments).context(),
         },
         ryo_language::DictionaryFactory::new(RootQuietInstruments),
         &mut registrar,

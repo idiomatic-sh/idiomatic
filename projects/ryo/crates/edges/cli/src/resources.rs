@@ -2,6 +2,7 @@
 //! command line itself answers: help, the version, usage errors, `--no-color` and a panic.
 
 use crate::output::{PresentationServicePort as _, render::interface::Render as _};
+use ryo_language::ProjectInputsServicePort as _;
 
 pub(crate) mod query;
 
@@ -130,8 +131,8 @@ impl<I: instrumentation::Instruments> CliRunner<I> {
         crate::output::progress::with_progress(shown, || {
             let registered = match crate::languages::LanguageRegistry::new(
                 kit,
-                ryo_language::author::concepts::files::factory::new,
-                ryo_language::author::concepts::project_context::factory::new,
+                |kit| ryo_language::factory::new(kit).files(),
+                |kit| ryo_language::factory::new(kit).context(),
             )
             .connect()
             {

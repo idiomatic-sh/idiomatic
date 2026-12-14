@@ -8,6 +8,7 @@ use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::settings::Settings;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
 
 /// Link the production worker and dictionary with independently chosen instruments.
@@ -19,8 +20,8 @@ where
     I: ryo_language::Instruments,
 {
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(worker.clone()),
-        context: ryo_language::author::concepts::project_context::factory::new(worker.clone()),
+        files: ryo_language::factory::new(worker.clone()).files(),
+        context: ryo_language::factory::new(worker.clone()).context(),
     };
     let dictionaries = ryo_language::DictionaryFactory::new(storage);
     crate::factory::new(
@@ -85,8 +86,8 @@ pub(crate) fn project()
     crate::factory::build_project(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::factory::new(QuietKit).files(),
+            context: ryo_language::factory::new(QuietKit).context(),
         },
     )
 }

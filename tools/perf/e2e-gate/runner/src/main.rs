@@ -18,6 +18,7 @@ use ryo::query::{
     RepositorySource, RuleId, RyoQlQuery, Slot, SourceLanguage, SourceText, WorkerPool, Workers,
     WrittenText, cache,
 };
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_python::settings::{PythonTargetVersion, Settings};
 use ryo_query::domain::admit::types::HostCell;
 use ryo_query::outbound::corpus::types::PathList;
@@ -775,10 +776,8 @@ fn build_registrations<K: Instruments>(
         ($crate_ident:ident, $name:literal) => {
             regs.register_provider(|kit, dictionaries, registrar| {
                 let dependencies = ryo_language::ProjectDependencies {
-                    files: ryo_language::author::concepts::files::factory::new(kit.clone()),
-                    context: ryo_language::author::concepts::project_context::factory::new(
-                        kit.clone(),
-                    ),
+                    files: ryo_language::factory::new(kit.clone()).files(),
+                    context: ryo_language::factory::new(kit.clone()).context(),
                 };
                 $crate_ident::factory::new(kit, dependencies, dictionaries, registrar)
             })
@@ -792,8 +791,8 @@ fn build_registrations<K: Instruments>(
     reg!(ryo_markdown, "markdown");
     regs.register_provider(|kit, dictionaries, registrar| {
         let dependencies = ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(kit.clone()),
-            context: ryo_language::author::concepts::project_context::factory::new(kit.clone()),
+            files: ryo_language::factory::new(kit.clone()).files(),
+            context: ryo_language::factory::new(kit.clone()).context(),
         };
         let settings = Settings::new(tv);
         ryo_python::factory::new(kit, dependencies, dictionaries, registrar, settings)

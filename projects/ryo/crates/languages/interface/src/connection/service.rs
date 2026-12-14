@@ -263,6 +263,28 @@ ryo_relations::each_relation!(file_source_answers);
 /// Links a language's walk and project engines into a `LanguageConnection` or custom registrar.
 #[macro_export]
 macro_rules! link {
+    (@prepare $registrar:expr, $name:expr, $build:expr, $walk:expr, $project:expr $(,)?) => {{
+        // Infer the caller's registrar from its borrow before selecting its pending type.
+        fn prepare<I, R, W, P, D>(
+            registrar: &mut R,
+            name: $crate::LanguageName,
+            build: $crate::LanguageBuild,
+            walk: $crate::NumberedWalk<W, I, D, R::Table>,
+            project: P,
+        ) -> R::Pending<'_, W, P, D>
+        where
+            I: $crate::Instruments,
+            R: $crate::LanguageRegistration<I>,
+            W: $crate::WalkFactoryServicePort<Worker: $crate::walk::interface::WalkProviderServicePort<Instruments = I>>,
+            D: $crate::Dictionaries<Instruments = I>,
+            P: $crate::ProjectEngine + 'static,
+        {
+            <R::Pending<'_, W, P, D> as ::core::convert::From<_>>::from(
+                (registrar, name, build, walk, project),
+            )
+        }
+        prepare($registrar, $name, $build, $walk, $project)
+    }};
     (@project $project:expr, $instruments:expr) => { $crate::LinkedProject::new($project, $instruments) };
     (@project $project:expr, $instruments:expr, $plan:ty) => { $crate::LinkedProject::<_, _, $plan>::with_manifests($project, $instruments) };
     ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? dictionaries: $dictionaries:expr, instruments: $instruments:expr, register: $registrar:expr $(,)?) => {
@@ -272,7 +294,7 @@ macro_rules! link {
             let registrar = &mut *$registrar;
             $crate::NumberedWalk::new($walk, dictionaries, registrar, ::core::clone::Clone::clone(&instruments)).map(
                 |walk| {
-                    $crate::RegistrationServicePort::register($crate::factory::new(
+                    $crate::RegistrationServicePort::register($crate::link!(@prepare
                         registrar,
                         $crate::LanguageName::from(::std::string::ToString::to_string(&$name)),
                         $crate::LanguageBuild::from(::std::string::ToString::to_string(

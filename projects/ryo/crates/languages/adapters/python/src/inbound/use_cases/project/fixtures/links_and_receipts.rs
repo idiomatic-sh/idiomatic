@@ -4,6 +4,7 @@ use super::support::{empty_contract, fake_contract};
 use crate::domain::project_namespace::types::{EntryKind, MembershipState};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::projects::notes_of;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::{PerFileProject as _, ProjectUseCase as _};
 use ryo_language::{
     ByteSlice, EntryObservation, FileId, FilePath, GivenProjectInventory, ManifestFile,
@@ -287,9 +288,9 @@ pub(in super::super) fn file_read_alone_matches_whole() -> String {
     let contract = crate::factory::build_project(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            files: ryo_language::factory::new(QuietKit).files(),
             context: RecordingContext {
-                inner: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+                inner: ryo_language::factory::new(QuietKit).context(),
                 calls: Arc::clone(&calls),
             },
         },

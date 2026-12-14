@@ -1,6 +1,7 @@
 //! What `query validate` promises its caller, one row of `CASES` for each case it has.
 
 use instrumentation::recording::Recorder;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::RootPath;
 use ryo_query::WorkerCount;
 
@@ -105,8 +106,8 @@ fn subject(input: Input) -> Result<Value, Failure> {
     );
     let registered = LanguageRegistry::new(
         kit.clone(),
-        ryo_language::author::concepts::files::factory::new,
-        ryo_language::author::concepts::project_context::factory::new,
+        |kit| ryo_language::factory::new(kit).files(),
+        |kit| ryo_language::factory::new(kit).context(),
     )
     .connect()
     .expect("all nine languages link");

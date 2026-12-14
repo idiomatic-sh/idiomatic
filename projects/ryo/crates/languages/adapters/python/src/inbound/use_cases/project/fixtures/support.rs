@@ -11,6 +11,7 @@ use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
 use crate::outbound::manifest_reading::types::{Claim, ManifestRead};
 use crate::outbound::module_context::factory::filesystem;
 use crate::outbound::notes::factory::postcard;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
 use ryo_language::{FileId, ManifestFile, ManifestName, Missing, ReportText, Rows};
 
@@ -95,8 +96,8 @@ pub(in crate::inbound::use_cases::project) fn pep_contract()
             QuietKit,
         ),
         merging: crate::domain::merging::service::MergingService::new(QuietKit),
-        files: ryo_language::author::concepts::files::factory::new(QuietKit),
-        project_context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        files: ryo_language::factory::new(QuietKit).files(),
+        project_context: ryo_language::factory::new(QuietKit).context(),
         readers: PepReaders,
         module_context: filesystem(QuietKit),
         notes: postcard(QuietKit),
@@ -114,8 +115,8 @@ pub(in crate::inbound::use_cases::project) fn fake_contract()
             QuietKit,
         ),
         merging: crate::domain::merging::service::MergingService::new(QuietKit),
-        files: ryo_language::author::concepts::files::factory::new(QuietKit),
-        project_context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        files: ryo_language::factory::new(QuietKit).files(),
+        project_context: ryo_language::factory::new(QuietKit).context(),
         readers: FakeReaders,
         module_context: filesystem(QuietKit),
         notes: postcard(QuietKit),
@@ -133,8 +134,8 @@ pub(in crate::inbound::use_cases::project) fn empty_contract()
             QuietKit,
         ),
         merging: crate::domain::merging::service::MergingService::new(QuietKit),
-        files: ryo_language::author::concepts::files::factory::new(QuietKit),
-        project_context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        files: ryo_language::factory::new(QuietKit).files(),
+        project_context: ryo_language::factory::new(QuietKit).context(),
         readers: EmptyReaders,
         module_context: filesystem(QuietKit),
         notes: postcard(QuietKit),

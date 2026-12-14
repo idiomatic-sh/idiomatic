@@ -62,7 +62,7 @@ pub(super) struct ReadPackages {
 
 impl<R, C, N, I, F, P> ProjectPorts<R, C, N, I, F, P>
 where
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     R: ReaderFactory,
     I: Instruments,
 {

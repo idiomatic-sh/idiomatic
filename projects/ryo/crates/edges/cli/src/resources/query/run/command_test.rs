@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use instrumentation::Off;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::RootPath;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
@@ -370,8 +371,8 @@ where
 {
     let registered = LanguageRegistry::new(
         kit.clone(),
-        ryo_language::author::concepts::files::factory::new,
-        ryo_language::author::concepts::project_context::factory::new,
+        |kit| ryo_language::factory::new(kit).files(),
+        |kit| ryo_language::factory::new(kit).context(),
     )
     .connect()
     .expect("all nine languages link");
@@ -956,8 +957,8 @@ impl crate::output::render::interface::Render for CountingRender {
 fn query_run_opens_output_stream_only_after_rows_succeeds() {
     let registered = LanguageRegistry::new(
         Off,
-        ryo_language::author::concepts::files::factory::new,
-        ryo_language::author::concepts::project_context::factory::new,
+        |kit| ryo_language::factory::new(kit).files(),
+        |kit| ryo_language::factory::new(kit).context(),
     )
     .connect()
     .expect("linked languages register");

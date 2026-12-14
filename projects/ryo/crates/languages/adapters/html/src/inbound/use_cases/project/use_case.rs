@@ -37,7 +37,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
 impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();

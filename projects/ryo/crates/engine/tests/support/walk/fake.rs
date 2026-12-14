@@ -384,7 +384,7 @@ where
         kit,
     )
     .expect("demo walk links");
-    let pending = ryo_language::factory::new(
+    let pending = ryo_language::link!(@prepare
         &mut registrar,
         LanguageName::from(name.to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),

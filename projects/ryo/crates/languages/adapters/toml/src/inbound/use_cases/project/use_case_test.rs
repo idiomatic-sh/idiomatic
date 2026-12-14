@@ -1,6 +1,7 @@
 //! What the `project` use case promises: no manifest is the language's, so a repository gives no rows and nothing is refused.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
     EntryObservation, FilePath, GivenProjectInventory, ObservedEntries, ObservedEntryState,
@@ -27,12 +28,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let contract = super::factory::new(
         crate::fixtures::contract::QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(
-                crate::fixtures::contract::QuietKit,
-            ),
-            context: ryo_language::author::concepts::project_context::factory::new(
-                crate::fixtures::contract::QuietKit,
-            ),
+            files: ryo_language::factory::new(crate::fixtures::contract::QuietKit).files(),
+            context: ryo_language::factory::new(crate::fixtures::contract::QuietKit).context(),
         },
     );
     let observed = vec![

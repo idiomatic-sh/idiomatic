@@ -3,14 +3,15 @@
 use crate::domain::file_view::types::JsonScratch;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use ryo_language::ProjectInputsServicePort as _;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
 pub(crate) fn linked()
 -> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
     let kit = QuietKit;
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit),
-        context: ryo_language::author::concepts::project_context::factory::new(kit),
+        files: ryo_language::factory::new(kit).files(),
+        context: ryo_language::factory::new(kit).context(),
     };
     let dictionaries = ryo_language::DictionaryFactory::new(kit);
     crate::factory::new(
@@ -36,8 +37,8 @@ pub(crate) fn project() -> impl ryo_language::project::interface::ProjectUseCase
     crate::factory::build_project(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::factory::new(QuietKit).files(),
+            context: ryo_language::factory::new(QuietKit).context(),
         },
     )
 }

@@ -14,6 +14,7 @@ use super::contract::{
 };
 use super::relations::{catalog_fixtures, indent_region_expected};
 use super::table_fill::ColumnSink;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     AnalyzedSourceRow, ByteSlice, Bytes, Catalog as _, CatalogService, CellKind, ColumnNumber,
@@ -1106,8 +1107,8 @@ fn check_public_api_and_settings() {
     let reg1 = ryo_python::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::factory::new(QuietKit).files(),
+            context: ryo_language::factory::new(QuietKit).context(),
         },
         ryo_language::DictionaryFactory::new(QuietKit),
         &mut registrar,
@@ -1117,8 +1118,8 @@ fn check_public_api_and_settings() {
     let reg2 = ryo_python::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            files: ryo_language::factory::new(QuietKit).files(),
+            context: ryo_language::factory::new(QuietKit).context(),
         },
         ryo_language::DictionaryFactory::new(QuietKit),
         &mut registrar,

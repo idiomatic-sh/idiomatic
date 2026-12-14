@@ -5,6 +5,7 @@ Ryo’s Python provider reads source files and type stubs so queries can trace n
 ## Usage example
 
 ```rust
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
     FixedNamesError, Instruments, MeasurementCount, OutcomeName, PointName, Recognition,
 };
@@ -23,8 +24,8 @@ fn main() -> Result<(), FixedNamesError> {
     let kit = Quiet;
     let settings = ryo_python::settings::Settings::default();
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit.clone()),
-        context: ryo_language::author::concepts::project_context::factory::new(kit.clone()),
+        files: ryo_language::factory::new(kit.clone()).files(),
+        context: ryo_language::factory::new(kit.clone()).context(),
     };
     let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
     let provider = ryo_python::factory::new(

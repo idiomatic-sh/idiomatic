@@ -1,12 +1,12 @@
-//! Worker-bound service implementing `Files` manifest role classification.
+//! Worker-bound service implementing `FilesServicePort` manifest role classification.
 
-use super::interface::Files;
+use super::interface::FilesServicePort;
 use crate::author::types::{ManifestName, PrimaryFileRole, SourcePath};
 use instrumentation::{Instruments, PointName};
 
 /// File classification on the project worker.
 #[derive(Debug)]
-pub struct FilesService<I: Instruments> {
+pub(super) struct FilesService<I: Instruments> {
     /// The worker supplied by the linked project.
     instruments: I,
 }
@@ -14,12 +14,12 @@ pub struct FilesService<I: Instruments> {
 impl<I: Instruments> FilesService<I> {
     /// Bind the instruments selected by the composition root.
     #[must_use = "use the bound classifier"]
-    pub const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> Files for FilesService<I> {
+impl<I: Instruments> FilesServicePort for FilesService<I> {
     fn primary_role_from_manifests(
         &self,
         path: SourcePath<'_>,

@@ -1,5 +1,6 @@
 //! Read generated inputs and a pinned corpus with one worker per workload.
 use core::time::Duration;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     ByteSlice, Catalog, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
@@ -325,8 +326,8 @@ where
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit),
-        context: ryo_language::author::concepts::project_context::factory::new(kit),
+        files: ryo_language::factory::new(kit).files(),
+        context: ryo_language::factory::new(kit).context(),
     };
     let dictionaries = DictionaryFactory::new(kit);
     let mut registrar = BenchRegistration(

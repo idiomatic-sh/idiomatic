@@ -2,7 +2,9 @@
 
 use super::interface::ManifestsServicePort;
 use crate::domain::package_index::constants::MANIFESTS;
-use ryo_language::{Files, Instruments, ManifestName, PointName, PrimaryFileRole, SourcePath};
+use ryo_language::{
+    FilesServicePort, Instruments, ManifestName, PointName, PrimaryFileRole, SourcePath,
+};
 
 /// Project manifest recognition bound to the selected worker.
 #[derive(Debug)]
@@ -13,14 +15,14 @@ pub(super) struct ManifestsService<I, F> {
     files: F,
 }
 
-impl<I: Instruments, F: Files> ManifestsService<I, F> {
+impl<I: Instruments, F: FilesServicePort> ManifestsService<I, F> {
     /// Bind the project's measurements and the selected manifest file reader.
     pub(super) const fn new(instruments: I, files: F) -> Self {
         Self { instruments, files }
     }
 }
 
-impl<I: Instruments, F: Files> ManifestsServicePort for ManifestsService<I, F> {
+impl<I: Instruments, F: FilesServicePort> ManifestsServicePort for ManifestsService<I, F> {
     fn names(&self) -> &'static [ManifestName] {
         MANIFESTS
     }

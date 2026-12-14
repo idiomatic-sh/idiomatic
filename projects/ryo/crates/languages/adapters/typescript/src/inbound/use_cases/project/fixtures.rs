@@ -7,6 +7,7 @@ use crate::domain::packages::types::PackageAssembler;
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
 use crate::outbound::notes::fixtures::fake::NotesFake;
 use crate::types::ProjectPorts;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::ProjectRequest;
 
 /// Constructs a fake-backed `ProjectUseCase` for unit testing `project` use-case behavior.
@@ -21,9 +22,7 @@ pub(crate) fn fake_project(
     super::factory::new(
         crate::fixtures::contract::QuietKit,
         ProjectPorts {
-            files: ryo_language::author::concepts::files::factory::new(
-                crate::fixtures::contract::QuietKit,
-            ),
+            files: ryo_language::factory::new(crate::fixtures::contract::QuietKit).files(),
             manifests: crate::domain::manifests::service::ManifestsService::new(
                 crate::fixtures::contract::QuietKit,
             ),
@@ -62,9 +61,7 @@ pub(crate) fn fake_resolve_counts(
 ) -> Result<(usize, usize), ryo_language::ProjectError> {
     let contract = fake_project(
         reader,
-        ryo_language::author::concepts::project_context::factory::new(
-            crate::fixtures::contract::QuietKit,
-        ),
+        ryo_language::factory::new(crate::fixtures::contract::QuietKit).context(),
     );
     let resolved = ryo_language::project::interface::ProjectUseCase::resolve(&contract, request)?;
     Ok((

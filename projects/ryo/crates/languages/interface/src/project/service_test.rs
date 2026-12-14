@@ -243,3 +243,35 @@ fn project_entries_preserve_prior_paths_and_count_only_provider_writes() {
     assert_eq!(point.calls, 1);
     assert_eq!(point.counts["entries"], 2);
 }
+
+#[test]
+fn selecting_one_project_input_never_constructs_its_sibling() {
+    use super::interface::ProjectInputsServicePort as _;
+    use crate::author::concepts::{files, project_context};
+    use instrumentation::Off;
+    use std::cell::Cell;
+
+    let calls = Cell::new((0_u8, 0_u8));
+    let binding = || {
+        super::factory::new(
+            Off,
+            |kit| {
+                let (count, other) = calls.get();
+                calls.set((count + 1, other));
+                files::factory::new(kit)
+            },
+            |kit| {
+                let (other, count) = calls.get();
+                calls.set((other, count + 1));
+                project_context::factory::new(kit)
+            },
+        )
+    };
+
+    let first = binding();
+    assert_eq!(calls.get(), (0, 0), "construct neither until selected");
+    let _classifier = first.files();
+    assert_eq!(calls.get(), (1, 0), "classification needs no context");
+    let _policy = binding().context();
+    assert_eq!(calls.get(), (1, 1), "context needs no classifier");
+}

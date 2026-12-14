@@ -1,5 +1,6 @@
 //! Shared typed expectation and cell-decoding helpers for Python conformance tests.
 
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
     ByteSlice, LanguageConnection, NameText, SymbolTable as _, SymbolTableService, SymbolText,
     Symbols,
@@ -138,8 +139,8 @@ where
     I: Instruments,
 {
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit.clone()),
-        context: ryo_language::author::concepts::project_context::factory::new(kit.clone()),
+        files: ryo_language::factory::new(kit.clone()).files(),
+        context: ryo_language::factory::new(kit.clone()).context(),
     };
     let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
     ryo_python::factory::new(

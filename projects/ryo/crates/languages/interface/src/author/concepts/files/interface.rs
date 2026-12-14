@@ -3,7 +3,7 @@
 use crate::author::types::{ManifestName, PrimaryFileRole, SourcePath};
 
 /// Interprets repository-relative file paths against declared manifest names.
-pub trait Files {
+pub trait FilesServicePort {
     /// Classifies `path` as `Configuration` if its basename matches any item in `names`, else `Source`.
     fn primary_role_from_manifests(
         &self,

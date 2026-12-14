@@ -5,7 +5,7 @@ use super::concepts::decoded::interface::Decoded as _;
 use super::concepts::decoded::types::{FloatBits, FloatBuffer};
 use super::concepts::element_reads::interface::ElementReads as _;
 use super::concepts::element_reads::types::Elements;
-use super::concepts::files::interface::Files as _;
+use super::concepts::files::interface::FilesServicePort as _;
 use super::concepts::flow::interface::Flow as _;
 use super::concepts::flow::types::FlowEdgeKind;
 use super::concepts::keys::interface::Keys as _;
@@ -90,11 +90,10 @@ fn author_service_composes_all_author_concepts() {
         "decoded formats binary64"
     );
     assert_eq!(
-        super::concepts::files::service::FilesService::new(instrumentation::Off)
-            .primary_role_from_manifests(
-                SourcePath::from("pkg/manifest.cfg"),
-                [ManifestName::from("manifest.cfg")].into_iter(),
-            ),
+        super::concepts::files::factory::new(instrumentation::Off).primary_role_from_manifests(
+            SourcePath::from("pkg/manifest.cfg"),
+            [ManifestName::from("manifest.cfg")].into_iter(),
+        ),
         PrimaryFileRole::Configuration,
         "files classifies manifest"
     );

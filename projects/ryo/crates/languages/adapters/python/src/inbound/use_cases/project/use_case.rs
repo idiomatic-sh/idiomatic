@@ -40,7 +40,7 @@ pub(super) struct ProjectUseCaseImpl<R, C, N, I, F, P> {
 
 impl<R, C, N, I, F, P> ProjectUseCaseImpl<R, C, N, I, F, P>
 where
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     P: ryo_language::ProjectContextServicePort + Send + Sync,
     R: ReaderFactory,
     C: ModuleContextPort,
@@ -170,7 +170,7 @@ fn search_roots(scope: &ProjectSearchScope) -> Option<&[FilePath]> {
 
 impl<R, C, N, I, F, P> PerFileProject for ProjectUseCaseImpl<R, C, N, I, F, P>
 where
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     P: ryo_language::ProjectContextServicePort + Send + Sync,
     R: ReaderFactory,
     C: ModuleContextPort,
@@ -292,7 +292,7 @@ where
 
 impl<R, C, N, I, F, P> ProjectUseCase for ProjectUseCaseImpl<R, C, N, I, F, P>
 where
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     P: ryo_language::ProjectContextServicePort + Send + Sync,
     R: ReaderFactory,
     C: ModuleContextPort,

@@ -18,6 +18,7 @@ use crate::outbound::notes::interface::NotesPort as _;
 use crate::outbound::pattern_matching::factory::globset;
 use crate::outbound::repository::fixtures::fake::RepositoryFake;
 use crate::types::RustProjectInputs;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::RootPath;
 
 /// What the contract wrote for one relation: its rows in full, and the causes for which it read the relation only in part.
@@ -304,12 +305,12 @@ pub(crate) fn use_case_with_listing(
             paths: PathsService,
             links: LinksService,
             platforms: crate::factory::platform_batch(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+            context: ryo_language::factory::new(QuietKit).context(),
             package_reader: crate::factory::package_reader(QuietKit),
             merger: crate::factory::link_merger(QuietKit),
             manifest_roles: crate::domain::manifests::factory::new(
                 QuietKit,
-                ryo_language::author::concepts::files::factory::new(QuietKit),
+                ryo_language::factory::new(QuietKit).files(),
             ),
             manifest: toml(QuietKit),
             open_repository: move |_: &RootPath| RepositoryFake {

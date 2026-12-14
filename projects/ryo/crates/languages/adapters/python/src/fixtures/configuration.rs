@@ -3,6 +3,7 @@
 use super::contract::{ConfiguredFixture, SelectedFixture};
 use crate::settings::{PythonTargetVersion, Settings};
 use ryo_language::Instruments;
+use ryo_language::ProjectInputsServicePort as _;
 use serde::Deserialize;
 
 /// Only target selection is part of this fixture contract; other upstream options stay unchanged.
@@ -58,8 +59,8 @@ where
 {
     let settings = Settings::new(target);
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(instruments.clone()),
-        context: ryo_language::author::concepts::project_context::factory::new(instruments.clone()),
+        files: ryo_language::factory::new(instruments.clone()).files(),
+        context: ryo_language::factory::new(instruments.clone()).context(),
     };
     let dictionaries = ryo_language::DictionaryFactory::new(instruments.clone());
     let language = crate::factory::new(

@@ -5,6 +5,7 @@ Ryo’s Go provider reads source files, `go.mod` and `go.work` so queries can ex
 ## Usage example
 
 ```rust
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
     FixedNamesError, Instruments, MeasurementCount, OutcomeName, PointName, Recognition,
 };
@@ -22,8 +23,8 @@ impl Instruments for Quiet {
 fn main() -> Result<(), FixedNamesError> {
     let kit = Quiet;
     let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(kit.clone()),
-        context: ryo_language::author::concepts::project_context::factory::new(kit.clone()),
+        files: ryo_language::factory::new(kit.clone()).files(),
+        context: ryo_language::factory::new(kit.clone()).context(),
     };
     let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
     let provider = ryo_go::factory::new(

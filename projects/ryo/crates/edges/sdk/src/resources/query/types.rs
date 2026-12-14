@@ -123,7 +123,7 @@ impl<K: Instruments> LanguageRegistrations<K> {
             self.kit.clone(),
         )?;
         let project = make_project(self.kit.clone());
-        let pending = ryo_language::factory::new(&mut registrar, name, build, numbered, project);
+        let pending = ryo_language::link!(@prepare &mut registrar, name, build, numbered, project);
         self.push_connection(ryo_language::RegistrationServicePort::register(pending))
     }
 

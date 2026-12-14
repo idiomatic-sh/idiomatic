@@ -7,6 +7,7 @@ use crate::fixtures::contract::{OracleRows, QuietKit, Shape};
 use crate::fixtures::contracts::project;
 use crate::fixtures::reading::reading;
 use crate::types::JsonPoint;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
@@ -116,10 +117,8 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
             let name = crate::factory::new(
                 QuietKit,
                 ryo_language::ProjectDependencies {
-                    files: ryo_language::author::concepts::files::factory::new(QuietKit),
-                    context: ryo_language::author::concepts::project_context::factory::new(
-                        QuietKit,
-                    ),
+                    files: ryo_language::factory::new(QuietKit).files(),
+                    context: ryo_language::factory::new(QuietKit).context(),
                 },
                 ryo_language::DictionaryFactory::new(QuietKit),
                 &mut registrar,

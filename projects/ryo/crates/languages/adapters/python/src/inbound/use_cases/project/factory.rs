@@ -11,7 +11,7 @@ pub(crate) fn new<R, C, N, I, F, P>(
     ports: ProjectPorts<R, C, N, I, F, P>,
 ) -> impl ProjectUseCase<Derived = Linked> + PerFileProject
 where
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
     P: ryo_language::ProjectContextServicePort + Send + Sync,
     R: ReaderFactory,
     C: ModuleContextPort,

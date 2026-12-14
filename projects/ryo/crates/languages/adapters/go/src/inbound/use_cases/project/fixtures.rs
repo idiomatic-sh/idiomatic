@@ -5,6 +5,7 @@ use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::modules::{interface::Modules as _, service::ModulesService};
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
 use crate::outbound::notes::factory::postcard;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::ProjectUseCase;
 
 /// Bind the fake manifest parser and real notes codec for project tests.
@@ -14,12 +15,8 @@ pub(super) fn fake_project()
     super::factory::new(
         crate::fixtures::contract::QuietKit,
         ryo_language::ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(
-                crate::fixtures::contract::QuietKit,
-            ),
-            context: ryo_language::author::concepts::project_context::factory::new(
-                crate::fixtures::contract::QuietKit,
-            ),
+            files: ryo_language::factory::new(crate::fixtures::contract::QuietKit).files(),
+            context: ryo_language::factory::new(crate::fixtures::contract::QuietKit).context(),
         },
         crate::domain::manifests::service::ManifestsService::new(
             crate::fixtures::contract::QuietKit,

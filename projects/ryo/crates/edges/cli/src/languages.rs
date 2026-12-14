@@ -5,7 +5,7 @@
 use instrumentation::Instruments;
 #[cfg(test)]
 use ryo_language::LanguageConnection;
-use ryo_language::{Files, FixedNamesError, Languages, OrdinaryRegistration};
+use ryo_language::{FilesServicePort, FixedNamesError, Languages, OrdinaryRegistration};
 
 /// Paired language connections registered once from the nine linked providers.
 #[derive(Clone, Debug)]
@@ -48,7 +48,7 @@ where
     I: Instruments,
     F: Fn(I) -> Classifier,
     C: Fn(I) -> Context,
-    Classifier: Files + Send + Sync + 'static,
+    Classifier: FilesServicePort + Send + Sync + 'static,
     Context: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
 {
     /// Select the kit used by both providers and their workers.
@@ -168,7 +168,7 @@ where
     I: Instruments,
     F: Fn(I) -> Classifier,
     C: Fn(I) -> Context,
-    Classifier: Files + Send + Sync + 'static,
+    Classifier: FilesServicePort + Send + Sync + 'static,
     Context: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
 {
     /// Standalone links from the same provider list as the production registry.

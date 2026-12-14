@@ -111,7 +111,7 @@ where
     C: ResolveCatalogs + Send + Sync,
     L: ResolveLinks + Send + Sync,
     X: ProjectContextServicePort + Send + Sync,
-    F: ryo_language::Files + Send + Sync,
+    F: ryo_language::FilesServicePort + Send + Sync,
 {
     type Derived = Linked;
     type PerFile = NoPerFileProject;

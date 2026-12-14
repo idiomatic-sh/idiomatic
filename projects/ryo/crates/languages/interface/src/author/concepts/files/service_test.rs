@@ -1,14 +1,19 @@
 //! Unit tests for `FilesService::primary_role_from_manifests`.
 
 use super::factory;
-use super::interface::Files as _;
+use super::interface::FilesServicePort;
 use crate::author::types::{ManifestName, PrimaryFileRole, SourcePath};
 
 #[test]
 fn a_file_named_for_a_manifest_in_a_directory_is_configuration() {
+    check(&factory::new(instrumentation::Off));
+}
+
+/// Every classifier must match a complete basename at any depth.
+fn check(classifier: &impl FilesServicePort) {
     let manifests = [ManifestName::from("manifest.cfg")];
     assert_eq!(
-        factory::new(instrumentation::Off).primary_role_from_manifests(
+        classifier.primary_role_from_manifests(
             SourcePath::from("pkg/member/manifest.cfg"),
             manifests.into_iter(),
         ),

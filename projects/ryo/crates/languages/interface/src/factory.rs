@@ -1,30 +1,17 @@
-//! Bind one checked walk and project to the caller's registration policy.
+//! Bind the shared language inputs to the recorder selected by the caller.
 
-use crate::author::concepts::symbol_table::interface::SymbolTable;
-use crate::author::concepts::symbol_table::interface::TokenWordWorkers;
+use crate::author::concepts::symbol_table::interface::{SymbolTable, TokenWordWorkers};
 use crate::author::concepts::symbol_table::service::TokenWordsService;
+use crate::author::concepts::{files, project_context};
 use crate::walk::interface::WalkProviderServicePort;
-use crate::{
-    Dictionaries, Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk,
-    ProjectEngine, RegistrationServicePort, WalkFactoryServicePort,
-};
+use crate::{Instruments, NumberedWalk, ProjectInputsServicePort, WalkFactoryServicePort};
 
-/// Prepare one registration without publishing the language.
-pub fn new<I, R, W, P, D>(
-    registrar: &mut R,
-    name: LanguageName,
-    build: LanguageBuild,
-    walk: NumberedWalk<W, I, D, R::Table>,
-    project: P,
-) -> impl RegistrationServicePort<Registered = R::Registered>
+/// Select one production project input. Each provider accepts its two inputs independently.
+pub fn new<I>(kit: I) -> impl ProjectInputsServicePort
 where
     I: Instruments,
-    R: LanguageRegistration<I>,
-    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: Dictionaries<Instruments = I>,
-    P: ProjectEngine + 'static,
 {
-    crate::walk::concepts::numbered::factory::new(registrar, name, build, walk, project)
+    crate::project::factory::new(kit, files::factory::new, project_context::factory::new)
 }
 
 impl<W, I, D, S: SymbolTable> TokenWordWorkers for NumberedWalk<W, I, D, S>
