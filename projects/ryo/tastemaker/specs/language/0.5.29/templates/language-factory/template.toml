@@ -1,10 +1,10 @@
 description = "The provider composition root exposes direct linking and registration."
-why = "The caller supplies worker dependencies, instruments, dictionaries and a registrar. The registrar selects the result of the single `ryo_language::link!` invocation. The edge binds four private constructors once. It may replace any component and supplies each parser with a writer and each fill dispatcher with the selected syntax service. The worker owns the parser, recognition service and visitor. The engine visitor owns the reader and scratch."
+why = "The caller supplies worker dependencies, instruments, dictionaries and a registrar. The registrar selects the result of the single `ryo_language::link!` invocation. The edge binds four private constructors once. It may replace any component and supplies each parser with a writer and each fill dispatcher with the selected syntax service. The worker owns the parser, recognition service and fill dispatcher. The engine reader owns the scratch and binds the scoped visitor."
 content = '''
 {%- set library = captures.library | default([]) | first | default("") -%}
 //! Link or register this provider with caller-supplied dependencies.
 
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::BoundWalkServicePort as _;
 
@@ -12,7 +12,7 @@ use ryo_language::BoundWalkServicePort as _;
 fn build_walk<I, D>(
     instruments: I,
     dependencies: D,
-) -> impl ryo_language::WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>
+) -> impl ryo_language::WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>
 where
     I: ryo_language::Instruments,
     D: ryo_language::WalkDependenciesServicePort<I>,
@@ -77,7 +77,7 @@ scenario = 'The rendered template passes.'
 given.files.'src/factory.rs' = '''
 //! Link or register this provider with caller-supplied dependencies.
 
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::BoundWalkServicePort as _;
 
@@ -85,7 +85,7 @@ use ryo_language::BoundWalkServicePort as _;
 fn build_walk<I, D>(
     instruments: I,
     dependencies: D,
-) -> impl ryo_language::WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>
+) -> impl ryo_language::WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>
 where
     I: ryo_language::Instruments,
     D: ryo_language::WalkDependenciesServicePort<I>,
@@ -142,7 +142,7 @@ scenario = 'A file may carry more than its template, including top-level imports
 given.files.'src/factory.rs' = '''
 //! Link or register this provider with caller-supplied dependencies.
 
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::BoundWalkServicePort as _;
 
@@ -150,7 +150,7 @@ use ryo_language::BoundWalkServicePort as _;
 fn build_walk<I, D>(
     instruments: I,
     dependencies: D,
-) -> impl ryo_language::WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>
+) -> impl ryo_language::WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>
 where
     I: ryo_language::Instruments,
     D: ryo_language::WalkDependenciesServicePort<I>,
