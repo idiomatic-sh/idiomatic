@@ -187,3 +187,54 @@ impl ryo_language::Decoded for RewrittenText<'_> {
         ryo_language::DecodedService.property_at(elements, at, property)
     }
 }
+
+/// A numeric decoder with a distinctive spelling and conservative exactness.
+pub(crate) struct RewrittenNumber;
+
+impl ryo_language::Decoded for RewrittenNumber {
+    fn decoded_at<'e>(
+        &self,
+        elements: &'e ryo_language::Elements,
+        at: ryo_language::Position,
+    ) -> ryo_language::DecodedText<'e> {
+        ryo_language::DecodedService.decoded_at(elements, at)
+    }
+
+    fn binary64_text<'b>(
+        &self,
+        bits: ryo_language::FloatBits,
+        buffer: &'b mut ryo_language::FloatBuffer,
+    ) -> ryo_language::NameText<'b> {
+        assert_eq!(
+            <&str>::from(ryo_language::DecodedService.binary64_text(bits, buffer)),
+            "10.5"
+        );
+        "10.500".into()
+    }
+
+    fn exact_digits(
+        &self,
+        written: ryo_language::NameText<'_>,
+        bits: ryo_language::FloatBits,
+    ) -> Flag {
+        assert_eq!(<&str>::from(written), "10.5");
+        assert_eq!(u64::from(bits), 10.5_f64.to_bits());
+        Flag::Lowered
+    }
+
+    fn property_at<'e>(
+        &self,
+        elements: &'e ryo_language::Elements,
+        at: ryo_language::Position,
+        property: ryo_language::PropertyId,
+    ) -> ryo_language::DecodedText<'e> {
+        use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
+        if property == NUMERIC_KIND {
+            ryo_language::DecodedText::Text("float".into())
+        } else if property == NUMERIC_VALUE {
+            ryo_language::DecodedText::Text("10.500".into())
+        } else {
+            ryo_language::DecodedService.property_at(elements, at, property)
+        }
+    }
+}

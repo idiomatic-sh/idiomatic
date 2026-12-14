@@ -8,6 +8,7 @@ use ryo_language::walk::interface::SyntaxOutboundPort;
 pub(crate) fn new<I>(
     opaque: OpaqueMacros<'static>,
     instruments: I,
+    decoded: impl ryo_language::Decoded + Send + Sync + 'static,
 ) -> (
     impl SyntaxOutboundPort<I, Scratch = ParserScratch>,
     ryo_language::SourceWords,
@@ -16,7 +17,7 @@ where
     I: ryo_language::Instruments,
 {
     (
-        super::adapter::SyntaxRaApSyntaxAdapter::new(opaque, instruments),
+        super::adapter::SyntaxRaApSyntaxAdapter::new(opaque, instruments, decoded),
         super::adapter::source_words(),
     )
 }

@@ -1,11 +1,11 @@
 //! Construct this worker's `numeric_literal` reader.
 
-use crate::domain::numeric_literals::interface::WriteNumbers;
+use crate::domain::numeric_literals::interface::NumericLiteralsServicePort;
 
 /// Bind the reader to the worker's instruments and collaborators.
 pub(crate) fn new<I>(
     instruments: I,
-    writer: impl WriteNumbers + Send + Sync + 'static,
+    writer: impl NumericLiteralsServicePort + Send + Sync + 'static,
 ) -> impl for<'a> ryo_language::FillItem<
     Instruments = I,
     Relation = ryo_language::NumericLiteral,

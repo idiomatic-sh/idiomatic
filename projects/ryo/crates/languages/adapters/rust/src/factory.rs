@@ -6,7 +6,7 @@ use crate::domain::declarations::service::DeclarationsService;
 use crate::domain::dependencies::interface::ReadDeclarations as _;
 use crate::domain::links::interface::MergeLinks as _;
 use crate::domain::links::{service::LinksService, types::LinkMerger};
-use crate::domain::numeric_literals::service::NumericLiteralsService;
+use crate::domain::numeric_literals;
 use crate::domain::package_index::service::PackageIndexService;
 use crate::domain::packages::interface::ReadPackages as _;
 use crate::domain::packages::service::PackagesService;
@@ -20,7 +20,7 @@ use crate::domain::syntax::types::{OpaqueMacros, ParserScratch};
 use crate::domain::{attribute_paths, imports, resolutions, string_literals, visibilities};
 use crate::domain::{
     bindings::service::BindingWriter, declarations::service::DeclarationWriter,
-    numeric_literals::service::NumberWriter, scopes::service::ScopeWriter,
+    scopes::service::ScopeWriter,
 };
 use crate::inbound::use_cases::project;
 use crate::inbound::use_cases::walk;
@@ -98,12 +98,12 @@ where
         refinements,
     );
     let scope_rows = ScopeWriter::new(kit.clone(), view.clone(), elements, cells, scopes);
-    let numbers = NumberWriter::new(
+    let numbers = numeric_literals::factory::new(
         kit.clone(),
         view.clone(),
         elements,
         cells,
-        NumericLiteralsService,
+        ryo_language::DecodedService,
     );
     let syntax =
         crate::domain::syntax_rows::factory::new(kit.clone(), view.clone(), elements, cells);
@@ -360,6 +360,7 @@ where
     let syntax = crate::outbound::syntax::adapters::ra_ap_syntax::factory::new(
         OpaqueMacros(&OPAQUE_MACROS),
         instruments.clone(),
+        ryo_language::DecodedService,
     );
     worker_with_syntax(instruments, language, view, elements, cells, scopes, syntax)
 }

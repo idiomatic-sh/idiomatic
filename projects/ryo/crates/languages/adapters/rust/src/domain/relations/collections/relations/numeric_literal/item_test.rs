@@ -4,15 +4,14 @@ use super::super::fixtures::contract::{Source, check};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::FileParts;
 use crate::domain::model::types::ReadIndexes;
-use crate::domain::numeric_literals::interface::WriteNumbers;
-use crate::domain::numeric_literals::service::{NumberWriter, NumericLiteralsService};
+use crate::domain::numeric_literals::interface::NumericLiteralsServicePort;
 use crate::fixtures::contract::{Collect, QuietKit};
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use crate::outbound::syntax::fixtures::script::table_of;
 use ryo_language::{
     ByteSlice, CellsService, Dictionaries as _, Dictionary, DictionaryFactory, ElementReadsService,
     FileId, FillItem as _, FrozenDictionary, Instruments, Missing, NumericLiteral,
-    NumericLiteralRow, PointName, Relation, ReportText, Rows, Tree,
+    NumericLiteralRow, PointName, Relation, ReportText, Tree,
 };
 use std::sync::atomic::Ordering;
 
@@ -40,26 +39,22 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// Report the exact file the worker lent to this writer.
+/// Report unavailability after checking which file the worker lent to this writer.
 struct UnreadNumbers;
 
-impl WriteNumbers for UnreadNumbers {
+impl NumericLiteralsServicePort for UnreadNumbers {
     fn numeric_literal_rows(
         &self,
         file: FileParts<'_>,
         _words: &mut Dictionary<impl Instruments>,
-        rows: &mut impl Rows<NumericLiteralRow>,
-    ) {
-        rows.partial_at(
-            file.tree.file,
-            ReportText::from("numbers unavailable"),
-            Missing::Any,
-        );
+    ) -> impl Iterator<Item = Result<NumericLiteralRow, ReportText<'static>>> {
+        assert_eq!(file.tree.file, FileId::from(17_u32));
+        std::iter::once(Err(ReportText::from("numbers unavailable")))
     }
 }
 
 /// Fill the same file with either writer and observe the selected recorder.
-fn fill_with(writer: impl WriteNumbers + Send + Sync + 'static) -> Collect {
+fn fill_with(writer: impl NumericLiteralsServicePort + Send + Sync + 'static) -> Collect {
     let kit = CountingKit {
         point: Some(PointName::from(
             "ryo_rust::domain::relations::collections::relations::numeric_literal::item::NumericLiteralItem.fill",
@@ -90,20 +85,20 @@ fn fill_with(writer: impl WriteNumbers + Send + Sync + 'static) -> Collect {
 
 /// The production writer can read this file completely. The replacement reports its own cause.
 fn check_writer_selection() {
-    let writer = NumberWriter::new(
+    let writer = crate::domain::numeric_literals::factory::new(
         QuietKit,
         crate::factory::file_view(QuietKit, ElementReadsService),
         ElementReadsService,
         CellsService,
-        NumericLiteralsService,
+        ryo_language::DecodedService,
     );
-    assert_eq!(fill_with(writer).partials_at, []);
+    assert_eq!(fill_with(writer).partials, []);
     assert_eq!(
-        fill_with(UnreadNumbers).partials_at,
+        fill_with(UnreadNumbers).partials,
         [(
             Relation::NumericLiteral,
-            FileId::from(17_u32),
-            "numbers unavailable".to_owned()
+            "numbers unavailable".to_owned(),
+            Missing::Any
         )]
     );
 }

@@ -2,7 +2,7 @@
 //! arguments of a standard macro whose arguments are expressions is read there too. A sign is not part of the literal.
 
 use crate::domain::file_view::types::FileParts;
-use crate::domain::numeric_literals::interface::WriteNumbers;
+use crate::domain::numeric_literals::interface::NumericLiteralsServicePort;
 use ryo_language::{Dictionary, FillItem, NumericLiteral, NumericLiteralRow, Rows};
 
 /// The reader implementing the `numeric_literal` relation's rows.
@@ -23,7 +23,9 @@ impl<I, W> NumericLiteralItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: WriteNumbers> FillItem for NumericLiteralItem<I, W> {
+impl<I: ryo_language::Instruments, W: NumericLiteralsServicePort> FillItem
+    for NumericLiteralItem<I, W>
+{
     type Instruments = I;
     type File<'a> = FileParts<'a>;
     type Relation = NumericLiteral;
@@ -35,7 +37,12 @@ impl<I: ryo_language::Instruments, W: WriteNumbers> FillItem for NumericLiteralI
             words: &mut Dictionary<I>,
             rows: &mut impl Rows<NumericLiteralRow>,
         ) {
-            self.writer.numeric_literal_rows(file.into(), words, rows);
+            for number in self.writer.numeric_literal_rows(file.into(), words) {
+                match number {
+                    Ok(row) => rows.write(row),
+                    Err(cause) => rows.partial(cause, ryo_language::Missing::Any),
+                }
+            }
         }
     }
 }

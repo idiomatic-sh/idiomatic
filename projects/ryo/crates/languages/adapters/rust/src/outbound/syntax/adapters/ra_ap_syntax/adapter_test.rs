@@ -91,7 +91,11 @@ fn recorded_tree<I>(source: &str, kit: I) -> (FileTree<I>, ParserScratch)
 where
     I: Instruments + Default,
 {
-    let (adapter, _) = super::factory::new(OpaqueMacros(&OPAQUE_MACROS), kit);
+    let (adapter, _) = super::factory::new(
+        OpaqueMacros(&OPAQUE_MACROS),
+        kit,
+        ryo_language::DecodedService,
+    );
     // Record tree publication separately from parser passes.
     parsed(&adapter, I::default(), source.as_bytes())
 }
@@ -289,8 +293,45 @@ fn subject(scenario: Scenario) -> &'static str {
     }
 }
 
+/// Check both lexical suffixes and the selected binary64 spelling through parser output.
+fn check_numbers(decoded: impl ryo_language::Decoded + Send + Sync + 'static, float: &str) {
+    use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
+    use ryo_language::PropertyText;
+
+    let (adapter, _) = super::factory::new(OpaqueMacros(&OPAQUE_MACROS), QuietKit, decoded);
+    let (tree, _) = parsed(
+        &adapter,
+        QuietKit,
+        b"fn f(){let a=0xff_u16;let b=1_0.5f64;}",
+    );
+    let numbers = positions(&tree)
+        .filter_map(|at| {
+            let PropertyText::Recorded(kind) = tree.property_of(at, NUMERIC_KIND) else {
+                return None;
+            };
+            let PropertyText::Recorded(value) = tree.property_of(at, NUMERIC_VALUE) else {
+                panic!("missing numeric value")
+            };
+            let PropertyText::Recorded(suffix) = tree.property_of(at, NUMERIC_SUFFIX) else {
+                panic!("missing suffix")
+            };
+            Some((
+                <&str>::from(kind),
+                <&str>::from(value),
+                <&str>::from(suffix),
+            ))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        numbers,
+        [("integer", "255", "u16"), ("float", float, "f64")]
+    );
+}
+
 #[test]
 fn succeeds() {
-    check(|opaque| super::factory::new(opaque, QuietKit).0);
+    check_numbers(ryo_language::DecodedService, "10.5");
+    check_numbers(crate::fixtures::decode::RewrittenNumber, "10.500");
+    check(|opaque| super::factory::new(opaque, QuietKit, ryo_language::DecodedService).0);
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

@@ -6,6 +6,9 @@ use super::schemas::repaired;
 use super::types::{ArgumentList, Cursor, RustPasses, RustText, StringLiteral, Walker};
 use super::writer::service::{SourceStream as _, decoded_string};
 use crate::domain::language::constants::EMPTY_TEXT;
+use crate::domain::numeric_literals::constants::{FLOAT_NUMBER, INTEGER_NUMBER};
+use crate::domain::numeric_literals::types::{DecodedNumber, NumberValue};
+use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
 use crate::domain::syntax::types::TokenBitWord;
 use crate::domain::syntax::types::{Leaf, OpaqueMacros, ParserScratch};
 use ra_ap_syntax::Edition;
@@ -15,6 +18,7 @@ use ryo_language::{
     KindBits, NO_FIELD, NameText, Offset, Position, PropertyId, ReportText, SourceWords,
     TreeWrite as _, WalkError, WalkRequest, WordForm,
 };
+use ryo_language::{Decoded, FloatBuffer};
 use std::fmt::Write as _;
 
 /// Unit classifier implementing `ryo_language::IdentifierTest` over `ra_ap_syntax`.
@@ -34,19 +38,22 @@ impl IdentifierTest for RustIdentifierTest {
 
 /// The `ra_ap_syntax` syntax adapter.
 #[derive(Debug)]
-pub(super) struct SyntaxRaApSyntaxAdapter<I> {
+pub(super) struct SyntaxRaApSyntaxAdapter<I, D> {
     /// The instrument kit supplied by the language composition root.
     passes: RustPasses<I>,
     /// The built-in macros whose arguments are never read again.
     opaque: OpaqueMacros<'static>,
+    /// Canonical binary64 formatter selected for this worker.
+    decoded: D,
 }
 
-impl<I: Instruments> SyntaxRaApSyntaxAdapter<I> {
+impl<I: Instruments, D: Decoded> SyntaxRaApSyntaxAdapter<I, D> {
     /// The adapter, reading again the arguments of every macro call but those of the macros `opaque` names.
-    pub(super) const fn new(opaque: OpaqueMacros<'static>, instruments: I) -> Self {
+    pub(super) const fn new(opaque: OpaqueMacros<'static>, instruments: I, decoded: D) -> Self {
         Self {
             passes: RustPasses { instruments },
             opaque,
+            decoded,
         }
     }
 }
@@ -60,21 +67,23 @@ pub(super) fn source_words() -> SourceWords {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxRaApSyntaxAdapter<I> {
+impl<I: Instruments, D: Decoded + Send + Sync + 'static> SyntaxOutboundPort<I>
+    for SyntaxRaApSyntaxAdapter<I, D>
+{
     type Scratch = ParserScratch;
-    type Reader<'a, 'tree: 'a> = SyntaxRaApSyntaxReader<'a, 'tree, I>;
+    type Reader<'a, 'tree: 'a> = SyntaxRaApSyntaxReader<'a, 'tree, I, D>;
 }
 
-impl<'a, 'tree, I>
+impl<'a, 'tree, I, D>
     From<(
-        &'a SyntaxRaApSyntaxAdapter<I>,
+        &'a SyntaxRaApSyntaxAdapter<I, D>,
         &'a mut FileTreeWriter<'tree, I>,
         &'a mut ParserScratch,
-    )> for SyntaxRaApSyntaxReader<'a, 'tree, I>
+    )> for SyntaxRaApSyntaxReader<'a, 'tree, I, D>
 {
     fn from(
         (worker, writer, scratch): (
-            &'a SyntaxRaApSyntaxAdapter<I>,
+            &'a SyntaxRaApSyntaxAdapter<I, D>,
             &'a mut FileTreeWriter<'tree, I>,
             &'a mut ParserScratch,
         ),
@@ -82,6 +91,7 @@ impl<'a, 'tree, I>
         scratch.token_bits.clear();
         Self {
             worker: Some(worker),
+            decoded: &worker.decoded,
             writer,
             scratch,
             host: None,
@@ -91,7 +101,7 @@ impl<'a, 'tree, I>
     }
 }
 
-impl<I: Instruments> SyntaxReadServicePort for SyntaxRaApSyntaxReader<'_, '_, I> {
+impl<I: Instruments, D: Decoded> SyntaxReadServicePort for SyntaxRaApSyntaxReader<'_, '_, I, D> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         // A second file needs a fresh writer. Reusing this binding would append a second root.
         let worker = self.worker.take().ok_or(WalkError::Library)?;
@@ -140,9 +150,11 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxRaApSyntaxReader<'_, '_, I>
 
 /// Writes parser steps directly into `FileTreeWriter`, recording a 1-bit token mask per element
 /// without building an intermediate syntax tape or eager `Elements` table.
-pub(super) struct SyntaxRaApSyntaxReader<'a, 'b, I> {
+pub(super) struct SyntaxRaApSyntaxReader<'a, 'b, I, D> {
     /// Parser configured by the composition root.
-    worker: Option<&'a SyntaxRaApSyntaxAdapter<I>>,
+    worker: Option<&'a SyntaxRaApSyntaxAdapter<I, D>>,
+    /// Borrowed separately because the worker is consumed on the first read.
+    decoded: &'a D,
     /// Target file tree writer.
     writer: &'a mut FileTreeWriter<'b, I>,
     /// Reusable scratch and token positions for the current file.
@@ -155,7 +167,7 @@ pub(super) struct SyntaxRaApSyntaxReader<'a, 'b, I> {
     place: Position,
 }
 
-impl<I: Instruments> SyntaxRaApSyntaxReader<'_, '_, I> {
+impl<I: Instruments, D: Decoded> SyntaxRaApSyntaxReader<'_, '_, I, D> {
     /// Opens an element in `FileTreeWriter`, embedding under `self.host` when at top level of an
     /// expansion, and records its token/node bit.
     fn open(&mut self, kind: KindBits, start: Offset, leaf: Leaf) {
@@ -187,7 +199,7 @@ impl<I: Instruments> SyntaxRaApSyntaxReader<'_, '_, I> {
     }
 }
 
-impl<I: Instruments> Output for SyntaxRaApSyntaxReader<'_, '_, I> {
+impl<I: Instruments, D: Decoded> Output for SyntaxRaApSyntaxReader<'_, '_, I, D> {
     fn enter(&mut self, kind: KindBits, start: Offset) {
         self.open(kind, start, Leaf::Node);
         self.depth = Count::from(usize::from(self.depth).saturating_add(1_usize));
@@ -214,16 +226,29 @@ impl<I: Instruments> Output for SyntaxRaApSyntaxReader<'_, '_, I> {
         self.writer.leave_node(end);
     }
 
-    fn property(&mut self, key: PropertyId, value: NameText<'_>) {
-        self.writer.node_property(key, value);
-    }
-
-    fn formatted(&mut self, key: PropertyId, value: std::fmt::Arguments<'_>) -> std::fmt::Result {
-        self.scratch.scratch_text.0.clear();
-        self.scratch.scratch_text.0.write_fmt(value)?;
-        self.writer
-            .node_property(key, NameText::from(self.scratch.scratch_text.0.as_str()));
-        Ok(())
+    fn numeric(&mut self, literal: DecodedNumber<'_>) {
+        match literal.value {
+            NumberValue::Integer(value) => {
+                self.writer
+                    .node_property(NUMERIC_KIND, NameText::from(INTEGER_NUMBER));
+                let text = &mut self.scratch.scratch_text.0;
+                text.clear();
+                let formatted = write!(text, "{}", value.0);
+                debug_assert!(formatted.is_ok(), "an integer formats without failure");
+                self.writer
+                    .node_property(NUMERIC_VALUE, NameText::from(text.as_str()));
+            }
+            NumberValue::Float(bits) => {
+                self.writer
+                    .node_property(NUMERIC_KIND, NameText::from(FLOAT_NUMBER));
+                let mut buffer = FloatBuffer::default();
+                let text = self.decoded.binary64_text(bits, &mut buffer);
+                self.writer.node_property(NUMERIC_VALUE, text);
+            }
+        }
+        if let Some(suffix) = literal.suffix {
+            self.writer.node_property(NUMERIC_SUFFIX, suffix);
+        }
     }
 
     fn diagnostic(&mut self, message: ReportText<'_>, start: Offset, end: Offset) {

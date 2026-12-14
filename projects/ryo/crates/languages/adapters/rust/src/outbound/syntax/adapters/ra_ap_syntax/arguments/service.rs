@@ -10,7 +10,7 @@ use super::super::types::{
 use crate::domain::syntax::types::OpaqueMacros;
 use ra_ap_parser::{LexedStr, PrefixEntryPoint, TopEntryPoint};
 use ra_ap_syntax::{Edition, SyntaxKind};
-use ryo_language::{Count, Flag, KindBits, NameText, Offset, Position, PropertyId, ReportText};
+use ryo_language::{Count, Flag, KindBits, Offset, Position, ReportText};
 
 /// The arguments of the call whose token tree `done` held, ending at `end` of `text`.
 pub(in super::super) fn called(
@@ -258,15 +258,8 @@ pub(in super::super) trait Output {
         literal: Option<StringLiteral<'_>>,
     );
 
-    /// Records a scalar string property on the open node.
-    fn property(&mut self, key: PropertyId, value: NameText<'_>);
-
-    /// Formats a scalar property directly onto the open node.
-    ///
-    /// # Errors
-    ///
-    /// Returns any formatting error raised by `value`.
-    fn formatted(&mut self, key: PropertyId, value: std::fmt::Arguments<'_>) -> std::fmt::Result;
+    /// Record the decoded number and suffix on the open literal node.
+    fn numeric(&mut self, literal: crate::domain::numeric_literals::types::DecodedNumber<'_>);
 
     /// Records a parser diagnostic over `start..end`.
     fn diagnostic(&mut self, message: ReportText<'_>, start: Offset, end: Offset);

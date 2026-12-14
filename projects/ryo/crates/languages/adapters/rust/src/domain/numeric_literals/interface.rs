@@ -1,25 +1,14 @@
-//! Contract for reading and decoding Rust numeric literals.
+//! Contract for reading stored Rust numeric literals.
 
-use super::types::{DecodedNumber, LiteralNumber};
-use crate::domain::syntax::types::LexemeText;
-use ryo_language::{Position, Tree};
+use crate::domain::file_view::types::FileParts;
+use ryo_language::{Dictionary, Instruments, NumericLiteralRow, ReportText};
 
-/// Operations reading stored numeric properties and decoding raw Rust numeric literal tokens.
-pub(crate) trait NumericLiterals {
-    /// Reads the stored kind, value, and exactness of a literal node at `at`.
-    fn stored<'a>(&self, tree: &Tree<'a>, at: Position) -> LiteralNumber<'a>;
-
-    /// Decodes a raw Rust integer or floating-point token into its numeric value and suffix.
-    fn decoded<'a>(&self, written: LexemeText<'a>) -> Option<DecodedNumber<'a>>;
-}
-
-/// Stream stored numeric facts after parsing.
-pub(crate) trait WriteNumbers {
-    /// Write stored numbers in syntax order and report unread numbers.
+/// Stream numeric facts and unread literal notices in syntax order.
+pub(crate) trait NumericLiteralsServicePort {
+    /// Read literal properties, preserving partial results after an unread number.
     fn numeric_literal_rows(
         &self,
-        file: crate::domain::file_view::types::FileParts<'_>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
-    );
+        file: FileParts<'_>,
+        words: &mut Dictionary<impl Instruments>,
+    ) -> impl Iterator<Item = Result<NumericLiteralRow, ReportText<'static>>>;
 }

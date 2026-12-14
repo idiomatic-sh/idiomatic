@@ -8,19 +8,19 @@ use super::super::types::{
     Cursor, Expansion, HeldMacro, MacroName, Open, RustPasses, RustText, Step, StringLiteral,
     Walker,
 };
-use crate::domain::numeric_literals::constants::{FLOAT_NUMBER, INTEGER_NUMBER};
-use crate::domain::numeric_literals::interface::NumericLiterals as _;
-use crate::domain::numeric_literals::service::NumericLiteralsService;
-use crate::domain::numeric_literals::types::NumberValue;
-use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
+use crate::domain::numeric_literals::constants::{
+    BASES, DECIMAL, F32_SUFFIX, F64_SUFFIX, INTEGER_SUFFIXES,
+};
+use crate::domain::numeric_literals::types::{
+    DecimalEnd, DecodedNumber, DigitsEnd, IntegerValue, Notation, NumberValue, Radix,
+};
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{LexemeText, TapeTexts};
 use ra_ap_parser::{LexedStr, TopEntryPoint};
 use ra_ap_syntax::{Edition, SyntaxKind};
 use rustc_literal_escaper::unescape_str;
-use ryo_language::{
-    Count, Decoded as _, DecodedService, Flag, FloatBuffer, NameText, Offset, Position, ReportText,
-};
+use ryo_language::{Count, Flag, FloatBits, NameText, Offset, Position, ReportText};
+use std::borrow::Cow;
 
 /// Borrow a plain literal or decode escapes and CRLF into the parser's reusable buffer.
 pub(in super::super) fn decoded_string<'a>(
@@ -59,26 +59,116 @@ pub(in super::super) fn decoded_string<'a>(
     (!wrong).then_some(NameText::from(scratch.0.as_str()))
 }
 
-/// Writes what the numeric literal `written` stands for as properties of the open literal node.
-fn numeric(builder: &mut impl Output, written: LexemeText<'_>) {
-    let Some(literal) = NumericLiteralsService.decoded(written) else {
-        return;
-    };
-    match literal.value {
-        NumberValue::Integer(value) => {
-            builder.property(NUMERIC_KIND, NameText::from(INTEGER_NUMBER));
-            let formatted = builder.formatted(NUMERIC_VALUE, format_args!("{}", value.0));
-            debug_assert!(formatted.is_ok(), "an integer formats without failure");
+/// Parse a single numeric token, retaining its optional type suffix.
+fn decoded(written: LexemeText<'_>) -> Option<DecodedNumber<'_>> {
+    let text = written.0;
+    let (suffix, value) = if let Some((rest, radix)) = BASES
+        .iter()
+        .find_map(|(prefix, radix)| Some((text.strip_prefix(prefix)?, Radix(*radix))))
+    {
+        let end_idx = rest
+            .char_indices()
+            .find(|(_, character)| *character != '_' && !character.is_digit(radix.0.max(10)))
+            .map_or(rest.len(), |(at, _)| at);
+        let (digits, suffix) = rest.split_at(end_idx);
+        if !suffix.is_empty() && !INTEGER_SUFFIXES.contains(&suffix) {
+            return None;
         }
-        NumberValue::Float(bits) => {
-            builder.property(NUMERIC_KIND, NameText::from(FLOAT_NUMBER));
-            let mut buffer = FloatBuffer::default();
-            let text = DecodedService.binary64_text(bits, &mut buffer);
-            builder.property(NUMERIC_VALUE, text);
+        (
+            suffix,
+            NumberValue::Integer(integer(LexemeText(digits), radix)?),
+        )
+    } else {
+        let decimal = decimal_end(written);
+        let (digits, suffix) = text.split_at(decimal.end.0);
+        let value = if decimal.notation == Notation::Integer
+            && (suffix.is_empty() || INTEGER_SUFFIXES.contains(&suffix))
+        {
+            NumberValue::Integer(integer(LexemeText(digits), DECIMAL)?)
+        } else {
+            NumberValue::Float(float(LexemeText(digits), LexemeText(suffix))?)
+        };
+        (suffix, value)
+    };
+    Some(DecodedNumber {
+        value,
+        suffix: (!suffix.is_empty()).then_some(NameText::from(suffix)),
+    })
+}
+
+/// Decodes integer digits in `radix`, skipping `_`.
+fn integer(digits: LexemeText<'_>, radix: Radix) -> Option<IntegerValue> {
+    let mut value: u128 = 0;
+    let mut counted = false;
+    for character in digits.0.chars().filter(|character| *character != '_') {
+        let digit = character.to_digit(radix.0)?;
+        value = value
+            .checked_mul(u128::from(radix.0))?
+            .checked_add(u128::from(digit))?;
+        counted = true;
+    }
+    counted.then_some(IntegerValue(value))
+}
+
+/// Decodes decimal floating-point digits with optional `f32`/`f64` suffix into binary64 bits.
+fn float(digits: LexemeText<'_>, suffix: LexemeText<'_>) -> Option<FloatBits> {
+    let text: Cow<'_, str> = if digits.0.contains('_') {
+        Cow::Owned(
+            digits
+                .0
+                .chars()
+                .filter(|character| *character != '_')
+                .collect(),
+        )
+    } else {
+        Cow::Borrowed(digits.0)
+    };
+    if suffix.0 == F32_SUFFIX {
+        match text.parse::<f32>() {
+            Ok(value) => Some(FloatBits::from(f64::from(value).to_bits())),
+            Err(_) => None,
+        }
+    } else if suffix.0.is_empty() || suffix.0 == F64_SUFFIX {
+        match text.parse::<f64>() {
+            Ok(value) => Some(FloatBits::from(value.to_bits())),
+            Err(_) => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Finds where the decimal number at the start of `text` ends and whether it has float syntax.
+fn decimal_end(text: LexemeText<'_>) -> DecimalEnd {
+    let bytes = text.0.as_bytes();
+    let digits_from = |from| {
+        from + bytes
+            .get(from..)
+            .unwrap_or_default()
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit() || **byte == b'_')
+            .count()
+    };
+    let mut end_idx = digits_from(0);
+    let mut notation = Notation::Integer;
+    if bytes.get(end_idx) == Some(&b'.') {
+        end_idx = digits_from(end_idx + 1);
+        notation = Notation::Float;
+    }
+    if matches!(bytes.get(end_idx), Some(b'e' | b'E')) {
+        let signed = end_idx + 1 + usize::from(matches!(bytes.get(end_idx + 1), Some(b'+' | b'-')));
+        let after = digits_from(signed);
+        if bytes
+            .get(signed..after)
+            .is_some_and(|exponent| exponent.iter().any(u8::is_ascii_digit))
+        {
+            end_idx = after;
+            notation = Notation::Float;
         }
     }
-    if let Some(suffix) = literal.suffix {
-        builder.property(NUMERIC_SUFFIX, suffix);
+    DecimalEnd {
+        end: DigitsEnd(end_idx),
+        notation,
     }
 }
 
@@ -118,8 +208,9 @@ pub(in super::super) fn emit(
             if cursor.literal == Flag::Raised
                 && matches!(kind, SyntaxKind::INT_NUMBER | SyntaxKind::FLOAT_NUMBER)
                 && let Some(written) = text.0.get(from..to)
+                && let Some(literal) = decoded(LexemeText(written))
             {
-                numeric(builder, LexemeText(written));
+                builder.numeric(literal);
             }
             cursor.position = end;
         }
