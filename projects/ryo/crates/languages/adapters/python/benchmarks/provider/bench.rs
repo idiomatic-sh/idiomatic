@@ -384,6 +384,10 @@ where
         match inputs.workload {
             Workload::Growth => {
                 let small = worker.timed(&generated(SIZE));
+                // Keep the same reader, but start each growth size with fresh storage.
+                worker.tree = FileTreeFactory::new(QuietKit).empty();
+                worker.symbols = Symbols::default();
+                worker.consumer.sink = BenchSink::default();
                 let large = worker.timed(&generated(4 * SIZE));
                 assert!(
                     large < small * GROWTH_LIMIT,
