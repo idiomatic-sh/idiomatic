@@ -103,6 +103,7 @@ fn check(service: &impl ImportsServicePort) {
         SymbolTableService, TextBytes,
     };
     run(CASES, Word::Succeeds, |source| subject(service, source));
+    nested_imports(service);
     let (elements, mut symbols, source) = table_of(&crate::scripted_tree!(SourceFile {
         Use { UseKw("use"), Whitespace(" "), UseTree {
             Path { Path { PathSegment { NameRef { Ident("a") } } }, Colon2("::"), PathSegment { NameRef { Ident("b") } } }
@@ -149,5 +150,83 @@ fn check(service: &impl ImportsServicePort) {
                 end: Offset::from(8)
             }
         }]
+    );
+}
+
+/// A leading root belongs to every nested target. Renames affect only the local binding.
+fn nested_imports(service: &impl ImportsServicePort) {
+    use crate::domain::file_view::types::FileParts;
+    use crate::domain::model::types::ReadIndexes;
+    use crate::fixtures::contract::QuietKit;
+    use ryo_language::{
+        ByteSlice, ByteSpan, Dictionaries as _, DictionaryFactory, FileId, FrozenDictionary,
+        Intern as _, NodeId, Offset, StaticImportRow, Symbol, TextBytes,
+    };
+    let (elements, mut symbols, source) = table_of(&crate::scripted_tree!(SourceFile {
+        Use { UseKw("use"), Whitespace(" "), UseTree {
+            Path { PathSegment { Colon2("::"), NameRef { Ident("pkg") } } },
+            Colon2("::"), UseTreeList { LCurly("{"),
+                UseTree {
+                    Path { PathSegment { NameRef { Ident("io") } } },
+                    Colon2("::"), UseTreeList { LCurly("{"),
+                        UseTree { Path { PathSegment { NameRef { SelfKw("self") } } } },
+                        Comma(","),
+                        UseTree {
+                            Path { PathSegment { NameRef { Ident("Write") } } }, Whitespace(" "),
+                            Rename { AsKw("as"), Whitespace(" "), Name { Ident("Put") } }
+                        },
+                        Comma(","),
+                        UseTree {
+                            Path { PathSegment { NameRef { Ident("Read") } } }, Whitespace(" "),
+                            Rename { AsKw("as"), Whitespace(" "), Underscore("_") }
+                        },
+                        RCurly("}")
+                    }
+                },
+                Comma(","),
+                UseTree { Path { PathSegment { NameRef { Ident("fmt") } } }, Colon2("::"), Star("*") },
+                RCurly("}")
+            }
+        }, Semicolon(";") }
+    }));
+    assert_eq!(
+        source,
+        "use ::pkg::{io::{self,Write as Put,Read as _},fmt::*};"
+    );
+    let file = FileId::from(0);
+    let input = FileParts {
+        tree: Tree {
+            elements: &elements,
+            source: ByteSlice::from(source.as_bytes()),
+            file,
+        },
+        symbols: &mut symbols,
+        model: &mut ReadIndexes::default(),
+    };
+    let mut words = DictionaryFactory::new(QuietKit).layer(&FrozenDictionary::default());
+    let mut word =
+        |text: &str| Symbol::from(u32::from(words.intern(TextBytes::from(text.as_bytes()))));
+    let expected = [
+        (21, "io", "::pkg::io", 17, 21),
+        (27, "Put", "::pkg::io::Write", 22, 34),
+        (39, "_", "::pkg::io::Read", 35, 44),
+        (51, "*", "::pkg::fmt::*", 46, 52),
+    ]
+    .map(|(leaf, binding, target, start, end)| StaticImportRow {
+        occurrence: NodeId::from(leaf),
+        owner: NodeId::from(0),
+        binding: word(binding),
+        target: word(target),
+        file,
+        span: ByteSpan {
+            start: Offset::from(start),
+            end: Offset::from(end),
+        },
+    });
+    assert_eq!(
+        service
+            .static_import_rows(input, &mut words)
+            .collect::<Vec<_>>(),
+        expected
     );
 }

@@ -308,7 +308,7 @@ fn expected_rows(
     )
 }
 
-/// Decode raw identifiers and omit type arguments and type-only qualifiers.
+/// Preserve raw identifier prefixes and omit type arguments and type-only qualifiers.
 fn qualified_paths(service: &impl ReferencesServicePort) {
     use ryo_language::{ByteSlice, FileId, NameText, SymbolTable as _, SymbolTableService};
     let (elements, mut symbols, source) = table_of(&crate::scripted_tree!(SourceFile {
@@ -380,6 +380,8 @@ fn early_drop() {
         model: &mut ReadIndexes::default(),
     };
     let mut rows = service.reference_rows(input, &mut words);
+    assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
+    assert_eq!(kit.leaves.load(Ordering::Relaxed), 0);
     assert_eq!(rows.next().expect("first path").occurrence, NodeId::from(1));
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 0);

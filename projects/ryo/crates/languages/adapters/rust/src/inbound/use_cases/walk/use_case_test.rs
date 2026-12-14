@@ -378,6 +378,8 @@ struct ObservedView<V> {
     own: Arc<AtomicUsize>,
     /// Visits including adopted expansions.
     expanded: Arc<AtomicUsize>,
+    /// Reads of the special group member that binds the enclosing module.
+    self_reads: Arc<AtomicUsize>,
     /// Derived spellings interned by nested readers.
     derived: Arc<AtomicUsize>,
     /// Conversions of source text into row cells.
@@ -415,7 +417,11 @@ impl<V: FileViewServicePort> FileViewServicePort for ObservedView<V> {
         source: ByteSlice<'a>,
         value: Symbol,
     ) -> ryo_language::SymbolText<'a> {
-        self.view.text_of(symbols, source, value)
+        let spelling = self.view.text_of(symbols, source, value);
+        if matches!(spelling,ryo_language::SymbolText::Text(name) if <&str>::from(name) == "self") {
+            let _previous = self.self_reads.fetch_add(1, Ordering::Relaxed);
+        }
+        spelling
     }
 
     fn cell(
@@ -481,6 +487,7 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
         expanded: Arc::default(),
         cells: Arc::default(),
         derived: Arc::default(),
+        self_reads: Arc::default(),
     };
     let worker = crate::factory::build_worker(
         QuietKit,
@@ -837,6 +844,7 @@ fn check_path_readers() {
         expanded: Arc::default(),
         cells: Arc::default(),
         derived: Arc::default(),
+        self_reads: Arc::default(),
     };
     let worker = crate::factory::build_worker(
         kit.clone(),
@@ -860,9 +868,23 @@ fn check_path_readers() {
     let inherits = include_str!("../../../../tests/fixtures/relations/inherits/input.rs");
     let bounds = crate::fixtures::relation_fixture("inherits").rows;
     assert_eq!(
-        FillProbe::new(&worker, kit).read::<ryo_language::Inherits>("inherits/input.rs", inherits),
+        FillProbe::new(&worker, kit.clone())
+            .read::<ryo_language::Inherits>("inherits/input.rs", inherits),
         bounds
     );
-    assert_eq!(selected.cells.load(Ordering::Relaxed), bounds.len());
+    assert_eq!(selected.cells.swap(0, Ordering::Relaxed), bounds.len());
     assert_eq!(selected.own.load(Ordering::Relaxed), 1);
+
+    let imports = include_str!("../../../../tests/fixtures/relations/static_import/input.rs");
+    let bindings = crate::fixtures::relation_fixture("static_import").rows;
+    assert_eq!(selected.self_reads.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        FillProbe::new(&worker, kit)
+            .read::<ryo_language::StaticImport>("static_import/input.rs", imports),
+        bindings
+    );
+    assert_eq!(selected.self_reads.load(Ordering::Relaxed), 1);
+    assert_eq!(selected.derived.load(Ordering::Relaxed), 1);
+    assert_eq!(selected.cells.load(Ordering::Relaxed), 2 * bindings.len());
+    assert_eq!(selected.own.load(Ordering::Relaxed), 2);
 }
