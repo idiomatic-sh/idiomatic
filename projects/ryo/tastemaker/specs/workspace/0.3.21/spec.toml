@@ -899,3 +899,22 @@ trait ScanServicePort {
 '''
 then.only = ["idiomatic.arch/no-operation-dependency-params", "idiomatic.arch/role-construction-at-root"]
 then.findings = [{ rule = "idiomatic.arch/no-operation-dependency-params", path = "crates/engine/src/scan/interface.rs", line = 3 }]
+
+[[scenarios]]
+id = "borrowed-worker-tables"
+scenario = "Do not pass a worker's reusable table back through an operation parameter."
+given.files.'crates/engine/src/scan/service.rs' = '''
+struct ScanService<F>(F);
+impl<F: StoreFactory> ScanService<F> {
+    fn new(stores: F) -> Self { Self(stores) }
+    fn run(&self, share: WorkerShare) {
+        let mut store = self.0.worker(share);
+        self.visit(store.rows_mut());
+    }
+    fn visit(&self, scratch: &mut TableRows) { scratch.rows.clear(); }
+}
+'''
+then.only = ["idiomatic.arch/no-operation-dependency-params"]
+then.findings = [
+  { rule = "idiomatic.arch/no-operation-dependency-params", path = "crates/engine/src/scan/service.rs", line = 8 },
+]

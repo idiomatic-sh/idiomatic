@@ -1172,3 +1172,26 @@ impl BatchReader<'_> {
 }
 '''
 then.findings = []
+
+[[scenarios]]
+id = "state-bound-by-conversion"
+scenario = "Construction can bind a reusable worker buffer outside a wiring module. An ordinary method cannot take it back."
+given.files.'src/reader.rs' = """
+struct Reader(MergeScratch);
+impl Reader {
+    fn new(scratch: MergeScratch) -> Self { Self(scratch) }
+    fn read(&mut self, bytes: &[u8], output: &mut Vec<u8>) {}
+    fn reset(&mut self, input: MergeScratch) {}
+}
+impl From<MergeScratch> for Reader {
+    fn from(scratch: MergeScratch) -> Self { Self(scratch) }
+}
+trait Owner {
+    type Buffer: WorkerState;
+    fn write(&self, value: &mut Self::Buffer);
+}
+"""
+then.findings = [
+  {path = "src/reader.rs", line = 5},
+  {path = "src/reader.rs", line = 12},
+]
