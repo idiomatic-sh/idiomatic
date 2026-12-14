@@ -5,15 +5,16 @@ pub(crate) mod adapters;
 #[cfg(test)]
 pub(crate) mod fixtures;
 
-use crate::domain::file_view::types::JsonScratch;
 use ryo_language::{FileTreeWriter, Instruments, WalkRequest};
 
 /// The selected parser, shared across files in a worker.
 pub(crate) trait SyntaxFactoryServicePort<I: Instruments>:
     Sized + Send + Sync + 'static
 {
+    /// File data retained between sessions on this worker.
+    type Model: Default;
     /// Bind the engine's writer at the same boundary as the walk visitor.
-    type Reader<'a, 'tree: 'a>: SyntaxOutboundPort<Model = JsonScratch>
+    type Reader<'a, 'tree: 'a>: SyntaxOutboundPort<Model = Self::Model>
         + From<(&'a Self, &'a mut FileTreeWriter<'tree, I>)>;
 }
 

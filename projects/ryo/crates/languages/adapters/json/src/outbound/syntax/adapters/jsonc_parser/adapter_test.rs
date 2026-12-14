@@ -349,7 +349,11 @@ fn check_source_reader() {
     let source = r#"{"café":[true,1]}"#;
     let view = crate::domain::file_view::factory::new(parser.clone(), ryo_language::CellsService);
     let plain = super::factory::new(parser.clone(), view.clone(), ryo_language::TreesService);
-    let expected = elements_of(parser.clone(), &plain, source, Dialect::Strict);
+    let expected = super::fixtures::unicode_member();
+    assert_eq!(
+        elements_of(parser.clone(), &plain, source, Dialect::Strict),
+        expected
+    );
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
 
     let measured = super::factory::new(
@@ -445,7 +449,8 @@ fn check_recording_view() {
     let source = r#"{"k":"a\nb","n":7}"#;
     let view = crate::domain::file_view::factory::new(kit, ryo_language::CellsService);
     let plain = super::factory::new(kit, view.clone(), ryo_language::TreesService);
-    let expected = elements_of(kit, &plain, source, Dialect::Strict);
+    let expected = super::fixtures::escaped_value();
+    assert_eq!(elements_of(kit, &plain, source, Dialect::Strict), expected);
     let records = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = super::factory::new(
         kit,

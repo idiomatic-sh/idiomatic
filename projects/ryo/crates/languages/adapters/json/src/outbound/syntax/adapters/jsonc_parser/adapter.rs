@@ -18,7 +18,7 @@ use super::schemas::piece_kind;
 use super::types::{JsoncText, Piece, Reporting, TokenCursor};
 use super::writer::Numbered;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::JsonScratch;
+use crate::domain::file_view::types::ParserScratch;
 use crate::domain::syntax::types::{Dialect, Field};
 use crate::outbound::syntax::{SyntaxFactoryServicePort, SyntaxOutboundPort};
 
@@ -102,6 +102,7 @@ const fn scanning() -> ScannerOptions {
 impl<I: ryo_language::Instruments, T: Trees + Send + Sync + 'static, V: FileViewServicePort<I>>
     SyntaxFactoryServicePort<I> for ParserService<I, T, V>
 {
+    type Model = ParserScratch;
     type Reader<'a, 'tree: 'a> = SyntaxJsoncParserAdapter<'a, 'tree, I, T, V>;
 }
 
@@ -126,8 +127,10 @@ impl<'a, 'tree, I, T, V> From<(&'a ParserService<I, T, V>, &'a mut FileTreeWrite
 impl<I: ryo_language::Instruments, T: Trees + Send + Sync, V: FileViewServicePort<I>>
     SyntaxOutboundPort for SyntaxJsoncParserAdapter<'_, '_, I, T, V>
 {
-    type Model = JsonScratch;
+    type Model = ParserScratch;
     fn read(&mut self, request: &ryo_language::WalkRequest<'_>, model: &mut Self::Model) {
+        model.decodings.places.clear();
+        model.decodings.text.0.clear();
         let dialect = Dialect::from(request.path);
         let builder = &mut *self.builder;
         let mark = self

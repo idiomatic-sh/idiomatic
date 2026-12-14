@@ -3,7 +3,7 @@
 
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{JsonFile, JsonScratch};
+use crate::domain::file_view::types::{JsonFile, JsonScratch, ParserScratch};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::nodes::types::Node;
@@ -11,7 +11,7 @@ use crate::domain::syntax::SyntaxServicePort;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::{SyntaxFactoryServicePort, SyntaxOutboundPort};
+use crate::outbound::syntax::{SyntaxFactoryServicePort, SyntaxOutboundPort as _};
 
 use crate::types::JsonPoint;
 use ryo_language::walk::interface::{
@@ -90,15 +90,19 @@ fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
 
 impl WalkScratch for JsonScratch {
     fn reset_after_file(&mut self) {
-        self.decodings.places.clear();
-        if self.decodings.places.capacity() > SOFT_CAP_DECODINGS {
-            self.decodings.places.shrink_to(SOFT_CAP_DECODINGS);
+        self.parser.decodings.places.clear();
+        if self.parser.decodings.places.capacity() > SOFT_CAP_DECODINGS {
+            self.parser.decodings.places.shrink_to(SOFT_CAP_DECODINGS);
         }
-        self.decodings.text.0.clear();
-        if self.decodings.text.0.capacity() > SOFT_CAP_DECODED_BYTES {
-            self.decodings.text.0.shrink_to(SOFT_CAP_DECODED_BYTES);
+        self.parser.decodings.text.0.clear();
+        if self.parser.decodings.text.0.capacity() > SOFT_CAP_DECODED_BYTES {
+            self.parser
+                .decodings
+                .text
+                .0
+                .shrink_to(SOFT_CAP_DECODED_BYTES);
         }
-        clear_and_shrink_vec(&mut self.open, Count::from(SOFT_CAP_OPEN));
+        clear_and_shrink_vec(&mut self.parser.open, Count::from(SOFT_CAP_OPEN));
         clear_and_shrink_vec(&mut self.model.places, Count::from(SOFT_CAP_MODEL_ITEMS));
         clear_and_shrink_vec(
             &mut self.model.line_starts,
@@ -115,7 +119,7 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
     M: ModelServicePort,
     G: SyntaxServicePort,
-    S: SyntaxFactoryServicePort<I>,
+    S: SyntaxFactoryServicePort<I, Model = ParserScratch>,
     I: Instruments,
 {
     type Scratch = JsonScratch;
@@ -291,7 +295,7 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
     M: ModelServicePort,
     G: SyntaxServicePort,
-    S: SyntaxFactoryServicePort<I>,
+    S: SyntaxFactoryServicePort<I, Model = ParserScratch>,
     I: Instruments,
     V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, M, R, F, G>>>,
 {
@@ -299,14 +303,13 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        scratch.decodings.places.clear();
-        scratch.decodings.text.0.clear();
         {
             let start = provider
                 .ports
                 .instruments
                 .enter(PointName::from(JsonPoint::WalkSyntax));
-            S::Reader::from((&provider.ports.syntax, &mut *tree)).read(&request, scratch);
+            S::Reader::from((&provider.ports.syntax, &mut *tree))
+                .read(&request, &mut scratch.parser);
             provider.ports.instruments.leave(start, &[]);
         }
         {
@@ -371,7 +374,7 @@ macro_rules! absent {
 impl<S, I, L, M, R, F, G> Fillers for WalkProviderService<WalkPorts<S, I, L, M, R, F, G>>
 where
     I: Instruments,
-    S: SyntaxFactoryServicePort<I>,
+    S: SyntaxFactoryServicePort<I, Model = ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     M: ModelServicePort,
     G: SyntaxServicePort,

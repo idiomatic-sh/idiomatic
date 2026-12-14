@@ -1,7 +1,7 @@
 //! A fixture parser for the shared syntax examples.
 
 use super::super::{SyntaxFactoryServicePort, SyntaxOutboundPort};
-use crate::domain::file_view::types::JsonScratch;
+use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
@@ -11,6 +11,7 @@ use ryo_language::{FileTreeWriter, Instruments, Offset, SyntaxAcceptance, TreeWr
 pub(crate) struct FakeFactory;
 
 impl<I: Instruments> SyntaxFactoryServicePort<I> for FakeFactory {
+    type Model = ParserScratch;
     type Reader<'a, 'tree: 'a> = SyntaxFake<'a, 'tree, I>;
 }
 
@@ -36,25 +37,60 @@ impl<'a, 'tree, I> From<(&'a FakeFactory, &'a mut FileTreeWriter<'tree, I>)>
 }
 
 impl<I: Instruments> SyntaxOutboundPort for SyntaxFake<'_, '_, I> {
-    type Model = JsonScratch;
+    type Model = ParserScratch;
     fn read(&mut self, request: &ryo_language::WalkRequest<'_>, model: &mut Self::Model) {
+        use crate::domain::file_view::types::{ByteBounds, TextSliceBounds};
+        use ryo_language::Count;
         model.open.clear();
+        model.decodings.places.clear();
+        model.decodings.text.0.clear();
         let text: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(text.len()).expect("small fixture"));
         let start = Offset::from(0_u32);
         self.builder
             .enter_node(Kind::Node(Node::JsonText).into(), Field::None.into(), start);
-        let (kind, field) = match text {
-            b"null" => (Token::Null, Field::Value),
-            b"]" => (Token::EndArray, Field::None),
-            _ => (Token::Ws, Field::None),
+        // A scalar parser independent of the production library. Nested documents
+        // need only an outer node for the structural cases.
+        let value = serde_json::from_slice::<serde_json::Value>(text);
+        let kind = match &value {
+            Ok(serde_json::Value::Null) => Kind::Token(Token::Null),
+            Ok(serde_json::Value::Bool(true)) => Kind::Token(Token::True),
+            Ok(serde_json::Value::Bool(false)) => Kind::Token(Token::False),
+            Ok(serde_json::Value::Number(_)) => Kind::Token(Token::Number),
+            Ok(serde_json::Value::String(decoded)) => {
+                model.decodings.text.0.push_str(decoded);
+                let _previous = model.decodings.places.insert(
+                    ByteBounds { start, end },
+                    TextSliceBounds {
+                        from: Count::from(0_usize),
+                        to: Count::from(decoded.len()),
+                    },
+                );
+                Kind::Token(Token::String)
+            }
+            Ok(serde_json::Value::Array(_)) => Kind::Node(Node::Array),
+            Ok(serde_json::Value::Object(_)) => Kind::Node(Node::Object),
+            Err(_) => match text.first() {
+                Some(b']') => Kind::Token(Token::EndArray),
+                Some(b'}') => Kind::Token(Token::EndObject),
+                _ => Kind::Extra(crate::domain::extras::types::Extra::Error),
+            },
         };
-        self.builder
-            .token(Kind::Token(kind).into(), field.into(), start, end);
+        let field = if value.is_ok() {
+            Field::Value
+        } else {
+            Field::None
+        };
+        if matches!(kind, Kind::Node(_)) {
+            self.builder.enter_node(kind.into(), field.into(), start);
+            self.builder.leave_node(end);
+        } else {
+            self.builder.token(kind.into(), field.into(), start, end);
+        }
         self.builder.leave_node(end);
-        if kind == Token::EndArray {
+        if let Err(error) = value {
             self.builder
-                .diagnose(start, end, "unexpected closing bracket".into());
+                .diagnose(start, end, error.to_string().as_str().into());
             self.builder
                 .set_syntax_acceptance(SyntaxAcceptance::Rejected);
         } else {

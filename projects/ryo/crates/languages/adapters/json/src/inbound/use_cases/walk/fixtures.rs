@@ -235,9 +235,9 @@ fn fixture_nodes(tree: &ryo_language::FileTree<impl ryo_language::Instruments>) 
     let mut next = 0_u32;
     while let Some(position) = stack.pop() {
         let index = usize::try_from(u32::from(position)).unwrap_or(usize::MAX);
-        let slot = preorder
-            .get_mut(index)
-            .expect("position inside the walked tree");
+        let Some(slot) = preorder.get_mut(index) else {
+            panic!("unknown position {index}");
+        };
         assert_eq!(*slot, u32::MAX, "node visited twice");
         *slot = next;
         next += 1;

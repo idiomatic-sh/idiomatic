@@ -2,7 +2,6 @@
 //! library tree walk, and independent `serde_json` oracle.
 
 pub(crate) mod oracle;
-
 pub(crate) mod walk;
 
 use crate::domain::syntax::types::Kind;
@@ -22,7 +21,7 @@ pub(super) struct Shape {
 }
 
 /// Constructs a leaf `Shape` with no children.
-pub(super) fn leaf(name: &str, start: u32, end: u32) -> Shape {
+fn leaf(name: &str, start: u32, end: u32) -> Shape {
     Shape {
         name: name.to_owned(),
         start,
@@ -159,4 +158,52 @@ pub(super) fn differences(ours: &Shape, theirs: &Shape, path: &str) -> Option<St
                 )
             })
         })
+}
+
+/// The reader swap must preserve the complete tree, including UTF-8 key boundaries.
+pub(super) fn unicode_member() -> Vec<(Kind, String)> {
+    use crate::domain::nodes::types::Node;
+    use crate::domain::tokens::types::Token;
+    let object = r#"{"café":[true,1]}"#;
+    [
+        (Kind::Node(Node::JsonText), object),
+        (Kind::Node(Node::Object), object),
+        (Kind::Token(Token::BeginObject), "{"),
+        (Kind::Node(Node::Member), r#""café":[true,1]"#),
+        (Kind::Token(Token::String), r#""café""#),
+        (Kind::Token(Token::NameSeparator), ":"),
+        (Kind::Node(Node::Array), "[true,1]"),
+        (Kind::Token(Token::BeginArray), "["),
+        (Kind::Token(Token::True), "true"),
+        (Kind::Token(Token::ValueSeparator), ","),
+        (Kind::Token(Token::Number), "1"),
+        (Kind::Token(Token::EndArray), "]"),
+        (Kind::Token(Token::EndObject), "}"),
+    ]
+    .map(|(kind, text)| (kind, text.to_owned()))
+    .into()
+}
+
+/// The recording view must preserve the original escaped source in the tree.
+pub(super) fn escaped_value() -> Vec<(Kind, String)> {
+    use crate::domain::nodes::types::Node;
+    use crate::domain::tokens::types::Token;
+    let object = r#"{"k":"a\nb","n":7}"#;
+    [
+        (Kind::Node(Node::JsonText), object),
+        (Kind::Node(Node::Object), object),
+        (Kind::Token(Token::BeginObject), "{"),
+        (Kind::Node(Node::Member), r#""k":"a\nb""#),
+        (Kind::Token(Token::String), r#""k""#),
+        (Kind::Token(Token::NameSeparator), ":"),
+        (Kind::Token(Token::String), r#""a\nb""#),
+        (Kind::Token(Token::ValueSeparator), ","),
+        (Kind::Node(Node::Member), r#""n":7"#),
+        (Kind::Token(Token::String), r#""n""#),
+        (Kind::Token(Token::NameSeparator), ":"),
+        (Kind::Token(Token::Number), "7"),
+        (Kind::Token(Token::EndObject), "}"),
+    ]
+    .map(|(kind, text)| (kind, text.to_owned()))
+    .into()
 }

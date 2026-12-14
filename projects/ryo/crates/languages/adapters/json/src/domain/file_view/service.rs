@@ -116,7 +116,7 @@ where
                 table,
                 text: request.source,
                 file: request.file,
-                decodings: &scratch.decodings,
+                decodings: &scratch.parser.decodings,
             },
             model: &mut scratch.model,
             modelled: Modelled::Waiting,

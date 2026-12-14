@@ -96,17 +96,21 @@ fn check(service: &impl super::SyntaxServicePort) {
         .lines()
         .map(ryo_language::NameText::from)
         .collect::<Vec<_>>();
-    assert_eq!(service.vocabulary().kinds.0, expected);
     let names = service.vocabulary();
+    assert_eq!(names.kinds.0, expected);
     assert_eq!(
         names.fields.0,
         ["none", "name", "value"].map(ryo_language::NameText::from)
     );
-    assert!(names.fixed.0.is_empty());
+    assert_eq!(names.fixed.0, Vec::<ryo_language::NameText<'_>>::new());
 }
 
 #[test]
 fn succeeds() {
     check(&super::factory::new(crate::fixtures::contract::QuietKit));
+    let point = ryo_replay::PointProbe::new("ryo_json::domain::syntax::service::kind_names");
+    point
+        .verify_once(|| check(&super::factory::new(point.worker())))
+        .expect("one vocabulary build");
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

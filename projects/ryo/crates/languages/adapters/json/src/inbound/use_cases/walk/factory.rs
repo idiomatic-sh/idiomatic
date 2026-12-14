@@ -2,7 +2,7 @@
 
 use super::readers::fills::interface::FillsServicePort;
 use super::use_case::{WalkPorts, WalkProviderService};
-use crate::domain::file_view::types::JsonScratch;
+use crate::domain::file_view::types::{JsonScratch, ParserScratch};
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::syntax::SyntaxServicePort;
 use crate::outbound::syntax::SyntaxFactoryServicePort;
@@ -20,7 +20,7 @@ pub(crate) fn new<I, S, L, M, R, F, G>(
 ) -> impl WalkProviderServicePort<Instruments = I, Scratch = JsonScratch>
 where
     I: ryo_language::Instruments,
-    S: SyntaxFactoryServicePort<I> + 'static,
+    S: SyntaxFactoryServicePort<I, Model = ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     M: ModelServicePort,
     G: SyntaxServicePort,

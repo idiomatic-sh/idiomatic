@@ -123,11 +123,18 @@ pub(crate) enum Modelled {
 
 /// The buffers a worker keeps from file to file: refilled for each file, never reallocated.
 #[derive(Debug, Default)]
-pub(crate) struct JsonScratch {
+pub(crate) struct ParserScratch {
     /// What the library decoded of the tokens of the file in hand.
     pub(crate) decodings: Decodings,
     /// Reusable stack of open constructs used during syntax walking.
     pub(crate) open: Vec<OpenConstruct>,
+}
+
+/// Worker buffers. Only parser storage is lent to the syntax adapter.
+#[derive(Debug, Default)]
+pub(crate) struct JsonScratch {
+    /// Source spellings and the stack of unfinished constructs.
+    pub(crate) parser: ParserScratch,
     /// The model's reusable ordinal and line-start tables.
     pub(crate) model: JsonModel,
 }

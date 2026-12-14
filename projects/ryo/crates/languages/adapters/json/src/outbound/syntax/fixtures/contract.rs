@@ -2,7 +2,7 @@
 
 use super::super::{SyntaxFactoryServicePort, SyntaxOutboundPort as _};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::types::JsonScratch;
+use crate::domain::file_view::types::{JsonScratch, ParserScratch};
 use crate::domain::syntax::types::{Dialect, Kind};
 use ryo_language::{Count, FileTree, Position, TreeRead as _, finished, writer};
 
@@ -20,13 +20,16 @@ pub(crate) fn request(source: &[u8], dialect: Dialect) -> ryo_language::WalkRequ
 }
 
 /// Bind one output writer before reading a file.
-pub(crate) fn read<I: ryo_language::Instruments, S: SyntaxFactoryServicePort<I>>(
+pub(crate) fn read<I, S>(
     parser: &S,
     writer: &mut ryo_language::FileTreeWriter<'_, I>,
     request: &ryo_language::WalkRequest<'_>,
     scratch: &mut JsonScratch,
-) {
-    S::Reader::from((parser, writer)).read(request, scratch);
+) where
+    I: ryo_language::Instruments,
+    S: SyntaxFactoryServicePort<I, Model = ParserScratch>,
+{
+    S::Reader::from((parser, writer)).read(request, &mut scratch.parser);
 }
 
 /// What a row of the contract is given: json text.
@@ -90,7 +93,12 @@ fn well_formed(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl SyntaxFactoryServicePort<crate::fixtures::contract::QuietKit>) {
+pub(crate) fn check(
+    adapter: &impl SyntaxFactoryServicePort<crate::fixtures::contract::QuietKit, Model = ParserScratch>,
+) {
+    use crate::domain::nodes::types::Node;
+    use crate::domain::tokens::types::Token;
+    use ryo_language::{SyntaxAcceptance, TreeText as _};
     for dialect in [Dialect::Strict, Dialect::Jsonc] {
         run(CASES, Word::Succeeds, |text| {
             Ok(with_table(
@@ -102,9 +110,6 @@ pub(crate) fn check(adapter: &impl SyntaxFactoryServicePort<crate::fixtures::con
             ))
         });
     }
-    use crate::domain::nodes::types::Node;
-    use crate::domain::tokens::types::Token;
-    use ryo_language::{SyntaxAcceptance, TreeText as _};
     for (source, token, acceptance, errors) in [
         ("null", Token::Null, SyntaxAcceptance::Accepted, 0_usize),
         ("]", Token::EndArray, SyntaxAcceptance::Rejected, 1_usize),
@@ -132,13 +137,14 @@ pub(crate) fn check(adapter: &impl SyntaxFactoryServicePort<crate::fixtures::con
             },
         );
     }
+    check_reuse(adapter);
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
 /// What `look` says of the file tree the adapter walks `text` into.
 fn with_table<T, I>(
     kit: I,
-    adapter: &impl SyntaxFactoryServicePort<I>,
+    adapter: &impl SyntaxFactoryServicePort<I, Model = ParserScratch>,
     text: &str,
     dialect: Dialect,
     look: impl FnOnce(&FileTree<I>) -> T,
@@ -162,7 +168,7 @@ where
 #[must_use = "returns the pre-order sequence of syntax kinds and spanned text"]
 pub(crate) fn elements_of<I>(
     kit: I,
-    adapter: &impl SyntaxFactoryServicePort<I>,
+    adapter: &impl SyntaxFactoryServicePort<I, Model = ParserScratch>,
     source: &str,
     dialect: Dialect,
 ) -> Vec<(Kind, String)>
@@ -184,4 +190,52 @@ where
         }
         found
     })
+}
+
+/// The same worker can read, recover and read again without retaining earlier strings.
+fn check_reuse(
+    adapter: &impl SyntaxFactoryServicePort<crate::fixtures::contract::QuietKit, Model = ParserScratch>,
+) {
+    use crate::fixtures::contract::QuietKit;
+    use ryo_language::walk::interface::WalkScratch as _;
+    let mut scratch = JsonScratch::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    for (source, decoded, count) in [
+        (
+            r#""a\nb""#,
+            "a
+b",
+            1_usize,
+        ),
+        ("}", "", 0),
+        (r#""ok""#, "ok", 1),
+    ] {
+        let mut builder = writer(&mut tree, Count::from(19_usize));
+        read(
+            adapter,
+            &mut builder,
+            &request(source.as_bytes(), Dialect::Strict),
+            &mut scratch,
+        );
+        assert_eq!(usize::from(finished(&mut builder).element_count()), 2);
+        let state = &scratch.parser.decodings;
+        assert_eq!(state.text.0, decoded);
+        assert_eq!(state.places.len(), count);
+    }
+    scratch.parser.decodings.places.reserve(16_384);
+    scratch.parser.decodings.text.0.reserve(65_536);
+    scratch.parser.open.reserve(4_096);
+    scratch.model.places.reserve(16_384);
+    scratch.model.line_starts.reserve(16_384);
+    scratch.reset_after_file();
+    assert_eq!(
+        scratch.parser.decodings,
+        crate::domain::file_view::types::Decodings::default()
+    );
+    assert_eq!(scratch.parser.open.len(), 0);
+    assert!(scratch.parser.decodings.places.capacity() < 16_384);
+    assert!(scratch.parser.decodings.text.0.capacity() <= 16_384);
+    assert!(scratch.parser.open.capacity() <= 512);
+    assert!(scratch.model.places.capacity() <= 4_096);
+    assert!(scratch.model.line_starts.capacity() <= 4_096);
 }

@@ -1,7 +1,7 @@
 //! Link or register this provider with caller-supplied dependencies.
 
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::JsonScratch;
+use crate::domain::file_view::types::{JsonScratch, ParserScratch};
 use crate::inbound::use_cases::walk::{self, readers::fills};
 use crate::outbound::syntax::SyntaxFactoryServicePort;
 use ryo_language::Instruments;
@@ -10,7 +10,7 @@ use ryo_language::Instruments;
 pub(crate) fn build_syntax<I>(
     instruments: I,
     view: impl FileViewServicePort<I>,
-) -> impl SyntaxFactoryServicePort<I>
+) -> impl SyntaxFactoryServicePort<I, Model = ParserScratch>
 where
     I: Instruments,
 {
