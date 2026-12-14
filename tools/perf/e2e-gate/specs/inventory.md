@@ -1,8 +1,8 @@
 # Ryo architecture inventory
 
-## Relation scaffold checkpoint
+## Pre-migration checkpoint
 
-The hosted TM 0.1.6 binary checked the same production sources at [#842](https://github.com/idiomatic-sh/idiomatic/pull/842) and the [typed parser proposal](language.md). The new rules added 2,096 diagnostics and removed 55. The total rose from 13,002 to **15,043**. A missing constructor can cause a file, declaration and contract finding. Multiple findings can describe a single defect.
+The hosted TM 0.1.6 binary checked the same production sources at [the initial scaffolds](https://github.com/idiomatic-sh/idiomatic/pull/855) and [the active contract checks](https://github.com/idiomatic-sh/idiomatic/pull/866). Extending the checks added 208 diagnostics and removed none. The total rose from 15,043 to **15,251**. A missing constructor can cause a file, declaration and contract finding. Multiple findings can describe a single defect.
 
 The 52 suppressions on both revisions cover 29 uses of trait objects, 16 file lengths, four static domain interface checks, one collaborator parameter, one deeply nested stored type and one validation boundary. The [plan](../PLAN.md#closed-provider-layout--2026-12-14) tracks migration and CI separately.
 
@@ -11,30 +11,30 @@ The 52 suppressions on both revisions cover 29 uses of trait objects, 16 file le
 | Crate family | Crate | Findings |
 |---|---|---:|
 | cli-crate | `crates/edges/cli` | 328 |
-| domain-adapter-crate | `crates/engine` | 982 |
-| domain-adapter-crate | `crates/kernel/table/adapters/store` | 288 |
-| domain-adapter-crate | `crates/languages/interface` | 686 |
-| domain-crate | `crates/kernel/operators` | 1,758 |
-| domain-crate | `crates/kernel/plan` | 432 |
-| domain-crate | `crates/kernel/programs` | 119 |
+| domain-adapter-crate | `crates/engine` | 1,002 |
+| domain-adapter-crate | `crates/kernel/table/adapters/store` | 298 |
+| domain-adapter-crate | `crates/languages/interface` | 692 |
+| domain-crate | `crates/kernel/operators` | 1,801 |
+| domain-crate | `crates/kernel/plan` | 455 |
+| domain-crate | `crates/kernel/programs` | 156 |
 | domain-crate | `crates/kernel/relations` | 386 |
 | domain-crate | `crates/kernel/ryoql` | 223 |
 | domain-crate | `crates/kernel/symbols` | 70 |
 | domain-crate | `crates/kernel/table/interface` | 112 |
 | domain-crate | `crates/kernel/tree` | 81 |
-| language-crate | `crates/languages/adapters/css` | 351 |
-| language-crate | `crates/languages/adapters/go` | 1,039 |
-| language-crate | `crates/languages/adapters/html` | 362 |
-| language-crate | `crates/languages/adapters/json` | 305 |
-| language-crate | `crates/languages/adapters/markdown` | 367 |
-| language-crate | `crates/languages/adapters/python` | 2,511 |
-| language-crate | `crates/languages/adapters/rust` | 1,409 |
-| language-crate | `crates/languages/adapters/toml` | 380 |
-| language-crate | `crates/languages/adapters/typescript` | 1,312 |
+| language-crate | `crates/languages/adapters/css` | 352 |
+| language-crate | `crates/languages/adapters/go` | 1,049 |
+| language-crate | `crates/languages/adapters/html` | 364 |
+| language-crate | `crates/languages/adapters/json` | 307 |
+| language-crate | `crates/languages/adapters/markdown` | 371 |
+| language-crate | `crates/languages/adapters/python` | 2,528 |
+| language-crate | `crates/languages/adapters/rust` | 1,419 |
+| language-crate | `crates/languages/adapters/toml` | 384 |
+| language-crate | `crates/languages/adapters/typescript` | 1,326 |
 | sdk-crate | `crates/edges/sdk` | 556 |
-| workflow-crate | `crates/workflows/query` | 909 |
+| workflow-crate | `crates/workflows/query` | 914 |
 | workflow-crate | `crates/workflows/validate` | 77 |
-| **Total** | **24 crates** | **15,043** |
+| **Total** | **24 crates** | **15,251** |
 
 ## Changes by rule and template
 
@@ -44,44 +44,46 @@ The 52 suppressions on both revisions cover 29 uses of trait objects, 16 file le
 | `idiomatic.arch/no-operation-dependency-params` | 1,661 | 0 | 0 | 1,661 |
 | `idiomatic.arch/service-operations-on-traits` | 1,623 | 0 | 0 | 1,623 |
 | `idiomatic.arch/role-construction-at-root` | 1,066 | 0 | 0 | 1,066 |
-| `idiomatic.arch/no-dependencies-in-data` | 382 | 401 | 0 | 783 |
+| `idiomatic.arch/no-dependencies-in-data` | 783 | 0 | 0 | 783 |
 | `idiomatic.arch/crate-public-surface` | 680 | 0 | 0 | 680 |
-| `idiomatic.arch/component-module` | 345 | 286 | 0 | 631 |
+| `idiomatic.arch/component-module` | 631 | 0 | 0 | 631 |
 | `idiomatic.arch/behavior-role-name` | 626 | 0 | 0 | 626 |
 | `idiomatic.arch/component-constructor(component-construction)#count` | 480 | 0 | 0 | 480 |
 | `idiomatic.arch/concrete-service-implementation` | 476 | 0 | 0 | 476 |
-| `idiomatic.ryo/benchmark/language-bench-provider#template` | 108 | 306 | 0 | 414 |
-| `idiomatic.ryo/contract/contract#template` | 324 | 9 | 0 | 333 |
-| `idiomatic.ryo/language/language-domain-relations-collections-relations-syntax-tree(relation-module)#template` | 0 | 286 | 0 | 286 |
+| `idiomatic.ryo/benchmark/language-bench-provider#template` | 414 | 0 | 0 | 414 |
+| `idiomatic.ryo/contract/contract#template` | 333 | 0 | 0 | 333 |
+| `idiomatic.ryo/language/language-domain-relations-collections-relations-syntax-tree(relation-module)#template` | 286 | 0 | 0 | 286 |
 | `idiomatic.arch/domain-service-module` | 234 | 0 | 0 | 234 |
 | `idiomatic.arch/no-collaborator-params` | 201 | 0 | 0 | 201 |
 | `idiomatic.arch/kind-suffix` | 198 | 0 | 0 | 198 |
 | `idiomatic.arch/contract-type-ownership` | 191 | 0 | 0 | 191 |
 | `idiomatic.ryo/service-constructor-kit` | 175 | 0 | 0 | 175 |
 | `idiomatic.ryo/language-crate/service-factory` | 172 | 0 | 0 | 172 |
-| `idiomatic.ryo/relation-member/factory#count` | 0 | 143 | 0 | 143 |
-| `idiomatic.ryo/relation-member/proof#count` | 0 | 143 | 0 | 143 |
-| `idiomatic.ryo/language#closed` | 0 | 141 | 0 | 141 |
+| `idiomatic.ryo/relation-member/factory#count` | 143 | 0 | 0 | 143 |
+| `idiomatic.ryo/relation-member/proof#count` | 143 | 0 | 0 | 143 |
+| `idiomatic.ryo/language#closed` | 141 | 0 | 0 | 141 |
 | `idiomatic.arch/domain-collection/member-construction` | 136 | 0 | 0 | 136 |
 | `idiomatic.arch/executable-implements-role` | 133 | 0 | 0 | 133 |
+| `idiomatic.ryo/service-takes-instruments` | 1 | 106 | 0 | 107 |
 | `idiomatic.ryo/domain-benchmarks/service-suites` | 106 | 0 | 0 | 106 |
-| `idiomatic.ryo/language/language-fixture(unit-oracle)#missing` | 0 | 90 | 0 | 90 |
+| `idiomatic.ryo/native-module-declarations` | 0 | 102 | 0 | 102 |
+| `idiomatic.ryo/language/language-fixture(unit-oracle)#missing` | 90 | 0 | 0 | 90 |
 | `idiomatic.ryo/language/language-relations#template` | 90 | 0 | 0 | 90 |
-| `idiomatic.ryo/provider-port#closed` | 0 | 67 | 0 | 67 |
+| `idiomatic.ryo/provider-port#closed` | 67 | 0 | 0 | 67 |
 | `idiomatic.arch/no-ignored-port-params` | 63 | 0 | 0 | 63 |
 | `idiomatic.arch/collection/item-module#template` | 53 | 0 | 0 | 53 |
 | `idiomatic.arch/port-layout` | 51 | 0 | 0 | 51 |
-| `idiomatic.ryo/provider-implementation/implementation#template` | 0 | 51 | 0 | 51 |
-| `idiomatic.ryo/language/language-outbound-syntax-adapters-library-adapter#template` | 41 | 9 | 0 | 50 |
-| `idiomatic.ryo/language/language-outbound-syntax-fixtures-fake#template` | 36 | 9 | 0 | 45 |
+| `idiomatic.ryo/provider-implementation/implementation#template` | 51 | 0 | 0 | 51 |
+| `idiomatic.ryo/language/language-outbound-syntax-adapters-library-adapter#template` | 50 | 0 | 0 | 50 |
+| `idiomatic.ryo/language/language-outbound-syntax-fixtures-fake#template` | 45 | 0 | 0 | 45 |
 | `idiomatic.arch/replay-covers-interface-methods` | 44 | 0 | 0 | 44 |
 | `idiomatic.arch/component-unit` | 39 | 0 | 0 | 39 |
 | `idiomatic.arch/single-factory` | 38 | 0 | 0 | 38 |
 | `idiomatic.arch/adapter/adapter#template` | 34 | 0 | 0 | 34 |
 | `idiomatic.ryo/language/adapter-name` | 34 | 0 | 0 | 34 |
 | `idiomatic.arch/idiomatic-rust/forbidden-suppression` | 33 | 0 | 0 | 33 |
-| `idiomatic.arch/test-shape` | 20 | 10 | 0 | 30 |
-| `idiomatic.ryo/provider-implementation#closed` | 0 | 28 | 0 | 28 |
+| `idiomatic.arch/test-shape` | 30 | 0 | 0 | 30 |
+| `idiomatic.ryo/provider-implementation#closed` | 28 | 0 | 0 | 28 |
 | `idiomatic.arch/factory-calls` | 26 | 0 | 0 | 26 |
 | `idiomatic.ryo/language/schemas-members` | 25 | 0 | 0 | 25 |
 | `idiomatic.ryo/provider-fill-receivers` | 25 | 0 | 0 | 25 |
@@ -95,19 +97,19 @@ The 52 suppressions on both revisions cover 29 uses of trait objects, 16 file le
 | `idiomatic.arch/adapter-module#template` | 17 | 0 | 0 | 17 |
 | `idiomatic.arch/adapter/adapter-binding` | 17 | 0 | 0 | 17 |
 | `idiomatic.arch/adapter/adapter-name` | 17 | 0 | 0 | 17 |
-| `idiomatic.arch/interface#template` | 0 | 17 | 0 | 17 |
+| `idiomatic.arch/interface#template` | 17 | 0 | 0 | 17 |
 | `idiomatic.arch/port/adapters#template` | 17 | 0 | 0 | 17 |
 | `idiomatic.arch/crate-factory/constructor(boundary-construction)#count` | 15 | 0 | 0 | 15 |
-| `idiomatic.ryo/contract(walk-contract)#closed` | 9 | 6 | 0 | 15 |
+| `idiomatic.ryo/contract(walk-contract)#closed` | 15 | 0 | 0 | 15 |
 | `idiomatic.ryo/language/contract-module(walk-module)#template` | 15 | 0 | 0 | 15 |
-| `idiomatic.arch/port#closed` | 11 | 1 | 0 | 12 |
+| `idiomatic.arch/port#closed` | 12 | 0 | 0 | 12 |
 | `idiomatic.arch/sdk/reexport-boundary` | 12 | 0 | 0 | 12 |
 | `idiomatic.arch/nu-hex/outbound#template` | 11 | 0 | 0 | 11 |
 | `idiomatic.arch/nu-hex/role-filenames` | 11 | 0 | 0 | 11 |
 | `idiomatic.arch/port/fake#template` | 11 | 0 | 0 | 11 |
 | `idiomatic.arch/port/interface#template` | 11 | 0 | 0 | 11 |
-| `idiomatic.ryo/domain-benchmarks#closed` | 0 | 11 | 0 | 11 |
-| `idiomatic.arch/errors#template` | 0 | 10 | 0 | 10 |
+| `idiomatic.ryo/domain-benchmarks#closed` | 11 | 0 | 0 | 11 |
+| `idiomatic.arch/errors#template` | 10 | 0 | 0 | 10 |
 | `idiomatic.arch/no-unwrap-or-default` | 9 | 0 | 0 | 9 |
 | `idiomatic.arch/sdk/entry-module#template` | 9 | 0 | 0 | 9 |
 | `idiomatic.ryo/file-recognition#closed` | 9 | 0 | 0 | 9 |
@@ -120,30 +122,30 @@ The 52 suppressions on both revisions cover 29 uses of trait objects, 16 file le
 | `idiomatic.ryo/language/language-lib#template` | 9 | 0 | 0 | 9 |
 | `idiomatic.ryo/language/language-outbound-syntax-adapters#template` | 9 | 0 | 0 | 9 |
 | `idiomatic.ryo/language/language-outbound-syntax-adapters-library#template` | 9 | 0 | 0 | 9 |
-| `idiomatic.ryo/language/language-outbound-syntax-fixtures-contract#template` | 0 | 9 | 0 | 9 |
+| `idiomatic.ryo/language/language-outbound-syntax-fixtures-contract#template` | 9 | 0 | 0 | 9 |
 | `idiomatic.ryo/language/parser-factory(component-construction)#count` | 9 | 0 | 0 | 9 |
 | `idiomatic.ryo/language/parser-factory(component-construction)#missing` | 9 | 0 | 0 | 9 |
 | `idiomatic.ryo/language/recognition-owner` | 9 | 0 | 0 | 9 |
 | `idiomatic.ryo/language/syntax-factory(syntax-component-construction)#count` | 9 | 0 | 0 | 9 |
-| `idiomatic.ryo/provider-port/fake#template` | 0 | 9 | 0 | 9 |
+| `idiomatic.ryo/provider-port/fake#template` | 9 | 0 | 0 | 9 |
 | `idiomatic.ryo/workspace/provider-registration` | 9 | 0 | 0 | 9 |
 | `idiomatic.arch/contract-operation-receiver` | 8 | 0 | 0 | 8 |
 | `idiomatic.arch/import-directions` | 8 | 0 | 0 | 8 |
-| `idiomatic.ryo/provider-port/fake#count` | 0 | 8 | 0 | 8 |
-| `idiomatic.ryo/provider-port/fake-test#count` | 0 | 8 | 0 | 8 |
-| `idiomatic.ryo/provider-port/fixtures#template` | 0 | 8 | 0 | 8 |
+| `idiomatic.ryo/provider-port/fake#count` | 8 | 0 | 0 | 8 |
+| `idiomatic.ryo/provider-port/fake-test#count` | 8 | 0 | 0 | 8 |
+| `idiomatic.ryo/provider-port/fixtures#template` | 8 | 0 | 0 | 8 |
 | `idiomatic.arch/concept-roles#closed` | 7 | 0 | 0 | 7 |
 | `idiomatic.arch/domain-adapter/role-filenames` | 7 | 0 | 0 | 7 |
 | `idiomatic.arch/no-reexports` | 7 | 0 | 0 | 7 |
-| `idiomatic.ryo/contract(project-contract)#closed` | 1 | 6 | 0 | 7 |
+| `idiomatic.ryo/contract(project-contract)#closed` | 7 | 0 | 0 | 7 |
 | `idiomatic.arch/cli/command-module#template` | 6 | 0 | 0 | 6 |
 | `idiomatic.ryo/domain-benchmarks/replay-wiring` | 6 | 0 | 0 | 6 |
-| `idiomatic.ryo/provider-port/registry#template` | 0 | 6 | 0 | 6 |
-| `idiomatic.arch/rust-crate#closed` | 0 | 5 | 0 | 5 |
+| `idiomatic.ryo/provider-port/registry#template` | 6 | 0 | 0 | 6 |
+| `idiomatic.arch/rust-crate#closed` | 5 | 0 | 0 | 5 |
 | `idiomatic.arch/service-test(service-test)#count` | 5 | 0 | 0 | 5 |
-| `idiomatic.arch/entry#closed` | 0 | 4 | 0 | 4 |
+| `idiomatic.arch/entry#closed` | 4 | 0 | 0 | 4 |
 | `idiomatic.arch/entry/factory(component-construction)#count` | 4 | 0 | 0 | 4 |
-| `idiomatic.arch/schemas(adapter-schemas)#template` | 0 | 4 | 0 | 4 |
+| `idiomatic.arch/schemas(adapter-schemas)#template` | 4 | 0 | 0 | 4 |
 | `idiomatic.ryo/instruments-composed-at-edge` | 4 | 0 | 0 | 4 |
 | `idiomatic.arch/entry/composition-test#count` | 3 | 0 | 0 | 3 |
 | `idiomatic.arch/entry/connections#template` | 3 | 0 | 0 | 3 |
@@ -173,8 +175,8 @@ The 52 suppressions on both revisions cover 29 uses of trait objects, 16 file le
 | `idiomatic.arch/one-type-per-name` | 2 | 0 | 0 | 2 |
 | `idiomatic.arch/sdk/verb-resolves` | 2 | 0 | 0 | 2 |
 | `idiomatic.arch/use-case/use-case-fixtures#count` | 2 | 0 | 0 | 2 |
-| `idiomatic.ryo/language/language-fixture(unit-oracle)#template` | 0 | 2 | 0 | 2 |
-| `idiomatic.ryo/provider-fixture-owners` | 0 | 2 | 0 | 2 |
+| `idiomatic.ryo/language/language-fixture(unit-oracle)#template` | 2 | 0 | 0 | 2 |
+| `idiomatic.ryo/provider-fixture-owners` | 2 | 0 | 0 | 2 |
 | `idiomatic.arch/cli/entry-dispatch` | 1 | 0 | 0 | 1 |
 | `idiomatic.arch/command/connections#template` | 1 | 0 | 0 | 1 |
 | `idiomatic.arch/command/connections-test#count` | 1 | 0 | 0 | 1 |
@@ -188,13 +190,8 @@ The 52 suppressions on both revisions cover 29 uses of trait objects, 16 file le
 | `idiomatic.ryo/cli-crate/registry-proof` | 1 | 0 | 0 | 1 |
 | `idiomatic.ryo/domain-benchmarks/suite-target(contract-target)#template` | 1 | 0 | 0 | 1 |
 | `idiomatic.ryo/language/config-in-factory` | 1 | 0 | 0 | 1 |
-| `idiomatic.ryo/provider-test-role(support-tables-fake)#count` | 0 | 1 | 0 | 1 |
-| `idiomatic.ryo/service-takes-instruments` | 1 | 0 | 0 | 1 |
-| `idiomatic.ryo/language/language-embedded-adapter#template` | 8 | 0 | 8 | 0 |
-| `idiomatic.ryo/language/language-embedded-adapter-module#template` | 2 | 0 | 2 | 0 |
-| `idiomatic.ryo/language/language-project-adapter#template` | 35 | 0 | 35 | 0 |
-| `idiomatic.ryo/language/language-project-adapter-module#template` | 10 | 0 | 10 | 0 |
-| **Total** | **13,002** | **2,096** | **55** | **15,043** |
+| `idiomatic.ryo/provider-test-role(support-tables-fake)#count` | 1 | 0 | 0 | 1 |
+| **Total** | **15,043** | **208** | **0** | **15,251** |
 
 ## Hosted 0.1.6 checkpoint
 

@@ -12,16 +12,22 @@ let result = plan.plan(request)?;
 
 ## What one command generates
 
-On TM 0.1.6 the top-level crate spec writes the following files for one selected example. Repeat the command to keep existing files. Additional real data, references, domain decisions and bindings are still required. These counts measure the generated tree only.
+Select the domain parts that exist, then scaffold the owning crate once. The spec supplies their modules, factories, test harnesses and replay entry points. Supply the real implementations, dependencies, measurement points, fixtures and independent answers. A draft with empty behavior slots must still fail its checks.
 
-| Crate spec | Selected example | Files on first render | Nested result |
-|---|---|---:|---|
-| [Domain](domain.md) | Ledger with one operation | 19 | Service, interface, factory and test |
-| [Domain adapter](domain-adapter.md) | Vault with one operation | 17 | Service, factory and test against the owner’s interface |
-| [Workflow](workflow.md) | Atlas with one use case, application service, port and adapter | 13 | The three nested commands bring the total to 40 |
-| [Language](language.md) | Grove with one syntax adapter and one relation | 106 | Both use cases, adapter and relation factories, proof and registry |
-| [CLI](cli.md) | One command | 44 | Command, interface, composition, factory and tests |
-| [SDK](sdk.md) | One entry | 17 | Entry, interface, composition, factory and tests |
+These counts come from fresh directories with the same selections on hosted TM 0.1.6 and the [unreleased child selection fix](https://github.com/idiomatic-sh/idiomatic/pull/854). They exclude an optional new capture. Adding `--set case=check/input` wrote one more file at `tests/fixtures/check/input/case.toml` in every row on both versions. Reuse a suitable existing capture when possible. Every component still needs its own runnable selector.
+
+| Crate spec | Selected example | TM 0.1.6 | Candidate | Generated structure |
+|---|---|---:|---:|---|
+| [Domain](domain.md) | Ledger with one operation | 30 | 30 | Service, interface, factories, contract suite, allocation suite and replay |
+| [Domain adapter](domain-adapter.md) | Vault with one operation | 28 | 28 | Implementation, factories, tests against the owner’s interface and replay |
+| [Workflow](workflow.md) | Atlas with one use case, application service, port and adapter | 20 | 47 | On 0.1.6 run the three nested commands to reach 47 |
+| [Language](language.md) | Grove with one syntax adapter and one relation | 106 | 106 | Both use cases, adapter and relation factories, proofs and registry |
+| [CLI](cli.md) | One command | 45 | 45 | Command, interface, composition, factory and tests |
+| [SDK](sdk.md) | One entry | 18 | 18 | Entry, interface, composition, factory and tests |
+
+When generating the first package under a completely empty kernel group, 0.1.6 also misses the parent. The [updated candidate](https://github.com/idiomatic-sh/idiomatic/commit/fb28101d595188136d8d196635a169e6a56444b6) generated the same six examples from empty directories.
+
+After the extra workflow commands, both trees had the same paths. Only whitespace differed in two module declarations. These are file counts. For example, the [language design](language.md) leaves two inputs and four frozen reference files to the author.
 
 ## What each spec must prove
 

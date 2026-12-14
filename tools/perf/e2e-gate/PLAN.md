@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Six fresh crate designs · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Inherited domain checks](https://github.com/idiomatic-sh/idiomatic/pull/861), [CLI targets](https://github.com/idiomatic-sh/idiomatic/pull/862), [inline output](https://github.com/idiomatic-sh/idiomatic/pull/863), [kernel discovery](https://github.com/idiomatic-sh/idiomatic/pull/864), [provider replays](https://github.com/idiomatic-sh/idiomatic/pull/865) and [active contracts](https://github.com/idiomatic-sh/idiomatic/pull/866). All remain open. |
+| Scaffold | The [six examples](specs/README.md#what-one-command-generates) produced matching trees on hosted 0.1.6 and the [candidate](https://github.com/idiomatic-sh/idiomatic/pull/854) after three additional workflow commands on 0.1.6. Every example also produced a capture draft when supplied a case name. The [candidate follow-up](https://github.com/idiomatic-sh/idiomatic/pull/854) also rendered the six examples without a pre-existing kernel. The core and values suites passed 144 tests. The fix remains unreleased. |
+| Discovery | The 58-line product manifest assigns one kernel group. Both the surface inventory and historical contract checks now follow nested specs. The same 24 crates, eight collections and 78 receipts were discovered. A new sibling inherited the checks. Scoped Python tests, Ruff and Asymptote boundary tests passed. |
+| Local | Hosted TM validated 390 definitions. The [migration inventory](specs/inventory.md) records 15,251 findings and 52 suppressions before production edits. Extending the service checks added 106 findings. Checking module declarations added 102. No earlier finding disappeared. |
+| Review | Opus review led to scenarios for a boxed receiver, inherited selectors, test guards, a discarded registry vector and a harmless conditional documentation attribute. All 143 provider items passed the structural contract checks. A declaration alone cannot establish replay correctness. |
+| Remote | At 03:49 UTC #861–866 were still running. The corrected [#847 title passed](https://github.com/idiomatic-sh/idiomatic/actions/runs/49200944611/job/151358251306). [#848 failed](https://github.com/idiomatic-sh/idiomatic/actions/runs/49201261675/job/151359237856) on the unmigrated production boundaries and TM checks. Both feature configurations reported 3,461 consumer violations, 24 factory violations and 4,511 signature references outside the contract. These overlap with the TM inventory. |
+| Next | Migrate through the new rules. Retain the public API, replay and test gates during migration. Complete the execution and negative checks before profiling. |
+
 ### What one scaffold covers · 2026-12-14
 
 | Evidence | Result |

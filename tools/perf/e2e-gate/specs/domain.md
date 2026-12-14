@@ -48,7 +48,7 @@ impl<Recorder: Dependency> LedgerService<Recorder> {
 
 ## Executable evidence
 
-In an isolated workspace that assigns `idiomatic.ryo/domain-crate` to `crates/kernel/{name}`, the service at `src/ledger/service.rs` owns contract and allocation suites and a selectable replay. On the Ryo stack, use the same `concept` capture for the service and all its proofs. Pick a fixture name for the input and its independently recorded answer.
+Ryo assigns `idiomatic.ryo/kernel` once. Each direct package inherits `idiomatic.ryo/domain-crate`. The table directory groups its interface and adapters. The service at `src/ledger/service.rs` owns contract and allocation suites and a selectable replay. On the Ryo stack, use the same `concept` capture for the service and all its proofs. Pick a fixture name for the input and its independently recorded answer.
 
 ```sh
 tm scaffold idiomatic.ryo/domain-crate --at crates/kernel/engine --set concept=ledger --set case=ledger/boundary
