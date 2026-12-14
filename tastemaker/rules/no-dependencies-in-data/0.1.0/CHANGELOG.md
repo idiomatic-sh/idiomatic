@@ -2,6 +2,8 @@
 
 ## 0.1.0
 
+Follow borrowed behavior through generic records. Match type positions across const parameters, substitute omitted arguments and respect explicit overrides. Resolve trait names in their defining modules to distinguish passive data from services.
+
 Exclude mandatory test guards and their descendants before resolving operation inputs, imports and owner implementations. Keep mixed alternatives and negated test guards eligible.
 
 Check operation input records for stored collaborators and callbacks. Follow aliases, enum payloads, transparent wrappers, generic storage positions and associated type constraints within a Rust source root.

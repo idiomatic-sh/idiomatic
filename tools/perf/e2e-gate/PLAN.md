@@ -4,6 +4,13 @@ The stack stays open. Open one ready PR per issue and check it against its paren
 
 Update the [Tastemaker feedback log](TASTEMAKER.md) when a batch exposes a tool or template defect or a recurring manual step. Fix bugs immediately and save usability improvements for after Ryo.
 
+## Exit criteria before performance work
+
+1. Lock the workspace and six crate specs, including generated factories, public contracts, test and replay obligations. Keep Ryo’s manifest limited to workspace discovery, shared rules, spec assignments and necessary fixture boundaries. Discover instances from layout. Record the per-rule and per-crate baseline before migrating production code.
+2. Migrate all crates through those checks. Require **zero findings and zero suppressions** across Ryo. Run the full Asymptote suite locally and verify the same required checks on each PR. A clean diff or an unchanged count does not satisfy this gate.
+3. Prove the actual production path uses edge-selected dependencies and instruments. Verify each component replay against an independent expected result and prove incorrect answers fail. Exercise whole-program time, CPU and memory attribution. Record what each gate protects and what remains unverified.
+4. Verify the seven workloads, including the full 418-rule Ruff cases, fast and one-file checks. Resolve reference disagreements before claiming parity. Establish quiet one- and ten-worker baselines, then evaluate #194, #195 and #196 separately on the updated stack.
+
 ## Enforcement checkpoint
 
 ### Engine and provider ownership · 2026-12-14
