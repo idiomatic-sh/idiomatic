@@ -1,6 +1,5 @@
 //! Input refusal and rendering details returned by the worker.
 
-use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
 use crate::operator_catalog::errors::WithheldInput;
 
 /// Worker counters across operator evaluations.
@@ -281,7 +280,7 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
     /// Scratch row ordinals for indexed gathers.
     pub numbers: Vec<ryo_table::RowNumber>,
     /// Reusable finite-lattice evaluation scratch.
-    pub worklist: WorkQueue,
+    pub worklist: crate::operator_catalog::collections::operators::worklist::types::WorkQueue,
     /// Reusable depth-first traversal scratch.
     pub ordered_walk: crate::operator_catalog::collections::operators::ordered_dfs::types::Walk,
     /// Worker-local adjacency and reachability scratch.
@@ -299,44 +298,9 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
     pub prefix: Option<Box<crate::run::concepts::prefix::types::PrefixScratch>>,
 }
 
-impl<S: ryo_table::Tables> From<S> for FileBuffers<S> {
-    /// Own the store opened on this worker's thread and start with an empty frame and memo.
-    fn from(store: S) -> Self {
-        Self(WorkerStorage {
-            store,
-            frame: Vec::new(),
-            frame_dirty: Vec::new(),
-            coloring: FrameColoring::Identity,
-            #[cfg(debug_assertions)]
-            released_nodes: rustc_hash::FxHashSet::default(),
-            fills: rustc_hash::FxHashSet::default(),
-            known: Vec::new(),
-            known_epoch: StopEpoch(1),
-            empty_fills_mask: EmptyRelationMask(0),
-            empty_fills_overflow: OverflowEpoch(0),
-            constants: std::collections::BTreeMap::new(),
-            protected: rustc_hash::FxHashSet::default(),
-            made: Vec::new(),
-            prepared_shapes: Vec::new(),
-            shape_index: rustc_hash::FxHashMap::default(),
-            prepared: rustc_hash::FxHashMap::default(),
-            temporaries: Vec::new(),
-            prefix: None,
-            worklist: WorkQueue::default(),
-            ordered_walk:
-                crate::operator_catalog::collections::operators::ordered_dfs::types::Walk::default(),
-            graph: crate::kernels::schema::GraphScratch::default(),
-            steps: Vec::new(),
-            answers: crate::compare::types::AnswerBank::default(),
-            lines: Vec::new(),
-            spelling: SourceSpelling::default(),
-            projected: crate::run::concepts::row_groups::schema::DistinctRows::default(),
-            numbers: Vec::new(),
-            counts: RunCounts {
-                nodes_made: 0.into(),
-                step_runs: 0.into(),
-            },
-        })
+impl<S: ryo_table::Tables> From<WorkerStorage<S>> for FileBuffers<S> {
+    fn from(value: WorkerStorage<S>) -> Self {
+        Self(value)
     }
 }
 

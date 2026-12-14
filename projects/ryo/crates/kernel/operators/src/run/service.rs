@@ -1,6 +1,7 @@
 //! Lifetime and access of a worker's table handles.
 use crate::compare::collections::functions::interface::ScalarFamily;
 use crate::kernels::concepts::binding::interface::KernelPrepare;
+use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::inputs::service::{
     absent_slot_entry, clear_known, frame_slot_of, stored,
@@ -14,6 +15,48 @@ use ryo_table::{
     CellWord, PackTables, PackedColumn, PopulationEquality, RowCount, Shape, StoredRead,
     TableColumns, TableError, Tables, WordMap,
 };
+
+impl<S: ryo_table::Tables> From<S> for FileBuffers<S> {
+    /// Own the store opened on this worker's thread and start with an empty frame and memo.
+    fn from(store: S) -> Self {
+        Self::from(super::types::WorkerStorage {
+            store,
+            frame: Vec::new(),
+            frame_dirty: Vec::new(),
+            coloring: FrameColoring::Identity,
+            #[cfg(debug_assertions)]
+            released_nodes: rustc_hash::FxHashSet::default(),
+            fills: rustc_hash::FxHashSet::default(),
+            known: Vec::new(),
+            known_epoch: super::types::StopEpoch(1),
+            empty_fills_mask: super::types::EmptyRelationMask(0),
+            empty_fills_overflow: super::types::OverflowEpoch(0),
+            constants: std::collections::BTreeMap::new(),
+            protected: rustc_hash::FxHashSet::default(),
+            made: Vec::new(),
+            prepared_shapes: Vec::new(),
+            shape_index: rustc_hash::FxHashMap::default(),
+            prepared: rustc_hash::FxHashMap::default(),
+            temporaries: Vec::new(),
+            prefix: None,
+            worklist: WorkQueue::default(),
+            ordered_walk:
+                crate::operator_catalog::collections::operators::ordered_dfs::types::Walk::default(),
+            graph: crate::kernels::schema::GraphScratch::default(),
+            steps: Vec::new(),
+            answers: crate::compare::types::AnswerBank::default(),
+            lines: Vec::new(),
+            spelling: super::types::SourceSpelling::default(),
+            projected: crate::run::concepts::row_groups::schema::DistinctRows::default(),
+            numbers: Vec::new(),
+            counts: RunCounts {
+                nodes_made: 0.into(),
+                step_runs: 0.into(),
+            },
+        })
+    }
+}
+
 /// The observed worker counters, independent of the installed instruments.
 pub fn counts<S>(buffers: &FileBuffers<S>) -> RunCounts
 where
