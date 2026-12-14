@@ -1,7 +1,7 @@
 //! The `decorates` relation of the language: an attribute of the declaration it is on, by the path it names and the arguments it passes, in its place.
 
 use crate::domain::file_view::types::FileParts;
-use crate::domain::references::interface::WriteReferences;
+use crate::domain::references::interface::ReferencesServicePort;
 use ryo_language::{Decorates, DecoratesRow, Dictionary, FillItem, Rows};
 
 /// The reader implementing the `decorates` relation's rows.
@@ -22,7 +22,7 @@ impl<I, W> DecoratesItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: WriteReferences> FillItem for DecoratesItem<I, W> {
+impl<I: ryo_language::Instruments, W: ReferencesServicePort> FillItem for DecoratesItem<I, W> {
     type Instruments = I;
     type File<'a> = FileParts<'a>;
     type Relation = Decorates;
@@ -34,7 +34,7 @@ impl<I: ryo_language::Instruments, W: WriteReferences> FillItem for DecoratesIte
             words: &mut Dictionary<I>,
             rows: &mut impl Rows<DecoratesRow>,
         ) {
-            self.writer.decorates_rows(file.into(), words, rows);
+            for row in self.writer.decorates_rows(file.into(), words) { rows.write(row); }
         }
     }
 }

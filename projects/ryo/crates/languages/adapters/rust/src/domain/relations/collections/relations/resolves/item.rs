@@ -35,7 +35,7 @@ impl<I: ryo_language::Instruments, W: ResolutionsServicePort> FillItem for Resol
             words: &mut Dictionary<I>,
             rows: &mut impl Rows<ResolvesRow>,
         ) {
-            self.writer.resolves_rows(file.into(), words, rows);
+            for row in self.writer.resolves_rows(file.into(), words) { rows.write(row); }
         }
     }
 }

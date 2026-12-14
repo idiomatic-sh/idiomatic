@@ -1,7 +1,7 @@
 //! The `reference` relation of the language: a path used where it is not declared, by the name it writes.
 
 use crate::domain::file_view::types::FileParts;
-use crate::domain::references::interface::WriteReferences;
+use crate::domain::references::interface::ReferencesServicePort;
 use ryo_language::{Dictionary, FillItem, Reference, ReferenceRow, Rows};
 
 /// The reader implementing the `reference` relation's rows.
@@ -22,7 +22,7 @@ impl<I, W> ReferenceItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: WriteReferences> FillItem for ReferenceItem<I, W> {
+impl<I: ryo_language::Instruments, W: ReferencesServicePort> FillItem for ReferenceItem<I, W> {
     type Instruments = I;
     type File<'a> = FileParts<'a>;
     type Relation = Reference;
@@ -34,7 +34,7 @@ impl<I: ryo_language::Instruments, W: WriteReferences> FillItem for ReferenceIte
             words: &mut Dictionary<I>,
             rows: &mut impl Rows<ReferenceRow>,
         ) {
-            self.writer.reference_rows(file.into(), words, rows);
+            for row in self.writer.reference_rows(file.into(), words) { rows.write(row); }
         }
     }
 }

@@ -36,3 +36,12 @@ pub(crate) struct Import {
     /// The path it imports, its segments joined with `::`.
     pub target: ryo_language::Symbol,
 }
+
+/// Assemble paths and resolve special import spellings in the same symbol table.
+#[derive(Debug)]
+pub(crate) struct ImportNames<N, T> {
+    /// Composite path construction.
+    pub(crate) names: N,
+    /// Per-file symbol storage.
+    pub(crate) table: T,
+}

@@ -51,8 +51,23 @@ fn subject(source: Input) -> Result<Value, Failure> {
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
         crate::domain::scopes::service::ScopesService,
+        crate::domain::references::factory::new(
+            crate::fixtures::contract::QuietKit,
+            crate::factory::file_view(
+                crate::fixtures::contract::QuietKit,
+                ryo_language::ElementReadsService,
+            ),
+            ryo_language::ElementReadsService,
+            ryo_language::CellsService,
+            ryo_language::NamesService,
+            crate::domain::scopes::service::ScopesService,
+        ),
+        super::types::ImportNames {
+            names: ryo_language::NamesService,
+            table: ryo_language::SymbolTableService,
+        },
     )
-    .leaves(&tree, root)
+    .leaves(tree, root)
     .map(|leaf| text(&tree, leaf))
     .collect();
     Ok(Box::leak(found.into_boxed_slice()))

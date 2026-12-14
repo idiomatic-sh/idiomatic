@@ -34,7 +34,7 @@ impl<I: ryo_language::Instruments, W: ImportsServicePort> FillItem for StaticImp
             words: &mut Dictionary<I>,
             rows: &mut impl Rows<StaticImportRow>,
         ) {
-            self.writer.static_import_rows(file.into(), words, rows);
+            for row in self.writer.static_import_rows(file.into(), words) { rows.write(row); }
         }
     }
 }

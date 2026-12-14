@@ -1,24 +1,17 @@
 //! Contract for the `references` domain concept.
 
-use super::types::{Called, Singleness, Usage};
+use super::types::{Called, Usage};
 use crate::domain::file_view::types::FileParts;
-use ryo_language::{
-    CallArgumentRow, DecoratesRow, Dictionary, ReferenceRow, Rows, StaticCallRow, Tree,
-};
+use ryo_language::{CallArgumentRow, DecoratesRow, Dictionary, ReferenceRow, StaticCallRow, Tree};
 
 /// Operations provided by the `references` domain concept.
-pub(crate) trait References {
-    /// Gives `each` the text of every segment of the path at `path`, in source order: the qualifier's
-    /// first. A segment that is no name (`<T as Trait>`) has none.
+pub(crate) trait ReferencesServicePort {
+    /// Named path segments in source order, excluding generic arguments.
     fn segments(
         &self,
         tree: &Tree<'_>,
         path: ryo_language::Position,
-        each: &mut impl FnMut(ryo_language::Symbol),
-    );
-
-    /// Whether the path at `path` writes exactly one name.
-    fn is_single(&self, tree: &Tree<'_>, path: ryo_language::Position) -> Singleness;
+    ) -> impl Iterator<Item = ryo_language::Symbol>;
 
     /// The name of the path at `path`, its segments joined with `::`; nothing for a path that writes none.
     fn name(
@@ -57,55 +50,31 @@ pub(crate) trait References {
         attribute: ryo_language::Position,
     ) -> ryo_language::Symbol;
 
-    /// The place of the attribute at `attribute` among the attributes of `declaration`.
-    fn attribute_ordinal(
-        &self,
-        tree: &Tree<'_>,
-        declaration: ryo_language::Position,
-        attribute: ryo_language::Position,
-    ) -> ryo_language::ChildOrdinal;
-
-    /// The arguments the call at `call` hands its callee, in the order of the callee's parameters: the receiver of a method call, which
-    /// its `self` parameter takes, then the arguments in the parentheses.
-    fn arguments_of<'a>(
-        &self,
-        tree: &'a Tree<'a>,
-        call: ryo_language::Position,
-    ) -> impl Iterator<Item = ryo_language::Position> + 'a;
-
-    /// The name the argument at `argument` hands on: the one name it writes, behind a reference, a dereference or parentheses; the
-    /// unknown value when it is anything else (a call, a field, a literal, a path of several names).
+    /// The single name passed through parentheses or a borrow, if any.
     fn passed(&self, tree: &Tree<'_>, argument: ryo_language::Position) -> ryo_language::Symbol;
-}
 
-/// Write each relation in syntax order without collecting an intermediate result.
-pub(crate) trait WriteReferences {
     /// Path references, including the expanded syntax of the file.
     fn reference_rows(
         &self,
         file: FileParts<'_>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl Rows<ReferenceRow>,
-    );
+    ) -> impl Iterator<Item = ReferenceRow>;
     /// Written call targets in unexpanded syntax.
     fn static_call_rows(
         &self,
         file: FileParts<'_>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl Rows<StaticCallRow>,
-    );
+    ) -> impl Iterator<Item = StaticCallRow>;
     /// Arguments in parameter order, including each method receiver.
     fn call_argument_rows(
         &self,
         file: FileParts<'_>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl Rows<CallArgumentRow>,
-    );
+    ) -> impl Iterator<Item = CallArgumentRow>;
     /// Attributes of named declarations in declaration order.
     fn decorates_rows(
         &self,
         file: FileParts<'_>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl Rows<DecoratesRow>,
-    );
+    ) -> impl Iterator<Item = DecoratesRow>;
 }

@@ -1,6 +1,6 @@
 //! Contract for the `declarations` domain concept.
 
-use super::types::{Declaration, Implementation, Supertrait};
+use super::types::{Declaration, Implementation};
 use crate::domain::file_view::types::FileParts;
 use crate::domain::refinements::types::Declared;
 use crate::domain::syntax::types::Kind;
@@ -43,14 +43,6 @@ pub(crate) trait Declarations {
         tree: &'a Tree<'a>,
         at: ryo_language::Position,
     ) -> impl Iterator<Item = ryo_language::Position> + 'a;
-
-    /// The supertrait named by `bound`, when it writes a path.
-    fn supertrait(
-        &self,
-        tree: &Tree<'_>,
-        symbols: &mut ryo_language::Symbols,
-        bound: ryo_language::Position,
-    ) -> Option<Supertrait>;
 }
 
 /// Stream declarations in source order, one relation per request.

@@ -10,19 +10,16 @@ use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::implementations::interface::{Implementations as _, Index as _};
 use crate::domain::implementations::service::ImplementationsService;
 use crate::domain::nodes::types::Node;
-use crate::domain::references::interface::References as _;
-use crate::domain::references::service::ReferencesService;
+use crate::domain::references::interface::ReferencesServicePort;
 use crate::domain::refinements::interface::RefinementsServicePort;
 use crate::domain::refinements::types::Declared;
 use crate::domain::syntax::types::Offspring;
 use crate::domain::tokens::types::Token;
 
 use super::constants::NAMED;
-use super::types::{Declaration, Implementation, Supertrait};
+use super::types::{Declaration, DeclarationReaders, Implementation};
 
 use crate::domain::bindings::types::{Constness, LetPattern};
-
-use crate::domain::references::types::Singleness;
 
 use crate::domain::syntax::service::{
     ancestors, child, end, has_child, is_token, kind, kind_bits, name_text, parent, start,
@@ -286,15 +283,6 @@ fn path_of(tree: &Tree<'_>, ty: ryo_language::Position) -> Option<ryo_language::
     }
 }
 
-/// The name of the path the type at `ty` is, when it is a path that writes a name.
-fn named(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    ty: ryo_language::Position,
-) -> Option<ryo_language::Symbol> {
-    ReferencesService.name(tree, symbols, path_of(tree, ty)?)
-}
-
 /// The bound positions of the trait at `at` that may name a supertrait.
 fn supertrait_bounds<'a>(
     tree: &'a Tree<'a>,
@@ -310,19 +298,6 @@ fn supertrait_bounds<'a>(
             )
             .filter(move |each| kind(tree, *each) == Kind::Node(Node::TypeBound))
         })
-}
-
-/// The supertrait named by `bound`, when it writes a path.
-fn supertrait(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    bound: ryo_language::Position,
-) -> Option<Supertrait> {
-    let contract = first_node(tree, bound)?;
-    Some(Supertrait {
-        contract,
-        target: named(tree, symbols, contract)?,
-    })
 }
 
 /// Stateless service implementing `Declarations`.
@@ -370,20 +345,11 @@ impl Declarations for DeclarationsService {
     ) -> impl Iterator<Item = ryo_language::Position> + 'a {
         supertrait_bounds(tree, at)
     }
-
-    fn supertrait(
-        &self,
-        tree: &Tree<'_>,
-        symbols: &mut ryo_language::Symbols,
-        bound: ryo_language::Position,
-    ) -> Option<Supertrait> {
-        supertrait(tree, symbols, bound)
-    }
 }
 
 /// Streams the requested rows using this worker's file view.
 #[derive(Clone, Debug)]
-pub(crate) struct DeclarationWriter<I, V, E, C, T, S, R> {
+pub(crate) struct DeclarationWriter<I, V, E, C, T, S, R, P> {
     /// The provider recorder.
     instruments: I,
     /// Walked file traversal and cell conversion.
@@ -393,21 +359,21 @@ pub(crate) struct DeclarationWriter<I, V, E, C, T, S, R> {
     /// Encode node identifiers.
     cells: C,
     /// Interpret Rust syntax for this family of rows.
-    syntax: T,
+    readers: DeclarationReaders<T, P>,
     /// Find the scope enclosing each row.
     scopes: S,
     /// Resolve declaration spellings for this worker.
     refinements: R,
 }
 
-impl<I: ryo_language::Instruments, V, E, C, T, S, R> DeclarationWriter<I, V, E, C, T, S, R> {
+impl<I: ryo_language::Instruments, V, E, C, T, S, R, P> DeclarationWriter<I, V, E, C, T, S, R, P> {
     /// Bind the recorder and file view once per worker.
     pub(crate) const fn new(
         instruments: I,
         view: V,
         elements: E,
         cells: C,
-        syntax: T,
+        readers: DeclarationReaders<T, P>,
         scopes: S,
         refinements: R,
     ) -> Self {
@@ -416,7 +382,7 @@ impl<I: ryo_language::Instruments, V, E, C, T, S, R> DeclarationWriter<I, V, E, 
             view,
             elements,
             cells,
-            syntax,
+            readers,
             scopes,
             refinements,
         }
@@ -429,9 +395,10 @@ impl<
     E: ryo_language::ElementReads,
     C: ryo_language::Cells,
     T: Declarations,
+    P: ReferencesServicePort,
     S: crate::domain::scopes::interface::Scopes,
     R: RefinementsServicePort<Instruments = I>,
-> super::interface::WriteDeclarations for DeclarationWriter<I, V, E, C, T, S, R>
+> super::interface::WriteDeclarations for DeclarationWriter<I, V, E, C, T, S, R, P>
 {
     /// The trait the `impl` at `at` implements, written before its `for`: what inherits it is the declaration of the type it is
     /// implemented for when that is a plain name the file declares once, otherwise (a type of another file or crate, a generic parameter, a
@@ -449,13 +416,17 @@ impl<
         let after = ryo_language::ElementReads::children(&self.elements, tree.elements, at)
             .skip_while(|each| *each != written_for)
             .find(|each| is_type(tree, *each) == Typeness::Type)?;
-        let target = named(tree, symbols, before)?;
-        let mut only = ryo_language::NO_SYMBOL;
-        if let Some(path) = path_of(tree, after)
-            .filter(|path| ReferencesService.is_single(tree, *path) == Singleness::Single)
-        {
-            ReferencesService.segments(tree, path, &mut |segment| only = segment);
-        }
+        let target = self
+            .readers
+            .references
+            .name(tree, symbols, path_of(tree, before)?)?;
+        let only = path_of(tree, after)
+            .and_then(|path| {
+                let mut parts = self.readers.references.segments(tree, path);
+                let first = parts.next()?;
+                parts.next().is_none().then_some(first)
+            })
+            .unwrap_or(ryo_language::NO_SYMBOL);
         Some(Implementation {
             contract: before,
             target,
@@ -509,7 +480,7 @@ impl<
             if !wanted.contains(&self.elements.kind_at(tree.elements, at)) {
                 continue;
             }
-            match self.syntax.declaration(&tree, symbols, at) {
+            match self.readers.syntax.declaration(&tree, symbols, at) {
                 Some(declared) => {
                     let refinement = interned(
                         &tree,
@@ -520,13 +491,13 @@ impl<
                     rows.write(DefinesRow {
                         id: self
                             .cells
-                            .node_id(tree.file, self.syntax.identity(&declared, at)),
-                        kind: self.syntax.declaration_kind(declared.declared),
+                            .node_id(tree.file, self.readers.syntax.identity(&declared, at)),
+                        kind: self.readers.syntax.declaration_kind(declared.declared),
                         refinement: self.view.cell(refinement, symbols, tree.source, words),
                         name: self.view.cell(declared.name, symbols, tree.source, words),
                         owner,
                         file: tree.file,
-                        span: self.syntax.declaration_span(&declared),
+                        span: self.readers.syntax.declaration_span(&declared),
                     });
                 }
                 None => {
@@ -571,18 +542,23 @@ impl<
                 if has_child(&tree, at, Kind::Node(Node::Name)) != Offspring::Has {
                     continue;
                 }
-                for raw_bound in self.syntax.supertrait_bounds(&tree, at) {
-                    let Some(bound) = self.syntax.supertrait(&tree, symbols, raw_bound) else {
+                for raw_bound in self.readers.syntax.supertrait_bounds(&tree, at) {
+                    let Some(contract) = first_node(&tree, raw_bound) else {
+                        continue;
+                    };
+                    let Some(target) = path_of(&tree, contract)
+                        .and_then(|path| self.readers.references.name(&tree, symbols, path))
+                    else {
                         continue;
                     };
                     rows.write(InheritsRow {
-                        occurrence: self.cells.node_id(tree.file, bound.contract),
+                        occurrence: self.cells.node_id(tree.file, contract),
                         declaration: self.cells.node_id(tree.file, at),
-                        target: self.view.cell(bound.target, symbols, tree.source, words),
+                        target: self.view.cell(target, symbols, tree.source, words),
                         file: tree.file,
                         span: ryo_language::ByteSpan {
-                            start: start(&tree, bound.contract),
-                            end: end(&tree, bound.contract),
+                            start: start(&tree, contract),
+                            end: end(&tree, contract),
                         },
                     });
                 }

@@ -10,6 +10,19 @@ pub(crate) fn new(
     elements: impl ryo_language::ElementReads + Send + Sync,
     cells: impl ryo_language::Cells + Send + Sync,
     scopes: impl crate::domain::scopes::interface::Scopes + Send + Sync,
+    references: impl crate::domain::references::interface::ReferencesServicePort + Send + Sync,
+    spelling: super::types::ImportNames<
+        impl ryo_language::Names + Send + Sync,
+        impl ryo_language::SymbolTable + Send + Sync,
+    >,
 ) -> impl ImportsServicePort + Send + Sync {
-    super::service::ImportsService::new(instruments, view, elements, cells, scopes)
+    super::service::ImportsService::new(
+        instruments,
+        view,
+        elements,
+        cells,
+        scopes,
+        references,
+        spelling,
+    )
 }

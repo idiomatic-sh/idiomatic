@@ -9,15 +9,6 @@ pub(crate) struct Called {
     pub target: ryo_language::Symbol,
 }
 
-/// Whether a path writes exactly one name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Singleness {
-    /// It writes one.
-    Single,
-    /// It writes none, or several.
-    Several,
-}
-
 /// Whether a path is a use of a name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Usage {

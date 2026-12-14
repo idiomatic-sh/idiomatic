@@ -1,11 +1,13 @@
 //! The `references` service's cases, on trees written by hand: each answers what the service said, in full.
 
+use super::interface::ReferencesServicePort;
 use crate::domain::nodes::types::Node;
-use crate::domain::references::interface::References as _;
-use crate::domain::references::service::ReferencesService;
-use ryo_language::{Position, Tree};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{
+    CallArgumentRow, DecoratesRow, Position, ReferenceRow, StaticCallRow, Symbol, Tree,
+};
 
-use super::types::{Singleness, Usage};
+use super::types::{Called, Usage};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kind;
 use crate::domain::syntax::types::Kind;
@@ -28,14 +30,17 @@ type Input = (&'static str, Question);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Answer {
     /// How many names the path writes.
-    Singleness(Singleness),
+    Segments(usize),
     /// Whether it is a use of a name.
     Usage(Usage),
 }
 type Value = Answer;
 type Failure = ();
 
-fn subject((source, question): Input) -> Result<Value, Failure> {
+fn subject(
+    service: &impl ReferencesServicePort,
+    (source, question): Input,
+) -> Result<Value, Failure> {
     let (elements, _symbols, _) =
         table_of(&tree_of(source).expect("a tree is written for the source"));
     let tree = Tree {
@@ -48,8 +53,8 @@ fn subject((source, question): Input) -> Result<Value, Failure> {
             .find(|at| kind(&tree, *at) == Kind::Node(Node::Path))
             .ok_or(())?;
     Ok(match question {
-        Question::Single => Answer::Singleness(ReferencesService.is_single(&tree, path)),
-        Question::Written => Answer::Usage(ReferencesService.is_written_use(&tree, path)),
+        Question::Single => Answer::Segments(service.segments(&tree, path).count()),
+        Question::Written => Answer::Usage(service.is_written_use(&tree, path)),
     })
 }
 
@@ -59,13 +64,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_path_of_one_name_is_single"),
         word: Word::Succeeds,
         input: || ("fn f() { g(); }", Question::Single),
-        expect: Expect::Value(Answer::Singleness(Singleness::Single)),
+        expect: Expect::Value(Answer::Segments(1)),
     },
     Case {
         name: CaseName("a_path_of_two_names_is_not_single"),
         word: Word::Succeeds,
         input: || ("fn f() { a::g(); }", Question::Single),
-        expect: Expect::Value(Answer::Singleness(Singleness::Several)),
+        expect: Expect::Value(Answer::Segments(2)),
     },
     Case {
         name: CaseName("a_path_in_a_call_is_a_written_use"),
@@ -83,11 +88,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
-    attribute_spellings();
+    check(&super::factory::new(
+        QuietKit,
+        crate::factory::file_view(QuietKit, ryo_language::ElementReadsService),
+        ryo_language::ElementReadsService,
+        ryo_language::CellsService,
+        ryo_language::NamesService,
+        crate::domain::scopes::service::ScopesService,
+    ));
 }
 
-fn attribute_spellings() {
+fn attribute_spellings(service: &impl ReferencesServicePort) {
     use ryo_language::{
         ElementReads as _, ElementReadsService, SymbolTable as _, SymbolTableService, SymbolText,
     };
@@ -104,7 +115,7 @@ fn attribute_spellings() {
         .positions(&elements)
         .filter(|at| kind(&tree, *at) == Kind::Node(Node::Attr));
     let arguments = attributes
-        .map(|at| ReferencesService.attribute_arguments(&tree, &mut symbols, at))
+        .map(|at| service.attribute_arguments(&tree, &mut symbols, at))
         .collect::<Vec<_>>();
     // A path-only attribute uses the canonical empty symbol.
     let empty = SymbolTableService.intern_derived(
@@ -125,4 +136,165 @@ fn attribute_spellings() {
         })
         .collect::<Vec<_>>();
     assert_eq!(names, ["", "Clone, Debug"]);
+}
+
+/// The two symbol spaces are independent. Seed each from the expected spelling.
+fn check(service: &impl ReferencesServicePort) {
+    use crate::domain::file_view::types::FileParts;
+    use crate::domain::model::types::ReadIndexes;
+    use ryo_language::{
+        ByteSlice, Dictionaries as _, DictionaryFactory, FileId, FrozenDictionary, Intern as _,
+        NameText, SymbolTable as _, SymbolTableService, TextBytes,
+    };
+    run(CASES, Word::Succeeds, |input| subject(service, input));
+    attribute_spellings(service);
+    let (elements, mut symbols, source) = table_of(&crate::scripted_tree!(SourceFile {
+        Attr { Pound("#"), LBrack("["), PathMeta { Path { PathSegment { NameRef { Ident("x") } } } }, RBrack("]") },
+        CallExpr {
+            PathExpr { Path {
+                Path { PathSegment { NameRef { Ident("a") } } },
+                Colon2("::"), PathSegment { NameRef { Ident("b") } }
+            } },
+            ArgList { LParen("("), PathExpr { Path { PathSegment { NameRef { Ident("y") } } } }, RParen(")") }
+        }
+    }));
+    let file = FileId::from(0);
+    let tree = Tree {
+        elements: &elements,
+        source: ByteSlice::from(source.as_bytes()),
+        file,
+    };
+    let [prefix, suffix, attr_name, argument, qualified, empty] = ["a", "b", "x", "y", "a::b", ""]
+        .map(|text| {
+            SymbolTableService.intern_derived(&mut symbols, tree.source, NameText::from(text))
+        });
+    let pos = Position::from;
+    assert_eq!(
+        service.segments(&tree, pos(12)).collect::<Vec<_>>(),
+        [prefix, suffix]
+    );
+    assert_eq!(service.name(&tree, &mut symbols, pos(12)), Some(qualified));
+    assert_eq!(service.is_written_use(&tree, pos(13)), Usage::Skipped);
+    assert_eq!(
+        service.called(&tree, &mut symbols, pos(10)),
+        Some(Called {
+            callee: pos(11),
+            target: qualified
+        })
+    );
+    assert_eq!(
+        service.attribute_target(&tree, &mut symbols, pos(1)),
+        Some(attr_name)
+    );
+    assert_eq!(
+        service.attribute_arguments(&tree, &mut symbols, pos(1)),
+        empty
+    );
+    assert_eq!(service.passed(&tree, pos(23)), argument);
+    assert_eq!(service.passed(&tree, pos(11)), ryo_language::NO_SYMBOL);
+    let mut words = DictionaryFactory::new(QuietKit).layer(&FrozenDictionary::default());
+    let [attr, target, arg, blank] = ["x", "a::b", "y", ""]
+        .map(|text| Symbol::from(u32::from(words.intern(TextBytes::from(text.as_bytes())))));
+    let mut input = FileParts {
+        tree,
+        symbols: &mut symbols,
+        model: &mut ReadIndexes::default(),
+    };
+    let (expected_refs, expected_call, expected_arg, expected_attr) =
+        expected_rows(attr, target, arg, blank);
+    assert_eq!(
+        service
+            .reference_rows((&mut input).into(), &mut words)
+            .collect::<Vec<_>>(),
+        expected_refs
+    );
+    assert_eq!(
+        service
+            .static_call_rows((&mut input).into(), &mut words)
+            .collect::<Vec<_>>(),
+        expected_call
+    );
+    assert_eq!(
+        service
+            .call_argument_rows((&mut input).into(), &mut words)
+            .collect::<Vec<_>>(),
+        expected_arg
+    );
+    assert_eq!(
+        service
+            .decorates_rows(input, &mut words)
+            .collect::<Vec<_>>(),
+        expected_attr
+    );
+}
+
+/// Independent rows for the hand-written `#[x]a::b(y)` tree.
+fn expected_rows(
+    attr: Symbol,
+    target: Symbol,
+    arg: Symbol,
+    blank: Symbol,
+) -> (
+    [ReferenceRow; 3],
+    [StaticCallRow; 1],
+    [CallArgumentRow; 1],
+    [DecoratesRow; 1],
+) {
+    use ryo_language::{ByteSpan, FileId, Integer, NodeId, Offset};
+    let file = FileId::from(0);
+    let node = NodeId::from;
+    let span = |start, end| ByteSpan {
+        start: Offset::from(start),
+        end: Offset::from(end),
+    };
+    let owner = node(0);
+    (
+        [
+            ReferenceRow {
+                occurrence: node(5),
+                owner,
+                target: attr,
+                file,
+                span: span(2, 3),
+            },
+            ReferenceRow {
+                occurrence: node(12),
+                owner,
+                target,
+                file,
+                span: span(4, 8),
+            },
+            ReferenceRow {
+                occurrence: node(24),
+                owner,
+                target: arg,
+                file,
+                span: span(9, 10),
+            },
+        ],
+        [StaticCallRow {
+            occurrence: node(11),
+            owner,
+            target,
+            file,
+            span: span(4, 8),
+        }],
+        [CallArgumentRow {
+            call: node(11),
+            position: Integer::from(0),
+            expression: node(23),
+            passes: arg,
+            file,
+            span: span(9, 10),
+        }],
+        [DecoratesRow {
+            occurrence: node(1),
+            declaration: owner,
+            ordinal: Integer::from(0),
+            target: attr,
+            arguments: blank,
+            file,
+            span: span(0, 4),
+        }],
+    )
 }

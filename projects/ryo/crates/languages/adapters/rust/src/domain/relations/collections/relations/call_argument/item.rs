@@ -2,7 +2,7 @@
 //! name, by its place among the arguments.
 
 use crate::domain::file_view::types::FileParts;
-use crate::domain::references::interface::WriteReferences;
+use crate::domain::references::interface::ReferencesServicePort;
 use ryo_language::{CallArgument, CallArgumentRow, Dictionary, FillItem, Rows};
 
 /// The reader implementing the `call_argument` relation's rows.
@@ -23,7 +23,7 @@ impl<I, W> CallArgumentItem<I, W> {
     }
 }
 
-impl<I: ryo_language::Instruments, W: WriteReferences> FillItem for CallArgumentItem<I, W> {
+impl<I: ryo_language::Instruments, W: ReferencesServicePort> FillItem for CallArgumentItem<I, W> {
     type Instruments = I;
     type File<'a> = FileParts<'a>;
     type Relation = CallArgument;
@@ -35,7 +35,7 @@ impl<I: ryo_language::Instruments, W: WriteReferences> FillItem for CallArgument
             words: &mut Dictionary<I>,
             rows: &mut impl Rows<CallArgumentRow>,
         ) {
-            self.writer.call_argument_rows(file.into(), words, rows);
+            for row in self.writer.call_argument_rows(file.into(), words) { rows.write(row); }
         }
     }
 }

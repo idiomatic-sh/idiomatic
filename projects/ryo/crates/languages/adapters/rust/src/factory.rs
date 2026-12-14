@@ -12,15 +12,14 @@ use crate::domain::packages::interface::ReadPackages as _;
 use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::PackageReader;
 use crate::domain::paths::{interface::SelectProject as _, service::PathsService};
-use crate::domain::references::service::ReferencesService;
+use crate::domain::references;
 use crate::domain::relations::collections::relations;
 use crate::domain::rust_targets::interface::DiscoverTargets as _;
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::domain::{attribute_paths, imports, resolutions, string_literals, visibilities};
 use crate::domain::{
     bindings::service::BindingWriter, declarations::service::DeclarationWriter,
-    numeric_literals::service::NumberWriter, references::service::ReferenceWriter,
-    scopes::service::ScopeWriter,
+    numeric_literals::service::NumberWriter, scopes::service::ScopeWriter,
 };
 use crate::inbound::use_cases::project;
 use crate::inbound::use_cases::walk;
@@ -80,32 +79,25 @@ pub(crate) fn relation_readers<I>(
 where
     I: Instruments,
 {
-    let bindings = BindingWriter::new(
-        kit.clone(),
-        view.clone(),
-        elements,
-        cells,
-        BindingsService,
-        scopes,
-    );
+    let patterns = BindingsService;
+    let bindings = BindingWriter::new(kit.clone(), view.clone(), elements, cells, patterns, scopes);
+    let names = ryo_language::NamesService;
+    let references =
+        references::factory::new(kit.clone(), view.clone(), elements, cells, names, scopes);
+    let declaration_kinds = DeclarationsService;
     let declarations = DeclarationWriter::new(
         kit.clone(),
         view.clone(),
         elements,
         cells,
-        DeclarationsService,
+        crate::domain::declarations::types::DeclarationReaders {
+            syntax: declaration_kinds,
+            references: references.clone(),
+        },
         scopes,
         refinements,
     );
     let scope_rows = ScopeWriter::new(kit.clone(), view.clone(), elements, cells, scopes);
-    let references = ReferenceWriter::new(
-        kit.clone(),
-        view.clone(),
-        elements,
-        cells,
-        ReferencesService,
-        scopes,
-    );
     let numbers = NumberWriter::new(
         kit.clone(),
         view.clone(),
@@ -141,7 +133,14 @@ where
         reference: relations::reference::factory::new(kit.clone(), references.clone()),
         resolves: relations::resolves::factory::new(
             kit.clone(),
-            resolutions::factory::new(kit.clone(), view.clone(), elements, cells),
+            resolutions::factory::new(
+                kit.clone(),
+                view.clone(),
+                elements,
+                cells,
+                references.clone(),
+                declaration_kinds,
+            ),
         ),
         scope: relations::scope::factory::new(kit.clone(), scope_rows),
         source_location: relations::source_location::factory::new(
@@ -151,10 +150,21 @@ where
             elements,
             cells,
         ),
-        static_call: relations::static_call::factory::new(kit.clone(), references),
+        static_call: relations::static_call::factory::new(kit.clone(), references.clone()),
         static_import: relations::static_import::factory::new(
             kit.clone(),
-            imports::factory::new(kit.clone(), view.clone(), elements, cells, scopes),
+            imports::factory::new(
+                kit.clone(),
+                view.clone(),
+                elements,
+                cells,
+                scopes,
+                references,
+                imports::types::ImportNames {
+                    names,
+                    table: ryo_language::SymbolTableService,
+                },
+            ),
         ),
         string_literal: relations::string_literal::factory::new(
             kit.clone(),

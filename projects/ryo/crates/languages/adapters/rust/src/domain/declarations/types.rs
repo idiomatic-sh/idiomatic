@@ -18,13 +18,13 @@ pub(crate) struct Declaration {
     pub to: ryo_language::Offset,
 }
 
-/// A trait a trait requires, as the bound writes it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Supertrait {
-    /// The type that writes the bound.
-    pub contract: ryo_language::Position,
-    /// The name of the trait it requires.
-    pub target: ryo_language::Symbol,
+/// Syntax and path readers selected for declaration extraction.
+#[derive(Clone, Debug)]
+pub(crate) struct DeclarationReaders<T, P> {
+    /// Rust declaration syntax.
+    pub(crate) syntax: T,
+    /// Resolve qualified names and simple implementation targets.
+    pub(crate) references: P,
 }
 
 /// A trait an `impl` implements, and what inherits it.

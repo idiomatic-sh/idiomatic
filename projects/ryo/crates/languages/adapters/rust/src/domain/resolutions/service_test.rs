@@ -64,6 +64,18 @@ fn subject(scenario: Input) -> Value {
                 crate::factory::file_view(crate::fixtures::contract::QuietKit, ElementReadsService),
                 ElementReadsService,
                 ryo_language::CellsService,
+                crate::domain::references::factory::new(
+                    crate::fixtures::contract::QuietKit,
+                    crate::factory::file_view(
+                        crate::fixtures::contract::QuietKit,
+                        ElementReadsService,
+                    ),
+                    ElementReadsService,
+                    ryo_language::CellsService,
+                    ryo_language::NamesService,
+                    crate::domain::scopes::service::ScopesService,
+                ),
+                crate::domain::declarations::service::DeclarationsService,
             );
             let resolved = ElementReadsService
                 .positions(&elements)
