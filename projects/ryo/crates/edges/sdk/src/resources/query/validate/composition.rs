@@ -1,7 +1,7 @@
 //! Once-at-construction composition of [`Validator`] and catalog spelling lookup for
 //! `query::operator_word`.
 
-use super::types::{MeasuredValidation, Validator};
+use super::types::{MeasuredValidation, ValidateQuery, Validator};
 use crate::domain::language::types::LanguageRegistrations;
 use crate::domain::wiring::types::SharedSyntax;
 use core::marker::PhantomData;
@@ -20,7 +20,6 @@ use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::{CheckEnv, CheckService, SyntaxEnv, SyntaxService};
 use ryo_validate::domain::validation_languages::interface::ValidationLanguages;
-use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 use ryo_validate::{CheckPort, JudgePort};
 use std::sync::Arc;
@@ -111,7 +110,7 @@ where
 #[must_use = "invoke validate() on the returned Validator"]
 pub(super) fn build_silent_validator(
     languages: LanguageRegistrations<InstrumentsOff>,
-) -> Validator<impl ValidateUseCase> {
+) -> Validator<impl ValidateQuery> {
     build_validator(languages)
 }
 
@@ -119,7 +118,7 @@ pub(super) fn build_silent_validator(
 #[must_use = "invoke validate() on the returned Validator"]
 pub(super) fn build_validator<I>(
     languages: LanguageRegistrations<I>,
-) -> Validator<impl ValidateUseCase>
+) -> Validator<impl ValidateQuery>
 where
     I: Instruments,
 {

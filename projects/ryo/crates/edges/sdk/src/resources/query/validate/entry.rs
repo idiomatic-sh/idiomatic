@@ -2,7 +2,7 @@
 
 use super::composition::{build_operator_word, build_silent_validator, build_validator};
 use super::schemas::read as read_validate_request;
-use super::types::{MeasuredValidation, ValidationPoint, Validator};
+use super::types::{MeasuredValidation, ValidateQuery, ValidationPoint, Validator};
 use crate::domain::language::types::LanguageRegistrations;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 // ignore: idiomatic.arch/no-concrete-collaborator-in-core - public SDK edge API names default uninstrumented type parameter
@@ -14,16 +14,14 @@ use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, Validate
 impl Validator<()> {
     /// Builds and wires a validator once over `languages` with silent instrumentation.
     #[must_use = "invoke validate() on the constructed Validator"]
-    pub fn new(
-        languages: LanguageRegistrations<InstrumentsOff>,
-    ) -> Validator<impl ValidateUseCase> {
+    pub fn new(languages: LanguageRegistrations<InstrumentsOff>) -> Validator<impl ValidateQuery> {
         build_silent_validator(languages)
     }
 
     /// Builds and wires a validator once over `languages` while recording instrumentation points
     /// on the registration bundle's kit.
     #[must_use = "invoke validate() on the constructed Validator"]
-    pub fn instrumented<I>(languages: LanguageRegistrations<I>) -> Validator<impl ValidateUseCase>
+    pub fn instrumented<I>(languages: LanguageRegistrations<I>) -> Validator<impl ValidateQuery>
     where
         I: Instruments,
     {
@@ -31,7 +29,7 @@ impl Validator<()> {
     }
 }
 
-impl<U: ValidateUseCase> Validator<U> {
+impl<U: ValidateQuery> Validator<U> {
     /// Validates a RyoQL query against the registered languages without running it over a
     /// repository.
     ///
@@ -51,7 +49,7 @@ pub fn operator_word(name: OperatorName) -> OperatorWord<'static> {
     build_operator_word(name)
 }
 
-impl<V: ValidateUseCase, I: Instruments> ValidateUseCase for MeasuredValidation<V, I> {
+impl<V: ValidateUseCase, I: Instruments> ValidateQuery for MeasuredValidation<V, I> {
     fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
         self.instruments
             .measure(ValidationPoint::Dispatch.into(), || {

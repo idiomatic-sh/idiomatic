@@ -4,7 +4,7 @@
 use super::composition::{Measured, SdkCheckEnv, SdkLowerEnv, build_runner_with_memory};
 use super::connections::{connect, host_parallelism};
 use super::headings::{SdkHeadings, SdkRefusal, collect_named_declarations};
-use super::types::{Linter, Runner, WorkerPool};
+use super::types::{LintBatch as _, Linter, Runner, WorkerPool};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::capacity::types::Workers;
 use crate::domain::language::errors::RegistrationError;
@@ -697,14 +697,14 @@ fn check_measured_forwarding_and_panic_guard() -> RunVerdict {
         },
         kit: kit.clone(),
     };
-    assert_eq!(measured.query(Vec::new()).len(), 0_usize);
+    assert_eq!(measured.lint(Vec::new()).len(), 0_usize);
     assert_eq!(calls.load(Ordering::Relaxed), 0_usize);
 
     let batch = vec![
         empty_request(PathBuf::from("."), Corpus::Given(Vec::new())),
         empty_request(PathBuf::from("."), Corpus::Given(Vec::new())),
     ];
-    let answers = measured.query(batch);
+    let answers = measured.lint(batch);
     assert_eq!(answers[0], Ok(QueryReport::default()));
     assert!(matches!(answers[1], Err(QueryError::Execution { .. })));
 
@@ -728,7 +728,7 @@ fn check_measured_forwarding_and_panic_guard() -> RunVerdict {
         kit: panic_kit.clone(),
     };
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        drop(panicking.query(vec![empty_request(
+        drop(panicking.lint(vec![empty_request(
             PathBuf::from("."),
             Corpus::Given(Vec::new()),
         )]));

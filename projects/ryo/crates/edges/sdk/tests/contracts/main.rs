@@ -14,7 +14,7 @@ use ryo::query::{
     ByteOffset, CaseSource, Cell, ClosedInventory, ColumnName, Corpus, CorpusListing,
     ExecutablePermission, FilePath, GivenProjectInventory, HostCell, HostColumnName, HostKind,
     HostNumber, HostRelation, HostRelationName, HostRow, HostText, HostedColumn, InstrumentsOff,
-    LanguageName, Line, LineColumn, Linter, MemoryBudget, MemoryBytes, NamedQuery,
+    LanguageName, Line, LineColumn, LintBatch, Linter, MemoryBudget, MemoryBytes, NamedQuery,
     ObservationBinding, ObservationName, OperatorName, PathList, Place, Port, ProducerSelection,
     ProjectAuthorityInputs, ProjectSearchScope, QueryApplicability, QueryBundleError, QueryError,
     QueryModuleCatalog, QueryModuleSource, QueryRequest, QuerySpan, QueryText, QueryView,
@@ -25,7 +25,6 @@ use ryo::query::{
     with_modules,
 };
 use ryo_language::LanguageBuild;
-use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -464,7 +463,7 @@ fn assert_b1_create_delete_invalidation(
 }
 
 fn check_manifest_rounds(
-    linter: &Linter<impl QueryUseCase>,
+    linter: &Linter<impl LintBatch>,
     kit: &RecordingInstruments,
     manifest: &Path,
     pkg_req: &QueryRequest,
