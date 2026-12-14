@@ -1,3 +1,7 @@
+## 0.1.3
+
+Bind reusable scratch and worker state at construction. Keep per-call inputs and outputs on operations.
+
 ## 0.1.2
 
 Expose construction through src/factory.rs and keep implementation choices at the edge.

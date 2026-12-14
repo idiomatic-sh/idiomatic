@@ -1,5 +1,5 @@
-description = "Keep configured dependencies on constructed owners, out of operation parameters."
-why = "A caller supplies the worker's dependencies at composition time. A trait, its implementation and the helpers it calls should take only operation inputs. Check direct types, associated types, references, transparent wrappers and bounds attached to this function or its enclosing trait or impl. Configured parameter names also expose otherwise unconstrained generics. Follow conversions, associated bindings and unknown generic containers for supplied behavior. Leave PhantomData and nominal kit arguments passive. The record rule checks stored fields. Distinguish field-bearing item records outside item.rs with no implementation from executable items using local declarations and Cargo dependency bindings. Callbacks supply executable behavior. Check mutable generic inputs and trait objects for behavior, including non-marker supertraits. Exempt free composition functions in wiring modules while checking methods there. Receiverless transformations taking an existing owner are operations. Follow written bounds, imports, aliases and supertraits across files in each source root. Prefer matching module paths, retaining candidates when ambiguous. This syntax check does not perform macro expansion or compiler type resolution. Test guards are structural. A test atom is mandatory unless negated or inside a multi-branch choice. Feature combinations are not evaluated."
+description = "Keep reusable worker state and configured dependencies on constructed owners, out of operation parameters."
+why = "A caller supplies the worker's dependencies at composition time. A trait, its implementation and the helpers it calls should take only operation inputs. Check direct types, associated types, references, transparent wrappers and bounds attached to this function or its enclosing trait or impl. Scratch and WorkerState type suffixes and scratch and worker_state bindings identify reusable state even without configured roles. Configured parameter names also expose otherwise unconstrained generics. Follow conversions, associated bindings and unknown generic containers for supplied behavior. Leave PhantomData and nominal kit arguments passive. The record rule checks stored fields. Distinguish field-bearing item records outside item.rs with no implementation from executable items using local declarations and Cargo dependency bindings. Callbacks supply executable behavior. Check mutable generic inputs and trait objects for behavior, including non-marker supertraits. Exempt free composition functions in wiring modules while checking methods there. Receiverless transformations taking an existing owner are operations. Follow written bounds, imports, aliases and supertraits across files in each source root. Prefer matching module paths, retaining candidates when ambiguous. This syntax check does not perform macro expansion or compiler type resolution. Test guards are structural. A test atom is mandatory unless negated or inside a multi-branch choice. Feature combinations are not evaluated."
 
 query = '''
 param dependencies: set<string>;
@@ -89,7 +89,7 @@ let aliases = select l.ty as ty, r.target as target from raw as l join imports a
 let original = select ty, target from raw;
 let resolved = union(left=original, right=aliases);
 let spelled = replace(from=resolved, text="target", pattern="^.*::", replacement="", output="leaf");
-let role-types = select ty from spelled where glob_any(leaf, $dependencies) or glob_any(leaf, "{Fn,FnMut,FnOnce,AsyncFn,AsyncFnMut,AsyncFnOnce}");
+let role-types = select ty from spelled where glob_any(leaf, $dependencies) or glob_any(leaf, "{*Scratch,*WorkerState,Fn,FnMut,FnOnce,AsyncFn,AsyncFnMut,AsyncFnOnce}");
 let pointers = select id as ty from nodes where kind = "fn-ptr-type";
 let mutable = select l.parent as id from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where r.kind = "mut-kw";
 let mutable-refs = select l.id as ty from children as l join mutable as r on l.id = r.id where l.kind = "ref-type";
@@ -317,7 +317,10 @@ let sink-params = union(left=opaque-sinks, right=generic-sinks);
 let bounded-sinks = union(left=bounded, right=sink-params);
 let constrained = union(left=bounded-sinks, right=projected);
 let implicit = union(left=constrained, right=named);
-let violations = union(left=nominal, right=implicit);
+let state-labels = select slot from clean where glob_any(label, "{scratch,*_scratch,worker_state,*_worker_state}");
+let state-slots = select l.slot as slot from slots as l join state-labels as r on l.slot = r.slot;
+let collaborators = union(left=nominal, right=implicit);
+let violations = union(left=collaborators, right=state-slots);
 let findings = select r.file as file, r.span as span from violations as l join nodes as r on l.slot = r.id;
 emit findings subject "file" key("span");
 '''
@@ -344,8 +347,8 @@ description = "Parameter names or globs identifying an unbound generic as a depe
 
 [diagnostic]
 primary = "span"
-message = "an operation takes a configured dependency as an argument"
-help = "Inject the dependency through the owner's constructor and read it from the owner. Keep operation parameters for input data."
+message = "an operation takes reusable worker state or a configured dependency as an argument"
+help = "Bind dependencies and reusable state through the owner's factory. Pass only per-call inputs and outputs to operations."
 
 [given]
 include = ["**/*.rs"]
@@ -517,7 +520,7 @@ then.findings = [
 
 [[scenarios]]
 id = "role-bounds"
-scenario = "Check configured roles in direct arguments, opaque bounds and generic bounds. Requests and borrowed scratch remain data."
+scenario = "Check configured roles in direct arguments, opaque bounds and generic bounds. Requests remain data. Bind borrowed scratch to the worker."
 given.files.'src/interface.rs' = '''
 use crate::ports::ImportedOutboundPort as Source;
 pub trait ExportUseCase {
@@ -533,6 +536,7 @@ pub trait ExportUseCase {
 then.findings = [
   { path = "src/interface.rs", line = 4 },
   { path = "src/interface.rs", line = 5 },
+  { path = "src/interface.rs", line = 6 },
   { path = "src/interface.rs", line = 7 },
   { path = "src/interface.rs", line = 8 },
   { path = "src/interface.rs", line = 9 },
@@ -675,6 +679,7 @@ pub trait ExportUseCase {
 '''
 then.findings = [
   { path = "src/interface.rs", line = 6 },
+  { path = "src/interface.rs", line = 7 },
   { path = "src/interface.rs", line = 8 },
 ]
 
@@ -828,6 +833,7 @@ then.findings = [
   { path = "north/src/jobs/interface.rs", line = 5 },
   { path = "north/src/jobs/interface.rs", line = 6 },
   { path = "north/src/jobs/interface.rs", line = 7 },
+  { path = "north/src/jobs/interface.rs", line = 8 },
 ]
 
 [[scenarios]]
@@ -1112,3 +1118,57 @@ then.findings = [
   { path = "cli/src/output.rs", line = 3 },
   { path = "cli/src/output.rs", line = 5 },
 ]
+
+[[scenarios]]
+id = "worker-state"
+scenario = "Reusable state belongs to the worker across contracts, implementations and helpers, including renamed types and opaque bindings."
+given.params = { dependencies = [], dependency-names = [] }
+given.files.'src/state.rs' = 'pub type Pages = Box<crate::sorting::MergeScratch>;'
+given.files.'src/run.rs' = '''
+use crate::state::Pages as Queue;
+use crate::sorting::MergeWorkerState as Local;
+trait Group {
+    type Scratch;
+    fn group(&mut self, data: &mut Self::Scratch);
+}
+impl Group for Batch {
+    type Scratch = MergeScratch;
+    fn group(&mut self, data: &mut MergeScratch) {}
+}
+fn merge(data: Option<&mut Queue>) {}
+fn fold(data: Local) {}
+fn split<T>(_worker_state: T) {}
+fn sort(scratch: &mut Vec<u8>) {}
+fn project<G: Group>(data: &mut <G as Group>::Scratch) {}
+'''
+then.findings = [
+  { path = "src/run.rs", line = 5 },
+  { path = "src/run.rs", line = 9 },
+  { path = "src/run.rs", line = 11 },
+  { path = "src/run.rs", line = 12 },
+  { path = "src/run.rs", line = 13 },
+  { path = "src/run.rs", line = 14 },
+  { path = "src/run.rs", line = 15 },
+]
+
+[[scenarios]]
+id = "bound-reader"
+scenario = "A factory binds reusable state and a writer once. The reader takes per-call input and mutable results."
+given.files.'src/factory.rs' = '''
+fn new(state: &mut MergeScratch) -> Worker<'_> { Worker(state) }
+'''
+given.files.'src/reader.rs' = '''
+trait Worker {
+    type Scratch;
+    type Reader<'a>: From<(&'a mut Self::Scratch, &'a mut ReportWriter)> where Self: 'a;
+}
+impl<'a> From<(&'a mut MergeScratch, &'a mut ReportWriter)> for BatchReader<'a> {
+    fn from(parts: (&'a mut MergeScratch, &'a mut ReportWriter)) -> Self {
+        Self { state: parts.0, output: parts.1 }
+    }
+}
+impl BatchReader<'_> {
+    fn read(&mut self, input: &[u8], rows: &mut Vec<Row>, counts: &mut [usize]) {}
+}
+'''
+then.findings = []

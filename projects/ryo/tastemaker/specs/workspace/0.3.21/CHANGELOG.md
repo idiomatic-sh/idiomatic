@@ -1,3 +1,7 @@
+## 0.3.21
+
+Bind reusable scratch and worker state at construction. Keep per-call inputs and outputs on operations.
+
 ## 0.3.20
 
 Enforce a single public catalog contract for the row generator. Require bound operations in the collection as in all other production code.

@@ -1,3 +1,7 @@
+## 0.3.6
+
+Bind reusable scratch and worker state at construction. Keep per-call inputs and outputs on operations.
+
 ## 0.3.5
 
 Require static dispatch across production roles and prevent local opt-outs.
