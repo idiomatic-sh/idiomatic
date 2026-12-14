@@ -39,21 +39,22 @@ impl<R> Rows<R> for Captured<R> {
     }
 }
 
+const SAMPLE: &[u8] = b"<section id=\"s\"><h1>Hello  <span>world</span></h1><p>Read <code>x</code> <a href=\"a.html\">now</a>.</p></section>";
+
 type Input = &'static [u8];
 type Value = usize;
 type Failure = ();
 
 const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("extracts_section_title_prose_and_reference"),
+    name: CaseName("root_and_named_section_define_two_scopes"),
     word: Word::Succeeds,
-    input: || {
-        b"<section id=\"s\"><h1>Hello  <span>world</span></h1><p>Read <code>x</code> <a href=\"a.html\">now</a>.</p></section>"
-    },
+    input: || SAMPLE,
     expect: Expect::Value(2),
 }];
 
 /// Verify the four writers share the same node identities, dictionary and section owner.
-fn check(values: &impl WalkedValuesServicePort<QuietKit>, source: Input) -> Value {
+fn check(service: &impl WalkedValuesServicePort<QuietKit>, probe: &Traversals) {
+    let source = SAMPLE;
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut writer = ryo_language::writer(&mut tree, Count::from(64_usize));
     let request = WalkRequest {
@@ -73,13 +74,21 @@ fn check(values: &impl WalkedValuesServicePort<QuietKit>, source: Input) -> Valu
         &FrozenDictionary::default(),
     );
     let mut definitions = Captured(Vec::new());
-    let mut prose = Captured(Vec::new());
+    let mut runs = Captured(Vec::new());
     let mut references = Captured(Vec::new());
     let mut scopes = Captured(Vec::new());
-    values.defines_rows(&mut file, &mut words, &mut definitions);
-    values.prose_rows(&mut file, &mut words, &mut prose);
-    values.reference_rows(&file, &mut words, &mut references);
-    values.scope_rows(&file, &mut scopes);
+    assert_ne!(probe.count(), 1);
+    service.defines_rows(&mut file, &mut words, &mut definitions);
+    assert_eq!(probe.count(), 1);
+    assert_ne!(probe.count(), 2);
+    service.prose_rows(&mut file, &mut words, &mut runs);
+    assert_eq!(probe.count(), 2);
+    assert_ne!(probe.count(), 3);
+    service.reference_rows(&file, &mut words, &mut references);
+    assert_eq!(probe.count(), 3);
+    assert_ne!(probe.count(), 4);
+    service.scope_rows(&file, &mut scopes);
+    assert_eq!(probe.count(), 4);
     let frozen = ryo_language::share(&words);
     let text = |symbol: Symbol| <&[u8]>::from(frozen.text(TextId::from(u32::from(symbol))));
     let [section, label] = definitions.0.as_slice() else {
@@ -87,7 +96,7 @@ fn check(values: &impl WalkedValuesServicePort<QuietKit>, source: Input) -> Valu
     };
     assert_eq!(text(section.name), b"Hello world");
     assert_eq!(text(label.name), b"s");
-    let [heading, paragraph] = prose.0.as_slice() else {
+    let [heading, paragraph] = runs.0.as_slice() else {
         panic!("expected two prose runs");
     };
     assert_eq!(text(heading.text), b"Hello world");
@@ -104,12 +113,15 @@ fn check(values: &impl WalkedValuesServicePort<QuietKit>, source: Input) -> Valu
     assert_eq!(nested.parent, root.child);
     assert_eq!(nested.child, section.id);
     assert_eq!(nested.file, request.file);
-    scopes.0.len()
 }
 
 fn subject(input: Input) -> Value {
-    let view = file_view::factory::new(QuietKit, ryo_language::CellsService);
-    check(&super::factory::new(QuietKit, view), input)
+    let reader = crate::fixtures::reading::new(QuietKit, QuietKit);
+    usize::from(
+        reader
+            .read_at::<ryo_language::Scope>("doc.html", input)
+            .rows,
+    )
 }
 
 #[test]
@@ -153,11 +165,30 @@ fn worker_measures_each_writer() {
     measured!(Scope, "scope", "scope_rows");
 }
 
+/// Shared counter for the traversal that each writer performs.
+#[derive(Clone, Default)]
+struct Traversals(Arc<AtomicUsize>);
+
+impl Traversals {
+    fn count(&self) -> usize {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 /// Observe traversals without changing the tree, dictionary or emitted rows.
 #[derive(Clone)]
 struct ObservedView<V> {
     inner: V,
-    traversals: Arc<AtomicUsize>,
+    traversals: Traversals,
+}
+
+impl<V> ObservedView<V> {
+    fn new(inner: V, probe: &Traversals) -> Self {
+        Self {
+            inner,
+            traversals: probe.clone(),
+        }
+    }
 }
 
 impl<I: Instruments, V: FileViewServicePort<I>> FileViewServicePort<I> for ObservedView<V> {
@@ -183,7 +214,7 @@ impl<I: Instruments, V: FileViewServicePort<I>> FileViewServicePort<I> for Obser
         self.inner.parent(tree, at)
     }
     fn elements(&self, tree: &FileTree<I>) -> impl Iterator<Item = Position> {
-        let _previous = self.traversals.fetch_add(1, Ordering::Relaxed);
+        let _previous = self.traversals.0.fetch_add(1, Ordering::Relaxed);
         self.inner.elements(tree)
     }
     fn property<'t>(
@@ -210,15 +241,10 @@ impl<I: Instruments, V: FileViewServicePort<I>> FileViewServicePort<I> for Obser
 
 #[test]
 fn injected_view_traverses_once_per_writer() {
-    let traversals = Arc::new(AtomicUsize::new(0));
-    let view = ObservedView {
-        inner: file_view::factory::new(QuietKit, ryo_language::CellsService),
-        traversals: Arc::clone(&traversals),
-    };
-    let values = super::factory::new(QuietKit, view);
-    run(CASES, Word::Succeeds, |source| {
-        let count = check(&values, source);
-        assert_eq!(traversals.swap(0, Ordering::Relaxed), 4);
-        Ok(count)
-    });
+    let probe = Traversals::default();
+    let view = file_view::factory::new(QuietKit, ryo_language::CellsService);
+    check(
+        &super::factory::new(QuietKit, ObservedView::new(view, &probe)),
+        &probe,
+    );
 }
