@@ -1,6 +1,5 @@
 //! Borrowed `WorkerFile` handle for `TypedReader::visit` delivery.
 
-use crate::scan::concepts::crossing_origins::types::SinkCallback;
 use crate::scan::concepts::evaluation::service::EvaluationService;
 use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{FileAnswers, ScanResult};
@@ -9,7 +8,7 @@ use core::fmt;
 use ryo_table::{Count, Tables};
 
 /// Borrows one file delivery's arguments and worker state until the language visit returns.
-pub(crate) struct WorkerFile<'a, 's, S, L, H, P, O, I>
+pub(crate) struct WorkerFile<'a, 's, S, L, H, P, O, I, X>
 where
     S: Tables,
 {
@@ -21,11 +20,11 @@ where
     pub(crate) scratch: &'a mut ScanScratch<'s, S, L, H, (), I>,
     /// Destination outcomes buffer.
     pub(crate) findings: &'a mut FileAnswers<S>,
-    /// Erased sink callback.
-    pub(crate) sink: SinkCallback<'a, S, I>,
+    /// Cross-file sink for this delivery.
+    pub(crate) sink: &'a mut X,
 }
 
-impl<S, L, H, P, O, I> fmt::Debug for WorkerFile<'_, '_, S, L, H, P, O, I>
+impl<S, L, H, P, O, I, X> fmt::Debug for WorkerFile<'_, '_, S, L, H, P, O, I, X>
 where
     I: instrumentation::Instruments,
     S: Tables,
@@ -39,7 +38,7 @@ where
 
 /// Concrete `NumberedConsumer` driving `EvaluationService::evaluate_file_body` inside a
 /// `TypedReader::visit` lend.
-pub(super) struct VisitConsumer<'a, 's, Pass, Runner, Op, I, S, L, H, P, O>
+pub(super) struct VisitConsumer<'a, 's, Pass, Runner, Op, I, S, L, H, P, O, X>
 where
     S: Tables,
 {
@@ -55,8 +54,8 @@ where
     pub(super) scratch: &'a mut ScanScratch<'s, S, L, H, (), I>,
     /// Destination findings buffer.
     pub(super) findings: &'a mut FileAnswers<S>,
-    /// Erased cross-file sink callback.
-    pub(super) sink: SinkCallback<'a, S, I>,
+    /// Cross-file sink for this delivery.
+    pub(super) sink: &'a mut X,
     /// Number of files delivered by the reader during this visit.
     pub(super) delivered: Count,
     /// Evaluation result captured on delivery.

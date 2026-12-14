@@ -38,7 +38,12 @@ where
     T: Tables,
     I: Instruments,
 {
-    fn spread(&self, jobs: CrossFileJobs<'_, T>) -> Result<JobAnswers<T>, CrossFileError> {
+    fn spread(
+        &self,
+        jobs: CrossFileJobs<
+            impl Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<T>, CrossFileError> + Sync,
+        >,
+    ) -> Result<JobAnswers<T>, CrossFileError> {
         let point = PointName::from(SpreadPoint::CrossFile);
         let start = self.instruments.enter(point);
 

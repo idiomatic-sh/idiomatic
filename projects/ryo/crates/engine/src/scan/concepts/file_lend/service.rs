@@ -3,7 +3,6 @@
 
 use super::types::{VisitConsumer, WorkerFile};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
-use crate::scan::concepts::crossing_origins::types::{SinkCallback, SinkEvent};
 use crate::scan::concepts::evaluation::service::EvaluationService;
 use crate::scan::concepts::fact_access::service::BoundFacts;
 use crate::scan::concepts::fact_access::types::NoFactSource;
@@ -23,53 +22,8 @@ use ryo_language::{
     SymbolTable, Symbols, TypedReader, VisitRequest, WalkRequest, WordRequest,
 };
 use ryo_operators::{OperatorCatalog, Run};
-use ryo_table::{Count, TableError, Tables};
+use ryo_table::{Count, Tables};
 use ryo_tree::{Locate, Presence};
-
-/// Bridges `CrossFileSink` calls into the erased `WorkerFile` callback closure.
-///
-/// # Errors
-///
-/// Propagates any [`TableError`] returned by `CrossFileSink::carry`.
-pub(crate) fn forward_sink<S, X, I>(
-    cross_file: &mut X,
-    event: SinkEvent<'_, '_, S, I>,
-) -> Result<(), TableError>
-where
-    I: Instruments,
-    S: Tables,
-    X: CrossFileSink<S, I>,
-{
-    match event {
-        SinkEvent::Carry {
-            source,
-            buffers,
-            file,
-            tables,
-        } => cross_file.carry(source, buffers, file, tables.iter().copied()),
-        SinkEvent::Frontier {
-            file,
-            binding,
-            request,
-            part,
-        } => {
-            cross_file.frontier(file, binding, request, part);
-            Ok(())
-        }
-        SinkEvent::Notes {
-            file,
-            language,
-            notes,
-        } => {
-            cross_file.notes(file, language, notes);
-            Ok(())
-        }
-        SinkEvent::Manifest { file, text } => {
-            cross_file.manifest(file, text);
-            Ok(())
-        }
-    }
-}
 
 /// Computes effective `NoteRequest` by unioning `file.project` with live layouts' `reads_in_visit`.
 #[must_use = "Pass the effective NoteRequest into WalkRequest."]
@@ -95,8 +49,8 @@ where
     NoteRequest::Unwanted
 }
 
-impl<Pass, Runner, Op, I, S, L, H, P, O> NumberedConsumer
-    for VisitConsumer<'_, '_, Pass, Runner, Op, I, S, L, H, P, O>
+impl<Pass, Runner, Op, I, S, L, H, P, O, X> NumberedConsumer
+    for VisitConsumer<'_, '_, Pass, Runner, Op, I, S, L, H, P, O, X>
 where
     S: Tables,
     L: Locate,
@@ -107,6 +61,7 @@ where
     Runner: Run<S>,
     Op: OperatorCatalog,
     I: Instruments,
+    X: CrossFileSink<S, I>,
 {
     type Instruments = I;
     fn consume<F>(&mut self, file: NumberedFile<'_, I, F>, symbols: &mut Symbols)
@@ -208,7 +163,7 @@ where
         demand: &FileDemand,
         scratch: &mut ScanScratch<'_, S, L, H, (), I>,
         findings: &mut FileAnswers<S>,
-        sink: SinkCallback<'_, S, I>,
+        sink: &mut impl CrossFileSink<S, I>,
     ) -> ScanResult
     where
         S: Tables,
@@ -225,7 +180,7 @@ where
     /// Drives one claimed [`WorkerFile`] through the worker's retained [`TypedReader`].
     pub(crate) fn visit_with_reader<S, H, P, O, R>(
         &self,
-        worker_file: WorkerFile<'_, '_, S, L, H, P, O, I>,
+        worker_file: WorkerFile<'_, '_, S, L, H, P, O, I, impl CrossFileSink<S, I>>,
         reader: &mut R,
     ) -> ScanResult
     where

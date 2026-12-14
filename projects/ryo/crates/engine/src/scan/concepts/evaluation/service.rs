@@ -8,7 +8,6 @@ use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::{
     BatchPopulation, CarriedBlock, CarryBatch, CarrySource, CutFrontier, FileTablesRequest,
-    SinkCallback, SinkEvent,
 };
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, LazyFillState, RelationSlot};
@@ -36,6 +35,7 @@ use crate::scan::concepts::screening_pass::interface::ScreeningPass;
 use crate::scan::concepts::screening_pass::types::FileLend;
 use crate::scan::concepts::upfront_fill::service::sync_group_fact_cache;
 use crate::scan::errors::{FileRefusal, ScanError};
+use crate::scan::interface::CrossFileSink;
 use crate::scan::types::{
     BindingLayout, EnabledRule, FileBytes, FileLanguage, FileRead, ManifestRole, ProjectNotes,
     ScanFile, ScanPoint,
@@ -271,7 +271,7 @@ where
     })
 }
 
-/// Streams all staged carried blocks in one `SinkEvent::Carry` per active group, isolating any
+/// Streams all staged carried blocks in one `CrossFileSink::carry` per active group, isolating any
 /// group carry failure to only that group's frontiers while continuing subsequent groups.
 pub(crate) fn flush_carried_frontiers<S, L, H, I>(
     file_id: FileId,
@@ -279,7 +279,7 @@ pub(crate) fn flush_carried_frontiers<S, L, H, I>(
     group_batches: &BTreeMap<GroupKey, CarryBatch<S>>,
     queued_frontiers: &[QueuedFrontier],
     core: &mut ScanScratchCore<'_, S, L, H, I>,
-    sink: SinkCallback<'_, S, I>,
+    sink: &mut impl CrossFileSink<S, I>,
 ) where
     I: Instruments,
     S: Tables,
@@ -301,12 +301,7 @@ pub(crate) fn flush_carried_frontiers<S, L, H, I>(
                 absent: group.absent,
                 language,
             };
-            if let Err(table_err) = sink(SinkEvent::Carry {
-                source,
-                buffers: &mut worker_group.buffers,
-                file: file_id,
-                tables: &tables,
-            }) {
+            if let Err(table_err) = sink.carry(source, &mut worker_group.buffers, file_id, tables) {
                 let _old = carry_refusals.insert(*key, FileRefusal::Table(table_err));
             }
         }
@@ -325,12 +320,7 @@ pub(crate) fn flush_carried_frontiers<S, L, H, I>(
                 QueuedFrontierKind::Refused(refusal) => CutFrontier::Refused(refusal),
             }
         };
-        let _res = sink(SinkEvent::Frontier {
-            file: file_id,
-            binding: queued.binding,
-            request: queued.request,
-            part,
-        });
+        sink.frontier(file_id, queued.binding, queued.request, part);
     }
 }
 
@@ -403,9 +393,10 @@ fn emit_requested_notes<S, P, O, F, I>(
     file: &ScanFile<'_, P, O>,
     source_bytes: FileBytes<'_>,
     lent: Option<&LentFile<'_, F, I>>,
-    sink: SinkCallback<'_, S, I>,
+    sink: &mut impl CrossFileSink<S, I>,
 ) where
     S: Tables,
+    I: Instruments,
     F: FactAccess<I>,
 {
     let ProjectNotes::Wanted { manifest } = file.project else {
@@ -416,21 +407,14 @@ fn emit_requested_notes<S, P, O, F, I>(
             Some(lent_file) => lent_file.notes.clone(),
             None => Bytes::default(),
         };
-        let _res = sink(SinkEvent::Notes {
-            file: file.file,
-            language: lang_num,
-            notes,
-        });
+        sink.notes(file.file, lang_num, notes);
     }
     let raw_bytes: &[u8] = source_bytes.into();
     if manifest == ManifestRole::Manifest
         && matches!(file.read, FileRead::Available { .. })
         && let Ok(text) = core::str::from_utf8(raw_bytes)
     {
-        let _res = sink(SinkEvent::Manifest {
-            file: file.file,
-            text: ManifestText::from(text.to_owned()),
-        });
+        sink.manifest(file.file, ManifestText::from(text.to_owned()));
     }
 }
 
@@ -781,7 +765,7 @@ where
         mut lent: Option<LentFile<'_, F, I>>,
         scratch: &mut ScanScratch<'_, S, L, H, (), I>,
         findings: &mut FileAnswers<S>,
-        sink: SinkCallback<'_, S, I>,
+        sink: &mut impl CrossFileSink<S, I>,
     ) -> ScanResult
     where
         S: Tables,
@@ -838,7 +822,7 @@ where
         lent: &mut Option<LentFile<'_, F, I>>,
         core: &mut ScanScratchCore<'_, S, L, H, I>,
         findings: &mut FileAnswers<S>,
-        sink: SinkCallback<'_, S, I>,
+        sink: &mut impl CrossFileSink<S, I>,
         counters: &mut ScanCounters,
     ) -> Result<(), ScanError>
     where

@@ -1,17 +1,17 @@
 //! Types for cross-file carry streams, cut frontiers, project table reads, and crossing numbering.
 
 use crate::scan::concepts::answers::types::AbsentWord;
-use crate::scan::concepts::outcomes::types::{BindingPlace, PartialRead};
+use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::{FileLanguage, RequestPlace};
+use crate::scan::types::FileLanguage;
 use core::fmt;
 use rustc_hash::FxHashMap;
-use ryo_language::{Bytes, LanguageNumber, ManifestText, SourcePath};
-use ryo_operators::{FileBuffers, PlanNodeId};
+use ryo_language::{Bytes, SourcePath};
+use ryo_operators::PlanNodeId;
 use ryo_plan::{BindingNumber, KeyBytes};
 use ryo_relations::{FileId, NodeExtent, Relation};
 use ryo_symbols::{Dictionary, TextId};
-use ryo_table::{ColumnNumber, Count, TableError, Tables};
+use ryo_table::{ColumnNumber, Count, Tables};
 
 /// Whether a stored project part can decide a pre-screen witness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -164,56 +164,6 @@ pub enum CutFrontier<'a> {
 /// Deduplicated crossing projection number assigned within one worker and target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CrossingOutput(pub u32);
-
-/// Erased source-level cross-file sink event forwarded inside `WorkerFile`.
-pub(crate) enum SinkEvent<'a, 't, S, K>
-where
-    S: Tables,
-{
-    /// Stream all staged carried blocks in one call.
-    Carry {
-        /// Borrowed source identities.
-        source: CarrySource<'a, K>,
-        /// Worker buffers for packing.
-        buffers: &'a mut FileBuffers<S>,
-        /// File identifier.
-        file: FileId,
-        /// Staged carried tables.
-        tables: &'a [CarryTable<'t, S::Table>],
-    },
-    /// Emit one cut rule's frontier.
-    Frontier {
-        /// File identifier.
-        file: FileId,
-        /// Canonical binding place.
-        binding: BindingPlace,
-        /// Request ordinal.
-        request: RequestPlace,
-        /// Frontier payload.
-        part: CutFrontier<'a>,
-    },
-    /// Emit per-file project notes.
-    Notes {
-        /// File identifier.
-        file: FileId,
-        /// Language ordinal that produced notes.
-        language: LanguageNumber,
-        /// Notes bytes.
-        notes: Bytes,
-    },
-    /// Emit manifest file text.
-    Manifest {
-        /// File identifier.
-        file: FileId,
-        /// Manifest text.
-        text: ManifestText,
-    },
-}
-
-/// Erased cross-file sink callback type used inside `WorkerFile`.
-// ignore: idiomatic.arch/no-dyn-trait - opaque WorkerFile<'a, 's, S, L, H, P, O> erases CrossFileSink under forbid(unsafe_code)
-pub(crate) type SinkCallback<'a, S, K> =
-    &'a mut dyn FnMut(SinkEvent<'_, '_, S, K>) -> Result<(), TableError>;
 
 /// Whether a carried crossing may reuse a registered unrestricted [`CrossingOutput`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

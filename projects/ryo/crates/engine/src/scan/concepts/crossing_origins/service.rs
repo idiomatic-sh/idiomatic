@@ -181,16 +181,15 @@ where
     }
 
     /// Borrows all staged blocks as [`CarryTable`] descriptors for one `CrossFileSink::carry` call.
-    #[must_use = "Pass the built CarryTable slice to CrossFileSink::carry."]
-    pub(crate) fn as_carry_tables(&self) -> Vec<CarryTable<'_, S::Table>> {
-        self.staged
-            .iter()
-            .map(|item| CarryTable {
-                block: item.block,
-                table: &item.table,
-                retained: &item.retained,
-            })
-            .collect()
+    #[must_use = "Pass the CarryTable iterator to CrossFileSink::carry."]
+    pub(crate) fn as_carry_tables(
+        &self,
+    ) -> impl ExactSizeIterator<Item = CarryTable<'_, S::Table>> {
+        self.staged.iter().map(|item| CarryTable {
+            block: item.block,
+            table: &item.table,
+            retained: &item.retained,
+        })
     }
 
     /// Reports whether any non-empty carried block was staged for this file.

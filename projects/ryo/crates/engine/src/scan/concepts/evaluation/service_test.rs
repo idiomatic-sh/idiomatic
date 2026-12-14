@@ -8,8 +8,7 @@ use super::service::{
 use crate::scan::concepts::answers::types::{AbsentWord, RowKeeping};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::{
-    CarriedBlock, CarriedInput, CutFrontier, FileTablesRequest, ProjectFileRead, SinkEvent,
-    WitnessAvailability,
+    CarriedBlock, CarriedInput, FileTablesRequest, ProjectFileRead, WitnessAvailability,
 };
 use crate::scan::concepts::crossing_origins::types::{
     CarryBatch, CarryRestriction, CrossingRegistry,
@@ -30,6 +29,7 @@ use crate::scan::concepts::rule_dispatch::types::{
 };
 use crate::scan::concepts::screening_pass::service::{ScreeningPassEnv, ScreeningPassService};
 use crate::scan::errors::{FileRefusal, ProjectRefusal, ScanError};
+use crate::scan::service_test::RecordingSink;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage,
@@ -547,27 +547,25 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
         executable: Ok(ExecutablePermission::NotExecutable),
         root: &root,
     };
-    let (mut findings, mut manifests) = (FileAnswers::default(), Vec::new());
-    {
-        let mut sink = |event: SinkEvent<'_, '_, TestStore, Off>| {
-            if let SinkEvent::Manifest { file: fid, text } = event {
-                manifests.push((fid, text));
-            }
-            Ok(())
-        };
-        eval_svc
-            .evaluate_file_body::<_, _, _, _, NoFactSource>(
-                &file,
-                &FileDemand::default(),
-                None,
-                &mut scratch,
-                &mut findings,
-                &mut sink,
-            )
-            .status
-            .expect("evaluate ok");
-    }
-    assert_eq!(manifests.len(), 1_usize);
+    let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());
+    eval_svc
+        .evaluate_file_body::<_, _, _, _, NoFactSource>(
+            &file,
+            &FileDemand::default(),
+            None,
+            &mut scratch,
+            &mut findings,
+            &mut sink,
+        )
+        .status
+        .expect("evaluate ok");
+    assert_eq!(
+        sink.manifests,
+        [(
+            file.file,
+            ryo_language::ManifestText::from("k=v".to_owned())
+        )]
+    );
 
     let (id_file1, stale_word) = translate_word(&mut scratch, key, b"stale_from_file1");
     let fail_projects = [EmptyProject { fail: true }];
@@ -580,7 +578,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     file.rules.rules = &enabled;
     file.project_tables = &fail_projects;
     file.project = ProjectNotes::Unwanted;
-    let mut noop_sink = |_: SinkEvent<'_, '_, TestStore, Off>| Ok(());
+    let mut noop_sink = RecordingSink::default();
     let err_res = eval_svc.evaluate_file_body::<_, _, _, _, NoFactSource>(
         &file,
         &FileDemand::default(),
@@ -714,28 +712,12 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
             kind: QueuedFrontierKind::SyntaxRejected,
         },
     ];
-    let (mut carry_calls, mut states) = (0_usize, Vec::new());
-    let mut sink = |event: SinkEvent<'_, '_, TestStore, Off>| match event {
-        SinkEvent::Carry { .. } => {
-            carry_calls += 1_usize;
-            if carry_calls == 1_usize {
-                Err(TableError::NoSuchColumn {
-                    name: ColumnName::from("missing".to_owned()),
-                    shape: Shape::from(Vec::new()),
-                })
-            } else {
-                Ok(())
-            }
-        }
-        SinkEvent::Frontier { binding, part, .. } => {
-            states.push((
-                binding,
-                matches!(part, CutFrontier::Refused(_)),
-                matches!(part, CutFrontier::SyntaxRejected),
-            ));
-            Ok(())
-        }
-        SinkEvent::Notes { .. } | SinkEvent::Manifest { .. } => Ok(()),
+    let mut sink = RecordingSink {
+        carry_failure: Some(TableError::NoSuchColumn {
+            name: ColumnName::from("missing".to_owned()),
+            shape: Shape::from(Vec::new()),
+        }),
+        ..RecordingSink::default()
     };
     flush_carried_frontiers(
         FileId::from(0_u32),
@@ -745,9 +727,9 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
         &mut core,
         &mut sink,
     );
-    assert_eq!(carry_calls, 2_usize);
+    assert_eq!(sink.carry_calls, 2_usize);
     assert_eq!(
-        states,
+        sink.states,
         vec![
             (places[0], true, false),
             (places[1], false, false),
@@ -1284,10 +1266,7 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
         crate::scan::service_test::test_catalog(),
         Off,
     );
-    let (mut findings, mut sink) = (
-        FileAnswers::default(),
-        |_: SinkEvent<'_, '_, TestStore, Off>| Ok(()),
-    );
+    let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());
     let file_named = make_two_load_file(paths[0], lang, &[], &observe, &empty_projects, &root);
     eval_svc
         .evaluate_file_body(
@@ -1336,10 +1315,7 @@ fn absent_named_relation_materializes_empty_table_without_language_lend() {
         crate::scan::service_test::test_catalog(),
         Off,
     );
-    let (mut findings, mut sink) = (
-        FileAnswers::default(),
-        |_: SinkEvent<'_, '_, TestStore, Off>| Ok(()),
-    );
+    let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());
     let file_absent = make_two_load_file(paths[0], lang, &[], &observe, &empty_projects, &root);
     let lent_none: Option<
         crate::scan::concepts::rule_eval::types::LentFile<'_, CountingFacts, Off>,

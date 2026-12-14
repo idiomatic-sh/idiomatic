@@ -174,6 +174,12 @@ fn carry_batch_shares_only_unrestricted_registered_outputs() {
     assert_eq!(restricted, CarriedInput::Block(CarriedBlock::from(1_u32)));
     assert_eq!(empty, CarriedInput::Empty);
     assert_eq!(batch.as_carry_tables().len(), 2_usize);
+    assert!(
+        batch
+            .as_carry_tables()
+            .map(|carried| (u32::from(carried.block), carried.retained))
+            .eq([(0_u32, cols.as_slice()), (1_u32, cols.as_slice())])
+    );
 
     // A second group sharing the file-wide monotonic block counter receives non-colliding block 2.
     let mut second_group_batch = CarryBatch::<TestStore>::default();

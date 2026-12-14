@@ -751,7 +751,7 @@ where
             let jobs = CrossFileJobs::new(
                 Count::from(work_plan.groups.len()),
                 run.registered_work,
-                &runner,
+                runner,
             );
             self.spread.spread(jobs)
         };

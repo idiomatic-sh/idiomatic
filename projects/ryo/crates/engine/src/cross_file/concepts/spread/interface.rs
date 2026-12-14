@@ -2,6 +2,7 @@
 
 use super::types::{CrossFileJobs, JobAnswers};
 use crate::cross_file::errors::CrossFileError;
+use crate::cross_file::types::{ShardCount, ShardOrdinal};
 use ryo_table::Tables;
 
 /// Runs a call's cross-file shard jobs either serially or across parallel workers.
@@ -15,5 +16,10 @@ where
     /// # Errors
     ///
     /// Returns [`CrossFileError::WorkersFailed`] on worker failure or propagates [`CrossFileError::MemoryRead`].
-    fn spread(&self, jobs: CrossFileJobs<'_, S>) -> Result<JobAnswers<S>, CrossFileError>;
+    fn spread(
+        &self,
+        jobs: CrossFileJobs<
+            impl Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<S>, CrossFileError> + Sync,
+        >,
+    ) -> Result<JobAnswers<S>, CrossFileError>;
 }

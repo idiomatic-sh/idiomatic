@@ -51,7 +51,7 @@ fn cross_file_jobs_exposes_counts_and_dispatches_shards() {
         );
         Ok(answers)
     };
-    let jobs = CrossFileJobs::new(Count::from(4_usize), Count::from(130_usize), &runner);
+    let jobs = CrossFileJobs::new(Count::from(4_usize), Count::from(130_usize), runner);
     assert_eq!(jobs.group_count(), Count::from(4_usize));
     assert_eq!(jobs.registered_work(), Count::from(130_usize));
 

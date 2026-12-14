@@ -5,7 +5,7 @@ use super::types::WorkerFile;
 use crate::scan::concepts::answers::types::RowKeeping;
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::{
-    FileTablesRequest, ProjectFileRead, SinkEvent, WitnessAvailability,
+    FileTablesRequest, ProjectFileRead, WitnessAvailability,
 };
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_visit::service::FileVisitService;
@@ -13,6 +13,7 @@ use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{BindingPlace, FileAnswers};
 use crate::scan::concepts::screening_pass::service::{ScreeningPassEnv, ScreeningPassService};
 use crate::scan::errors::{FileRefusal, ScanError};
+use crate::scan::service_test::RecordingSink;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage,
@@ -376,7 +377,7 @@ fn missing_tree_preserves_worker_symbols() {
     with_visit(|file, scratch, _bindings| {
         let lend_svc = make_test_lend_svc();
         let mut findings = FileAnswers::default();
-        let mut sink = |_: SinkEvent<'_, '_, TestStore, Off>| Ok(());
+        let mut sink = RecordingSink::default();
         // Refusing a visit without a tree must not discard the retained symbol table.
         let core = scratch.core_mut().expect("worker core");
         core.visit_tree = None;
@@ -418,7 +419,7 @@ fn reader_unwind_clears_and_reuses_the_worker_symbol_arena() {
     with_visit(|file, scratch, _bindings| {
         let service = make_test_lend_svc();
         let mut findings = FileAnswers::default();
-        let mut sink = |_: SinkEvent<'_, '_, TestStore, Off>| Ok(());
+        let mut sink = RecordingSink::default();
         let empty = ryo_language::ByteSlice::from(&b""[..]);
         let table = SymbolTableService;
         let address = |symbols: &Symbols, symbol| match table.text_of(symbols, empty, symbol) {
@@ -462,7 +463,7 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
         );
         let lend_svc = make_test_lend_svc();
         let mut findings = FileAnswers::default();
-        let mut sink = |_: SinkEvent<'_, '_, TestStore, Off>| Ok(());
+        let mut sink = RecordingSink::default();
         let mut read = |mut reader: TestReader, output: &mut FileAnswers<TestStore>| {
             visit_test_reader(&lend_svc, file, scratch, output, &mut sink, &mut reader).status
         };
@@ -499,7 +500,7 @@ fn visit_test_reader<R>(
     file: ScanFile<'_, StubProject, StubObserve>,
     scratch: &mut ScanScratch<'_, TestStore, LocateService<Off>, EmptyHost, (), Off>,
     findings: &mut FileAnswers<TestStore>,
-    sink: crate::scan::concepts::crossing_origins::types::SinkCallback<'_, TestStore, Off>,
+    sink: &mut RecordingSink,
     reader: &mut R,
 ) -> crate::scan::concepts::outcomes::types::ScanResult
 where

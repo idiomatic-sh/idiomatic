@@ -1,9 +1,9 @@
 //! Unit tests for `WorkerFile` parts round-trip and debug formatting.
 
 use super::types::WorkerFile;
-use crate::scan::concepts::crossing_origins::types::SinkEvent;
 use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{FileAnswers, OpenCounters};
+use crate::scan::service_test::RecordingSink;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     EnabledRules, ExecutablePermission, FileBytes, FileLanguage, FileRead, ProjectNotes, ScanFile,
@@ -45,7 +45,7 @@ fn worker_file_parts_round_trip_and_debug() {
         Off,
     );
     let mut findings = FileAnswers::<TestStore>::default();
-    let mut sink = |_: SinkEvent<'_, '_, TestStore, Off>| Ok(());
+    let mut sink = RecordingSink::default();
     let file = ScanFile {
         file: FileId::from(1_u32),
         path: SourcePath::from("a.src"),

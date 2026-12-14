@@ -2,7 +2,7 @@
 //! operations.
 
 use super::interface::CrossFileSpread;
-use super::types::{CrossFileJobs, JobAnswers, ShardRunner, TaggedAnswer};
+use super::types::{CrossFileJobs, JobAnswers, TaggedAnswer};
 use crate::cross_file::errors::CrossFileError;
 use crate::cross_file::types::{
     CrossFileAnswer, CrossFileCount, CrossFilePoint, ShardCount, ShardOrdinal,
@@ -10,17 +10,14 @@ use crate::cross_file::types::{
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_table::{Count, Tables};
 
-impl<'r, S> CrossFileJobs<'r, S>
+impl<R, S> CrossFileJobs<R>
 where
+    R: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<S>, CrossFileError> + Sync,
     S: Tables,
 {
     /// Constructs an opaque job batch inside the crate.
     #[must_use = "Pass CrossFileJobs to CrossFileSpread::spread."]
-    pub(crate) fn new(
-        group_count: Count,
-        registered_work: Count,
-        runner: &'r ShardRunner<'r, S>,
-    ) -> Self {
+    pub(crate) fn new(group_count: Count, registered_work: Count, runner: R) -> Self {
         Self {
             group_count,
             registered_work,
@@ -111,7 +108,12 @@ where
     S: Tables,
     I: Instruments,
 {
-    fn spread(&self, jobs: CrossFileJobs<'_, S>) -> Result<JobAnswers<S>, CrossFileError> {
+    fn spread(
+        &self,
+        jobs: CrossFileJobs<
+            impl Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<S>, CrossFileError> + Sync,
+        >,
+    ) -> Result<JobAnswers<S>, CrossFileError> {
         let spread_start = self.instruments.enter(CrossFilePoint::Spread.into());
         let job_start = self.instruments.enter(CrossFilePoint::SpreadJob.into());
         let result = jobs.run_shard(ShardOrdinal::from(0_u32), ShardCount::from(1_u32));

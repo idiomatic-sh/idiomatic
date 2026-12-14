@@ -1,10 +1,10 @@
 //! Primary per-file scanning service (`ScanService`) and its `ScanEnv`.
 
 use super::concepts::crossing_origins::interface::ProjectTables;
-use super::concepts::crossing_origins::types::{CutFrontier, SinkEvent};
+use super::concepts::crossing_origins::types::CutFrontier;
 use super::concepts::demand::service::FileDemandService;
 use super::concepts::file_lend::interface::WholeFileOpeners;
-use super::concepts::file_lend::service::{FileLendService, forward_sink};
+use super::concepts::file_lend::service::FileLendService;
 use super::concepts::file_lend::types::WorkerFile;
 use super::concepts::file_relations::interface::HostTables;
 use super::concepts::file_visit::service::FileVisitService;
@@ -358,8 +358,6 @@ where
             };
         }
 
-        let mut sink_fn =
-            |event: SinkEvent<'_, '_, Self::Store, E::Instruments>| forward_sink(cross_file, event);
         let is_available = matches!(file.read, FileRead::Available { .. });
         if let Some(core) = split.core.as_mut() {
             self.visit
@@ -386,7 +384,7 @@ where
                             demand,
                             scratch: &mut loan.pass,
                             findings,
-                            sink: &mut sink_fn,
+                            sink: cross_file,
                         };
                         self.lend.visit_with_reader(wf, worker)
                     }
@@ -395,13 +393,13 @@ where
                         demand,
                         &mut loan.pass,
                         findings,
-                        &mut sink_fn,
+                        cross_file,
                     ),
                 }
             }
             FileLanguage::Unclaimed | FileLanguage::Claimed(_) => {
                 self.lend
-                    .evaluate_no_lend(&file, demand, &mut loan.pass, findings, &mut sink_fn)
+                    .evaluate_no_lend(&file, demand, &mut loan.pass, findings, cross_file)
             }
         };
 

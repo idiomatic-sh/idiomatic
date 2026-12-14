@@ -64,7 +64,7 @@ fn serial_spread_runs_single_shard_and_balances_points() {
         );
         Ok(out)
     };
-    let jobs = CrossFileJobs::new(Count::from(2_usize), Count::from(128_usize), &runner);
+    let jobs = CrossFileJobs::new(Count::from(2_usize), Count::from(128_usize), runner);
     let answers = spread.spread(jobs).expect("serial spread succeeds");
     assert_eq!(answers.into_ordered().len(), 1_usize);
 
@@ -96,7 +96,7 @@ fn serial_spread_propagates_worker_failure() {
      -> Result<JobAnswers<TestStore>, CrossFileError> {
         Err(CrossFileError::WorkersFailed)
     };
-    let jobs = CrossFileJobs::new(Count::from(1_usize), Count::from(1_usize), &runner);
+    let jobs = CrossFileJobs::new(Count::from(1_usize), Count::from(1_usize), runner);
     assert_eq!(
         spread.spread(jobs).err(),
         Some(CrossFileError::WorkersFailed)

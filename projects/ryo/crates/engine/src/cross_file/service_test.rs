@@ -133,7 +133,9 @@ struct TwoShardSpread;
 impl CrossFileSpread<TestStore> for TwoShardSpread {
     fn spread(
         &self,
-        jobs: CrossFileJobs<'_, TestStore>,
+        jobs: CrossFileJobs<
+            impl Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<TestStore>, CrossFileError> + Sync,
+        >,
     ) -> Result<JobAnswers<TestStore>, CrossFileError> {
         let mut all = JobAnswers::new();
         all.append(jobs.run_shard(ShardOrdinal::from(1_u32), ShardCount::from(2_u32))?);

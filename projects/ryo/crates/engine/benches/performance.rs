@@ -139,7 +139,7 @@ fn measure(samples: u32) -> io::Result<()> {
 
 /// Keep each recursive frame alive until the stock registration returns.
 #[inline(never)]
-fn positioned<const BYTES: usize>(depth: u8, action: &mut dyn FnMut()) {
+fn positioned<const BYTES: usize>(depth: u8, action: &mut impl FnMut()) {
     let pad = std::hint::black_box(StackPad([0_u8; BYTES]));
     if depth == 0 {
         std::hint::black_box(action)();

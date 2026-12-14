@@ -42,7 +42,7 @@ type TestStore = Store;
 const UNDECLARED: ProjectSearchScope = ProjectSearchScope::Undeclared;
 
 #[derive(Clone, Copy, Default)]
-struct TestStub(bool, usize);
+struct TestStub(bool);
 
 impl HostTables for TestStub {
     fn shapes(&self) -> &[Shape] {
@@ -236,7 +236,15 @@ impl WholeFileOpeners for TestStub {
         StubWorker(TestReader::Deliver(1))
     }
 }
-impl<K: instrumentation::Instruments> CrossFileSink<TestStore, K> for TestStub {
+#[derive(Default)]
+pub(super) struct RecordingSink {
+    pub(super) manifests: Vec<(FileId, ManifestText)>,
+    pub(super) carry_calls: usize,
+    pub(super) carry_failure: Option<TableError>,
+    pub(super) states: Vec<(BindingPlace, bool, bool)>,
+}
+
+impl<K: instrumentation::Instruments> CrossFileSink<TestStore, K> for RecordingSink {
     fn carry<'t>(
         &mut self,
         _: CarrySource<'_, K>,
@@ -247,12 +255,28 @@ impl<K: instrumentation::Instruments> CrossFileSink<TestStore, K> for TestStub {
     where
         TestTable: 't,
     {
-        Ok(())
+        self.carry_calls += 1_usize;
+        match self.carry_failure.take() {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
-    fn frontier(&mut self, _: FileId, _: BindingPlace, _: RequestPlace, _: CutFrontier<'_>) {}
+    fn frontier(
+        &mut self,
+        _: FileId,
+        binding: BindingPlace,
+        _: RequestPlace,
+        part: CutFrontier<'_>,
+    ) {
+        self.states.push((
+            binding,
+            matches!(part, CutFrontier::Refused(_)),
+            matches!(part, CutFrontier::SyntaxRejected),
+        ));
+    }
     fn notes(&mut self, _: FileId, _: LanguageNumber, _: Bytes) {}
-    fn manifest(&mut self, _: FileId, _: ManifestText) {
-        self.1 += 1_usize;
+    fn manifest(&mut self, file: FileId, text: ManifestText) {
+        self.manifests.push((file, text));
     }
 }
 impl ScanEnv for TestStub {
@@ -351,12 +375,8 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
         scratch.open_counters().requirement_bindings,
         Count::from(2_usize)
     );
-    let (observe, root, empty_projects) = (
-        TestStub(false, 0_usize),
-        RootPath::from("/repo".to_owned()),
-        [],
-    );
-    let (mut findings, mut sink) = (FileAnswers::default(), TestStub(false, 0_usize));
+    let (observe, root, empty_projects) = (TestStub(false), RootPath::from("/repo".to_owned()), []);
+    let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());
     let mut file = ScanFile {
         file: FileId::from(0_u32),
         path: SourcePath::from("project.manifest"),
@@ -390,9 +410,9 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
         groups.keys().next().expect("opened group").language,
         FileLanguage::Unclaimed
     );
-    assert_eq!(sink.1, 1_usize);
+    assert_eq!(sink.manifests.len(), 1_usize);
     check_worker_recovery(&service, file, &mut scratch, &mut findings, &mut sink);
-    let failing = [TestStub(true, 0_usize)];
+    let failing = [TestStub(true)];
     let enabled = [EnabledRule {
         binding: places[0],
         syntax: SyntaxGate::AnySyntax,
@@ -415,7 +435,7 @@ fn check_worker_recovery<'s>(
     file: ScanFile<'_, TestStub, TestStub>,
     scratch: &mut ScanScratch<'s, TestStore, LocateService<Off>, TestStub, StubWorker, Off>,
     findings: &mut FileAnswers<TestStore>,
-    sink: &mut TestStub,
+    sink: &mut RecordingSink,
 ) {
     // Drive a real scan through the worker loan and an aborting language reader.
     scratch.workers.push(Some(StubWorker(TestReader::Abort)));
@@ -442,7 +462,7 @@ fn check_worker_recovery<'s>(
     recovered
         .status
         .expect("the same claimed file succeeds on retry");
-    assert_eq!(sink.1, 2_usize);
+    assert_eq!(sink.manifests.len(), 2_usize);
 }
 
 /// Root the unobserved engine tests in the same typed operator collection.
