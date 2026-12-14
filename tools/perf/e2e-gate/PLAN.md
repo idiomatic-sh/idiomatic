@@ -27,6 +27,15 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Relation membership compile-fail fixture · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Failure | [PR #896’s Ryo job](https://github.com/idiomatic-sh/idiomatic/actions/runs/49265350113) reported a failed `idiomatic-sh-ryo-relations::compile_fail::ui`. The local Rust 1.100.0 run reproduced an unintended E0046 in addition to the expected E0277. |
+| Fix | `RelationsItem` gained `COLUMNS`. The [external implementation](../../../projects/ryo/crates/kernel/relations/tests/ui/fail_relation_defined_by_a_language.rs) now supplies the same columns as the catalog item it models. It still lacks membership. |
+| Verified locally | The original stderr snapshot rejects only the missing `CatalogMembership: From<[Local; 0]>` bound. Cargo and the CI Nextest profile passed. Claude Opus reviewed the change. No snapshot or expected diagnostic changed. |
+| Remaining | An independent [query and SDK timing failure](https://github.com/idiomatic-sh/idiomatic/actions/runs/49265350113), the architecture migration and the new PR’s CI verdict remain open. |
+
 ### Worker-owned relation readers · 2026-12-14
 
 | Evidence | Result |
