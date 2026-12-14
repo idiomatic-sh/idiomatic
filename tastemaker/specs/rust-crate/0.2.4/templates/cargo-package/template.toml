@@ -12,6 +12,15 @@ license.workspace = true
 repository.workspace = true
 autobenches = false
 # TM: Describe this package and add the dependencies its implementation uses.
+{%- if present["cli-main"] | default(false) and product is defined and library is defined %}
+
+[lib]
+name = "{{ library }}"
+
+[[bin]]
+name = "{{ product }}"
+path = "src/main.rs"
+{%- endif %}
 {%- if present["crate-bench"] | default(false) %}
 
 [[bench]]
