@@ -4,7 +4,7 @@ params = { case-layout = { type = "identifier", from = "workspace-name", descrip
 conditions = { features = { description = "The crate holds a feature file: `src/inbound/use_cases/<use_case>/acceptance.feature`.", rule = { rule = "present", include = ["src/inbound/use_cases/*.rs", "src/inbound/contracts/*.rs", "tests/features/*.feature", "tests/*/acceptance.feature"] } }, cases = { description = "The crate keeps tests of the one shape: a core, domain, SDK, or CLI.", rule = { rule = "tested-by-cases", params = { case-layout = { param = "case-layout" } }, include = ["src/lib.rs", "src/inbound.rs", "src/domain.rs", "src/application.rs", "src/resources.rs", "src/main.rs", "src/*/adapters.rs", "src/*/interface.rs"] } } }
 templates = [
   { alias = "cargo-package", template = "idiomatic.arch/unchecked@0.1.0", file = "Cargo.toml", description = "The crate's Cargo manifest, validated structurally by `cargo-manifest-shape`." },
-  { alias = "crate-readme", template = "idiomatic.arch/unchecked@0.1.0", file = "README.md", description = "The crate's README, whose top heading is validated against `Cargo.toml` by `cargo-manifest-shape`." },
+  { template = "idiomatic.arch/crate-readme@0.1.0", file = "README.md", description = "The package name, one short purpose paragraph and one runnable Rust example under Public API." },
   { template = "crate-root", file = "src/lib.rs", description = "The library root: the README as the crate's documentation, and the modules its specs place." },
   { alias = "public-api-listing", template = "idiomatic.arch/public-api@0.1.0", file = "api.txt", count = { min = 0, max = 1 }, description = "Optional pinned public API listing for the crate." },
   { alias = "fit-test", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/fit.rs", count = { min = 0, max = 1 }, description = "Optional external public-API fit integration test." },
@@ -34,6 +34,7 @@ templates = [
 ]
 rules = [
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["benches/performance.rs"], description = "Bind the executable benchmark target to its actual workloads." },
+  { rule = "idiomatic.arch/crate-readme@0.1.0", include = ["README.md"], description = "Show one complete example after the crate purpose." },
   { rule = "cargo-manifest-shape", include = ["Cargo.toml", "README.md", "benches/performance.rs", "tests/bdd.rs"], description = "Cargo manifest inherits workspace lints, sets autobenches = false, registers bench/bdd targets, and matches README.md top heading." },
   { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "Every Rust file of the crate is reachable from a crate root." },
   { rule = "idiomatic.arch/bdd-members@0.1.0", include = ["src/inbound/use_cases/*.rs", "src/inbound/contracts/*.rs", "src/inbound/use_cases/*/acceptance.*", "src/inbound/contracts/*/acceptance.*", "tests/bdd.rs"], description = "Acceptance pairs have an owner and harness registration." },
@@ -82,7 +83,13 @@ workspace = true
 given.files.'app/README.md' = '''
 # demo-app
 
-Holds the demo app.
+Runs the demo so a caller can inspect its result.
+
+## Public API
+
+```rust
+assert!(demo_app::run().is_ok());
+```
 '''
 given.files.'app/benches/performance.rs' = '''
 //! app's workloads.
@@ -116,7 +123,13 @@ autobenches = false
 given.files.'app/README.md' = '''
 # wrong-heading
 
-Holds the demo app.
+Runs the demo so a caller can inspect its result.
+
+## Public API
+
+```rust
+assert!(demo_app::run().is_ok());
+```
 '''
 given.files.'app/src/lib.rs' = '''
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
@@ -139,3 +152,21 @@ fn main() {
 '''
 then.only = ["idiomatic.arch/unfilled-scaffold"]
 then.findings = [{ rule = "idiomatic.arch/unfilled-scaffold", path = "app/benches/performance.rs", line = 2 }]
+
+[[scenarios]]
+id = "unfinished-readme"
+scenario = "A fresh README needs a purpose and a runnable example before it can ship."
+given.at = "app"
+given.files."app/README.md" = '''
+# app
+
+<!-- TM: Explain what this crate does and why a caller needs it. -->
+
+## Public API
+
+```rust
+compile_error!("TM: demonstrate the public API with a runnable example");
+```
+'''
+then.only = ["idiomatic.arch/crate-readme"]
+then.findings = [{ rule = "idiomatic.arch/crate-readme", path = "app/README.md" }]

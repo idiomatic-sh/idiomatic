@@ -55,7 +55,16 @@ workspace = true
 files.'flow/README.md' = '''
 # demo-flow
 
-Workflow crate.
+Trims input before counting so surrounding spaces do not affect the result.
+
+## Public API
+
+```rust
+use demo_flow::inbound::use_cases::read::{interface::ReadUseCase, types::{ReadInput, ReadReport}};
+
+let reader = demo_flow::factory::new(instrumentation::Off);
+assert!(matches!(reader.read(ReadInput(" ok ".into())), Ok(ReadReport(2))));
+```
 '''
 files.'flow/src/lib.rs' = '''
 #![cfg_attr(doc, doc = include_str!("../README.md"))]

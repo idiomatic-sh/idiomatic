@@ -44,7 +44,14 @@ workspace = true
 files.'cli/README.md' = '''
 # idiomatic-sh-ryo
 
-CLI crate.
+Creates a command that returns the value supplied by a caller.
+
+## Public API
+
+```rust
+let command = idiomatic_sh_ryo::factory::new(7);
+assert_eq!(command(), 7);
+```
 '''
 files.'cli/src/factory.rs' = 'pub fn new(value: usize) -> impl Fn() -> usize { move || value }'
 files.'cli/src/lib.rs' = '''

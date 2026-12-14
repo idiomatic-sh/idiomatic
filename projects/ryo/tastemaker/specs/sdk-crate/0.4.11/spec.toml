@@ -33,7 +33,14 @@ workspace = true
 files.'sdk/README.md' = '''
 # demo-sdk
 
-SDK crate.
+Creates a query that returns the value supplied by a caller.
+
+## Public API
+
+```rust
+let query = demo_sdk::factory::new(7);
+assert_eq!(query(), 7);
+```
 '''
 files.'sdk/src/factory.rs' = 'pub fn new(value: usize) -> impl Fn() -> usize { move || value }'
 files.'sdk/src/lib.rs' = '''

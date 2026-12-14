@@ -54,7 +54,16 @@ mod pool;
 files.'store/README.md' = '''
 # demo-store
 
-In-memory store.
+Opens a pool in memory so callers can check its capacity.
+
+## Public API
+
+```rust
+use engine::pool::{interface::PoolServicePort, types::Pool};
+
+let service = demo_store::factory::new(instrumentation::Off);
+assert_eq!(service.open(&Pool { slots: 4 }), 4);
+```
 '''
 files.'store/src/lib.rs' = '''
 #![cfg_attr(doc, doc = include_str!("../README.md"))]

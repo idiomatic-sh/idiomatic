@@ -58,7 +58,16 @@ pub mod widget;
 files.'alpha/README.md' = '''
 # demo-alpha
 
-Alpha domain crate.
+Counts widgets so callers can check a shipment.
+
+## Public API
+
+```rust
+use demo_alpha::widget::{interface::WidgetServicePort, types::Widget};
+
+let service = demo_alpha::factory::new(instrumentation::Off);
+assert_eq!(service.count(&Widget { count: 3 }), 3);
+```
 '''
 files.'alpha/src/lib.rs' = '''
 #![cfg_attr(doc, doc = include_str!("../README.md"))]

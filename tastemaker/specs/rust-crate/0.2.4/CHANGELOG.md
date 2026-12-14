@@ -1,5 +1,7 @@
 ## 0.2.4
 
+Require a package heading, a short purpose paragraph and one visible Rust example under Public API in each crate README.
+
 Declare the registry and its tests when the product owns linked providers. Require an explicit benchmark dispatch implementation before the target can pass.
 
 ## 0.2.3
