@@ -30,8 +30,8 @@ use crate::types::{PythonSemantics, SemanticProvider};
 
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::packages::types::MetadataDemand;
+use crate::inbound::use_cases::project::factory as project_factory;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
-use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::readers::fills;
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
@@ -44,6 +44,7 @@ use crate::outbound::manifest_reading::types::{AvailableManifests, Claim, Manife
 use crate::outbound::module_context::factory::filesystem;
 use crate::outbound::notes::factory::postcard;
 use fills::interface::{FillsServicePort, Readers, RelationReadersServicePort};
+use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{Instruments, ManifestFile, ManifestName};
 
 use crate::domain::language::constants::PYTHON_MANIFESTS;
@@ -339,17 +340,11 @@ where
 pub(crate) fn build_project<I>(
     instruments: I,
     files: impl ryo_language::Files + Send + Sync + 'static,
-) -> ProjectContract<
-    impl ReaderFactory,
-    impl crate::outbound::module_context::interface::ModuleContextPort,
-    impl crate::outbound::notes::interface::NotesPort,
-    I,
-    impl ryo_language::Files + Send + Sync + 'static,
->
+) -> impl ProjectUseCase<Derived = crate::domain::links::types::Linked>
 where
     I: Instruments,
 {
-    ProjectContract::new(ProjectPorts {
+    project_factory::new(ProjectPorts {
         manifests: crate::domain::manifests::service::ManifestsService::new(instruments.clone()),
         links: LinksService.resolver(instruments.clone()),
         namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
@@ -501,7 +496,7 @@ where
         crate::domain::language::constants::NAME,
         walk: walk,
         project: project,
-        manifests: crate::inbound::use_cases::project::use_case::PythonManifests,
+        manifests: crate::inbound::use_cases::project::service::PythonManifests,
         dictionaries: dictionaries,
         instruments: instruments,
         register: registrar,

@@ -1,16 +1,17 @@
 //! Shared test fixtures for `project` use case tests: zero-erasure reader factories and row collectors.
 
-use crate::domain::links::{interface::Links as _, service::LinksService};
+use crate::domain::links::{interface::Links as _, service::LinksService, types::Linked};
 use crate::domain::packages::types::MetadataDemand;
 use crate::fixtures::contract::QuietKit;
+use crate::inbound::use_cases::project::factory as project_factory;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
-use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::outbound::manifest_reading::factory::pep621;
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
 use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
 use crate::outbound::manifest_reading::types::{Claim, ManifestRead};
 use crate::outbound::module_context::factory::filesystem;
 use crate::outbound::notes::factory::postcard;
+use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
 use ryo_language::{FileId, ManifestFile, ManifestName, Missing, ReportText, Rows};
 
 /// Manifest basename claimed by PEP 621 and the fake manifest reader.
@@ -84,15 +85,10 @@ impl ReaderFactory for EmptyReaders {
     }
 }
 
-/// Builds a `ProjectContract` using the PEP 621 adapter alone.
-pub(in crate::inbound::use_cases::project) fn pep_contract() -> ProjectContract<
-    PepReaders,
-    impl crate::outbound::module_context::interface::ModuleContextPort,
-    impl crate::outbound::notes::interface::NotesPort,
-    QuietKit,
-    impl ryo_language::Files + Send + Sync + 'static,
-> {
-    ProjectContract::new(ProjectPorts {
+/// Builds the project use case using the PEP 621 adapter alone.
+pub(in crate::inbound::use_cases::project) fn pep_contract() -> impl ProjectUseCase<Derived = Linked>
+{
+    project_factory::new(ProjectPorts {
         manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
         links: LinksService.resolver(QuietKit),
         namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
@@ -107,15 +103,10 @@ pub(in crate::inbound::use_cases::project) fn pep_contract() -> ProjectContract<
     })
 }
 
-/// Builds a `ProjectContract` using `ManifestReadingFake` alone.
-pub(in crate::inbound::use_cases::project) fn fake_contract() -> ProjectContract<
-    FakeReaders,
-    impl crate::outbound::module_context::interface::ModuleContextPort,
-    impl crate::outbound::notes::interface::NotesPort,
-    QuietKit,
-    impl ryo_language::Files + Send + Sync + 'static,
-> {
-    ProjectContract::new(ProjectPorts {
+/// Builds the project use case using `ManifestReadingFake` alone.
+pub(in crate::inbound::use_cases::project) fn fake_contract()
+-> impl ProjectUseCase<Derived = Linked> {
+    project_factory::new(ProjectPorts {
         manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
         links: LinksService.resolver(QuietKit),
         namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
@@ -130,15 +121,10 @@ pub(in crate::inbound::use_cases::project) fn fake_contract() -> ProjectContract
     })
 }
 
-/// Builds a `ProjectContract` with no manifest readers.
-pub(in crate::inbound::use_cases::project) fn empty_contract() -> ProjectContract<
-    EmptyReaders,
-    impl crate::outbound::module_context::interface::ModuleContextPort,
-    impl crate::outbound::notes::interface::NotesPort,
-    QuietKit,
-    impl ryo_language::Files + Send + Sync + 'static,
-> {
-    ProjectContract::new(ProjectPorts {
+/// Builds the project use case with no manifest readers.
+pub(in crate::inbound::use_cases::project) fn empty_contract()
+-> impl ProjectUseCase<Derived = Linked> + PerFileProject {
+    project_factory::new(ProjectPorts {
         manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
         links: LinksService.resolver(QuietKit),
         namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(

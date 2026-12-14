@@ -1,4 +1,4 @@
-//! Manifest reading for `ProjectContract`, from classifying demand through collecting adapter results.
+//! Manifest reading for the Python project use case, from classifying demand through collecting adapter results.
 
 use crate::domain::links::types::Linked;
 use crate::domain::merging::interface::Merging as _;
@@ -27,7 +27,10 @@ pub(crate) trait ReaderFactory: Send + Sync {
     );
 }
 
-/// Collaborator ports injected into `ProjectContract::new`.
+/// Static manifest dispatch for the Python project model.
+pub(crate) struct PythonManifests;
+
+/// Collaborator ports injected into the Python project use case.
 pub(crate) struct ProjectPorts<R, C, N, I, F> {
     /// Determines whether the request needs source links.
     pub(crate) manifests: crate::domain::manifests::service::ManifestsService<I>,

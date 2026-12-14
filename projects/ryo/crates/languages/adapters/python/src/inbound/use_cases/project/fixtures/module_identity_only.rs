@@ -5,8 +5,8 @@
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::packages::types::MetadataDemand;
 use crate::fixtures::contract::QuietKit;
+use crate::inbound::use_cases::project::factory as project_factory;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
-use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
 use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
 use crate::outbound::manifest_reading::types::{Claim, ManifestRead};
@@ -64,7 +64,7 @@ pub(crate) fn module_identity_only_preserves_inputs_without_projecting_or_valida
     let (probe, lookups) = ContextProbe::around(
         crate::outbound::module_context::factory::filesystem(QuietKit),
     );
-    let contract = ProjectContract::new(ProjectPorts {
+    let contract = project_factory::new(ProjectPorts {
         manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
         links: LinksService.resolver(QuietKit),
         namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(

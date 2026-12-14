@@ -1,6 +1,6 @@
 //! The `project` use case implementing `ryo_language::project::interface::ProjectUseCase`.
 
-use super::service::{ProjectPorts, ReadPackages, ReaderFactory};
+use super::service::{ProjectPorts, PythonManifests, ReadPackages, ReaderFactory};
 use crate::domain::fact_notes::types::Note;
 use crate::domain::links::interface::ResolveLinks as _;
 use crate::domain::manifests::interface::{LinksDemand, Manifests as _};
@@ -32,12 +32,12 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<R, C, N, I, F> {
+pub(super) struct ProjectUseCaseImpl<R, C, N, I, F> {
     /// Injected collaborators for manifest reading, module context, notes, and measurement.
     ports: ProjectPorts<R, C, N, I, F>,
 }
 
-impl<R, C, N, I, F> ProjectContract<R, C, N, I, F>
+impl<R, C, N, I, F> ProjectUseCaseImpl<R, C, N, I, F>
 where
     F: ryo_language::Files + Send + Sync,
     R: ReaderFactory,
@@ -45,9 +45,9 @@ where
     N: NotesPort,
     I: Instruments,
 {
-    /// Builds `ProjectContract` from its injected ports.
+    /// Builds `ProjectUseCaseImpl` from its injected ports.
     #[must_use = "returns a value that should be used by the caller"]
-    pub(crate) const fn new(ports: ProjectPorts<R, C, N, I, F>) -> Self {
+    pub(super) const fn new(ports: ProjectPorts<R, C, N, I, F>) -> Self {
         Self { ports }
     }
 
@@ -163,7 +163,7 @@ fn observed_presence(
     }
 }
 
-impl<R, C, N, I, F> PerFileProject for ProjectContract<R, C, N, I, F>
+impl<R, C, N, I, F> PerFileProject for ProjectUseCaseImpl<R, C, N, I, F>
 where
     F: ryo_language::Files + Send + Sync,
     R: ReaderFactory,
@@ -284,7 +284,7 @@ where
     }
 }
 
-impl<R, C, N, I, F> ProjectUseCase for ProjectContract<R, C, N, I, F>
+impl<R, C, N, I, F> ProjectUseCase for ProjectUseCaseImpl<R, C, N, I, F>
 where
     F: ryo_language::Files + Send + Sync,
     R: ReaderFactory,
@@ -308,6 +308,7 @@ where
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
+                // Preserve the published clock ID across implementation renames.
                 stringify!(ProjectContract.primary_role)
             )),
             || {
@@ -500,16 +501,9 @@ where
     }
 }
 
-/// Compile each manifest dispatch against the Python project model.
-pub(crate) struct PythonManifests;
-
-impl<R, C, N, I, F> ryo_language::ManifestPlan<ProjectContract<R, C, N, I, F>> for PythonManifests
+impl<P> ryo_language::ManifestPlan<P> for PythonManifests
 where
-    F: ryo_language::Files + Send + Sync,
-    R: ReaderFactory,
-    C: ModuleContextPort,
-    N: NotesPort,
-    I: Instruments,
+    P: ProjectUseCase<Derived = Linked>,
 {
     type AnalyzedSource = AnalyzedSourceItem;
     type FilePackage = FilePackageItem;
