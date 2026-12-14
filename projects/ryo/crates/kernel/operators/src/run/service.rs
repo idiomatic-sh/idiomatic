@@ -16,7 +16,7 @@ use ryo_table::{
     TableColumns, TableError, Tables, WordMap,
 };
 
-impl<S: ryo_table::Tables> From<S> for FileBuffers<S> {
+impl<S: Tables> From<S> for FileBuffers<S> {
     /// Own the store opened on this worker's thread and start with an empty frame and memo.
     fn from(store: S) -> Self {
         Self::from(super::types::WorkerStorage {
@@ -811,10 +811,7 @@ fn shrink_ordered_dfs(
 }
 
 /// Shrink oversized worklist scratch buffers back to `cap` at file boundaries; small files do no work.
-fn shrink_worklist(
-    queue: &mut crate::operator_catalog::collections::operators::worklist::types::WorkQueue,
-    cap: ryo_table::Count,
-) {
+fn shrink_worklist(queue: &mut WorkQueue, cap: ryo_table::Count) {
     let limit = usize::from(cap);
     shrink_vec(&mut queue.roots, cap);
     shrink_vec(&mut queue.edges, cap);
