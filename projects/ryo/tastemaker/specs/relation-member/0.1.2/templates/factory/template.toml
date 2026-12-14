@@ -2,7 +2,7 @@ description = "Bind a relation reader behind FillItem."
 why = "Each worker supplies instruments and only the direct dependencies of this reader."
 content = '''
 {% if scaffold | default(false) -%}
-//! Construct this worker's {{ member }} reader.
+//! Construct this worker's `{{ member }}` reader.
 
 pub(crate) fn new<I>(
     instruments: I,

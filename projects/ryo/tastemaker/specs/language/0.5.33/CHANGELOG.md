@@ -1,3 +1,7 @@
+## 0.5.33
+
+Quote generated relation names in Rust documentation so multiword identifiers pass strict Clippy.
+
 ## 0.5.32
 
 Exercise the selected reader with its own instrument kit and capture all emitted rows and partial results.

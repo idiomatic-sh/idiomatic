@@ -1,3 +1,7 @@
+## 0.4.19
+
+Quote generated relation names in Rust documentation so multiword identifiers pass strict Clippy.
+
 ## 0.4.18
 
 Scaffold the instance-based relation contract for every provider.

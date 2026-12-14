@@ -88,15 +88,15 @@ The lock resolves **546 zero-minimum placements and 54 conditional placements**.
 | [hex-replays@0.1.0](../../../../projects/ryo/tastemaker/specs/hex-replays/0.1.0/spec.toml) | 9 | 0 | Independent expectations and executable evidence for selected workloads |
 | [injected-components@0.2.8](../../../../projects/ryo/tastemaker/specs/injected-components/0.2.8/spec.toml) | 1 | 0 | Checks or packaging without independent production construction |
 | [kernel@0.1.2](../../../../projects/ryo/tastemaker/specs/kernel/0.1.2/spec.toml) | 0 | 0 | Discover domain and adapter packages under the kernel group. |
-| [language@0.5.32](../../../../projects/ryo/tastemaker/specs/language/0.5.32/spec.toml) | 25 | 6 | Discover features and require their complete child roles |
-| [language-crate@0.4.18](../../../../projects/ryo/tastemaker/specs/language-crate/0.4.18/spec.toml) | 2 | 0 | Composition of the owning crate and its shared checks |
+| [language@0.5.33](../../../../projects/ryo/tastemaker/specs/language/0.5.33/spec.toml) | 25 | 6 | Discover features and require their complete child roles |
+| [language-crate@0.4.19](../../../../projects/ryo/tastemaker/specs/language-crate/0.4.19/spec.toml) | 2 | 0 | Composition of the owning crate and its shared checks |
 | [provider-adapter@0.1.2](../../../../projects/ryo/tastemaker/specs/provider-adapter/0.1.2/spec.toml) | 0 | 0 | Construction, private implementation and proof for every discovered role |
 | [provider-implementation@0.1.0](../../../../projects/ryo/tastemaker/specs/provider-implementation/0.1.0/spec.toml) | 0 | 0 | Require the adapter and its behavioral test together. |
 | [provider-imports@0.2.0](../../../../projects/ryo/tastemaker/specs/provider-imports/0.2.0/spec.toml) | 0 | 0 | Checks or packaging without independent production construction |
 | [provider-item-units@0.2.0](../../../../projects/ryo/tastemaker/specs/provider-item-units/0.2.0/spec.toml) | 0 | 0 | Independent expectations and executable evidence for selected workloads |
 | [provider-port@0.1.0](../../../../projects/ryo/tastemaker/specs/provider-port/0.1.0/spec.toml) | 6 | 0 | Require the port contract, factories and shared checks for its adapters. |
 | [relation-catalog@0.1.1](../../../../projects/ryo/tastemaker/specs/relation-catalog/0.1.1/spec.toml) | 0 | 0 | Independent expectations and executable evidence for selected workloads |
-| [relation-member@0.1.1](../../../../projects/ryo/tastemaker/specs/relation-member/0.1.1/spec.toml) | 1 | 0 | Discover each relation item and require its evidence. |
+| [relation-member@0.1.2](../../../../projects/ryo/tastemaker/specs/relation-member/0.1.2/spec.toml) | 1 | 0 | Discover each relation item and require its evidence. |
 | [sdk-crate@0.4.12](../../../../projects/ryo/tastemaker/specs/sdk-crate/0.4.12/spec.toml) | 1 | 0 | Composition of the owning crate and its shared checks |
 | [workflow-crate@0.4.14](../../../../projects/ryo/tastemaker/specs/workflow-crate/0.4.14/spec.toml) | 5 | 0 | Composition of the owning crate and its shared checks |
 | [workspace@0.3.15](../../../../projects/ryo/tastemaker/specs/workspace/0.3.15/spec.toml) | 1 | 0 | Composition of the owning crate and its shared checks |

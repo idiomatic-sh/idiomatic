@@ -2,7 +2,7 @@ description = "Required relation implementation."
 why = "Every provider item owns its implementation beside the factory. The language spec checks the declared item and the behavior of its tests."
 content = '''
 {% if scaffold | default(false) -%}
-//! Read {{ member }} from the open file.
+//! Read `{{ member }}` from the open file.
 
 use crate::domain::syntax::types::RelationFile;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};

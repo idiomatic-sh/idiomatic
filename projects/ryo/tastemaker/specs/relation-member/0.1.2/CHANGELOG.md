@@ -1,3 +1,7 @@
+## 0.1.2
+
+Quote generated relation names in Rust documentation so multiword identifiers pass strict Clippy.
+
 ## 0.1.1
 
 Stream typed rows through the bound reader. The caller supplies file data, a request dictionary and the output sink.

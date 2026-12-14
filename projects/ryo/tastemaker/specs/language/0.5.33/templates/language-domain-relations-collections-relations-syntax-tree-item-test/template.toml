@@ -1,7 +1,7 @@
 description = "A file of the `relations` collection (the syntax_tree item): item_test.rs."
 why = "The syntax tree uses the same worker-bound streaming contract and independent local cases as every selected relation."
 content = '''
-//! Check syntax_tree through the same reader used by the worker.
+//! Check `syntax_tree` through the same reader used by the worker.
 
 use super::super::fixtures::contract::check;
 use crate::cases::{Case, CaseName, Expect, Word, run};
@@ -45,7 +45,7 @@ file = 'src/domain/relations/collections/relations/syntax_tree/item_test.rs'
 id = 'rendered-template-passes'
 scenario = 'The rendered template passes.'
 given.files.'src/domain/relations/collections/relations/syntax_tree/item_test.rs' = '''
-//! Check syntax_tree through the same reader used by the worker.
+//! Check `syntax_tree` through the same reader used by the worker.
 
 use super::super::fixtures::contract::check;
 use crate::cases::{Case, CaseName, Expect, Word, run};
@@ -86,7 +86,7 @@ fn succeeds() {
 id = 'extra-content'
 scenario = 'A file may carry more than its template.'
 given.files.'src/domain/relations/collections/relations/syntax_tree/item_test.rs' = '''
-//! Check syntax_tree through the same reader used by the worker.
+//! Check `syntax_tree` through the same reader used by the worker.
 
 use super::super::fixtures::contract::check;
 use crate::cases::{Case, CaseName, Expect, Word, run};

@@ -2,7 +2,7 @@ description = "Required relation proof."
 why = "Every provider item owns its proof beside the factory. The language spec checks the declared item and the behavior of its tests."
 content = '''
 {% if scaffold | default(false) -%}
-//! Check {{ member }} through the same reader used by the worker.
+//! Check `{{ member }}` through the same reader used by the worker.
 
 use super::super::fixtures::contract::check;
 use crate::cases::{Case, CaseName, Expect, Word, run};
