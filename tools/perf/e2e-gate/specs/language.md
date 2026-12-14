@@ -317,7 +317,7 @@ let connection = ryo_python::factory::new(
 )?;
 ```
 
-A fixed grammar needs no settings file. When a provider has a real configuration choice, scaffold `provider-settings` at the provider root. Declare `pub mod settings;` in `src/lib.rs`. The only new file is `src/settings.rs`. The [record rule](../../../../projects/ryo/tastemaker/specs/language/0.5.36/rules/provider-settings/rule.toml) requires a public `Settings` struct with typed fields and a derived default. The [input rule](../../../../projects/ryo/tastemaker/specs/language/0.5.36/rules/settings-input/rule.toml) checks that the factory receives `settings: crate::settings::Settings` as its fifth argument. The CLI generator discovers this file and passes the provider’s default. Other callers can select a different value.
+A fixed grammar needs no settings file. When a provider has a real configuration choice, scaffold `provider-settings` at the provider root. Declare `pub mod settings;` in `src/lib.rs`. The only new file is `src/settings.rs`. The [record rule](../../../../projects/ryo/tastemaker/specs/language/0.5.37/rules/provider-settings/rule.toml) requires a public `Settings` struct with typed fields and a derived default. The [input rule](../../../../projects/ryo/tastemaker/specs/language/0.5.37/rules/settings-input/rule.toml) checks that the factory receives `settings: crate::settings::Settings` as its fifth argument. The CLI generator discovers this file and passes the provider’s default. Other callers can select a different value.
 
 The caller chooses the symbol table through the registrar. A custom `LanguageRegistration` supplies its `Table` through `symbol_table(&self)`. The same provider factory accepts either registrar. The worker uses the selected table when the query requests token spellings.
 
@@ -343,7 +343,7 @@ pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo
 }
 ```
 
-The [fixture rule](../../../../projects/ryo/tastemaker/specs/language/0.5.36/rules/fixture-registration/rule.toml) requires the returned connection to come from the provider factory. A different registrar is allowed. Dropping the factory result and returning a separate connection fails.
+The [fixture rule](../../../../projects/ryo/tastemaker/specs/language/0.5.37/rules/fixture-registration/rule.toml) requires the returned connection to come from the provider factory. A different registrar is allowed. Dropping the factory result and returning a separate connection fails.
 
 ### Checked worker construction
 
@@ -644,7 +644,7 @@ self.ports.readers.assigns().filled(&mut file.file, words, demand, rows);
 
 The [Go worker](../../../../projects/ryo/crates/languages/adapters/go/src/inbound/use_cases/walk/service.rs) uses this path for all 19 relations. The [Python worker](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/service.rs) selects 15 projections and five grammar readers. The [Rust worker](../../../../projects/ryo/crates/languages/adapters/rust/src/inbound/use_cases/walk/service.rs) holds 21 relation readers. All nine providers now use the same instance contract. The reader owns its collaborators. The shared dispatch returns `Asked` for a whole request or a matched key and `Whole` when it must scan the relation for an unsupported key. All 147 relation collection members have a factory and a private implementation. The [member proofs](https://github.com/idiomatic-sh/idiomatic/tree/9b860d73e/projects/ryo/crates/languages/adapters) exercise all 147 through the worker. The tests compare decoded rows, preserving duplicates under the conformance suite’s normalization. They do not establish row emission order. Changing one expected file cell per reader caused all 147 tests to fail at the row comparison.
 
-The [member rule](../../../../projects/ryo/tastemaker/specs/relation-member/0.1.3/rules/measured-reader/rule.toml) checks that each local test takes both recorders from one probe and checks the result of a measured call. Every provider runs `verify_once` in its compiled tests. For each input, the probe requires one complete span for the named whole fill on the worker and zero spans for that name on storage. Other storage operations may run. Separating the recorders catches incorrect wiring even if the rows are right.
+The [member rule](../../../../projects/ryo/tastemaker/specs/relation-member/0.1.4/rules/measured-reader/rule.toml) checks that each local test takes both recorders from one probe and checks the result of a measured call. Every provider runs `verify_once` in its compiled tests. For each input, the probe requires one complete span for the named whole fill on the worker and zero spans for that name on storage. Other storage operations may run. Separating the recorders catches incorrect wiring even if the rows are right.
 
 All 147 readers across nine providers passed the worker check. Swapping the recorders in a disposable checkout made all 147 fail. The [Python fixture](../../../../projects/ryo/crates/languages/adapters/python/src/fixtures/contracts.rs) uses the same provider factory for quiet and measured tests. The fixture chooses ordinary registration. Keyed fills and end-to-end heap attribution need separate evidence. Rust hydration and notes still carry collaborators in file data.
 

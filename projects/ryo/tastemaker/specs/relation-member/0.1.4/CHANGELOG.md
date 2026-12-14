@@ -1,3 +1,7 @@
+## 0.1.4
+
+Require measured keyed lookups for every relation member that declares the capability.
+
 ## 0.1.3
 
 Require each reader test to distinguish worker instrumentation from storage while checking the typed answer.

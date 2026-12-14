@@ -42,6 +42,12 @@ fn succeeds() {
     );
     let reader = BoundReader::new(item, point.storage());
     check(&reader);
+    // When the item implements KeyedFillItem, use the same reader in each case.
+    // check_keys(&source, |key, slot| {
+    //     point.verify_keyed_once(slot, || reader.keyed(source, key))
+    //         .expect("one worker keyed fill")
+    // });
+    // Check every declared column against independently pinned hits and misses.
     run(CASES, Word::Succeeds, |source| {
         Ok(point.verify_once(|| reader.reading(source)).expect("one worker fill"))
     });

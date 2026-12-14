@@ -1,3 +1,7 @@
+## 0.4.23
+
+Require measured keyed lookups for every relation member that declares the capability.
+
 ## 0.4.22
 
 Require every catalog fill to use the relation collection so its factory, shared behavior and instrumentation checks are discovered.
