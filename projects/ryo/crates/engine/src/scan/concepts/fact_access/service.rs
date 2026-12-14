@@ -48,7 +48,7 @@ where
 
 impl<F> FactAccess<F::Instruments> for F
 where
-    F: FactSource,
+    F: FactSource + ?Sized,
 {
     fn completeness(&self) -> FileCompleteness {
         FactSource::completeness(self)
@@ -189,14 +189,14 @@ where
 }
 
 /// A single file's fact source bound to the scan recorder for the duration of its lend.
-pub(crate) struct BoundFacts<'a, F, I> {
+pub(crate) struct BoundFacts<'a, F: ?Sized, I> {
     /// Typed source borrowed directly from the walk.
     source: &'a mut F,
     /// Recorder shared with file delivery.
     instruments: &'a I,
 }
 
-impl<'a, F, I> BoundFacts<'a, F, I> {
+impl<'a, F: ?Sized, I> BoundFacts<'a, F, I> {
     /// Bind the source before any lazy or eager catalog reads.
     pub(crate) fn new(source: &'a mut F, instruments: &'a I) -> Self {
         Self {
@@ -208,7 +208,7 @@ impl<'a, F, I> BoundFacts<'a, F, I> {
 
 impl<F, I> FactAccess<I> for BoundFacts<'_, F, I>
 where
-    F: FactAccess<I>,
+    F: FactAccess<I> + ?Sized,
     I: instrumentation::Instruments,
 {
     fn completeness(&self) -> FileCompleteness {

@@ -271,7 +271,7 @@ where
     type Instruments = Off;
     fn consume<F>(&mut self, file: NumberedFile<'_, Off, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = Off>,
+        F: FactSource<Instruments = Off> + ?Sized,
     {
         self.last_accepted = file.tree.acceptance_of() == SyntaxAcceptance::Accepted;
         self.last_diagnostics = usize::from(file.tree.syntax_error_count());

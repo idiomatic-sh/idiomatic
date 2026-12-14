@@ -145,7 +145,7 @@ impl NumberedConsumer for BenchVisit {
 
     fn consume<F>(&mut self, file: NumberedFile<'_, QuietKit, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = QuietKit>,
+        F: FactSource<Instruments = QuietKit> + ?Sized,
     {
         let mut total_rows = 0_usize;
         for (relation, demand) in &self.demands {

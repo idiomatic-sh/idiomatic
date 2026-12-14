@@ -1,3 +1,7 @@
+## 0.4.36
+
+Accept borrowed fact sources directly in numbered file consumers.
+
 ## 0.4.35
 
 Place a required constructor at each discovered implementation of an additional outbound port.

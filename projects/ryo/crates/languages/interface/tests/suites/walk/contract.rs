@@ -86,7 +86,7 @@ fn fill_named_tag<T, F>(
 ) -> T::Validated
 where
     T: Tables,
-    F: FactSource<Instruments = PointLog>,
+    F: FactSource<Instruments = PointLog> + ?Sized,
 {
     let mut writer = store.write_filled(shape);
     let named_req = NamedRequest {
@@ -129,7 +129,7 @@ where
         expected: &FactAnswer,
     ) -> T::Validated
     where
-        F: FactSource<Instruments = PointLog>,
+        F: FactSource<Instruments = PointLog> + ?Sized,
     {
         let mut writer = self.store.write_filled(self.shapes[shape_idx]);
         let ans = file
@@ -147,7 +147,7 @@ where
         expected: &FactAnswer,
     ) -> T::Validated
     where
-        F: FactSource<Instruments = PointLog>,
+        F: FactSource<Instruments = PointLog> + ?Sized,
     {
         self.fill_slot(file, Relation::TokenLink, 1_usize, demand, expected)
     }
@@ -167,7 +167,7 @@ where
     /// Checks `Function`, `SyntaxError`, and `fixture_tag` rows through borrowed raw column cursors.
     fn verify_primary_relations<F>(&mut self, file: &mut NumberedFile<'_, PointLog, F>)
     where
-        F: FactSource<Instruments = PointLog>,
+        F: FactSource<Instruments = PointLog> + ?Sized,
     {
         let fid = self.request.file;
         let asked = FactAnswer::Answered(FillExtent::Asked);
@@ -209,7 +209,7 @@ where
     /// Checks whole, source-keyed, target-keyed, and fallback `TokenLink` fills in independent stores.
     fn verify_token_link_modes<F>(&mut self, file: &mut NumberedFile<'_, PointLog, F>)
     where
-        F: FactSource<Instruments = PointLog>,
+        F: FactSource<Instruments = PointLog> + ?Sized,
     {
         let (fid, pivot) = (self.request.file, node_word(self.request.file, 2_u32));
         let asked = FactAnswer::Answered(FillExtent::Asked);
@@ -240,7 +240,7 @@ where
     type Instruments = PointLog;
     fn consume<F>(&mut self, mut file: NumberedFile<'_, PointLog, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = PointLog>,
+        F: FactSource<Instruments = PointLog> + ?Sized,
     {
         assert_eq!(
             file.facts.fills_are_complete(),
@@ -265,7 +265,7 @@ impl NumberedConsumer for NeverConsume {
     type Instruments = PointLog;
     fn consume<F>(&mut self, _: NumberedFile<'_, PointLog, F>, _: &mut Symbols)
     where
-        F: FactSource<Instruments = PointLog>,
+        F: FactSource<Instruments = PointLog> + ?Sized,
     {
         panic!("refused walk must not invoke consumer");
     }
@@ -291,7 +291,7 @@ where
     type Instruments = PointLog;
     fn consume<F>(&mut self, mut file: NumberedFile<'_, PointLog, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = PointLog>,
+        F: FactSource<Instruments = PointLog> + ?Sized,
     {
         let complete = file.facts.fills_are_complete();
         assert_eq!(complete, FillCompleteness::Incomplete, "marks incomplete");
@@ -449,7 +449,7 @@ impl NumberedConsumer for TokenBatch {
 
     fn consume<F>(&mut self, file: NumberedFile<'_, PointLog, F>, _: &mut Symbols)
     where
-        F: FactSource<Instruments = PointLog>,
+        F: FactSource<Instruments = PointLog> + ?Sized,
     {
         self.0.extend_from_slice(file.words);
     }

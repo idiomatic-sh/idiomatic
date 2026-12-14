@@ -10,6 +10,7 @@ use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
 use crate::author::service::FixedVocabulary;
 use crate::author::types::{Bytes, CheckedNames, SourcePath};
+use crate::connection::concepts::file_visit::interface::FileDeliveryServicePort;
 use crate::connection::concepts::file_visit::types::NumberedVisitState;
 use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
 use crate::connection::concepts::language_connection::service::ConnectionBuilder;
@@ -287,6 +288,24 @@ where
         symbols: &mut Symbols,
         consume: &mut impl NumberedConsumer<Instruments = I>,
     ) -> Result<(), WalkError> {
+        self.visit_file(visit, tree, symbols, consume)
+    }
+}
+
+impl<W, I, D, S: SymbolTable + Send + Sync + 'static> TypedWalkReader<'_, W, I, D, S>
+where
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+    D: ryo_symbols::Dictionaries<Instruments = I>,
+    I: Instruments,
+{
+    /// Run the same walk and publish a borrowed model on both delivery paths.
+    fn visit_file(
+        &mut self,
+        visit: VisitRequest<'_>,
+        tree: &mut FileTree<I>,
+        symbols: &mut Symbols,
+        consume: &mut impl FileDeliveryServicePort<I>,
+    ) -> Result<(), WalkError> {
         let VisitRequest {
             request,
             naming,
@@ -388,9 +407,10 @@ where
     }
 }
 
-impl<I: Instruments> NumberedConsumer for ClosureConsumer<'_, I> {
-    type Instruments = I;
-    fn consume<F>(&mut self, file: NumberedFile<'_, I, F>, symbols: &mut Symbols)
+impl<I: Instruments, C: FnMut(NumberedFile<'_, I>, &mut Symbols) + ?Sized>
+    FileDeliveryServicePort<I> for ClosureConsumer<'_, C>
+{
+    fn deliver<F>(&mut self, file: NumberedFile<'_, I, F>, symbols: &mut Symbols)
     where
         F: FactSource<Instruments = I>,
     {
@@ -426,7 +446,7 @@ where
         consume: &mut dyn FnMut(NumberedFile<'_, I>, &mut Symbols),
     ) -> Result<(), WalkError> {
         let mut adapter = ClosureConsumer(consume);
-        TypedReader::visit(self, visit, tree, symbols, &mut adapter)
+        self.visit_file(visit, tree, symbols, &mut adapter)
     }
 }
 

@@ -7,14 +7,14 @@ use crate::connection::interface::FactSource;
 use crate::connection::types::VisitRequest;
 use ryo_tree::FileTree;
 
-/// Typed consumer receiving a walked `NumberedFile` with a concrete `FactSource`.
+/// Typed consumer receiving a walked `NumberedFile` with a borrowed `FactSource`.
 pub trait NumberedConsumer {
     /// Instruments selected for the worker’s tree and dictionary layers.
     type Instruments: instrumentation::Instruments;
-    /// Consumes one walked file and its concrete `FactSource`.
+    /// Consumes one walked file and its fact source without wrapping the borrowed source.
     fn consume<F>(&mut self, file: NumberedFile<'_, Self::Instruments, F>, symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = Self::Instruments>;
+        F: FactSource<Instruments = Self::Instruments> + ?Sized;
 }
 
 /// Un-erased worker reader opened from `NumberedWalk::open_typed`.

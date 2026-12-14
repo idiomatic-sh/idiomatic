@@ -24,7 +24,7 @@ impl NumberedConsumer for Sink<'_> {
 
     fn consume<F>(&mut self, file: NumberedFile<'_, Off, F>, symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = Off>,
+        F: FactSource<Instruments = Off> + ?Sized,
     {
         assert_eq!(file.words.len(), self.1.len());
         let source = ByteSlice::from(&b"one"[..]);

@@ -297,7 +297,7 @@ where
     type Instruments = Off;
     fn consume<F>(&mut self, file: NumberedFile<'_, Off, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = Off>,
+        F: FactSource<Instruments = Off> + ?Sized,
     {
         let (relation, shape, demand, expected_rows) = match self.mode {
             MeasureMode::WholeFunction | MeasureMode::PartialFunction => {

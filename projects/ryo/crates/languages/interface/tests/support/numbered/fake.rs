@@ -292,7 +292,7 @@ impl ryo_language::NumberedConsumer for LayerObservation {
         file: ryo_language::NumberedFile<'_, ryo_replay::ComponentKit, F>,
         _symbols: &mut ryo_language::Symbols,
     ) where
-        F: ryo_language::FactSource<Instruments = ryo_replay::ComponentKit>,
+        F: ryo_language::FactSource<Instruments = ryo_replay::ComponentKit> + ?Sized,
     {
         use ryo_symbols::{Intern as _, Lookup as _, TextBytes, TextLookup};
         self.fact = ordinary_slots(file.fact_words);

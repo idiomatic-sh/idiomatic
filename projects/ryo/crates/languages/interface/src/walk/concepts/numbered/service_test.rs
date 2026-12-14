@@ -1,7 +1,6 @@
 //! Unit tests for `NumberedWalk` validation and walk error mapping.
 
 use super::types::NumberedWalk;
-use crate::DictionaryFactory;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
@@ -22,6 +21,7 @@ use crate::connection::types::{
 };
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
+use crate::{DictionaryFactory, FactSource, NumberedConsumer, NumberedFile};
 use crate::{FileTreeFactory, FileTrees as _};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
@@ -482,6 +482,22 @@ fn test_visit(path: &str, file: u32, naming: LanguageNaming) -> VisitRequest<'_>
     }
 }
 
+/// Exercise the same direct handoff from the registry that the CLI and SDK use.
+#[derive(Default)]
+struct ForwardedVisits(usize);
+
+impl NumberedConsumer for ForwardedVisits {
+    type Instruments = Recorder;
+
+    fn consume<F>(&mut self, file: NumberedFile<'_, Recorder, F>, _: &mut Symbols)
+    where
+        F: FactSource<Instruments = Recorder> + ?Sized,
+    {
+        assert_eq!(file.facts.completeness(), file.completeness);
+        self.0 += 1;
+    }
+}
+
 #[test]
 fn rejects_duplicate_visit_and_reuses_the_reader() {
     let kit = Recorder::default();
@@ -509,15 +525,15 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
         ("duplicate.demo", 1, Err(WalkError::Unsupported)),
         ("ok.demo", 2, Ok(())),
     ] {
-        let mut consumed = 0_usize;
+        let mut consumed = ForwardedVisits::default();
         let result = reader.visit(
             test_visit(path, file, LanguageNaming::Detected),
             &mut tree,
             &mut symbols,
-            &mut |_, _| consumed += 1,
+            &mut |numbered, table| consumed.consume(numbered, table),
         );
         assert_eq!(result, expected);
-        assert_eq!(consumed, 1, "never publish a second model for one file");
+        assert_eq!(consumed.0, 1, "never publish a second model for one file");
     }
     assert_eq!(
         resets.load(Ordering::SeqCst),
@@ -529,6 +545,17 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
     assert_eq!(point.calls, 2);
     assert_eq!(point.outcomes["unsupported"], 1);
     assert_eq!(point.outcomes["walked"], 1);
+
+    let mut direct = ForwardedVisits::default();
+    crate::TypedReader::visit(
+        &mut walk.open_typed(),
+        test_visit("ok.demo", 3, LanguageNaming::Detected),
+        &mut tree,
+        &mut symbols,
+        &mut direct,
+    )
+    .expect("the same consumer accepts a concrete source");
+    assert_eq!(direct.0, 1);
 }
 
 #[test]

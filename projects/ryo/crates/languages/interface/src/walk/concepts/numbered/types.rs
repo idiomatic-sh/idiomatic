@@ -2,9 +2,7 @@
 
 use crate::author::concepts::symbol_table::interface::SymbolTable;
 use crate::author::concepts::symbol_table::interface::TokenWordWorkers;
-use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::Bytes;
-use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
 use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
@@ -88,6 +86,5 @@ where
     }
 }
 
-/// Adapts an erased `FnMut` callback into a `NumberedConsumer` for `NumberedReader::visit`.
-// ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-pub(super) struct ClosureConsumer<'c, I>(pub &'c mut dyn FnMut(NumberedFile<'_, I>, &mut Symbols));
+/// Callback supplied by the registry for one numbered visit.
+pub(super) struct ClosureConsumer<'c, C: ?Sized>(pub &'c mut C);

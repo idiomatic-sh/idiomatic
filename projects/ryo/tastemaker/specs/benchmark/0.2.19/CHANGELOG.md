@@ -1,3 +1,7 @@
+## 0.2.19
+
+Accept borrowed fact sources directly in numbered file consumers.
+
 ## 0.2.18
 
 Select each project input through the language crate boundary. Refer only to the classifier and context contracts.

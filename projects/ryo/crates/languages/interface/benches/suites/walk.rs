@@ -69,7 +69,7 @@ impl<I: Instruments> NumberedConsumer for StoreWalkConsumer<'_, I> {
     type Instruments = I;
     fn consume<F>(&mut self, file: NumberedFile<'_, I, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = I>,
+        F: FactSource<Instruments = I> + ?Sized,
     {
         self.observed.files = self.observed.files.saturating_add(1_u64);
         let elems = u64::try_from(usize::from(file.tree.element_count())).unwrap_or(u64::MAX);
@@ -407,7 +407,7 @@ impl NumberedConsumer for NumberedObservation {
     type Instruments = ComponentKit;
     fn consume<F>(&mut self, file: NumberedFile<'_, ComponentKit, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = ComponentKit>,
+        F: FactSource<Instruments = ComponentKit> + ?Sized,
     {
         self.words.extend_from_slice(file.words);
         self.notes

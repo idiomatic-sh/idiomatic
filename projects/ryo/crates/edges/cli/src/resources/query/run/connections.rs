@@ -10,11 +10,9 @@ use ryo_engine::{
     Screens, Verdict, WholeFileOpeners,
 };
 use ryo_language::{
-    ByteSlice, Bytes, Demand, Dictionary, FactAnswer, FactSource, FileCompleteness, FilePath,
-    FileRows, FillCompleteness, Intern, LanguageConnection, LanguageError, LanguageNumber,
-    LanguagePort, LinkedNames, ManifestReading, NamedRequest, NumberedConsumer, NumberedFile,
-    NumberedReader, ProjectAnswer, ProjectEntries, ProjectToRead, RenderOutcome, RenderRequest,
-    RootPath, Symbols, TableFill, ToolMessage, TypedReader, UnknownReasons, VisitRequest,
+    FilePath, Intern, LanguageConnection, LanguageError, LanguageNumber, LanguagePort, LinkedNames,
+    ManifestReading, NumberedConsumer, NumberedReader, ProjectAnswer, ProjectEntries,
+    ProjectToRead, RootPath, Symbols, ToolMessage, TypedReader, UnknownReasons, VisitRequest,
     WalkError,
 };
 use ryo_operators::RuleOrdinal;
@@ -280,57 +278,6 @@ impl<S: SchedulerPort> SchedulerPort for SharedScheduler<S> {
     }
 }
 
-/// Sized forwarding wrapper allowing a borrowed `&mut dyn FactSource` to satisfy
-/// `NumberedConsumer::consume<F: FactSource>`.
-struct BorrowedFactSource<'a, I>(
-    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary returned by NumberedReader::visit
-    // ignore: idiomatic.arch/static-domain-interfaces - FactSource is erased across heterogeneous registered languages by NumberedReader::visit
-    &'a mut dyn FactSource<Instruments = I>,
-);
-
-impl<I: Instruments> FactSource for BorrowedFactSource<'_, I> {
-    type Instruments = I;
-    fn completeness(&self) -> FileCompleteness {
-        self.0.completeness()
-    }
-
-    fn fill(
-        &mut self,
-        relation: ryo_language::Relation,
-        demand: &Demand,
-        words: &mut Dictionary<I>,
-        // ignore: idiomatic.arch/no-dyn-trait - FactSource contract boundary
-        out: &mut dyn TableFill,
-    ) -> FactAnswer {
-        self.0.fill(relation, demand, words, out)
-    }
-
-    fn fills_are_complete(&self) -> FillCompleteness {
-        self.0.fills_are_complete()
-    }
-
-    fn named(
-        &mut self,
-        request: NamedRequest<'_, '_, I>,
-        // ignore: idiomatic.arch/no-dyn-trait - FactSource contract boundary
-        out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        self.0.named(request, out)
-    }
-
-    fn notes(&mut self, tree: &ryo_tree::FileTree<I>, bytes: ByteSlice<'_>, out: &mut Bytes) {
-        self.0.notes(tree, bytes, out);
-    }
-
-    fn render(
-        &mut self,
-        request: RenderRequest<'_>,
-        words: &mut Dictionary<I>,
-    ) -> Result<RenderOutcome, WalkError> {
-        self.0.render(request, words)
-    }
-}
-
 /// Retained per-worker language reader bridging [`NumberedReader`] onto [`TypedReader`].
 pub(crate) struct CliWorkerReader<'s, I> {
     /// Opened per-language reader reused across every file scanned by this worker.
@@ -352,18 +299,7 @@ impl<I: Instruments> TypedReader for CliWorkerReader<'_, I> {
             return Err(WalkError::Unsupported);
         };
         reader.visit(visit, tree, symbols, &mut |file, syms| {
-            let mut bridged = BorrowedFactSource(file.facts);
-            let sized = NumberedFile {
-                tree: file.tree,
-                words: file.words,
-                fact_words: file.fact_words,
-                named_words: file.named_words,
-                fields: file.fields,
-                completeness: file.completeness,
-                notes: file.notes,
-                facts: &mut bridged,
-            };
-            consume.consume(sized, syms);
+            consume.consume(file, syms);
         })
     }
 }

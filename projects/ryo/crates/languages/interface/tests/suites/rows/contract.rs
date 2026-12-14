@@ -25,7 +25,7 @@ impl NumberedConsumer for WordCollector<'_> {
     type Instruments = PointLog;
     fn consume<F>(&mut self, file: NumberedFile<'_, PointLog, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = PointLog>,
+        F: FactSource<Instruments = PointLog> + ?Sized,
     {
         for pos in 0..usize::from(file.tree.element_count()) {
             let at = Position::from(u32::try_from(pos).expect("pos fits u32"));

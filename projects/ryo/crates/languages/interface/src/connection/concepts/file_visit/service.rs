@@ -1,6 +1,6 @@
 //! Publish the first parsed model to the typed consumer and count every delivery.
 
-use super::interface::ParsedVisitServicePort;
+use super::interface::{FileDeliveryServicePort, ParsedVisitServicePort};
 use super::types::{NumberedVisitState, ParsedFile};
 use crate::author::concepts::symbol_table::interface::TokenWordsServicePort;
 use crate::author::types::ByteSlice;
@@ -8,7 +8,7 @@ use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::concepts::typed_reader::interface::NumberedConsumer;
 use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::vocabulary::types::FieldNames;
-use crate::connection::interface::{FactSource as _, Fillers};
+use crate::connection::interface::{FactSource, Fillers};
 use crate::connection::types::{NoteRequest, WordRequest};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_operators::TextCarriage;
@@ -34,7 +34,7 @@ pub(super) struct NumberedVisitService<'a, 'buffers, W, I, C, T> {
 impl<'a, 'buffers, W, I, C, T> NumberedVisitService<'a, 'buffers, W, I, C, T>
 where
     W: Fillers<Instruments = I>,
-    C: NumberedConsumer<Instruments = I>,
+    C: FileDeliveryServicePort<I>,
     I: Instruments,
 {
     /// Bind the borrowed worker state for one file.
@@ -61,7 +61,7 @@ impl<W, I, C, T: TokenWordsServicePort> ParsedVisitServicePort<W>
     for NumberedVisitService<'_, '_, W, I, C, T>
 where
     W: Fillers<Instruments = I>,
-    C: NumberedConsumer<Instruments = I>,
+    C: FileDeliveryServicePort<I>,
     I: Instruments,
 {
     fn visit<'file>(&mut self, file: ParsedFile<'file, I, &mut W::File<'file>>)
@@ -113,7 +113,7 @@ where
         }
 
         let consume_start = instruments.enter(PointName::from(LanguagePoint::Consume));
-        self.consume.consume(
+        self.consume.deliver(
             NumberedFile {
                 tree,
                 words,
@@ -162,5 +162,14 @@ fn token_spelling<'a>(
                 }
             })
         }
+    }
+}
+
+impl<I: Instruments, C: NumberedConsumer<Instruments = I>> FileDeliveryServicePort<I> for C {
+    fn deliver<F>(&mut self, file: NumberedFile<'_, I, F>, symbols: &mut crate::Symbols)
+    where
+        F: FactSource<Instruments = I>,
+    {
+        self.consume(file, symbols);
     }
 }

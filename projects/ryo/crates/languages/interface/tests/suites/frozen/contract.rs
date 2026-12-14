@@ -146,7 +146,7 @@ where
     type Instruments = PointLog;
     fn consume<F>(&mut self, file: NumberedFile<'_, PointLog, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = PointLog>,
+        F: FactSource<Instruments = PointLog> + ?Sized,
     {
         let mut writer = self.store.write_filled(self.shape);
         let req = NamedRequest {

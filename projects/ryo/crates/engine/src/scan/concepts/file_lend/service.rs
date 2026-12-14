@@ -66,7 +66,7 @@ where
     type Instruments = I;
     fn consume<F>(&mut self, file: NumberedFile<'_, I, F>, symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = I>,
+        F: FactSource<Instruments = I> + ?Sized,
     {
         self.delivered = Count::from(usize::from(self.delivered).saturating_add(1_usize));
         if usize::from(self.delivered) == 1_usize {
