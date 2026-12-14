@@ -27,6 +27,19 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Select the Go import reader and verify all four provider changes · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Go worker binding](https://github.com/idiomatic-sh/idiomatic/commit/1a5c7e5f1) and [reader substitution](https://github.com/idiomatic-sh/idiomatic/commit/ed19690ca) follow [TypeScript #883](https://github.com/idiomatic-sh/idiomatic/pull/883), [Python #884](https://github.com/idiomatic-sh/idiomatic/pull/884) and [Rust #885](https://github.com/idiomatic-sh/idiomatic/pull/885). The worker selects the token reader for import notes. Assignment and definition readers still select concrete services. |
+| Local | All 1,090 unit tests across 14 packages, 45 provider suites and 71 integration and allocation cases passed. Strict Clippy passed across the 14 packages after replacing two emptiness checks with comparisons of the full decoded note. The all-target, all-feature workspace check passed. Six Asymptote tools covering formatting, docs, e2e checks, memory and two contract suites reported zero new findings and 12 held performance measures. |
+| Review | Opus called out the limits of a call counter. The test now swaps in a reader that returns no token and checks both a quoted import and a raw dot import through the real worker and codec. A malformed import has no string child. In a disposable checkout a fallback to the concrete reader compiled and failed the substitution test. Removing the fallback restored the pass. Quiet instruments leave the missing-token span unverified. |
+| Replays | The audit of all 24 crates passed **1,795 saved entries**, including 99 TypeScript, 192 Python, 83 Rust and 66 Go. Each entry had to reject an altered answer. This check does not establish native-tool parity. |
+| TM | Against #882, TM 0.1.6 went from **14,372 to 14,595 findings** and from 50 to 50 suppressions. Comparing rule, path and message with multiplicity gives 383 removals and 606 additions. |
+| Interpretation | The component and role construction rules flagged **3,097 → 2,856** distinct sites by path, line, column and concrete name. Sites reported by both rose from **62 to 516**. This explains part of the raw change. Other findings include contract and interface gaps. Keep both rules active. Track construction sites separately from reported findings while the same-name limitation in [Tastemaker feedback](TASTEMAKER.md) remains. |
+| Remote | [#879 Ryo](https://github.com/idiomatic-sh/idiomatic/actions/runs/49226074616/job/151438803382) failed with 3,435 public contract findings, 14 factory findings, 4,523 references outside contracts and two timing flags. [#885 Ryo](https://github.com/idiomatic-sh/idiomatic/actions/runs/49233243631/job/151462021976) started. Recheck the stack before marking it green. |
+| Next | Remove direct reader selections at the remaining sites. Coordinate worker scratch, openers and the shared static fill boundary before exposing the spelling reader. The seven full workloads, whole-program attribution and quiet baselines remain open. |
+
 ### Bind Rust relation readers at worker construction · 2026-12-14
 
 | Evidence | Result |
