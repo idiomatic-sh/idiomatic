@@ -513,6 +513,32 @@ then.only = ["idiomatic.arch/role-construction-at-root"]
 then.findings = [{ rule = "idiomatic.arch/role-construction-at-root", path = "crates/kernel/demo/src/model/service.rs", line = 3 }]
 
 [[scenarios]]
+id = "worker-state-on-operation"
+scenario = "Moving a worker's scratch and writer into an operation violates construction ownership for both parameters. The output remains per-call data."
+given.files.'crates/engine/src/scan/interface.rs' = '''
+trait Partition {
+    type Scratch;
+    fn partition(
+        &mut self,
+        input: &[Row],
+        state: &mut Self::Scratch,
+        sink: &mut PartitionWriter,
+        output: &mut TableRows,
+    );
+}
+'''
+given.files.'crates/engine/src/scan/service.rs' = '''
+type Pages = PartitionScratch;
+fn split(input: &[Row], data: &mut Pages, output: &mut TableRows) {}
+'''
+then.only = ["idiomatic.arch/no-operation-dependency-params"]
+then.findings = [
+  { rule = "idiomatic.arch/no-operation-dependency-params", path = "crates/engine/src/scan/interface.rs", line = 6 },
+  { rule = "idiomatic.arch/no-operation-dependency-params", path = "crates/engine/src/scan/interface.rs", line = 7 },
+  { rule = "idiomatic.arch/no-operation-dependency-params", path = "crates/engine/src/scan/service.rs", line = 2 },
+]
+
+[[scenarios]]
 id = "worker-scratch"
 scenario = "Composition supplies the factory. The worker owns its tables and takes only per-call results."
 given.files.'crates/edges/sdk/src/resources/query/run/composition.rs' = 'fn build() { engine::factory::new(ryo_store::factory::new(pool, kit)); }'
