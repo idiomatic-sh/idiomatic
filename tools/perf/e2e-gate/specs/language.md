@@ -525,7 +525,7 @@ A successful walk must deliver **exactly one** model. Check both the result of `
 
 A callback can run before the provider reports an error. The [scan regression](../../../../projects/ryo/crates/engine/src/scan/concepts/file_lend/service_test.rs) seeds a prior result, rejects the failed file’s appended findings and processes the next file on the same worker. This rollback covers the per-file findings vector. Callers that publish external side effects during the callback must handle a later failure.
 
-The operation drops before scratch resets on both success and failure. Adding a writer to the method is a [compile error](../../../../projects/ryo/crates/languages/interface/tests/ui/fail_walk_extra_dependency.rs). This protects the operation signature. The outer `TypedReader::visit` still accepts a tree, symbol arena and consumer. The engine still needs to bind these at its own boundary. The reader still selects the visitor factory directly and the visitor constructs its token-word service. Both choices need to move to the composition root. Each syntax adapter has its own factory. The shared parser and writer contracts still need migration.
+The operation drops before scratch resets on both success and failure. Adding a writer to the method is a [compile error](../../../../projects/ryo/crates/languages/interface/tests/ui/fail_walk_extra_dependency.rs). This protects the operation signature. The outer `TypedReader::visit` still accepts a tree, symbol arena and consumer. The engine still needs to bind these at its own boundary. The reader still selects the visitor factory directly and the visitor constructs its token-word service. Both choices need to move to the composition root. Each syntax adapter has its own factory. JSON uses the shared parser contract. Other providers still need migration.
 
 For typed registration, supply the edge’s own `LanguageRegistration` implementation. It receives the validated `NumberedWalk` and project engine before conversion to a connection. The two calls below illustrate independent choices of inputs.
 
@@ -588,29 +588,27 @@ pub(crate) mod factory;
 mod adapter_test;
 ```
 
-The local constructor receives the writer and instruments directly. Only Willow’s modules can name the concrete type. The sibling test calls `super::factory::new` and exercises the returned value through the syntax contract.
+The local constructor binds the recorder to the parser once. Each file borrows the current writer and the worker’s reusable parser scratch for a short-lived reader. Only the adapter module and its factory need the concrete parser type.
 
 ```rust
 // src/outbound/syntax/adapters/willow/factory.rs
+use crate::domain::syntax::types::ParserScratch;
 use ryo_language::walk::interface::SyntaxOutboundPort;
 
-pub(crate) fn new<I, W>(instruments: I, writer: W) -> impl SyntaxOutboundPort<I>
-where
-    I: Instruments,
-    W: TreeWriteServicePort<I>,
-{
-    super::adapter::SyntaxWillowAdapter::new(instruments, writer)
+pub(crate) fn new<I: ryo_language::Instruments>(
+    instruments: I,
+) -> impl SyntaxOutboundPort<I, Scratch = ParserScratch> {
+    super::adapter::SyntaxWillowAdapter::new(instruments)
 }
 
 // src/outbound/syntax/adapters/willow/adapter.rs
-pub(super) struct SyntaxWillowAdapter<I, W> {
+pub(super) struct SyntaxWillowAdapter<I> {
     instruments: I,
-    writer: W,
 }
 
-impl<I, W> SyntaxWillowAdapter<I, W> {
-    pub(super) const fn new(instruments: I, writer: W) -> Self {
-        Self { instruments, writer }
+impl<I> SyntaxWillowAdapter<I> {
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 ```
@@ -658,7 +656,7 @@ The provider offers four constructors to the caller. Three objects reach the wal
 // Inside the caller's proposed bound selector.
 fn parts(&self) -> (Self::Parser, Self::Language, Self::Fills) {
     let kit = self.kit.clone();
-    let parser = (self.builders.parser())(kit.clone(), self.writer.create());
+    let parser = (self.builders.parser())(kit.clone());
     let language = (self.builders.language())(kit.clone());
     let syntax = (self.builders.syntax())(kit.clone(), self.cells.create());
     let readers = self.readers.create(kit.clone(), syntax);
@@ -667,7 +665,7 @@ fn parts(&self) -> (Self::Parser, Self::Language, Self::Fills) {
 }
 ```
 
-The shared crate provides [`WalkFactoryServicePort`](../../../../projects/ryo/crates/languages/interface/src/walk/interface.rs). The selector in this example and the shared parser contract remain proposals. A provider's private readers depend on its file view. A replacement parser must support that view or be paired with compatible readers.
+The shared crate provides [`WalkFactoryServicePort`](../../../../projects/ryo/crates/languages/interface/src/walk/interface.rs). The selector in this example remains a proposal. A provider's private readers depend on its file view. A replacement parser must support that view or be paired with compatible readers.
 
 ## Fill dispatch
 
@@ -802,20 +800,33 @@ pub(crate) fn new<N: NodesServicePort>(nodes: N) -> impl super::interface::Forma
 
 The caller selects the reader when constructing the fill dispatcher. A component constructor receives only the collaborators it uses. Keep the reader implementation private.
 
-## Target syntax adapter
+## Syntax adapter
 
-The provider-facing [visit contract](#what-a-provider-implements-today) is in use. The following proposal covers the earlier step inside the provider. A syntax adapter would return a typed result to the walk. Python can lend its AST, Rust can preserve token metadata and a document parser can keep decoding offsets. An adapter with no model uses `()`. Here `M` in `ParsedFile` is the parser result. During a visit `M` is a mutable borrow of that result. Only the visit signature is implemented in the shared reader today.
+The [shared contract](../../../../projects/ryo/crates/languages/interface/src/walk/interface.rs) separates the worker’s parser from the reader for a particular file. The adapter names its scratch and reader types. JSON keeps its decoding offsets and open nodes in parser scratch. The walk owns the rest of the file state.
 
 ```rust
-pub trait SyntaxOutboundPort<I: Instruments> {
-    type Model<'a>
-    where
-        Self: 'a;
-    fn read<'a>(
-        &'a mut self,
-        request: WalkRequest<'a>,
-    ) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError>;
+pub trait SyntaxOutboundPort<I: Instruments>: Sized + Send + Sync + 'static {
+    type Scratch: Default + 'static;
+    type Reader<'a, 'tree: 'a>: SyntaxReadServicePort
+        + From<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut Self::Scratch,
+        )>;
 }
+
+pub trait SyntaxReadServicePort {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError>;
+}
+```
+
+In the [JSON walk](../../../../projects/ryo/crates/languages/adapters/json/src/inbound/use_cases/walk/use_case.rs), bind the reader before parsing. Close the measurement even on failure. Release the writer before the visitor borrows the finished tree.
+
+```rust
+let result = S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+    .read(&request);
+provider.ports.instruments.leave(start, &[]);
+result?;
 ```
 
 The adapter receives the whole request because the path can select a dialect and field demand affects the tree. A fatal parse error ends the walk before the visitor runs. Recoverable diagnostics stay on the file. The engine decides which relations to request. Record substitutions through instruments injected into the test doubles.
@@ -824,16 +835,14 @@ The current shared reader ends the operation and calls `scratch.reset_after_file
 
 ## Shared syntax behavior
 
-Both generated tests run local cases and call the same checker in `src/outbound/syntax/fixtures/contract.rs`. Fill the writer slot with the configured test writer. The adapter test uses the component factory and the fake test supplies its own scripted implementation.
+Both generated tests run local cases and call the same checker in `src/outbound/syntax/fixtures/contract.rs`. The checker opens a tree and binds its writer for each case. The adapter test uses the component factory and the fake test supplies its own scripted implementation.
 
 ```rust
 // adapters/willow/adapter_test.rs
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
-    let writer = compile_error!("TM: supply the test tree writer configured with QuietKit");
-    let mut subject = super::factory::new(QuietKit, writer);
-    check(&mut subject);
+    check(&super::factory::new(QuietKit));
 }
 ```
 
@@ -842,13 +851,11 @@ fn succeeds() {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
-    let writer = compile_error!("TM: supply the test tree writer configured with QuietKit");
-    let mut subject = SyntaxFake::new(writer);
-    check(&mut subject);
+    check(&SyntaxFake::new(QuietKit));
 }
 ```
 
-The shared cases cover valid and incomplete text. State the expected tree, spans and recovery diagnostics independently of the parser. The runner accepts a mutable closure so each case can use the configured writer. Once all comparisons pass, the checker records the concrete subject. TM requires both calls and CI checks the passing test, checker and subject.
+The shared cases cover valid and incomplete text. State the expected tree, spans and recovery diagnostics independently of the parser. Apply the same expectations to both parsers. Once all comparisons pass, the checker records the concrete subject. TM requires both calls and CI checks the passing test, checker and subject.
 
 ## Replay dispatch
 
