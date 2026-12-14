@@ -103,6 +103,7 @@ where
     ryo_language::CatalogMembership: From<[R; 0]>,
 {
     use crate::fixtures::reading;
+    use ryo_language::{Catalog as _, CatalogService};
     let sample = reading::new(QuietKit, QuietKit).reading::<R>(path, source);
     let rows = reading::reading::<R>(&sample, path, source);
     let file = crate::fixtures::decode::Cell::File(path.to_owned());
@@ -110,6 +111,8 @@ where
         .iter()
         .find(|fixture| fixture.rows.iter().any(|row| row.contains(&file)))
         .expect("missing lookup fixture");
+    let relation = <&str>::from(CatalogService.name(R::relation())).replace('-', "_");
+    assert_eq!(reference.relation, relation, "{path}");
     assert_eq!(rows, reference.rows, "{path}");
 }
 
