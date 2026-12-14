@@ -44,12 +44,21 @@ impl EmbeddedReaders for EmptyEmbeddedReaders {
     }
 }
 
+/// Distinguishes the selected vocabulary from the native grammar.
+struct SelectedFields;
+
+impl crate::domain::fields::interface::OrderedFieldNames for SelectedFields {
+    fn names(&self) -> ryo_language::FieldNames {
+        ryo_language::FieldNames(vec![ryo_language::NameText::from("selected-field")])
+    }
+}
+
 /// Builds a worker wired with `SyntaxFake`, `EmptyEmbeddedReaders`, and `NotesFake`.
 #[must_use = "constructs a fake-backed walk use case for unit tests"]
 pub(crate) fn fake_walk()
 -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = WalkQuietInstruments> {
     super::factory::new(WalkPorts {
-        fields: crate::domain::fields::service::FieldsService,
+        fields: SelectedFields,
         fills: super::readers::fills::factory::new(
             WalkQuietInstruments,
             crate::factory::relation_readers(&WalkQuietInstruments),

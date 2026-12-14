@@ -2,7 +2,7 @@
 
 use super::readers::fills::interface::FillsServicePort;
 use super::use_case::{EmbeddedReaders, WalkPorts, WalkProviderService};
-use crate::domain::fields::interface::Fields;
+use crate::domain::fields::interface::OrderedFieldNames;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
@@ -17,7 +17,7 @@ where
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     R: FillsServicePort<I>,
-    K: Fields + Send + Sync + 'static,
+    K: OrderedFieldNames + Send + Sync + 'static,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,

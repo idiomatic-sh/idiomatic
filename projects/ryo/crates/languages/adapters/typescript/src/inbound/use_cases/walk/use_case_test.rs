@@ -44,7 +44,7 @@ enum Given {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Outcome {
     /// Native verdict followed by the verdict with a replacement recognition port.
-    Selected(Recognition, Recognition),
+    Selected(Recognition, Recognition, bool),
     /// Recognition verdict returned by `recognizes` / `uses_project`.
     Recognized(Recognition),
     /// Invocation counts `(reads, semantics, flow_graphs, flow_nodes, patterns)` and whether all filled relations were non-empty.
@@ -87,13 +87,21 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("the_walk_uses_the_injected_recognition_policy"),
         word: Word::Succeeds,
         input: || Given::SelectedRecognition("selected.probe"),
-        expect: Expect::Value(Outcome::Selected(Recognition::Declines, Recognition::Reads)),
+        expect: Expect::Value(Outcome::Selected(
+            Recognition::Declines,
+            Recognition::Reads,
+            true,
+        )),
     },
     Case {
         name: CaseName("a_native_claim_wins_when_an_embedded_reader_finds_no_blocks"),
         word: Word::Succeeds,
         input: || Given::SelectedRecognition("selected.vue"),
-        expect: Expect::Value(Outcome::Selected(Recognition::Reads, Recognition::Reads)),
+        expect: Expect::Value(Outcome::Selected(
+            Recognition::Reads,
+            Recognition::Reads,
+            true,
+        )),
     },
     Case {
         name: CaseName("typescript_extension_is_recognized"),
@@ -353,10 +361,11 @@ fn subject(given: Input) -> Result<Value, Failure> {
             let selected = crate::fixtures::contracts::selected_walk();
             let verdict = selected.recognizes(path);
             let counts = visit_counts(&selected, path, LAZY_SAMPLE, &[Relation::BindingRead])?;
-            assert!(matches!(counts.as_slice(), [rows] if *rows > 0));
+            let non_empty = matches!(counts.as_slice(), [rows] if *rows > 0);
             Ok(Outcome::Selected(
                 crate::fixtures::contracts::walk().recognizes(path),
                 verdict,
+                non_empty,
             ))
         }
         Given::Recognizes(path) => Ok(Outcome::Recognized(walk.recognizes(SourcePath::from(path)))),
@@ -600,7 +609,10 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
         counts: Arc::clone(&counts),
     };
     let walk = super::factory::new(WalkPorts {
-        fields: crate::domain::fields::service::FieldsService,
+        fields: crate::domain::fields::factory::new(
+            QuietKit,
+            crate::domain::fields::service::FieldsService,
+        ),
         fills: super::readers::fills::factory::new(
             QuietKit,
             crate::factory::relation_readers(&QuietKit),
@@ -627,6 +639,24 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
         patterns: counts.patterns.load(Ordering::Relaxed),
         all_non_empty: row_counts.iter().all(|&rows| rows > 0_usize),
     })
+}
+
+#[test]
+fn worker_publishes_the_selected_fields_and_every_kind() {
+    use ryo_language::Fillers as _;
+    use strum::EnumCount as _;
+    let vocabulary = fake_walk().vocabulary();
+    assert_eq!(
+        vocabulary.fields.0,
+        [ryo_language::NameText::from("selected-field")]
+    );
+    assert_eq!(
+        vocabulary.kinds.0.len(),
+        crate::domain::nodes::types::Node::COUNT
+            + crate::domain::tokens::types::Token::COUNT
+            + crate::domain::extras::types::Extra::COUNT
+            + crate::domain::syntax::types::PatternNode::COUNT
+    );
 }
 
 #[test]

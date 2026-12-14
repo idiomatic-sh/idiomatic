@@ -2,7 +2,7 @@
 
 use super::interface::Fields;
 use super::types::Field;
-use ryo_language::{FieldCode, NameText, field_code_from_le_bytes};
+use ryo_language::{FieldCode, Instruments, NameText, field_code_from_le_bytes};
 use strum::IntoEnumIterator as _;
 
 /// Generates an exhaustive `Field -> FieldCode` mapping using typed `u16` literals.
@@ -108,14 +108,6 @@ const fn field_bits_const(field: Field) -> FieldCode {
 }
 
 impl Fields for FieldsService {
-    type Vocabulary<'i, I: ryo_language::Instruments + 'i> = super::types::OrderedFields<'i, I>;
-    fn vocabulary<'i, I>(&self, instruments: &'i I) -> Self::Vocabulary<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::OrderedFields { instruments }
-    }
-
     fn field_bits(&self, field: Field) -> FieldCode {
         field_bits_const(field)
     }
@@ -129,8 +121,33 @@ impl Fields for FieldsService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::OrderedFieldNames
-    for super::types::OrderedFields<'_, I>
+/// Worker-bound vocabulary, in the same order as the selected grammar.
+#[derive(Debug)]
+pub(super) struct OrderedFields<I, F> {
+    /// The worker's recorder.
+    instruments: I,
+    /// Supplies the grammar's fields and spellings.
+    fields: F,
+}
+
+impl<I, F> OrderedFields<I, F>
+where
+    I: Instruments,
+    F: Fields,
+{
+    /// Store the selected dependencies for this worker.
+    pub(super) const fn new(instruments: I, fields: F) -> Self {
+        Self {
+            instruments,
+            fields,
+        }
+    }
+}
+
+impl<I, F> super::interface::OrderedFieldNames for OrderedFields<I, F>
+where
+    I: Instruments,
+    F: Fields,
 {
     fn names(&self) -> ryo_language::FieldNames {
         let start = self
@@ -141,9 +158,9 @@ impl<I: ryo_language::Instruments> super::interface::OrderedFieldNames
                 stringify!(OrderedFields.names)
             )));
         let names = ryo_language::FieldNames(
-            FieldsService
+            self.fields
                 .fields()
-                .map(|field| FieldsService.field_name(field))
+                .map(|field| self.fields.field_name(field))
                 .collect(),
         );
         self.instruments.leave(start, &[]);

@@ -4,7 +4,7 @@
 
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
-use crate::domain::fields::interface::{Fields, OrderedFieldNames as _};
+use crate::domain::fields::interface::OrderedFieldNames;
 use crate::domain::file_view::interface::{FileView, OpenFile as _};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{PassState, TypeScriptFile, TypeScriptWalkFile};
@@ -206,7 +206,7 @@ where
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     R: FillsServicePort<I>,
-    K: Fields + Send + Sync + 'static,
+    K: OrderedFieldNames + Send + Sync + 'static,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
@@ -389,7 +389,7 @@ where
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     R: FillsServicePort<I>,
-    K: Fields + Send + Sync + 'static,
+    K: OrderedFieldNames + Send + Sync + 'static,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
@@ -642,7 +642,7 @@ where
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     R: FillsServicePort<I>,
-    K: Fields + Send + Sync + 'static,
+    K: OrderedFieldNames + Send + Sync + 'static,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
@@ -696,10 +696,7 @@ where
     fn vocabulary(&self) -> WalkVocabulary {
         vocabulary_of(
             kind_names(&self.ports.instruments),
-            self.ports
-                .fields
-                .vocabulary(&self.ports.instruments)
-                .names(),
+            self.ports.fields.names(),
         )
     }
 }
