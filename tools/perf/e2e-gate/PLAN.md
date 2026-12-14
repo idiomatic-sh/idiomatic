@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Attribute Go assignment, reference and directive reads to the selected recorder · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [3c4aaae39](https://github.com/idiomatic-sh/idiomatic/commit/3c4aaae39) on [#946](https://github.com/idiomatic-sh/idiomatic/pull/946). Worker factories bind three reader ports and their iterators record populated and empty calls. The independent recorder test distinguishes the worker and projection sinks. Production uses the same recorder. Existing point names remain stable. |
+| Regression | Opus found that raw directive classification could change an invalid UTF-8 comment. The new test on a supplied comment span failed against the draft. Restoring decoded text classification made it pass. Opus reviewed the correction and the final checker naming change. The expected option now has a name distinct from the operator method. See the TM feedback log for the isolated reproduction. |
+| Local | The production revision passed 78 unit tests including the slow parser case, both integration tests and the 756-check audit including 71 wrong-answer rejections. The final Go checker revision passed all 78 unit tests, the numbered and point targets, the doc test and strict Clippy. |
+| Combined | The capture inventory retained 938 operations in 24 packages, 1,592 operation and capture pairs and 3,680 positive point checks. No output obligations disappeared. Asymptote reported zero new findings for formatting, Clippy, operator baseline, component replays, wrong-answer audit, port contracts, collection contracts and memory allocation. All 12 allocation checks held. |
+| Workspace | TM found 9,212 violations (48 net cleared since #946, 6,039 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 48 findings and added 0. Suppressions moved from 35 to 35. This batch cleared 96 net since #942 across Python (45), the planner (3) and Go (48). |
+| Remote | [#946 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49375277664) started. Verify this head separately. Remaining architecture findings, suppressions, CI and the maintenance release are open. |
+
 ### Close the unchecked planner rule identifier path · 2026-12-14
 
 | Evidence | Result |
