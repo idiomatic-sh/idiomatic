@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Bind registration once · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Registration implementation](https://github.com/idiomatic-sh/idiomatic/commit/f8128b3c6) stacked above [#869](https://github.com/idiomatic-sh/idiomatic/pull/869). The link macro, CLI, SDK, engine fixture and registration replay use the shared factory. The direct public conversion is gone. External callers of that conversion must migrate. |
+| Local execution | 631 unit tests across the shared interface and nine providers, 29 point tests, 19 interface contracts and allocation tests, 24 engine contracts and 70 CLI and SDK unit tests passed. All nine numbered suites and Python conformance passed. All-target Clippy with warnings denied passed for the 13 packages. Asymptote formatting and doctests reported zero new findings. |
+| Replay | Both selected registration and vocabulary replays passed 17 checks in total. The shared interface audit verified all 93 captures, including a rejected wrong answer for each. The registration test confirms no connection point fires until the bound operation runs. |
+| Scaffolds | The [six examples](specs/README.md) generated 274 files on the candidate, or 280 with six new captures. A second render preserved every hash after edits to all 20 factories. The new provider fixture rule rejected a different factory and a discarded return value. Hosted TM validated 390 versions using cached proofs. |
+| Review | Opus flagged lifetime capture, the SDK registrar alias and the generic Debug bounds for verification. The crate uses Rust 2024. The SDK reexports the ordinary registrar. Named registrar bindings keep borrows alive through registration. Clippy compiled the affected targets. |
+| Workspace scan | Hosted TM reported 15,134 findings and 52 suppressions during integration, zero undecided checks. Against the prior scan, 21 rule and path occurrences appeared and 13 disappeared. Nine are the new fixture rule identifying one gap in every provider. The shared registration still owes a contract checker, private construction, a single owner for connection fields and correct trait placement. The full count predates the final registrar lifetime edits. |
+| Remaining | The proposed worker factory and benchmark binding still need to reach production. Migrate the nine provider roots to a single factory and bring the callers with them. The CLI and SDK scaffold workload dispatchers require completion. Hosted TM 0.1.6 still omits nested workflow children in one command. [#854](https://github.com/idiomatic-sh/idiomatic/pull/854) is open. |
+
 ### File policies and symbol visibility · 2026-12-14
 
 | Evidence | Result |

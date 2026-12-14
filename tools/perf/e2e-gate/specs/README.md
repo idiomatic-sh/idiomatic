@@ -27,6 +27,8 @@ These counts come from fresh directories with the same selections on hosted TM 0
 
 When generating the first package under a completely empty kernel group, 0.1.6 also misses the parent. The [updated candidate](https://github.com/idiomatic-sh/idiomatic/commit/fb28101d595188136d8d196635a169e6a56444b6) generated the same six examples from empty directories.
 
+The six candidate examples generated 274 files in total. Selecting a new capture in each raised that to 280. We edited all 20 generated `factory.rs` files and repeated the six commands. All 280 file hashes matched the edited tree. To add a new selected component, rerun the scaffold and check existing module declarations. TM preserves existing source.
+
 After the extra workflow commands, both trees had the same paths. Only whitespace differed in two module declarations. These are file counts. For example, the [language design](language.md) leaves two inputs and four frozen reference files to the author.
 
 ## What each spec must prove
