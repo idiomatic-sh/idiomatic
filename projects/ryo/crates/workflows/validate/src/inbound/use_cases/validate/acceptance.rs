@@ -102,7 +102,14 @@ impl CheckEnv for BddCheckEnv {
 }
 
 /// Lowering environment for exercising real multi-fault judge priority in BDD steps.
-struct BddLowerEnv;
+struct BddLowerEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<BddInstruments>,
+    /// Recorder for merge and normalization.
+    instruments: BddInstruments,
+}
 impl LowerEnv for BddLowerEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<BddInstruments>;
@@ -133,6 +140,17 @@ impl LowerEnv for BddLowerEnv {
     type Passes = PassesService<BddInstruments>;
     type Partition = PartitionService<BddInstruments>;
     type Instruments = BddInstruments;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Builds a real `CheckService` for BDD fixture preparation and `locate` verification.
@@ -168,9 +186,15 @@ fn bdd_check_service() -> CheckService<BddCheckEnv> {
 
 /// Builds a real `LowerService` for multi-fault acceptance scenarios.
 fn bdd_lower_service() -> LowerService<BddLowerEnv> {
-    LowerService::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), BddInstruments),
+    ryo_plan::factory::new(LowerParts {
+        sessions: BddLowerEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(
+                ryo_operators::OperatorItems::all(),
+                BddInstruments,
+            ),
+            instruments: BddInstruments,
+        },
         expand: {
             let arguments = ArgumentsService::new(BddInstruments);
             let parsers = ParsersService::new(arguments.clone(), BddInstruments);
@@ -189,16 +213,18 @@ fn bdd_lower_service() -> LowerService<BddLowerEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), BddInstruments),
             BddInstruments,
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(BddInstruments),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(BddInstruments),
         partition: PartitionService::new(BddInstruments),
         instruments: BddInstruments,
     })
+    .lower()
 }
 
 /// Builds a checked query for `query`.

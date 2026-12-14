@@ -491,7 +491,14 @@ impl CrossFile for PointsCrossFile {
 }
 
 /// Lowering environment for preparing test programs.
-struct PointsLowerEnv;
+struct PointsLowerEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<InnerOff>,
+    /// Recorder for merge and normalization.
+    instruments: InnerOff,
+}
 
 impl LowerEnv for PointsLowerEnv {
     type Catalog = CatalogService;
@@ -522,6 +529,17 @@ impl LowerEnv for PointsLowerEnv {
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
     type Instruments = InnerOff;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// `ryo_programs::Load` double supporting file-local, cross-file (`"cross_file"`), and broken (`"???"`) rules.
@@ -556,9 +574,12 @@ fn admit_planned_rules(
     dictionary: &mut ryo_symbols::Dictionary<InnerOff>,
     entries: &mut Vec<LoadEntry>,
 ) {
-    let lower = LowerService::<PointsLowerEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
+    let lower = ryo_plan::factory::new(LowerParts {
+        sessions: PointsLowerEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
+            instruments: InnerOff,
+        },
         expand: {
             let arguments = ArgumentsService::new(InnerOff);
             let parsers = ParsersService::new(arguments.clone(), InnerOff);
@@ -577,16 +598,18 @@ fn admit_planned_rules(
             CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
             InnerOff,
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(InnerOff),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(InnerOff),
         partition: PartitionService::new(InnerOff),
         instruments: InnerOff,
-    });
+    })
+    .lower();
     let prepare = PrepareService::new(
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),

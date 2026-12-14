@@ -8,14 +8,8 @@ use crate::lower::types::{Plan, RuleEmit, WorkerRule};
 use ryo_operators::RuleOrdinal;
 use ryo_table::NameText;
 
-/// Bind a merge to the planner's inputs and recorder.
-pub(crate) trait MergeSessionsServicePort {
-    /// Borrow the configured dependencies for one merge.
-    fn session(&self) -> impl MergeServicePort;
-}
-
 /// Normalize step storage and share equivalent worker nodes.
-pub(crate) trait MergeServicePort {
+pub trait MergeServicePort {
     /// Normalize a marked pack and retain its keys for later rule rewrites.
     fn normalize_pack(
         &self,

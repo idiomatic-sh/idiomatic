@@ -58,36 +58,46 @@ fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
     let parse = ParseService::new(syntax, Off);
     let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let lower_load = LowerService::<TestEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: operators.clone(),
+    let lower_load = ryo_plan::factory::new(LowerParts {
+        sessions: TestEnv {
+            catalog: CatalogService,
+            operators: operators.clone(),
+            instruments: Off,
+        },
         expand: crate::cases::expansion(operators.clone(), Off),
         kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(Off),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
         instruments: Off,
-    });
-    let lower_bind = LowerService::<TestEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: operators.clone(),
+    })
+    .lower();
+    let lower_bind = ryo_plan::factory::new(LowerParts {
+        sessions: TestEnv {
+            catalog: CatalogService,
+            operators: operators.clone(),
+            instruments: Off,
+        },
         expand: crate::cases::expansion(operators, Off),
         kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(Off),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
         instruments: Off,
-    });
+    })
+    .lower();
     let prepare_load = PrepareService::new(
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),

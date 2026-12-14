@@ -348,3 +348,10 @@ impl AsRef<StepNodesData> for StepNodes {
         &self.0
     }
 }
+
+pub use crate::lower::concepts::bases::types::{
+    LogicalEmitRecord, LogicalSubjectRecord, MergedNode, NodeCall, OwnedDeclaration, OwnedInput,
+};
+pub use crate::lower::concepts::intern::types::SharedPlanData;
+pub use crate::lower::concepts::merge::types::PreparedLogical;
+pub use crate::lower::concepts::split::types::SplitRuleSteps;

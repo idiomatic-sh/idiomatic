@@ -182,12 +182,13 @@ impl<I: Instruments> ReplayCase<I> for CheckTypingReplay {
                 "typing corpus and control count differ from reference",
             ));
         }
-        let service = ryo_plan::factory::new(
+        let service = ryo_plan::factory::new((
             CatalogService,
             ryo_relations::DescriptionService,
             ryo_relations::TermsService,
             ryo_plan::factory::QuerySessions(kit),
-        );
+        ))
+        .typing();
         Ok(Preparation {
             prepared: (service, queries),
             expected: expected_lines(capture, "TYPING\t")?,
@@ -251,12 +252,13 @@ fn prepare_typed(
     })?;
     Ok(Preparation {
         prepared: TypedControl {
-            service: ryo_plan::factory::new(
+            service: ryo_plan::factory::new((
                 CatalogService,
                 ryo_relations::DescriptionService,
                 ryo_relations::TermsService,
                 ryo_plan::factory::QuerySessions(kit),
-            ),
+            ))
+            .typing(),
             query,
         },
         expected: expected_lines(capture, prefix)?,

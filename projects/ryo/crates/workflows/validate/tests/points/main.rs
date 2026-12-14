@@ -142,7 +142,14 @@ impl CheckEnv for PointCheckEnv {
 }
 
 /// Lowering environment wired with [`InnerOff`].
-struct PointLowerEnv;
+struct PointLowerEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<InnerOff>,
+    /// Recorder for merge and normalization.
+    instruments: InnerOff,
+}
 
 impl LowerEnv for PointLowerEnv {
     type Catalog = CatalogService;
@@ -173,6 +180,17 @@ impl LowerEnv for PointLowerEnv {
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
     type Instruments = InnerOff;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Scripted language port for point tests.
@@ -342,9 +360,12 @@ fn point_checker() -> CheckService<PointCheckEnv> {
 
 /// Bind the real planner with its internal clocks disabled for point isolation.
 fn point_lower() -> LowerService<PointLowerEnv> {
-    LowerService::<PointLowerEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
+    ryo_plan::factory::new(LowerParts {
+        sessions: PointLowerEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
+            instruments: InnerOff,
+        },
         expand: {
             let arguments = ArgumentsService::new(InnerOff);
             let parsers = ParsersService::new(arguments.clone(), InnerOff);
@@ -363,16 +384,18 @@ fn point_lower() -> LowerService<PointLowerEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
             InnerOff,
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(InnerOff),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(InnerOff),
         partition: PartitionService::new(InnerOff),
         instruments: InnerOff,
     })
+    .lower()
 }
 
 /// Drives real check + real lower traces (success and front check refusal).

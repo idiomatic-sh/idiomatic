@@ -6,13 +6,13 @@ use ryo_table::{ColumnName, Shape};
 use ryo_tree::Presence;
 
 /// Normalize a select for execution before interning its expressions.
-pub(crate) trait SelectNormalizationServicePort {
+pub trait SelectNormalizationServicePort {
     /// Preserve unqualified literal fallbacks unless the input shape proves a column exists.
     fn normalize_select(&self, select: &mut SelectArguments, shapes: &[Shape]);
 }
 
 /// Normalize equivalent predicates and source names for graph merging.
-pub(crate) trait MergeKeyServicePort {
+pub trait MergeKeyServicePort {
     /// Normalize a copy intended solely for key comparison.
     fn normalize_key(&self, select: &mut SelectArguments);
     /// Identify previously normalized sources.
@@ -22,7 +22,7 @@ pub(crate) trait MergeKeyServicePort {
 }
 
 /// Resolve columns against the projection being unfolded.
-pub(crate) trait ProjectionColumnsServicePort {
+pub trait ProjectionColumnsServicePort {
     /// Check that every reference belongs to the sole source and names a projected column.
     fn projected_columns(
         &self,
@@ -38,7 +38,7 @@ pub(crate) trait ProjectionColumnsServicePort {
 }
 
 /// Check and normalize references used for scan sharing.
-pub(crate) trait ScanConditionServicePort {
+pub trait ScanConditionServicePort {
     /// Source alias used for a shared scan.
     fn scan_alias(&self) -> SourceAlias;
     /// Check that every scan reference remains valid after widening.
@@ -66,7 +66,7 @@ pub(crate) trait ScanConditionServicePort {
 }
 
 /// Combine the operations required for a complete lowering session.
-pub(crate) trait CanonicalServicePort:
+pub trait CanonicalServicePort:
     MergeKeyServicePort
     + SelectNormalizationServicePort
     + ScanConditionServicePort

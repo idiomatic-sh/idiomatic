@@ -30,3 +30,9 @@ pub trait Lower: Send + Sync {
         kinds: &KindVocabularies,
     ) -> Result<JudgedQuery, PlanError>;
 }
+
+pub use crate::lower::concepts::canonical::interface::{
+    CanonicalServicePort, MergeKeyServicePort, ProjectionColumnsServicePort,
+    ScanConditionServicePort, SelectNormalizationServicePort,
+};
+pub use crate::lower::concepts::merge::interface::MergeServicePort;

@@ -104,7 +104,14 @@ impl Load for MockLoad {
 }
 
 /// Concrete `SyntaxEnv` and `LowerEnv` for real-loader adapter cache tests.
-struct RealTestEnv;
+struct RealTestEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Off>,
+    /// Recorder for merge and normalization.
+    instruments: Off,
+}
 
 impl SyntaxEnv for RealTestEnv {
     type Documents = ryo_ryoql::ProgramTextService<
@@ -147,6 +154,17 @@ impl LowerEnv for RealTestEnv {
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Concrete `LoadEnv` for real-loader adapter cache tests.
@@ -190,9 +208,12 @@ impl CountingRealLoad {
         let parse = ParseService::new(syntax, Off);
         let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
         let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-        let lower = LowerService::<RealTestEnv>::new(LowerParts {
-            catalog: CatalogService,
-            operators: operators.clone(),
+        let lower = ryo_plan::factory::new(LowerParts {
+            sessions: RealTestEnv {
+                catalog: CatalogService,
+                operators: operators.clone(),
+                instruments: Off,
+            },
             expand: {
                 let arguments = ArgumentsService::new(Off);
                 let parsers = ParsersService::new(arguments.clone(), Off);
@@ -201,16 +222,18 @@ impl CountingRealLoad {
                 ExpansionService::new(CatalogService, operators, arguments, calls, Off)
             },
             kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
-            typing: ryo_plan::factory::new(
+            typing: ryo_plan::factory::new((
                 CatalogService,
                 DescriptionService,
                 TermsService,
                 ryo_plan::factory::QuerySessions(Off),
-            ),
+            ))
+            .typing(),
             passes: PassesService::new(Off),
             partition: PartitionService::new(Off),
             instruments: Off,
-        });
+        })
+        .lower();
         let prepare = PrepareService::new(
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),

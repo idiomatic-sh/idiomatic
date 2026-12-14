@@ -1010,46 +1010,54 @@ impl<K: Instruments> RunComposer<K> {
         let stops = StopsService::new(function_items, self.kit.clone());
         let run = RunService::new(kernels.clone(), stops, self.kit.clone());
         let prepare = PrepareService::new(kernels, self.kit.clone());
-        let lower = SharedLower(Arc::new(LowerService::<SdkLowerEnv<K>>::new(LowerParts {
-            catalog: CatalogService,
-            operators: operators.clone(),
-            expand: {
-                let arguments = ryo_plan::ArgumentsService::new(self.kit.clone());
-                let parsers = ryo_plan::ParsersService::new(arguments.clone(), self.kit.clone());
-                let text = ryo_plan::TextOpsService::new(
-                    arguments.clone(),
-                    parsers.clone(),
-                    self.kit.clone(),
-                );
-                let calls = ryo_plan::OperatorsService::new(
-                    arguments.clone(),
-                    parsers,
-                    text,
-                    self.kit.clone(),
-                );
-                ryo_plan::ExpansionService::new(
+        let lower = SharedLower(Arc::new(
+            ryo_plan::factory::new(LowerParts {
+                sessions: SdkLowerEnv {
+                    catalog: CatalogService,
+                    operators: operators.clone(),
+                    instruments: self.kit.clone(),
+                },
+                expand: {
+                    let arguments = ryo_plan::ArgumentsService::new(self.kit.clone());
+                    let parsers =
+                        ryo_plan::ParsersService::new(arguments.clone(), self.kit.clone());
+                    let text = ryo_plan::TextOpsService::new(
+                        arguments.clone(),
+                        parsers.clone(),
+                        self.kit.clone(),
+                    );
+                    let calls = ryo_plan::OperatorsService::new(
+                        arguments.clone(),
+                        parsers,
+                        text,
+                        self.kit.clone(),
+                    );
+                    ryo_plan::ExpansionService::new(
+                        CatalogService,
+                        operators.clone(),
+                        arguments,
+                        calls,
+                        self.kit.clone(),
+                    )
+                },
+                kind_check: ryo_plan::KindCheckService::new(
                     CatalogService,
-                    operators.clone(),
-                    arguments,
-                    calls,
+                    compare.clone(),
                     self.kit.clone(),
-                )
-            },
-            kind_check: ryo_plan::KindCheckService::new(
-                CatalogService,
-                compare.clone(),
-                self.kit.clone(),
-            ),
-            typing: ryo_plan::factory::new(
-                CatalogReader::new(CatalogService, self.kit.clone()),
-                DescriptionReader::new(DescriptionService, self.kit.clone()),
-                VocabularyReader::new(self.kit.clone()),
-                ryo_plan::factory::QuerySessions(self.kit.clone()),
-            ),
-            passes: PassesService::new(self.kit.clone()),
-            partition: PartitionService::new(self.kit.clone()),
-            instruments: self.kit.clone(),
-        })));
+                ),
+                typing: ryo_plan::factory::new((
+                    CatalogReader::new(CatalogService, self.kit.clone()),
+                    DescriptionReader::new(DescriptionService, self.kit.clone()),
+                    VocabularyReader::new(self.kit.clone()),
+                    ryo_plan::factory::QuerySessions(self.kit.clone()),
+                ))
+                .typing(),
+                passes: PassesService::new(self.kit.clone()),
+                partition: PartitionService::new(self.kit.clone()),
+                instruments: self.kit.clone(),
+            })
+            .lower(),
+        ));
         let check = SharedCheck(Arc::new(CheckService::<SdkCheckEnv<K>>::new(
             syntax.clone(),
             CatalogService,
@@ -1625,7 +1633,14 @@ where
 
 /// Static [`LowerEnv`] binding plan lowering collaborators and kit `K`.
 #[derive(Debug)]
-pub(super) struct SdkLowerEnv<K>(PhantomData<K>);
+pub(super) struct SdkLowerEnv<K> {
+    /// Source of relation descriptions.
+    pub(crate) catalog: CatalogService,
+    /// Operators available for logical merging.
+    pub(crate) operators: OperatorCatalogService<K>,
+    /// Recorder for merge and normalization.
+    pub(crate) instruments: K,
+}
 
 impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
     type Catalog = CatalogService;
@@ -1656,6 +1671,17 @@ impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
     type Passes = PassesService<K>;
     type Partition = PartitionService<K>;
     type Instruments = K;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Heading checks share the same checker and lowering graph as the run.

@@ -20,7 +20,6 @@ use ryo_replay::RecordingKit;
 use ryo_replay::ReplayError;
 use ryo_ryoql::Argument;
 use ryo_table::ColumnName;
-use std::marker::PhantomData;
 
 /// Change one placement, keeping the scope counts, rule identities and rows intact.
 pub(crate) fn change_cut(row: &mut String) -> Result<(), ReplayError> {
@@ -94,7 +93,14 @@ type FixtureExpansion<I> = ryo_plan::ExpansionService<
 >;
 
 /// Concrete [`LowerEnv`] wiring real domain collaborators over `I`.
-pub(crate) struct Environment<I>(PhantomData<I>);
+pub(crate) struct Environment<I> {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Off>,
+    /// Recorder for merge and normalization.
+    instruments: I,
+}
 
 impl<I> LowerEnv for Environment<I>
 where
@@ -113,6 +119,17 @@ where
     type Passes = PassesService<I>;
     type Partition = PartitionService<I>;
     type Instruments = I;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Construct the production [`LowerService`] over the supplied measuring kit.
@@ -120,9 +137,12 @@ pub(crate) fn service<I>(kit: I) -> LowerService<Environment<I>>
 where
     I: Instruments,
 {
-    LowerService::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+    ryo_plan::factory::new(LowerParts {
+        sessions: Environment {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            instruments: kit.clone(),
+        },
         expand: build_expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
@@ -133,16 +153,18 @@ where
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             kit.clone(),
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(kit.clone()),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(kit.clone()),
         partition: PartitionService::new(kit.clone()),
         instruments: kit,
     })
+    .lower()
 }
 
 /// Wire the row parser and text builder to the same argument policy.

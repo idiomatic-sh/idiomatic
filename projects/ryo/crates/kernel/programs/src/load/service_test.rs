@@ -503,9 +503,12 @@ impl BindEnv for RealPrepareEnv {
 
 /// Build a real [`LowerService`] with zero-cost instrumentation.
 fn real_lower() -> LowerService<TestEnv> {
-    LowerService::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+    ryo_plan::factory::new(LowerParts {
+        sessions: TestEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            instruments: Off,
+        },
         expand: crate::cases::expansion(
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
@@ -515,16 +518,18 @@ fn real_lower() -> LowerService<TestEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(Off),
-        ),
+        ))
+        .typing(),
         passes: ryo_plan::passes::service::PassesService::new(Off),
         partition: ryo_plan::partition::service::PartitionService::new(Off),
         instruments: Off,
     })
+    .lower()
 }
 
 /// Build a real [`LoadService`] whose `PrepareService` records events into `kit`.

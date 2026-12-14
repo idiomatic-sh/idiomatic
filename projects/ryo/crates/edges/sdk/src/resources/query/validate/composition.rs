@@ -11,7 +11,6 @@ use ryo_language::{LanguagePortService, Languages};
 use ryo_operators::{
     CompareService, OperatorCatalog as _, OperatorCatalogService, OperatorName, OperatorWord,
 };
-use ryo_plan::LowerService;
 use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
@@ -152,9 +151,12 @@ where
         ryo_ryoql::ValidationService::new(CatalogService, operators.clone(), kit.clone()),
         kit.clone(),
     );
-    let lower = LowerService::<SdkLowerEnv<I>>::new(LowerParts {
-        catalog: CatalogService,
-        operators: operators.clone(),
+    let lower = ryo_plan::factory::new(LowerParts {
+        sessions: SdkLowerEnv {
+            catalog: CatalogService,
+            operators: operators.clone(),
+            instruments: kit.clone(),
+        },
         expand: {
             let arguments = ryo_plan::ArgumentsService::new(kit.clone());
             let parsers = ryo_plan::ParsersService::new(arguments.clone(), kit.clone());
@@ -175,16 +177,18 @@ where
             CompareService::new(ryo_operators::FunctionItems::all(), kit.clone()),
             kit.clone(),
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogReader::new(CatalogService, kit.clone()),
             DescriptionReader::new(DescriptionService, kit.clone()),
             VocabularyReader::new(kit.clone()),
             ryo_plan::factory::QuerySessions(kit.clone()),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(kit.clone()),
         partition: PartitionService::new(kit.clone()),
         instruments: kit.clone(),
-    });
+    })
+    .lower();
     let workflow = ryo_validate::factory::new(
         ryo_validate::outbound::check::factory::ryoql(check, kit.clone()),
         ryo_validate::outbound::judge::factory::plan(lower, kit.clone()),
@@ -215,7 +219,14 @@ pub(in crate::resources::query) fn build_operator_word(
 
 /// Static [`LowerEnv`] binding plan lowering collaborators and kit `K`.
 #[derive(Debug)]
-struct SdkLowerEnv<K>(PhantomData<K>);
+struct SdkLowerEnv<K> {
+    /// Source of relation descriptions.
+    pub(crate) catalog: CatalogService,
+    /// Operators available for logical merging.
+    pub(crate) operators: OperatorCatalogService<K>,
+    /// Recorder for merge and normalization.
+    pub(crate) instruments: K,
+}
 
 impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
     type Catalog = CatalogService;
@@ -246,4 +257,15 @@ impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
     type Passes = PassesService<K>;
     type Partition = PartitionService<K>;
     type Instruments = K;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }

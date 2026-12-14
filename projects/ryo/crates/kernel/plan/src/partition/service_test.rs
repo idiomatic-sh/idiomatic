@@ -4,7 +4,7 @@ use crate::cases::{LogEvent, TestEventLog, lower_service, sample_kinds, single_p
 use crate::expansion::service::{bases, calls, emit, emitted, readers};
 use crate::expansion::types::Steps;
 use crate::lower::interface::Lower as _;
-use crate::lower::service::{LowerEnv, LowerParts, LowerService};
+use crate::lower::service::{LowerEnv, LowerParts};
 use crate::lower::types::{LowerRequest, RuleEmit};
 use crate::partition::interface::Partition;
 use crate::partition::service::{PartitionService, bytes, partitioned_rule};
@@ -37,7 +37,14 @@ impl Partition for AlwaysFileLocal {
 }
 
 /// Environment wiring [`AlwaysFileLocal`].
-struct AlwaysFileLocalEnv;
+struct AlwaysFileLocalEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Off>,
+    /// Recorder for merge and normalization.
+    instruments: Off,
+}
 
 impl LowerEnv for AlwaysFileLocalEnv {
     type Catalog = CatalogService;
@@ -53,10 +60,28 @@ impl LowerEnv for AlwaysFileLocalEnv {
     type Passes = PassesService<Off>;
     type Partition = AlwaysFileLocal;
     type Instruments = Off;
+
+    fn merge(&self) -> impl crate::lower::interface::MergeServicePort {
+        let normalization = crate::factory::new(&self.instruments).canonical();
+        crate::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Environment recording `PartitionService` events.
-struct RecordingPartitionEnv;
+struct RecordingPartitionEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Off>,
+    /// Recorder for merge and normalization.
+    instruments: Off,
+}
 
 impl LowerEnv for RecordingPartitionEnv {
     type Catalog = CatalogService;
@@ -72,6 +97,17 @@ impl LowerEnv for RecordingPartitionEnv {
     type Passes = PassesService<Off>;
     type Partition = PartitionService<TestEventLog>;
     type Instruments = Off;
+
+    fn merge(&self) -> impl crate::lower::interface::MergeServicePort {
+        let normalization = crate::factory::new(&self.instruments).canonical();
+        crate::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Shared purely file-scoped syntax-tree query used across cut tests.
@@ -249,9 +285,12 @@ emit j subject \"file\" key(\"span\");";
 
 #[test]
 fn fixture_partition_is_carried() {
-    let service = LowerService::<AlwaysFileLocalEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+    let service = crate::factory::new(LowerParts {
+        sessions: AlwaysFileLocalEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            instruments: Off,
+        },
         expand: crate::cases::expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
@@ -262,16 +301,18 @@ fn fixture_partition_is_carried() {
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: crate::factory::new(
+        typing: crate::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             crate::factory::QuerySessions(Off),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(Off),
         partition: AlwaysFileLocal,
         instruments: Off,
-    });
+    })
+    .lower();
     let hosted = vec![project_hosted("ext-tags")];
     let project_q = "\
 let p = select tag, group from \"ext-tags\" where tag = \"x\";
@@ -290,9 +331,12 @@ emit p subject \"tag\" key(\"group\");";
 #[test]
 fn cut_distinguishes_base_scope_and_records_partition_point() {
     let log = TestEventLog::default();
-    let service = LowerService::<RecordingPartitionEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+    let service = crate::factory::new(LowerParts {
+        sessions: RecordingPartitionEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            instruments: Off,
+        },
         expand: crate::cases::expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
@@ -303,16 +347,18 @@ fn cut_distinguishes_base_scope_and_records_partition_point() {
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: crate::factory::new(
+        typing: crate::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             crate::factory::QuerySessions(Off),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(Off),
         partition: PartitionService::new(log.clone()),
         instruments: Off,
-    });
+    })
+    .lower();
     let proj_q = "\
 let d = select source, target, span from \"source-dependency\";
 emit d subject \"source\" key(\"span\");";
@@ -386,7 +432,14 @@ impl Partition for ProvenanceCheck {
 }
 
 /// Environment wiring [`ProvenanceCheck`].
-struct ProvenanceEnv;
+struct ProvenanceEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Off>,
+    /// Recorder for merge and normalization.
+    instruments: Off,
+}
 
 impl LowerEnv for ProvenanceEnv {
     type Catalog = CatalogService;
@@ -402,6 +455,17 @@ impl LowerEnv for ProvenanceEnv {
     type Passes = PassesService<Off>;
     type Partition = ProvenanceCheck;
     type Instruments = Off;
+
+    fn merge(&self) -> impl crate::lower::interface::MergeServicePort {
+        let normalization = crate::factory::new(&self.instruments).canonical();
+        crate::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 #[test]
@@ -420,9 +484,12 @@ fn cut_provenance_inspects_bases_and_emits() {
         ],
     }];
     let _unused_hosted_num = HostedNumber::from(0_u32);
-    let service = LowerService::<ProvenanceEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+    let service = crate::factory::new(LowerParts {
+        sessions: ProvenanceEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            instruments: Off,
+        },
         expand: crate::cases::expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
@@ -433,16 +500,18 @@ fn cut_provenance_inspects_bases_and_emits() {
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: crate::factory::new(
+        typing: crate::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             crate::factory::QuerySessions(Off),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(Off),
         partition: ProvenanceCheck,
         instruments: Off,
-    });
+    })
+    .lower();
     let query = "\
 let h = select file, tag from \"hosted-file-table\";
 emit h subject \"file\" key(\"tag\");";

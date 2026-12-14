@@ -359,7 +359,14 @@ impl CrossFile for AllocCrossFile {
 }
 
 /// Lowering environment for allocation tests.
-struct AllocLowerEnv;
+struct AllocLowerEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<AllocOff>,
+    /// Recorder for merge and normalization.
+    instruments: AllocOff,
+}
 
 impl LowerEnv for AllocLowerEnv {
     type Catalog = CatalogService;
@@ -390,12 +397,26 @@ impl LowerEnv for AllocLowerEnv {
     type Passes = PassesService<AllocOff>;
     type Partition = PartitionService<AllocOff>;
     type Instruments = AllocOff;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 fn build_alloc_lower() -> LowerService<AllocLowerEnv> {
-    LowerService::<AllocLowerEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
+    ryo_plan::factory::new(LowerParts {
+        sessions: AllocLowerEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
+            instruments: AllocOff,
+        },
         expand: {
             let arguments = ArgumentsService::new(AllocOff);
             let parsers = ParsersService::new(arguments.clone(), AllocOff);
@@ -414,16 +435,18 @@ fn build_alloc_lower() -> LowerService<AllocLowerEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), AllocOff),
             AllocOff,
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(AllocOff),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(AllocOff),
         partition: PartitionService::new(AllocOff),
         instruments: AllocOff,
     })
+    .lower()
 }
 
 /// `ryo_programs::Load` implementation for allocation tests.

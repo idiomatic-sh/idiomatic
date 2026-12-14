@@ -22,9 +22,8 @@ use ryo_operators::{
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
 use ryo_plan::{
-    ArgumentsService, ExpansionService, KindCheckService, LowerEnv, LowerParts, LowerService,
-    OperatorsService, ParsersService, PartitionService, PassesService, TextOpsService,
-    TypingService,
+    ArgumentsService, ExpansionService, KindCheckService, LowerEnv, LowerParts, OperatorsService,
+    ParsersService, PartitionService, PassesService, TextOpsService, TypingService,
     factory::QuerySessions,
     lower::interface::Lower as _,
     lower::types::{
@@ -458,7 +457,14 @@ impl<I: Instruments> CrossFile for ReplayCrossFile<I> {
 }
 
 /// Zero-cost `LowerEnv` for [`ReplayProgramsLoad`].
-struct ReplayLowerEnv;
+struct ReplayLowerEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<InnerOff>,
+    /// Recorder for merge and normalization.
+    instruments: InnerOff,
+}
 
 /// Argument reader shared by the replay parsers.
 type Arguments = ArgumentsService<InnerOff>;
@@ -478,6 +484,17 @@ impl LowerEnv for ReplayLowerEnv {
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
     type Instruments = InnerOff;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// `ryo_programs::Load` double supporting file-local, cross-file (`"cross_file"`), and broken (`"???"`) rules.
@@ -517,9 +534,12 @@ fn admit_replay_rules(
     let operators = OperatorCatalogService::new(items, InnerOff);
     let compare = CompareService::new(functions, InnerOff);
     let kernels = KernelsService::new(&operators, compare.clone(), InnerOff);
-    let lower = LowerService::<ReplayLowerEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: operators.clone(),
+    let lower = ryo_plan::factory::new(LowerParts {
+        sessions: ReplayLowerEnv {
+            catalog: CatalogService,
+            operators: operators.clone(),
+            instruments: InnerOff,
+        },
         expand: {
             let arguments = ArgumentsService::new(InnerOff);
             let parsers = ParsersService::new(arguments.clone(), InnerOff);
@@ -528,16 +548,18 @@ fn admit_replay_rules(
             ExpansionService::new(CatalogService, operators, arguments, calls, InnerOff)
         },
         kind_check: KindCheckService::new(CatalogService, compare, InnerOff),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             QuerySessions(InnerOff),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(InnerOff),
         partition: PartitionService::new(InnerOff),
         instruments: InnerOff,
-    });
+    })
+    .lower();
 
     let prepare = PrepareService::new(kernels, InnerOff);
     for planned in &plan.rules {

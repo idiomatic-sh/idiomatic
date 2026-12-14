@@ -446,7 +446,14 @@ impl LanguagePort for FakeLanguage {
 }
 
 /// Environment wiring `LowerService::logical` for fixture program preparation.
-struct FixtureLowerEnv;
+struct FixtureLowerEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Recorder>,
+    /// Recorder for merge and normalization.
+    instruments: Recorder,
+}
 
 impl LowerEnv for FixtureLowerEnv {
     type Catalog = CatalogService;
@@ -477,6 +484,17 @@ impl LowerEnv for FixtureLowerEnv {
     type Passes = PassesService<Recorder>;
     type Partition = PartitionService<Recorder>;
     type Instruments = Recorder;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Self-contained `LoadPort` test double building valid prepared `Programs` through public
@@ -624,12 +642,15 @@ impl LoadPort for CountingKernelLoad {
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let rec = Recorder::default();
-        let lower = LowerService::<FixtureLowerEnv>::new(LowerParts {
-            catalog: CatalogService,
-            operators: OperatorCatalogService::new(
-                ryo_operators::OperatorItems::all(),
-                rec.clone(),
-            ),
+        let lower = ryo_plan::factory::new(LowerParts {
+            sessions: FixtureLowerEnv {
+                catalog: CatalogService,
+                operators: OperatorCatalogService::new(
+                    ryo_operators::OperatorItems::all(),
+                    rec.clone(),
+                ),
+                instruments: rec.clone(),
+            },
             expand: {
                 let arguments = ArgumentsService::new(rec.clone());
                 let parsers = ParsersService::new(arguments.clone(), rec.clone());
@@ -648,16 +669,18 @@ impl LoadPort for CountingKernelLoad {
                 CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
                 rec.clone(),
             ),
-            typing: ryo_plan::factory::new(
+            typing: ryo_plan::factory::new((
                 CatalogService,
                 DescriptionService,
                 TermsService,
                 ryo_plan::factory::QuerySessions(rec.clone()),
-            ),
+            ))
+            .typing(),
             passes: PassesService::new(rec.clone()),
             partition: PartitionService::new(rec.clone()),
             instruments: rec.clone(),
-        });
+        })
+        .lower();
         let prepare = PrepareService::new(
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),

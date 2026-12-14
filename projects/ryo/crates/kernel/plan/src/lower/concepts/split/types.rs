@@ -4,7 +4,8 @@ use crate::expansion::types::Steps;
 use crate::lower::types::RuleEmit;
 
 /// Per-rule extracted [`Steps`] paired with its remapped [`RuleEmit`].
-pub(crate) struct SplitRuleSteps {
+#[derive(Debug)]
+pub struct SplitRuleSteps {
     /// Steps reachable from the rule's emit, densely renumbered from 0.
     pub steps: Steps,
     /// Emit pointing at the renumbered step.

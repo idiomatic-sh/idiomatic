@@ -51,7 +51,14 @@ use std::marker::PhantomData;
 use std::path::Path;
 
 /// Lowering environment for `SpreadReplay`.
-struct SpreadLowerEnv;
+struct SpreadLowerEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<InnerOff>,
+    /// Recorder for merge and normalization.
+    instruments: InnerOff,
+}
 impl LowerEnv for SpreadLowerEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<InnerOff>;
@@ -81,6 +88,17 @@ impl LowerEnv for SpreadLowerEnv {
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
     type Instruments = InnerOff;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Use the replay's chosen scalar and operator collections for each worker.
@@ -96,9 +114,12 @@ fn build_spread_kernels() -> KernelsService<CompareService<InnerOff>, InnerOff> 
 
 /// Builds the concrete [`LowerService`] used to construct the spread replay fixtures.
 fn build_spread_lower() -> LowerService<SpreadLowerEnv> {
-    LowerService::<SpreadLowerEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
+    ryo_plan::factory::new(LowerParts {
+        sessions: SpreadLowerEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
+            instruments: InnerOff,
+        },
         expand: {
             let arguments = ArgumentsService::new(InnerOff);
             let parsers = ParsersService::new(arguments.clone(), InnerOff);
@@ -117,16 +138,18 @@ fn build_spread_lower() -> LowerService<SpreadLowerEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
             InnerOff,
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(InnerOff),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(InnerOff),
         partition: PartitionService::new(InnerOff),
         instruments: InnerOff,
     })
+    .lower()
 }
 
 /// Resolve the relation through the same catalog used to shape the prepared base.

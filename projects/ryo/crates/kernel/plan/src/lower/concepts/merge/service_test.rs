@@ -68,7 +68,7 @@ fn merge_contract() {
         &log,
         crate::lower::concepts::canonical::factory::new(&nested),
     ));
-    let point = "ryo_plan::lower::concepts::canonical::service::normalize_select";
+    let point = crate::cases::NORMALIZE_SELECT;
     assert_eq!(count_enters(&nested.events(), point), 2);
     assert_eq!(count_leaves(&nested.events(), point), 2);
     assert_eq!(count_enters(&log.events(), point), 0);

@@ -5,7 +5,6 @@ use core::marker::PhantomData;
 use instrumentation::Instruments;
 use ryo_language::LanguagePortService;
 use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::LowerService;
 use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
@@ -59,7 +58,14 @@ impl<I: Instruments> CheckEnv for ValidateCheck<I> {
 
 /// Static [`LowerEnv`] binding plan lowering collaborators and kit `I`.
 #[derive(Debug)]
-struct ValidateLower<I>(PhantomData<fn() -> I>);
+struct ValidateLower<I> {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<I>,
+    /// Recorder for merge and normalization.
+    instruments: I,
+}
 
 impl<I: Instruments> LowerEnv for ValidateLower<I> {
     type Catalog = CatalogService;
@@ -86,6 +92,17 @@ impl<I: Instruments> LowerEnv for ValidateLower<I> {
     type Passes = PassesService<I>;
     type Partition = PartitionService<I>;
     type Instruments = I;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Bind the validation command's document reader to its recorder.
@@ -131,9 +148,12 @@ where
         ryo_ryoql::ValidationService::new(CatalogService, operators.clone(), kit.clone()),
         kit.clone(),
     );
-    let lower = LowerService::<ValidateLower<I>>::new(LowerParts {
-        catalog: CatalogService,
-        operators: operators.clone(),
+    let lower = ryo_plan::factory::new(LowerParts {
+        sessions: ValidateLower {
+            catalog: CatalogService,
+            operators: operators.clone(),
+            instruments: kit.clone(),
+        },
         expand: {
             let arguments = ArgumentsService::new(kit.clone());
             let parsers = ParsersService::new(arguments.clone(), kit.clone());
@@ -152,16 +172,18 @@ where
             CompareService::new(ryo_operators::FunctionItems::all(), kit.clone()),
             kit.clone(),
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogReader::new(CatalogService, kit.clone()),
             DescriptionReader::new(DescriptionService, kit.clone()),
             VocabularyReader::new(kit.clone()),
             ryo_plan::factory::QuerySessions(kit.clone()),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(kit.clone()),
         partition: PartitionService::new(kit.clone()),
         instruments: kit.clone(),
-    });
+    })
+    .lower();
     let language = LanguagePortService::new(edge.registered.languages.clone(), kit.clone());
     let validator = ryo_validate::factory::new(
         ryo_validate::outbound::check::factory::ryoql(check, kit.clone()),
