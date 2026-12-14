@@ -3,7 +3,7 @@
 This proposal covers the first render of `idiomatic.ryo/language`, `file-recognition`, `contract` and `benchmark`. In an isolated workspace with `idiomatic.ryo/language-crate` placed at `providers/{lang}`, run this command.
 
 ```sh
-tm scaffold language-crate --at providers/grove --set library=willow --set relation=paths
+tm scaffold language-crate --at providers/grove --set library=willow --set relation=paths --set sample=sample.grove
 ```
 
 This view groups related modules.
@@ -16,6 +16,8 @@ providers/grove/
 ├── benchmarks/provider/bench.rs
 ├── src/
 │   ├── lib.rs
+│   ├── lib_test.rs
+│   ├── types.rs
 │   ├── factory.rs
 │   ├── tastemaker.toml
 │   ├── cases.rs
@@ -48,6 +50,7 @@ providers/grove/
     ├── support.rs
     ├── support/replay.rs
     └── fixtures/
+        ├── allocation/sample.grove
         ├── corpus/
         ├── relations/paths/expected.rs
         ├── standard/
@@ -58,6 +61,50 @@ The first render leaves Cargo dependency tables and parser import lists empty. B
 
 The path classifier receives its instruments through `domain::language::factory::new`. The walk retains typed ports and reusable scratch. Its recognition operation delegates to the supplied classifier. Fill in parser capabilities, worker cleanup, file visits and project relation support. The benchmark’s `BenchmarkService::new` receives a reader bound before timing. Supply the production request, pinned corpus, generated workload and measurement implementation.
 
+## Discovering provider parts
+
+The provider name, domain concepts and collection members are directory names. A directory declaration can contain only the module declarations for its roles. A part with an implementation and a test always has a directory. A flat file per instance is appropriate only for a role whose entire design consists of one file. Parser inputs and reference corpora preserve their original filenames.
+
+```text
+src/domain/relations/collections/relations/
+├── fixtures/contract.rs
+├── {relation}.rs
+└── {relation}/
+    ├── factory.rs
+    ├── item.rs
+    └── item_test.rs
+```
+
+The module exposes the constructor and hides implementation details.
+
+```rust
+pub(crate) mod factory;
+mod item;
+#[cfg(test)]
+mod item_test;
+```
+
+The local proof exercises the collection contract and checks the member's expected rows. The production replay and its independent oracle remain separate obligations. An unknown sibling, a missing local proof and a constructor returning the concrete item fail separate checks.
+
+### Provider inventory
+
+The source snapshot at [9d9c142dc](https://github.com/idiomatic-sh/idiomatic/tree/9d9c142dc/projects/ryo/crates/languages/adapters) counts Rust files below each provider's `src/`, immediate directories below `src/domain/`, and implementations under `collections/{collection}/{member}/item.rs`. All providers have both walk and project use cases.
+
+| Provider | Source files | Concepts | Collection items |
+|---|---:|---:|---:|
+| css | 109 | 8 | 6 |
+| go | 311 | 29 | 25 |
+| html | 113 | 9 | 8 |
+| json | 110 | 9 | 7 |
+| markdown | 129 | 12 | 8 |
+| python | 655 | 61 | 46 |
+| rust | 544 | 37 | 53 |
+| toml | 129 | 12 | 7 |
+| typescript | 348 | 29 | 36 |
+| **Total** | **2,448** | **206** | **196** |
+
+The 196 items comprise 143 relation readers, 27 refinements, 23 manifest readers and 3 links. At this snapshot all 143 relation readers lack a sibling item test. Their centralized row checks and instrumentation tests remain in place.
+
 ## Public construction
 
 The edge calls `factory::new` for both ordinary connections and typed registration. These declarations in `src/lib.rs` keep the implementations inside the provider.
@@ -67,6 +114,10 @@ pub mod factory;
 pub(crate) mod inbound;
 pub(crate) mod outbound;
 mod domain;
+mod types;
+
+#[cfg(test)]
+mod lib_test;
 ```
 
 In `src/factory.rs`, build the walk and project once. The edge supplies the instruments, worker dependencies, dictionaries and registrar. The registrar determines the result type. `Instruments` extends `Clone + Send + Sync + 'static` in `tools/perf/instrumentation/interface/src/interface.rs`. Cloning the kit preserves the caller’s instrumentation. The classifier retains only that kit, so it satisfies the walk’s thread and lifetime bounds. This proposed completion omits imports and uses the scaffold’s worker interfaces with the existing `ryo_language::link!` registration form.

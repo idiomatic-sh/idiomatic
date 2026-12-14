@@ -6,6 +6,15 @@ Update the [Tastemaker feedback log](TASTEMAKER.md) when a batch exposes a tool 
 
 ## Enforcement checkpoint
 
+### Provider boundaries and static dispatch · 2026-12-14
+
+| Batch | Local evidence | Remaining work |
+|---|---|---|
+| [Engine](https://github.com/idiomatic-sh/idiomatic/pull/836), [harnesses](https://github.com/idiomatic-sh/idiomatic/pull/837), [CLI](https://github.com/idiomatic-sh/idiomatic/pull/838), [SDK](https://github.com/idiomatic-sh/idiomatic/pull/839), [symbol IDs](https://github.com/idiomatic-sh/idiomatic/pull/840), [classifier](https://github.com/idiomatic-sh/idiomatic/pull/841) | Focused Rust tests and strict Clippy passed. SDK replay checks and the wrong-answer audit passed. At `6953d6fc2` TM reported 12,981 findings and 56 suppressions, down from 13,027 and 81. There were 70 added and 116 removed fingerprints. | Resolve new boundary findings and remaining language dispatch. Engine and operator length work in separate worktrees remains outside this count. |
+| [Checked domain values](https://github.com/idiomatic-sh/idiomatic/pull/842) | 485 library tests, strict Clippy and both validation rule versions passed. Four validation ignores removed. A clean checkout at `9d9c142dc` had 13,002 findings and 52 suppressions. | Correct 13 module cycle, 5 forwarding export and 3 public surface findings. Handle vocabulary construction separately. |
+| [Nine provider layouts](specs/language.md#provider-inventory) | 576 unexpected files in isolated copies of 24 crates yielded 105 silent acceptances. All 105 were in providers. The first closure pass raised diagnostics on all 576, including 515 direct placement failures. | Require a placement failure for the remaining 61. Check fixtures, support modules and directory declarations. Repeat on the complete stack before migration. |
+| Remote evidence | Each head from #836 through #842 had a GitHub check in progress at 01:52 UTC. Opus reviewed each patch. | No remote success claimed. Refactoring is paused during the asset audit. Keep profiling and the three performance candidates on hold. |
+
 ### Fresh scaffolds on the hosted tool
 
 The [tool pin](https://github.com/idiomatic-sh/idiomatic/pull/825) reproduces all 12,826 Ryo findings with zero fingerprint additions or removals and 98 suppressions. [The release naming change](https://github.com/idiomatic-sh/idiomatic/pull/824) merged separately after seven checks passed.
