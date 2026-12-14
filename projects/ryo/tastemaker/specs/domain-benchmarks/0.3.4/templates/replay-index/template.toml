@@ -1,13 +1,13 @@
 description = "Register the crate’s replay modules."
 why = "Compile every service replay into the benchmark target so that its selector can be exercised."
 content = '''
-{% if scaffold | default(false) and (subject is defined or captures.subject | default([])) -%}
+{% if scaffold | default(false) and (concept is defined or captures.concept | default([])) -%}
 //! Domain replay cases.
-{% for name in captures.subject | default([]) -%}
+{% for name in captures.concept | default([]) -%}
 pub(crate) mod {{ name }};
 {% endfor -%}
-{% if subject is defined and subject not in (captures.subject | default([])) -%}
-pub(crate) mod {{ subject }};
+{% if concept is defined and concept not in (captures.concept | default([])) -%}
+pub(crate) mod {{ concept }};
 {% endif -%}
 {% endif -%}
 '''

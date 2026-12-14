@@ -6,7 +6,7 @@ content = '''
 #[test]
 {% if target == "contracts" -%}
 fn public_contract() {
-    let actual = compile_error!("TM: invoke {{ subject }} through its public contract with a production request");
+    let actual = compile_error!("TM: invoke {{ concept }} through its public contract with a production request");
     assert_eq!(actual, compile_error!("TM: supply the independent expected result"));
 }
 {% else -%}
@@ -14,7 +14,7 @@ fn allocation_budget() -> std::io::Result<()> {
     if !crate::isolated(concat!(module_path!(), "::allocation_budget"))? {
         return Ok(());
     }
-    let workload = compile_error!("TM: prepare a closure that runs the {{ subject }} production request");
+    let workload = compile_error!("TM: prepare a closure that runs the {{ concept }} production request");
     let budget = compile_error!("TM: supply the maximum number of allocated blocks");
     let _profiler = dhat::Profiler::builder().testing().build();
     let before = dhat::HeapStats::get();

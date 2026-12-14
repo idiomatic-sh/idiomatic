@@ -2,13 +2,13 @@ description = "An independently selectable replay for a domain service."
 why = "Restore the request and an independent answer before the sample. Run the production contract with the supplied recorder. The runner challenges the named comparison with a changed answer."
 content = '''
 {% if scaffold | default(false) -%}
-//! Replay {{ subject }} from a checked input and an independent answer.
+//! Replay {{ concept }} from a checked input and an independent answer.
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError};
 
 /// Register this case in the performance target.
-pub(crate) struct {{ subject | pascal }}Replay;
+pub(crate) struct {{ concept | pascal }}Replay;
 
-impl ReplayCase<RecordingKit> for {{ subject | pascal }}Replay {
+impl ReplayCase<RecordingKit> for {{ concept | pascal }}Replay {
     const OPERATION: OperationId = OperationId::new(compile_error!("TM: use the selector declared in case.toml"));
     type Prepared = compile_error!("TM: name the restored production inputs and injected dependencies");
     type Expected = compile_error!("TM: name the independent answer type with Counterexample support");
@@ -46,7 +46,7 @@ impl ReplayCase<RecordingKit> for {{ subject | pascal }}Replay {
 '''
 
 [given]
-file = "benches/suites/{subject}.rs"
+file = "benches/suites/{concept}.rs"
 count = { min = 1 }
 
 [[scenarios]]

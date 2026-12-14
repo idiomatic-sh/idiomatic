@@ -111,6 +111,10 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, lines: usize) {
 }
 {%- else -%}
 //! {{ crate }}'s workloads.
+{%- if present["replay-index"] | default(false) %}
+
+mod suites;
+{%- endif %}
 {%- for workload in captures.workload | default([]) %}
 
 #[path = "performance/{{ workload }}/bench.rs"]

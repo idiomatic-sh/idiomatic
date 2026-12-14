@@ -2,13 +2,13 @@ description = "Register each subject in its own Cargo target."
 why = "Each target loads only its own branch of a subject's tests."
 content = '''
 {% if scaffold | default(false) -%}
-{% for name in captures.subject | default([]) -%}
+{% for name in captures.concept | default([]) -%}
 #[path = "{{ name }}/{{ target }}_suite.rs"]
 mod {{ name }};
 {% endfor -%}
-{% if subject is defined and subject not in (captures.subject | default([])) -%}
-#[path = "{{ subject }}/{{ target }}_suite.rs"]
-mod {{ subject }};
+{% if concept is defined and concept not in (captures.concept | default([])) -%}
+#[path = "{{ concept }}/{{ target }}_suite.rs"]
+mod {{ concept }};
 {% endif -%}
 {% endif -%}
 '''

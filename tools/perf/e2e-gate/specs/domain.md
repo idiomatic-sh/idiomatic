@@ -48,10 +48,16 @@ impl<Recorder: Dependency> LedgerService<Recorder> {
 
 ## Executable evidence
 
-In a Ryo domain or domain adapter crate the service at `src/ledger/service.rs` owns a contract suite, an allocation suite and a selectable replay. Run from the product workspace. Use the same subject as the service directory.
+The service at `src/ledger/service.rs` owns contract and allocation suites and a selectable replay. On the Ryo stack, use the same `concept` capture for the service and all its proofs. Pick a fixture name for the input and its independently recorded answer.
 
 ```sh
-tm scaffold domain-benchmarks --at engine --set subject=ledger
+tm scaffold idiomatic.ryo/domain-crate --at crates/kernel/engine --set concept=ledger --set case=ledger/boundary
+```
+
+For a domain adapter, substitute its registered spec and directory. The same command can name a collection and an item. To add proof files to an existing service in a crate named `engine`, use the narrower commands below. TM preserves existing files, so review the existing benchmark dispatch and module declarations after extending a crate.
+
+```sh
+tm scaffold domain-benchmarks --at engine --set concept=ledger
 tm scaffold replay-case --at engine --set case=ledger/boundary
 tm scaffold crate-bench --at engine
 ```

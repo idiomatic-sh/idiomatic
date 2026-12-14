@@ -1,7 +1,7 @@
 description = "The Cargo runner for one kind of domain proof."
 why = "The allocation profiler needs its own process, separate from the ordinary contract tests."
 content = '''
-{% if not (scaffold | default(false)) or subject is defined or captures.subject | default([]) -%}
+{% if not (scaffold | default(false)) or concept is defined or captures.concept | default([]) -%}
 //! Public domain {{ target }}.
 {% if scaffold | default(false) and target == "allocations" -%}
 #[global_allocator]
