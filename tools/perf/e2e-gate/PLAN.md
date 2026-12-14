@@ -11,6 +11,20 @@ Update the [Tastemaker feedback log](TASTEMAKER.md) when a batch exposes a tool 
 3. Prove the actual production path uses edge-selected dependencies and instruments. Verify each component replay against an independent expected result and prove incorrect answers fail. Exercise whole-program time, CPU and memory attribution. Record what each gate protects and what remains unverified.
 4. Verify the seven workloads, including the full 418-rule Ruff cases, fast and one-file checks. Resolve reference disagreements before claiming parity. Establish quiet one- and ten-worker baselines, then evaluate #194, #195 and #196 separately on the updated stack.
 
+## Parallel migration across all 24 crates
+
+Once the specs and baseline are verified, assign independent crate changes to agents in separate worktrees. Start with the shared contracts and the first independent consumers. Keep the available agents busy by splitting large families by crate and taking the next unblocked crate as each finishes. Publish each shared signature once before changing its callers.
+
+| Scope | Crates | Ownership |
+|---|---:|---|
+| Kernel | 8 | Tree, symbols, relations, table interface, RyoQL, plan, programs and operators |
+| Adapters | 3 | Store, engine and shared language interface |
+| Providers | 9 | CSS, Go, HTML, JSON, Markdown, Python, Rust, TOML and TypeScript |
+| Workflows | 2 | Query and validate |
+| Edges | 2 | CLI and SDK |
+
+The integration owner coordinates shared contracts, workspace files, edge wiring and the PR stack. One agent owns each changed path at a time. Agents use the same scaffolds and run scoped TM, Asymptote, behavioral tests and replays for their changes. Integrate by dependency order and run the full workspace checks on the combined revision. Record findings, suppressions, replay evidence, Opus review and CI separately for each batch. Keep PRs scoped to issues and avoid duplicate full builds on this machine.
+
 ## Enforcement checkpoint
 
 ### Engine and provider ownership · 2026-12-14
