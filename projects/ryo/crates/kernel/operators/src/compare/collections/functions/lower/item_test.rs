@@ -17,8 +17,10 @@ fn domain_functions_service_test_succeeds() {
 
 #[test]
 fn function_contract() {
+    let kit = instrumentation::recording::Recorder::default();
     crate::cases::check_function(
-        &super::item::LowerItem,
+        &super::factory::new(&kit),
+        &kit,
         crate::Function::Lower,
         &crate::cases::ScalarCase::Text {
             operands: &[b"Todo_LISTS"],

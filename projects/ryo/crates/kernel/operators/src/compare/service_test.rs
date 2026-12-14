@@ -1,5 +1,6 @@
 //! Literal binding across original scalar domains.
 use super::service::{CompareService, holds};
+use crate::compare::interface::ScalarDispatchServicePort as _;
 use crate::{Compare as _, Function, OperatorFault, PredicateOutcome};
 use instrumentation::Off;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
@@ -586,11 +587,8 @@ fn binding_reports_the_compiler_call_to_the_root_recorder() {
 /// Keep the same pattern spelling but give it two different matching semantics.
 struct DynamicSelection(crate::FunctionItems);
 
-impl<Owner> crate::ScalarSelection<Owner> for DynamicSelection
-where
-    crate::FunctionItems: crate::ScalarSelection<Owner>,
-{
-    fn select(&self, function: Function) -> crate::ScalarFunction<Owner> {
+impl crate::ScalarSelectionServicePort for DynamicSelection {
+    fn select(&self, function: Function) -> Function {
         self.0.select(if function == Function::StartsWith {
             Function::Matches
         } else {
@@ -633,46 +631,38 @@ fn remapped_regex_and_glob_do_not_share_dynamic_pattern_answers() {
     assert_eq!(bank.dynamic_local.len(), 2);
 }
 
-/// Substitute an observable callback while retaining the glob-list calling convention.
-struct ProbeGlobList(crate::FunctionItems);
-
-impl<Owner> crate::ScalarSelection<Owner> for ProbeGlobList
-where
-    crate::FunctionItems: crate::ScalarSelection<Owner>,
-{
-    fn select(&self, function: Function) -> crate::ScalarFunction<Owner> {
-        use super::collections::functions::interface::{FunctionOperation, PredicateInput};
-        let mut item = self.0.select(function);
-        if function == Function::GlobAny {
-            item.operation = FunctionOperation::Predicate(|_, input| {
-                assert!(matches!(input, PredicateInput::Alternatives([rust, python])
-                    if rust.as_ref() == "*.rs" && python.as_ref() == "*.py"));
-                Err(OperatorFault::NotRun)
-            });
-        }
-        item
+/// Observe list selection independently of the installed recorder.
+struct ProbeGlobList<'a>(&'a std::cell::Cell<usize>);
+impl crate::ScalarSelectionServicePort for ProbeGlobList<'_> {
+    fn select(&self, function: Function) -> Function {
+        assert_eq!(function, Function::GlobAny);
+        self.0.set(self.0.get() + 1);
+        function
     }
 }
 
 #[test]
-fn glob_list_enters_the_selected_callback_and_scalar_binders_reject_lists() {
-    use super::collections::functions::interface::{FunctionOperation, PredicateInput};
-    let compare = CompareService::new(ProbeGlobList(crate::FunctionItems::all()), Off);
+fn glob_list_enters_the_selected_member_once_and_scalar_binders_reject_lists() {
+    use super::collections::functions::interface::{FunctionInput, PredicateInput};
+    let calls = std::cell::Cell::new(0);
+    let compare = CompareService::new(ProbeGlobList(&calls), Off);
     let patterns = ["*.rs".to_owned().into(), "*.py".to_owned().into()];
-    assert!(matches!(
-        compare.bind_globs(&patterns),
-        Err(OperatorFault::NotRun)
-    ));
+    let bound = compare.bind_globs(&patterns).expect("two alternatives");
+    assert_eq!(calls.get(), 1);
+    for (text, expected) in [
+        ("lib.rs", PredicateOutcome::Holds),
+        ("lib.py", PredicateOutcome::Holds),
+        ("lib.c", PredicateOutcome::Fails),
+    ] {
+        assert_eq!(holds(&bound, text.as_bytes().into()), expected);
+    }
 
     let functions = super::service::ScalarFunctions::new(crate::FunctionItems::all(), Off);
-    let item = functions
-        .scalar_function(Function::StartsWith)
-        .expect("registered predicate");
-    let FunctionOperation::Predicate(bind) = item.operation else {
-        panic!("starts_with must be a scalar predicate");
-    };
     assert!(matches!(
-        bind(&functions, PredicateInput::Alternatives(&patterns)),
+        functions.apply(
+            Function::StartsWith,
+            FunctionInput::Bind(PredicateInput::Alternatives(&patterns))
+        ),
         Err(OperatorFault::WrongBinding)
     ));
 }

@@ -26,79 +26,134 @@ pub fn expression(expression: &SharedExpression) -> &PlanExpression {
 use super::collections::functions::{
     self,
     interface::{
-        FunctionKind, FunctionOperation, FunctionsItem as _, PredicateInput, PredicateMode,
-        ScalarFunction, ScalarSelection, WriteText,
+        FunctionInput, FunctionKind, FunctionResult, FunctionsItem as _, PredicateInput,
+        PredicateMode,
     },
 };
-use super::collections::functions::{
-    ends_with, float_text_gte, integer_successor, natural_lt, numeric_gte, starts_with,
-};
 use super::types::{BoundComparison, BoundPredicate};
-use crate::compare::interface::Compare;
+use crate::compare::interface::{
+    BoundPredicateServicePort as _, Compare, ScalarDispatchServicePort, ScalarSelectionServicePort,
+};
 use crate::compare::types::Function;
 use crate::compare::types::{LiteralText, PredicateOutcome};
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
 use ryo_symbols::TextBytes;
 
-/// Keep passive capability lookup and the root's executable collection in lockstep.
+/// The standard scalar selection preserves every authored function.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct FunctionItems;
+impl FunctionItems {
+    /// Select the complete standard vocabulary.
+    #[must_use]
+    pub const fn all() -> Self {
+        Self
+    }
+}
+impl ScalarSelectionServicePort for FunctionItems {
+    fn select(&self, function: Function) -> Function {
+        function
+    }
+}
+
+/// Match the typed vocabulary exhaustively for planning and execution.
 macro_rules! scalar_items {
-    ($( $name:ident => $module:ident, $item:ident; )+) => {
-        /// Typed function instances owned by the worker.
-        #[derive(Clone, Debug)]
-        pub struct FunctionItems {
-            $(#[doc = stringify!($name)] $module: functions::$module::item::$item,)+
-        }
-        impl FunctionItems {
-            /// Assemble the closed vocabulary once alongside the observer.
-            #[must_use]
-            pub const fn all() -> Self {
-                Self { $($module: functions::$module::item::$item,)+ }
-            }
-        }
-        impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments> ScalarSelection<Owner> for FunctionItems {
-            fn select(&self, function: Function) -> ScalarFunction<Owner> {
-                match function {
-                    $(Function::$name => ScalarFunction {
-                        name: functions::$module::item::$item::NAME,
-                        operation: self.$module.operation(),
-                        point: functions::$module::item::$item::POINT,
-                    },)+
+    ($( $name:ident => $module:ident, $kind:ident, $mode:ident; )+) => {
+        macro_rules! dispatch {
+            ($owner:expr, $selected:expr, $input:expr) => {
+                match $selected {
+                    $(Function::$name => functions::$module::factory::new($owner).apply($input),)+
                 }
-            }
+            };
         }
         impl From<Function> for PredicateMode {
             fn from(function: Function) -> Self {
-                match function {
-                    $(Function::$name => functions::$module::item::$item::MODE,)+
-                }
+                match function { $(Function::$name => Self::$mode,)+ }
             }
         }
-        /// Select the capability without constructing a callback or instruments.
         impl From<Function> for FunctionKind {
             fn from(function: Function) -> Self {
-                match function {
-                    $(Function::$name => functions::$module::item::$item::KIND,)+
-                }
+                match function { $(Function::$name => Self::$kind,)+ }
             }
         }
     };
 }
 scalar_items! {
-    Camel => camel, CamelItem;
-    Concat => concat, ConcatItem;
-    EndsWith => ends_with, EndsWithItem;
-    FloatTextGreaterOrEqual => float_text_gte, FloatTextGreaterOrEqualItem;
-    GlobAny => glob_any, GlobAnyItem;
-    IntegerSuccessor => integer_successor, IntegerSuccessorItem;
-    Kebab => kebab, KebabItem;
-    Lower => lower, LowerItem;
-    Matches => matches, MatchesItem;
-    NaturalLess => natural_lt, NaturalLessItem;
-    NumericGreaterOrEqual => numeric_gte, NumericGreaterOrEqualItem;
-    Pascal => pascal, PascalItem;
-    Snake => snake, SnakeItem;
-    StartsWith => starts_with, StartsWithItem;
+    Camel => camel, MakeText, Direct;
+    Concat => concat, MakeText, Direct;
+    EndsWith => ends_with, Predicate, Direct;
+    FloatTextGreaterOrEqual => float_text_gte, Predicate, TextOnly;
+    GlobAny => glob_any, Predicate, Patterns;
+    IntegerSuccessor => integer_successor, Predicate, Direct;
+    Kebab => kebab, MakeText, Direct;
+    Lower => lower, MakeText, Direct;
+    Matches => matches, Predicate, Pattern;
+    NaturalLess => natural_lt, Predicate, Direct;
+    NumericGreaterOrEqual => numeric_gte, Predicate, Direct;
+    Pascal => pascal, MakeText, Direct;
+    Snake => snake, MakeText, Direct;
+    StartsWith => starts_with, Predicate, Direct;
+}
+impl<I: Instruments, Fns: ScalarSelectionServicePort> ScalarDispatchServicePort
+    for ScalarFunctions<I, Fns>
+{
+    fn apply(
+        &self,
+        selected: Function,
+        input: FunctionInput<'_>,
+    ) -> Result<FunctionResult, OperatorFault> {
+        dispatch!(self, selected, input)
+    }
+    /// Check the selected function against the authored calling convention.
+    fn scalar_function(&self, function: Function) -> Result<Function, OperatorFault> {
+        let item = self.items.select(function);
+        // GlobAny accepts a list. Binding, stopping and row evaluation must agree
+        // on that calling convention even when both functions yield predicates.
+        if PredicateMode::from(function) == PredicateMode::Patterns
+            && PredicateMode::from(item) != PredicateMode::Patterns
+        {
+            return Err(OperatorFault::WrongBinding);
+        }
+        if FunctionKind::from(function) != FunctionKind::from(item) {
+            return Err(OperatorFault::WrongBinding);
+        }
+        Ok(item)
+    }
+    /// Compile a scalar comparison with a right operand already resolved to bytes.
+    fn bind_literal(
+        &self,
+        function: Function,
+        bytes: TextBytes<'_>,
+    ) -> Result<BoundComparison, OperatorFault> {
+        self.prepare(
+            self.scalar_function(function)?,
+            PredicateInput::Single(bytes),
+        )
+    }
+    /// Only predicates admit a fixed right operand.
+    fn prepare(
+        &self,
+        selected: Function,
+        input: PredicateInput<'_>,
+    ) -> Result<BoundComparison, OperatorFault> {
+        match self.apply(selected, FunctionInput::Bind(input))? {
+            FunctionResult::Bound(comparison) => Ok(comparison),
+            FunctionResult::Written => Err(OperatorFault::WrongTest),
+        }
+    }
+    /// Write into the caller's scratch storage.
+    fn write(
+        &self,
+        selected: Function,
+        values: &[TextBytes<'_>],
+        scratch: &mut super::types::MadeText,
+    ) -> Result<(), OperatorFault> {
+        match self.apply(selected, FunctionInput::Write(values, scratch))? {
+            FunctionResult::Written => Ok(()),
+            FunctionResult::Bound(_) => Err(OperatorFault::WrongBinding),
+        }
+    }
 }
 /// Primitive scalar bindings and text writers selected for a worker or stop evaluation.
 #[derive(Clone, Debug)]
@@ -118,7 +173,7 @@ impl<I: Instruments, Fns>
         &self.instruments
     }
 }
-impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
+impl<I: Instruments, Fns: ScalarSelectionServicePort> ScalarFunctions<I, Fns> {
     /// Install the composition root's scalar instrumentation.
     pub(crate) const fn new(items: Fns, instruments: I) -> Self {
         Self { items, instruments }
@@ -127,57 +182,10 @@ impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
     pub(crate) const fn instruments(&self) -> &I {
         &self.instruments
     }
-    /// Instantiate the selected callback for the composition root's kit.
-    pub(crate) fn scalar_function(
-        &self,
-        function: Function,
-    ) -> Result<ScalarFunction<Self>, OperatorFault>
-    where
-        I: Instruments,
-    {
-        let item = self.items.select(function);
-        // GlobAny accepts a list. Binding, stopping and row evaluation must agree
-        // on that calling convention even when both callbacks yield predicates.
-        if PredicateMode::from(function) == PredicateMode::Patterns
-            && PredicateMode::from(item.name) != PredicateMode::Patterns
-        {
-            return Err(OperatorFault::WrongBinding);
-        }
-        match (FunctionKind::from(function), &item.operation) {
-            (FunctionKind::Predicate, FunctionOperation::Predicate(_))
-            | (FunctionKind::MakeText, FunctionOperation::MakeText(_)) => Ok(item),
-            _ => Err(OperatorFault::WrongBinding),
-        }
-    }
-    /// Compile a scalar comparison with a right operand already resolved to bytes.
-    pub(crate) fn bind_literal(
-        &self,
-        function: Function,
-        bytes: TextBytes<'_>,
-    ) -> Result<BoundComparison, OperatorFault>
-    where
-        I: Instruments,
-    {
-        self.prepare(&self.scalar_function(function)?.operation, bytes)
-    }
-    /// Only predicates admit a fixed right operand.
-    fn prepare(
-        &self,
-        operation: &FunctionOperation<Self>,
-        bytes: TextBytes<'_>,
-    ) -> Result<BoundComparison, OperatorFault>
-    where
-        I: Instruments,
-    {
-        match operation {
-            FunctionOperation::Predicate(bind) => bind(self, PredicateInput::Single(bytes)),
-            FunctionOperation::MakeText(_) => Err(OperatorFault::WrongTest),
-        }
-    }
     /// Apply a text-producing scalar function after all operands have been evaluated.
     pub(crate) fn make_text(
         &self,
-        write: WriteText<Self>,
+        selected: Function,
         values: &[ScalarCell],
         res: &mut impl ScalarWords,
     ) -> Result<ScalarCell, OperatorFault>
@@ -186,8 +194,8 @@ impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
     {
         let mut scratch = super::types::MadeText::default();
         if let [value] = values[..] {
-            write(
-                self,
+            self.write(
+                selected,
                 &[spelling(value, res).0.as_ref().into()],
                 &mut scratch,
             )?;
@@ -200,7 +208,7 @@ impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
                 .iter()
                 .map(|piece| piece.as_slice().into())
                 .collect::<Vec<_>>();
-            write(self, &inputs, &mut scratch)?;
+            self.write(selected, &inputs, &mut scratch)?;
         }
         Ok(ScalarCell(
             CellKind::Symbol,
@@ -273,13 +281,13 @@ impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
                     values.push(self.evaluate_file(argument, file, res)?);
                 }
                 let item = self.scalar_function(*function)?;
-                match item.operation {
-                    FunctionOperation::MakeText(write) => self.make_text(write, &values, res)?,
-                    FunctionOperation::Predicate(_) => {
+                match FunctionKind::from(item) {
+                    FunctionKind::MakeText => self.make_text(item, &values, res)?,
+                    FunctionKind::Predicate => {
                         let [left, right] = values[..] else {
                             return Err(OperatorFault::WrongBinding);
                         };
-                        if PredicateMode::from(item.name) == PredicateMode::TextOnly
+                        if PredicateMode::from(item) == PredicateMode::TextOnly
                             && spelling_id(right).is_none()
                         {
                             return Ok(ScalarCell::from(false));
@@ -404,13 +412,13 @@ impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
                     values.push(self.evaluate_row_pure(argument, columns, rows, res)?);
                 }
                 let item = self.scalar_function(*function)?;
-                match item.operation {
-                    FunctionOperation::MakeText(write) => self.make_text(write, &values, res)?,
-                    FunctionOperation::Predicate(_) => {
+                match FunctionKind::from(item) {
+                    FunctionKind::MakeText => self.make_text(item, &values, res)?,
+                    FunctionKind::Predicate => {
                         let [left, right] = values[..] else {
                             return Err(OperatorFault::WrongBinding);
                         };
-                        if PredicateMode::from(item.name) == PredicateMode::TextOnly
+                        if PredicateMode::from(item) == PredicateMode::TextOnly
                             && spelling_id(right).is_none()
                         {
                             return Ok(ScalarCell::from(false));
@@ -470,7 +478,7 @@ impl<I, Fns> functions::interface::ScalarBindings for CompareService<I, Fns> {
 impl<I, Fns> functions::interface::ScalarFamily for CompareService<I, Fns> {
     type Selection = Fns;
 }
-impl<I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>>> CompareService<I, Fns> {
+impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
     /// Use the selected instrumentation for binding. Row evaluation remains unobserved.
     pub const fn new(items: Fns, instruments: I) -> Self {
         Self {
@@ -502,28 +510,30 @@ impl<I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>>> CompareServi
         )
     }
 }
-impl<I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>>> Compare
-    for CompareService<I, Fns>
-{
+impl<I: Instruments, Fns: ScalarSelectionServicePort> Compare for CompareService<I, Fns> {
     fn bind(
         &self,
         function: Function,
         right: TextBytes<'_>,
     ) -> Result<BoundComparison, OperatorFault> {
         let item = self.functions.scalar_function(function)?;
-        let start = self.functions.instruments().enter(item.point.into());
-        let result = self.functions.prepare(&item.operation, right);
+        let start = self
+            .functions
+            .instruments()
+            .enter(crate::run::types::OperatorsPoint::Bind(item).into());
+        let result = self.functions.prepare(item, PredicateInput::Single(right));
         self.functions.instruments().leave(start, &[]);
         result
     }
     fn bind_globs(&self, patterns: &[LiteralText]) -> Result<BoundComparison, OperatorFault> {
         let item = self.functions.scalar_function(Function::GlobAny)?;
-        let FunctionOperation::Predicate(bind) = item.operation else {
-            return Err(OperatorFault::WrongBinding);
-        };
-        self.functions.instruments().measure(item.point.into(), || {
-            bind(&self.functions, PredicateInput::Alternatives(patterns))
-        })
+        self.functions.instruments().measure(
+            crate::run::types::OperatorsPoint::Bind(item).into(),
+            || {
+                self.functions
+                    .prepare(item, PredicateInput::Alternatives(patterns))
+            },
+        )
     }
 }
 
@@ -532,24 +542,16 @@ impl<I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>>> Compare
 pub fn holds(comparison: &BoundComparison, text: TextBytes<'_>) -> PredicateOutcome {
     let bytes = <&[u8]>::from(text);
     let answer = match comparison.as_ref() {
-        BoundPredicate::Prefix(right) => return starts_with::item::holds(text, right),
-        BoundPredicate::Suffix(right) => return ends_with::item::holds(text, right),
+        BoundPredicate::Prefix(right) => return right.test(text),
+        BoundPredicate::Suffix(right) => return right.test(text),
         BoundPredicate::Regex(regex) => regex.is_match(bytes),
         BoundPredicate::Globs(program) => {
             return crate::compare::concepts::glob_matching::service::holds(program, text);
         }
-        BoundPredicate::Natural(right) => natural_lt::item::order(
-            super::types::ScalarText(&String::from_utf8_lossy(bytes)),
-            super::types::ScalarText(right.as_ref()),
-        )
-        .is_lt(),
-        BoundPredicate::Numeric(right) => {
-            matches!((numeric_gte::item::number(text),right),(Some(left),Some(right)) if left>=*right)
-        }
-        BoundPredicate::Finite(right) => {
-            matches!((float_text_gte::item::number(text),right),(Some(left),Some(right)) if left>=*right)
-        }
-        BoundPredicate::Successor(right) => return integer_successor::item::holds(text, *right),
+        BoundPredicate::Natural(right) => return right.test(text),
+        BoundPredicate::Numeric(right) => return right.test(text),
+        BoundPredicate::Finite(right) => return right.test(text),
+        BoundPredicate::Successor(right) => return right.test(text),
     };
     if answer {
         PredicateOutcome::Holds

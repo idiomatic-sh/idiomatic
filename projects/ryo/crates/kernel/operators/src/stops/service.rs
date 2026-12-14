@@ -22,7 +22,7 @@ use crate::stops::concepts::sets::service::{
 use crate::stops::interface::Stops;
 use crate::stops::types::StopAnswer;
 
-use crate::compare::collections::functions::interface::ScalarSelection;
+use crate::compare::interface::ScalarSelectionServicePort;
 use crate::compare::service::ScalarFunctions;
 use instrumentation::Instruments;
 use ryo_table::{CellWord, Tables};
@@ -49,7 +49,7 @@ pub struct StopsService<I, Fns = crate::compare::service::FunctionItems> {
     /// Observer supplied by the composition root.
     functions: ScalarFunctions<I, Fns>,
 }
-impl<I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>>>
+impl<I: Instruments, Fns: ScalarSelectionServicePort>
     crate::operator_catalog::concepts::observation::interface::OperationInstruments
     for StopsService<I, Fns>
 {
@@ -63,7 +63,7 @@ impl<I, Fns> crate::compare::collections::functions::interface::ScalarFamily
 {
     type Selection = Fns;
 }
-impl<I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>>> StopsService<I, Fns> {
+impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
     /// Observe each stop decision through the same worker recorder.
     pub fn new(items: Fns, instruments: I) -> Self {
         Self {
@@ -622,8 +622,8 @@ impl<I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>>> StopsService
         }
     }
 }
-impl<S: Tables, I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>> + Send + Sync>
-    Stops<S> for StopsService<I, Fns>
+impl<S: Tables, I: Instruments, Fns: ScalarSelectionServicePort + Send + Sync> Stops<S>
+    for StopsService<I, Fns>
 {
     fn stopped<P, R>(
         &self,

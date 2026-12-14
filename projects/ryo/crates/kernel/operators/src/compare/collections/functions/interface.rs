@@ -1,14 +1,6 @@
 //! The executable contract for a scalar function selected by the query.
 use crate::compare::types::{BoundComparison, Function};
 use crate::operator_catalog::errors::OperatorFault;
-use crate::run::types::OperatorsPoint;
-
-/// A function that writes the spelling produced by a query call.
-pub(crate) type WriteText<Owner> = fn(
-    &Owner,
-    &[ryo_symbols::TextBytes<'_>],
-    &mut crate::compare::types::MadeText,
-) -> Result<(), OperatorFault>;
 
 /// Borrowed argument of the selected predicate binder.
 pub(crate) enum PredicateInput<'a> {
@@ -18,13 +10,24 @@ pub(crate) enum PredicateInput<'a> {
     Alternatives(&'a [crate::compare::types::LiteralText]),
 }
 
-/// The typed capability supplied by a predicate or a text-making function.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum FunctionOperation<Owner> {
-    /// Compile the right operand once before testing subjects.
-    Predicate(fn(&Owner, PredicateInput<'_>) -> Result<BoundComparison, OperatorFault>),
-    /// Write the evaluated arguments to the worker's scratch buffer.
-    MakeText(WriteText<Owner>),
+/// Operands of a scalar call after resolving the query's names.
+pub(crate) enum FunctionInput<'a> {
+    /// Prepare the right side of a comparison.
+    Bind(PredicateInput<'a>),
+    /// Render the complete operand sequence into reusable storage.
+    Write(
+        &'a [ryo_symbols::TextBytes<'a>],
+        &'a mut crate::compare::types::MadeText,
+    ),
+}
+
+/// Effect of the requested scalar operation.
+#[derive(Debug)]
+pub(crate) enum FunctionResult {
+    /// Prepared comparison for subsequent rows.
+    Bound(BoundComparison),
+    /// The requested bytes are now in the supplied buffer.
+    Written,
 }
 
 /// The input and caching rules of the implementation selected for a predicate.
@@ -40,20 +43,10 @@ pub(crate) enum PredicateMode {
     Patterns,
 }
 
-/// Each query function supplies its own registration and implementation.
+/// Each query function implements the same call contract.
 pub(crate) trait FunctionsItem {
-    /// Typed identifier supplied by the lowered query.
-    const NAME: Function;
-    /// Additional calling convention beyond the static predicate or text result kind.
-    const MODE: PredicateMode = PredicateMode::Direct;
-    /// Whether a call produces a flag or text, available without constructing a service.
-    const KIND: FunctionKind;
-    /// Instantiate the operation for the root's selected instrumentation type.
-    fn operation<Owner>(&self) -> FunctionOperation<Owner>
-    where
-        Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments;
-    /// Point recorded when the caller binds this function.
-    const POINT: OperatorsPoint;
+    /// Evaluate with the observer chosen at construction.
+    fn apply(&self, input: FunctionInput<'_>) -> Result<FunctionResult, OperatorFault>;
 }
 
 /// Scalar capabilities used during static plan preparation.
@@ -63,79 +56,6 @@ pub(crate) enum FunctionKind {
     Predicate,
     /// Writes a derived spelling.
     MakeText,
-}
-
-/// Declare the actual production operation and its static capability together at the item.
-macro_rules! scalar_operation {
-    (Predicate(|$right:ident| $work:block)) => {
-        scalar_operation!(Predicate(|functions, $right| $work));
-    };
-    (Predicate(|$owner:ident, $right:ident| $work:block)) => {
-        scalar_operation!(Patterns(|$owner, input| {
-            let super::super::interface::PredicateInput::Single($right) = input else {
-                return Err(crate::operator_catalog::errors::OperatorFault::WrongBinding);
-            };
-            $work
-        }));
-    };
-    (Patterns(|$owner:ident, $right:ident| $work:block)) => {
-        const KIND: super::super::interface::FunctionKind =
-            super::super::interface::FunctionKind::Predicate;
-        fn operation<Owner>(&self) -> super::super::interface::FunctionOperation<Owner>
-        where
-            Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments,
-        {
-            super::super::interface::FunctionOperation::Predicate(|$owner, $right| {
-                instrumentation::Instruments::measure($owner.operation_observer(),
-                    concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
-                    || $work,
-                )
-            })
-        }
-    };
-    (MakeText(|$operands:ident, $scratch:ident| $work:block)) => {
-        const KIND: super::super::interface::FunctionKind =
-            super::super::interface::FunctionKind::MakeText;
-        fn operation<Owner>(&self) -> super::super::interface::FunctionOperation<Owner>
-        where
-            Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments,
-        {
-            super::super::interface::FunctionOperation::MakeText(
-                |functions, $operands, $scratch| {
-                    instrumentation::Instruments::measure(functions.operation_observer(),
-                        concat!(module_path!(), stringify!(::), stringify!(write)).into(),
-                        || $work,
-                    )
-                },
-            )
-        }
-    };
-}
-
-/// One entry in the closed scalar vocabulary.
-#[derive(Debug)]
-pub struct ScalarFunction<Owner> {
-    /// Function identifier passed to an injected binder.
-    pub(crate) name: Function,
-    /// The capability supplied by the function's owner.
-    pub(crate) operation: FunctionOperation<Owner>,
-    /// Identifies this function in binding observations.
-    pub(crate) point: OperatorsPoint,
-}
-
-/// A deterministic remapping of the closed scalar vocabulary.
-///
-/// Outside implementations can select existing operations through [`crate::FunctionItems`].
-/// The callback representation stays private. The composition root supplies clones of one
-/// configured selection to the binder and stop policy. The kernels inherit the binder’s mapping. Cloning must preserve its
-/// mapping for the worker lifetime, including any shared dependencies. Query spelling,
-/// identity and result kind are fixed by the protocol. Instrumentation names the implementation
-/// that actually ran, even when its name differs from the query spelling. A glob list
-/// requires a callback that accepts several alternatives. A single pattern can also
-/// use that callback.
-pub trait ScalarSelection<Owner> {
-    /// Borrow the selected item to obtain its registered operation.
-    fn select(&self, function: Function) -> ScalarFunction<Owner>;
 }
 
 /// Matches the scalar selection type across the binder, evaluator and stop policy.

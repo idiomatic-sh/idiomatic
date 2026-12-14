@@ -25,4 +25,22 @@ let call = OperatorCall::Union(UnionArguments {
 });
 assert_eq!(catalog.name(&call), OperatorName::Union);
 assert_eq!(catalog.inputs(&call), StepInputs(vec![first, second]));
+
+use ryo_operators::{Compare, CompareService, Function, PredicateOutcome, ScalarSelectionServicePort};
+struct UseSuffix;
+impl ScalarSelectionServicePort for UseSuffix {
+    fn select(&self, function: Function) -> Function {
+        match function {
+            Function::StartsWith => Function::EndsWith,
+            other => other,
+        }
+    }
+}
+
+let compare = CompareService::new(UseSuffix, instrumentation::Off);
+let test = compare.bind(Function::StartsWith, b".rs".as_slice().into()).unwrap();
+assert_eq!(
+    ryo_operators::compare::service::holds(&test, b"lib.rs".as_slice().into()),
+    PredicateOutcome::Holds
+);
 ```

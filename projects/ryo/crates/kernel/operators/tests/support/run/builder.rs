@@ -267,7 +267,7 @@ pub(crate) fn with_selection<'plan, I, Fns>(
 ) -> Result<Work<I, Fns>, ops::OperatorFault>
 where
     I: Instruments,
-    Fns: ops::ScalarSelection<ops::compare::service::ScalarFunctions<I, Fns>> + Clone + Send + Sync,
+    Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
 {
     use ops::{prepare::service as preparing, run::service as running};
     let mut logical = preparing::logical_program();
@@ -388,7 +388,7 @@ pub(crate) fn execute<I, Fns>(
 ) -> Result<ops::NodeTable<TestTable>, ops::OperatorFault>
 where
     I: Instruments,
-    Fns: ops::ScalarSelection<ops::compare::service::ScalarFunctions<I, Fns>> + Clone + Send + Sync,
+    Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
 {
     at(work, work.node)
 }
@@ -399,7 +399,7 @@ pub(crate) fn at<I, Fns>(
 ) -> Result<ops::NodeTable<TestTable>, ops::OperatorFault>
 where
     I: Instruments,
-    Fns: ops::ScalarSelection<ops::compare::service::ScalarFunctions<I, Fns>> + Clone + Send + Sync,
+    Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
 {
     work.driver.run(
         &work.plan,

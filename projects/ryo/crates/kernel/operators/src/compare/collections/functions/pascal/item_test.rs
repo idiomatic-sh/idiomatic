@@ -53,8 +53,10 @@ fn domain_functions_service_test_succeeds() {
 
 #[test]
 fn function_contract() {
+    let kit = instrumentation::recording::Recorder::default();
     crate::cases::check_function(
-        &super::item::PascalItem,
+        &super::factory::new(&kit),
+        &kit,
         crate::Function::Pascal,
         &crate::cases::ScalarCase::Text {
             operands: &[b"todo_lists"],

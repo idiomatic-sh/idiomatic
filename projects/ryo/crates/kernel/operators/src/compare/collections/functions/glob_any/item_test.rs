@@ -1,6 +1,4 @@
 //! Historical scalar inputs retained against the selected build-139 executor.
-use super::item::GlobAnyItem;
-use crate::compare::collections::functions::interface::FunctionsItem as _;
 use crate::compare::service::{CompareService, holds};
 use crate::{Compare as _, PredicateOutcome};
 use instrumentation::Off;
@@ -89,7 +87,7 @@ fn matching_fixtures_contract_rows() {
         ),
     ] {
         let bound = compare
-            .bind(GlobAnyItem::NAME, right.as_bytes().into())
+            .bind(crate::Function::GlobAny, right.as_bytes().into())
             .expect("captured literal binds");
         let actual = holds(&bound, left.as_bytes().into());
         crate::cases::check(
@@ -125,7 +123,7 @@ fn matching_use_case_test_rows() {
         ),
     ] {
         let bound = compare
-            .bind(GlobAnyItem::NAME, right.as_bytes().into())
+            .bind(crate::Function::GlobAny, right.as_bytes().into())
             .expect("captured literal binds");
         let actual = holds(&bound, left.as_bytes().into());
         crate::cases::check(
@@ -220,7 +218,7 @@ fn domain_comparing_collections_comparisons_glob_item_test_rows() {
         ),
     ] {
         let bound = compare
-            .bind(GlobAnyItem::NAME, right.as_bytes().into())
+            .bind(crate::Function::GlobAny, right.as_bytes().into())
             .expect("captured literal binds");
         let actual = holds(&bound, left.as_bytes().into());
         crate::cases::check(
@@ -234,8 +232,10 @@ fn domain_comparing_collections_comparisons_glob_item_test_rows() {
 
 #[test]
 fn function_contract() {
+    let kit = instrumentation::recording::Recorder::default();
     crate::cases::check_function(
-        &GlobAnyItem,
+        &super::factory::new(&kit),
+        &kit,
         crate::Function::GlobAny,
         &crate::cases::ScalarCase::Predicate {
             right: b"src/*.rs",
@@ -249,7 +249,10 @@ fn function_contract() {
 fn bound_glob_reuses_unicode_classes_across_subjects() {
     let compare = CompareService::new(crate::FunctionItems::all(), Off);
     let bound = compare
-        .bind(GlobAnyItem::NAME, "*a[è-ê][!😀-😂]".as_bytes().into())
+        .bind(
+            crate::Function::GlobAny,
+            "*a[è-ê][!😀-😂]".as_bytes().into(),
+        )
         .expect("Unicode class pattern binds");
     for (subject, expected) in [
         ("aé中", PredicateOutcome::Holds),

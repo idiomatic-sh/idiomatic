@@ -475,11 +475,8 @@ fn replacement() -> SuffixInsteadOfPrefix {
     }
 }
 
-impl<Owner> ops::ScalarSelection<Owner> for SuffixInsteadOfPrefix
-where
-    ops::FunctionItems: ops::ScalarSelection<Owner>,
-{
-    fn select(&self, function: ops::Function) -> ops::ScalarFunction<Owner> {
+impl ops::ScalarSelectionServicePort for SuffixInsteadOfPrefix {
+    fn select(&self, function: ops::Function) -> ops::Function {
         use ops::Function;
         let _previous = self.selections.fetch_add(1, Ordering::Relaxed);
         self.functions.select(if function == Function::StartsWith {
@@ -512,11 +509,8 @@ fn selected_scalar_implementation_changes_the_predicate_result() {
 
 #[derive(Clone)]
 struct WrongKind(ops::FunctionItems);
-impl<Owner> ops::ScalarSelection<Owner> for WrongKind
-where
-    ops::FunctionItems: ops::ScalarSelection<Owner>,
-{
-    fn select(&self, function: ops::Function) -> ops::ScalarFunction<Owner> {
+impl ops::ScalarSelectionServicePort for WrongKind {
+    fn select(&self, function: ops::Function) -> ops::Function {
         self.0.select(if function == ops::Function::StartsWith {
             ops::Function::Lower
         } else {
@@ -562,10 +556,7 @@ fn scalar_work<Fns>(
     items: Fns,
 ) -> builder::Work<Off, Fns>
 where
-    Fns: ops::ScalarSelection<ops::compare::service::ScalarFunctions<Off, Fns>>
-        + Clone
-        + Send
-        + Sync,
+    Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
 {
     predicate_work(ops::Function::StartsWith, subject, right, items)
 }
@@ -577,10 +568,7 @@ fn predicate_work<Fns>(
     items: Fns,
 ) -> builder::Work<Off, Fns>
 where
-    Fns: ops::ScalarSelection<ops::compare::service::ScalarFunctions<Off, Fns>>
-        + Clone
-        + Send
-        + Sync,
+    Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
 {
     use ryo_symbols::{Dictionaries as _, DictionaryFactory, FrozenDictionary, Intern as _};
     let condition = ops::PlanExpression::Call(ops::FunctionCall {
@@ -676,11 +664,8 @@ fn selected_predicate_is_bound_during_preparation() {
 
 #[derive(Clone)]
 struct PatternChain(ops::FunctionItems, Arc<AtomicUsize>);
-impl<Owner> ops::ScalarSelection<Owner> for PatternChain
-where
-    ops::FunctionItems: ops::ScalarSelection<Owner>,
-{
-    fn select(&self, function: ops::Function) -> ops::ScalarFunction<Owner> {
+impl ops::ScalarSelectionServicePort for PatternChain {
+    fn select(&self, function: ops::Function) -> ops::Function {
         use ops::Function;
         if function == Function::GlobAny {
             let _previous = self.1.fetch_add(1, Ordering::Relaxed);
