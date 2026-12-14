@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Share the Rust worker decoder across parsing and file readers · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [24d07fe92](https://github.com/idiomatic-sh/idiomatic/commit/24d07fe92) on [#959](https://github.com/idiomatic-sh/idiomatic/pull/959). One decoder selection supplies number spelling and precision, strings, shapes and module paths. The worker shares it at construction. Numeric rows stream in syntax order. The established NumberWriter.numeric_literal_rows point and replay expectations remain intact. |
+| Proof | Opus flagged independent decoder selections. A worker swap now checks the tree spelling, exactness, string value and unchanged integer. Separate shape and module-note tests use the same production factories. The provider suite passed 109 tests, formatting and strict Clippy. All 85 selected operations passed the replay audit and wrong-answer controls on the final production code before the last two test-only changes. |
+| Limits | Internal fixtures may substitute a failing parser. The production worker binds the selection. The test-double change is private to Rust. Two direct selections of RustShapesService and FactExtractionService in the Rust factory still need component factories. The role check also matched NumericLiteralsService in unchanged Python code. |
+| Workspace | TM found 8,952 violations (38 net cleared since #959, 6,299 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 41 findings and added 3. Suppressions moved from 30 to 30. |
+| Remote | [#959 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49403001508) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+
 ### Remove duplicate relation API paths · 2026-12-14
 
 | Evidence | Result |
