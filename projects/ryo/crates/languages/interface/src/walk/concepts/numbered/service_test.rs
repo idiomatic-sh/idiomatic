@@ -491,7 +491,7 @@ fn test_visit(path: &str, file: u32, naming: LanguageNaming) -> VisitRequest<'_>
 }
 
 #[test]
-fn duplicate_visit_fails_once_and_the_reader_can_be_reused() {
+fn rejects_duplicate_visit_and_reuses_the_reader() {
     let kit = Recorder::default();
     let resets = Arc::new(AtomicUsize::new(usize::MAX));
     let seen = Arc::clone(&resets);
