@@ -1,5 +1,5 @@
 description = "Each item's `item_test.rs` runs the collection's shared cases, `contract::check`, when the collection has a `fixtures/contract.rs`."
-why = "A collection is N implementations of one shape, so every item runs the cases the collection states once, as an adapter runs its port's contract; the item's own cases come beside them. A collection with no `fixtures/contract.rs` has no shared cases and its items state their own (`unit-cases`). The active succeeds test calls the checker directly or runs the subject through run(CASES, Word::Succeeds, subject) or its Ok-wrapped closure. The call is recognised as a written path call, `…::contract::check(..)` or `check_with(..)`, or a call of the name a file imports that as; a call through a re-export is not seen."
+why = "A collection is N implementations of one shape, so every item runs the cases the collection states once, as an adapter runs its port's contract; the item's own cases come beside them. A collection with no `fixtures/contract.rs` has no shared cases and its items state their own (`unit-cases`). The top-level succeeds test must run unconditionally under cfg(test). It calls the checker directly or runs the subject through run(CASES, Word::Succeeds, subject) or its Ok-wrapped closure. The call is recognised as a written path call, `…::contract::check(..)` or `check_with(..)`, or a call of the name a file imports that as; a call through a re-export is not seen."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -10,7 +10,7 @@ let contract-keys = project(from=contracts, columns=["root", "collection"]);
 let required = select l."file" as "file", l."span" as "span" from item-tests as l join contract-keys as r on l."root" = r."root" and l."collection" = r."collection";
 let edges = select c.parent as parent,n.id as id,n.kind as kind from "syntax-child" as c join tree-nodes as n on c.child=n.id;
 let top = select e.id as id,e.parent as root from edges as e join tree-nodes as n on e.parent=n.id where n.kind="source-file" and e.kind="fn";
-let guarded = select declaration as id,occurrence from "decorates" where glob_any(target,"{ignore,cfg_attr,should_panic,cfg}");
+let guarded = select declaration as id,occurrence from "decorates" where glob_any(target,"{ignore,should_panic,cfg}") or (target="cfg_attr" and matches(arguments,"\b(ignore|should_panic|cfg|cfg_attr)\b"));
 let enabled = select occurrence from "decorates" where target="cfg" and matches(arguments,"\A\s*test\s*\z");
 let gates = antijoin(left=guarded,right=enabled,left-on=["occurrence"],right-on=["occurrence"]);
 let eligible = antijoin(left=top,right=gates,left-on=["root"],right-on=["id"]);
@@ -339,5 +339,34 @@ given.files.'src/collections/passes/fixtures/contract.rs' = "pub fn check(item: 
 given.files.'src/collections/passes/pass_a/item_test.rs' = '''
 #![cfg(any())]
 #[test] fn succeeds() { super::super::fixtures::contract::check(&item); }
+'''
+then.findings = [{ path = 'src/collections/passes/pass_a/item_test.rs', line = 1 }]
+
+[[scenarios]]
+id = "lint"
+scenario = "A conditional lint leaves the shared checker active."
+given.files.'src/collections/passes/fixtures/contract.rs' = "pub fn check(item: &Item) {}"
+given.files.'src/collections/passes/pass_a/item_test.rs' = '''
+use super::super::fixtures::contract::check;
+#[cfg_attr(test, allow(dead_code))] #[test] fn succeeds() { check(&item); }
+'''
+
+[[scenarios]]
+id = "conditional-ignore"
+scenario = "A conditional ignore suppresses the positive unit test."
+given.files.'src/collections/passes/fixtures/contract.rs' = "pub fn check(item: &Item) {}"
+given.files.'src/collections/passes/pass_a/item_test.rs' = '''
+use super::super::fixtures::contract::check;
+#[cfg_attr(test, ignore)] #[test] fn succeeds() { check(&item); }
+'''
+then.findings = [{ path = 'src/collections/passes/pass_a/item_test.rs', line = 1 }]
+
+[[scenarios]]
+id = "inline-module"
+scenario = "Role files declare the canonical item test at file scope."
+given.files.'src/collections/passes/fixtures/contract.rs' = "pub fn check(item: &Item) {}"
+given.files.'src/collections/passes/pass_a/item_test.rs' = '''
+use super::super::fixtures::contract::check;
+#[cfg(test)] mod tests { use super::check; #[test] fn succeeds() { check(&item); } }
 '''
 then.findings = [{ path = 'src/collections/passes/pass_a/item_test.rs', line = 1 }]
