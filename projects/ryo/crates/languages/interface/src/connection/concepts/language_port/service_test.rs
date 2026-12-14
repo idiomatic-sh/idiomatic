@@ -266,7 +266,11 @@ compact_methods! {
             assert_eq!(writer.workspace_rows, 2_usize, "rows from both retained");
         });
         let snapshot = kit.snapshot().expect("all calls completed");
-        let entries = &snapshot.threads[&std::thread::current().id()].points["language.project_entries"];
+        let points = &snapshot.threads[&std::thread::current().id()].points;
+        let candidates = &points["language.project.candidates"];
+        assert_eq!(candidates.calls, 1);
+        assert_eq!(candidates.counts["entries"], 3);
+        let entries = &points["language.project_entries"];
         assert_eq!(entries.calls, 1);
         assert_eq!(entries.counts["entries"], 2);
     }
@@ -309,6 +313,24 @@ compact_methods! {
         assert_eq!(answer.consulted, vec![dep("cfg.toml", missing), dep("cfg.toml", present)], "deduped consulted");
         assert_eq!((rows, partials), (1_usize, 0_usize), "rows drained once all pass");
     }
+}
+
+#[test]
+fn candidate_inventory_removes_nonadjacent_repeats_without_collapsing_distinct_paths() {
+    let port = LanguagePortService::new(Languages(Vec::new()), instrumentation::Off);
+    let mut candidates = ProjectEntries(vec![
+        file_path("b/x"),
+        file_path("a/x"),
+        file_path("b/x"),
+        file_path("a/X"),
+    ]);
+    let before = candidates.0.as_ptr();
+    port.normalize_candidates(&mut candidates);
+    assert_eq!(
+        candidates.0,
+        [file_path("a/X"), file_path("a/x"), file_path("b/x")]
+    );
+    assert_eq!(before, candidates.0.as_ptr());
 }
 
 #[test]

@@ -72,21 +72,6 @@ fn check(context: &impl ProjectContextServicePort) {
 }
 
 #[test]
-fn candidate_inventory_removes_nonadjacent_repeats_without_collapsing_distinct_paths() {
-    let path = |text: &str| FilePath::from(text.to_owned());
-    let mut candidates = crate::author::types::ProjectEntries(vec![
-        path("b/x"),
-        path("a/x"),
-        path("b/x"),
-        path("a/X"),
-    ]);
-    let before = candidates.0.as_ptr();
-    super::service::CandidateInventory::new(&instrumentation::Off).normalize(&mut candidates);
-    assert_eq!(candidates.0, [path("a/X"), path("a/x"), path("b/x")]);
-    assert_eq!(before, candidates.0.as_ptr());
-}
-
-#[test]
 fn both_project_inputs_use_the_recorder_selected_at_registration() {
     use crate::{
         FilesServicePort as _, PrimaryFileRole, ProjectDependencies, ProjectInputsServicePort as _,

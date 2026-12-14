@@ -1,0 +1,52 @@
+error[E0603]: module `factory` is private
+ --> tests/ui/fail_project_input_factories.rs:4:57
+  |
+4 |     let _files = ryo_language::author::concepts::files::factory::new(instrumentation::Off);
+  |                                                         ^^^^^^^  --- function `new` is not publicly re-exported
+  |                                                         |
+  |                                                         private module
+  |
+note: the module `factory` is defined here
+ --> src/author/concepts/files.rs
+  |
+  | pub(crate) mod factory;
+  | ^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0603]: module `factory` is private
+ --> tests/ui/fail_project_input_factories.rs:6:58
+  |
+6 |         ryo_language::author::concepts::project_context::factory::new(instrumentation::Off);
+  |                                                          ^^^^^^^  --- function `new` is not publicly re-exported
+  |                                                          |
+  |                                                          private module
+  |
+note: the module `factory` is defined here
+ --> src/author/concepts/project_context.rs
+  |
+  | pub(crate) mod factory;
+  | ^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0603]: module `service` is private
+ --> tests/ui/fail_project_input_factories.rs:8:48
+  |
+8 |         ryo_language::author::concepts::files::service::FilesService::new(instrumentation::Off);
+  |                                                ^^^^^^^  ------------ struct `FilesService` is not publicly re-exported
+  |                                                |
+  |                                                private module
+  |
+note: the module `service` is defined here
+ --> src/author/concepts/files.rs
+  |
+  | mod service;
+  | ^^^^^^^^^^^
+
+error[E0624]: associated function `new` is private
+ --> tests/ui/fail_project_input_factories.rs:8:71
+  |
+8 |         ryo_language::author::concepts::files::service::FilesService::new(instrumentation::Off);
+  |                                                                       ^^^ private associated function
+  |
+ ::: src/author/concepts/files/service.rs
+  |
+  |     pub(super) const fn new(instruments: I) -> Self {
+  |     ----------------------------------------------- private associated function defined here

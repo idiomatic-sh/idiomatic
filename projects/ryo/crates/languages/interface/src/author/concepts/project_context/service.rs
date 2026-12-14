@@ -1,10 +1,8 @@
-//! Candidate inventory normalization and exact lookup over immutable entry observations.
+//! Borrowed receipts and exact lookup over immutable entry observations.
 
 use super::interface::ProjectContextServicePort;
-use crate::author::types::ProjectEntries;
 use crate::author::types::{EntryObservation, FilePath, ObservedEntries, ObservedEntryState};
-use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
-use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
+use instrumentation::{Instruments, PointName};
 
 /// Bound lookup policy over the caller's immutable observations.
 pub(super) struct ProjectContextService<I> {
@@ -61,38 +59,5 @@ where
                     .map_or(ObservedEntryState::Unknown, |entry| entry.state)
             },
         )
-    }
-}
-
-/// Canonicalizes a batch of requested paths before the host observes their states.
-pub(crate) struct CandidateInventory<'i, I: Instruments> {
-    /// Worker kit of the requesting port.
-    instruments: &'i I,
-}
-
-impl<'i, I: Instruments> CandidateInventory<'i, I> {
-    /// Binds the requesting worker.
-    pub(crate) fn new(instruments: &'i I) -> Self {
-        Self { instruments }
-    }
-
-    /// Sorts requested paths in place and removes repeats, keeping observation receipts untouched.
-    pub(crate) fn normalize(&self, entries: &mut ProjectEntries) {
-        if entries.0.len() < 2 {
-            return;
-        }
-        let count = CountAmount::from(u64::try_from(entries.0.len()).unwrap_or(u64::MAX));
-        let start = self
-            .instruments
-            .enter(PointName::from(LanguagePoint::ProjectCandidates));
-        entries.0.sort();
-        entries.0.dedup();
-        self.instruments.leave(
-            start,
-            &[MeasurementCount {
-                name: CountName::from(LanguageCount::Entries),
-                value: count,
-            }],
-        );
     }
 }

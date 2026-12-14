@@ -606,6 +606,26 @@ fn word_request_controls_token_word_population() {
 }
 
 #[test]
+fn link_resolves_input_functions_in_the_callers_scope() {
+    fn prepare() -> &'static str {
+        "caller-selected"
+    }
+
+    let mut registrar = RecordingRegistrar::default();
+    let (name, _) = crate::link!(
+        prepare(),
+        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), recorder: Off },
+        project: StubProjectUseCase,
+        dictionaries: DictionaryFactory::new(Off),
+        instruments: Off,
+        register: &mut registrar,
+    )
+    .expect("link using the caller's name");
+    assert_eq!(name.as_ref(), "caller-selected");
+    assert_eq!(registrar.0.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn link_macro_and_unavailable_capability_constant() {
     let mut registrar = RecordingRegistrar::default();
     let (name, build) = crate::link!(

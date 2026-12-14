@@ -3,8 +3,9 @@
 use crate::author::concepts::symbol_table::interface::{SymbolTable, TokenWordWorkers};
 use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::author::concepts::{files, project_context};
+use crate::project::concepts::inputs::interface::ProjectInputsServicePort;
 use crate::walk::interface::WalkProviderServicePort;
-use crate::{Instruments, NumberedWalk, ProjectInputsServicePort, WalkFactoryServicePort};
+use crate::{Instruments, NumberedWalk, WalkFactoryServicePort};
 
 /// Select one production project input. Each provider accepts its two inputs independently.
 pub fn new<I>(kit: I) -> impl ProjectInputsServicePort

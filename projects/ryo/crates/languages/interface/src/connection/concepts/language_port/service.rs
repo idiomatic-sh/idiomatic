@@ -6,7 +6,6 @@ use super::interface::LanguagePort;
 use super::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead, RefusedManifest,
 };
-use crate::author::concepts::project_context::service::CandidateInventory;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     ByteSlice, FilePath, ProjectDependency, ProjectDependencyState, ProjectEntries, ToolMessage,
@@ -55,6 +54,26 @@ where
             languages,
             instruments,
         }
+    }
+
+    /// Sorts requested paths in place and removes repeats, keeping observation receipts untouched.
+    pub(super) fn normalize_candidates(&self, entries: &mut ProjectEntries) {
+        if entries.0.len() < 2 {
+            return;
+        }
+        let count = CountAmount::from(u64::try_from(entries.0.len()).unwrap_or(u64::MAX));
+        let start = self
+            .instruments
+            .enter(PointName::from(LanguagePoint::ProjectCandidates));
+        entries.0.sort();
+        entries.0.dedup();
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: CountName::from(LanguageCount::Entries),
+                value: count,
+            }],
+        );
     }
 }
 
@@ -265,7 +284,7 @@ where
             let request = borrowed_project_request(project, &notes_buf);
             language.project().project_entries(&request, &mut collected);
         }
-        CandidateInventory::new(&self.instruments).normalize(&mut collected);
+        self.normalize_candidates(&mut collected);
         let entry_count = u64::try_from(collected.0.len()).unwrap_or(u64::MAX);
         self.instruments.leave(
             start,

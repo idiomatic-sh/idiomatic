@@ -268,24 +268,26 @@ macro_rules! link {
     ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? dictionaries: $dictionaries:expr, instruments: $instruments:expr, register: $registrar:expr $(,)?) => {
         {
             // Infer the caller's registrar from its borrow before selecting its pending type.
-            fn prepare<I, R, W, P, D>(
-                registrar: &mut R,
-                name: $crate::LanguageName,
-                build: $crate::LanguageBuild,
-                walk: $crate::NumberedWalk<W, I, D, R::Table>,
-                project: P,
-            ) -> R::Pending<'_, W, P, D>
-            where
-                I: $crate::Instruments,
-                R: $crate::LanguageRegistration<I>,
-                W: $crate::WalkFactoryServicePort<Worker: $crate::walk::interface::WalkProviderServicePort<Instruments = I>>,
-                D: $crate::Dictionaries<Instruments = I>,
-                P: $crate::ProjectEngine + 'static,
-            {
-                <R::Pending<'_, W, P, D> as ::core::convert::From<_>>::from(
-                    (registrar, name, build, walk, project),
-                )
-            }
+            // Keep the item out of the scope of all caller expressions.
+            let prepare = {
+                fn prepare<I, R, W, P, D>(
+                    registrar: &mut R,
+                    name: $crate::LanguageName,
+                    build: $crate::LanguageBuild,
+                    walk: $crate::NumberedWalk<W, I, D, <R as $crate::LanguageRegistration<I>>::Table>,
+                    project: P,
+                ) -> <R as $crate::LanguageRegistration<I>>::Pending<'_, W, P, D>
+                where
+                    I: $crate::Instruments,
+                    R: $crate::LanguageRegistration<I>,
+                    W: $crate::WalkFactoryServicePort<Worker: $crate::walk::interface::WalkProviderServicePort<Instruments = I>>,
+                    D: $crate::Dictionaries<Instruments = I>,
+                    P: $crate::ProjectEngine + 'static,
+                {
+                    ::core::convert::From::from((registrar, name, build, walk, project))
+                }
+                prepare
+            };
             let dictionaries = $dictionaries;
             let instruments = $instruments;
             let registrar = &mut *$registrar;

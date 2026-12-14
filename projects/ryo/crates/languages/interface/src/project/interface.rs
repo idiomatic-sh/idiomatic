@@ -11,16 +11,6 @@ use crate::connection::concepts::manifest::types::{
 use crate::connection::errors::ProjectError;
 use ryo_relations::{FileId, Relation, RowWriter};
 
-/// One use of the caller’s recorder to bind a project dependency.
-/// The caller can choose either production port independently of the other.
-pub trait ProjectInputsServicePort {
-    /// Classify a path against a provider’s manifest names.
-    fn files(self) -> impl crate::FilesServicePort + Send + Sync + 'static;
-
-    /// Interpret the host’s observations for a project.
-    fn context(self) -> impl crate::ProjectContextServicePort + Send + Sync + 'static;
-}
-
 /// Generates one required manifest relation method per manifest catalog relation.
 macro_rules! manifest_methods {
     (

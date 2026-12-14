@@ -4,8 +4,9 @@ use super::service::RegistrationService;
 use crate::author::concepts::symbol_table::interface::{SymbolTable, TokenWordWorkers};
 use crate::walk::interface::WalkProviderServicePort;
 use crate::{
-    Dictionaries, Instruments, LanguageBuild, LanguageConnection, LanguageName, NumberedWalk,
-    OrdinaryRegistration, ProjectEngine, RegistrationServicePort, WalkFactoryServicePort,
+    Dictionaries, Instruments, LanguageBuild, LanguageConnection, LanguageName,
+    LanguageRegistration, NumberedWalk, OrdinaryRegistration, ProjectEngine,
+    RegistrationServicePort, WalkFactoryServicePort,
 };
 
 /// Bind the checked engines. The ordinary registrar needs its concrete pending type for From.
@@ -15,10 +16,10 @@ pub(crate) fn new<I, W, P, D, S>(
     walk: NumberedWalk<W, I, D, S>,
     project: P,
 ) -> impl RegistrationServicePort<Registered = LanguageConnection<I>>
-+ Into<RegistrationService<W, I, D, P, S>>
++ for<'a> Into<<OrdinaryRegistration<S> as LanguageRegistration<I>>::Pending<'a, W, P, D>>
 where
     I: Instruments,
-    S: SymbolTable + Send + Sync + 'static,
+    S: SymbolTable + Clone + Send + Sync + 'static,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
@@ -41,7 +42,7 @@ impl<W, I, D, P, S>
     )> for RegistrationService<W, I, D, P, S>
 where
     I: Instruments,
-    S: SymbolTable + Send + Sync + 'static,
+    S: SymbolTable + Clone + Send + Sync + 'static,
     D: Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,

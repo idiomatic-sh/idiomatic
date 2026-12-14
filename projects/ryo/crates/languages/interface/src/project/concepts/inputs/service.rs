@@ -1,0 +1,47 @@
+//! Bind exactly one project dependency to the selected recorder.
+
+use crate::author::concepts::files::interface::FilesServicePort;
+use crate::author::concepts::project_context::interface::ProjectContextServicePort;
+use instrumentation::Instruments;
+
+/// Typed, single-use binding of a project input to its caller’s recorder.
+pub(super) struct ProjectInputsService<I, F, C> {
+    /// Recorder selected at the boundary.
+    kit: I,
+    /// Classifier constructor supplied by the root.
+    files: F,
+    /// Observation policy constructor supplied by the root.
+    context: C,
+}
+
+impl<I, F, C> ProjectInputsService<I, F, C>
+where
+    I: Instruments,
+{
+    /// Bind the constructors before the caller requests a service.
+    pub(super) const fn new(kit: I, files: F, context: C) -> Self {
+        Self {
+            kit,
+            files,
+            context,
+        }
+    }
+}
+
+impl<I, F, C, Files, Context> super::interface::ProjectInputsServicePort
+    for ProjectInputsService<I, F, C>
+where
+    I: Instruments,
+    F: FnOnce(I) -> Files,
+    C: FnOnce(I) -> Context,
+    Files: FilesServicePort + Send + Sync + 'static,
+    Context: ProjectContextServicePort + Send + Sync + 'static,
+{
+    fn files(self) -> impl FilesServicePort + Send + Sync + 'static {
+        (self.files)(self.kit)
+    }
+
+    fn context(self) -> impl ProjectContextServicePort + Send + Sync + 'static {
+        (self.context)(self.kit)
+    }
+}
