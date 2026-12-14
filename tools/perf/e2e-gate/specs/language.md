@@ -258,14 +258,14 @@ use ryo_python::settings::{PythonTargetVersion, Settings};
 let files = ryo_language::author::concepts::files::factory::new(kit.clone());
 let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
 let connection = ryo_python::factory::new(
-    kit, files, dictionaries, &mut ryo_language::OrdinaryRegistration,
+    kit, files, dictionaries, &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     Settings::new(PythonTargetVersion::Py37),
 )?;
 ```
 
-A fixed grammar needs no settings file. When a provider has a real configuration choice, scaffold `provider-settings` at the provider root. Declare `pub mod settings;` in `src/lib.rs`. The only new file is `src/settings.rs`. The [record rule](../../../../projects/ryo/tastemaker/specs/language/0.5.30/rules/provider-settings/rule.toml) requires a public `Settings` struct with typed fields and a derived default. The [input rule](../../../../projects/ryo/tastemaker/specs/language/0.5.30/rules/settings-input/rule.toml) checks that the factory receives `settings: crate::settings::Settings` as its fifth argument. The CLI generator discovers this file and passes the provider’s default. Other callers can select a different value.
+A fixed grammar needs no settings file. When a provider has a real configuration choice, scaffold `provider-settings` at the provider root. Declare `pub mod settings;` in `src/lib.rs`. The only new file is `src/settings.rs`. The [record rule](../../../../projects/ryo/tastemaker/specs/language/0.5.31/rules/provider-settings/rule.toml) requires a public `Settings` struct with typed fields and a derived default. The [input rule](../../../../projects/ryo/tastemaker/specs/language/0.5.31/rules/settings-input/rule.toml) checks that the factory receives `settings: crate::settings::Settings` as its fifth argument. The CLI generator discovers this file and passes the provider’s default. Other callers can select a different value.
 
-The former `linked` calls use `OrdinaryRegistration`. For the former `register` calls, supply the custom registrar instead. Both paths use the same provider code.
+The caller chooses the symbol table through the registrar. A custom `LanguageRegistration` supplies its `Table` through `symbol_table(&self)`. The same provider factory accepts either registrar. The worker uses the selected table when the query requests token spellings.
 
 The [link macro](../../../../projects/ryo/crates/languages/interface/src/connection/service.rs) checks the fixed vocabulary first. A failure returns before the registrar can publish anything. On success it passes the checked walk and linked project to the [shared factory](../../../../projects/ryo/crates/languages/interface/src/factory.rs). The [registration contract](../../../../projects/ryo/crates/languages/interface/src/walk/concepts/numbered/interface.rs) lets the caller choose the result. Registration consumes the bound inputs once.
 
@@ -283,11 +283,11 @@ pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo
     let kit = QuietKit;
     let dependencies = compile_error!("TM: bind the worker dependencies to the test kit");
     let dictionaries = ryo_language::DictionaryFactory::new(kit);
-    crate::factory::new(kit, dependencies, dictionaries, &mut ryo_language::OrdinaryRegistration)
+    crate::factory::new(kit, dependencies, dictionaries, &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService))
 }
 ```
 
-The [fixture rule](../../../../projects/ryo/tastemaker/specs/language/0.5.30/rules/fixture-registration/rule.toml) requires the returned connection to come from the provider factory. A different registrar is allowed. Dropping the factory result and returning a separate connection fails.
+The [fixture rule](../../../../projects/ryo/tastemaker/specs/language/0.5.31/rules/fixture-registration/rule.toml) requires the returned connection to come from the provider factory. A different registrar is allowed. Dropping the factory result and returning a separate connection fails.
 
 ### Checked worker construction
 
@@ -378,7 +378,7 @@ For typed registration, supply the edge’s own `LanguageRegistration` implement
 ```rust
 let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
 let direct = ryo_grove::factory::new(
-    kit, direct_dependencies, dictionaries, &mut OrdinaryRegistration,
+    kit, direct_dependencies, dictionaries, &mut OrdinaryRegistration(ryo_language::SymbolTableService),
 )?;
 
 let registered = ryo_grove::factory::new(

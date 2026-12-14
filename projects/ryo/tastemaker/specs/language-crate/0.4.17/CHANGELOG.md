@@ -1,3 +1,7 @@
+## 0.4.17
+
+Use the language fixture that supplies the registration policy.
+
 ## 0.4.16
 
 Use the service test scaffold that shows how to verify commands returning unit.

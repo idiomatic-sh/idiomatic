@@ -1,3 +1,7 @@
+## 0.5.31
+
+Choose the token spelling policy in the registration fixture and pass it to the production factory.
+
 ## 0.5.30
 
 Use the service test scaffold that shows how to verify commands returning unit.
