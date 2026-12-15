@@ -29,20 +29,20 @@ Generalize by default. Write each asset for every instance of the design, even w
 
 ## Fast local checks and full verification
 
-**Check each edit locally. Assign one full scan per stable batch. Run CI on every PR.** Leave the scan running while independent work continues in other worktrees.
+**Focus each edit. Run one full local scan per integrated batch. Keep CI on every PR.**
 
 | When | Run from the product root |
 |---|---|
-| Editing a rule or template | `tm validate rule/<name> spec/<owner>` or `tm validate template/<name> spec/<owner>`. Include the affected parents. Select the owning spec for nested assets. |
-| Editing an implementation | Run its focused tests and the [applicable Asymptote tools](../asymptote/SKILL.md). For example, use `asymptote check --tool cargo-fmt --tool cargo-clippy` in Ryo. |
-| Integrating a batch | One owner runs `tm check` against a stable revision. Compare findings and suppressions with the last baseline. Record the revision and delta. Recheck if inputs change. |
-| Publishing | Run `tm validate` across all definitions for asset changes. Run the same applicable local and remote checks. Confirm full TM runs on every PR (Ryo includes it in `pr`). Report pending or failed checks. Require a full scan and green CI for compliance. |
+| Rule or template edit | `tm validate rule/<name> spec/<owner>` or `tm validate template/<name> spec/<owner>`. Include affected parents explicitly. Select the owning spec for nested assets. |
+| Implementation edit | Run focused tests and the [relevant Asymptote tools](../asymptote/SKILL.md). In Ryo, use `asymptote check --tool cargo-fmt --tool cargo-clippy` for formatting and Clippy. |
+| Integration | One owner runs `tm check` on a stable revision. It validates definitions and checks actual files. Continue independent work in other worktrees. Save the revision, findings, suppressions and delta. Split for diagnosis and recheck changed inputs. |
+| Every PR | Validate all definitions with `tm validate` before publishing asset changes. Run matching local and remote checks. Confirm CI runs full TM (Ryo’s `pr` group). Report pending or failed checks. Require a full scan and green CI for compliance. |
 
-**Check the scope before launching.** `tm validate` exercises asset scenarios. Its filters match substrings of `<package>/<kind>/<name>@<version>`. In Ryo, `tm validate spec/language@ spec/language-crate@` selects the spec and its parent. Check the version count. Use full IDs for ambiguous names. “Kept from an earlier run” means a cached proof.
+**Check the selection.** Validation filters match substrings of `<package>/<kind>/<name>@<version>`. In Ryo, `tm validate spec/language@` selects only that spec. Add `spec/language-crate@` for its parent. Check version counts and use full IDs to disambiguate. “Kept from an earlier run” means a cached proof.
 
-**Avoid duplicate scans.** `tm check <path>` filters reports and can still scan the workspace. Asymptote’s `--tool tastemaker` also runs a full check. Selecting it from the repository root can start checks in multiple products. For repository-only checks, run `asymptote check --root . --groups repository,repository-check` there.
+**Avoid duplicate scans.** `tm check <path>` filters reports and can still scan the workspace. Asymptote’s `--tool tastemaker` runs a full check. At the [repository root](../../../asymptote.toml), it can select multiple products. For repository-only checks, run `asymptote check --root . --groups repository,repository-check` from the repository root.
 
-**Prove a reduced workspace before trusting it.** Preserve assignments, pins, parent files and dependencies in a disposable copy. Match the target’s findings and suppressions to the full baseline by path, rule, message and count. Break required inputs and a cross-file link, verify rejection, then restore and reproduce the baseline. Compare these edits to fresh scans on each checker version. While a cache bug is open, use fresh scans only. If results differ, restore missing context or use focused tests until integration.
+**Verify a reduced workspace before trusting it.** Preserve assignments, pins, parents and dependencies in a disposable copy. Match findings and suppressions to the full baseline by path, rule, message and count. Break required inputs and a cross-file link, verify rejection, restore and reproduce the baseline. Repeat against fresh scans per checker version. Use only fresh scans during a cache bug. If results differ, restore missing context or rely on focused tests until integration.
 
 ## Prove the scaffold lifecycle
 
