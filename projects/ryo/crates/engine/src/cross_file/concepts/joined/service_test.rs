@@ -269,5 +269,8 @@ fn check(service: &impl super::interface::JoinedServicePort) {
         reader.cell(RowNumber::from(2_u32), ColumnNumber::from(0_u32)),
         CellWord::from(NULL_WORD)
     );
-    assert_eq!(paths.iter().collect::<Vec<_>>(), vec![&base[0], &extra]);
+    assert_eq!(
+        (&paths).into_iter().collect::<Vec<_>>(),
+        vec![&base[0], &extra]
+    );
 }

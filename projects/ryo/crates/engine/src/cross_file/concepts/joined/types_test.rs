@@ -5,6 +5,7 @@ use crate::scan::service_test::fake_store::Store;
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
 use ryo_operators::{FrontierPlace, InputNumber, RuleOrdinal};
+use ryo_operators::{HeldRows, PlanInputs as _, RunPhase};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextId;
@@ -29,16 +30,14 @@ fn phase_inputs_and_resources_expose_admitted_and_empty_render() {
         frontiers: &frontiers,
         empty_tree: empty_tree.as_ref(),
     };
-    assert_eq!(inputs.admitted_subjects().0.len(), 1_usize);
-    assert!(
-        inputs
-            .frontier_table(FrontierPlace {
-                rule: RuleOrdinal::from(0_u32),
-                input: InputNumber::from(0_usize),
-            })
-            .is_none()
-    );
-
+    assert!(matches!(inputs.phase(), RunPhase::AfterLastFile(subjects) if subjects.0 == admitted));
+    assert!(matches!(
+        inputs.frontier(FrontierPlace {
+            rule: RuleOrdinal::from(0_u32),
+            input: InputNumber::from(0_usize)
+        }),
+        HeldRows::Withheld(_)
+    ));
     let mut dict =
         ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let paths = [FilePath::from("a.txt".to_owned())];

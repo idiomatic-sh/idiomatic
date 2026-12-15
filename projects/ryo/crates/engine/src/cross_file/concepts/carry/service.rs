@@ -83,7 +83,7 @@ impl<S: Tables> Handover<S> {
     }
 
     /// Interns `path` in this worker's transfer world on first encounter and returns its ordinal.
-    pub(crate) fn intern_path(&mut self, path: SourcePath<'_>) -> Result<FileId, TableError> {
+    fn intern_path(&mut self, path: SourcePath<'_>) -> Result<FileId, TableError> {
         let owned = FilePath::from(path.as_ref().to_owned());
         if let Some(&existing) = self.path_ids.get(&owned) {
             return Ok(existing);

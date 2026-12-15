@@ -679,8 +679,12 @@ where
         }
 
         let mut source_paths: Vec<SourcePath<'_>> =
-            Vec::with_capacity(usize::from(req.paths.len()));
-        source_paths.extend(req.paths.iter().map(|path| SourcePath::from(path.as_ref())));
+            Vec::with_capacity(usize::from(Count::from(req.paths)));
+        source_paths.extend(
+            req.paths
+                .into_iter()
+                .map(|path| SourcePath::from(path.as_ref())),
+        );
         let published = AnswerTable::<F::Store>::publish(
             PublishAnswers {
                 words: req.answer_words,

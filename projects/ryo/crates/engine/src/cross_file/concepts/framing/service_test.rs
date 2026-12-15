@@ -261,7 +261,7 @@ fn number_inventory_assigns_and_reuses_path_ordinals() {
     let n2 = number_inventory(&inv, &mut paths).expect("n2 ok");
     assert_eq!(n1, vec![FileId::from(0_u32), FileId::from(1_u32)]);
     assert_eq!(n2, vec![FileId::from(0_u32), FileId::from(1_u32)]);
-    assert_eq!(paths.len(), Count::from(2_usize));
+    assert_eq!(Count::from(&paths), Count::from(2_usize));
 }
 
 struct EmptyHost;

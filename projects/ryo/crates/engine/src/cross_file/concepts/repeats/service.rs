@@ -40,26 +40,26 @@ impl ReuseDeps {
     pub(crate) const VARIABLE: Self = Self(4_u8);
     /// Node was already restored from carried inputs in this request.
     pub(crate) const RESTORED: Self = Self(8_u8);
-
-    /// Combines two dependency masks.
-    pub(crate) const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
+}
+impl core::ops::BitOr for ReuseDeps {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
     }
-
-    /// Classifies how this dependency mask participates in [`NodeReuseMemo`].
-    pub(crate) const fn disposition(self) -> ReuseDisposition {
-        if (self.0 & (Self::VARIABLE.0 | Self::RESTORED.0)) != 0_u8 {
-            ReuseDisposition::Unreusable
-        } else if self.0 == 0_u8 {
-            ReuseDisposition::Constant
-        } else if (self.0 & Self::HOST.0) == 0_u8 {
-            ReuseDisposition::InventoryOnly
+}
+impl From<ReuseDeps> for ReuseDisposition {
+    fn from(deps: ReuseDeps) -> Self {
+        if deps.0 & (ReuseDeps::VARIABLE.0 | ReuseDeps::RESTORED.0) != 0 {
+            Self::Unreusable
+        } else if deps == ReuseDeps::NONE {
+            Self::Constant
+        } else if deps.0 & ReuseDeps::HOST.0 == 0 {
+            Self::InventoryOnly
         } else {
-            ReuseDisposition::HostScoped
+            Self::HostScoped
         }
     }
 }
-
 impl<S> NodeReuseMemo<S>
 where
     S: Tables,
@@ -206,7 +206,7 @@ where
 /// `16,384` session cell cap, and `32` answer row cap. Every admitted entry charges at least `1`
 /// cell so empty-input entries cannot accumulate unboundedly.
 #[must_use = "Inspect MemoAdmission when verifying budget caps."]
-pub(crate) fn try_remember<S>(
+fn try_remember<S>(
     memo: &mut EvaluatedMemo<S>,
     buffers: &mut FileBuffers<S>,
     candidate: &MemoCandidate<'_, S>,
@@ -243,7 +243,7 @@ where
 
 /// Normalizes a [`WorkScope`] according to a node's dependency bits.
 fn normalize_reuse_scope(deps: ReuseDeps, mut scope: WorkScope) -> WorkScope {
-    match deps.disposition() {
+    match ReuseDisposition::from(deps) {
         ReuseDisposition::Constant => WorkScope {
             binding: BindingPlace(Count::from(0_usize)),
             inventory: Count::from(0_usize),
@@ -270,7 +270,7 @@ pub(crate) fn reuse_get<S>(
 where
     S: Tables,
 {
-    let disposition = deps.disposition();
+    let disposition = ReuseDisposition::from(deps);
     if memo.toggle == ReuseToggle::Disabled || disposition == ReuseDisposition::Unreusable {
         return None;
     }
@@ -312,7 +312,7 @@ pub(crate) fn reuse_remember<S>(
         if usize::from(memo.entry_count) >= REUSE_ENTRY_LIMIT {
             break;
         }
-        let disposition = candidate.deps.disposition();
+        let disposition = ReuseDisposition::from(candidate.deps);
         if disposition == ReuseDisposition::Unreusable {
             continue;
         }
@@ -434,13 +434,12 @@ where
             } else {
                 let mut combined = ReuseDeps::NONE;
                 for &src in node_inputs {
-                    combined =
-                        combined.union(masks.get(&src).copied().unwrap_or(ReuseDeps::VARIABLE));
+                    combined = combined | masks.get(&src).copied().unwrap_or(ReuseDeps::VARIABLE);
                 }
                 combined
             };
             let _prev = masks.insert(node, mask);
-            if node != root && mask.disposition() != ReuseDisposition::Unreusable {
+            if node != root && ReuseDisposition::from(mask) != ReuseDisposition::Unreusable {
                 reusable.push(NodeReuseCandidate { node, deps: mask });
             }
         }

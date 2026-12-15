@@ -59,12 +59,7 @@ where
 {
     /// Locates byte `offset` in `file` using `bytes`, cloning `template` and calling `next_file`
     /// once on first visit.
-    pub(crate) fn locate(
-        &mut self,
-        file: FileId,
-        bytes: FileBytes<'_>,
-        offset: Offset,
-    ) -> AnswerPlace {
+    fn locate(&mut self, file: FileId, bytes: FileBytes<'_>, offset: Offset) -> AnswerPlace {
         let locator = self.per_file.entry(file).or_insert_with(|| {
             let start = self
                 .instruments

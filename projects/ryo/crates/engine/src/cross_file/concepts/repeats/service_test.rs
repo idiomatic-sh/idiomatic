@@ -1,7 +1,7 @@
 //! Unit tests for cell-budget saturation, entry/session/row caps, and `same_rows` matching.
 
 use super::interface::RepeatsServicePort;
-use super::service::{cell_charge, find_evaluated, reuse_get, reuse_remember, try_remember};
+use super::service::{cell_charge, find_evaluated, reuse_get, reuse_remember};
 use super::types::{
     CarriedMemoTable, EvaluatedMemo, HostedMemoTable, MemoAdmission, MemoCandidate,
     NodeReuseCandidate, NodeReuseMemo, ProjectMemoTable, ReuseDeps,
@@ -102,11 +102,7 @@ fn check(service: &impl RepeatsServicePort) {
     let factory = Store::default();
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let scope = WorkScope {
-        binding: BindingPlace(Count::from(0_usize)),
-        inventory: Count::from(0_usize),
-        files: Count::from(0_usize),
-    };
+    let scope = first_scope();
     let mut memo = EvaluatedMemo::<TestStore>::default();
 
     let cap_in = make_table(&mut buffers, 4_usize, 1_024_usize, 1_u64);
@@ -173,14 +169,14 @@ fn check(service: &impl RepeatsServicePort) {
 
 #[test]
 fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
+    let service = super::factory::new(
+        std::sync::Arc::new(ryo_relations::CatalogService),
+        instrumentation::Off,
+    );
     let factory = Store::default();
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let scope = WorkScope {
-        binding: BindingPlace(Count::from(0_usize)),
-        inventory: Count::from(0_usize),
-        files: Count::from(0_usize),
-    };
+    let scope = first_scope();
     let mut memo = EvaluatedMemo::<TestStore>::default();
     let cap_in = make_table(&mut buffers, 4_usize, 1_024_usize, 1_u64);
     let out_ok = make_table(&mut buffers, 1_usize, 2_usize, 9_u64);
@@ -189,7 +185,7 @@ fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
         table: cap_in,
     }];
     assert_eq!(
-        try_remember(
+        service.admit_evaluation(
             &mut memo,
             &mut buffers,
             &MemoCandidate {
@@ -207,7 +203,7 @@ fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
     for idx in 1_u64..=3_u64 {
         let tbl = make_table(&mut buffers, 4_usize, 1_024_usize, idx + 10_u64);
         assert_eq!(
-            try_remember(
+            service.admit_evaluation(
                 &mut memo,
                 &mut buffers,
                 &MemoCandidate {
@@ -228,7 +224,7 @@ fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
     assert_eq!(memo.cells, Count::from(16_384_usize));
     let empty_in = make_table(&mut buffers, 1_usize, 0_usize, 0_u64);
     assert_eq!(
-        try_remember(
+        service.admit_evaluation(
             &mut memo,
             &mut buffers,
             &MemoCandidate {
@@ -312,14 +308,14 @@ fn node_reuse_memo_seeds_and_retrieves_small_tables() {
 
 #[test]
 fn repeat_and_node_memos_distinguish_host_contents_and_charge_empty_entries() {
+    let service = super::factory::new(
+        std::sync::Arc::new(ryo_relations::CatalogService),
+        instrumentation::Off,
+    );
     let factory = Store::default();
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let scope = WorkScope {
-        binding: BindingPlace(Count::from(0_usize)),
-        inventory: Count::from(0_usize),
-        files: Count::from(0_usize),
-    };
+    let scope = first_scope();
     let host_a = [HostedMemoTable {
         number: HostedNumber::from(0_u32),
         table: make_table(&mut buffers, 1_usize, 2_usize, 10_u64),
@@ -336,7 +332,7 @@ fn repeat_and_node_memos_distinguish_host_contents_and_charge_empty_entries() {
 
     let mut memo = EvaluatedMemo::<TestStore>::default();
     assert_eq!(
-        try_remember(
+        service.admit_evaluation(
             &mut memo,
             &mut buffers,
             &MemoCandidate {
@@ -356,7 +352,7 @@ fn repeat_and_node_memos_distinguish_host_contents_and_charge_empty_entries() {
     // Empty-input memo entries must charge at least 1 cell so they never accumulate for free.
     let mut empty_memo = EvaluatedMemo::<TestStore>::default();
     assert_eq!(
-        try_remember(
+        service.admit_evaluation(
             &mut empty_memo,
             &mut buffers,
             &MemoCandidate {
@@ -388,4 +384,12 @@ fn repeat_and_node_memos_distinguish_host_contents_and_charge_empty_entries() {
     );
     assert!(reuse_get(&reuse, &buffers, node, ReuseDeps::HOST, scope, &host_b).is_none());
     assert!(reuse_get(&reuse, &buffers, node, ReuseDeps::HOST, scope, &host_a_copy).is_some());
+}
+
+fn first_scope() -> WorkScope {
+    WorkScope {
+        binding: BindingPlace(Count::from(0_usize)),
+        inventory: Count::from(0_usize),
+        files: Count::from(0_usize),
+    }
 }

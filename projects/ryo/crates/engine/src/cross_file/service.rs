@@ -156,7 +156,7 @@ type PopulationFor<E> = ProjectPopulation<
 >;
 
 /// Shared project population inputs for this environment.
-pub(super) type PopulationPartsFor<E> = PopulationParts<
+type PopulationPartsFor<E> = PopulationParts<
     <E as CrossFileEnv>::Language,
     <E as CrossFileEnv>::Stores,
     <E as CrossFileEnv>::Catalog,

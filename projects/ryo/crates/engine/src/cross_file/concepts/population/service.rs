@@ -159,7 +159,7 @@ where
 
 impl VisitContext {
     /// Borrows this visit context as a zero-clone [`ProjectRequest`] paired with `observed`.
-    pub(crate) fn request<'a>(&'a self, observed: &'a ObservedEntries) -> ProjectRequest<'a> {
+    fn request<'a>(&'a self, observed: &'a ObservedEntries) -> ProjectRequest<'a> {
         ProjectRequest {
             root: &self.root,
             repository: self.repository,

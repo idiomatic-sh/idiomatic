@@ -59,6 +59,24 @@ pub(crate) fn checked_file_id(ordinal: Count) -> Result<FileId, TableError> {
         .map_err(|_err| TableError::TooManyRows)
 }
 
+impl From<&ShardPaths<'_>> for Count {
+    fn from(paths: &ShardPaths<'_>) -> Self {
+        Self::from(
+            paths
+                .base_paths
+                .len()
+                .saturating_add(paths.extra_paths.len()),
+        )
+    }
+}
+impl<'a> IntoIterator for &'a ShardPaths<'_> {
+    type Item = &'a FilePath;
+    type IntoIter =
+        std::iter::Chain<std::slice::Iter<'a, FilePath>, std::slice::Iter<'a, FilePath>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.base_paths.iter().chain(self.extra_paths.iter())
+    }
+}
 impl<'a> ShardPaths<'a> {
     /// Creates a shard path table borrowing the coordinator's read-only joined path maps.
     #[must_use = "Pass ShardPaths to cross-file framing and evaluation."]
@@ -74,16 +92,6 @@ impl<'a> ShardPaths<'a> {
         }
     }
 
-    /// Returns the total number of addressable file paths across base and overlay.
-    pub(crate) fn len(&self) -> Count {
-        Count::from(self.base_paths.len().saturating_add(self.extra_paths.len()))
-    }
-
-    /// Iterates over every addressable path in dense `FileId` order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &FilePath> {
-        self.base_paths.iter().chain(self.extra_paths.iter())
-    }
-
     /// Interns `path` into this shard's path table, reusing coordinator and overlay ordinals.
     ///
     /// # Errors
@@ -96,7 +104,7 @@ impl<'a> ShardPaths<'a> {
         if let Some(&id) = self.extra_path_ids.get(path) {
             return Ok(id);
         }
-        let next = checked_file_id(self.len()).map_err(FileRefusal::Table)?;
+        let next = checked_file_id(Count::from(&*self)).map_err(FileRefusal::Table)?;
         self.extra_paths.push(path.clone());
         let _prev = self.extra_path_ids.insert(path.clone(), next);
         Ok(next)
@@ -288,22 +296,6 @@ where
     }
 }
 
-impl<'a, S, T> PhaseInputs<'a, S, T>
-where
-    S: Tables,
-{
-    /// Returns the borrowed admitted subjects slice wrapped for `RunPhase::AfterLastFile`.
-    #[must_use = "Pass AdmittedSubjects to RunPhase::AfterLastFile."]
-    pub(crate) const fn admitted_subjects(&self) -> AdmittedSubjects<'a> {
-        AdmittedSubjects(self.admitted)
-    }
-
-    /// Looks up a joined frontier population by its `FrontierPlace`.
-    pub(crate) fn frontier_table(&self, place: FrontierPlace) -> Option<&S::Table> {
-        self.frontiers.get(&place.input)
-    }
-}
-
 impl<S, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort> PlanInputs<S>
     for PhaseInputs<'_, S, T>
 where
@@ -333,7 +325,7 @@ where
     }
 
     fn frontier(&self, place: FrontierPlace) -> HeldRows<S::Table> {
-        match self.frontier_table(place) {
+        match self.frontiers.get(&place.input) {
             Some(table) => HeldRows::Held(table.clone()),
             None => HeldRows::Withheld(
                 u32::try_from(usize::from(place.input))
@@ -367,7 +359,7 @@ where
     }
 
     fn phase(&self) -> RunPhase<'_> {
-        RunPhase::AfterLastFile(self.admitted_subjects())
+        RunPhase::AfterLastFile(AdmittedSubjects(self.admitted))
     }
 
     fn kind_words(&self) -> &[CellWord] {
