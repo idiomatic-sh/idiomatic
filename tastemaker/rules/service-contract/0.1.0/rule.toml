@@ -1,0 +1,100 @@
+description = "Require one visible service port named for its service."
+why = "Each service has a consumer contract in the same directory. An interface without a service can describe associated data. Contract-only files follow the naming rules of their own role."
+query = '''
+let sources = select id, file, span from "syntax-tree" where kind = "source-file";
+let services = select * from sources where ends_with(file, "service.rs");
+let required = replace(from=services, text="file", pattern="service[.]rs$", replacement="interface.rs", output="contract");
+let interfaces = replace(from=sources, text="file", pattern="^", replacement="", output="path");
+let roots = select r.id as id, r.file as file, r.span as span from required as l join interfaces as r on l.contract = r.path;
+let absent = antijoin(left=required, right=interfaces, left-on=["contract"], right-on=["path"]);
+let missing-files = select file, span from absent;
+let direct = select l.file as file, r.child as id from sources as l join "syntax-child" as r on l.id = r.parent;
+let typed = select l.file as file, l.id as id from direct as l join "syntax-tree" as r on l.id = r.id where r.kind = "trait";
+let tests = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
+let runtime = antijoin(left=typed, right=tests, left-on=["id"], right-on=["id"]);
+let traits = select l.file as file, l.id as id, r.name as name from runtime as l join "defines" as r on l.id = r.id where glob_any(r.name, "*ServicePort");
+let owned = replace(from=traits, text="file", pattern="^", replacement="root/", output="path");
+let ports = capture(from=owned, path="path", pattern="{*root}/{part}/interface.rs", captures=["root","part"]);
+let primary = select file, id from ports where name = concat(pascal(part), "ServicePort");
+let visible = select l.file as file, l.id as id from primary as l join "visibility" as r on l.id = r.declaration where glob_any(r.text, "{pub,pub(crate)}");
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join "syntax-tree" as r on l.child = r.id;
+let lists = select l.id as owner, r.id as list from visible as l join children as r on l.id = r.parent where r.kind = "assoc-item-list";
+let operations = select l.owner as owner, r.id as id from lists as l join children as r on l.list = r.parent where r.kind = "fn";
+let active = antijoin(left=operations, right=tests, left-on=["id"], right-on=["id"]);
+let contracts = select l.file as file from visible as l join active as r on l.id = r.owner;
+let missing = antijoin(left=roots, right=contracts, left-on=["file"], right-on=["file"]);
+let counts = group-count(from=primary, keys=["file"], count="ports", distinct="id");
+let extra = select l.id as id, l.file as file, l.span as span from roots as l join counts as r on l.file = r.file where r.ports > 1;
+let invalid = union(left=missing, right=extra);
+let missing-or-invalid = select file, span from invalid;
+let bad = union(left=missing-or-invalid, right=missing-files);
+emit bad subject "file" key("span");
+'''
+[diagnostic]
+primary = "span"
+message = "Declare exactly one visible service port named for this operation."
+help = "Declare a pub or pub(crate) trait named for the service in interface.rs and give it a production operation."
+
+[given]
+include = ["**/interface.rs", "**/service.rs"]
+
+[[scenarios]]
+id = "service"
+scenario = "The service can return an associated handle."
+given.files.'src/weigh/service.rs' = 'pub(super) struct WeighService;'
+given.files.'src/weigh/interface.rs' = 'pub(crate) trait WeighServicePort { fn weigh(&self) -> impl ReceiptServicePort; } pub trait ReceiptServicePort { fn value(&self) -> u8; }'
+
+[[scenarios]]
+id = "wrong"
+scenario = "Require a single production trait with the operation name."
+given.files.'src/weigh/service.rs' = 'pub(super) struct WeighService;'
+given.files.'src/weigh/interface.rs' = 'pub struct Report;'
+given.files.'src/search/service.rs' = 'pub(super) struct SearchService;'
+given.files.'src/search/interface.rs' = 'pub trait ReadServicePort {}'
+given.files.'src/read/service.rs' = 'pub(super) struct ReadService;'
+given.files.'src/read/interface.rs' = 'pub trait ReadServicePort {} pub trait ReadServicePort {}'
+given.files.'src/list/service.rs' = 'pub(super) struct ListService;'
+given.files.'src/list/interface.rs' = '#[cfg(test)] pub trait ListServicePort {}'
+then.findings = [
+  { path = "src/weigh/interface.rs", line = 1 },
+  { path = "src/search/interface.rs", line = 1 },
+  { path = "src/read/interface.rs", line = 1 },
+  { path = "src/list/interface.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "associated-data"
+scenario = "A passive concept has no service to call."
+given.files.'src/token/interface.rs' = 'pub trait Token { type Value; }'
+
+[[scenarios]]
+id = "incomplete"
+scenario = "A sibling contract, marker, test-only method or private trait cannot supply a service operation."
+given.files.'src/rotate/service.rs' = 'pub(super) struct RotateService;'
+given.files.'src/shift/interface.rs' = 'pub trait RotateServicePort { fn rotate(&self); }'
+given.files.'src/report/service.rs' = 'pub(super) struct ReportService;'
+given.files.'src/report/interface.rs' = 'pub trait ReportServicePort { type Output; }'
+given.files.'src/track/service.rs' = 'pub(super) struct TrackService;'
+given.files.'src/track/interface.rs' = 'pub trait TrackServicePort { #[cfg(test)] fn track(&self); }'
+given.files.'src/quote/service.rs' = 'pub(super) struct QuoteService;'
+given.files.'src/quote/interface.rs' = 'trait QuoteServicePort { fn quote(&self); }'
+then.findings = [
+  { path = "src/rotate/service.rs", line = 1 },
+  { path = "src/report/interface.rs", line = 1 },
+  { path = "src/track/interface.rs", line = 1 },
+  { path = "src/quote/interface.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "direct-operation"
+scenario = "A service exposes its own operation through a crate-visible or public port. A parent-private trait or only inherited operations do not meet this contract."
+given.files.'src/scale/service.rs' = 'pub(super) struct ScaleService;'
+given.files.'src/scale/interface.rs' = 'pub(super) trait ScaleServicePort { fn scale(&self); }'
+given.files.'src/rate/service.rs' = 'pub(super) struct RateService;'
+given.files.'src/rate/interface.rs' = 'pub trait RateServicePort: Base {}'
+given.files.'src/score/service.rs' = 'pub(super) struct ScoreService;'
+given.files.'src/score/interface.rs' = 'pub trait ScoreServicePort: Base { fn score(&self); }'
+then.findings = [
+  { path = "src/scale/interface.rs", line = 1 },
+  { path = "src/rate/interface.rs", line = 1 },
+]

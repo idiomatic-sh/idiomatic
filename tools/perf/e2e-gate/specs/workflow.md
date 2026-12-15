@@ -484,7 +484,7 @@ pub trait WeighServicePort {
 }
 ```
 
-The [application service template](../../../../tastemaker/specs/application-service/0.2.12/templates/service/template.toml) generates and checks `WeighService`, its `pub(super) fn new` and its implementation of the imported `WeighServicePort`. The domain chooses the operations and their typed inputs. Keep shared declarations visible when `scaffold` is false. A generation-only branch is appropriate for the initial method body and its required blanks.
+The [application service template](../../../../tastemaker/specs/application-service/0.2.13/templates/service/template.toml) generates and checks `WeighService`, its `pub(super) fn new` and its implementation of the imported `WeighServicePort`. The domain chooses the operations and their typed inputs. Keep shared declarations visible when `scaffold` is false. A generation-only branch is appropriate for the initial method body and its required blanks.
 
 ```rust
 // src/application/weigh/service.rs
