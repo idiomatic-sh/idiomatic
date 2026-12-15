@@ -199,7 +199,7 @@ impl<
             }
             GrammarForm::Text => {
                 // Preserve source spelling in syntax rows. Readers needing the literal value
-                // decode it on demand from this span with syntax::decoded_at.
+                // decode it on demand from this span with the worker decoder.
                 self.pieces.node(pieces, Node::BasicLit, from, to);
                 self.pieces.token(pieces, Token::String, from, to);
                 Descent::Stop

@@ -2,7 +2,7 @@
 
 use super::use_case::ProjectUseCaseImpl;
 use crate::domain::links::types::{LinkResolver, Linked};
-use crate::domain::manifests::interface::Manifests;
+use crate::domain::manifests::interface::ManifestsServicePort;
 use crate::domain::modules::types::ModuleAssembler;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::notes::interface::NotesOutboundPort;
@@ -12,7 +12,7 @@ use ryo_language::project::interface::ProjectUseCase;
 pub(crate) fn new<I, F, C>(
     instruments: I,
     dependencies: ryo_language::ProjectDependencies<F, C>,
-    manifests: impl Manifests + Send + Sync,
+    manifests: impl ManifestsServicePort + Send + Sync,
     links: LinkResolver<I>,
     assembler: ModuleAssembler<I>,
     manifest: impl ManifestReadingOutboundPort,

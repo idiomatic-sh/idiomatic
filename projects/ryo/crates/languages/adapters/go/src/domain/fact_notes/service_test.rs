@@ -131,14 +131,16 @@ fn check_reader_selection() {
     assert_eq!(read_note(&missing, raw), Note::default());
 }
 
+fn subject(worker: &impl WalkProviderServicePort<Instruments = QuietKit>, source: Input) -> Value {
+    read_note(worker, source).imports.len()
+}
 #[test]
 fn succeeds() {
     let worker = crate::fixtures::contracts::walk();
-    run(CASES, Word::Succeeds, |source| {
-        Ok(read_note(&worker, source).imports.len())
-    });
+    run(CASES, Word::Succeeds, |source| Ok(subject(&worker, source)));
     check(&super::factory::new(
         crate::domain::string_token::factory::new(QuietKit),
+        crate::domain::literals::factory::new(QuietKit),
         QuietKit,
     ));
     check_reader_selection();

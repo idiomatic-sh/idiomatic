@@ -7,6 +7,7 @@ use ryo_language::FillItem;
 /// Bind the worker's reader for this relation.
 pub(crate) fn new<I>(
     instruments: I,
+    lines: impl crate::domain::module_lines::interface::ModuleLinesServicePort + Send + Sync + 'static,
     views: impl FileViewServicePort<I> + Send + Sync + 'static,
     reader: impl GoNamesServicePort + Send + Sync + 'static,
 ) -> impl for<'a> FillItem<Instruments = I, Relation = ryo_language::Entry, File<'a> = GoFile<'a>>
@@ -16,5 +17,5 @@ pub(crate) fn new<I>(
 where
     I: ryo_language::Instruments,
 {
-    super::item::EntryItem::new(instruments, views, reader)
+    super::item::EntryItem::new(instruments, lines, views, reader)
 }

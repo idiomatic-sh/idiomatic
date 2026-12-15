@@ -65,7 +65,10 @@ fn succeeds() {
     let readers = crate::factory::build_readers(
         (QuietKit, QuietKit),
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        &crate::domain::string_token::factory::new(QuietKit),
+        crate::types::GoStringReaders {
+            tokens: &crate::domain::string_token::factory::new(QuietKit),
+            literals: crate::domain::literals::factory::new(QuietKit),
+        },
         ryo_language::TermsService,
         crate::domain::file_view::factory::new(
             QuietKit,

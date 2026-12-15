@@ -1,9 +1,9 @@
 //! Tests for `ManifestsService`.
 
-use super::interface::Manifests as _;
-use super::service::ManifestsService;
+use super::interface::{LinksDemand, ManifestsServicePort};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::ManifestName;
+use ryo_language::Relation;
 
 type Input = ();
 type Value = usize;
@@ -17,7 +17,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject((): Input) -> Result<Value, Failure> {
-    let names = ManifestsService::new(crate::fixtures::contract::QuietKit).names();
+    let names = super::factory::new(crate::fixtures::contract::QuietKit).names();
     if names
         == [
             ManifestName::literal(b"go.mod"),
@@ -30,7 +30,27 @@ fn subject((): Input) -> Result<Value, Failure> {
     }
 }
 
+fn check(service: &impl ManifestsServicePort) {
+    let expected = [
+        ManifestName::literal(b"go.mod"),
+        ManifestName::literal(b"go.work"),
+    ];
+    assert_eq!(service.names(), expected);
+    assert_eq!(
+        service.links_demand(&[Relation::AnalyzedSource]),
+        LinksDemand::Needed
+    );
+    assert_eq!(
+        service.links_demand(&[Relation::SourceDependency]),
+        LinksDemand::Needed
+    );
+    assert_eq!(
+        service.links_demand(&[Relation::WorkspaceMember]),
+        LinksDemand::Unneeded
+    );
+}
 #[test]
 fn succeeds() {
+    check(&super::factory::new(crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, subject);
 }

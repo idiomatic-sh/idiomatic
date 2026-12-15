@@ -2,7 +2,6 @@
 //! refuses.
 
 use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
-use crate::domain::literals::service::LiteralsService;
 use crate::domain::modules::types::{Declared, Indirectness, Manifestness};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
@@ -168,14 +167,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((kind, text): Input) -> Result<Value, Failure> {
-    super::factory::new(LiteralsService, QuietKit)
+    super::factory::new(crate::domain::literals::factory::new(QuietKit), QuietKit)
         .declared(kind, &ManifestText::from(text.to_owned()))
         .map(|declared| &*Box::leak(summary(&declared).into_boxed_str()))
 }
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(LiteralsService, QuietKit));
+    check(&super::factory::new(
+        crate::domain::literals::factory::new(QuietKit),
+        QuietKit,
+    ));
     run(CASES, Word::Succeeds, subject);
     let wiring = [Case {
         name: CaseName("selected_decoder_receives_only_quoted_paths"),
@@ -196,14 +198,14 @@ fn refuses() {
 /// Record every quoted token the reader dispatches to its decoder.
 struct RecordingLiterals<'a>(&'a std::sync::atomic::AtomicUsize);
 
-impl crate::domain::literals::interface::Literals for RecordingLiterals<'_> {
+impl crate::domain::literals::interface::LiteralTextServicePort for RecordingLiterals<'_> {
     fn unquoted<'a>(
         &self,
         literal: crate::domain::literals::types::Written<'a>,
     ) -> Option<crate::domain::literals::types::Unquoted<'a>> {
         assert_eq!(literal.0, r#""example.com/a\u0062""#);
         let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        LiteralsService.unquoted(literal)
+        crate::domain::literals::factory::new(QuietKit).unquoted(literal)
     }
 }
 
@@ -222,7 +224,10 @@ require example.com/other v1.0.0
             "module example.com/ab; require example.com/other; replace ; use "
         );
     };
-    read(super::factory::new(LiteralsService, QuietKit).declared(Manifestness::Module, &text));
+    read(
+        super::factory::new(crate::domain::literals::factory::new(QuietKit), QuietKit)
+            .declared(Manifestness::Module, &text),
+    );
     read(
         super::factory::new(RecordingLiterals(calls), QuietKit)
             .declared(Manifestness::Module, &text),

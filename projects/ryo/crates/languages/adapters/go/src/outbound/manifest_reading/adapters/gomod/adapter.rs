@@ -8,7 +8,7 @@ use super::constants::{
     ARROW, CLOSE, COMMENT, DELIMITERS, INDIRECT, MODULE, OPEN, QUOTES, REPLACE, REQUIRE, USE,
 };
 use super::types::{Block, Directive, LineNumber, LineText, ModLine, Word};
-use crate::domain::literals::interface::Literals;
+use crate::domain::literals::interface::LiteralTextServicePort;
 use crate::domain::literals::types::Written;
 use crate::domain::modules::types::{
     Declared, Indirectness, Manifestness, Member, ModulePath, ModuleReplacementTarget,
@@ -37,7 +37,7 @@ impl<I, L> ManifestReadingGomodAdapter<I, L> {
     }
 }
 
-impl<I, L: Literals> ManifestReadingGomodAdapter<I, L> {
+impl<I, L: LiteralTextServicePort> ManifestReadingGomodAdapter<I, L> {
     /// Reads the words of a line, and its comment.
     fn words_of(
         &self,
@@ -193,7 +193,7 @@ fn declare(
 impl<I, L> ManifestReadingOutboundPort for ManifestReadingGomodAdapter<I, L>
 where
     I: ryo_language::Instruments,
-    L: Literals + Send + Sync,
+    L: LiteralTextServicePort + Send + Sync,
 {
     fn declared(
         &self,

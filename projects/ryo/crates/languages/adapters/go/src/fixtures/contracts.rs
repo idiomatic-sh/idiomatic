@@ -99,10 +99,7 @@ pub(crate) fn names()
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         ryo_language::TermsService,
         crate::domain::string_token::factory::new(QuietKit),
-        crate::domain::literals::factory::new(
-            QuietKit,
-            crate::domain::literals::service::LiteralsService,
-        ),
+        crate::domain::literals::factory::new(QuietKit),
         crate::domain::scope_lookup::factory::new(QuietKit),
     )
 }
@@ -183,10 +180,11 @@ where
                 crate::domain::statements::factory::new,
                 crate::domain::tree_shapes::factory::new,
                 crate::domain::modfile::factory::new,
+                crate::domain::literals::factory::new,
                 crate::domain::fact_notes::factory::new,
                 move |(kit, _),
                       dictionary,
-                      selected_tokens: &T,
+                      selected_tokens: crate::types::GoStringReaders<'_, T, _>,
                       terms,
                       views,
                       traversal,

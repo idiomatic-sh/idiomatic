@@ -17,6 +17,7 @@ pub(crate) mod links;
 pub(crate) mod literals;
 pub(crate) mod manifests;
 pub(crate) mod modfile;
+pub(crate) mod module_lines;
 pub(crate) mod modules;
 pub(crate) mod nodes;
 pub(crate) mod pieces;

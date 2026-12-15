@@ -1,25 +1,15 @@
-//! Implementation of `Modules`: repository module/workspace resolution and `go.mod` tree reading.
-
-use std::borrow::Cow;
+//! Implementation of `Modules`: repository module/workspace resolution.
 
 use super::constants::{
-    ABOVE, CAUSE_SEPARATOR, EMPTY, HERE, JOINER, MODULE_FILE, QUOTES, REQUIRE_VERB, ROOT,
-    SEPARATOR, WORKSPACE_FILE,
+    ABOVE, CAUSE_SEPARATOR, EMPTY, HERE, JOINER, MODULE_FILE, ROOT, SEPARATOR, WORKSPACE_FILE,
 };
 use super::interface::Modules;
 use super::types::{
     Cause, Diagnosed, Directory, FilePlacement, GoModules, Located, Manifest, ManifestPath,
-    ManifestRefusal, Manifestness, ModuleAssembler, ModuleMapping, Part, Relative, Replacement,
-    Replacing, RequiredLine, Verb, Wired, Wiring, WorkspaceMembership,
+    ManifestRefusal, Manifestness, ModuleAssembler, Part, Relative, Replacement, Replacing, Wired,
+    Wiring, WorkspaceMembership,
 };
-use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::WalkedTree;
-use crate::domain::literals::interface::Literals as _;
-use crate::domain::literals::service::LiteralsService;
-use crate::domain::literals::types::{Unquoted, Written as LiteralText};
-use crate::domain::syntax::service::{children, kind, parent, written};
-use crate::domain::syntax::types::Kind;
-use ryo_language::{DependencyOrigin, FileId, FilePath, Integer, MappingKind, Position};
+use ryo_language::{DependencyOrigin, FileId, FilePath};
 
 /// Stateless service implementing `Modules`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -57,23 +47,6 @@ fn module_in<'a>(modules: &'a GoModules, directory: Directory<'_>) -> Option<&'a
     modules.manifests.iter().find(|each| {
         each.declared.module.is_some() && ModulesService.directory_of(&each.manifest) == directory
     })
-}
-
-/// The words of the `go.mod` element at `at`, in order: its children that are words.
-fn words<'a>(tree: &'a WalkedTree<'_>, at: Position) -> impl Iterator<Item = Position> + 'a {
-    children(tree, at).filter(move |each| kind(tree, *each) == Kind::Extra(Extra::ModWord))
-}
-
-/// Whether the `go.mod` element at `at` starts with the verb that requires a module.
-fn verb_of(tree: &WalkedTree<'_>, at: Position) -> Verb {
-    if words(tree, at)
-        .next()
-        .is_some_and(|verb| ModulesService.word_text(tree, verb).0 == REQUIRE_VERB)
-    {
-        Verb::Require
-    } else {
-        Verb::Other
-    }
 }
 
 impl Modules for ModulesService {
@@ -278,65 +251,6 @@ impl Modules for ModulesService {
         Wired {
             rows,
             refused: causes_of(modules),
-        }
-    }
-
-    fn word_text<'a>(&self, tree: &WalkedTree<'a>, at: Position) -> Unquoted<'a> {
-        let spelled = written(tree, at).0;
-        if spelled.starts_with(QUOTES) {
-            LiteralsService
-                .unquoted(LiteralText(spelled))
-                .unwrap_or(Unquoted(Cow::Borrowed(spelled)))
-        } else {
-            Unquoted(Cow::Borrowed(spelled))
-        }
-    }
-
-    fn required_at(&self, tree: &WalkedTree<'_>, at: Position) -> Option<RequiredLine> {
-        if kind(tree, at) != Kind::Extra(Extra::ModLine) {
-            return None;
-        }
-        let owner = parent(tree, at);
-        let in_block = kind(tree, owner) == Kind::Extra(Extra::ModLineBlock);
-        if in_block && verb_of(tree, owner) != Verb::Require {
-            return None;
-        }
-        if !in_block && verb_of(tree, at) != Verb::Require {
-            return None;
-        }
-        let skipped = usize::from(!in_block);
-        let mut written_words = words(tree, at).skip(skipped);
-        let path = written_words.next()?;
-        let version = written_words.next();
-        let earlier = children(tree, owner)
-            .take_while(|each| *each != at)
-            .filter(|each| {
-                kind(tree, *each) == Kind::Extra(Extra::ModLine)
-                    && (in_block || verb_of(tree, *each) == Verb::Require)
-            })
-            .count();
-        Some(RequiredLine {
-            path,
-            version,
-            owner,
-            ordinal: Integer::from(i64::try_from(earlier).unwrap_or(i64::MAX)),
-        })
-    }
-
-    fn mapping_of(&self, tree: &WalkedTree<'_>, at: Position) -> Option<ModuleMapping> {
-        let found = kind(tree, at);
-        if found == Kind::Extra(Extra::ModFile) {
-            Some(ModuleMapping {
-                kind: MappingKind::Implicit,
-                owner: at,
-            })
-        } else if found == Kind::Extra(Extra::ModLineBlock) && verb_of(tree, at) == Verb::Require {
-            Some(ModuleMapping {
-                kind: MappingKind::Standard,
-                owner: parent(tree, at),
-            })
-        } else {
-            None
         }
     }
 }

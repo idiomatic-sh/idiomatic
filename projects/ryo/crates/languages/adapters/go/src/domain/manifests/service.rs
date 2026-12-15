@@ -1,24 +1,24 @@
-//! Implementation of `Manifests` for Go project demand classification.
+//! Implementation of `ManifestsServicePort` for Go project demand classification.
 
-use super::interface::{LinksDemand, Manifests};
+use super::interface::{LinksDemand, ManifestsServicePort};
 use crate::domain::modules::constants::MANIFESTS;
 use ryo_language::{ManifestName, Relation};
 
 /// Select project phases with the instruments chosen at provider composition.
 #[derive(Debug)]
-pub(crate) struct ManifestsService<I> {
+pub(super) struct ManifestsService<I> {
     /// The same worker kit used by the project resolver.
     instruments: I,
 }
 
-impl<I> ManifestsService<I> {
+impl<I: ryo_language::Instruments> ManifestsService<I> {
     /// Bind link demand classification to this provider.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> Manifests for ManifestsService<I> {
+impl<I: ryo_language::Instruments> ManifestsServicePort for ManifestsService<I> {
     fn names(&self) -> &'static [ManifestName] {
         MANIFESTS
     }

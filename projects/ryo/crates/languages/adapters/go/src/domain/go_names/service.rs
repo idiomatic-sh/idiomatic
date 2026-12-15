@@ -5,14 +5,14 @@ use super::interface::GoNamesServicePort;
 use super::types::{Blankness, Callee, Dottedness, NameAdjacency, Placement, Unresolved};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{DottedBuffer, WalkWords, WalkedTree};
-use crate::domain::literals::interface::DecodeStrings;
+use crate::domain::literals::interface::LiteralsServicePort;
 use crate::domain::literals::types::{DecodedString, StringOccurrence, Written};
 use crate::domain::nodes::types::Node;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
 use crate::domain::string_token::interface::StringTokenServicePort;
 use crate::domain::syntax::service::{
-    child, children, decoded_at, end_at, first_token_text, is_token, kind, nodes, parent, start_at,
-    token, written,
+    child, children, end_at, first_token_text, is_token, kind, nodes, parent, start_at, token,
+    written,
 };
 use crate::domain::syntax::service::{node_cell, span_of};
 use crate::domain::syntax::types::{Kind, Leaf, kind_bits};
@@ -148,7 +148,7 @@ impl<
     I: ryo_language::Instruments,
     N: ryo_language::Terms,
     T: StringTokenServicePort,
-    D: DecodeStrings,
+    D: LiteralsServicePort,
     C: ScopeLookupServicePort,
     W: ryo_language::Dictionaries,
 > GoNamesService<I, N, T, D, C, W>
@@ -226,7 +226,8 @@ impl<
         let decoded = self
             .tokens
             .string_token(tree, path)
-            .and_then(|tok| decoded_at(tree, tok));
+            .map(|tok| Written(written(tree, tok).0))
+            .and_then(|literal| self.decoder.unquoted(literal));
         Some(self.string_or_unknown(symbols, decoded))
     }
 }
@@ -234,7 +235,7 @@ impl<
     I: ryo_language::Instruments,
     N: ryo_language::Terms,
     T: StringTokenServicePort,
-    D: DecodeStrings,
+    D: LiteralsServicePort,
     C: ScopeLookupServicePort,
     W: ryo_language::Dictionaries,
 > GoNamesServicePort for GoNamesService<I, N, T, D, C, W>

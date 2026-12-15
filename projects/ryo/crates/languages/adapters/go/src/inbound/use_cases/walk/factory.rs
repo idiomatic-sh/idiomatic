@@ -17,6 +17,7 @@ pub(crate) fn new<
     Y,
     R,
     N,
+    Decoder,
     Tokens,
     Fields,
     Scopes,
@@ -54,6 +55,7 @@ pub(crate) fn new<
     StatementsFactory,
     ShapesFactory,
     ModfileFactory,
+    LiteralFactory,
     FactsFactory,
     ReadersFactory,
     I,
@@ -93,6 +95,7 @@ where
         StatementsFactory,
         ShapesFactory,
         ModfileFactory,
+        LiteralFactory,
         FactsFactory,
         ReadersFactory,
     )>,
@@ -120,11 +123,13 @@ where
     StatementsFactory: FnOnce(I, Grammar, Pieces) -> Statements,
     ShapesFactory: FnOnce(I, Grammar, Pieces, Declarations, Expressions, Statements) -> Shapes,
     ModfileFactory: FnOnce(I) -> M,
-    FactsFactory: FnOnce(Tokens, I) -> F,
+    LiteralFactory: FnOnce(I) -> Decoder,
+    Decoder: Clone,
+    FactsFactory: FnOnce(Tokens, Decoder, I) -> F,
     ReadersFactory: FnOnce(
         (I, I),
         Words,
-        &Tokens,
+        crate::types::GoStringReaders<'_, Tokens, Decoder>,
         Terms,
         B,
         DeclarationReaders<Fields, Scopes, Signatures, Specs>,
@@ -165,6 +170,7 @@ where
         statements,
         shapes,
         modfile,
+        literals,
         facts,
         readers,
     ) = parts.constructors.into();
@@ -188,10 +194,14 @@ where
     let vocabulary = syntax(kit(), cells, lookup, fields.clone(), K::vocabulary);
     let views = views(kit(), vocabulary.clone(), Y::node);
     let tokens = tokens(kit());
+    let literals = literals(kit());
     let items = readers(
         (kit(), kit()),
         dictionaries,
-        &tokens,
+        crate::types::GoStringReaders {
+            tokens: &tokens,
+            literals: literals.clone(),
+        },
         relations,
         views.clone(),
         traversal,
@@ -219,7 +229,7 @@ where
         syntax: parser(kit(), source, grammar, shapes, pieces),
         fills: fills(kit(), items),
         notes: WalkNotes {
-            facts: facts(tokens, kit()),
+            facts: facts(tokens, literals, kit()),
             codec: codec(kit()),
         },
         instruments,

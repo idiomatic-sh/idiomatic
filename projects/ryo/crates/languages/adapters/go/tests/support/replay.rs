@@ -91,6 +91,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     register_lookups(&mut suite, &root)?;
     register_syntax_passes(&mut suite, &root)?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Requirements as Entry at "ryo_go::domain::module_lines::service::ModuleLinesService.requirements" => ("module_lines.requirements", "entry", "input.go.mod", "entry/go.mod"),
         Entry at "ryo_go::domain::modfile::service::ModfileService.read" => ("modfile.read", "entry", "input.go.mod", "entry/go.mod"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;

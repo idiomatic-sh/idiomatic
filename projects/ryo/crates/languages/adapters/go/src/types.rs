@@ -26,3 +26,11 @@ impl From<GoPoint> for PointName {
 
 /// Dispatch manifest readers for the Go project model.
 pub(crate) struct GoManifests;
+
+/// Worker-selected string access shared between names and module readers.
+pub(crate) struct GoStringReaders<'a, T, D> {
+    /// Borrowed until the independent readers have been assembled.
+    pub(crate) tokens: &'a T,
+    /// Decoder shared by the readers.
+    pub(crate) literals: D,
+}

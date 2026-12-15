@@ -12,7 +12,7 @@ pub(crate) enum LinksDemand {
 }
 
 /// Interface classifying manifest-level demand for Go project resolution.
-pub(crate) trait Manifests {
+pub(crate) trait ManifestsServicePort {
     /// Return the recognized Go project manifest names.
     fn names(&self) -> &'static [ManifestName];
     /// Answers whether `wanted` requires decoding and linking per-file import notes.

@@ -53,10 +53,7 @@ fn succeeds() {
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         ryo_language::TermsService,
         crate::domain::string_token::factory::new(QuietKit),
-        crate::domain::literals::factory::new(
-            QuietKit,
-            crate::domain::literals::service::LiteralsService,
-        ),
+        crate::domain::literals::factory::new(QuietKit),
         crate::domain::scope_lookup::factory::new(QuietKit),
     ));
 }

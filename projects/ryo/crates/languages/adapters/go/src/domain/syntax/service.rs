@@ -6,9 +6,6 @@ use super::types::{
     Kind, Leaf, Rootness, SiblingOrder, Spelled, Text, kind_bits, kind_name, kind_of, kinds,
 };
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::literals::interface::Literals as _;
-use crate::domain::literals::service::LiteralsService;
-use crate::domain::literals::types::{Unquoted, Written};
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSpan, Cells as _, CellsService, NameText, NodeId, Offset, Position};
 
@@ -126,16 +123,6 @@ pub(crate) fn start_at(tree: &WalkedTree<'_>, at: Position) -> Offset {
 #[must_use = "returns the ending byte offset of the tree element"]
 pub(crate) fn end_at(tree: &WalkedTree<'_>, at: Position) -> Offset {
     ryo_language::Element::from((tree.table, at)).span.end
-}
-
-/// The text the string token at `at` stands for, read from its written text; nothing for a token that is no string or a string that is
-/// no text.
-#[must_use = "returns the decoded Go string literal if valid UTF-8"]
-pub(crate) fn decoded_at<'f>(tree: &WalkedTree<'f>, at: Position) -> Option<Unquoted<'f>> {
-    if kind(tree, at) != Kind::Token(Token::String) {
-        return None;
-    }
-    LiteralsService.unquoted(Written(written(tree, at).0))
 }
 
 /// The text of the first token among the children of the element at `of`: the name a node that holds one holds.

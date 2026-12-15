@@ -1,9 +1,12 @@
 //! The `literals` service's cases: a string literal is the text it stands for, as `strconv.Unquote` reads it.
 
-use super::interface::Literals as _;
-use super::service::LiteralsService;
+use super::interface::LiteralTextServicePort as _;
+use super::interface::LiteralsServicePort;
 use super::types::Written;
+use super::types::{DecodedString, StringOccurrence, Unquoted};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::Position;
 
 /// A string literal as a file writes it.
 type Input = &'static str;
@@ -52,13 +55,49 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(literal: Input) -> Value {
-    LiteralsService
+    super::factory::new(QuietKit)
         .unquoted(Written(literal))
         .map(|text| &*Box::leak(text.0.into_owned().into_boxed_str()))
 }
 
+fn check(service: &impl LiteralsServicePort) {
+    let first = Position::from(7_u32);
+    let next = Position::from(13_u32);
+    let text = Written(r#""a\x62""#);
+    let invalid = Written(r#""\xff""#);
+    let value = Some(Unquoted("ab".into()));
+    assert_eq!(service.unquoted(text), value);
+    assert_eq!(service.unquoted(invalid), None);
+    let stream = [
+        StringOccurrence {
+            at: first,
+            literal: text,
+        },
+        StringOccurrence {
+            at: next,
+            literal: invalid,
+        },
+    ];
+    let expected = [
+        DecodedString {
+            at: first,
+            text: value,
+        },
+        DecodedString {
+            at: next,
+            text: None,
+        },
+    ];
+    assert_eq!(
+        service
+            .decode_strings(stream.into_iter())
+            .collect::<Vec<_>>(),
+        expected
+    );
+}
 #[test]
 fn succeeds() {
+    check(&super::factory::new(QuietKit));
     run(CASES, Word::Succeeds, |input| {
         Ok::<Value, Failure>(subject(input))
     });

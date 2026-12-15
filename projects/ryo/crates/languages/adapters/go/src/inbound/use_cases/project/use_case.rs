@@ -11,7 +11,7 @@ use crate::domain::manifests::collections::manifests::manifest_diagnostic::item:
 use crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem;
 use crate::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem;
 use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
-use crate::domain::manifests::interface::{LinksDemand, Manifests};
+use crate::domain::manifests::interface::{LinksDemand, ManifestsServicePort};
 use crate::domain::modules::interface::{AssembleModules as _, Modules as _};
 use crate::domain::modules::service::ModulesService;
 use crate::domain::modules::types::{
@@ -53,7 +53,7 @@ pub(super) struct ProjectUseCaseImpl<D, M, N, I, F, C> {
 
 impl<D, M, N, I: ryo_language::Instruments, F, C> ProjectUseCaseImpl<D, M, N, I, F, C>
 where
-    D: Manifests + Send + Sync,
+    D: ManifestsServicePort + Send + Sync,
     M: ManifestReadingOutboundPort,
     N: NotesOutboundPort,
     F: ryo_language::FilesServicePort + Send + Sync,
@@ -128,7 +128,7 @@ where
 impl<D, M, N, I: ryo_language::Instruments, F, C> ProjectUseCase
     for ProjectUseCaseImpl<D, M, N, I, F, C>
 where
-    D: Manifests + Send + Sync,
+    D: ManifestsServicePort + Send + Sync,
     M: ManifestReadingOutboundPort,
     N: NotesOutboundPort,
     F: ryo_language::FilesServicePort + Send + Sync,

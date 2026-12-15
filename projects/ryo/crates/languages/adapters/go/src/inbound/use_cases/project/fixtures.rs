@@ -18,9 +18,7 @@ pub(super) fn fake_project()
             files: ryo_language::factory::new(crate::fixtures::contract::QuietKit).files(),
             context: ryo_language::factory::new(crate::fixtures::contract::QuietKit).context(),
         },
-        crate::domain::manifests::service::ManifestsService::new(
-            crate::fixtures::contract::QuietKit,
-        ),
+        crate::domain::manifests::factory::new(crate::fixtures::contract::QuietKit),
         LinksService.resolver(crate::fixtures::contract::QuietKit),
         ModulesService.assembler(crate::fixtures::contract::QuietKit),
         ManifestReadingFake,

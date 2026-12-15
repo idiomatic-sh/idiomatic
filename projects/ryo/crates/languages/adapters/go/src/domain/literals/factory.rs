@@ -1,10 +1,8 @@
-//! Bind the literal decoder to this worker.
-use super::interface::{DecodeStrings, Literals};
-
-/// Decode a stream using the selected interpretation of Go strings.
+//! Select the decoder for all Go literal spellings in this worker.
+use super::interface::LiteralsServicePort;
+/// Bind the streaming decoder to the worker recorder.
 pub(crate) fn new(
     instruments: impl ryo_language::Instruments,
-    literals: impl Literals + Clone + Send + Sync + 'static,
-) -> impl DecodeStrings + Clone + Send + Sync + 'static {
-    super::service::StringDecoder::new(instruments, literals)
+) -> impl LiteralsServicePort + Clone + Send + Sync + 'static {
+    super::service::LiteralsService::new(instruments)
 }

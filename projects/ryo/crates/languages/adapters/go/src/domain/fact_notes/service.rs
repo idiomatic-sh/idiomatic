@@ -6,29 +6,44 @@ use super::types::{ImportNote, ImportPath, ImportSpelling, Note};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::string_token::interface::StringTokenServicePort;
-use crate::domain::syntax::service::{decoded_at, end_at, nodes, start_at};
+use crate::domain::syntax::service::{end_at, nodes, start_at, written};
 use crate::domain::syntax::types::{Kind, kind_bits};
 use ryo_language::{Offset, Position};
 
 /// Extracts file import facts with the provider's measuring kit.
 #[derive(Debug)]
-pub(super) struct FactNotesService<N, I> {
+pub(super) struct FactNotesService<N, L, I> {
     /// Name reader selected for this worker.
     names: N,
+    /// Decoder selected for this worker.
+    literals: L,
     /// Instruments chosen when linking the provider.
     instruments: I,
 }
 
-impl<N: StringTokenServicePort, I: ryo_language::Instruments> FactNotesService<N, I> {
+impl<
+    L: crate::domain::literals::interface::LiteralTextServicePort + Send + Sync + 'static,
+    N: StringTokenServicePort,
+    I: ryo_language::Instruments,
+> FactNotesService<N, L, I>
+{
     /// Bind extraction to the provider's instruments.
-    pub(super) const fn new(names: N, instruments: I) -> Self {
-        Self { names, instruments }
+    pub(super) const fn new(names: N, literals: L, instruments: I) -> Self {
+        Self {
+            names,
+            literals,
+            instruments,
+        }
     }
 
     /// The package the import spec at `at` names: the decoded text of its path, the last node of the spec.
     fn import_of(&self, tree: &WalkedTree<'_>, at: Position) -> Option<ImportNote> {
         let path = nodes(tree, at).last()?;
-        let decoded = decoded_at(tree, self.names.string_token(tree, path)?)?;
+        let decoded = self
+            .literals
+            .unquoted(crate::domain::literals::types::Written(
+                written(tree, self.names.string_token(tree, path)?).0,
+            ))?;
         if decoded.0.contains(LINE_END) {
             return None;
         }
@@ -55,8 +70,11 @@ fn spelled(tree: &WalkedTree<'_>, start: Offset, end: Offset) -> ImportSpelling 
     ImportSpelling(text.split_whitespace().collect::<String>().into())
 }
 
-impl<N: StringTokenServicePort + Send + Sync + 'static, I: ryo_language::Instruments>
-    FactNotesServicePort for FactNotesService<N, I>
+impl<
+    L: crate::domain::literals::interface::LiteralTextServicePort + Send + Sync + 'static,
+    N: StringTokenServicePort + Send + Sync + 'static,
+    I: ryo_language::Instruments,
+> FactNotesServicePort for FactNotesService<N, L, I>
 {
     fn noted(&self, tree: &WalkedTree<'_>) -> Note {
         let start = self

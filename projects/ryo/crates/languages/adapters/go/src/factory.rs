@@ -64,6 +64,7 @@ where
             crate::domain::statements::factory::new,
             crate::domain::tree_shapes::factory::new,
             crate::domain::modfile::factory::new,
+            crate::domain::literals::factory::new,
             crate::domain::fact_notes::factory::new,
             build_readers,
         ),
@@ -72,17 +73,23 @@ where
 }
 
 /// Select the catalog readers once for this worker.
-pub(crate) fn build_readers<I, Words, G, N, V, R, C, H, P, K, D>(
+pub(crate) fn build_readers<I, Words, G, N, V, R, C, H, P, K, D, Decoder>(
     (instruments, projection_kit): (I, K),
     dictionaries: Words,
-    tokens: &G,
+    crate::types::GoStringReaders { tokens, literals }: crate::types::GoStringReaders<
+        '_,
+        G,
+        Decoder,
+    >,
     terms: N,
     views: V,
     traversal: DeclarationReaders<R, C, H, P>,
     diagnostics: D,
-) -> impl RelationReadersServicePort<I> + use<I, Words, G, N, V, R, C, H, P, K, D>
+) -> impl RelationReadersServicePort<I> + use<I, Words, G, N, V, R, C, H, P, K, D, Decoder>
 where
     I: Instruments,
+    Decoder:
+        crate::domain::literals::interface::LiteralsServicePort + Clone + Send + Sync + 'static,
     K: Instruments,
     D: ryo_language::DiagnosticRows + Send + Sync + 'static,
     C: ScopeLookupServicePort + Clone + Send + Sync + 'static,
@@ -103,12 +110,10 @@ where
         dictionaries,
         terms,
         tokens.clone(),
-        crate::domain::literals::factory::new(
-            instruments.clone(),
-            crate::domain::literals::service::LiteralsService,
-        ),
+        literals.clone(),
         traversal.scopes.clone(),
     );
+    let lines = crate::domain::module_lines::factory::new(instruments.clone(), literals);
     let scope_rows = scopes::factory::new(projection_kit.clone(), traversal.scopes.clone());
     let signature_rows = signatures::factory::new(
         projection_kit.clone(),
@@ -146,7 +151,12 @@ where
             views.clone(),
             crate::domain::constraints::factory::new(projection_kit.clone(), names.clone()),
         ),
-        entry: relations::entry::factory::new(instruments.clone(), views.clone(), names.clone()),
+        entry: relations::entry::factory::new(
+            instruments.clone(),
+            lines.clone(),
+            views.clone(),
+            names.clone(),
+        ),
         function: function::factory::new(
             instruments.clone(),
             views.clone(),
@@ -159,7 +169,7 @@ where
             traversal.fields.clone(),
             traversal.signatures.clone(),
         ),
-        mapping: relations::mapping::factory::new(instruments.clone()),
+        mapping: relations::mapping::factory::new(instruments.clone(), lines),
         parameter: parameter::factory::new(instruments.clone(), views.clone(), signature_rows),
         reference: relations::reference::factory::new(
             instruments.clone(),
@@ -205,11 +215,11 @@ where
     crate::inbound::use_cases::project::factory::new(
         instruments.clone(),
         dependencies,
-        crate::domain::manifests::service::ManifestsService::new(instruments.clone()),
+        crate::domain::manifests::factory::new(instruments.clone()),
         LinksService.resolver(instruments.clone()),
         ModulesService.assembler(instruments.clone()),
         gomod::factory::new(
-            crate::domain::literals::service::LiteralsService,
+            crate::domain::literals::factory::new(instruments.clone()),
             instruments.clone(),
         ),
         crate::outbound::notes::adapters::postcard::factory::new(instruments),
