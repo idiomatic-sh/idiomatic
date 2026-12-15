@@ -1,8 +1,8 @@
 //! Open an answer stream and record its declared capacity.
 use super::interface::AnswerRowsServicePort;
+use crate::tables::concepts::answer_writer::interface::AnswerWriterServicePort;
 use crate::tables::types::StorePoint;
 use instrumentation::Instruments;
-use ryo_table::answer_write::interface::AnswerWriteServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::RowCount;
@@ -27,7 +27,7 @@ impl<F, I, W, R> AnswerRowsServicePort for AnswerRowsService<F, I>
 where
     I: Instruments,
     F: Fn(Shape, RowCount) -> W,
-    W: AnswerWriteServicePort<Table = R>,
+    W: AnswerWriterServicePort<Table = R>,
     R: StoredReadServicePort + Send + Sync + 'static,
 {
     type Answers = R;
