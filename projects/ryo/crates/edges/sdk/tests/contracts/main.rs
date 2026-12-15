@@ -27,9 +27,13 @@ use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use std::collections::BTreeMap;
 #[cfg(unix)]
 use std::ffi::OsStr;
+#[cfg(windows)]
+use std::ffi::OsString;
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt as _;
+#[cfg(windows)]
+use std::os::windows::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
@@ -1163,9 +1167,13 @@ fn invalid_roots_are_refused_with_typed_errors() {
         "file-not-directory root must fail with Io(Corpus): {file_ans:?}"
     );
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
+        #[cfg(unix)]
         let non_utf8 = PathBuf::from(OsStr::from_bytes(b"/tmp/ryo-\xff-invalid"));
+        // An unpaired surrogate is valid in a Windows path but cannot be represented as UTF-8.
+        #[cfg(windows)]
+        let non_utf8 = PathBuf::from(OsString::from_wide(&[0xd800]));
         let utf8_ans = linter.lint(vec![walked_request(&non_utf8, id, query)]);
         assert!(
             matches!(utf8_ans.as_slice(), [Err(QueryError::PathNotText { .. })]),

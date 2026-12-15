@@ -2,7 +2,6 @@
 use super::adapter;
 use crate::outbound::memory::errors::MemoryError;
 use crate::outbound::memory::factory as memory_factory;
-use crate::outbound::memory::fixtures::contract;
 use crate::outbound::memory::fixtures::fake::NoopInstruments;
 use crate::outbound::memory::interface::MemoryOutboundPort as _;
 use crate::outbound::memory::types::{BudgetBasisPoints, MemoryBudget, MemoryBytes};
@@ -11,10 +10,10 @@ use instrumentation::recording::Recorder;
 #[test]
 fn passes_contract() {
     let adapter = super::factory::new(MemoryBudget::Machine, NoopInstruments);
-    contract::check(&adapter);
+    crate::outbound::memory::fixtures::contract::check(&adapter);
 
     let via_factory = memory_factory::sysinfo(MemoryBudget::Unbounded, NoopInstruments);
-    contract::check(&via_factory);
+    crate::outbound::memory::fixtures::contract::check(&via_factory);
 }
 
 #[test]

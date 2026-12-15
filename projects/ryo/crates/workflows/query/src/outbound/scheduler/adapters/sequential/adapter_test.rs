@@ -1,6 +1,5 @@
 //! Contract and inline-execution tests for `SchedulerSequentialAdapter`.
 use crate::outbound::scheduler::factory as scheduler_factory;
-use crate::outbound::scheduler::fixtures::contract;
 use crate::outbound::scheduler::fixtures::fake::NoopInstruments;
 use crate::outbound::scheduler::interface::SchedulerOutboundPort as _;
 use instrumentation::recording::Recorder;
@@ -10,7 +9,7 @@ use std::thread;
 fn passes_contract() {
     let recorder = Recorder::default();
     let adapter = super::factory::new(recorder.clone());
-    contract::check(&adapter);
+    crate::outbound::scheduler::fixtures::contract::check(&adapter);
 
     let caller = thread::current().id();
     let owner = adapter
@@ -31,5 +30,5 @@ fn passes_contract() {
     );
 
     let via_factory = scheduler_factory::sequential(NoopInstruments);
-    contract::check(&via_factory);
+    crate::outbound::scheduler::fixtures::contract::check(&via_factory);
 }

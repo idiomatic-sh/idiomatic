@@ -3,12 +3,13 @@
 use super::super::super::errors::SchedulerError;
 use super::super::super::interface::SchedulerOutboundPort as _;
 use super::super::super::types::WorkerCount;
-use super::super::contract;
 use super::{FailingSchedulerFake, SchedulerFake};
 
 #[test]
 fn passes_contract() {
-    contract::check(&SchedulerFake::with_workers(WorkerCount::from(4_u32)));
+    crate::outbound::scheduler::fixtures::contract::check(&SchedulerFake::with_workers(
+        WorkerCount::from(4_u32),
+    ));
 }
 
 #[test]

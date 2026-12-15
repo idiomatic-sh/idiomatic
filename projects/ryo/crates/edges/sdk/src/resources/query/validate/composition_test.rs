@@ -1,6 +1,5 @@
 //! Substitute the validator without changing the SDK entry or the request.
 use super::interface::ValidateEntryServicePort as _;
-use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_operators::StepCount;
@@ -103,5 +102,5 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, subject);
+    crate::cases::run(CASES, Word::Succeeds, subject);
 }

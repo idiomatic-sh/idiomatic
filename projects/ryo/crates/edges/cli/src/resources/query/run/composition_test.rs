@@ -1,6 +1,5 @@
 //! One production command, with only the supplied rows workflow changed.
 use super::interface::{RunArguments, RunCommandServicePort as _, RunInput};
-use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::outcome::Outcome;
 use crate::output::RowWriter;
@@ -120,5 +119,5 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, subject);
+    crate::cases::run(CASES, Word::Succeeds, subject);
 }

@@ -5,14 +5,13 @@ use super::super::super::types::{
     ClosedInventory, FileObservation, FileSize, PathList, ProjectAuthorityInputs, ReadFailure,
     RepositorySource, RootState,
 };
-use super::super::contract;
 use super::CorpusFake;
 use ryo_language::{FilePath, ObservedEntryState};
 use std::path::PathBuf;
 
 #[test]
 fn passes_contract() {
-    contract::check(&CorpusFake::contract_fixture());
+    crate::outbound::corpus::fixtures::contract::check(&CorpusFake::contract_fixture());
 }
 
 #[test]

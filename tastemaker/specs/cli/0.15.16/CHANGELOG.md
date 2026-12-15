@@ -1,3 +1,7 @@
+## 0.15.16
+
+Keep generated bindings and contract checks aligned with the Rust module import rules.
+
 ## 0.15.15
 
 Use crate-visible command contracts throughout the command tree. Reject public runner signatures exposing command roles, parsed arguments or internal outcomes.

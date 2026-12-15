@@ -1,3 +1,7 @@
+## 0.4.45
+
+Keep generated bindings and contract checks aligned with the Rust module import rules.
+
 ## 0.4.44
 
 Keep generated bindings and contract checks aligned with the Rust module import rules.

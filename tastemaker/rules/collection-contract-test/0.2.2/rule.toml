@@ -56,7 +56,32 @@ let before = replace(from=output-config, text="checker", pattern="[{]output[}].*
 let between = replace(from=before, text="checker", pattern="^.*[{]output[}]|[{]Output[}].*$", replacement="", output="middle");
 let after = replace(from=between, text="checker", pattern="^.*[{]Output[}]", replacement="", output="tail");
 let configured-outputs = replace(from=after, text="entry", pattern="^[{]output[}]", replacement="", output="suffix");
-let via-output = select l.path as path from paired as l join configured-outputs as r on l.path = r.path where l.name = concat(r.output,r.suffix) and l.target = concat(r.prefix,r.output,r.middle,pascal(r.output),r.tail);
+let root-files = select id from "syntax-tree" where kind = "source-file";
+let root-items = select c.id as id, c.kind as kind from root-files as l join children as c on l.id = c.parent;
+let conditional = select declaration as id from "decorates" where glob_any(target, "{cfg,cfg_attr}");
+let unconditional = antijoin(left=root-items, right=conditional, left-on=["id"], right-on=["id"]);
+let file-uses = select id from unconditional where kind = "use";
+let import-counts = group-count(from="static-import", keys=["file","binding"], count="n", distinct="occurrence");
+let unique-imports = select i.occurrence as id, i.file as file, i.binding as binding, i.target as target from "static-import" as i join import-counts as c on i.file = c.file and i.binding = c.binding where c.n = 1 and matches(i.binding, "^[A-Z][A-Za-z0-9_]*$") and ends_with(i.target, concat("::",i.binding));
+let top-level = axis(from=unique-imports, relation="syntax-child", direction=nearest-ancestor, domain=file-uses);
+let declarations-in-file = select file, name from "defines" where kind != "import";
+let visible = antijoin(left=top-level, right=declarations-in-file, left-on=["file","binding"], right-on=["file","name"]);
+let all-uses = select id from "syntax-tree" where kind = "use";
+let stars = select id from "syntax-tree" where text = "*";
+let wildcards = axis(from=all-uses, relation="syntax-child", direction=descendant, domain=stars);
+let wildcard-imports = select id from wildcards;
+let top-functions = select id from unconditional where kind = "fn";
+let wildcard-owners = axis(from=wildcard-imports, relation="syntax-child", direction=nearest-ancestor, domain=top-functions);
+let eligible-functions = antijoin(left=top-functions, right=wildcard-owners, left-on=["id"], right-on=["related"]);
+let top-calls = select c.file as file, c.occurrence as occurrence, c.target as target from calls as c join eligible-functions as u on c.owner = u.id where matches(c.target, "^[A-Z][A-Za-z0-9_]*::[a-z_][A-Za-z0-9_]*$");
+let methods = replace(from=top-calls, text="target", pattern="^[^:]+", replacement="", output="method");
+let qualified = select m.occurrence as occurrence, i.target as target, m.method as method from methods as m join visible as i on m.file = i.file where m.target = concat(i.binding,m.method);
+let imported-calls = select e.file as file, e.name as name, e.occurrence as occurrence, q.target as target, q.method as method from exercised as e join qualified as q on e.occurrence = q.occurrence;
+let imported-passing = select i.file as file, i.name as name, i.target as target, i.method as method from imported-calls as i join subjects as a on i.occurrence = a.call;
+let output-pairs = select p.path as path, a.name as name, a.target as target, a.method as method from pairs as p join imported-passing as a on p.file = a.file;
+let qualified-output = select l.path as path from paired as l join configured-outputs as r on l.path = r.path where l.name = concat(r.output,r.suffix) and l.target = concat(r.prefix,r.output,r.middle,pascal(r.output),r.tail);
+let imported-output = select l.path as path from output-pairs as l join configured-outputs as r on l.path = r.path where l.name = concat(r.output,r.suffix) and concat(l.target,l.method) = concat(r.prefix,r.output,r.middle,pascal(r.output),r.tail);
+let via-output = union(left=qualified-output, right=imported-output);
 let by-role = union(left=via-name, right=via-output);
 let checked = union(left=literal, right=by-role);
 let missing = antijoin(left=members, right=checked, left-on=["path"], right-on=["path"]);
@@ -66,7 +91,7 @@ emit missing subject "path" key("path");
 [diagnostic]
 primary = "path"
 message = "collection member {path} lacks its shared contract test"
-help = "Call the qualified checker in the sibling test. For a derived checker, declare one unaliased, non-generic NAME type on the Item trait."
+help = "Call the qualified checker in the sibling test. An output checker may use a unique, unguarded file-level import of the configured type. For a derived checker, declare one unaliased, non-generic NAME type on the Item trait."
 
 [params]
 checker = { type = "string", description = "Qualified shared checker path beginning with crate::." }
@@ -175,3 +200,115 @@ scenario = "A default method before the associated name and an acronym preserve 
 given.params = { checker = "crate::cases::check_{stem}", entry = "{stem}_contract" }
 given.files."demo/items/interface.rs" = "trait ItemsItem { fn apply(&self) {} const NAME: crate::names::HTTPStatusName; }"
 given.files."demo/items/one/item_test.rs" = "#[test] fn http_status_contract() { crate::cases::check_http_status(&One); }"
+
+[[scenarios]]
+id = "imported-output"
+scenario = "An output adapter imports its checker type directly from the selected contract."
+given.params = { checker = "crate::output::{output}::contract::{Output}ContractCase::check", entry = "{output}_contract" }
+given.files."demo/output/results/adapters/text/adapter.rs" = "pub struct Text;"
+given.files."demo/output/results/adapters/text/adapter_test.rs" = "use crate::output::results::contract::ResultsContractCase; #[test] fn results_contract() { ResultsContractCase::check(&Text); }"
+then.findings = [{ path = "demo/items/one/item.rs" }]
+
+[[scenarios]]
+id = "grouped-output"
+scenario = "The checker can share a grouped import with other contract types."
+given.params = { checker = "crate::output::{output}::contract::{Output}ContractCase::check", entry = "{output}_contract" }
+given.files."demo/output/results/adapters/text/adapter.rs" = "pub struct Text;"
+given.files."demo/output/results/adapters/text/adapter_test.rs" = "use crate::output::results::contract::{Invocation, ResultsContractCase}; #[test] fn results_contract() { ResultsContractCase::check(&Text); }"
+then.findings = [{ path = "demo/items/one/item.rs" }]
+
+[[scenarios]]
+id = "other-output"
+scenario = "A same-named contract in another output does not satisfy this one."
+given.params = { checker = "crate::output::{output}::contract::{Output}ContractCase::check", entry = "{output}_contract" }
+given.files."demo/output/results/adapters/text/adapter.rs" = "pub struct Text;"
+given.files."demo/output/results/adapters/text/adapter_test.rs" = "use crate::output::report::contract::ResultsContractCase; #[test] fn results_contract() { ResultsContractCase::check(&Text); }"
+then.findings = [{ path = "demo/output/results/adapters/text/adapter.rs" }, { path = "demo/items/one/item.rs" }]
+
+[[scenarios]]
+id = "other-entry"
+scenario = "A call from another test cannot supply the required contract proof."
+given.params = { checker = "crate::output::{output}::contract::{Output}ContractCase::check", entry = "{output}_contract" }
+given.files."demo/output/results/adapters/text/adapter.rs" = "pub struct Text;"
+given.files."demo/output/results/adapters/text/adapter_test.rs" = "use crate::output::results::contract::ResultsContractCase; #[test] fn other() { ResultsContractCase::check(&Text); }"
+then.findings = [{ path = "demo/output/results/adapters/text/adapter.rs" }, { path = "demo/items/one/item.rs" }]
+
+[[scenarios]]
+id = "other-method"
+scenario = "A different operation on the correct checker is insufficient."
+given.params = { checker = "crate::output::{output}::contract::{Output}ContractCase::check", entry = "{output}_contract" }
+given.files."demo/output/results/adapters/text/adapter.rs" = "pub struct Text;"
+given.files."demo/output/results/adapters/text/adapter_test.rs" = "use crate::output::results::contract::ResultsContractCase; #[test] fn results_contract() { ResultsContractCase::inspect(&Text); }"
+then.findings = [{ path = "demo/output/results/adapters/text/adapter.rs" }, { path = "demo/items/one/item.rs" }]
+
+[[scenarios]]
+id = "aliased-owner"
+scenario = "Renaming a different type to the selected name cannot supply proof."
+given.params = { checker = "crate::output::{output}::contract::{Output}ContractCase::check", entry = "{output}_contract" }
+given.files."demo/output/results/adapters/text/adapter.rs" = "pub struct Text;"
+given.files."demo/output/results/adapters/text/adapter_test.rs" = "use crate::output::results::contract::Alternate as ResultsContractCase; #[test] fn results_contract() { ResultsContractCase::check(&Text); }"
+then.findings = [{ path = "demo/output/results/adapters/text/adapter.rs" }, { path = "demo/items/one/item.rs" }]
+
+[[scenarios]]
+id = "shadowed-owner"
+scenario = "A local type shadows the imported checker."
+given.params = { checker = "crate::output::{output}::contract::{Output}ContractCase::check", entry = "{output}_contract" }
+given.files."demo/output/results/adapters/text/adapter.rs" = "pub struct Text;"
+given.files."demo/output/results/adapters/text/adapter_test.rs" = "use crate::output::results::contract::ResultsContractCase; #[test] fn results_contract() { struct ResultsContractCase; ResultsContractCase::check(&Text); }"
+then.findings = [{ path = "demo/output/results/adapters/text/adapter.rs" }, { path = "demo/items/one/item.rs" }]
+
+[[scenarios]]
+id = "shadowed-import"
+scenario = "The test imports a different checker under the same name."
+given.params = { checker = "crate::output::{output}::contract::{Output}ContractCase::check", entry = "{output}_contract" }
+given.files."demo/output/results/adapters/text/adapter.rs" = "pub struct Text;"
+given.files."demo/output/results/adapters/text/adapter_test.rs" = "use crate::output::results::contract::ResultsContractCase; #[test] fn results_contract() { use crate::other::ResultsContractCase; ResultsContractCase::check(&Text); }"
+then.findings = [{ path = "demo/output/results/adapters/text/adapter.rs" }, { path = "demo/items/one/item.rs" }]
+
+[[scenarios]]
+id = "nested-import"
+scenario = "A checker imported in a sibling module is unavailable to the test."
+given.params = { checker = "crate::output::{output}::contract::{Output}ContractCase::check", entry = "{output}_contract" }
+given.files."demo/output/results/adapters/text/adapter.rs" = "pub struct Text;"
+given.files."demo/output/results/adapters/text/adapter_test.rs" = "mod other { use crate::output::results::contract::ResultsContractCase; } #[test] fn results_contract() { ResultsContractCase::check(&Text); }"
+then.findings = [{ path = "demo/output/results/adapters/text/adapter.rs" }, { path = "demo/items/one/item.rs" }]
+
+[[scenarios]]
+id = "disabled-import"
+scenario = "An inactive import does not supply a checker."
+given.params = { checker = "crate::output::{output}::contract::{Output}ContractCase::check", entry = "{output}_contract" }
+given.files."demo/output/results/adapters/text/adapter.rs" = "pub struct Text;"
+given.files."demo/output/results/adapters/text/adapter_test.rs" = "#[cfg(any())] use crate::output::results::contract::ResultsContractCase; #[test] fn results_contract() { ResultsContractCase::check(&Text); }"
+then.findings = [{ path = "demo/output/results/adapters/text/adapter.rs" }, { path = "demo/items/one/item.rs" }]
+
+[[scenarios]]
+id = "ignored-output"
+scenario = "An ignored test does not prove the member."
+given.params = { checker = "crate::output::{output}::contract::{Output}ContractCase::check", entry = "{output}_contract" }
+given.files."demo/output/results/adapters/text/adapter.rs" = "pub struct Text;"
+given.files."demo/output/results/adapters/text/adapter_test.rs" = "use crate::output::results::contract::ResultsContractCase; #[ignore] #[test] fn results_contract() { ResultsContractCase::check(&Text); }"
+then.findings = [{ path = "demo/output/results/adapters/text/adapter.rs" }, { path = "demo/items/one/item.rs" }]
+
+[[scenarios]]
+id = "no-argument"
+scenario = "An imported checker still requires a subject."
+given.params = { checker = "crate::output::{output}::contract::{Output}ContractCase::check", entry = "{output}_contract" }
+given.files."demo/output/results/adapters/text/adapter.rs" = "pub struct Text;"
+given.files."demo/output/results/adapters/text/adapter_test.rs" = "use crate::output::results::contract::ResultsContractCase; #[test] fn results_contract() { ResultsContractCase::check(); }"
+then.findings = [{ path = "demo/output/results/adapters/text/adapter.rs" }, { path = "demo/items/one/item.rs" }]
+
+[[scenarios]]
+id = "local-wildcard"
+scenario = "A local wildcard can shadow the root checker with a different type."
+given.params = { checker = "crate::output::{output}::contract::{Output}ContractCase::check", entry = "{output}_contract" }
+given.files."demo/output/results/adapters/text/adapter.rs" = "pub struct Text;"
+given.files."demo/output/results/adapters/text/adapter_test.rs" = "use crate::output::results::contract::ResultsContractCase; #[test] fn results_contract() { use crate::other::*; ResultsContractCase::check(&Text); }"
+then.findings = [{ path = "demo/output/results/adapters/text/adapter.rs" }, { path = "demo/items/one/item.rs" }]
+
+[[scenarios]]
+id = "same-module-alias"
+scenario = "A local alias of an unrelated type cannot stand in for the imported owner."
+given.params = { checker = "crate::output::{output}::contract::{Output}ContractCase::check", entry = "{output}_contract" }
+given.files."demo/output/results/adapters/text/adapter.rs" = "pub struct Text;"
+given.files."demo/output/results/adapters/text/adapter_test.rs" = "use crate::output::results::contract::ResultsContractCase; #[test] fn results_contract() { type ResultsContractCase = Other; ResultsContractCase::check(&Text); }"
+then.findings = [{ path = "demo/output/results/adapters/text/adapter.rs" }, { path = "demo/items/one/item.rs" }]

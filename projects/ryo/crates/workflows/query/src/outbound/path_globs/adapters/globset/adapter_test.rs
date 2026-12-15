@@ -1,6 +1,5 @@
 //! Contract and scan-equality tests for `PathGlobsGlobsetAdapter`.
 use crate::outbound::path_globs::factory as path_globs_factory;
-use crate::outbound::path_globs::fixtures::contract;
 use crate::outbound::path_globs::fixtures::fake::NoopInstruments;
 use crate::outbound::path_globs::interface::PathGlobsOutboundPort as _;
 use crate::outbound::path_globs::types::{
@@ -54,10 +53,10 @@ fn reference_scan(
 #[test]
 fn passes_contract() {
     let adapter = super::factory::new(NoopInstruments);
-    contract::check(&adapter);
+    crate::outbound::path_globs::fixtures::contract::check(&adapter);
 
     let via_factory = path_globs_factory::globset(NoopInstruments);
-    contract::check(&via_factory);
+    crate::outbound::path_globs::fixtures::contract::check(&via_factory);
 }
 
 #[test]

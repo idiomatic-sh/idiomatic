@@ -4,7 +4,6 @@ use super::connection::OwnedPoolConnection;
 use crate::outbound::scheduler::errors::SchedulerError;
 use crate::outbound::scheduler::factory as scheduler_factory;
 use crate::outbound::scheduler::factory::SharedPoolConnection;
-use crate::outbound::scheduler::fixtures::contract;
 use crate::outbound::scheduler::fixtures::fake::NoopInstruments;
 use crate::outbound::scheduler::interface::SchedulerOutboundPort as _;
 use crate::outbound::scheduler::types::{SchedulerFailure, SchedulerPoint, WorkersAsked};
@@ -83,19 +82,19 @@ fn passes_contract_across_owned_shared_and_default_worker_pools() {
             .expect("build rayon pool"),
     );
     let adapter = super::factory::new(pool, NoopInstruments);
-    contract::check(&adapter);
+    crate::outbound::scheduler::fixtures::contract::check(&adapter);
 
     let via_owned = scheduler_factory::rayon(WorkersAsked::from(2_u32), NoopInstruments);
-    contract::check(&via_owned);
+    crate::outbound::scheduler::fixtures::contract::check(&via_owned);
 
     // WorkersAsked(0) must respect Rayon's default thread count (not clamp to 1 on multi-core).
     let shared_default = SharedPoolConnection::new(WorkersAsked::from(0_u32));
     let via_default = scheduler_factory::rayon_over(shared_default, NoopInstruments);
-    contract::check(&via_default);
+    crate::outbound::scheduler::fixtures::contract::check(&via_default);
 
     let shared_two = SharedPoolConnection::new(WorkersAsked::from(2_u32));
     let via_shared = scheduler_factory::rayon_over(shared_two, NoopInstruments);
-    contract::check(&via_shared);
+    crate::outbound::scheduler::fixtures::contract::check(&via_shared);
 }
 
 #[test]

@@ -5,7 +5,6 @@ use super::connections;
 use super::connections::CacheOpenerServicePort;
 use super::interface::CacheEntryServicePort as _;
 use super::types::CacheAdapter;
-use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::cache::types::KeptRun as _;
 use crate::query::{Linter, WorkerPool};
@@ -720,6 +719,6 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, subject);
-    cases::run(POLICY_CASES, Word::Succeeds, policy);
+    crate::cases::run(CASES, Word::Succeeds, subject);
+    crate::cases::run(POLICY_CASES, Word::Succeeds, policy);
 }
