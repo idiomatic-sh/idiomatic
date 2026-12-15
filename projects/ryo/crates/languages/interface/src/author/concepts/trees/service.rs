@@ -41,7 +41,8 @@ impl<'b, 'w> Lossless<'b, 'w> {
     }
 }
 
-/// Stateless unit service for `Trees` operations.
+/// Writes lossless parser events and reads the UTF-8 prefix of an existing buffer.
+/// Use [`SourceTextService`] to count source requests and bytes on the initial read.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LosslessTreesService;
 
