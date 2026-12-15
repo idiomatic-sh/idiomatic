@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Planner marking passes above [#1112](https://github.com/idiomatic-sh/idiomatic/pull/1112).** [bb52c9b0e](https://github.com/idiomatic-sh/idiomatic/commit/bb52c9b0e) binds expressions, reachability, axis selection and select marking at construction. The public caller now uses `ryo_plan::factory::new(kit).passes()` and `PassesServicePort`. The concrete `PassesService` and old `Passes` API are gone. All in-tree consumers migrated.
+
+**Local verification.** Matched planner checks moved from 459 to 388, with 71 removals, no additions and no suppressions. Of those removals, 69 also appear in the earlier workspace report. Seven affected packages passed tests and doctests. All 3,902 planner replay checks passed. After Opus review, 158 planner tests passed with stronger initial event and allocation assertions. Asymptote passed formatting, Clippy and 14 allocation budgets. Remote CI is pending. The workspace scan on #1112 excludes this batch.
+
 **Provider writers above [#1111](https://github.com/idiomatic-sh/idiomatic/pull/1111).** [fffaa8bef](https://github.com/idiomatic-sh/idiomatic/commit/fffaa8bef) binds HTML, Markdown, TOML and Go writers to the file being visited. Focused TM checks removed 105 findings. HTML went from 9 to 0, Markdown from 39 to 0, TOML from 45 to 0 and Go from 166 to 154. These are matched provider scopes. The workspace total needs a separate scan.
 
 **Local verification.** All 173 tests, 1,570 replay audits and 1,426 sample checks passed. The replay oracle checks relation and coverage independently, including missing and unexpected answers. Opus reviewed the migration and follow-up. Asymptote held all 14 allocation budgets. Per-row recording overhead remains unmeasured. Remote CI is pending. Next, separate the completeness classifier from the worker runner and verify substitutions preserve operator lookup.
