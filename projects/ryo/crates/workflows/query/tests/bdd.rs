@@ -1,11 +1,12 @@
 //! Acceptance runner for `ryo_query` (`query` and `rows`) Cucumber features.
 
-use cargo_metadata::{Error as MetadataError, MetadataCommand};
+use ::cargo_metadata::{Error as MetadataError, MetadataCommand};
+use ::cucumber::World;
+use ::cucumber::feature::Ext;
+use ::cucumber::gherkin::{Feature, GherkinEnv};
+use ::cucumber::writer::Stats;
+use ::std::path::{Path, PathBuf};
 use core::marker::PhantomData;
-use cucumber::World;
-use cucumber::feature::Ext;
-use cucumber::gherkin::{Feature, GherkinEnv};
-use cucumber::writer::Stats;
 use fake_store::{Store as BddStore, TestTable as BddAnswers};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -71,7 +72,6 @@ use ryo_query::{
 };
 use ryo_relations::{FormService, RowEncoder, RowWriterService};
 use ryo_symbols::intern::interface::InternServicePort;
-use std::path::{Path, PathBuf};
 
 use ryo_language::FileTrees;
 use ryo_relations::catalog::types::Relation;
@@ -1234,12 +1234,15 @@ fn bdd_rows_run(world: &mut Behavior) {
 /// The colocated acceptance features of this crate, sorted.
 fn features() -> Result<Vec<PathBuf>, MetadataError> {
     let tests = MetadataCommand::new()
-        .manifest_path(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
+        .manifest_path(::std::concat!(
+            ::std::env!("CARGO_MANIFEST_DIR"),
+            "/Cargo.toml"
+        ))
         .no_deps()
-        .other_options(vec!["--offline".into(), "--locked".into()])
+        .other_options(::std::vec!["--offline".into(), "--locked".into()])
         .exec()?
         .workspace_root
-        .join(file!())
+        .join(::std::file!())
         .with_file_name("");
     let inbound = tests.with_file_name("src").join("inbound");
     let mut features = Vec::new();
@@ -1266,12 +1269,12 @@ fn features() -> Result<Vec<PathBuf>, MetadataError> {
 /// Fails unless every feature parses, every scenario and outline carries exactly one case word,
 /// and the features state a success and a refusal.
 fn check(features: &[PathBuf]) -> Vec<usize> {
-    assert!(!features.is_empty(), "no acceptance features discovered");
+    ::std::assert!(!features.is_empty(), "no acceptance features discovered");
     let parsed = features
         .iter()
         .map(|feature| Feature::parse_path(feature, GherkinEnv::default()).map_err(Box::new))
         .collect::<Result<Vec<_>, _>>();
-    assert!(parsed.is_ok(), "every feature parses");
+    ::std::assert!(parsed.is_ok(), "every feature parses");
     let scenarios = parsed
         .iter()
         .flatten()
@@ -1282,13 +1285,13 @@ fn check(features: &[PathBuf]) -> Vec<usize> {
                 .chain(feature.rules.iter().flat_map(|rule| rule.scenarios.iter()))
         })
         .collect::<Vec<_>>();
-    assert!(
+    ::std::assert!(
         scenarios.iter().all(|scenario| !scenario.steps.is_empty()),
         "every scenario has executable steps"
     );
-    assert!(
+    ::std::assert!(
         scenarios.iter().all(|scenario| {
-            (!matches!(
+            (!::std::matches!(
                 scenario.keyword.as_str(),
                 "Scenario Outline" | "Scenario Template"
             ) || !scenario.examples.is_empty())
@@ -1310,7 +1313,7 @@ fn check(features: &[PathBuf]) -> Vec<usize> {
             .count()
             == 1
     });
-    assert!(
+    ::std::assert!(
         one_word_each,
         "every scenario and outline carries exactly one of @succeeds, @refuses, @fails, @rejects"
     );
@@ -1318,14 +1321,14 @@ fn check(features: &[PathBuf]) -> Vec<usize> {
         let stated = scenarios
             .iter()
             .any(|scenario| scenario.tags.iter().any(|tag| tag == word));
-        assert!(stated, "the features have a @{word} scenario");
+        ::std::assert!(stated, "the features have a @{word} scenario");
     }
     parsed
         .iter()
         .flatten()
         .map(|source| {
             let expanded = Ext::expand_examples(source.clone());
-            assert!(expanded.is_ok(), "every outline expands");
+            ::std::assert!(expanded.is_ok(), "every outline expands");
             expanded
                 .iter()
                 .map(|feature| {
@@ -1353,7 +1356,7 @@ fn check(features: &[PathBuf]) -> Vec<usize> {
                                 .sum::<usize>()
                         })
                         .sum();
-                    assert!(direct + rules > 0, "every feature has executable scenarios");
+                    ::std::assert!(direct + rules > 0, "every feature has executable scenarios");
                     direct + rules
                 })
                 .sum()
@@ -1370,9 +1373,9 @@ async fn run(feature: PathBuf, expected_steps: usize) {
         .await;
     let failed = Stats::<Behavior>::execution_has_failed(&result);
     let some_passed = Stats::<Behavior>::passed_steps(&result) != 0;
-    assert!(!failed, "a step failed or was skipped");
-    assert!(some_passed, "no step passed");
-    assert_eq!(
+    ::std::assert!(!failed, "a step failed or was skipped");
+    ::std::assert!(some_passed, "no step passed");
+    ::std::assert_eq!(
         Stats::<Behavior>::passed_steps(&result),
         expected_steps,
         "every discovered scenario and example must execute"
