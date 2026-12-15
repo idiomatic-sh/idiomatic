@@ -97,7 +97,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(greeting: Input) -> Result<Value, Failure> {
     let connections = super::connections::GreetingListConnections { greetings: "memory".into() };
     let operation = GreetingWorkflow::new(connections.greetings, greeting);
-    let service = super::composition::compose(super::composition::GreetingListParts { operation }, super::factory::new);
+    let service = super::composition::build(operation);
     Ok(service.greeting())
 }
 #[test]
@@ -127,7 +127,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(greeting: Input) -> Result<Value, Failure> {
     let connections = super::connections::GreetingShowConnections { greetings: "memory".into() };
     let operation = GreetingWorkflow::new(connections.greetings, greeting);
-    let service = super::composition::compose(super::composition::GreetingShowParts { operation }, super::factory::new);
+    let service = super::composition::build(operation);
     Ok(service.greeting())
 }
 #[test]
@@ -1171,21 +1171,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -1369,21 +1356,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -3776,21 +3750,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -3973,21 +3934,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -6360,21 +6308,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -6558,21 +6493,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -8944,14 +8866,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-pub(crate) struct GreetingListParts<U> { pub(crate) operation: U }
-
-pub(crate) fn compose<U, T>(parts: GreetingListParts<U>, bind: impl FnOnce(U) -> T) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
-    compose(GreetingListParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -9135,14 +9051,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-pub(crate) struct GreetingShowParts<U> { pub(crate) operation: U }
-
-pub(crate) fn compose<U, T>(parts: GreetingShowParts<U>, bind: impl FnOnce(U) -> T) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -11518,14 +11428,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-pub(crate) struct GreetingListParts<U> { pub(crate) operation: U }
-
-pub(crate) fn compose<U, T>(parts: GreetingListParts<U>, bind: impl FnOnce(U) -> T) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
-    compose(GreetingListParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -11709,14 +11613,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-pub(crate) struct GreetingShowParts<U> { pub(crate) operation: U }
-
-pub(crate) fn compose<U, T>(parts: GreetingShowParts<U>, bind: impl FnOnce(U) -> T) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -14086,21 +13984,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -14284,21 +14169,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -16738,21 +16610,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -16936,21 +16795,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -19329,21 +19175,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -19527,21 +19360,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -21919,21 +21739,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -22117,21 +21924,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -24514,21 +24308,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -24712,21 +24493,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -27118,21 +26886,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -27316,21 +27071,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -29724,21 +29466,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -29922,21 +29651,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -32309,21 +32025,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -32491,21 +32194,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -34887,21 +34577,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -35085,21 +34762,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -36793,21 +36457,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -36991,21 +36642,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -39190,21 +38828,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -39388,21 +39013,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -41773,21 +41385,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -41971,21 +41570,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -44358,21 +43944,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -44556,21 +44129,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -46916,21 +46476,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -47114,21 +46661,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -49502,21 +49036,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -49700,21 +49221,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -51708,21 +51216,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -51906,21 +51401,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -54121,21 +53603,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -54319,21 +53788,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -56697,21 +56153,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -56895,21 +56338,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -59282,21 +58712,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -59480,21 +58897,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -61868,21 +61272,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -62066,21 +61457,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -64443,21 +63821,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -64641,21 +64006,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -66995,21 +66347,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -67193,21 +66532,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -69572,21 +68898,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -69770,21 +69083,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -72155,21 +71455,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -72353,21 +71640,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -74746,21 +74020,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -74944,21 +74205,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -77332,21 +76580,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -77533,21 +76768,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -79929,14 +79151,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/farewell/say/composition.rs' = '''
-pub(crate) struct FarewellSayParts<U> { pub(crate) operation: U }
-
-pub(crate) fn compose<U, T>(parts: FarewellSayParts<U>, bind: impl FnOnce(U) -> T) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl SayUseCase) -> impl SayCommandServicePort {
-    compose(FarewellSayParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/farewell/say/connections.rs' = '''
@@ -79969,7 +79185,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(greeting: Input) -> Result<Value, Failure> {
     let connections = super::connections::FarewellSayConnections { greetings: "memory".into() };
     let operation = GreetingWorkflow::new(connections.greetings, greeting);
-    let service = super::composition::compose(super::composition::FarewellSayParts { operation }, super::factory::new);
+    let service = super::composition::build(operation);
     Ok(service.greeting())
 }
 #[test]
@@ -80171,14 +79387,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-pub(crate) struct GreetingListParts<U> { pub(crate) operation: U }
-
-pub(crate) fn compose<U, T>(parts: GreetingListParts<U>, bind: impl FnOnce(U) -> T) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
-    compose(GreetingListParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -80362,14 +79572,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-pub(crate) struct GreetingShowParts<U> { pub(crate) operation: U }
-
-pub(crate) fn compose<U, T>(parts: GreetingShowParts<U>, bind: impl FnOnce(U) -> T) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -82746,21 +81950,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -82944,21 +82135,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -85337,21 +84515,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -85535,21 +84700,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -87964,14 +87116,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-pub(crate) struct GreetingListParts<U> { pub(crate) operation: U }
-
-pub(crate) fn compose<U, T>(parts: GreetingListParts<U>, bind: impl FnOnce(U) -> T) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
-    compose(GreetingListParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -88155,14 +87301,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-pub(crate) struct GreetingShowParts<U> { pub(crate) operation: U }
-
-pub(crate) fn compose<U, T>(parts: GreetingShowParts<U>, bind: impl FnOnce(U) -> T) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''
@@ -90531,21 +89671,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/list/composition.rs' = '''
-//! The wiring of `greeting list`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingListConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingListParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingListConnections, parts: GreetingListParts) -> impl GreetingListUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ListUseCase) -> impl ListCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/list/connections.rs' = '''
@@ -90730,21 +89857,8 @@ fn fails() {
 }
 '''
 given.files.'cli/src/resources/greeting/show/composition.rs' = '''
-//! The wiring of `greeting show`: the edge takes the clients its connections opened and the parts its
-//! caller supplies, chooses each implementation, passes each client to each factory that needs it, and
-//! builds the service it calls. It only constructs: opening a store is the connections' I/O. Nothing here
-//! implements a port.
-
-use super::connections::GreetingShowConnections;
-
-/// The dependencies the caller supplies.
-pub(crate) struct GreetingShowParts {
-    pub greeting: &'static str,
-}
-
-/// Wires the service from the clients and the supplied dependencies; it only constructs.
-pub(crate) fn compose(connections: GreetingShowConnections, parts: GreetingShowParts) -> impl GreetingShowUseCase {
-    GreetingWorkflow::new(connections.greetings, parts.greeting)
+pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 given.files.'cli/src/resources/greeting/show/connections.rs' = '''

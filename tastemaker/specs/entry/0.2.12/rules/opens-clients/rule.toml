@@ -22,4 +22,4 @@ then.findings = [{ path = "connections.rs" }]
 [[scenarios]]
 id = "no-clients"
 scenario = "Composition alone requires no connection tests."
-given.files."composition.rs" = "fn compose() {}"
+given.files."composition.rs" = "pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowEntryServicePort { super::factory::new(operation) }"

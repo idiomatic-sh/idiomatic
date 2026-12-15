@@ -1,6 +1,6 @@
 ## 0.3.11
 
-Require build alongside compose. Verify the command uses its own operation factory and keep helpers private.
+Require one build function forwarding every input to the command factory. Exercise that same function in substitution tests.
 
 ## 0.3.10
 

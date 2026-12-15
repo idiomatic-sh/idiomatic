@@ -1,6 +1,6 @@
 ## 0.2.12
 
-Require build alongside compose. Verify the entry uses its own operation factory and keep helpers private.
+Require a single build that forwards all supplied inputs directly to the entry factory. Exercise that build in substitution tests.
 
 ## 0.2.11
 

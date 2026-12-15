@@ -58,7 +58,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[];
 
 /// Calls `greeting show` on one input; the author states it.
 fn subject(input: Input) -> Result<Value, Failure> {
-    super::composition::build(instrumentation::Off).show(input)
+    let operation = GreetingWorkflow::new("hello");
+    super::composition::build(operation).show(input)
 }
 '''
 
@@ -91,7 +92,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Calls `greeting show` on one input; the author states it.
 fn subject(input: Input) -> Result<Value, Failure> {
-    super::composition::build(instrumentation::Off).show(input)
+    let operation = GreetingWorkflow::new("hello");
+    super::composition::build(operation).show(input)
 }
 
 /// The `succeeds` rows: the function answers what the row expects. Template-owned.
@@ -129,7 +131,8 @@ type Failure = ();
 
 /// Calls `greeting show` on one input; the author states it.
 fn subject(input: Input) -> Result<Value, Failure> {
-    super::composition::build(instrumentation::Off).show(input)
+    let operation = GreetingWorkflow::new("hello");
+    super::composition::build(operation).show(input)
 }
 '''
 then.findings = [

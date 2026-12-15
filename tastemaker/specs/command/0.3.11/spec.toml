@@ -12,12 +12,12 @@ templates = [
   { template = "connections", file = "connections.rs", count = { min = 0, max = 1 }, description = "The edge's connections: the stores it opens and the clients it returns, the only I/O of the edge." },
   { template = "schemas", file = "schemas.rs", description = "The shape of the data the part does not control and its checked conversion into the core's types and back: the only file with a validation." },
   { template = "schemas-test", file = "schemas_test.rs", description = "The accepted and the refused inputs of the part's schemas." },
-  { template = "composition-test", file = "composition_test.rs", description = "The real compose path run over fake connections, as rows of cases: consequential substitution, shared-instance and error-order proofs." },
+  { template = "composition-test", file = "composition_test.rs", description = "The production build path run over fake connections, as rows of cases: consequential substitution, shared-instance and error-order proofs." },
   { template = "edge-fixtures", file = "fixtures.rs", count = { min = 0 }, description = "The edge's test data, compiled only for this crate’s tests." },
 ]
 rules = [
   { rule = "idiomatic.arch/edge-service-port@0.1.0", include = ["command.rs"], description = "Implement the adjacent interface even when the workflow comes from another crate." },
-  { rule = "idiomatic.arch/composition-cases@0.1.0", include = ["composition_test.rs"], description = "Exercise compose with a baseline and a replacement that changes the expected answer." },
+  { rule = "idiomatic.arch/composition-cases@0.1.1", include = ["composition_test.rs"], description = "Exercise build with a baseline and a replacement that changes the expected answer." },
   { rule = "idiomatic.arch/service-operations-on-traits@0.1.0", include = ["command.rs"], description = "Expose behavior through the configured operation contract. Keep helpers private." },
   { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["interface.rs"], description = "Declare the operation on an executable contract without a default implementation." },
   { rule = "idiomatic.arch/contract-operation-receiver@0.1.0", include = ["interface.rs"], description = "Every operation runs on the configured instance." },
@@ -26,8 +26,8 @@ rules = [
   { rule = "argument-visibility", include = ["interface.rs"], description = "The resource parser can name the command arguments." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["*.rs"], description = "Fill every command, composition, schema and test slot before use." },
   { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "Every Rust file of the command is a module the crate reaches: a file its module file does not declare is never compiled." },
-  { rule = "idiomatic.arch/edge-composition@0.1.1", include = ["composition.rs"], params = { contracts = ["*CommandServicePort"] }, description = "Reserve production selection for one build that returns compose with the adjacent factory." },
-  { rule = "idiomatic.arch/composition-wiring@0.1.0", include = ["composition.rs"], description = "The production build supplies replaceable dependencies and compose and its helpers wire only the supplied choices." },
+  { rule = "idiomatic.arch/edge-composition@0.1.1", include = ["composition.rs"], params = { contracts = ["*CommandServicePort"] }, description = "Require one build forwarding each input directly to the command factory." },
+  { rule = "idiomatic.arch/composition-wiring@0.1.0", include = ["composition.rs"], description = "Keep concrete construction inside the selected factory." },
   { rule = "idiomatic.arch/hollow-services@0.1.0", include = ["composition.rs"], description = "An edge's composition holds `Services` only with a service in it." },
   { rule = "idiomatic.arch/unit-cases@0.2.0", include = ["*_test.rs", "*_test/**/*.rs"], description = "A part's test has a `succeeds` row, and a `refuses` row where its errors.rs has a variant of its own." },
   { rule = "idiomatic.arch/schema-name@0.1.0", include = ["schemas.rs"], description = "A schemas.rs names its wire shapes <Name>Schema and their refusals <Name>SchemaError, converts with TryFrom and does nothing else." },
@@ -220,7 +220,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(greeting: Input) -> Result<Value, Failure> {
     let connections = super::connections::GreetingShowConnections { store: "memory".into() };
     let operation = GreetingWorkflow::new(connections.store, greeting);
-    let service = super::composition::compose(super::composition::GreetingShowParts { operation }, super::factory::new);
+    let service = super::composition::build(operation);
     Ok(service.greeting())
 }
 #[test]
@@ -305,21 +305,8 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/connections.rs' = '''
@@ -514,21 +501,8 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/connections.rs' = '''
@@ -737,21 +711,8 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/connections.rs' = '''
@@ -962,25 +923,11 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/composition_test.rs' = '''
-use super::composition::compose;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 type Input = &'static str;
 type Value = &'static str;
@@ -992,7 +939,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(greeting: Input) -> Result<Value, Failure> {
     let connections = super::connections::GreetingShowConnections { store: "memory".into() };
     let operation = GreetingWorkflow::new(connections.store, greeting);
-    let service = compose(super::composition::GreetingShowParts { operation }, super::factory::new);
+    let service = super::composition::build(operation);
     Ok(service.greeting())
 }
 #[test]
@@ -1204,21 +1151,8 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/connections.rs' = '''
@@ -1443,21 +1377,8 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/connections.rs' = '''
@@ -1672,21 +1593,8 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/connections.rs' = '''
@@ -1872,21 +1780,8 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/connections.rs' = '''
@@ -2051,21 +1946,8 @@ pub enum Format {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/connections.rs' = '''
@@ -2217,7 +2099,7 @@ impl<U: ShowUseCase> ShowCommandServicePort for ShowCommandService<U> {
             Ok(request) => request,
             Err(error) => return crate::output::fail(&error, crate::outcome::Outcome::Failure),
         };
-        let service = super::composition::compose(super::connections::connect(), super::composition::GreetingShowParts { greeting: "hello" });
+        let service = super::composition::build(super::composition::select(super::connections::connect(), "hello"));
         match service.show(request) {
             Ok(answer) => crate::output::present(format, &answer, crate::outcome::Outcome::Success),
             Err(error) => crate::output::fail(&error, crate::outcome::Outcome::Error),
@@ -2484,21 +2366,8 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/connections.rs' = '''
@@ -2663,21 +2532,8 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/connections.rs' = '''
@@ -2833,21 +2689,8 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/connections.rs' = '''
@@ -3039,22 +2882,9 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    let storage = crate::storage::factory::sqlite();
-    bind(parts.operation)
-}
-
+fn select_storage() -> Storage { crate::storage::factory::sqlite() }
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/connections.rs' = '''
@@ -3163,8 +2993,8 @@ fn refuses() {
 }
 '''
 then.findings = [
-  { rule = 'idiomatic.arch/composition-wiring', path = 'src/resources/greeting/show/composition.rs', line = 11 },
-  { rule = 'idiomatic.arch/edge-composition', path = 'src/resources/greeting/show/composition.rs', line = 11 },
+  { rule = 'idiomatic.arch/composition-wiring', path = 'src/resources/greeting/show/composition.rs', line = 1 },
+  { rule = 'idiomatic.arch/edge-composition', path = 'src/resources/greeting/show/composition.rs', line = 1 },
 ]
 
 [[scenarios]]
@@ -3266,25 +3096,11 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/composition_test.rs' = '''
-use super::composition::compose;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 type Input = &'static str;
 type Value = &'static str;
@@ -3297,7 +3113,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(greeting: Input) -> Result<Value, Failure> {
     let connections = super::connections::GreetingShowConnections { store: "memory".into() };
     let operation = GreetingWorkflow::new(connections.store, greeting);
-    let service = compose(super::composition::GreetingShowParts { operation }, super::factory::new);
+    let service = super::composition::build(operation);
     Ok(service.greeting())
 }
 #[test]
@@ -3409,7 +3225,7 @@ fn refuses() {
 }
 '''
 then.findings = [
-  { rule = 'idiomatic.arch/test-runners-match-rows', path = 'src/resources/greeting/show/composition_test.rs', line = 9 },
+  { rule = 'idiomatic.arch/test-runners-match-rows', path = 'src/resources/greeting/show/composition_test.rs', line = 8 },
 ]
 
 [[scenarios]]
@@ -3495,21 +3311,8 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 
 /// The services composed.
@@ -3622,8 +3425,8 @@ fn refuses() {
 }
 '''
 then.findings = [
-  { rule = 'idiomatic.arch/hollow-artifacts', path = 'src/resources/greeting/show/composition.rs', line = 20 },
-  { rule = 'idiomatic.arch/hollow-services', path = 'src/resources/greeting/show/composition.rs', line = 19 },
+  { rule = 'idiomatic.arch/hollow-artifacts', path = 'src/resources/greeting/show/composition.rs', line = 7 },
+  { rule = 'idiomatic.arch/hollow-services', path = 'src/resources/greeting/show/composition.rs', line = 6 },
 ]
 
 [[scenarios]]
@@ -3728,21 +3531,8 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/connections.rs' = '''
@@ -3943,21 +3733,8 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/connections.rs' = '''
@@ -4158,21 +3935,8 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/connections.rs' = '''
@@ -4294,7 +4058,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case { name: CaseName("replacement greeting"), word: Word::Succeeds, input: || "welcome", expect: Expect::Value("welcome") },
 ];
 fn subject(greeting: Input) -> Result<Value, Failure> {
-    let service = super::composition::compose(super::composition::GreetingShowParts { greeting });
+    let operation = GreetingWorkflow::new(greeting);
+    let service = super::composition::build(operation);
     Ok(service.greeting())
 }
 #[test]
@@ -4395,21 +4160,8 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/schemas.rs' = '''
@@ -4571,21 +4323,8 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/connections.rs' = '''
@@ -4777,21 +4516,8 @@ fn refuses() {
 }
 '''
 given.files.'src/resources/greeting/show/composition.rs' = '''
-/// Inputs selected by the caller.
-pub(crate) struct GreetingShowParts<U> {
-    pub(crate) operation: U,
-}
-
-/// The same wiring accepts the production or test constructor.
-pub(crate) fn compose<U: ShowUseCase, T: ShowCommandServicePort>(
-    parts: GreetingShowParts<U>,
-    bind: impl FnOnce(U) -> T,
-) -> T {
-    bind(parts.operation)
-}
-
 pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+    super::factory::new(operation)
 }
 '''
 given.files.'src/resources/greeting/show/connections.rs' = '''
@@ -4993,33 +4719,19 @@ fn refuses() {
 given.files.'src/resources/greeting/show/composition.rs' = '''
 //! Composition root for `greeting show`.
 
-use super::command::{Output, Settings, ShowCommand, ShowUseCase};
-
-use super::connections::GreetingShowConnections;
-
-pub(crate) struct GreetingShowParts<U: ShowUseCase> {
-    pub(crate) operation: U,
-    pub(crate) settings: Settings,
-    pub(crate) output: Output,
-}
-
-pub(crate) fn compose<U: ShowUseCase, T>(
-    parts: GreetingShowParts<U>, bind: impl FnOnce(U, Settings, Output) -> T,
-) -> T {
-    bind(parts.operation, parts.settings, parts.output)
-}
+use super::interface::{Output, Settings, ShowCommandServicePort};
+compile_error!("TM: import the inbound ShowUseCase contract");
 
 pub(crate) fn build(
-    connections: GreetingShowConnections,
+    operation: impl ShowUseCase,
     settings: Settings,
     output: Output,
 ) -> impl ShowCommandServicePort {
-    let operation = compile_error!("TM: choose the implementation and wire its dependencies in build");
-    compose(GreetingShowParts { operation, settings, output }, super::factory::new)
+    super::factory::new(operation, settings, output)
 }
 '''
 given.files.'src/resources/greeting/show/composition_test.rs' = '''
-//! Prove substitution through compose.
+//! Prove substitution through build.
 
 compile_error!("TM: import the case table types and runner");
 
@@ -5037,7 +4749,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    compile_error!("TM: call compose with the supplied parts and observe the changed result")
+    compile_error!("TM: call build with the supplied dependencies and observe the changed result")
 }
 
 #[test]
@@ -5155,7 +4867,7 @@ then.findings = [
   { rule = 'idiomatic.arch/unfilled-scaffold', path = 'src/resources/greeting/show/command_test.rs', line = 19 },
   { rule = 'idiomatic.arch/unfilled-scaffold', path = 'src/resources/greeting/show/command_test.rs', line = 20 },
   { rule = 'idiomatic.arch/unfilled-scaffold', path = 'src/resources/greeting/show/command_test.rs', line = 25 },
-  { rule = 'idiomatic.arch/unfilled-scaffold', path = 'src/resources/greeting/show/composition.rs', line = 24 },
+  { rule = 'idiomatic.arch/unfilled-scaffold', path = 'src/resources/greeting/show/composition.rs', line = 4 },
   { rule = 'idiomatic.arch/composition-cases', path = 'src/resources/greeting/show/composition_test.rs', line = 3 },
   { rule = 'idiomatic.arch/unfilled-scaffold', path = 'src/resources/greeting/show/composition_test.rs', line = 3 },
   { rule = 'idiomatic.arch/unfilled-scaffold', path = 'src/resources/greeting/show/composition_test.rs', line = 5 },
@@ -5224,7 +4936,7 @@ then.findings = [{ rule = "idiomatic.arch/service-operations-on-traits", path = 
 [[scenarios]]
 id = "command-without-composition-test"
 scenario = "A second command cannot borrow the greeting composition test."
-given.files."src/resources/maps/locate/composition.rs" = "fn compose() {}"
+given.files."src/resources/maps/locate/composition.rs" = "fn build() {}"
 then.only = ["idiomatic.arch/command/composition-test#count"]
 then.findings = [{ rule = "idiomatic.arch/command/composition-test#count", path = "src/resources/maps/locate" }]
 
@@ -5263,7 +4975,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case { word: Word::Succeeds, input: replacement, expect: Expect::Value("hello") },
 ];
 fn subject(input: Input) -> Result<Value, Failure> {
-    super::composition::compose(input, super::factory::new).show()
+    super::composition::build(input).show()
 }
 #[test]
 fn succeeds() { run(CASES, Word::Succeeds, subject); }
@@ -5385,30 +5097,22 @@ then.only = ["idiomatic.arch/command/interface#template"]
 then.findings = [{ rule = "idiomatic.arch/command/interface#template", path = "src/resources/greeting/show/interface.rs" }]
 
 [[scenarios]]
-id = "wrong-parts"
-scenario = "Composition receives the parts of the selected operation."
+id = "private-build"
+scenario = "The command builder must be available to its crate."
 given.files.'src/resources/greeting/show/composition.rs' = '''
-pub(crate) struct OtherParts<U> { operation: U }
-pub(crate) fn compose<U, T>(parts: OtherParts<U>, bind: impl FnOnce(U) -> T) -> T {
-    bind(parts.operation)
-}
-pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 then.only = ["idiomatic.arch/command/composition#template"]
 then.findings = [{ rule = "idiomatic.arch/command/composition#template", path = "src/resources/greeting/show/composition.rs" }]
 
 [[scenarios]]
-id = "missing-compose"
-scenario = "The private composition helper must be callable under its declared name."
+id = "renamed-build"
+scenario = "A differently named function cannot replace the command builder."
 given.files.'src/resources/greeting/show/composition.rs' = '''
-pub(crate) struct GreetingShowParts<U> { operation: U }
-pub(crate) fn wire<U, T>(parts: GreetingShowParts<U>, bind: impl FnOnce(U) -> T) -> T {
-    bind(parts.operation)
-}
-pub(crate) fn build(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { operation }, super::factory::new)
+pub(crate) fn wire(operation: impl ShowUseCase) -> impl ShowCommandServicePort {
+    super::factory::new(operation)
 }
 '''
 then.only = ["idiomatic.arch/command/composition#template"]
@@ -5416,14 +5120,10 @@ then.findings = [{ rule = "idiomatic.arch/command/composition#template", path = 
 
 [[scenarios]]
 id = "internal-builder"
-scenario = "The internal builder supplies the owning factory to the tested composition."
+scenario = "The builder calls the owning factory directly."
 given.files.'src/resources/greeting/show/composition.rs' = '''
-pub(crate) struct GreetingShowParts<U> { workflow: U }
-pub(crate) fn compose<U, T>(parts: GreetingShowParts<U>, bind: impl FnOnce(U) -> T) -> T {
-    bind(parts.workflow)
-}
 pub(crate) fn build(workflow: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { workflow }, super::factory::new)
+    super::factory::new(workflow)
 }
 '''
 then.only = ["idiomatic.arch/command/composition#template", "idiomatic.arch/composition-wiring", "idiomatic.arch/edge-composition"]
@@ -5433,10 +5133,6 @@ then.findings = []
 id = "alternate-builder"
 scenario = "An alternate builder cannot skip the tested composition."
 given.files.'src/resources/greeting/show/composition.rs' = '''
-pub(crate) struct GreetingShowParts<U> { workflow: U }
-pub(crate) fn compose<U, T>(parts: GreetingShowParts<U>, bind: impl FnOnce(U) -> T) -> T {
-    bind(parts.workflow)
-}
 pub(crate) fn build_alternate(workflow: impl ShowUseCase) -> impl ShowCommandServicePort {
     super::factory::new(workflow)
 }
@@ -5444,99 +5140,74 @@ pub(crate) fn build_alternate(workflow: impl ShowUseCase) -> impl ShowCommandSer
 then.only = ["idiomatic.arch/command/composition#template", "idiomatic.arch/composition-wiring", "idiomatic.arch/edge-composition"]
 then.findings = [
   { rule = "idiomatic.arch/command/composition#template", path = "src/resources/greeting/show/composition.rs" },
-  { rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 5 },
+  { rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 1 },
 ]
 
 [[scenarios]]
 id = "wrong-operation-role"
 scenario = "A neighboring role for the same operation cannot replace the selected component."
 given.files.'src/resources/greeting/show/composition.rs' = '''
-pub(crate) struct GreetingShowParts<U> { workflow: U }
-pub(crate) fn compose<U, T>(parts: GreetingShowParts<U>, bind: impl FnOnce(U) -> T) -> T {
-    bind(parts.workflow)
-}
 pub(crate) fn build(workflow: impl ShowUseCase) -> impl ShowEntryServicePort {
-    compose(GreetingShowParts { workflow }, super::factory::new)
+    super::factory::new(workflow)
 }
 '''
 then.only = ["idiomatic.arch/edge-composition"]
-then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 5 }]
+then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 1 }]
 
 [[scenarios]]
 id = "additional-production-selector"
 scenario = "An additional production selector remains illegal beside a correct build."
 given.files.'src/resources/greeting/show/composition.rs' = '''
-pub(crate) struct GreetingShowParts<U> { workflow: U }
-pub(crate) fn compose<U, T>(parts: GreetingShowParts<U>, bind: impl FnOnce(U) -> T) -> T {
-    bind(parts.workflow)
-}
 pub(crate) fn build(workflow: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { workflow }, super::factory::new)
+    super::factory::new(workflow)
 }
 fn build_worker() -> Native { Native }
 '''
 then.only = ["idiomatic.arch/edge-composition"]
-then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 8 }]
+then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 4 }]
 
 [[scenarios]]
 id = "renamed-method"
 scenario = "Moving concrete selection to a renamed method does not make the method a pure helper."
 given.files.'src/resources/greeting/show/composition.rs' = '''
-pub(crate) struct GreetingShowParts<U> { workflow: U }
-pub(crate) fn compose<U, T>(parts: GreetingShowParts<U>, bind: impl FnOnce(U) -> T) -> T {
-    bind(parts.workflow)
-}
 pub(crate) fn build(workflow: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { workflow }, super::factory::new)
+    super::factory::new(workflow)
 }
 impl Parts { fn choose(&self) -> Native { providers::factory::new() } }
 '''
 then.only = ["idiomatic.arch/edge-composition"]
-then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 8 }]
+then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 4 }]
 
 [[scenarios]]
 id = "additional-crate-builder"
 scenario = "A second crate-visible selector remains invalid even beside a canonical production path."
 given.files.'src/resources/greeting/show/composition.rs' = '''
-pub(crate) struct GreetingShowParts<U> { workflow: U }
-pub(crate) fn compose<U, T>(parts: GreetingShowParts<U>, bind: impl FnOnce(U) -> T) -> T {
-    bind(parts.workflow)
-}
 pub(crate) fn build(workflow: impl ShowUseCase) -> impl ShowCommandServicePort {
-    compose(GreetingShowParts { workflow }, super::factory::new)
+    super::factory::new(workflow)
 }
 pub(crate) fn build_extra() -> Native { Native }
 '''
 then.only = ["idiomatic.arch/edge-composition"]
-then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 8 }]
+then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 4 }]
 
 [[scenarios]]
 id = "wrong-operation-name"
 scenario = "The production output must name the owning operation."
 given.files.'src/resources/greeting/show/composition.rs' = '''
-pub(crate) struct GreetingShowParts<U> { workflow: U }
-pub(crate) fn compose<U, T>(parts: GreetingShowParts<U>, bind: impl FnOnce(U) -> T) -> T {
-    bind(parts.workflow)
-}
 pub(crate) fn build(workflow: impl ShowUseCase) -> impl OtherCommandServicePort {
-    compose(GreetingShowParts { workflow }, super::factory::new)
+    super::factory::new(workflow)
 }
 '''
 then.only = ["idiomatic.arch/edge-composition"]
-then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 5 }]
+then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 1 }]
 
 [[scenarios]]
 id = "prepared-connection"
 scenario = "A pre-opened client reaches the tested constructor in the typed operation input."
 given.files.'src/resources/greeting/show/composition.rs' = '''
 use super::connections::GreetingShowConnections;
-pub(crate) struct GreetingShowParts<U> { operation: U, inputs: ShowInputs }
-pub(crate) fn compose<U, T>(parts: GreetingShowParts<U>, bind: impl FnOnce(U, ShowInputs) -> T) -> T {
-    bind(parts.operation, parts.inputs)
-}
 pub(crate) fn build(operation: impl ShowUseCase, handles: GreetingShowConnections) -> impl ShowCommandServicePort {
-    let inputs = ShowInputs { store: handles.store };
-    compose(GreetingShowParts { operation, inputs }, super::factory::new)
+    super::factory::new(operation, handles)
 }
 '''
 then.only = ["idiomatic.arch/command/composition#template", "idiomatic.arch/composition-wiring", "idiomatic.arch/edge-composition"]

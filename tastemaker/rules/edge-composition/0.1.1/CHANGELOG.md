@@ -1,6 +1,6 @@
 ## 0.1.1
 
-Require a single production build and a single substitution path. Check the returned call, owning contract, adjacent factory and supplied constructor binding.
+Require a single build function that forwards each caller-supplied input directly to the adjacent factory in declaration order. Reject secondary builders and helpers.
 
 ## 0.1.0
 
