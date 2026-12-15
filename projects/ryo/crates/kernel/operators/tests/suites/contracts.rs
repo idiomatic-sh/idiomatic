@@ -3,3 +3,5 @@
 mod prefix;
 #[path = "run/contracts_suite.rs"]
 mod run;
+#[path = "worker/contracts_suite.rs"]
+mod worker;

@@ -186,9 +186,11 @@ fn original_function_file_points() {
                 "ryo_operators::run::concepts::native_keyed::service::select_bucket",
                 "ryo_operators::run::concepts::writers::service::finish_lazy",
                 "ryo_operators::run::service::install",
+                "ryo_operators::worker::service::prefix",
             ])
             .collect::<Vec<_>>()
     );
+    assert_eq!(points["ryo_operators::worker::service::prefix"].calls, 1);
     let stops: std::collections::BTreeMap<String, u64> = serde_json::from_str(include_str!(
         "../../fixtures/profile/function-file/stops.capture"
     ))

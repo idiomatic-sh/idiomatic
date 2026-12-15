@@ -4,7 +4,7 @@ use ryo_operators::{self as ops, Prepare as _};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_tree::tree_read::types::Presence;
 /// Compile a captured prefix before activating any file-local matchers.
-fn compile_prefix<Tree, Words, Prefix>(
+pub(super) fn compile_prefix<Tree, Words, Prefix>(
     file_tree: (Tree, Prefix),
     dictionaries: Words,
     input: &PrefixInput,
@@ -98,7 +98,7 @@ where
 }
 
 /// Activate a fresh worker against either the original plan or its validated snapshot.
-fn activate_prefix(
+pub(super) fn activate_prefix(
     work: &mut crate::builder::Work<
         ryo_replay::ComponentKit,
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
@@ -141,7 +141,7 @@ where
 }
 
 /// Decode one captured file and its independently recorded node IDs.
-fn prefix_fixture(
+pub(super) fn prefix_fixture(
     capture: &Capture,
     operation: OperationId,
 ) -> Result<(PrefixInput, crate::fixtures::Oracle), ReplayError> {
