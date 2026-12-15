@@ -3,14 +3,15 @@ why = "Give callers typed failures and translate internal errors at the inbound 
 content = '''
 //! Failures of `{{ part }}`.
 {% if scaffold | default(false) %}
-#[derive(Debug, PartialEq, Eq)]
-pub enum {{ part | pascal }}Error {
-    Failure(compile_error!("TM: define the {{ part }} failure variants and their error messages")),
-}
-{% else %}
-#[derive(Debug, thiserror::Error)]
-pub enum {{ part | pascal }}Error {}
+#[derive(PartialEq, Eq)]
 {% endif %}
+#[derive(Debug, thiserror::Error)]
+pub enum {{ part | pascal }}Error {
+{% if scaffold | default(false) %}
+    #[error("TM: describe the {{ part }} failure")]
+    Failure(compile_error!("TM: define the {{ part }} failure variants and their error messages")),
+{% endif %}
+}
 '''
 
 [params]

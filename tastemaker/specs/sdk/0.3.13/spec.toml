@@ -2,7 +2,7 @@ description = "An SDK exposes resources, their operations and the vocabulary of 
 why = "Each operation validates its own request and composes its service at the edge. Implementation modules stay private. A shared type has one definition and each resource that needs it can expose it."
 specs = [
   { spec = "idiomatic.arch/crate-factory@0.1.4", include = ["."], description = "Expose construction through src/factory.rs with dependencies chosen by the edge." },
-  { spec = "idiomatic.arch/entry@0.2.9", include = ["src/resources/{resource}/{entry}"], exclude = ["src/resources/*/macros"], description = "The SDK's functions, one part each." },
+  { spec = "idiomatic.arch/entry@0.2.10", include = ["src/resources/{resource}/{entry}"], exclude = ["src/resources/*/macros"], description = "The SDK's functions, one part each." },
 ]
 templates = [
   { template = "entries", file = "src/resources.rs", description = "The list of the SDK's resources, one public module each." },

@@ -1,3 +1,7 @@
+## 0.4.14
+
+Generate the public error enum and its required error derive from one declaration. Keep failure variants and messages as author inputs.
+
 ## 0.4.13
 
 Check the service port beside each application service, domain concept service, nested service or reader discovered by these placements. Preserve passive contracts without a service.

@@ -1,3 +1,7 @@
+## 0.3.13
+
+Generate the public error enum and its required error derive from one declaration. Keep failure variants and messages as author inputs.
+
 ## 0.3.12
 
 Check the generated factory constructor name and visibility while leaving its typed inputs and return contract to the role.

@@ -1,3 +1,7 @@
+## 0.4.28
+
+Generate the public error enum and its required error derive from one declaration. Keep failure variants and messages as author inputs.
+
 ## 0.4.27
 
 Attribute concrete selections in macro arguments to the calling scope. Resolve imported implementations and preserve calls on injected values.
