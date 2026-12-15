@@ -267,6 +267,9 @@ fn provider_writes_through_the_scoped_port_and_recomputes_empty_fills() -> Resul
         .run(&work.plan, work.node, &mut observed, &mut work.context)?;
     assert_eq!(observed.fills, [0, 0]);
     assert_eq!(work.worker.frame().scratch.empty_fills_mask.0 & 1, 1);
-    assert!(observed.input.tables[0].rows_as_words().is_empty());
+    assert_eq!(
+        observed.input.tables[0].rows_as_words(),
+        Vec::<Vec<u64>>::new()
+    );
     Ok(())
 }
