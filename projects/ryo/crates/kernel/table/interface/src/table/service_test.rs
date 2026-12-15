@@ -187,13 +187,70 @@ fn overflowing_dictionary_ids_never_alias_an_existing_or_absent_slot() {
 use super::interface::TableServicePort as _;
 
 fn check(
-    first: impl super::interface::TableServicePort,
+    service: impl super::interface::TableServicePort,
     second: impl super::interface::TableServicePort,
 ) {
     use crate::row_key::interface::RowKeyServicePort as _;
     use crate::row_lookup::interface::RowLookupServicePort as _;
+    use std::sync::Arc;
+    let prefix = table::WordMap::from(table::FileDictionary {
+        prefix: vec![11.into()],
+        reserved: table::ReservedWords::from(table::ReservedDictionary {
+            absent: 9.into(),
+            words: Arc::default(),
+        }),
+    });
+    let appended = table::WordMap::from(table::FileDictionary {
+        prefix: vec![11.into(), 17.into()],
+        reserved: table::ReservedWords::from(table::ReservedDictionary {
+            absent: 9.into(),
+            words: Arc::default(),
+        }),
+    });
+    let mut dictionary = prefix;
+    assert_ne!(dictionary, appended);
+    service.own(&mut dictionary, 1.into(), 17.into());
+    assert_eq!(dictionary, appended);
+    let empty = table::ReservedWords::from(table::ReservedDictionary {
+        absent: 9.into(),
+        words: Arc::default(),
+    });
+    assert_eq!(service.reserved_words(9.into()), empty);
+    let expected = table::ReservedWords::from(table::ReservedDictionary {
+        absent: 9.into(),
+        words: Arc::new([(7.into(), 13.into())].into_iter().collect()),
+    });
+    let mut reserved = empty;
+    assert_ne!(reserved, expected);
+    service.reserve(&mut reserved, 7.into(), 13.into());
+    assert_eq!(reserved, expected);
+    let initial = table::WordMap::from(table::FileDictionary {
+        prefix: vec![11.into()],
+        reserved: expected.clone(),
+    });
     assert_eq!(
-        first.row_key().first_rows(
+        service.word_map(WordRenumbering(&[11.into()]), reserved),
+        initial
+    );
+    assert_eq!(service.run_word(&initial, 7.into()), 13.into());
+    assert_eq!(
+        service.translate(&appended, &[0, 1, 7, 10].map(CellWord::from)),
+        [11, 17, 9, 9].map(CellWord::from)
+    );
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "x".to_owned().into(),
+        kind: CellKind::Flag,
+    }]);
+    assert_eq!(service.column_number(&shape, "x".into()), Ok(0.into()));
+    assert_eq!(
+        service.column_number(&shape, "y".into()),
+        Err(TableError::NoSuchColumn {
+            name: "y".to_owned().into(),
+            shape
+        })
+    );
+    assert_eq!(
+        service.row_key().first_rows(
             [[1, 1].map(CellWord::from).into_iter()].into_iter(),
             2.into(),
             &mut Vec::new(),
@@ -223,5 +280,3 @@ fn selects_the_configured_worker_operations() {
         ),
     );
 }
-
-mod dictionary;
