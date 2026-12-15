@@ -1,5 +1,5 @@
 //! Catalog and execution behavior for the union operator.
-use super::types::UnionSource;
+use super::types::{UnionColumns, UnionSource};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::collections::operators::interface::UnionKernelServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
@@ -92,82 +92,62 @@ fn bind_recipe(
 }
 
 impl<Owner: ObservationServicePort> UnionKernelServicePort for Owner {
-    /// Append both inputs in encounter order and deduplicate complete rows in the store.
+    /// Append inputs in encounter order and deduplicate complete rows once.
     fn union<S>(
         &self,
         store: &mut S,
         prepared: &S::Prepared,
-        lhs: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
-        rhs: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
-        right_columns: &[ryo_table::table::schema::ColumnNumber],
+        sources: &[UnionSource<S::Reader<'_>>],
+        layout: UnionColumns<'_>,
         numbers: &mut Vec<ryo_table::table::types::RowNumber>,
     ) -> Result<S::Table, OperatorFault>
     where
         S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
     {
-        self.operation_observer().measure(
-            concat!(module_path!(), stringify!(::union)).into(),
-            || {
-                use ryo_table::table_write::interface::TableWriteServicePort as _;
-                let total = usize::from(lhs.rows())
-                    .checked_add(usize::from(rhs.rows()))
+        let (point, width_usize, column_mappings) = match layout {
+            UnionColumns::Restricted(columns) => (
+                concat!(module_path!(), stringify!(::union)),
+                columns.len(),
+                columns,
+            ),
+            UnionColumns::Authored { width, columns } => (
+                concat!(module_path!(), stringify!(::union_many)),
+                usize::from(width),
+                columns,
+            ),
+        };
+        self.operation_observer().measure(point.into(), || {
+            use ryo_table::{
+                stored_read::interface::StoredReadServicePort as _,
+                table_write::interface::TableWriteServicePort as _,
+            };
+            let mut total = 0_usize;
+            for source in sources {
+                total = total
+                    .checked_add(usize::from(source.reader.rows()))
                     .ok_or(OperatorFault::ShapeMismatch)?;
-                let mut writer = store.write(prepared, total.into());
-                append_aligned::<S>(&mut writer, lhs, None, numbers)?;
-                append_aligned::<S>(&mut writer, rhs, Some(right_columns), numbers)?;
-                Ok(store.distinct(writer.finish()))
-            },
-        )
-    }
-    /// Append all non-empty union inputs in encounter order and deduplicate complete rows once.
-    fn append_union<S>(
-        &self,
-        store: &mut S,
-        prepared: &S::Prepared,
-        width: ryo_table::table::types::Count,
-        sources: &[UnionSource<&S::Reader<'_>>],
-        column_mappings: &[ryo_table::table::schema::ColumnNumber],
-        numbers: &mut Vec<ryo_table::table::types::RowNumber>,
-    ) -> Result<S::Table, OperatorFault>
-    where
-        S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
-    {
-        self.operation_observer().measure(
-            concat!(module_path!(), stringify!(::union_many)).into(),
-            || {
-                use ryo_table::{
-                    stored_read::interface::StoredReadServicePort as _,
-                    table_write::interface::TableWriteServicePort as _,
-                };
-                let width_usize = usize::from(width);
-                let mut total = 0_usize;
-                for source in sources {
-                    total = total
-                        .checked_add(usize::from(source.reader.rows()))
+            }
+            let mut writer = store.write(prepared, total.into());
+            for source in sources {
+                let input_idx = usize::from(source.input);
+                let cols = if input_idx == 0 {
+                    None
+                } else {
+                    let start = input_idx
+                        .checked_sub(1)
+                        .and_then(|offset| offset.checked_mul(width_usize))
                         .ok_or(OperatorFault::ShapeMismatch)?;
-                }
-                let mut writer = store.write(prepared, total.into());
-                for source in sources {
-                    let input_idx = usize::from(source.input);
-                    let cols = if input_idx == 0 {
-                        None
-                    } else {
-                        let start = input_idx
-                            .checked_sub(1)
-                            .and_then(|offset| offset.checked_mul(width_usize))
-                            .ok_or(OperatorFault::ShapeMismatch)?;
-                        let end = start
-                            .checked_add(width_usize)
-                            .ok_or(OperatorFault::ShapeMismatch)?;
-                        let slice = column_mappings
-                            .get(start..end)
-                            .ok_or(OperatorFault::ShapeMismatch)?;
-                        Some(slice)
-                    };
-                    append_aligned::<S>(&mut writer, source.reader, cols, numbers)?;
-                }
-                Ok(store.distinct(writer.finish()))
-            },
-        )
+                    let end = start
+                        .checked_add(width_usize)
+                        .ok_or(OperatorFault::ShapeMismatch)?;
+                    let slice = column_mappings
+                        .get(start..end)
+                        .ok_or(OperatorFault::ShapeMismatch)?;
+                    Some(slice)
+                };
+                append_aligned::<S>(&mut writer, &source.reader, cols, numbers)?;
+            }
+            Ok(store.distinct(writer.finish()))
+        })
     }
 }

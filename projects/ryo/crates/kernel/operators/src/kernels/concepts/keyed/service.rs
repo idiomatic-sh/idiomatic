@@ -560,14 +560,24 @@ impl<Owner: ObservationServicePort> KeyedServicePort for Owner {
                     .get(slot.0)
                     .ok_or(OperatorFault::NotRun)
                     .and_then(|prepared| {
-                        let left_read = buffers.store.read(&left);
-                        let right_read = buffers.store.read(&right);
+                        use crate::operator_catalog::collections::operators::union::types::{
+                            UnionColumns, UnionSource,
+                        };
+                        let sources = [
+                            UnionSource {
+                                input: 0.into(),
+                                reader: buffers.store.read(&left),
+                            },
+                            UnionSource {
+                                input: 1.into(),
+                                reader: buffers.store.read(&right),
+                            },
+                        ];
                         self.union(
                             &mut buffers.store,
                             prepared,
-                            &left_read,
-                            &right_read,
-                            mapping,
+                            &sources,
+                            UnionColumns::Restricted(mapping),
                             &mut state.numbers,
                         )
                     });

@@ -1,5 +1,6 @@
 //! The original set-union consumes both inputs and retains first encounter order.
 
+use super::types::{UnionColumns, UnionSource};
 use crate::operator_catalog::collections::operators::interface::UnionKernelServicePort as _;
 use crate::test_tables::{Store, TestTable};
 use ryo_table::table::{
@@ -30,21 +31,89 @@ fn union_aligns_reordered_columns_and_keeps_the_first_row() {
     ]);
     let left = TestTable::from_rows(&shape, &[&[1, 3], &[0, 2]]);
     let right = TestTable::from_rows(&reversed, &[&[2, 0], &[2, 1], &[3, 1]]);
+    let recorder = instrumentation::recording::Recorder::default();
     let result = crate::test_worker::kernels(
         ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
+        recorder.clone(),
     )
     .union(
         &mut Store::<false>::default(),
         &shape,
-        &left.reader(),
-        &right.reader(),
-        &[1.into(), 0.into()],
+        &[
+            UnionSource {
+                input: 0.into(),
+                reader: left.reader(),
+            },
+            UnionSource {
+                input: 1.into(),
+                reader: right.reader(),
+            },
+        ],
+        UnionColumns::Restricted(&[1.into(), 0.into()]),
         &mut Vec::new(),
     )
     .expect("union");
     assert!(result.names().eq(["file", "id"]));
     assert_eq!(result.rows_as_words(), [vec![1, 3], vec![0, 2], vec![1, 2]]);
+    let snapshot = recorder.snapshot().unwrap();
+    let measured = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        measured["ryo_operators::operator_catalog::collections::operators::union::item::union"]
+            .calls,
+        1
+    );
+}
+
+#[test]
+fn authored_union_keeps_the_mapping_for_each_surviving_input_when_an_earlier_one_is_empty() {
+    let recorder = instrumentation::recording::Recorder::default();
+    let owner = crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        recorder.clone(),
+    );
+    let shape = crate::test_dispatch::numeric_shape(2);
+    let first = TestTable::from_rows(&shape, &[&[1, 2], &[5, 7]]);
+    let third = TestTable::from_rows(&shape, &[&[2, 1], &[3, 4]]);
+    let sources = [
+        UnionSource {
+            input: 0.into(),
+            reader: first.reader(),
+        },
+        UnionSource {
+            input: 2.into(),
+            reader: third.reader(),
+        },
+    ];
+    let mut store = Store::<false>::default();
+    let mut numbers = Vec::new();
+    let mappings = [0.into(), 1.into(), 1.into(), 0.into()];
+    let result = owner
+        .union(
+            &mut store,
+            &shape,
+            &sources,
+            UnionColumns::Authored {
+                width: 2.into(),
+                columns: &mappings,
+            },
+            &mut numbers,
+        )
+        .expect("the second mapping belongs to the third source");
+    assert_eq!(result.rows_as_words(), [vec![1, 2], vec![5, 7], vec![4, 3]]);
+    let invalid = owner.union(
+        &mut store,
+        &shape,
+        &sources,
+        UnionColumns::Authored {
+            width: 2.into(),
+            columns: &mappings[..3],
+        },
+        &mut numbers,
+    );
+    assert!(matches!(invalid, Err(crate::OperatorFault::ShapeMismatch)));
+    let snapshot = recorder.snapshot().unwrap();
+    let measured = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(measured["ryo_operators::operator_catalog::collections::operators::union::item::union_many"].calls, 2);
 }
 
 #[test]

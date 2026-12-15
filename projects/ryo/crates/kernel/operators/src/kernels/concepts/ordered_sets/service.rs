@@ -224,24 +224,16 @@ impl<Owner: ObservationServicePort> OrderedSetsServicePort for Owner {
             return Err(OperatorFault::Unbound);
         };
         let width = ryo_table::table::types::Count::from(node.shape.as_ref().len());
-        let borrowed: Vec<operators::union::types::UnionSource<&S::Reader<'_>>> = sources
-            .iter()
-            .map(|source| operators::union::types::UnionSource {
-                input: source.input,
-                reader: &source.reader,
-            })
-            .collect();
         let state = &mut run.buffers.scratch;
         let &slot = state.prepared.get(&run.node).ok_or(OperatorFault::NotRun)?;
         let Some(prepared) = state.prepared_shapes.get(slot.0) else {
             return Err(OperatorFault::NotRun);
         };
-        let result = self.append_union(
+        let result = self.union(
             &mut run.buffers.store,
             prepared,
-            width,
-            &borrowed,
-            columns,
+            sources,
+            operators::union::types::UnionColumns::Authored { width, columns },
             &mut state.numbers,
         )?;
         publish(run, result);

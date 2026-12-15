@@ -183,29 +183,16 @@ pub(crate) trait ProjectKernelServicePort {
         W: RowWriteServicePort;
 }
 
-use super::union::types::UnionSource;
+use super::union::types::{UnionColumns, UnionSource};
 /// Append and deduplicate aligned materialized inputs.
 pub(crate) trait UnionKernelServicePort {
-    /// Append both inputs in encounter order and deduplicate complete rows in the store.
+    /// Append inputs in encounter order and deduplicate complete rows once.
     fn union<S>(
         &self,
         store: &mut S,
         prepared: &S::Prepared,
-        lhs: &impl TableColumns,
-        rhs: &impl TableColumns,
-        right_columns: &[ryo_table::table::schema::ColumnNumber],
-        numbers: &mut Vec<ryo_table::table::types::RowNumber>,
-    ) -> Result<S::Table, OperatorFault>
-    where
-        S: ryo_table::worker_tables::interface::WorkerTablesServicePort;
-    /// Append all non-empty union inputs in encounter order and deduplicate complete rows once.
-    fn append_union<S>(
-        &self,
-        store: &mut S,
-        prepared: &S::Prepared,
-        width: ryo_table::table::types::Count,
-        sources: &[UnionSource<&S::Reader<'_>>],
-        column_mappings: &[ryo_table::table::schema::ColumnNumber],
+        sources: &[UnionSource<S::Reader<'_>>],
+        layout: UnionColumns<'_>,
         numbers: &mut Vec<ryo_table::table::types::RowNumber>,
     ) -> Result<S::Table, OperatorFault>
     where
