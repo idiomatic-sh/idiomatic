@@ -25,7 +25,25 @@ pub trait RowLookupServicePort: Clone + Send + Sync {
         buffers: &mut IndexSpare,
         index: ColumnIndex,
     ) -> crate::table::types::Count;
-    /// Borrow matching row ordinals in their original order.
+    /// Borrow matching zero-based row numbers in input order. Missing keys yield an empty slice.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use instrumentation::Off;
+    /// use ryo_table::row_lookup::{
+    ///     interface::RowLookupServicePort as _,
+    ///     types::{IndexKey, IndexSpare},
+    /// };
+    /// use ryo_table::table::{interface::TableServicePort as _, types::RowNumber};
+    ///
+    /// let mut lookup = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
+    /// let keys = [7, 3, 7, 5, 7].map(IndexKey::from);
+    /// let index = lookup.build(keys.into_iter());
+    ///
+    /// assert_eq!(lookup.get(&index, 7.into()).0, [0, 2, 4].map(RowNumber::from));
+    /// assert!(lookup.get(&index, 9.into()).0.is_empty());
+    /// ```
     fn get<'a>(&self, index: &'a ColumnIndex, key: IndexKey) -> MatchedRows<'a>;
     /// Recycle an index's storage within the worker's capacity budget.
     /// Return the total number of retained row and offset cells.
