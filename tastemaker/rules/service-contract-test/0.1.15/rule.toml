@@ -1,5 +1,5 @@
 description = "Every service implementation runs a shared behavioral checker over its ServicePort."
-why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. Trace initializer inputs through receivers and arguments while excluding method names and qualified function names. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. For an issued reader, trace the local associated type to its declared port and require a direct change in the same output. For nested reads, check the named provider and the final observation against the resolved cursor contract. A converted Result must use the same declared From conversion on its success payload in both assertions. For fallible publication, require a contrasting command on an independent handle with identical inputs and a separate exact refusal. For an iterator, check the declared item, its implementation and an observation mapped over the entire stream. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
+why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. Trace initializer inputs through receivers and arguments while excluding method names and qualified function names. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. For an issued reader, trace the local associated type to its declared port and require a direct change in the same output. One such transition or one checked observation through a declared nested port establishes the issuing call. This does not establish that the issuer distinguishes all inputs. Test distinct source states at runtime. For nested reads, check the named provider and the final observation against the resolved cursor contract. A converted Result must use the same declared From conversion on its success payload in both assertions. For fallible publication, require a contrasting command on an independent handle with identical inputs and a separate exact refusal. For an iterator, check the declared item, its implementation and an observation mapped over the entire stream. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
 query = '''
 param roles: set<string>;
 param declarations: set<string>;
@@ -11717,3 +11717,157 @@ fn check(service: &impl super::interface::ReadServicePort) {
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "reader-chain-subject-helper"
+scenario = "Passing the same receiver to the expected-value helper invalidates a nested read."
+given.files.'src/access/interface.rs' = '''
+pub trait AccessServicePort { type Lens<'a>: domain::lens::interface::LensServicePort; }
+'''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
+given.files.'src/access/service.rs' = '''
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
+'''
+given.files.'src/access/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(reader: &impl domain::lens::interface::LensServicePort) { assert_eq!(reader.at(), 5); }
+'''
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort { super::service::Host::new(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+pub trait ReadServicePort { type Cursor<'a>: domain::cursor::interface::CursorServicePort; fn open(&self) -> Self::Cursor<'_>; }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::access::interface::AccessServicePort;
+use domain::cursor::interface::CursorServicePort;
+pub(super) struct Host;
+pub(super) struct Cursor<'a, C>(&'a C);
+impl super::interface::ReadServicePort for Host {
+    type Cursor<'a> = Cursor<'a, Context>;
+    fn open(&self) -> Self::Cursor<'_> { Cursor(&self.context) }
+}
+impl<C: ContextServicePort> CursorServicePort for Cursor<'_, C> {
+    type Lens<'a> = <C::Access as AccessServicePort>::Lens<'a>;
+    fn get(&self) -> Self::Lens<'_> { self.0.lens() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::cursor::interface::CursorServicePort as _;
+use domain::lens::interface::LensServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.open().get().at(), expected(service));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "product-subject-helper"
+scenario = "A product comparison cannot derive its expected value from the receiver."
+given.files.'src/item/service.rs' = '''
+impl domain::items::interface::ItemServicePort for Item { fn describe(&self) -> Description { self.description } }
+'''
+given.files.'src/item/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::items::interface::ItemServicePort) { assert_eq!(service.describe().weight, 5); }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::items::interface::ItemServicePort;
+impl<S: ItemServicePort> domain::read::interface::ReadServicePort for Reader<S> {
+    type Item = S;
+    fn item(&self) -> S { (self.open)() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::items::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::read::interface::ReadServicePort) {
+    assert_eq!(service.item().describe().weight, expected(service));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "project-stream-subject-helper"
+scenario = "A helper that receives the subject cannot supply independent stream expectations."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Entry: domain::item::interface::ItemServicePort;
+    type Items: Iterator<Item = Self::Entry>;
+    fn one(&self) -> Self::Entry;
+    fn all(&self) -> Self::Items;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::item::interface::ItemServicePort;
+struct Host(Kit);
+struct Entry(u8);
+impl super::interface::ReadServicePort for Host {
+    type Entry = Entry;
+    type Items = std::vec::IntoIter<Self::Entry>;
+    fn one(&self) -> Self::Entry { Entry(self.0.value()) }
+    fn all(&self) -> Self::Items { vec![self.one()].into_iter() }
+}
+impl ItemServicePort for Entry { fn amount(&self) -> u8 { self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::item::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.one().amount(), 5);
+    let expected = rows(service);
+    assert_eq!(service.all().map(|item| item.amount()).collect::<Vec<_>>(), expected);
+}
+'''
+given.files.'src/forward/service.rs' = '''
+impl<P> domain::tables::interface::TablesServicePort for Tables<P>
+where P: crate::read::interface::ReadServicePort {
+    type Views = P::Items;
+    fn views(&self) -> Self::Views { self.reader.all() }
+}
+'''
+given.files.'src/forward/service_test.rs' = '''
+use domain::item::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::tables::interface::TablesServicePort) {
+    let expected = vec![5];
+    assert_eq!(service.views().map(|view| view.amount()).collect::<Vec<_>>(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "result-conversion-circular-refusal"
+scenario = "Repeating the same failure cannot establish an independent refusal."
+given.files.'src/population/service.rs' = '''
+use domain::types::Rows;
+use super::types::Population;
+impl From<&Population> for Rows {
+    fn from(value: &Population) -> Self { Self(value.size) }
+}
+'''
+given.files.'src/read/service.rs' = '''
+use crate::population::types::Population;
+impl ReadServicePort for ReadService {
+    fn open(&self, n: u32) -> Result<Population, Failure> {
+        if n == 0 { Err(Failure::Empty) } else { Ok(Population { size: n }) }
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::types::Rows;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.open(4).map(|item| Rows::from(&item)), Ok(Rows(4)));
+    assert_eq!(service.open(0).map(|item| Rows::from(&item)), Err(service.open(0).unwrap_err()));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]

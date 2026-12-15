@@ -242,6 +242,13 @@ where
     );
     let pair = test_shape(&[("left", CellKind::Number), ("right", CellKind::Number)]);
     let two_columns = shapes.open(&pair);
+    let mut balanced = service.open_filler(&two_columns);
+    balanced.column(vec![single_word]);
+    balanced.column(vec![gathered_words[0]]);
+    assert_eq!(
+        balanced.filled().map(|validated| validated.inner.rows),
+        Ok(one)
+    );
     let mut uneven = service.open_filler(&two_columns);
     uneven.column(vec![single_word]);
     uneven.column(gathered_words.to_vec());

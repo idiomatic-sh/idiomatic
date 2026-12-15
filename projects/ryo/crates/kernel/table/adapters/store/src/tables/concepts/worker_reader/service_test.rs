@@ -1,7 +1,6 @@
 //! Unit tests for `WorkerReader`, `ColumnReader` `Copy`, namespace parity, reserved words, bind order, and borrow proof.
 
 use crate::tables::concepts::worker_table::types::TableStorage;
-use crate::tables::constants::NULL_WORD;
 use crate::tables::types_test::{test_node, test_shape};
 use instrumentation::Off;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -404,19 +403,19 @@ fn check<C>(
     // A missing column and a missing row must both use the null sentinel.
     assert_eq!(
         service.raw(&filled).column(1.into()).at(0.into()),
-        NULL_WORD
+        CellWord::from(u64::MAX)
     );
     assert_eq!(
         service.open(&table).column(1.into()).at(0.into()),
-        NULL_WORD
+        CellWord::from(u64::MAX)
     );
     assert_eq!(
         service.raw(&filled).column(0.into()).at(3.into()),
-        NULL_WORD
+        CellWord::from(u64::MAX)
     );
     assert_eq!(
         service.open(&table).column(0.into()).at(3.into()),
-        NULL_WORD
+        CellWord::from(u64::MAX)
     );
     let expected = vec![RowNumber::from(0), RowNumber::from(2)];
     assert_eq!(
@@ -433,7 +432,6 @@ fn check<C>(
         .matching(0.into(), 7_u64.into(), &mut found);
     assert_eq!(found, expected);
     let absent = Vec::<RowNumber>::new();
-    assert_ne!(found, absent);
     service
         .open(&table)
         .matching(0.into(), 11_u64.into(), &mut found);
