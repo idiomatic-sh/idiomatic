@@ -1,5 +1,7 @@
 //! Captured file paths, borrowed bytes and renderer arguments.
 use crate::operator_catalog::errors::{RenderContext, RenderReason};
+use ::std::path::Path;
+use ::std::sync::Arc;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::Position;
 
@@ -8,7 +10,7 @@ use ryo_table::table::types::Position;
 pub struct CapturePath(PathStorage);
 /// Shared native path supplied by the caller for the duration of a capture.
 #[derive(Clone, Debug)]
-pub(super) struct PathStorage(pub ::std::sync::Arc<::std::path::Path>);
+pub(super) struct PathStorage(pub Arc<Path>);
 impl From<PathStorage> for CapturePath {
     fn from(value: PathStorage) -> Self {
         Self(value)

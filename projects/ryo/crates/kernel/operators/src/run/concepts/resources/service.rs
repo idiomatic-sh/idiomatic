@@ -1,4 +1,5 @@
 //! Retain and borrow the native path supplied to a capture.
+use super::types::{CapturePath, PathStorage};
 use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
@@ -7,6 +8,8 @@ use crate::run::concepts::row_groups::schema::{
     Bucket, DistinctRows, DistinctSlot, Group, GroupHash, GroupIndex, Groups, Occurrence,
 };
 use crate::run::constants::{SOFT_CAP_GRAPH, SOFT_CAP_GRAPH_ADJ, SOFT_CAP_GRAPH_EDGES};
+use ::std::path::Path;
+use ::std::sync::Arc;
 use instrumentation::{Instruments as _, MeasurementCount};
 use rustc_hash::FxHasher;
 use ryo_symbols::lookup::types::TextBytes;
@@ -40,12 +43,12 @@ use std::hash::Hasher as _;
 /// shared::<ryo_operators::CapturePath>();
 /// ```
 #[must_use = "the returned path owns the storage used by future captures"]
-pub fn capture_path(path: ::std::sync::Arc<::std::path::Path>) -> super::types::CapturePath {
-    super::types::CapturePath::from(super::types::PathStorage(path))
+pub fn capture_path(path: Arc<Path>) -> CapturePath {
+    CapturePath::from(PathStorage(path))
 }
 /// Borrow the native encoded path spelling without making a second path buffer.
 #[must_use = "the borrowed bytes are the path representation"]
-pub fn bytes(path: &super::types::CapturePath) -> TextBytes<'_> {
+pub fn bytes(path: &CapturePath) -> TextBytes<'_> {
     path.as_ref().0.as_os_str().as_encoded_bytes().into()
 }
 
