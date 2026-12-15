@@ -11,6 +11,7 @@ use ryo_language::{
     ProjectInputsServicePort as _, ProjectUse, RegistrationServicePort, SymbolTableService,
     TextRoles, WalkEngine as _, WalkFactoryServicePort, WalkSelection,
 };
+#[cfg(not(bless))]
 use std::collections::BTreeSet;
 use std::path::Path;
 

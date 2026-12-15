@@ -2,9 +2,9 @@
 use super::item::AnalyzedSourceItem;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract;
 use crate::fixtures::contract::Reading;
 use crate::fixtures::project::{RepositoryCase, Wrote};
-use crate::fixtures::{contract, project};
 use ryo_language::{ProjectError, Relation};
 
 type Input = RepositoryCase;
@@ -49,11 +49,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    project::read_item::<AnalyzedSourceItem>(input)
+    crate::fixtures::project::read_item::<AnalyzedSourceItem>(input)
 }
 
 #[test]
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, subject);
-    project::check_links(&AnalyzedSourceItem, CASES);
+    crate::fixtures::project::check_links(&AnalyzedSourceItem, CASES);
 }
