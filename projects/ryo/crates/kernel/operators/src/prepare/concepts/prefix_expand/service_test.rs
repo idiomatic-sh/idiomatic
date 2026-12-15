@@ -80,28 +80,29 @@ fn check(service: &impl PrefixExpandServicePort) {
         Lowering::Declined
     );
     assert!(compiler.matchers.is_empty());
+    let chain_binding = Lowering::Compiled(PrefixNodeBinding {
+        matcher: PrefixMatcherId(0),
+        output: Box::new([PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)]),
+        dedup: PrefixDedup::None,
+        mode: PrefixMaterializeMode::Direct,
+    });
     assert_eq!(
         service.register_chain_matcher(&branches[0], &mut compiler),
-        Lowering::Compiled(PrefixNodeBinding {
-            matcher: PrefixMatcherId(0),
-            output: Box::new([PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)]),
-            dedup: PrefixDedup::None,
-            mode: PrefixMaterializeMode::Direct,
-        })
+        chain_binding
     );
+    let union_binding = Lowering::Compiled(PrefixNodeBinding {
+        matcher: PrefixMatcherId(2),
+        output: Box::new([]),
+        dedup: PrefixDedup::Distinct,
+        mode: PrefixMaterializeMode::Direct,
+    });
     assert_eq!(
         service.register_union_matcher(&branches, &mut compiler),
-        Lowering::Compiled(PrefixNodeBinding {
-            matcher: PrefixMatcherId(2),
-            output: Box::new([]),
-            dedup: PrefixDedup::Distinct,
-            mode: PrefixMaterializeMode::Direct,
-        })
+        union_binding
     );
-    let Lowering::Compiled(repeated) = service.register_union_matcher(&branches, &mut compiler)
-    else {
-        panic!("repeat reuses the registered union")
-    };
+    let repeated =
+        Option::<PrefixNodeBinding>::from(service.register_union_matcher(&branches, &mut compiler))
+            .expect("repeat reuses the registered union");
     assert_eq!(repeated.matcher, PrefixMatcherId(2));
     assert_eq!(repeated.dedup, PrefixDedup::Distinct);
     assert_eq!(compiler.matchers.len(), 3_usize);

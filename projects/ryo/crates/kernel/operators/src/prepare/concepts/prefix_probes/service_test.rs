@@ -94,6 +94,7 @@ fn check(service: &impl PrefixProbesServicePort) {
         ),
         Lowering::Declined
     );
+    let expected = Lowering::Compiled(sibling);
     assert_eq!(
         service.chain_to_existential_check(
             &sibling_chain,
@@ -101,19 +102,19 @@ fn check(service: &impl PrefixProbesServicePort) {
             PrefixReg(0),
             CheckPolarity::Exists
         ),
-        Lowering::Compiled(sibling)
+        expected
     );
-    let check = Option::<ExistentialCheck>::from(service.chain_to_existential_check(
+    let probe = Option::<ExistentialCheck>::from(service.chain_to_existential_check(
         &sibling_chain,
         PrefixReg(1),
         PrefixReg(0),
         CheckPolarity::NotExists,
     ))
     .expect("sibling probe");
-    assert_eq!(check.polarity, CheckPolarity::NotExists);
-    assert_eq!(check.steps.len(), 1_usize);
+    assert_eq!(probe.polarity, CheckPolarity::NotExists);
+    assert_eq!(probe.steps.len(), 1_usize);
     assert!(matches!(
-        check.steps[0],
+        probe.steps[0],
         ProbeStep::ToSibling {
             ordinal_cmp: Some(Comparator::Greater),
             ..

@@ -23,25 +23,23 @@ fn refresh_unfiltered_text_tracks_finite_kind_constraint() {
 }
 
 fn check(service: &impl PrefixSemijoinsServicePort) {
-    let mut reg = RegState {
+    let unfiltered = |unfiltered_text_source| RegState {
         expr: CompiledExpr::True,
         field: prefix_fields::field_always(),
         must_have_parent: Presence::Absent,
         reads_base_text: Presence::Present,
-        unfiltered_text_source: Presence::Absent,
+        unfiltered_text_source,
     };
-    let expected = RegState {
-        unfiltered_text_source: Presence::Present,
-        ..reg.clone()
-    };
+    let mut reg = unfiltered(Presence::Absent);
+    let expected = unfiltered(Presence::Present);
     assert_ne!(reg, expected);
     service.refresh_unfiltered_text(&mut reg);
     assert_eq!(reg, expected);
 
     reg.expr = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(7)));
     let filtered = RegState {
-        unfiltered_text_source: Presence::Absent,
-        ..reg.clone()
+        expr: CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(7))),
+        ..unfiltered(Presence::Absent)
     };
     assert_ne!(reg, filtered);
     service.refresh_unfiltered_text(&mut reg);
