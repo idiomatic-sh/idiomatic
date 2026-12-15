@@ -1,6 +1,6 @@
 ## 0.1.16
 
-Require independent success and declared refusal checks on a single mapped field for a local AsRef payload or a service chosen by a consuming selector.
+Accept paired success and declared refusal checks on one mapped field through a local AsRef view or a service returned by a consuming selector.
 
 ## 0.1.15
 

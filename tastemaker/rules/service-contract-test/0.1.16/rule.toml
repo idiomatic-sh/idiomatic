@@ -13786,3 +13786,165 @@ fn check(first: impl PickServicePort, second: impl PickServicePort) {
 }
 '''
 then.findings = [{ path = "src/pick/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "mapped-view-local-enum"
+scenario = "A local enum with a Result suffix cannot supply a standard result proof."
+given.files.'src/read/service.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+use crate::book::types::Book;
+enum MyResult<T, E> { Ok(T), Err(E) }
+impl ReadServicePort for ReadService {
+    fn read(&self, key: u32) -> MyResult<Book, Fault> { decode(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::types::Fault;
+use super::interface::ReadServicePort;
+#[test] fn decoded() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(good).map(|x| x.as_ref().count), Ok(7));
+    assert_eq!(service.read(bad).map(|x| x.as_ref().count), Err(Fault::Invalid));
+}
+'''
+given.files.'src/book/types.rs' = '''
+pub struct Book(State);
+pub struct State { pub count: u32 }
+impl AsRef<State> for Book { fn as_ref(&self) -> &State { &self.0 } }
+'''
+given.files.'src/read/interface.rs' = 'pub trait ReadServicePort { fn read(&self, key: u32) -> MyResult<Book, Fault>; }'
+given.files.'src/read/types.rs' = 'pub enum Fault { Invalid }'
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "mapped-view-local-alias"
+scenario = "A local alias with a Result suffix cannot supply a standard result proof."
+given.files.'src/read/service.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+use crate::book::types::Book;
+type MyResult<T, E> = Result<T, E>;
+impl ReadServicePort for ReadService {
+    fn read(&self, key: u32) -> MyResult<Book, Fault> { decode(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::types::Fault;
+use super::interface::ReadServicePort;
+#[test] fn decoded() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(good).map(|x| x.as_ref().count), Ok(7));
+    assert_eq!(service.read(bad).map(|x| x.as_ref().count), Err(Fault::Invalid));
+}
+'''
+given.files.'src/book/types.rs' = '''
+pub struct Book(State);
+pub struct State { pub count: u32 }
+impl AsRef<State> for Book { fn as_ref(&self) -> &State { &self.0 } }
+'''
+given.files.'src/read/interface.rs' = 'pub trait ReadServicePort { fn read(&self, key: u32) -> MyResult<Book, Fault>; }'
+given.files.'src/read/types.rs' = 'pub enum Fault { Invalid }'
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "mapped-view-cloned-field"
+scenario = "An extra call after the field is outside the supported direct projection."
+given.files.'src/read/service.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+use crate::book::types::Book;
+impl ReadServicePort for ReadService {
+    fn read(&self, key: u32) -> Result<Book, Fault> { decode(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::types::Fault;
+use super::interface::ReadServicePort;
+#[test] fn decoded() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(good).map(|x| x.as_ref().count.clone()), Ok(7));
+    assert_eq!(service.read(bad).map(|x| x.as_ref().count.clone()), Err(Fault::Invalid));
+}
+'''
+given.files.'src/book/types.rs' = '''
+pub struct Book(State);
+pub struct State { pub count: u32 }
+impl AsRef<State> for Book { fn as_ref(&self) -> &State { &self.0 } }
+'''
+given.files.'src/read/interface.rs' = 'pub trait ReadServicePort { fn read(&self, key: u32) -> Result<Book, Fault>; }'
+given.files.'src/read/types.rs' = 'pub enum Fault { Invalid }'
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "mapped-issued-nested-receiver"
+scenario = "The decoder must be issued directly by the checked receiver."
+given.files.'src/read/service.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::{Fault,State};
+impl ReadServicePort for ReadService {
+    fn read(&self, key: u32) -> Result<State, Fault> { decode(key) }
+}
+'''
+given.files.'src/read/interface.rs' = 'pub trait ReadServicePort { fn read(&self, key: u32) -> Result<State, Fault>; }'
+given.files.'src/read/types.rs' = 'pub enum Fault { Invalid } pub struct State { pub count: u32 }'
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn checked() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(good).map(|x| x.count), Ok(7));
+    assert_eq!(service.read(bad).map(|x| x.count), Err(Fault::Invalid));
+}
+'''
+given.files.'src/pick/service.rs' = '''
+use super::interface::PickServicePort;
+use crate::read::interface::ReadServicePort;
+impl PickServicePort for PickService {
+    fn decoder(self) -> impl ReadServicePort { create(self.parts) }
+}
+'''
+given.files.'src/pick/interface.rs' = 'pub trait PickServicePort { fn decoder(self) -> impl crate::read::interface::ReadServicePort; }'
+given.files.'src/pick/service_test.rs' = '''
+use super::interface::PickServicePort;
+use crate::read::interface::ReadServicePort as _;
+use crate::read::types::Fault;
+#[test] fn select() { check(super::factory::new(left),super::factory::new(right)); }
+fn check(first: impl PickServicePort, second: impl PickServicePort) {
+    assert_eq!(first.owner.decoder().read(good).map(|r| r.count), Ok(7));
+    assert_eq!(second.decoder().read(bad).map(|r| r.count), Err(Fault::Invalid));
+}
+'''
+then.findings = [{ path = "src/pick/service.rs" }]
+
+[[scenarios]]
+id = "mapped-issued-terminal-unchecked"
+scenario = "Checking a selector leaves the returned service responsible for its own behavior test."
+given.files.'src/read/service.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::{Fault,State};
+impl ReadServicePort for ReadService {
+    fn read(&self, key: u32) -> Result<State, Fault> { decode(key) }
+}
+'''
+given.files.'src/read/interface.rs' = 'pub trait ReadServicePort { fn read(&self, key: u32) -> Result<State, Fault>; }'
+given.files.'src/read/types.rs' = 'pub enum Fault { Invalid } pub struct State { pub count: u32 }'
+given.files.'src/pick/service.rs' = '''
+use super::interface::PickServicePort;
+use crate::read::interface::ReadServicePort;
+impl PickServicePort for PickService {
+    fn decoder(self) -> impl ReadServicePort { create(self.parts) }
+}
+'''
+given.files.'src/pick/interface.rs' = 'pub trait PickServicePort { fn decoder(self) -> impl crate::read::interface::ReadServicePort; }'
+given.files.'src/pick/service_test.rs' = '''
+use super::interface::PickServicePort;
+use crate::read::interface::ReadServicePort as _;
+use crate::read::types::Fault;
+#[test] fn select() { check(super::factory::new(left),super::factory::new(right)); }
+fn check(first: impl PickServicePort, second: impl PickServicePort) {
+    assert_eq!(first.decoder().read(good).map(|r| r.count), Ok(7));
+    assert_eq!(second.decoder().read(bad).map(|r| r.count), Err(Fault::Invalid));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
