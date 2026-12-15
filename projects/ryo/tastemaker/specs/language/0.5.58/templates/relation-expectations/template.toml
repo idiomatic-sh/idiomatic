@@ -1,7 +1,6 @@
 description = "The provider integration suite's typed relation oracle."
 why = "The unit and integration suites load the same expected rows. Keep the relation name, sample and observed output together."
 content = '''
-{% if scaffold | default(false) -%}
 //! Values shared by each provider contract fixture.
 
 pub(crate) struct Expected {
@@ -16,7 +15,6 @@ pub(crate) struct Reading {
     pub(crate) rows: std::borrow::Cow<'static, [compile_error!("TM: bind a comparable, cloneable decoded row type")]>,
     pub(crate) causes: std::borrow::Cow<'static, [compile_error!("TM: bind a comparable, cloneable cause of incomplete reads")]>,
 }
-{% endif -%}
 '''
 
 [given]
@@ -25,9 +23,27 @@ file = "tests/support/contract.rs"
 [[scenarios]]
 id = "present"
 scenario = "The shared contract belongs beside the relation registry."
-given.files.'tests/support/contract.rs' = 'pub(crate) struct Expected { pub(crate) reading: Reading }'
+given.files.'tests/support/contract.rs' = '''
+pub(crate) struct Expected {
+    pub(crate) relation: &'static str,
+    pub(crate) source: &'static str,
+    pub(crate) reading: Reading,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct Reading {
+    pub(crate) rows: std::borrow::Cow<'static, [[u32; 1]]>,
+    pub(crate) causes: std::borrow::Cow<'static, [String]>,
+}
+'''
 
 [[scenarios]]
 id = "missing"
 scenario = "The typed oracle cannot be absent."
 then.findings = [{ rule = "#count", path = "." }]
+
+[[scenarios]]
+id = "missing-reading"
+scenario = "An unrelated type cannot replace the result shared by the tests."
+given.files.'tests/support/contract.rs' = 'pub(crate) struct Expected {} pub(crate) struct Other {}'
+then.findings = [{ rule = "#template", path = "tests/support/contract.rs" }]

@@ -29,7 +29,13 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 **Provider adapters and migration inventory.** Three provider selections now generate all four files and preserve edits. Both direct and parent selections passed. The 25 non-syntax adapters contain 56 active methods. Of these, 29 measure work, nine return constant metadata, and 18 in 16 adapters still need measurement. Python accounts for seven, TypeScript for six and Rust for five. Opus review prompted the per-method check and a regression with a measured sibling.
 
-TM 0.1.7 validated 395 packages after two specialized specs were replaced by the common provider spec. Six fresh designs preserved all 280 files on a second generation. Asymptote 0.2.4 passed the four scoped repository checks. [#1013](https://github.com/idiomatic-sh/idiomatic/pull/1013) has 9,953 active findings and 30 suppressed. The following counts use the local integrated provider assets.
+TM 0.1.7 validated 395 packages after two specialized specs were replaced by the common provider spec. Six fresh designs preserved all 280 files on a second generation. Asymptote 0.2.4 passed the four scoped repository checks. [#1013](https://github.com/idiomatic-sh/idiomatic/pull/1013) has 9,953 active findings and 30 suppressed. [#1014](https://github.com/idiomatic-sh/idiomatic/pull/1014) added the 18 missing measurements and removed no findings, bringing the count to 9,971 with 30 suppressed.
+
+**Migration order.** Cargo metadata confirms that symbols and the table interface have no production dependencies on other Ryo crates. They can migrate independently once the gates clear. Tree and store depend on table. Preserve the shared contracts when integrating the next callers. Track active counts, suppressions and clean crates after each batch.
+
+**Provider test support.** The support root, relation registry, expected reading types and provider factory tests now have shared declarations in generation and validation. Checking the nine real provider root tests in a complete scenario exposed the Python case-table gap. Removing the required case rule or runner rule separately broke the native negative scenario. Opus reviewed the declarations and control cases.
+
+Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffold generation preserved 280 files including edits to 20 factories. A filled shared expectation compiled with warnings denied and an edited span failed. The following table covers the combined local workspace scan with these changes. Asymptote 0.2.4 passed EditorConfig, merge-conflict, typos and Taplo. [#1015](https://github.com/idiomatic-sh/idiomatic/pull/1015) documents the focused check and coordinated full scan. The two cold definition checks took 2.97 seconds together. A cached repeat took 0.06 seconds. The last published tool releases are tracked separately from asset verification.
 
 | Area | Crate path under `crates/` | Active | Suppressed |
 |---|---|---:|---:|
@@ -46,20 +52,20 @@ TM 0.1.7 validated 395 packages after two specialized specs were replaced by the
 | Kernel | `kernel/table/interface` | 129 | 0 |
 | Kernel | `kernel/tree` | 110 | 0 |
 | Kernel | `kernel/symbols` | 81 | 0 |
-| Providers | `languages/adapters/python` | 1,039 | 0 |
-| Providers | `languages/adapters/rust` | 588 | 0 |
-| Providers | `languages/adapters/typescript` | 325 | 0 |
-| Providers | `languages/adapters/go` | 265 | 0 |
-| Providers | `languages/adapters/toml` | 92 | 0 |
-| Providers | `languages/adapters/html` | 89 | 0 |
-| Providers | `languages/adapters/css` | 80 | 0 |
-| Providers | `languages/adapters/markdown` | 64 | 0 |
-| Providers | `languages/adapters/json` | 18 | 0 |
+| Providers | `languages/adapters/python` | 1,044 | 0 |
+| Providers | `languages/adapters/rust` | 589 | 0 |
+| Providers | `languages/adapters/typescript` | 328 | 0 |
+| Providers | `languages/adapters/go` | 266 | 0 |
+| Providers | `languages/adapters/toml` | 93 | 0 |
+| Providers | `languages/adapters/html` | 90 | 0 |
+| Providers | `languages/adapters/css` | 81 | 0 |
+| Providers | `languages/adapters/markdown` | 65 | 0 |
+| Providers | `languages/adapters/json` | 19 | 0 |
 | Workflows | `workflows/query` | 524 | 1 |
 | Workflows | `workflows/validate` | 36 | 0 |
-| **Total** | **24 crates with remaining work** | **9,971** | **30** |
+| **Total** | **24 crates with remaining work** | **9,986** | **30** |
 
-The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,623 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
+The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
 Keep the production refactor paused until the released binaries pass the reproductions and the remaining asset verification is complete. Then migrate shared contracts and factories first, split independent owners across agents, and compare each scan against its immediate parent. Keep the full workspace and suppression gates.
 

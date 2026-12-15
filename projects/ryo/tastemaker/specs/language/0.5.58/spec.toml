@@ -130,6 +130,8 @@ rules = [
   { rule = "idiomatic.ryo/provider-test-targets@0.1.0", include = ["Cargo.toml", "tests/numbered.rs", "tests/points.rs", "tests/growth.rs"], description = "Match the numbered, points and growth proofs with Cargo targets and harness modes." },
   { alias = "root-proof-filled", rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["src/lib_test.rs", "src/types.rs", "src/settings.rs"], description = "Supply the provider points, selected settings and a checked factory example." },
   { alias = "root-proof-shape", rule = "idiomatic.arch/test-shape@0.1.0", include = ["src/lib_test.rs"], description = "The provider's factory proof follows the same test shape as a component." },
+  { alias = "root-proof-cases", rule = "idiomatic.arch/unit-cases@0.2.0", include = ["src/lib_test.rs"], description = "Supply at least one successful provider factory case." },
+  { alias = "root-proof-runners", rule = "idiomatic.arch/test-runners-match-rows@0.1.0", include = ["src/lib_test.rs"], description = "Run the words present in the provider factory cases." },
   { alias = "root-value-shape", rule = "idiomatic.arch/hollow-types@0.1.0", include = ["src/types.rs"], description = "Only storage types and their representation conversions are part of the provider data." },
   { alias = "extra-domain-declarations", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "extra-domain-module" }], params = { case-table = "refused" }, description = "Implementations live in role files, never inside a directory declaration." },
   { alias = "relation-declarations", rule = "idiomatic.arch/component-module@0.1.0", include = ["src/domain/relations/collections/relations/*.rs"], exclude = ["src/domain/relations/collections/relations/fixtures.rs"], params = { implementation = "item" }, description = "Each relation exposes its factory and keeps the executable item and its proof private." },
@@ -2019,6 +2021,13 @@ files.'demo/src/types.rs' = '''
 pub(crate) enum DemoPoint { Walk, Project }
 '''
 files.'demo/src/lib_test.rs' = '''
+const CASES: &[Case] = &[Case {
+    name: CaseName("observe the supplied kit"),
+    word: Word::Succeeds,
+    input: SAMPLE,
+    expect: Expect::Value(EXPECTED_POINTS),
+}];
+
 #[test]
 fn succeeds() { run(CASES, Word::Succeeds, subject); }
 '''
@@ -2768,7 +2777,17 @@ files.'demo/tests/support/conformance.rs' = '''
 //! Compare provider behavior with its reference cases.
 '''
 files.'demo/tests/support/contract.rs' = '''
-//! Share typed expected rows and the measuring kit between integration tests.
+pub(crate) struct Expected {
+    pub(crate) relation: &'static str,
+    pub(crate) source: &'static str,
+    pub(crate) reading: Reading,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct Reading {
+    pub(crate) rows: std::borrow::Cow<'static, [[u32; 1]]>,
+    pub(crate) causes: std::borrow::Cow<'static, [String]>,
+}
 '''
 files.'demo/tests/support/numbered.rs' = '''
 //! Verify numbered visits through the linked provider.
@@ -2777,7 +2796,25 @@ files.'demo/tests/support/points.rs' = '''
 //! Check instrumentation counts and balanced measuring points.
 '''
 files.'demo/tests/support/relations.rs' = '''
-//! Register each concrete relation with independently authored expected rows.
+use super::contract::{Expected, Reading};
+
+pub(crate) enum Relation { Function }
+
+pub(crate) struct RelationFixture {
+    pub(crate) relation: Relation,
+    pub(crate) expected: Expected,
+}
+
+pub(crate) fn item_fixtures() -> Vec<RelationFixture> {
+    Vec::from([RelationFixture {
+        relation: Relation::Function,
+        expected: Expected {
+            relation: "function",
+            source: "fn f()",
+            reading: Reading { rows: std::borrow::Cow::Borrowed(&[[1]]), causes: std::borrow::Cow::Borrowed(&[]) },
+        },
+    }])
+}
 '''
 files.'demo/tests/support/routes.rs' = '''
 //! Check frozen digests for each provider route.
@@ -2788,8 +2825,13 @@ files.'demo/tests/support/tables_fake.rs' = '''
 files.'demo/tests/support.rs' = '''
 mod allocation;
 mod conformance;
-pub(crate) mod replay;
+mod contract;
+mod numbered;
+mod points;
+pub(crate) mod relations;
 mod routes;
+mod tables_fake;
+pub(crate) mod replay;
 pub(crate) struct ManifestDir(pub(crate) &'static str);
 
 pub(crate) fn run(check: &str, root: ManifestDir) -> Result<(), String> {
@@ -23928,3 +23970,16 @@ given.files.'demo/src/outbound/embedded.rs' = 'pub(crate) mod adapters; pub(crat
 given.files.'demo/src/outbound/embedded/adapters.rs' = 'pub(crate) mod cedar;'
 then.only = ["idiomatic.ryo/language/language-outbound#template", "idiomatic.ryo/language/additional-port-module#template"]
 then.findings = [{ rule = "idiomatic.ryo/language/language-outbound#template", path = "demo/src/outbound.rs" }]
+
+[[scenarios]]
+id = "root-test-without-cases"
+scenario = "A factory test calling a runner without an example cannot prove the provider."
+given.files.'demo/src/lib_test.rs' = '''
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.only = ["idiomatic.arch/unit-cases", "idiomatic.arch/test-runners-match-rows"]
+then.findings = [
+  { rule = "idiomatic.arch/unit-cases", path = "demo/src/lib_test.rs", line = 1 },
+  { rule = "idiomatic.arch/test-runners-match-rows", path = "demo/src/lib_test.rs", line = 2 },
+]

@@ -3,7 +3,6 @@ why = "The allocation, conformance and route targets delegate to provider-owned 
 content = '''
 //! The provider's integration checks.
 
-{% if scaffold | default(false) %}
 mod allocation;
 mod conformance;
 mod contract;
@@ -15,7 +14,6 @@ mod points;
 pub(crate) mod relations;
 mod routes;
 mod tables_fake;
-{% endif %}
 pub(crate) mod replay;
 
 pub(crate) struct ManifestDir(pub(crate) &'static str);
@@ -43,11 +41,17 @@ file = "tests/support.rs"
 
 [[scenarios]]
 id = "provider-owned-support"
-scenario = "The provider can divide its test helpers into modules."
+scenario = "The provider exposes the shared checks through its support modules."
 given.files.'tests/support.rs' = '''
 pub(crate) mod replay;
 mod allocation;
+mod conformance;
+mod contract;
+mod numbered;
+mod points;
+pub(crate) mod relations;
 mod routes;
+mod tables_fake;
 pub(crate) struct ManifestDir(pub(crate) &'static str);
 pub(crate) fn run(check: &str, root: ManifestDir) -> Result<(), String> {
     routes::run(check, root)
@@ -60,7 +64,13 @@ scenario = "The supporting modules cannot replace the entry point the targets ca
 given.files.'tests/support.rs' = '''
 pub(crate) mod replay;
 mod allocation;
+mod conformance;
+mod contract;
+mod numbered;
+mod points;
+pub(crate) mod relations;
 mod routes;
+mod tables_fake;
 pub(crate) struct ManifestDir(pub(crate) &'static str);
 '''
 then.findings = [{ rule = "language-test-support#template", path = "tests/support.rs" }]
@@ -69,3 +79,22 @@ then.findings = [{ rule = "language-test-support#template", path = "tests/suppor
 id = "absent-support"
 scenario = "A standalone test support placement requires the file."
 then.findings = [{ rule = "language-test-support#count", path = "." }]
+
+[[scenarios]]
+id = "disconnected-relations"
+scenario = "The support root must register the relation checker."
+given.files.'tests/support.rs' = '''
+mod allocation;
+mod conformance;
+mod contract;
+mod numbered;
+mod points;
+mod routes;
+mod tables_fake;
+pub(crate) mod replay;
+pub(crate) struct ManifestDir(pub(crate) &'static str);
+pub(crate) fn run(check: &str, root: ManifestDir) -> Result<(), String> {
+    routes::run(check, root)
+}
+'''
+then.findings = [{ rule = "#template", path = "tests/support.rs" }]

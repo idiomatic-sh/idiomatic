@@ -1,4 +1,4 @@
-description = "The provider's provider proof."
+description = "Exercise the provider factory with a recording kit."
 why = "Every provider owns its measurement names and demonstrates that the injected instrument reaches the linked provider."
 content = '''
 {% if scaffold | default(false) -%}
@@ -26,11 +26,11 @@ fn subject(request: Input) -> Result<Value, Failure> {
     compile_error!("TM: exercise linked with request and return its result and the kit's observations")
 }
 
+{% endif -%}
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
 }
-{% endif -%}
 '''
 
 [given]
@@ -45,3 +45,9 @@ given.files.'src/lib_test.rs' = '#[test] fn succeeds() { check(); }'
 id = "absent"
 scenario = "A missing role fails placement."
 then.findings = [{ rule = "provider-proof#count", path = "." }]
+
+[[scenarios]]
+id = "unrelated-type"
+scenario = "A type cannot stand in for the linked provider test."
+given.files.'src/lib_test.rs' = "pub struct Unrelated;"
+then.findings = [{ rule = "#template", path = "src/lib_test.rs" }]

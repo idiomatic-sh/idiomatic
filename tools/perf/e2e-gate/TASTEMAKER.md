@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 4 | 2 in Ryo |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 65 | 0 |
+| [Asset bugs](#asset-bugs) | 67 | 0 |
 | [Asset updates](#asset-updates) | 1 | 8 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,8 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [x] **An unrelated type could replace the provider factory test** · Verified locally. The template requires the success test. The owning language spec applies the case table and runner checks. Removing either rule breaks the native missing-table scenario. Eight existing root test files passed in isolation. Python still needs the shared runner and cases.
+- [x] **The provider test support tree could lose its relation registry and expectation types** · Verified locally. The support root must register its generated modules. Removing Reading, the relation fixture or its registry fails. A generated unit and integration pair read the same filled expectation and rejected an edited span.
 - [x] **Measuring one operation hides unmeasured work in its siblings** · Verified locally. Empty, getter-only and partly measured implementations fail. Across 25 non-syntax adapters, 29 of 56 methods measure their work, nine are direct getters and 18 methods in 16 adapters require migration. The operation check rejects a helper, disabled branch or unused closure as the sole measurement.
 - [x] **A syntax oracle can discard both inputs and report success** · Verified locally. The same template requires the oracle function at generation and check time. Imports alone fail. The input rule rejects missing reads, wildcard discards, drops, shadowing, nested helpers and a discarded comparison followed by an empty vector. The rule cannot prove that the computed differences are correct. Keep runtime mismatch checks.
 - [x] **Renaming an edge builder bypasses composition** · Verified locally. The check follows functions returning a command or entry port. Changing the helper name, returning a port with a Send bound or wrapping it in Result still requires passing the adjacent factory to compose. A public helper fails separately. This checks written calls, not runtime data flow.
@@ -130,6 +132,10 @@ Use the tool sections for behavior shared across projects. Use the asset section
 | Provider recognition and syntax | Two providers using the JSON service declarations passed both templates. Renaming both constructors in one provider failed only there. Removing its constructor inputs triggered the instrument and constructor checks on each service. | Verified locally |
 | CLI commands and SDK entries | Two complete operations passed alongside freshly generated locate and route siblings. Both [CLI](specs/cli.md) and [SDK](specs/sdk.md) examples compiled with warnings denied, exercised their callers and rejected private imports. | Verified locally |
 | Additional provider ports | All three selections generated four files each with the same ownership. Proof cases rejected the wrong contract, widened factory visibility, a renamed factory and missing operation measurements. | Verified locally |
+| Provider tests | All nine real root tests were exercised. Empty, unrelated and disconnected controls failed. Evidence from the generated shared fixture includes compilation with warnings denied and a wrong span. | Verified locally |
+| Benchmark and replay registrations | Replacing the benchmark entry, indexes, suite modules, suite tests or the workflow replay module with a comment or unrelated type failed in all 12 positive-context pairs. | Verified locally |
 | Remaining roles | Re-render each affected role, check a second instance and replace a required declaration. Document which template or enclosing rule rejects the replacement. | Open |
 
-Of 335 pinned template files, a source scan flagged 62 candidates. At template scope alone, 60 accepted both a comment and an unrelated type. That result requires verification in the enclosing spec. In clean workflow, domain and domain-adapter scenarios, TM rejected 137 of 140 file replacements before the data fix. Two replacements supplied legal nominal types. The third exposed the empty module fixed in #1000. CLI, SDK and language examples select particular rules, so each comparison needs its own unmodified control.
+At the initial checkpoint, of 335 pinned template files, a source scan flagged 62 candidates. At template scope alone, 60 accepted both a comment and an unrelated type. That result requires verification in the enclosing spec. In clean workflow, domain and domain-adapter scenarios, TM rejected 137 of 140 file replacements before the data fix. Two replacements supplied legal nominal types. The third exposed the empty module fixed in #1000. CLI, SDK and language examples select particular rules, so each comparison needs its own unmodified control.
+
+The integrated lock now contains 332 templates. Of these, 45 have scaffold-only declaration candidates. This count includes templates whose owner checks the requirement or whose domain determines the name. It is not a defect count. Across complete domain, domain-adapter and workflow scenarios, the check rejected 138 of 140 replacements. Two substitutions were legal nominal types. In CLI, SDK and provider scenarios, 22 of 23 pairs added the expected failures for both substitutions. The remaining input already failed the closed-layout check. The workspace Rust spec rejected both empty files and unrelated types across all six support modules tested. Parser fixtures remain data.

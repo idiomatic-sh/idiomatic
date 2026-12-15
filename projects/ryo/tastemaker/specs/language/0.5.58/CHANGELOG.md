@@ -1,3 +1,7 @@
+## 0.5.58
+
+Require the generated integration test modules, typed expectations and relation registry.
+
 ## 0.5.57
 
 Generate every selected provider adapter with its factory, measured operations and shared contract proof.
