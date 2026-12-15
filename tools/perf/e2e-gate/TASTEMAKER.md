@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 104 | 13 |
+| [Asset bugs](#asset-bugs) | 107 | 14 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,10 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [x] **Direct imports in generated code and proof checks** · The import migration exposed exact-path assumptions in the provider, allocation, relation, compiler and use-case checks. The templates and native scenarios now exercise the same module bindings. The 25-crate import check and both asset validations passed locally at b9a864f28. The complete architecture scan is separate.
+- [ ] **Name-only fixture classification in a reduced workspace** · The operators, table and symbols scan flagged 357 production push calls. The test-only push is on a plan builder. The full tree also defines a production push on an engine type. The rule compares method names globally. Check the full workspace separately and investigate receiver-sensitive evidence.
+- [x] **Opaque path guard conflicted with direct imports** · idiomatic-rust 0.3.13 checks standard Arc and Path imports in both owners, the private carrier and a verified transfer. The ownership test checks the allocation lifetime. Controls reject substitutions, alias chains and Deref exposure.
+- [x] **Macro re-exports require textual scope** · Rust rejected a header re-export before its macro_rules definition with E0432. imports-at-top 0.1.1 admits a visible, single-name export after the same file's definition. Its scenarios reject grouped, renamed, late private and foreign imports.
 - [ ] **Shared suite path can be shadowed by a module** · A fully qualified spelling in static-call does not prove which Rust crate owns the path. The leading external-crate separator is not preserved by this check. Prove rejection of a local module and an alias before claiming identity coverage.
 - [x] **Generated BDD runner conflicts with shared import rules** · Resolved in rust-crate 0.2.7 and provider-package 0.2.1. TM explain showed that the originally suspected crate 0.14.6 was not the placed spec. All four fresh Ryo runners matched the checked-in functions, passed rustfmt and cleared the shared import rules. Cucumber executed 33 scenarios and 109 steps.
 - [x] **Provider suite name conflicted with Rust import policy** · Provider item units 0.2.1 requires the shared qualified call. Checks reject a direct function import and an unqualified local helper. All nine positive tests exercise the suite. The nine points files have zero scoped import findings and the complete 29-test group passed.
