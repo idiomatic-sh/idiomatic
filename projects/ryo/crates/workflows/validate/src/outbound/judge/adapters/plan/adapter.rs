@@ -3,9 +3,7 @@
 use crate::outbound::judge::interface::JudgeOutboundPort;
 use crate::outbound::judge::types::JudgePoint;
 use instrumentation::Instruments;
-use ryo_plan::{
-    lower::errors::PlanError, lower::interface::LowerServicePort, lower::types::JudgedQuery,
-};
+use ryo_plan::{lower::errors::PlanError, lower::types::JudgedQuery};
 use ryo_relations::description::types::KindVocabularies;
 use ryo_ryoql::CheckedQuery;
 
@@ -15,30 +13,34 @@ use ryo_ryoql::CheckedQuery;
 /// so every injected `JudgeOutboundPort` implementation records it once.
 #[derive(Debug)]
 pub(super) struct JudgePlanAdapter<L, I> {
-    /// Underlying plan lowering collaborator.
-    lower: L,
+    /// Worker's bound judgment operation.
+    judge: L,
     /// Worker measurements for calls into the concrete service.
     instruments: I,
 }
 
 impl<L, I> JudgePlanAdapter<L, I> {
-    /// Wraps a plan `LowerServicePort` collaborator and its measurement kit.
+    /// Bind one judgment operation to the adapter's recorder.
     #[must_use = "use the constructed judge adapter as a JudgeOutboundPort"]
-    pub(super) const fn new(lower: L, kit: I) -> Self {
+    pub(super) const fn new(judge: L, kit: I) -> Self {
         Self {
-            lower,
+            judge,
             instruments: kit,
         }
     }
 }
 
-impl<L: LowerServicePort, I: Instruments> JudgeOutboundPort for JudgePlanAdapter<L, I> {
+impl<
+    L: Fn(&CheckedQuery, &KindVocabularies) -> Result<JudgedQuery, PlanError> + Send + Sync,
+    I: Instruments,
+> JudgeOutboundPort for JudgePlanAdapter<L, I>
+{
     fn judge(
         &self,
         checked: &CheckedQuery,
         kinds: &KindVocabularies,
     ) -> Result<JudgedQuery, PlanError> {
         self.instruments
-            .measure(JudgePoint::Plan.into(), || self.lower.judge(checked, kinds))
+            .measure(JudgePoint::Plan.into(), || (self.judge)(checked, kinds))
     }
 }

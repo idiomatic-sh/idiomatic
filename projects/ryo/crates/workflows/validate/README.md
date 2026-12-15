@@ -8,7 +8,7 @@ This workflow checks a RyoQL query against built-in relations, host schemas and 
 use instrumentation::Instruments;
 use ryo_ryoql::RyoQlQuery;
 use ryo_language::LanguagePort;
-use ryo_plan::lower::interface::Lower;
+use ryo_plan::lower::interface::LowerServicePort;
 use ryo_ryoql::Check;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::{errors::ValidateError, types::ValidateRequest};
@@ -16,7 +16,7 @@ use ryo_validate::factory;
 
 fn reads_files<I: Instruments>(
     check: impl Check,
-    lower: impl Lower,
+    lower: impl LowerServicePort,
     languages: impl LanguagePort<Instruments = I>,
     kit: I,
     queries: impl IntoIterator<Item = RyoQlQuery>,

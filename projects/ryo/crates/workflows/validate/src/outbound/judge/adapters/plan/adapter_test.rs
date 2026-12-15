@@ -62,10 +62,15 @@ impl LowerServicePort for MockLower {
 
 #[test]
 fn passes_contract() {
-    let adapter = super::factory::new(real_lower_service(), NoopInstruments);
+    let adapter = super::factory::new(
+        crate::factory::bind_judge(real_lower_service()),
+        NoopInstruments,
+    );
     check_contract(&adapter);
-    let built =
-        crate::outbound::judge::adapters::plan::factory::new(real_lower_service(), NoopInstruments);
+    let built = crate::outbound::judge::adapters::plan::factory::new(
+        crate::factory::bind_judge(real_lower_service()),
+        NoopInstruments,
+    );
     check_contract(&built);
 }
 
@@ -103,7 +108,7 @@ fn judge_adapter_forwards_verdict() {
     let observed = Arc::new(Mutex::new(Vec::new()));
     let point = ryo_replay::PointProbe::new("validate.judge.plan");
     let adapter = super::factory::new(
-        MockLower {
+        crate::factory::bind_judge(MockLower {
             answers: Mutex::new(
                 vec![
                     Ok(JudgedQuery {
@@ -134,7 +139,7 @@ fn judge_adapter_forwards_verdict() {
                 .into(),
             ),
             observed: Arc::clone(&observed),
-        },
+        }),
         point.worker(),
     );
 

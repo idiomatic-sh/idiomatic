@@ -558,7 +558,7 @@ fn validator_accepts_interchangeable_declaration_sources() {
                 NoopInstruments,
             ),
             crate::outbound::judge::adapters::plan::factory::new(
-                real_lower_service(),
+                crate::factory::bind_judge(real_lower_service()),
                 NoopInstruments,
             ),
             language,
@@ -638,7 +638,10 @@ fn duplicate_named_declarations_resolve_first_match() {
             real_check_service(),
             NoopInstruments,
         ),
-        crate::outbound::judge::adapters::plan::factory::new(real_lower_service(), NoopInstruments),
+        crate::outbound::judge::adapters::plan::factory::new(
+            crate::factory::bind_judge(real_lower_service()),
+            NoopInstruments,
+        ),
         crate::domain::validation_languages::factory::new(
             ScriptedLanguage::new(
                 KindVocabularies(Vec::new()),
@@ -716,7 +719,10 @@ fn multi_language_unknown_kind_lists_all_languages() {
             real_check_service(),
             NoopInstruments,
         ),
-        crate::outbound::judge::adapters::plan::factory::new(real_lower_service(), NoopInstruments),
+        crate::outbound::judge::adapters::plan::factory::new(
+            crate::factory::bind_judge(real_lower_service()),
+            NoopInstruments,
+        ),
         resolver,
         NoopInstruments,
     );
