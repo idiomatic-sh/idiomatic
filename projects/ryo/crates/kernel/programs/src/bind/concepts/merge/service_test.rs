@@ -9,8 +9,8 @@ use crate::cases::{
     MockLower, MockPrepare, base, catalog_rel, file_span_shape, local_rule, lock, make_plan,
     ordinary_worker, sample_language, simple_emit,
 };
-use crate::load::service_test::lower_fixture::{bind_with, build_programs, load_plan};
 use crate::load::types::RuleRefusal;
+use crate::lower_fixture::{bind_with, build_programs, load_plan};
 use instrumentation::Off;
 use ryo_operators::{
     ColumnSet, CompareService, KernelsService, LogicalNode, OperatorCall, OperatorFault, PlanInput,
@@ -155,8 +155,8 @@ fn crossings_equal_tip() {
     let workers = [ordinary_worker(ord0, b0), ordinary_worker(ord1, b1)];
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let bound = BindService::<crate::cases::ServiceEnv<_, _, _>>::new(
-        MockLower::empty(crate::load::service_test::lower_fixture::real_lower()),
-        crate::load::service_test::lower_fixture::scripted_prepare(
+        MockLower::empty(crate::lower_fixture::real_lower()),
+        crate::lower_fixture::scripted_prepare(
             MockPrepare::default(),
             ryo_symbols::factory::new(Off),
         ),
@@ -364,7 +364,7 @@ fn bound_plan_shares_equal_steps() {
         ],
         vec![planned],
     );
-    let lower = MockLower::empty(crate::load::service_test::lower_fixture::real_lower());
+    let lower = MockLower::empty(crate::lower_fixture::real_lower());
     let [b_ord, b_lay] = [0_usize, 1].map(|idx| BindingNumber(Count::from(idx)));
     let lang = sample_language();
     let workers = [
@@ -382,7 +382,7 @@ fn bound_plan_shares_equal_steps() {
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let binder = BindService::<crate::cases::ServiceEnv<_, _, _>>::new(
         lower.clone(),
-        crate::load::service_test::lower_fixture::scripted_prepare(
+        crate::lower_fixture::scripted_prepare(
             MockPrepare::default(),
             ryo_symbols::factory::new(Off),
         ),

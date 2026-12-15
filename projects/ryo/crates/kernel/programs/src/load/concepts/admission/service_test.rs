@@ -5,8 +5,8 @@ use crate::cases::{
     base, catalog_rel, file_span_shape, make_plan, plan_rel, sample_language, simple_emit,
     simple_rule,
 };
-use crate::load::service_test::lower_fixture::load_plan;
 use crate::load::types::{Admission, HostFiles, HostSlicing, InventoryNeed, LayoutUse};
+use crate::lower_fixture::load_plan;
 use ryo_operators::{
     AntijoinArguments, ColumnSet, GroupCountArguments, HostedNumber, OperatorCall, OperatorFault,
     RuleOrdinal, SelectArguments, SelectSource, SelectedColumns, SourceAlias, StepNumber,

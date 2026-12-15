@@ -3,7 +3,7 @@
 use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
-use crate::lower::service_test::lower_fixture::single_pack;
+use crate::lower_fixture::single_pack;
 use crate::passes::concepts::axis_marks::service::{AxisMarks, column_use};
 use crate::passes::concepts::axis_marks::types::ColumnUse;
 use crate::passes::concepts::expressions::types::ColumnTarget;
@@ -22,14 +22,12 @@ fn mark_axes_marks_ancestor_axis_when_related_is_unused() {
     let pack = single_pack("r0", query);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let mut expanded =
-        crate::lower::service_test::lower_fixture::expansion(CatalogService, ops, Off).expand(
-            ExpandRequest {
-                pack: &pack,
-                hosted: &[],
-                declared: &[],
-                bound_observations: &[],
-            },
-        );
+        crate::lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+            pack: &pack,
+            hosted: &[],
+            declared: &[],
+            bound_observations: &[],
+        });
     let axis_idx = calls(&expanded.steps)
         .iter()
         .position(|call| matches!(call, OperatorCall::Axis(_)))

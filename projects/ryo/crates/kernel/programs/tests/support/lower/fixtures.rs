@@ -209,3 +209,12 @@ pub(crate) fn bind_with(
         &mut words,
     )
 }
+
+/// A refusal fixture must reject just the requested rules, including nonzero ordinals.
+#[test]
+fn prepared_fixture_preserves_the_requested_refusals() {
+    let plan = prepared_with_refused_rules(&[0.into(), 1.into()]);
+    let refusals = ryo_operators::prepare::service::refused(&plan);
+    let ordinals: Vec<_> = refusals.iter().map(|fault| u32::from(fault.rule)).collect();
+    assert_eq!(ordinals, [0, 1]);
+}

@@ -4,8 +4,8 @@ use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, s
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::service_test::lower_fixture::{lower_service, single_pack};
 use crate::lower::types::LowerRequest;
+use crate::lower_fixture::{lower_service, single_pack};
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::columns::types::{Locality, StepReach};
 use crate::partition::concepts::demand::service::{CrossingDemand, collect_ancestor_domains};
@@ -21,8 +21,8 @@ use std::collections::BTreeSet;
 fn demand_collectors_return_empty_when_no_crossing_inputs_exist() {
     let pack = single_pack("r0", ALPHA_ROOT_QUERY);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded = crate::lower::service_test::lower_fixture::expansion(CatalogService, ops, Off)
-        .expand(ExpandRequest {
+    let expanded =
+        crate::lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
             pack: &pack,
             hosted: &[],
             declared: &[],
@@ -172,14 +172,12 @@ fn axis_from_equal_to_source_is_refused() {
     );
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let mut expanded =
-        crate::lower::service_test::lower_fixture::expansion(CatalogService, ops, Off).expand(
-            ExpandRequest {
-                pack: &pack,
-                hosted: &[],
-                declared: &[],
-                bound_observations: &[],
-            },
-        );
+        crate::lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+            pack: &pack,
+            hosted: &[],
+            declared: &[],
+            bound_observations: &[],
+        });
     // Synthesize a cross-file Axis step where `from == relation == step 0`.
     let base_step = ryo_operators::StepNumber::from(0_usize);
     let axis_step = ryo_operators::StepNumber::from(expanded.steps.as_ref().calls.len());

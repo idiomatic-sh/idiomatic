@@ -37,3 +37,7 @@ pub use crate::expansion::service::ExpansionService;
 pub use crate::kind_check::service::KindCheckService;
 pub use crate::partition::service::PartitionService;
 pub use crate::passes::service::PassesService;
+
+// The shared planner assembly is available to all unit tests in this crate.
+#[cfg(test)]
+pub(crate) use lower::service_test::lower_fixture;

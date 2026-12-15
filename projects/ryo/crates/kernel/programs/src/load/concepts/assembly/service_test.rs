@@ -8,8 +8,8 @@ use crate::cases::{
 };
 use crate::load::interface::LoadServicePort as _;
 use crate::load::service::{absent_word, bases, emit, hosted, plan, symbols};
-use crate::load::service_test::lower_fixture::prepared_with_refused_rules;
 use crate::load::types::{LoadRequest, LoadedRules, PackSource, RuleRefusal, RuleSource};
+use crate::lower_fixture::prepared_with_refused_rules;
 use instrumentation::Off;
 use ryo_operators::{
     HostedNumber, OperatorCall, OperatorFault, PlanNodeId, RowsArguments, RuleOrdinal, SharedRows,
@@ -82,14 +82,8 @@ fn load_with_specs(
             RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
-        MockLower::with_plan(
-            crate::load::service_test::lower_fixture::real_lower(),
-            plan_data,
-        ),
-        crate::load::service_test::lower_fixture::scripted_prepare(
-            prepare,
-            ryo_symbols::factory::new(Off),
-        ),
+        MockLower::with_plan(crate::lower_fixture::real_lower(), plan_data),
+        crate::lower_fixture::scripted_prepare(prepare, ryo_symbols::factory::new(Off)),
         SampleTerms,
         ryo_relations::CatalogService,
         ryo_symbols::factory::new(Off),
@@ -466,8 +460,8 @@ fn compact_plan_deduplicates_shared_steps_and_materializes_losslessly() {
 fn build_reports_empty_lowering_and_assembly_once() {
     let kit = instrumentation::recording::Recorder::default();
     let owner = super::factory::new(
-        MockLower::empty(crate::load::service_test::lower_fixture::real_lower()),
-        crate::load::service_test::lower_fixture::scripted_prepare(
+        MockLower::empty(crate::lower_fixture::real_lower()),
+        crate::lower_fixture::scripted_prepare(
             MockPrepare::default(),
             ryo_symbols::factory::new(kit.clone()),
         ),
@@ -506,8 +500,8 @@ fn check_empty(service: &impl AssemblyServicePort) {
 #[test]
 fn assembles_the_missing_emit_refusal() {
     check(&super::factory::new(
-        MockLower::empty(crate::load::service_test::lower_fixture::real_lower()),
-        crate::load::service_test::lower_fixture::scripted_prepare(
+        MockLower::empty(crate::lower_fixture::real_lower()),
+        crate::lower_fixture::scripted_prepare(
             MockPrepare::default(),
             ryo_symbols::factory::new(Off),
         ),

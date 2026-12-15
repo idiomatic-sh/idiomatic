@@ -5,10 +5,8 @@ use crate::cases::{
 };
 use crate::lower::concepts::cse::service::build_wrapper_projection;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::service_test::lower_fixture::{
-    lower_service, pack_rule, parse_modules, recording_lower_service,
-};
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms};
+use crate::lower_fixture::{lower_service, pack_rule, parse_modules, recording_lower_service};
 use ryo_operators::{
     CountMark, ExpressionColumn, OperatorCall, PlanExpression, PlanNodeId, ProbeMark, RowCondition,
     SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias, StepNumber,

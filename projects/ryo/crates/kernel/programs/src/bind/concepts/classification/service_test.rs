@@ -7,7 +7,7 @@ use crate::cases::{
     MockLower, MockPrepare, base, catalog_rel, local_rule, lock, ordinary_worker, plan_rel,
     sample_language, simple_emit,
 };
-use crate::load::service_test::lower_fixture::{bind_with, build_programs};
+use crate::lower_fixture::{bind_with, build_programs};
 use instrumentation::Off;
 use ryo_operators::{
     FitsRenderedArguments, HostedNumber, OperatorCall, PreparedProgram, RelationInput,
@@ -148,8 +148,8 @@ fn reads_unclaimed() {
     let _p1 = catalog.scopes.insert(Relation::Function, RowScope::File);
     let _p2 = catalog.scopes.insert(Relation::Comment, RowScope::Project);
     let binder = BindService::<OverrideBindEnv<_, _, _>>::new(
-        MockLower::empty(crate::load::service_test::lower_fixture::real_lower()),
-        crate::load::service_test::lower_fixture::scripted_prepare(
+        MockLower::empty(crate::lower_fixture::real_lower()),
+        crate::lower_fixture::scripted_prepare(
             MockPrepare::default(),
             ryo_symbols::factory::new(Off),
         ),

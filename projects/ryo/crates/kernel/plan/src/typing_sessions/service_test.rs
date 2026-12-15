@@ -45,7 +45,7 @@ fn check(
         previous
     );
     let mut query = crate::cases::check_query(crate::cases::ALPHA_ROOT_QUERY);
-    let state = crate::lower::service_test::lower_fixture::typing_state(&query);
+    let state = crate::lower_fixture::typing_state(&query);
     let accepted = PreparedTyping {
         query: &query,
         catalog_steps: state.catalog_steps,
@@ -65,7 +65,7 @@ fn check(
     assert_eq!(count_enters(&after_valid, run), previous + 1);
     assert_eq!(count_leaves(&after_valid, run), previous + 1);
     query.linked.emit.subject = ColumnName::from("unknown".to_owned());
-    let invalid = crate::lower::service_test::lower_fixture::typing_state(&query);
+    let invalid = crate::lower_fixture::typing_state(&query);
     let rejected = PreparedTyping {
         query: &query,
         catalog_steps: invalid.catalog_steps,
