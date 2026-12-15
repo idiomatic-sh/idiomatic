@@ -24,9 +24,9 @@ fn shape(arguments: &CyclesArguments, shapes: &[&Shape]) -> Result<Shape, Operat
 item!(CyclesItem, Cycles, CyclesArguments);
 
 impl<
-    Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments
-        + super::super::interface::GraphTraversal,
-> super::super::interface::CyclesKernel for Owner
+    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
+        + super::super::interface::GraphTraversalServicePort,
+> super::super::interface::CyclesKernelServicePort for Owner
 {
     type Arguments = CyclesArguments;
     /// Emit the members of cyclic components.
@@ -36,7 +36,7 @@ impl<
         scratch: &mut crate::kernels::schema::GraphScratch,
         source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
-        out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use crate::operator_catalog::concepts::columns::schema::ShapedInput;
         use instrumentation::Instruments as _;

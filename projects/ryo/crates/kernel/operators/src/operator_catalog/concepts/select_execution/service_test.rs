@@ -126,7 +126,7 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
 
 #[test]
 fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
-    use super::interface::CandidatePlanning as _;
+    use super::interface::SelectExecutionServicePort as _;
     use super::service::{PairDirection, pair_direction};
     use crate::compare::types::{Membership, Scalar};
     let kit = instrumentation::recording::Recorder::default();

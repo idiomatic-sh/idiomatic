@@ -29,9 +29,9 @@ fn shape(arguments: &EdgeArguments, shapes: &[&Shape]) -> Result<Shape, Operator
 item!(ClosureItem, Closure, EdgeArguments);
 
 impl<
-    Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments
-        + super::super::interface::GraphTraversal,
-> super::super::interface::ClosureKernel for Owner
+    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
+        + super::super::interface::GraphTraversalServicePort,
+> super::super::interface::ClosureKernelServicePort for Owner
 {
     type Arguments = EdgeArguments;
     /// Emit all reachable endpoints per graph partition.
@@ -41,7 +41,7 @@ impl<
         scratch: &mut crate::kernels::schema::GraphScratch,
         source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
-        out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use crate::operator_catalog::concepts::columns::schema::ShapedInput;
         use instrumentation::Instruments as _;

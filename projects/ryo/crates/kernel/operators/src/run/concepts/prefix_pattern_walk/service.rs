@@ -4,7 +4,7 @@ use super::interface::PatternDispatch as _;
 use super::types::{AxisRequest, PatternEvalCtx, ProbeOutcome, WalkOutcome};
 use crate::compare::types::LiteralWord;
 use crate::operands::types::ExistsMark;
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments as _;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
     AxisPatternDir, CheckPolarity, ChildCountSpec, ExistentialCheck, NodeCheck,

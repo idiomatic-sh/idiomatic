@@ -86,7 +86,7 @@ fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
 
 #[test]
 fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
-    use super::interface::OrderedPairing as _;
+    use super::interface::OrderedMatchGroupsServicePort as _;
     use crate::AsOfBound;
     use crate::test_tables::TestWriter;
     let kit = instrumentation::recording::Recorder::default();

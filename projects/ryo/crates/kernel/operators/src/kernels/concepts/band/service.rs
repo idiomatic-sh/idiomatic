@@ -2791,8 +2791,8 @@ where
     }
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::PairKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::interface::BandServicePort for Owner
 {
     fn run_pair<S, E>(
         &self,

@@ -169,7 +169,7 @@ pub struct ScalarFunctions<I, Fns = FunctionItems> {
 }
 
 impl<I: Instruments, Fns>
-    crate::operator_catalog::concepts::observation::interface::OperationInstruments
+    crate::operator_catalog::concepts::observation::interface::ObservationServicePort
     for ScalarFunctions<I, Fns>
 {
     type Kit = I;
@@ -178,7 +178,7 @@ impl<I: Instruments, Fns>
     }
 }
 impl<I: Instruments, Fns>
-    crate::operator_catalog::concepts::observation::interface::OperationInstruments
+    crate::operator_catalog::concepts::observation::interface::ObservationServicePort
     for &ScalarFunctions<I, Fns>
 {
     type Kit = I;
@@ -200,7 +200,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> ScalarFunctions<I, Fns> {
         &self,
         selected: Function,
         values: &[ScalarCell],
-        res: &mut impl ScalarWords,
+        res: &mut impl ScalarWordsServicePort,
     ) -> Result<ScalarCell, OperatorFault>
     where
         I: Instruments,
@@ -233,7 +233,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> ScalarFunctions<I, Fns> {
         &self,
         term: &Scalar,
         file: CellWord,
-        res: &mut impl ScalarWords,
+        res: &mut impl ScalarWordsServicePort,
     ) -> Result<ScalarCell, OperatorFault>
     where
         I: Instruments,
@@ -321,7 +321,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> ScalarFunctions<I, Fns> {
         predicate: &'a Scalar,
         file: CellWord,
         file_domain: crate::operands::types::FileDomain,
-        words: &mut impl ScalarWords,
+        words: &mut impl ScalarWordsServicePort,
     ) -> Option<&'a Scalar>
     where
         I: Instruments,
@@ -356,7 +356,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> ScalarFunctions<I, Fns> {
         term: &Scalar,
         columns: &[Vec<C>],
         rows: &[RowNumber],
-        res: &mut impl ScalarWords,
+        res: &mut impl ScalarWordsServicePort,
     ) -> Result<ScalarCell, OperatorFault>
     where
         C: ColumnRead,
@@ -451,7 +451,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> ScalarFunctions<I, Fns> {
         predicate: &Scalar,
         columns: &[Vec<C>],
         rows: &[RowNumber],
-        resources: &mut impl ScalarWords,
+        resources: &mut impl ScalarWordsServicePort,
     ) -> Result<PredicateOutcome, OperatorFault>
     where
         C: ColumnRead,
@@ -468,7 +468,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> ScalarFunctions<I, Fns> {
         operand: &Scalar,
         columns: &[Vec<C>],
         rows: &[RowNumber],
-        resources: &mut impl ScalarWords,
+        resources: &mut impl ScalarWordsServicePort,
     ) -> Result<CellWord, OperatorFault>
     where
         C: ColumnRead,
@@ -507,7 +507,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
         left: ScalarCell,
         right: ScalarCell,
         answers: &mut super::types::AnswerBank,
-        res: &mut impl ScalarWords,
+        res: &mut impl ScalarWordsServicePort,
     ) -> Result<ScalarCell, OperatorFault> {
         let Some(slot) = lookup_dynamic_pattern_slot(function, right, answers, res) else {
             let test = self.bind(function, spelling(right, res).0.as_ref().into())?;
@@ -812,7 +812,7 @@ pub(crate) fn retain(expr: &mut Scalar, bank: &mut super::types::AnswerBank) {
     }
 }
 
-use super::concepts::binding::interface::ScalarWords;
+use super::concepts::binding::interface::ScalarWordsServicePort;
 use super::constants::{FALSE, TRUE};
 use super::schema::{ScalarCell, WordSpelling};
 use super::types::{AnswerScope, Comparator, Scalar};
@@ -858,7 +858,7 @@ pub(crate) fn compare_cells(
     right_term: &Scalar,
     left_value: ScalarCell,
     right_value: ScalarCell,
-    res: &mut impl ScalarWords,
+    res: &mut impl ScalarWordsServicePort,
 ) -> ScalarCell {
     let result = if matches!(
         (left_term, right_term),
@@ -996,7 +996,7 @@ pub(crate) fn evaluate_member_set(
     set_kind: CellKind,
     set: &super::types::SymbolSet,
     membership: super::types::Membership,
-    res: &mut impl ScalarWords,
+    res: &mut impl ScalarWordsServicePort,
 ) -> ScalarCell {
     if u64::from(subject.1) == u64::MAX {
         return ScalarCell::from(membership == super::types::Membership::Outside);
@@ -1021,7 +1021,7 @@ pub(crate) fn test_scalar(
     value: ScalarCell,
     scope: AnswerScope,
     answers: Option<&mut super::types::AnswerBank>,
-    res: &mut impl ScalarWords,
+    res: &mut impl ScalarWordsServicePort,
 ) -> ScalarCell {
     if let (AnswerScope::Worker(slot), Some(bank)) = (scope, answers) {
         if let Some(id) = spelling_id(value) {
@@ -1117,7 +1117,7 @@ pub(crate) fn lookup_dynamic_pattern_slot(
     function: Function,
     right: ScalarCell,
     answers: &mut super::types::AnswerBank,
-    res: &mut impl ScalarWords,
+    res: &mut impl ScalarWordsServicePort,
 ) -> Option<DynamicPatternSlot> {
     let symbol = spelling_id(right)?;
     sync_base(answers, res.symbols());
@@ -1185,7 +1185,7 @@ pub(crate) fn eval_cached_dynamic_pattern(
     key: super::types::DynamicPatternKey,
     scope: DynamicPatternScope,
     left: ScalarCell,
-    res: &mut impl ScalarWords,
+    res: &mut impl ScalarWordsServicePort,
 ) -> Option<ScalarCell> {
     let cached = match scope {
         DynamicPatternScope::Base => answers.dynamic_base.get_mut(&key)?,
@@ -1312,7 +1312,7 @@ pub(crate) fn spelling_id(value: ScalarCell) -> Option<ryo_symbols::lookup::type
 pub(crate) fn matched(
     value: ScalarCell,
     test: &BoundComparison,
-    words: &mut impl ScalarWords,
+    words: &mut impl ScalarWordsServicePort,
 ) -> PredicateOutcome {
     if matches!(test.as_ref(), BoundPredicate::Finite(_)) && spelling_id(value).is_none() {
         return PredicateOutcome::Fails;
@@ -1321,7 +1321,10 @@ pub(crate) fn matched(
 }
 
 /// Render the signed cell domain exactly as the native executor does.
-pub(crate) fn spelling(value: ScalarCell, words: &mut impl ScalarWords) -> WordSpelling<'_> {
+pub(crate) fn spelling(
+    value: ScalarCell,
+    words: &mut impl ScalarWordsServicePort,
+) -> WordSpelling<'_> {
     WordSpelling(match value.0 {
         CellKind::Symbol => spelling_id(value).map_or(Cow::Borrowed(&[][..]), |id| {
             Cow::Borrowed(TextBytes::from(&words.symbols()[id]).into())
@@ -1341,7 +1344,7 @@ pub(crate) fn spelling(value: ScalarCell, words: &mut impl ScalarWords) -> WordS
 pub(crate) fn compare(
     left: ScalarCell,
     right: ScalarCell,
-    res: &mut impl ScalarWords,
+    res: &mut impl ScalarWordsServicePort,
 ) -> Option<std::cmp::Ordering> {
     if u64::from(left.1) == u64::MAX || u64::from(right.1) == u64::MAX {
         return None;

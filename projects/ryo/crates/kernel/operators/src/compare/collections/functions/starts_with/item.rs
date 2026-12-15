@@ -1,12 +1,12 @@
 //! The starts with comparison.
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem};
 use crate::compare::types::{BoundBytes, BoundComparison, BoundPredicate};
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
 pub(super) struct StartsWithItem<Owner>(pub(super) Owner);
-impl<Owner: OperationInstruments> FunctionsItem for StartsWithItem<Owner> {
+impl<Owner: ObservationServicePort> FunctionsItem for StartsWithItem<Owner> {
     const NAME: crate::compare::types::Function = crate::compare::types::Function::StartsWith;
     fn apply(
         &self,

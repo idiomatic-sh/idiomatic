@@ -89,7 +89,7 @@ pub trait ScalarBindings: ScalarFamily {
 }
 
 /// Compile predicates during kernel preparation without exposing a public comparator.
-pub(crate) trait KernelBinding {
+pub(crate) trait KernelBindingServicePort {
     /// Bind a single predicate's right operand.
     fn bind(
         &self,

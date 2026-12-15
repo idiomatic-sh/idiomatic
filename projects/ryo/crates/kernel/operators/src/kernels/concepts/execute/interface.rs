@@ -7,7 +7,7 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Execute a standard prepared row-kernel step.
-pub(crate) trait StandardKernels {
+pub(crate) trait ExecuteServicePort {
     /// Run a unary operator over its already-opened primary `source` reader and publish its result.
     fn run_unary<D, S, P, R>(
         &self,

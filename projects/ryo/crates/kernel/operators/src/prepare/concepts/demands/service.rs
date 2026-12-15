@@ -23,7 +23,7 @@ fn merge_columns(prior: &mut InputDemand, another: &InputDemand) {
         before.0 = merged.into();
     }
 }
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
     super::interface::DemandCollection for Owner
 {
     fn collect_demands(
@@ -647,7 +647,9 @@ pub(in crate::prepare) fn intern_shape(
 }
 
 use super::interface::DemandSummary;
-impl<Owner: crate::compare::concepts::binding::interface::LiteralBinding> DemandSummary for Owner {
+impl<Owner: crate::compare::concepts::binding::interface::BindingServicePort> DemandSummary
+    for Owner
+{
     fn tests(
         &self,
         select: &crate::operator_catalog::types::SelectArguments,

@@ -1,6 +1,6 @@
 //! Verify unary relational, aggregation, and text kernels execute on worker buffers.
 use super::service::open;
-use crate::kernels::concepts::unary::interface::UnaryKernels as _;
+use crate::kernels::concepts::unary::interface::UnaryServicePort as _;
 use crate::test_operations::workload;
 use crate::test_worker::execute;
 use crate::{NodeTable, OperatorName};

@@ -454,7 +454,7 @@ where
     Ok(NativePartner::Matched(reader))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
     super::interface::BucketSelection for Owner
 {
     fn select_bucket<'t, D, S, P, R>(

@@ -761,7 +761,7 @@ pub(crate) fn condition_needs(cond: &PrefixCondition) -> ConditionNeeds {
     needs
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
     super::interface::KindBinding for Owner
 {
     fn bind_kinds(&self, expr: &CompiledExpr, required: &[LiteralWord]) -> Option<PrefixCondition> {

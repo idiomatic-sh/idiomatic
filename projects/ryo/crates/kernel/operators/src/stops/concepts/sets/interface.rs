@@ -7,7 +7,7 @@ use crate::stops::types::StopAnswer;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Rule out positive syntax-kind tests using the current file's vocabulary.
-pub(in crate::stops) trait KindExclusion {
+pub(in crate::stops) trait SetsServicePort {
     /// Evaluate positive kind equality, disjunction, or set membership leaves against `kinds_present()`.
     fn excludes_kinds<S>(
         &self,

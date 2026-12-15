@@ -30,8 +30,8 @@ enum Rewrite {
     Replaced,
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::ReplaceKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::ReplaceKernelServicePort for Owner
 {
     type Arguments = ReplaceArguments;
     /// Append rewritten text IDs through the current worker dictionary.

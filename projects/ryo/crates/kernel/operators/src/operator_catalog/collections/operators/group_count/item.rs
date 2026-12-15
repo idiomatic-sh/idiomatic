@@ -21,8 +21,8 @@ fn shape(arguments: &GroupCountArguments, shapes: &[&Shape]) -> Result<Shape, Op
     Ok(output.into())
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::GroupCountKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::GroupCountKernelServicePort for Owner
 {
     type Arguments = GroupCountArguments;
     /// Count in first-encounter group order, optionally counting distinct raw values.
@@ -32,7 +32,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         shape: &Shape,
         arguments: &GroupCountArguments,
         file_domain: crate::operands::types::FileDomain,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer()

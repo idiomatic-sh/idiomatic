@@ -1,12 +1,12 @@
 //! Bind the glob alternatives for this scalar function.
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem};
 use crate::compare::types::{BoundComparison, BoundPredicate};
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
 pub(super) struct GlobAnyItem<Owner>(pub(super) Owner);
-impl<Owner: OperationInstruments> FunctionsItem for GlobAnyItem<Owner> {
+impl<Owner: ObservationServicePort> FunctionsItem for GlobAnyItem<Owner> {
     const NAME: crate::compare::types::Function = crate::compare::types::Function::GlobAny;
     fn apply(
         &self,
@@ -19,7 +19,7 @@ impl<Owner: OperationInstruments> FunctionsItem for GlobAnyItem<Owner> {
             concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
             || {
                 use super::super::interface::PredicateInput;
-                use crate::compare::concepts::glob_matching::interface::GlobBinding as _;
+                use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort as _;
                 use crate::compare::concepts::glob_pattern::types::GlobText;
                 let compiled = match input {
                     PredicateInput::Single(right) => self

@@ -248,8 +248,8 @@ where
     }
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::PairedOrder for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::interface::SelectOrderServicePort for Owner
 {
     fn choose_paired_first<S>(
         &self,

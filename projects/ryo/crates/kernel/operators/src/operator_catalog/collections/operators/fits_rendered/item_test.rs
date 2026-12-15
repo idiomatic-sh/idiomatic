@@ -1,5 +1,5 @@
 //! Original Unicode width, tab stop, newline and invalid-source cases.
-use super::super::interface::FitsRenderedKernel as _;
+use super::super::interface::FitsRenderedKernelServicePort as _;
 use super::item::{LineFit, LineWidth, fits};
 use crate::OperatorFault;
 

@@ -1,5 +1,5 @@
-//! Contract proof for [`super::interface::RowWrite`] blanket forwarding over `TableWrite`.
-use super::interface::RowWrite;
+//! Contract proof for [`super::interface::RowWriteServicePort`] blanket forwarding over `TableWrite`.
+use super::interface::RowWriteServicePort;
 use ryo_table::{
     table::{
         schema::{ColumnNumber, Shape},
@@ -22,8 +22,8 @@ fn blanket_row_write_forwards_row_gather_and_append() {
         &prepared,
         2_usize.into(),
     );
-    RowWrite::row(&mut src_writer, &[CellWord::from(10_u64)]);
-    RowWrite::row(&mut src_writer, &[CellWord::from(20_u64)]);
+    RowWriteServicePort::row(&mut src_writer, &[CellWord::from(10_u64)]);
+    RowWriteServicePort::row(&mut src_writer, &[CellWord::from(20_u64)]);
     let src = src_writer.finish();
 
     let mut dst_writer = ryo_table::worker_tables::interface::WorkerTablesServicePort::write(
@@ -32,14 +32,14 @@ fn blanket_row_write_forwards_row_gather_and_append() {
         0_usize.into(),
     );
     let reader = ryo_table::worker_tables::interface::WorkerTablesServicePort::read(&store, &src);
-    RowWrite::gather(
+    RowWriteServicePort::gather(
         &mut dst_writer,
         &reader,
         &[RowNumber::from(1)],
         &[ColumnNumber::from(0)],
     );
-    RowWrite::append(&mut dst_writer, &reader);
-    RowWrite::row(&mut dst_writer, &[CellWord::from(30_u64)]);
+    RowWriteServicePort::append(&mut dst_writer, &reader);
+    RowWriteServicePort::row(&mut dst_writer, &[CellWord::from(30_u64)]);
     let dst = dst_writer.finish();
     let words: Vec<u64> = dst.rows_as_words().into_iter().flatten().collect();
     assert_eq!(words, vec![20_u64, 10, 20, 30]);

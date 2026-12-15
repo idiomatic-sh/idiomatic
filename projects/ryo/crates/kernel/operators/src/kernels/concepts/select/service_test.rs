@@ -117,7 +117,7 @@ fn single_source_projection_skips_distinct_when_retaining_elements_id() {
 
 #[test]
 fn build_selection_preserves_deferred_fault_and_records_both_decisions() {
-    use super::interface::SelectionPlanning as _;
+    use super::interface::SelectServicePort as _;
     use crate::compare::types::Scalar;
     use crate::operator_catalog::collections::operators::select::types::Candidates;
     use ryo_table::table::types::CellKind;

@@ -15,7 +15,7 @@ use crate::run::types::FileBuffers;
 use crate::run::types::{NativeExtent, NodeTable, RunPhase};
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::SourceOrdinal;
-use crate::stops::concepts::sets::interface::KindExclusion as _;
+use crate::stops::concepts::sets::interface::SetsServicePort as _;
 use crate::stops::concepts::sets::service::{
     absent_field, absent_field_items, absent_field_set, physical_column, symbol_set_contains,
 };
@@ -52,7 +52,7 @@ pub struct StopsService<I, Fns = crate::compare::service::FunctionItems> {
     functions: ScalarFunctions<I, Fns>,
 }
 impl<I: Instruments, Fns: ScalarSelectionServicePort>
-    crate::operator_catalog::concepts::observation::interface::OperationInstruments
+    crate::operator_catalog::concepts::observation::interface::ObservationServicePort
     for StopsService<I, Fns>
 {
     type Kit = I;

@@ -2,7 +2,7 @@
 
 use super::types::{ResolvedUnion, UnionMaterialize};
 use crate::compare::types::LiteralWord;
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments as _;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::prefix::types::PrefixMatcherId;
 use crate::prepare::concepts::prefix::types::{

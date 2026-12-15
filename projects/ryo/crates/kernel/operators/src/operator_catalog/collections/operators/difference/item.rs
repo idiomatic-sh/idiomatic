@@ -22,8 +22,8 @@ item!(
     SetArguments,
     crate::operator_catalog::concepts::columns::service::bind_set_columns
 );
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::DifferenceKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::DifferenceKernelServicePort for Owner
 {
     /// Keep distinct left rows missing from the right input.
     fn difference(
@@ -31,7 +31,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         left: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         right: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         order: &[ryo_table::table::schema::ColumnNumber],
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer()
@@ -52,9 +52,9 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         right: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         order: &[ryo_table::table::schema::ColumnNumber],
         expected: ryo_table::table::types::RowHit,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
-        use crate::operator_catalog::concepts::columns::interface::FilteredRows as _;
+        use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
         use crate::operator_catalog::concepts::columns::service::{
             all_columns, cursors, row_numbers,
         };

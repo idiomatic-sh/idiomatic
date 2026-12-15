@@ -10,7 +10,7 @@ use ryo_table::{
 };
 
 /// Evaluate a selection over two readers and emit accepted row pairs.
-pub(crate) trait PairKernel {
+pub(crate) trait BandServicePort {
     /// Dispatch an eligible two-source select through sorted-band join or pushdown equijoin.
     fn run_pair<S, E>(
         &self,

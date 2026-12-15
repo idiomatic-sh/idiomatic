@@ -21,8 +21,8 @@ fn shape(arguments: &RankArguments, shapes: &[&Shape]) -> Result<Shape, Operator
     Ok(append(source, [field(&arguments.output, CellKind::Number)]))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::RankKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::RankKernelServicePort for Owner
 {
     type Arguments = RankArguments;
     /// Publish rows with a known spelling and append their first matching rank.
@@ -33,7 +33,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         resources: &mut impl Resources,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer()

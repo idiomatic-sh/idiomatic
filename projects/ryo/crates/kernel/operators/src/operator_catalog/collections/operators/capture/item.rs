@@ -1,8 +1,8 @@
 //! Catalog and execution behavior for the capture operator.
 use crate::operands::types::CaptureSeparator;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::collections::operators::interface::CaptureKernel;
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::collections::operators::interface::CaptureKernelServicePort;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::types::RunPhase;
 use instrumentation::Instruments as _;
@@ -178,7 +178,7 @@ fn match_groups(
 
 item!(CaptureItem, Capture, CaptureArguments);
 
-impl<Owner: OperationInstruments> CaptureKernel for Owner {
+impl<Owner: ObservationServicePort> CaptureKernelServicePort for Owner {
     type Arguments = CaptureArguments;
     type Phase<'a> = RunPhase<'a>;
     /// Enumerate capture slots and intern the matching spellings for this file.
@@ -189,7 +189,7 @@ impl<Owner: OperationInstruments> CaptureKernel for Owner {
         shape: &Shape,
         phase: &RunPhase<'_>,
         resources: &mut impl Resources,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {

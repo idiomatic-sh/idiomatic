@@ -1,7 +1,7 @@
 //! Historical queue answers and exclusive source/reader boundaries for the ordered kernels.
 use super::types::Input;
 use super::types::Pairing;
-use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
+use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{OperatorFault, OutputColumn, Side};
 use ryo_symbols::intern::interface::InternServicePort as _;

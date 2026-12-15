@@ -1,5 +1,5 @@
 //! Check the compiled selection and interpreter on every historical globbing input.
-use super::interface::GlobBinding as _;
+use super::interface::GlobMatchingServicePort as _;
 use super::service::holds;
 use crate::PredicateOutcome;
 use crate::compare::concepts::glob_pattern::service::matches;

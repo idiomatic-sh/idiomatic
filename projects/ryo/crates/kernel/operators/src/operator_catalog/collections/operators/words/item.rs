@@ -19,8 +19,8 @@ fn shape(arguments: &WordsArguments, shapes: &[&Shape]) -> Result<Shape, Operato
     Ok(append(source, [field(&arguments.word, CellKind::Symbol)]))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::WordsKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::WordsKernelServicePort for Owner
 {
     type Arguments = WordsArguments;
     /// Emit the requested word forms for each text or path in encounter order.
@@ -30,7 +30,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         resources: &mut impl Resources,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer()

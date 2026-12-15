@@ -663,7 +663,7 @@ pub(crate) fn compile_axis(
     Some(from)
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
     super::interface::SiblingBinding for Owner
 {
     fn bind_sibling(

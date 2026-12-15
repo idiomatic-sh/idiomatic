@@ -3,7 +3,7 @@
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
-use crate::operator_catalog::collections::operators::interface::AntijoinKernel as _;
+use crate::operator_catalog::collections::operators::interface::AntijoinKernelServicePort as _;
 use ryo_table::{
     table::{
         schema::Shape,

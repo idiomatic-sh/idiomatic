@@ -6,7 +6,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 
 /// Share the physical input cursors between projection and pairing.
-pub(crate) trait OrderedProjection {
+pub(crate) trait ColumnsServicePort {
     /// Resolve every output column before admitting any pair.
     fn bind_projection<'a, Rows>(
         &self,

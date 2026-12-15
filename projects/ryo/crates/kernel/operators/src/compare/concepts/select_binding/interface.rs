@@ -4,7 +4,7 @@ use crate::compare::types::BoundComparison;
 use crate::operator_catalog::errors::OperatorFault;
 
 /// Advance an expression binder between requests for compiled literals.
-pub(crate) trait SelectBinding {
+pub(crate) trait SelectBindingServicePort {
     /// Preserve the earliest admission error if expression binding fails.
     fn bind_select_step(
         &self,

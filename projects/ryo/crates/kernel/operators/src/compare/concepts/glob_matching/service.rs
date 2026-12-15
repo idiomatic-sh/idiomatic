@@ -1,5 +1,5 @@
 //! Compile eligible text globs into one regex set and retain the interpreter for the rest.
-use crate::compare::concepts::glob_pattern::interface::GlobInterpretation as _;
+use crate::compare::concepts::glob_pattern::interface::GlobPatternServicePort as _;
 use crate::compare::concepts::glob_pattern::service::matches;
 use crate::compare::concepts::glob_pattern::types::{
     GlobMatch, GlobRegex, GlobText, Subject, TextGlobProgram,
@@ -64,8 +64,8 @@ fn translate(pattern: GlobText<'_>) -> Option<GlobRegex> {
     (depth == 0).then_some(GlobRegex(expression))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::GlobBinding for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::interface::GlobMatchingServicePort for Owner
 {
     fn compile_globs<'a>(
         &self,

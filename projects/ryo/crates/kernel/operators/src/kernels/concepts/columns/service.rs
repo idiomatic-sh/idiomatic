@@ -64,8 +64,8 @@ where
     }
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::OrderedProjection for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::interface::ColumnsServicePort for Owner
 {
     fn bind_projection<'a, Rows>(
         &self,

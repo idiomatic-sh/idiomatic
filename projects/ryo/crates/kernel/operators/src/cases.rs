@@ -1,5 +1,5 @@
 //! Check a historical operator observation before emitting its ledger receipt.
-use crate::operator_catalog::collections::operators::interface::OperatorRecipe as _;
+use crate::operator_catalog::collections::operators::interface::OperatorRecipeServicePort as _;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use std::fmt::Debug;
 
@@ -323,7 +323,7 @@ pub(crate) enum ScalarCase<'a> {
 }
 
 /// Use a recorder directly as the observer for the independent member invocation.
-impl crate::operator_catalog::concepts::observation::interface::OperationInstruments
+impl crate::operator_catalog::concepts::observation::interface::ObservationServicePort
     for instrumentation::recording::Recorder
 {
     type Kit = Self;

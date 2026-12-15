@@ -48,8 +48,8 @@ pub(super) fn append_outputs(
     Ok(())
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::SourceMatchesKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::SourceMatchesKernelServicePort for Owner
 {
     type Arguments = SourceMatchesArguments;
     /// Search the checked span in each input row and publish matches in physical order.
@@ -60,7 +60,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         resources: &mut impl Resources,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer()

@@ -315,8 +315,8 @@ where
 
 item!(SubtreeClassItem, SubtreeClass, SubtreeClassArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::SubtreeClassKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::SubtreeClassKernelServicePort for Owner
 {
     type Arguments = SubtreeClassArguments;
     /// Classify the input rows by their ordered subtrees.

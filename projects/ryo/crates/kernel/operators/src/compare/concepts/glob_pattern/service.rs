@@ -385,8 +385,8 @@ fn required_literal(pattern: GlobText<'_>) -> std::ops::Range<GlobIndex> {
     GlobIndex(longest.start)..GlobIndex(longest.end)
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::GlobInterpretation for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::interface::GlobPatternServicePort for Owner
 {
     fn prepare_pattern(&self, pattern: GlobText<'_>) -> OwnedGlobText {
         use instrumentation::Instruments as _;

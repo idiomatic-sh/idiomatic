@@ -5,7 +5,7 @@ use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep};
 use crate::kernels::interface::Kernels;
 use crate::kernels::types::{KernelRun, Swapped};
 use crate::operator_catalog::collections::operators::interface::{
-    OperatorBindings, OperatorRecipe as _,
+    OperatorBindings, OperatorRecipeServicePort as _,
 };
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::service::identity;
@@ -291,13 +291,13 @@ impl<
         _kinds: &[CellWord],
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
-        use crate::compare::collections::functions::interface::KernelBinding as _;
+        use crate::compare::collections::functions::interface::KernelBindingServicePort as _;
         use crate::compare::concepts::binding::schema::{BoundColumns, SelectBindStep};
         use crate::compare::concepts::binding::service::begin_select;
-        use crate::compare::concepts::select_binding::interface::SelectBinding as _;
-        use crate::kernels::concepts::select::interface::SelectionPlanning as _;
+        use crate::compare::concepts::select_binding::interface::SelectBindingServicePort as _;
+        use crate::kernels::concepts::select::interface::SelectServicePort as _;
         use crate::kernels::concepts::select::service as select_kernel;
-        use crate::operator_catalog::concepts::observation::interface::OperationInstruments as _;
+        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
         let operation = call(program, node);
         let name = identity(operation);
         self.operation_observer().measure_result(

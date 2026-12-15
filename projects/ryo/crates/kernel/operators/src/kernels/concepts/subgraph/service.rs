@@ -91,8 +91,8 @@ where
     })
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::PartitionRestriction for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::interface::SubgraphServicePort for Owner
 {
     fn restrict_source<S>(
         &self,

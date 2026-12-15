@@ -41,14 +41,14 @@ impl OperatorsItem for RowsItem<'_> {
     }
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::RowsKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::RowsKernelServicePort for Owner
 {
     /// Write a bound table of symbol literals.
     fn write_rows(
         &self,
         rows: &[Box<[ryo_symbols::lookup::types::TextId]>],
-        out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) {
         use instrumentation::Instruments as _;
         self.operation_observer().measure(

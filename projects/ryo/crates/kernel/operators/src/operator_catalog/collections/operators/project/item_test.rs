@@ -217,7 +217,7 @@ fn storage_gather_retains_the_multiplicity_of_the_former_bag_projection() {
         ),
     ] {
         let mut writer = TestWriter::new(&numeric_shape(columns.len()));
-        crate::operator_catalog::concepts::columns::interface::RowWrite::gather(
+        crate::operator_catalog::concepts::columns::interface::RowWriteServicePort::gather(
             &mut writer,
             &table.reader(),
             &rows,

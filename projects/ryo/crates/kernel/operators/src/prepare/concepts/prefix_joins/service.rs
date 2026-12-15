@@ -475,8 +475,8 @@ fn collect_inner_upstream_buckets(inputs: &InnerJoinInputs<'_>, merged: &mut Cha
 }
 
 impl<
-    Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments
-        + crate::compare::concepts::binding::interface::LiteralBinding,
+    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
+        + crate::compare::concepts::binding::interface::BindingServicePort,
 > super::interface::PairCompilation for Owner
 {
     /// Finish compiling an inner 2-source `Select` join via register unification.

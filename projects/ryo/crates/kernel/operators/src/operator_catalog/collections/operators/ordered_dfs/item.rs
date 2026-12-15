@@ -351,8 +351,8 @@ pub(super) fn run(
 
 item!(OrderedDfsItem, OrderedDfs, OrderedDfsArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::OrderedDfsKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::OrderedDfsKernelServicePort for Owner
 {
     type Arguments = OrderedDfsArguments;
     type Scratch = Walk;

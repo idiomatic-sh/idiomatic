@@ -316,7 +316,7 @@ where
     }))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
     super::interface::NativeProjection for Owner
 {
     fn materialize<S>(

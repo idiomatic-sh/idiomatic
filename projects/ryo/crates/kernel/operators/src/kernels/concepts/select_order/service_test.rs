@@ -1,5 +1,5 @@
 //! Verify join and paired-operator evaluation ordering defers unfilled relations behind selective inputs.
-use super::interface::PairedOrder as _;
+use super::interface::SelectOrderServicePort as _;
 use super::service::{choose_pair_partner, kept_ordinal, order_pair_readers, partner_ordinal};
 use crate::compare::types::Scalar;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};

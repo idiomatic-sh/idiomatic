@@ -1,17 +1,17 @@
 //! Pure kernel readiness checks, pull planning, and standard operator execution over opened readers.
 use super::schema::{KernelDispatch, PullKind, PullRequest};
-use crate::kernels::concepts::axis::interface::MaterializedAxis as _;
+use crate::kernels::concepts::axis::interface::AxisServicePort as _;
 use crate::kernels::concepts::axis::service as axis_kernel;
-use crate::kernels::concepts::execute::interface::StandardKernels;
-use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
+use crate::kernels::concepts::execute::interface::ExecuteServicePort;
+use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::recipe::types::{PreparedStep, StepRecipe};
-use crate::kernels::concepts::traversal::interface::TraversalKernels as _;
+use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::concepts::traversal::schema::SubtreeTables;
-use crate::kernels::concepts::unary::interface::UnaryKernels as _;
+use crate::kernels::concepts::unary::interface::UnaryServicePort as _;
 use crate::kernels::concepts::unary::service as unary;
-use crate::operator_catalog::collections::operators::interface::AxisKernel as _;
+use crate::operator_catalog::collections::operators::interface::AxisKernelServicePort as _;
 use crate::operator_catalog::concepts::columns::service::position;
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::service::identity;
 use crate::operator_catalog::types::OperatorCall as Call;
@@ -465,7 +465,7 @@ where
     }
 }
 
-impl<Owner: OperationInstruments> StandardKernels for Owner {
+impl<Owner: ObservationServicePort> ExecuteServicePort for Owner {
     /// Run `Axis` over its already-opened primary `source` and optional `domain` / `edge_rows`.
     fn publish_axis<'r, D, S, P, R>(
         &self,

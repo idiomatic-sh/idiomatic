@@ -423,7 +423,10 @@ fn worker_storage_retains_column_order_and_bind_identity() {
     let mut prefix = buffers
         .store
         .write_prefix(&two, reader.width(), reader.rows());
-    crate::operator_catalog::concepts::columns::interface::RowWrite::append(&mut prefix, &reader);
+    crate::operator_catalog::concepts::columns::interface::RowWriteServicePort::append(
+        &mut prefix,
+        &reader,
+    );
     TableWrite::column(&mut prefix, vec![11.into(), 13.into()]);
     let extended = TableWrite::finish(prefix);
     assert_eq!(extended.rows_as_words(), [vec![31, 11], vec![47, 13]]);

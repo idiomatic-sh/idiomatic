@@ -19,8 +19,8 @@ fn shape(arguments: &SpanBetweenArguments, shapes: &[&Shape]) -> Result<Shape, O
     ))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::SpanBetweenKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::SpanBetweenKernelServicePort for Owner
 {
     type Arguments = SpanBetweenArguments;
     /// Append the interval between the two spans in the caller’s written order.

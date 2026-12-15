@@ -1,12 +1,12 @@
 //! The ends with comparison.
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem};
 use crate::compare::types::{BoundBytes, BoundComparison, BoundPredicate};
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
 pub(super) struct EndsWithItem<Owner>(pub(super) Owner);
-impl<Owner: OperationInstruments> FunctionsItem for EndsWithItem<Owner> {
+impl<Owner: ObservationServicePort> FunctionsItem for EndsWithItem<Owner> {
     const NAME: crate::compare::types::Function = crate::compare::types::Function::EndsWith;
     fn apply(
         &self,

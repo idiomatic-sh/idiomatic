@@ -132,8 +132,8 @@ struct Entry<'a> {
     ranking: &'a Ranking,
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::OrderKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::OrderKernelServicePort for Owner
 {
     type Arguments = OrderArguments;
     /// Compute per-partition rank and change in positional order, then emit rows in source order.
@@ -234,7 +234,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                         );
                     }
                 }
-                RowWrite::append(writer, input);
+                RowWriteServicePort::append(writer, input);
                 writer.column(rankings.iter().map(|result| result.rank.get()).collect());
                 writer.column(
                     rankings
@@ -249,4 +249,4 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
 
 item!(OrderItem, Order, OrderArguments);
 
-use crate::operator_catalog::concepts::columns::interface::RowWrite;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;

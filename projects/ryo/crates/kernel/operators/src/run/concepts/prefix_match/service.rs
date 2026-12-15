@@ -3,7 +3,7 @@
 use super::types::{AnchorChoice, AnchorSource, SeedStatus};
 use super::types::{ChildCountOutcome, EvalOutcome, GuardEvalCtx};
 use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome};
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::PrefixPatternBytes;
 use crate::prepare::concepts::prefix::types::{
@@ -366,7 +366,7 @@ impl<
     }
 }
 
-impl<I: instrumentation::Instruments, T> OperationInstruments for PrefixPass<'_, I, T> {
+impl<I: instrumentation::Instruments, T> ObservationServicePort for PrefixPass<'_, I, T> {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         self.instruments

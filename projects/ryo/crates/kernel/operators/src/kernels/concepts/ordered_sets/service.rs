@@ -1,11 +1,11 @@
 //! Execute ordered-pair and set-algebra kernels over already-opened input readers.
-use crate::kernels::concepts::ordered_sets::interface::SetKernels;
+use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
 use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
 use crate::operator_catalog::collections::operators;
-use crate::operator_catalog::collections::operators::interface::AntijoinKernel as _;
-use crate::operator_catalog::collections::operators::interface::UnionKernel as _;
+use crate::operator_catalog::collections::operators::interface::AntijoinKernelServicePort as _;
+use crate::operator_catalog::collections::operators::interface::UnionKernelServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::ShapedInput;
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::AsOfArguments;
@@ -18,8 +18,9 @@ use crate::run::concepts::writers::service::{lazy_writer, writer};
 use crate::run::service::{publish, publish_optional};
 use instrumentation::Instruments as _;
 use operators::interface::{
-    AsOfKernel as _, DifferenceKernel as _, IntersectionKernel as _, OrderedMatchKernel as _,
-    RowsKernel as _,
+    AsOfKernelServicePort as _, DifferenceKernelServicePort as _,
+    IntersectionKernelServicePort as _, OrderedMatchKernelServicePort as _,
+    RowsKernelServicePort as _,
 };
 use ryo_table::{
     table_read::interface::TableReadServicePort as TableRead,
@@ -27,7 +28,7 @@ use ryo_table::{
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
 
-impl<Owner: OperationInstruments> SetKernels for Owner {
+impl<Owner: ObservationServicePort> OrderedSetsServicePort for Owner {
     /// Execute `AsOf` or `OrderedMatch` over paired frame-slot readers sharing lifetime `'a`.
     fn run_paired<'a, D, S, P, R>(
         &self,

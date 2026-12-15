@@ -81,8 +81,8 @@ impl<Cursor: ColumnRead> PartialEq for SemanticKey<'_, Cursor> {
 
 impl<Cursor: ColumnRead> Eq for SemanticKey<'_, Cursor> {}
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::OrderedMerge for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::interface::OrderedMatchKeysServicePort for Owner
 {
     fn merge_keys<K>(
         &self,

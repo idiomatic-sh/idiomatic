@@ -1,6 +1,6 @@
 //! Hierarchy axis traversal over native syntax trees and materialized edge rows.
 use crate::operands::types::{Direction, ExistsMark};
-use crate::operator_catalog::concepts::columns::interface::RowWrite;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::columns::service::{borrowed_ordinal, row_numbers};
 use crate::operator_catalog::constants::{AXIS_CHILD, AXIS_ID};
 use crate::operator_catalog::errors::OperatorFault;
@@ -585,7 +585,7 @@ pub(crate) fn axis_run<S, P, R>(
     domain: &impl TableRead,
     domain_shape: &Shape,
     links: &Links<'_, P, R>,
-    writer: &mut impl RowWrite,
+    writer: &mut impl RowWriteServicePort,
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
@@ -635,7 +635,7 @@ fn axis_run_filtered<S, P, R>(
     input: &impl TableColumns,
     shape: &Shape,
     links: &Links<'_, P, R>,
-    writer: &mut impl RowWrite,
+    writer: &mut impl RowWriteServicePort,
     allowed: impl Fn(NodeId) -> Option<NodeId>,
 ) -> Result<(), OperatorFault>
 where
@@ -731,8 +731,8 @@ where
     Ok(())
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::MaterializedAxis for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::interface::AxisServicePort for Owner
 {
     fn run_filled<S, P>(
         &self,
@@ -741,7 +741,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         source: &S::Reader<'_>,
         domain: &S::Reader<'_>,
         edge_rows: S::Reader<'_>,
-        out: &mut impl RowWrite,
+        out: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault>
     where
         S: Tables,
@@ -769,7 +769,7 @@ pub(crate) fn run_tree<S, P>(
     domain: &S::Reader<'_>,
     inputs: &P,
     extent: NativeExtent,
-    out: &mut impl RowWrite,
+    out: &mut impl RowWriteServicePort,
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
@@ -789,7 +789,7 @@ pub(crate) fn run_tree_universal<S, P>(
     source: &S::Reader<'_>,
     inputs: &P,
     extent: NativeExtent,
-    out: &mut impl RowWrite,
+    out: &mut impl RowWriteServicePort,
 ) -> Result<(), OperatorFault>
 where
     S: Tables,

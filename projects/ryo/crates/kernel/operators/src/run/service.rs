@@ -472,7 +472,7 @@ pub fn bind_words<S>(
         buffers.store.bind_words(slot, make());
     }
 }
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::run::types::SlotReplacement;
 use instrumentation::Instruments;
 
@@ -486,7 +486,7 @@ pub struct RunService<K, T, I> {
     /// Observer supplied by the composition root.
     instruments: I,
 }
-impl<K, T, I: Instruments> OperationInstruments for RunService<K, T, I> {
+impl<K, T, I: Instruments> ObservationServicePort for RunService<K, T, I> {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.instruments
@@ -570,7 +570,7 @@ fn clear_constants<S>(
     }
 }
 
-impl<Owner: OperationInstruments> crate::run::concepts::evaluate::interface::OutputInstallation
+impl<Owner: ObservationServicePort> crate::run::concepts::evaluate::interface::OutputInstallation
     for Owner
 {
     fn install<S>(

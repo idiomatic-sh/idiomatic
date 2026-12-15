@@ -257,8 +257,8 @@ fn record_probed_upstream_buckets(
 }
 
 impl<
-    Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments
-        + crate::compare::concepts::binding::interface::LiteralBinding,
+    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
+        + crate::compare::concepts::binding::interface::BindingServicePort,
 > super::interface::ProbedJoin for Owner
 {
     fn unify_single_reg_probed(

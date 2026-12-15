@@ -329,8 +329,8 @@ pub(crate) fn all_selected_columns(
     Ok(fields)
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::SelectionPlanning for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::interface::SelectServicePort for Owner
 {
     fn build_selection(
         &self,
@@ -346,8 +346,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         let point = concat!(module_path!(), stringify!(::build_selection)).into();
         let start = kit.enter(point);
         let answer = {
-            use crate::kernels::concepts::select_uniqueness::interface::MultiplicityPlanning as _;
-            use crate::operator_catalog::concepts::select_execution::interface::CandidatePlanning as _;
+            use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort as _;
+            use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
             let multiplicity = self.select_multiplicity(program, node, shapes, &condition, &values);
             Selection {
                 admission,

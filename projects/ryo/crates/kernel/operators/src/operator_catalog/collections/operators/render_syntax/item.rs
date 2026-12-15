@@ -20,8 +20,8 @@ fn shape(arguments: &RenderSyntaxArguments, shapes: &[&Shape]) -> Result<Shape, 
     ))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::RenderSyntaxKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::RenderSyntaxKernelServicePort for Owner
 {
     type Arguments = RenderSyntaxArguments;
     /// Request syntax renderings as a batch, keeping their input row order.

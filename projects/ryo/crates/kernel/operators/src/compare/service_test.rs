@@ -341,7 +341,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
 fn symbol_set_and_hoisted_constant_predicate_binding() {
     use super::service::{MembershipHit, build_symbol_set, symbol_set_contains};
     use crate::compare::concepts::binding::service::begin_select;
-    use crate::compare::concepts::select_binding::interface::SelectBinding as _;
+    use crate::compare::concepts::select_binding::interface::SelectBindingServicePort as _;
     use crate::compare::types::{
         ExpressionColumn, ExpressionPair, FunctionCall, PlanConstant, PlanExpression, PlanNumber,
         Scalar, SourceAlias, WholeNumber,
@@ -451,7 +451,7 @@ struct DynamicTestWords<Words> {
 }
 
 impl<Words: ryo_symbols::intern::interface::InternServicePort>
-    super::concepts::binding::interface::ScalarWords for DynamicTestWords<Words>
+    super::concepts::binding::interface::ScalarWordsServicePort for DynamicTestWords<Words>
 {
     fn intern_word(
         &mut self,

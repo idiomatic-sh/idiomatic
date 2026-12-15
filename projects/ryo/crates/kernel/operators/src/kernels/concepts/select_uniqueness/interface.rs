@@ -6,7 +6,7 @@ use crate::steps::types::PlanNodeId;
 use ryo_table::table::schema::Shape;
 
 /// Planning decision made once when binding a selection.
-pub(crate) trait MultiplicityPlanning {
+pub(crate) trait SelectUniquenessServicePort {
     /// Choose `Multiplicity::Distinct` or `Multiplicity::All` for a bound `Select`.
     fn select_multiplicity(
         &self,

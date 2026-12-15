@@ -5,12 +5,12 @@ use super::types::{
 };
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::operands::types::{FileDomain, StepInputs};
-use crate::operator_catalog::collections::operators::interface::AntijoinKernel;
-use crate::operator_catalog::concepts::columns::interface::RowWrite;
+use crate::operator_catalog::collections::operators::interface::AntijoinKernelServicePort;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::columns::service::{
     all_columns, cursors, first, ordinals, row_numbers, selected,
 };
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
 use ryo_table::{
@@ -119,7 +119,7 @@ fn run_composite_right_indexed_from<L, R>(
     rhs: &[R::Cursor<'_>],
     output_columns: &[L::Cursor<'_>],
     start_row: RowNumber,
-    writer: &mut impl RowWrite,
+    writer: &mut impl RowWriteServicePort,
 ) -> Result<(), OperatorFault>
 where
     L: TableColumns,
@@ -164,7 +164,7 @@ fn run_composite_left_indexed_from<L, R>(
     rhs: &[R::Cursor<'_>],
     output_columns: &[L::Cursor<'_>],
     start_row: RowNumber,
-    writer: &mut impl RowWrite,
+    writer: &mut impl RowWriteServicePort,
 ) -> Result<(), OperatorFault>
 where
     L: TableColumns,
@@ -236,7 +236,7 @@ fn run_composite_from<L, R>(
     rhs: &[R::Cursor<'_>],
     output_columns: &[L::Cursor<'_>],
     start_row: RowNumber,
-    writer: &mut impl RowWrite,
+    writer: &mut impl RowWriteServicePort,
 ) -> Result<(), OperatorFault>
 where
     L: TableColumns,
@@ -268,7 +268,7 @@ fn run_single_key_left_indexed<L, R>(
     left_col: L::Cursor<'_>,
     right_ord: ColumnNumber,
     output_columns: &[L::Cursor<'_>],
-    writer: &mut impl RowWrite,
+    writer: &mut impl RowWriteServicePort,
 ) -> Result<(), OperatorFault>
 where
     L: TableColumns,
@@ -312,7 +312,7 @@ fn run_single_key_linear_cursor<L, R>(
     left_col: L::Cursor<'_>,
     right_col: R::Cursor<'_>,
     output_columns: &[L::Cursor<'_>],
-    writer: &mut impl RowWrite,
+    writer: &mut impl RowWriteServicePort,
 ) -> Result<(), OperatorFault>
 where
     L: TableColumns,
@@ -354,7 +354,7 @@ fn run_single_key_linear<L>(
     left_col: L::Cursor<'_>,
     right_slice: &[CellWord],
     output_columns: &[L::Cursor<'_>],
-    writer: &mut impl RowWrite,
+    writer: &mut impl RowWriteServicePort,
 ) -> Result<(), OperatorFault>
 where
     L: TableColumns,
@@ -374,7 +374,7 @@ fn run_multi_key_linear<L, R>(
     lhs: &[L::Cursor<'_>],
     rhs: &[R::Cursor<'_>],
     output_columns: &[L::Cursor<'_>],
-    writer: &mut impl RowWrite,
+    writer: &mut impl RowWriteServicePort,
 ) -> Result<(), OperatorFault>
 where
     L: TableColumns,
@@ -418,7 +418,7 @@ fn run_multi_key_probe<L, R>(
     ordered_right: &[ColumnNumber],
     lhs: &[L::Cursor<'_>],
     output_columns: &[L::Cursor<'_>],
-    writer: &mut impl RowWrite,
+    writer: &mut impl RowWriteServicePort,
 ) -> Result<(), OperatorFault>
 where
     L: TableColumns,
@@ -515,7 +515,7 @@ fn run_single_key<L, R>(
     right_ord: ColumnNumber,
     policy: ProbePolicy,
     output_columns: &[L::Cursor<'_>],
-    writer: &mut impl RowWrite,
+    writer: &mut impl RowWriteServicePort,
 ) -> Result<(), OperatorFault>
 where
     L: TableColumns,
@@ -619,7 +619,7 @@ fn order_key_pairs(
 
 item!(AntijoinItem, Antijoin, AntijoinArguments);
 
-impl<Owner: OperationInstruments> AntijoinKernel for Owner {
+impl<Owner: ObservationServicePort> AntijoinKernelServicePort for Owner {
     type Arguments = AntijoinArguments;
     /// Exclude a left row when the right-hand store finds its complete key.
     fn antijoin(
@@ -629,7 +629,7 @@ impl<Owner: OperationInstruments> AntijoinKernel for Owner {
         right: &impl TableRead,
         left_shape: &Shape,
         right_shape: &Shape,
-        writer: &mut impl RowWrite,
+        writer: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         self.antijoin_with_elision(
             arguments,
@@ -653,7 +653,7 @@ impl<Owner: OperationInstruments> AntijoinKernel for Owner {
             '_,
         >,
         file_domain: FileDomain,
-        writer: &mut impl RowWrite,
+        writer: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         let phase = match file_domain {
             FileDomain::SingleFileClean => PairPhase::SingleFileClean,
@@ -683,7 +683,7 @@ impl<Owner: OperationInstruments> AntijoinKernel for Owner {
             '_,
         >,
         ctx: AntijoinContext<'_>,
-        writer: &mut impl RowWrite,
+        writer: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         self.operation_observer().measure(
             concat!(module_path!(), stringify!(::run_with_context)).into(),

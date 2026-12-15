@@ -1,5 +1,5 @@
 //! Verify witness-dropping vs key-preserving multiplicity decisions for `Select`.
-use super::interface::MultiplicityPlanning as _;
+use super::interface::SelectUniquenessServicePort as _;
 use crate::OperatorName;
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;

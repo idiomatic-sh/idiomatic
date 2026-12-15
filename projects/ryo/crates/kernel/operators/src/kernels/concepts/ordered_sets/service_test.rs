@@ -1,5 +1,5 @@
 //! Verify ordered-pair and set-algebra kernels execute against worker buffers.
-use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
+use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::test_operations::workload;
 use crate::test_worker::execute;
 use crate::{NodeTable, OperatorName};

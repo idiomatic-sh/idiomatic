@@ -110,7 +110,7 @@ where
         .map_err(|_overflow| OperatorFault::ShapeMismatch)?;
     let room = numbers.len().into();
     let mut writer = temporary_writer(buffers, WriterSlot::Source, shape, room)?;
-    crate::operator_catalog::concepts::columns::interface::RowWrite::gather(
+    crate::operator_catalog::concepts::columns::interface::RowWriteServicePort::gather(
         &mut writer,
         read,
         &buffers.scratch.numbers,
@@ -150,7 +150,7 @@ where
         .map_err(|_overflow| OperatorFault::ShapeMismatch)?;
     let room = numbers.len().into();
     let mut writer = temporary_writer(buffers, WriterSlot::Source, shape, room)?;
-    crate::operator_catalog::concepts::columns::interface::RowWrite::gather(
+    crate::operator_catalog::concepts::columns::interface::RowWriteServicePort::gather(
         &mut writer,
         read,
         &buffers.scratch.numbers,
@@ -205,7 +205,7 @@ where
     lazy.inner.get_or_insert_with(|| store.write(shape, room))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
     super::interface::LazyOutput for Owner
 {
     fn finish_lazy<S>(
@@ -259,7 +259,7 @@ where
     }
 }
 
-impl<S: Tables> crate::operator_catalog::concepts::columns::interface::RowWrite
+impl<S: Tables> crate::operator_catalog::concepts::columns::interface::RowWriteServicePort
     for LazyWriter<'_, S>
 {
     #[inline]
@@ -277,7 +277,7 @@ impl<S: Tables> crate::operator_catalog::concepts::columns::interface::RowWrite
         if rows.is_empty() && self.inner.is_none() {
             return;
         }
-        crate::operator_catalog::concepts::columns::interface::RowWrite::gather(
+        crate::operator_catalog::concepts::columns::interface::RowWriteServicePort::gather(
             open_lazy(self),
             from,
             rows,
@@ -290,7 +290,7 @@ impl<S: Tables> crate::operator_catalog::concepts::columns::interface::RowWrite
         if usize::from(from.rows()) == 0 && self.inner.is_none() {
             return;
         }
-        crate::operator_catalog::concepts::columns::interface::RowWrite::append(
+        crate::operator_catalog::concepts::columns::interface::RowWriteServicePort::append(
             open_lazy(self),
             from,
         );

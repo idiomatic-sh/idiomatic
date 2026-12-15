@@ -1,15 +1,15 @@
 //! Group spellings by their interned identities and read fixed-width numeric keys once.
-use crate::kernels::concepts::columns::interface::OrderedProjection as _;
+use crate::kernels::concepts::columns::interface::ColumnsServicePort as _;
 use crate::kernels::concepts::columns::schema::{OpenedColumns, Pick};
 use crate::operands::types::{AsOfBound, OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     Input, Matches, NumericKey, OrderedKey, OrderedRow, Pairing, Part,
 };
-use crate::operator_catalog::concepts::columns::interface::RowWrite;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::columns::service::{
     bind_columns, open_column, opened_columns, ordinal, ordinals, row_numbers,
 };
-use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMerge as _;
+use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort as _;
 use crate::operator_catalog::concepts::ordered_match_keys::schema::{Key, SemanticKey};
 use crate::operator_catalog::concepts::ordered_match_keys::service::{checked_semantic_key, part};
 use crate::operator_catalog::errors::OperatorFault;
@@ -320,8 +320,8 @@ fn key_kinds(shape: &Shape, keys: &[ColumnName]) -> Result<Vec<CellKind>, Operat
         .collect()
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::OrderedPairing for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::interface::OrderedMatchGroupsServicePort for Owner
 {
     fn consume_inputs<'a, Rows>(
         &self,
@@ -402,7 +402,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         output: &[OutputColumn],
         pairing: Pairing<'_>,
         excluded: Option<&[CellWord]>,
-        writer: &mut impl RowWrite,
+        writer: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault>
     where
         Rows: TableColumns,

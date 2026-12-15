@@ -305,7 +305,7 @@ fn apply_structural_compare(
     Some(())
 }
 
-impl<Owner: crate::compare::concepts::binding::interface::LiteralBinding>
+impl<Owner: crate::compare::concepts::binding::interface::BindingServicePort>
     super::interface::PatternBinding for Owner
 {
     /// Apply one flattened conjunct onto `chain` using zero-allocation [`PrefixColMap`] resolution.
@@ -773,7 +773,7 @@ pub(crate) fn is_connected(chain: &ChainState) -> Presence {
     }
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
     super::interface::PatternSources for Owner
 {
     fn resolve_pair_inputs(

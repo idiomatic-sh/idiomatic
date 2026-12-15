@@ -374,7 +374,7 @@ impl<K: KernelPrepare, I, Words> OperatorShape<OperatorCall> for PrepareService<
 }
 
 impl<K, I: Instruments, Words>
-    crate::operator_catalog::concepts::observation::interface::OperationInstruments
+    crate::operator_catalog::concepts::observation::interface::ObservationServicePort
     for PrepareService<K, I, Words>
 {
     type Kit = I;
@@ -519,7 +519,8 @@ impl<K: KernelPrepare, I: Instruments, Words: ryo_symbols::intern::interface::In
 }
 
 impl<K, I, Words: ryo_symbols::intern::interface::InternServicePort>
-    crate::compare::concepts::binding::interface::LiteralBinding for PrepareService<K, I, Words>
+    crate::compare::concepts::binding::interface::BindingServicePort
+    for PrepareService<K, I, Words>
 {
     type Words = Words;
     fn literals(&self) -> &Words {

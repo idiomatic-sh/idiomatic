@@ -3,13 +3,13 @@
 use super::types::UnaryContext;
 use super::types::UnaryScratch;
 use crate::kernels::concepts::recipe::types::StepRecipe;
-use crate::operator_catalog::concepts::columns::interface::RowWrite;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::run::concepts::resources::interface::Resources;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Dispatch bound operations over one open input.
-pub(crate) trait UnaryKernels {
+pub(crate) trait UnaryServicePort {
     /// Write an eager columnar unary result into the open store writer.
     fn execute_eager_unary<R>(
         &self,
@@ -30,7 +30,7 @@ pub(crate) trait UnaryKernels {
         operation: &Call,
         step: &StepRecipe,
         source: &S::Reader<'_>,
-        out: &mut impl RowWrite,
+        out: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault>
     where
         S: Tables,
@@ -41,7 +41,7 @@ pub(crate) trait UnaryKernels {
         source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         step: &StepRecipe,
         scratch: &mut UnaryScratch<'_>,
-        writer: &mut impl RowWrite,
+        writer: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault>;
     /// Evaluate row-emitting unary field and spelling transforms against their borrowed input.
     fn transform<R>(
@@ -51,7 +51,7 @@ pub(crate) trait UnaryKernels {
         step: &StepRecipe,
         source: &impl ryo_table::table_read::interface::TableReadServicePort,
         shape: &ryo_table::table::schema::Shape,
-        out: &mut impl RowWrite,
+        out: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault>
     where
         R: Resources;

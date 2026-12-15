@@ -2,7 +2,7 @@
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operands::types::OutputColumn;
 use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
-use crate::operator_catalog::concepts::columns::interface::RowWrite;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::{
@@ -11,7 +11,7 @@ use ryo_table::{
 };
 
 /// Pair either the next unused row or the nearest point on an ordered timeline.
-pub(crate) trait OrderedPairing {
+pub(crate) trait OrderedMatchGroupsServicePort {
     /// Join paired inputs in original group order and project the written output columns.
     fn pair_rows<Rows>(
         &self,
@@ -20,7 +20,7 @@ pub(crate) trait OrderedPairing {
         output: &[OutputColumn],
         pairing: Pairing<'_>,
         excluded: Option<&[CellWord]>,
-        writer: &mut impl RowWrite,
+        writer: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault>
     where
         Rows: TableColumns;

@@ -1,6 +1,6 @@
 //! The original set-union consumes both inputs and retains first encounter order.
 
-use crate::operator_catalog::collections::operators::interface::UnionKernel as _;
+use crate::operator_catalog::collections::operators::interface::UnionKernelServicePort as _;
 use crate::test_tables::{Store, TestTable};
 use ryo_table::table::{
     schema::Shape,

@@ -33,7 +33,7 @@ fn check_directions<Tree>(_: Tree)
 where
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
 {
-    use super::interface::MaterializedAxis as _;
+    use super::interface::AxisServicePort as _;
     use crate::{Direction, OperatorCall, OperatorFault, test_tables, test_worker};
     use ryo_table::table_write::interface::TableWriteServicePort as _;
     let work = workload(OperatorName::Axis, 4, Off).unwrap();

@@ -20,8 +20,8 @@ fn shape(arguments: &PrefixesArguments, shapes: &[&Shape]) -> Result<Shape, Oper
     ))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::PrefixesKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::PrefixesKernelServicePort for Owner
 {
     type Arguments = PrefixesArguments;
     /// Write each segment prefix in the order it occurs in the spelling.
@@ -31,7 +31,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         resources: &mut impl Resources,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer()

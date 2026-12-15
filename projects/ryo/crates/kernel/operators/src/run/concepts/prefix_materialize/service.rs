@@ -2,8 +2,8 @@
 
 use super::types::WriteSpec;
 use crate::compare::types::LiteralWord;
-use crate::operator_catalog::collections::operators::interface::ProjectKernel as _;
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments as _;
+use crate::operator_catalog::collections::operators::interface::ProjectKernelServicePort as _;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix::types::{

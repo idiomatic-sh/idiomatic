@@ -23,8 +23,8 @@ item!(
     crate::operator_catalog::concepts::columns::service::bind_set_columns
 );
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::IntersectionKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::IntersectionKernelServicePort for Owner
 {
     /// Keep distinct left rows found in the right input.
     fn intersection(
@@ -32,9 +32,9 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         left: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         right: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         order: &[ryo_table::table::schema::ColumnNumber],
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
-        use super::super::interface::DifferenceKernel as _;
+        use super::super::interface::DifferenceKernelServicePort as _;
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {

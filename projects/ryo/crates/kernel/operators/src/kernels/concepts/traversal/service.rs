@@ -5,7 +5,7 @@ use crate::kernels::concepts::storage::schema::{
 };
 use crate::kernels::schema::{Adjacency, Destinations, Endpoints, GraphScratch, Search};
 use crate::operator_catalog::collections::operators;
-use crate::operator_catalog::concepts::columns::interface::RowWrite;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::columns::service::{
     bind_columns, clear_partitions, emit_partitioned, enter_partition, lookup_partition,
     open_column, opened_columns,
@@ -30,13 +30,14 @@ use ryo_table::{
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
 
-use super::interface::TraversalKernels;
+use super::interface::TraversalServicePort;
 use crate::operator_catalog::collections::operators::interface::{
-    OrderedDfsKernel as _, SubtreeClassKernel as _, WorklistKernel as _,
+    OrderedDfsKernelServicePort as _, SubtreeClassKernelServicePort as _,
+    WorklistKernelServicePort as _,
 };
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use instrumentation::Instruments as _;
-impl<Owner: OperationInstruments> TraversalKernels for Owner {
+impl<Owner: ObservationServicePort> TraversalServicePort for Owner {
     /// Enumerate the live subtrees and their equivalence classes over already-opened readers.
     fn subtree_class<D, S, P, R>(
         &self,
@@ -168,7 +169,7 @@ pub(crate) fn emit_components(
     from: &impl ryo_table::column_read::interface::ColumnReadServicePort,
     to: &impl ryo_table::column_read::interface::ColumnReadServicePort,
     last: Option<RowNumber>,
-    writer: &mut impl RowWrite,
+    writer: &mut impl RowWriteServicePort,
 ) -> Result<(), GraphFault> {
     graph.nodes.clear();
     graph.slots.clear();
@@ -333,7 +334,7 @@ pub(crate) fn traverse(
     partitions: &[ColumnName],
     source: &impl TableColumns,
     shape: &Shape,
-    writer: &mut impl RowWrite,
+    writer: &mut impl RowWriteServicePort,
     destinations: Destinations,
 ) -> Result<(), GraphFault> {
     let columns = index(scratch, endpoints, partitions, source, shape, destinations)?;
@@ -574,7 +575,7 @@ pub(crate) fn cycles(
     endpoints: Endpoints<'_>,
     source: &impl TableColumns,
     shape: &Shape,
-    writer: &mut impl RowWrite,
+    writer: &mut impl RowWriteServicePort,
 ) -> Result<(), GraphFault> {
     let start = graph_ordinal(shape, endpoints.start)?;
     let end = graph_ordinal(shape, endpoints.end)?;
@@ -600,14 +601,14 @@ pub(crate) fn graph_fault(fault: GraphFault) -> OperatorFault {
 }
 
 use crate::operator_catalog::concepts::columns::schema::ShapedInput;
-impl<Owner: OperationInstruments> operators::interface::GraphTraversal for Owner {
+impl<Owner: ObservationServicePort> operators::interface::GraphTraversalServicePort for Owner {
     fn reach(
         &self,
         scratch: &mut GraphScratch,
         endpoints: Endpoints<'_>,
         partitions: &[ColumnName],
         input: ShapedInput<'_, impl TableColumns>,
-        out: &mut impl RowWrite,
+        out: &mut impl RowWriteServicePort,
         destinations: Destinations,
     ) -> Result<(), OperatorFault> {
         traverse(
@@ -626,7 +627,7 @@ impl<Owner: OperationInstruments> operators::interface::GraphTraversal for Owner
         scratch: &mut GraphScratch,
         endpoints: Endpoints<'_>,
         input: ShapedInput<'_, impl TableColumns>,
-        out: &mut impl RowWrite,
+        out: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         cycles(scratch, endpoints, input.rows, input.shape, out).map_err(graph_fault)
     }

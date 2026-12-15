@@ -1,8 +1,8 @@
 //! Catalog and execution behavior for the union operator.
 use super::types::UnionSource;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::collections::operators::interface::UnionKernel;
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::collections::operators::interface::UnionKernelServicePort;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use instrumentation::Instruments as _;
 
 use crate::operator_catalog::types::UnionArguments;
@@ -40,7 +40,9 @@ where
     S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
 {
     let Some(order) = columns else {
-        crate::operator_catalog::concepts::columns::interface::RowWrite::append(writer, source);
+        crate::operator_catalog::concepts::columns::interface::RowWriteServicePort::append(
+            writer, source,
+        );
         return Ok(());
     };
     let aligned = order
@@ -50,12 +52,14 @@ where
         .all(|(index, column)| usize::try_from(u32::from(column)) == Ok(index))
         && usize::from(source.width()) == order.len();
     if aligned {
-        crate::operator_catalog::concepts::columns::interface::RowWrite::append(writer, source);
+        crate::operator_catalog::concepts::columns::interface::RowWriteServicePort::append(
+            writer, source,
+        );
     } else {
         let rows = crate::operator_catalog::concepts::columns::service::row_numbers(source.rows())?;
         numbers.clear();
         numbers.extend(rows);
-        crate::operator_catalog::concepts::columns::interface::RowWrite::gather(
+        crate::operator_catalog::concepts::columns::interface::RowWriteServicePort::gather(
             writer, source, numbers, order,
         );
     }
@@ -87,7 +91,7 @@ fn bind_recipe(
     Ok(crate::kernels::concepts::recipe::types::BoundOperation::Columns(mappings.into()))
 }
 
-impl<Owner: OperationInstruments> UnionKernel for Owner {
+impl<Owner: ObservationServicePort> UnionKernelServicePort for Owner {
     /// Append both inputs in encounter order and deduplicate complete rows in the store.
     fn union<S>(
         &self,

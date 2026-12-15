@@ -57,8 +57,8 @@ pub(super) fn fits(
     Ok(LineFit::Within)
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::FitsRenderedKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::FitsRenderedKernelServicePort for Owner
 {
     type Arguments = FitsRenderedArguments;
     /// Render each row at its source position and forward rows within the configured display width.
@@ -68,7 +68,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         resources: &mut impl Resources,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer()

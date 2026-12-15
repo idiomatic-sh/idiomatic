@@ -78,7 +78,7 @@ fn orders_symbols_lexically_and_numbers_signed() {
 
 #[test]
 fn merge_keys_rejects_duplicate_orders_before_emitting_from_either_input() {
-    use super::interface::OrderedMerge as _;
+    use super::interface::OrderedMatchKeysServicePort as _;
     use crate::operator_catalog::collections::operators::ordered_match::types::OrderedKey;
     let kit = instrumentation::recording::Recorder::default();
     let owner =

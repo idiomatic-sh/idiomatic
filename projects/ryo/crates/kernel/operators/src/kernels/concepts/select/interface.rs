@@ -6,7 +6,7 @@ use crate::steps::types::PlanNodeId;
 use ryo_table::table::schema::Shape;
 
 /// Planning decision made once when binding a selection.
-pub(crate) trait SelectionPlanning {
+pub(crate) trait SelectServicePort {
     /// Assemble a bound `Selection` from its bound condition, values, and deferred pattern fault.
     fn build_selection(
         &self,

@@ -1524,8 +1524,8 @@ pub(crate) fn single_source_candidate(
     }
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::CandidatePlanning for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::interface::SelectExecutionServicePort for Owner
 {
     fn plan_candidates(&self, condition: &Scalar, sources: Count) -> Candidates {
         use instrumentation::Instruments as _;

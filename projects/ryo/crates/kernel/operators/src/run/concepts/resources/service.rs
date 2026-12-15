@@ -208,7 +208,7 @@ fn insert_single_bijective(
     Occurrence::Repeated
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
     crate::run::concepts::row_groups::interface::DistinctProjection for Owner
 {
     /// Keep first occurrences in input order. Single-column keys use bijective 64-bit word mixing;
@@ -665,7 +665,7 @@ pub(crate) fn write_numbers(
     keys: &[ryo_table::table::schema::ColumnNumber],
     cursors: &[impl ColumnRead],
     numbers: &[ryo_table::table::types::CellWord],
-    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
 ) {
     let index = |column: ryo_table::table::schema::ColumnNumber| {
         usize::try_from(u32::from(column)).unwrap_or(usize::MAX)

@@ -1,19 +1,19 @@
 //! Row- and batch-oriented output sink shared by eager store writers and lazy empty-skipping writers.
 
 /// Select and append complete rows without allocating a row buffer.
-pub(crate) trait FilteredRows {
+pub(crate) trait ColumnsServicePort {
     /// Visit all addressable source rows in order, appending only hits.
     fn copy_matching(
         &self,
         source: &impl ryo_table::stored_read::interface::StoredReadServicePort,
         columns: &[impl ryo_table::column_read::interface::ColumnReadServicePort],
-        writer: &mut impl RowWrite,
+        writer: &mut impl RowWriteServicePort,
         keep: impl FnMut(ryo_table::table::types::RowNumber) -> ryo_table::table::types::RowHit,
     ) -> Result<(), crate::operator_catalog::errors::OperatorFault>;
 }
 
 /// Write rows or gathered/appended batches without taking ownership of column cell vectors.
-pub(crate) trait RowWrite {
+pub(crate) trait RowWriteServicePort {
     /// Append one row of cells.
     fn row(&mut self, cells: &[ryo_table::table::types::CellWord]);
 
@@ -29,7 +29,7 @@ pub(crate) trait RowWrite {
     fn append(&mut self, from: &impl ryo_table::table_columns::interface::TableColumnsServicePort);
 }
 
-impl<W> RowWrite for W
+impl<W> RowWriteServicePort for W
 where
     W: ryo_table::table_write::interface::TableWriteServicePort,
 {

@@ -1,7 +1,7 @@
 //! Catalog and execution behavior for the project operator.
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::collections::operators::interface::ProjectKernel;
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::collections::operators::interface::ProjectKernelServicePort;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::run::concepts::row_groups::interface::DistinctProjection as _;
 use instrumentation::Instruments as _;
 
@@ -43,7 +43,7 @@ fn bind_recipe(
     })
 }
 
-impl<Owner: OperationInstruments> ProjectKernel for Owner {
+impl<Owner: ObservationServicePort> ProjectKernelServicePort for Owner {
     /// Emit the first occurrence of each projection using one store gather in input order.
     fn project<W>(
         &self,
@@ -54,7 +54,7 @@ impl<Owner: OperationInstruments> ProjectKernel for Owner {
         kept: &mut Vec<ryo_table::table::types::RowNumber>,
     ) -> Result<(), OperatorFault>
     where
-        W: crate::operator_catalog::concepts::columns::interface::RowWrite,
+        W: crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     {
         self.operation_observer().measure(
             concat!(module_path!(), stringify!(::project)).into(),

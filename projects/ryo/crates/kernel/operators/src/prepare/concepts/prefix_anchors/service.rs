@@ -686,7 +686,7 @@ pub(crate) fn compute_fingerprint_from_parts(
     hash_fingerprint_tail(&mut hasher, nodes, texts, matchers, node_to_matcher)
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
     super::interface::PrefixDispatch for Owner
 {
     fn build_tree_pattern(&self, chain: &ChainState) -> Option<BuiltPattern> {

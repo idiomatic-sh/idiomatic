@@ -20,12 +20,12 @@ fn number(text: ryo_symbols::lookup::types::TextBytes<'_>) -> Option<NumericValu
 
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem};
 use crate::compare::types::{BoundComparison, BoundPredicate, NumericValue};
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
 pub(super) struct NumericGreaterOrEqualItem<Owner>(pub(super) Owner);
-impl<Owner: OperationInstruments> FunctionsItem for NumericGreaterOrEqualItem<Owner> {
+impl<Owner: ObservationServicePort> FunctionsItem for NumericGreaterOrEqualItem<Owner> {
     const NAME: crate::compare::types::Function =
         crate::compare::types::Function::NumericGreaterOrEqual;
     fn apply(

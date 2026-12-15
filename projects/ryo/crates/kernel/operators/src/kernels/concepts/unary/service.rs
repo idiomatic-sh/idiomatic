@@ -1,22 +1,24 @@
 //! Run single-input operations with the worker’s bound instrumentation.
 use super::types::{UnaryContext, UnaryScratch};
 use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
-use crate::kernels::concepts::unary::interface::UnaryKernels;
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operator_catalog::collections::operators;
-use crate::operator_catalog::collections::operators::interface::CaptureKernel as _;
-use crate::operator_catalog::collections::operators::interface::ProjectKernel as _;
+use crate::operator_catalog::collections::operators::interface::CaptureKernelServicePort as _;
+use crate::operator_catalog::collections::operators::interface::ProjectKernelServicePort as _;
 use crate::operator_catalog::collections::operators::interface::{
-    ClosureKernel as _, CyclesKernel as _, FitsRenderedKernel as _, FollowKernel as _,
-    GroupCountKernel as _, GroupDigestKernel as _, GroupMaxKernel as _, GroupMinKernel as _,
-    GroupOrdinalKernel as _, PrefixesKernel as _, RankKernel as _, SourceMatchesKernel as _,
-    WordsKernel as _,
+    ClosureKernelServicePort as _, CyclesKernelServicePort as _,
+    FitsRenderedKernelServicePort as _, FollowKernelServicePort as _,
+    GroupCountKernelServicePort as _, GroupDigestKernelServicePort as _,
+    GroupMaxKernelServicePort as _, GroupMinKernelServicePort as _,
+    GroupOrdinalKernelServicePort as _, PrefixesKernelServicePort as _, RankKernelServicePort as _,
+    SourceMatchesKernelServicePort as _, WordsKernelServicePort as _,
 };
 use crate::operator_catalog::collections::operators::interface::{
-    ExtendKernel as _, OrderKernel as _, ReplaceKernel as _, SpanBetweenKernel as _,
-    SpanBoundsKernel as _,
+    ExtendKernelServicePort as _, OrderKernelServicePort as _, ReplaceKernelServicePort as _,
+    SpanBetweenKernelServicePort as _, SpanBoundsKernelServicePort as _,
 };
-use crate::operator_catalog::concepts::columns::interface::RowWrite;
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::run::concepts::resources::interface::Resources;
@@ -24,7 +26,7 @@ use crate::run::concepts::writers::service::writer;
 use crate::run::interface::PlanInputs;
 use crate::run::types::RunPhase;
 use instrumentation::Instruments as _;
-use operators::interface::RenderSyntaxKernel as _;
+use operators::interface::RenderSyntaxKernelServicePort as _;
 use ryo_table::{
     table_write::interface::TableWriteServicePort as _,
     worker_tables::interface::WorkerTablesServicePort as Tables,
@@ -124,7 +126,7 @@ where
         let mut out = buffers
             .store
             .write_prefix(prepared, source.width(), source.rows());
-        RowWrite::append(&mut out, source);
+        RowWriteServicePort::append(&mut out, source);
         return Ok(out);
     }
     let room = if matches!(
@@ -185,7 +187,7 @@ fn pattern(
     Ok(pattern)
 }
 
-impl<Owner: OperationInstruments> UnaryKernels for Owner {
+impl<Owner: ObservationServicePort> UnaryServicePort for Owner {
     /// Run `RenderSyntax` over an already-opened source reader and publish its finished table.
     fn run_render<D, S, P, R>(
         &self,
@@ -278,7 +280,7 @@ impl<Owner: OperationInstruments> UnaryKernels for Owner {
         operation: &Call,
         step: &StepRecipe,
         source: &S::Reader<'_>,
-        out: &mut impl RowWrite,
+        out: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault>
     where
         S: Tables,
@@ -356,7 +358,7 @@ impl<Owner: OperationInstruments> UnaryKernels for Owner {
         source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         step: &StepRecipe,
         scratch: &mut UnaryScratch<'_>,
-        writer: &mut impl RowWrite,
+        writer: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         let BoundOperation::Columns(columns) = &step.data else {
             return Err(OperatorFault::Unbound);
@@ -371,7 +373,7 @@ impl<Owner: OperationInstruments> UnaryKernels for Owner {
         step: &StepRecipe,
         source: &impl ryo_table::table_read::interface::TableReadServicePort,
         shape: &ryo_table::table::schema::Shape,
-        out: &mut impl RowWrite,
+        out: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault>
     where
         R: Resources,

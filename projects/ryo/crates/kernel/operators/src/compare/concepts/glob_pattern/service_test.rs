@@ -49,7 +49,7 @@ fn interprets_wildcards_classes_braces_and_escapes() {
 
 #[test]
 fn prepare_pattern_chooses_only_mandatory_literals_and_keeps_original_bytes() {
-    use super::interface::GlobInterpretation as _;
+    use super::interface::GlobPatternServicePort as _;
     let kit = instrumentation::recording::Recorder::default();
     let owner =
         crate::compare::service::ScalarFunctions::new(crate::FunctionItems::all(), kit.clone());

@@ -30,8 +30,8 @@ fn shape(arguments: &GroupDigestArguments, shapes: &[&Shape]) -> Result<Shape, O
 #[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
 struct ValueDigest(u64);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::GroupDigestKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::GroupDigestKernelServicePort for Owner
 {
     type Arguments = GroupDigestArguments;
     /// Hash typed values, sort the distinct hashes, then fold them in deterministic order.
@@ -42,7 +42,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         arguments: &GroupDigestArguments,
         resources: &mut impl Resources,
         file: ryo_table::table::types::CellWord,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer()
@@ -120,7 +120,7 @@ pub(super) fn write_digest(
     keys: &[impl ryo_table::column_read::interface::ColumnReadServicePort],
     digest: ryo_table::table::types::CellWord,
     count: ryo_table::table::types::RowCount,
-    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
 ) {
     groups::write_numbers(
         source,

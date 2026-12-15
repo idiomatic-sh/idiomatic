@@ -266,7 +266,7 @@ fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), crat
 
 #[test]
 fn pair_probe_eligibility_reports_missing_nodes_and_skips_oversized_drivers() {
-    use super::interface::KeyedKernels as _;
+    use super::interface::KeyedServicePort as _;
     use super::schema::ProbeEligibility;
     let kit = instrumentation::recording::Recorder::default();
     let service = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());

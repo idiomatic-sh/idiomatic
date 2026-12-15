@@ -21,8 +21,8 @@ fn shape(arguments: &GroupOrdinalArguments, shapes: &[&Shape]) -> Result<Shape, 
     ))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::GroupOrdinalKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::GroupOrdinalKernelServicePort for Owner
 {
     type Arguments = GroupOrdinalArguments;
     /// For each first distinct row, append the number of distinct rows in its group at a lower order.
@@ -31,7 +31,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         arguments: &GroupOrdinalArguments,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer()

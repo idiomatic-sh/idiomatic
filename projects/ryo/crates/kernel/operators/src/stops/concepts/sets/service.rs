@@ -231,8 +231,8 @@ where
     }
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::KindExclusion for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::interface::SetsServicePort for Owner
 {
     fn excludes_kinds<S>(
         &self,

@@ -31,8 +31,8 @@ fn shape(_: &AxisArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
 
 item!(AxisItem, Axis, AxisArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::AxisKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::AxisKernelServicePort for Owner
 {
     /// Walk a nonempty source over the supplied domain or a native tree domain.
     fn run_axis<T>(

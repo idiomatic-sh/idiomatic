@@ -745,8 +745,8 @@ fn build_program(
 }
 
 impl<
-    Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments
-        + crate::compare::concepts::binding::interface::LiteralBinding,
+    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
+        + crate::compare::concepts::binding::interface::BindingServicePort,
 > super::interface::PrefixCompilation for Owner
 {
     fn compile_program(

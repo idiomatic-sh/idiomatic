@@ -574,8 +574,8 @@ fn drops_join_witness(
     KeyUniqueness::Unique
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::MultiplicityPlanning for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::interface::SelectUniquenessServicePort for Owner
 {
     fn select_multiplicity(
         &self,

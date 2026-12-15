@@ -413,7 +413,7 @@ pub(crate) fn compile_antijoin_union(
     Some(left)
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
     super::interface::UnionRegistration for Owner
 {
     fn register_union_matcher(
@@ -606,7 +606,7 @@ pub(crate) fn compile_project(
 }
 
 use super::interface::PrefixExpansion;
-impl<Owner: crate::compare::concepts::binding::interface::LiteralBinding> PrefixExpansion
+impl<Owner: crate::compare::concepts::binding::interface::BindingServicePort> PrefixExpansion
     for Owner
 {
     fn compile_extend_values(

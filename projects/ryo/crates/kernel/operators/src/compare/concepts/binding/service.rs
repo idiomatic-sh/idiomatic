@@ -366,9 +366,9 @@ fn reduce_list_frame<'a>(
 }
 
 impl<
-    Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments
-        + crate::compare::concepts::binding::interface::LiteralBinding,
-> crate::compare::concepts::select_binding::interface::SelectBinding for Owner
+    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
+        + crate::compare::concepts::binding::interface::BindingServicePort,
+> crate::compare::concepts::select_binding::interface::SelectBindingServicePort for Owner
 {
     fn bind_select_step(
         &self,
@@ -701,7 +701,9 @@ fn finish_stage_expr(
     }
 }
 
-impl<R: crate::run::concepts::resources::interface::Resources> super::interface::ScalarWords for R {
+impl<R: crate::run::concepts::resources::interface::Resources>
+    super::interface::ScalarWordsServicePort for R
+{
     fn path(
         &self,
         file: ryo_table::table::types::CellWord,
@@ -745,7 +747,7 @@ impl<I: instrumentation::Instruments, Words: ryo_symbols::intern::interface::Int
         symbols: &mut ryo_symbols::intern::types::Dictionary,
         admission: &mut Option<Box<OperatorFault>>,
     ) -> Result<Scalar, OperatorFault> {
-        use crate::compare::concepts::glob_matching::interface::GlobBinding as _;
+        use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort as _;
         use crate::compare::types::{AnswerScope, BoundComparison, BoundPredicate, Function};
         let bound = if expression.function == Function::GlobAny
             && let [left, PlanExpression::List(items)] = &*expression.arguments
@@ -936,8 +938,10 @@ impl<I: instrumentation::Instruments, Words: ryo_symbols::intern::interface::Int
     }
 }
 
-use super::interface::ScalarLiterals;
-impl<Owner: crate::compare::concepts::binding::interface::LiteralBinding> ScalarLiterals for Owner {
+use super::interface::ScalarLiteralsServicePort;
+impl<Owner: crate::compare::concepts::binding::interface::BindingServicePort>
+    ScalarLiteralsServicePort for Owner
+{
     fn column<'a>(
         &self,
         column: &ExpressionColumn,
@@ -1203,7 +1207,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 
 #[cfg(test)]
 impl<I, Words: ryo_symbols::intern::interface::InternServicePort>
-    crate::compare::concepts::binding::interface::LiteralBinding for PureBinder<I, Words>
+    crate::compare::concepts::binding::interface::BindingServicePort for PureBinder<I, Words>
 {
     type Words = Words;
     fn literals(&self) -> &Words {

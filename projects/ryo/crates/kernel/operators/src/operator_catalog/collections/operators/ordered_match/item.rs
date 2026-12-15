@@ -18,14 +18,14 @@ fn shape(arguments: &OrderedMatchArguments, shapes: &[&Shape]) -> Result<Shape, 
 }
 
 use super::types::{Input, Pairing};
-use crate::operator_catalog::concepts::columns::interface::RowWrite;
-use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 item!(OrderedMatchItem, OrderedMatch, OrderedMatchArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::OrderedMatchKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::OrderedMatchKernelServicePort for Owner
 {
     type Arguments = OrderedMatchArguments;
     /// Consume later rows once per key in order.
@@ -35,7 +35,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         left: ShapedInput<'_, T>,
         right: ShapedInput<'_, T>,
         dictionary: &Dictionary,
-        out: &mut impl RowWrite,
+        out: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault>
     where
         T: TableColumns,

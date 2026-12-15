@@ -11,7 +11,7 @@ use crate::run::concepts::resources::interface::Resources;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Run set operators against the current row store.
-pub(crate) trait SetKernels {
+pub(crate) trait OrderedSetsServicePort {
     /// Combine two or more non-empty inputs with aligned column names in a single deduplicating pass.
     fn union_many<D, S, P, R>(
         &self,

@@ -609,8 +609,8 @@ pub(super) fn run(
 
 item!(WorklistItem, Worklist, WorklistArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::WorklistKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::WorklistKernelServicePort for Owner
 {
     type Arguments = WorklistArguments;
     type Scratch = WorkQueue;

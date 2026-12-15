@@ -2,7 +2,7 @@
 
 use super::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
 use super::types::{MatcherEvalStatus, PrefixEpoch, PrefixKindDispatch, PrefixScratch};
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix::types::{PrefixFingerprint, PrefixMatcherId};
@@ -233,7 +233,7 @@ pub struct PrefixService<I, T> {
 }
 
 impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    OperationInstruments for PrefixService<I, T>
+    ObservationServicePort for PrefixService<I, T>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
@@ -372,7 +372,7 @@ pub(crate) fn clear_request(scratch: &mut PrefixScratch) {
     scratch.dispatch_cache = PrefixKindDispatch::default();
 }
 
-impl<Owner: OperationInstruments> PrefixExecution for Owner {
+impl<Owner: ObservationServicePort> PrefixExecution for Owner {
     /// O(1) stop check returning `Presence::Present` iff `node` is proved empty by `PrefixScratch`.
     /// For deferred `Pending*` tree patterns with tiny anchors (`<= LAZY_STOP_ANCHOR_LIMIT`), evaluates
     /// lazily on demand and caches the result so dead rules short-circuit inside `StopsService`.

@@ -1,5 +1,5 @@
 //! Verify flat compiled predicates and projections match exact scalar and null semantics.
-use super::interface::ProjectionBinding as _;
+use super::interface::FlatEvalServicePort as _;
 use super::schema::{FlatCheck, FlatProj, FlatVerdict};
 use super::service::{compile_checks, eval_checks, eval_proj};
 use crate::compare::schema::ScalarCell;

@@ -1,7 +1,7 @@
 //! Bind public graph inputs to their shapes, consumers, and admission faults.
 use crate::kernels::concepts::recipe::types::PreparedStep;
 use crate::operator_catalog::collections::operators::interface::OperatorShape;
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::{intern_shape, plan_index};
@@ -367,7 +367,7 @@ fn compute_node_profile(
 }
 
 impl<
-    Owner: OperationInstruments
+    Owner: ObservationServicePort
         + OperatorShape<OperatorCall>
         + crate::prepare::concepts::demands::interface::DemandSummary,
 > super::interface::GraphBinding for Owner

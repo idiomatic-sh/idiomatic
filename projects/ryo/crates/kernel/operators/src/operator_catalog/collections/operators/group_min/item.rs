@@ -20,8 +20,8 @@ fn shape(_: &GroupOrderArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFa
 
 item!(GroupMinItem, GroupMin, GroupOrderArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::GroupMinKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::GroupMinKernelServicePort for Owner
 {
     type Arguments = GroupOrderArguments;
     /// Retain every row tied for the minimum signed order in its group.
@@ -31,7 +31,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         shape: &Shape,
         arguments: &GroupOrderArguments,
         file_domain: crate::operands::types::FileDomain,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer()
@@ -54,7 +54,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         arguments: &GroupOrderArguments,
         order_by: SortDirection,
         file_domain: crate::operands::types::FileDomain,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use crate::operator_catalog::concepts::columns::service::{
             cursors, ordinal, ordinals, row_numbers,

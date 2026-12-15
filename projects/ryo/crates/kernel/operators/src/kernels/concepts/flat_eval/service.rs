@@ -282,8 +282,8 @@ where
     out
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::ProjectionBinding for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::interface::FlatEvalServicePort for Owner
 {
     fn compile_projections<'a, C>(
         &self,

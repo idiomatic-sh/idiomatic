@@ -46,7 +46,7 @@ fn resolves_named_picked_and_sided_columns() {
 
 #[test]
 fn copy_matching_accepts_hits_in_input_order() {
-    use super::interface::FilteredRows as _;
+    use super::interface::ColumnsServicePort as _;
     use crate::test_tables::{TestTable, TestWriter};
     use ryo_table::{table::types::RowHit, table_write::interface::TableWriteServicePort as _};
     let kit = instrumentation::recording::Recorder::default();
@@ -105,7 +105,7 @@ impl StoredRead for Overflow {
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn copy_matching_rejects_unaddressable_rows_before_filtering() {
-    use super::interface::FilteredRows as _;
+    use super::interface::ColumnsServicePort as _;
     use crate::test_tables::{TestTable, TestWriter};
     use ryo_table::table_write::interface::TableWriteServicePort as _;
     let kit = instrumentation::recording::Recorder::default();

@@ -174,7 +174,7 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
 
 #[test]
 fn restrict_source_preserves_order_and_distinguishes_empty_skipped_and_missing() {
-    use super::interface::PartitionRestriction as _;
+    use super::interface::SubgraphServicePort as _;
     use super::schema::PartitionEntry;
     use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
     use crate::test_tables::TestTable;

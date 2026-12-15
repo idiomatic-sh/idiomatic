@@ -11,11 +11,11 @@ use ryo_table::table::{
     types::{CellKind, ShapeColumn},
 };
 
-/// Minimal `ScalarWords` implementation for binding unit tests.
+/// Minimal `ScalarWordsServicePort` implementation for binding unit tests.
 struct TestWords<Words>(ryo_symbols::intern::types::Dictionary, Words);
 
-impl<Words: ryo_symbols::intern::interface::InternServicePort> super::interface::ScalarWords
-    for TestWords<Words>
+impl<Words: ryo_symbols::intern::interface::InternServicePort>
+    super::interface::ScalarWordsServicePort for TestWords<Words>
 {
     fn intern_word(
         &mut self,
@@ -258,7 +258,7 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
 fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
     use super::schema::SelectBindStep;
     use super::service::begin_select;
-    use crate::compare::concepts::select_binding::interface::SelectBinding as _;
+    use crate::compare::concepts::select_binding::interface::SelectBindingServicePort as _;
     use crate::{CountMark, ProbeMark, RowCondition, SelectArguments, SelectedColumns};
     let kit = instrumentation::recording::Recorder::default();
     let kernels =

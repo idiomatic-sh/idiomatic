@@ -15,12 +15,12 @@ fn bind(pattern: crate::compare::types::ScalarText<'_>) -> Result<Regex, Operato
 
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem};
 use crate::compare::types::{BoundComparison, BoundPredicate};
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
 pub(super) struct MatchesItem<Owner>(pub(super) Owner);
-impl<Owner: OperationInstruments> FunctionsItem for MatchesItem<Owner> {
+impl<Owner: ObservationServicePort> FunctionsItem for MatchesItem<Owner> {
     const NAME: crate::compare::types::Function = crate::compare::types::Function::Matches;
     fn apply(&self, input: FunctionInput<'_>) -> Result<FunctionResult, OperatorFault> {
         let FunctionInput::Bind(super::super::interface::PredicateInput::Single(right)) = input

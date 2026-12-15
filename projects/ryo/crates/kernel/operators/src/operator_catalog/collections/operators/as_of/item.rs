@@ -1,7 +1,7 @@
 //! Catalog and execution behavior for the as-of operator.
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::schema::ShapedInput;
-use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
+use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort as _;
 
 use crate::operator_catalog::types::AsOfArguments;
 
@@ -20,8 +20,8 @@ fn shape(arguments: &AsOfArguments, shapes: &[&Shape]) -> Result<Shape, Operator
 
 item!(AsOfItem, AsOf, AsOfArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::AsOfKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::AsOfKernelServicePort for Owner
 {
     type Arguments = AsOfArguments;
     /// Pair each left row with its nearest eligible peers.
@@ -31,7 +31,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         left: ShapedInput<'_, T>,
         right: ShapedInput<'_, T>,
         excluded: Option<&[ryo_table::table::types::CellWord]>,
-        out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault>
     where
         T: ryo_table::table_columns::interface::TableColumnsServicePort,

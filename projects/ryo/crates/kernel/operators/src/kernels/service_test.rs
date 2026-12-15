@@ -221,8 +221,8 @@ mod derived;
 /// Exercise the service itself so earlier shape checks in the frame cannot mask its errors.
 #[test]
 fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
-    use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
-    use crate::kernels::concepts::traversal::interface::TraversalKernels as _;
+    use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+    use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
     use crate::run::concepts::writers::service::ensure_output_slot;
     for (kind, point, shape_fault) in [
         (

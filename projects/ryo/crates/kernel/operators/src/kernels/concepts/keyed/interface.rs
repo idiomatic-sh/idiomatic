@@ -13,7 +13,7 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Evaluate restricted set operations during keyed probing.
-pub(crate) trait KeyedKernels {
+pub(crate) trait KeyedServicePort {
     /// Decide cheaply whether `(target_id, target_col)` merits keyed pushdown for `driver_rows`.
     fn pair_probe_eligibility<S>(
         &self,

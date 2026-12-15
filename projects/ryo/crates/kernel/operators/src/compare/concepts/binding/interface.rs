@@ -3,7 +3,7 @@ use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::CellWord;
 
 /// Worker data read or written while evaluating a scalar expression.
-pub(crate) trait ScalarWords {
+pub(crate) trait ScalarWordsServicePort {
     /// Read the current file's path bytes.
     fn path(&self, file: CellWord) -> TextBytes<'_>;
     /// Retain a spelling in the worker dictionary.
@@ -13,7 +13,7 @@ pub(crate) trait ScalarWords {
 }
 
 /// Word operations selected by the owner at construction.
-pub(crate) trait LiteralBinding {
+pub(crate) trait BindingServicePort {
     /// Dictionary service for binding and lookup.
     type Words: ryo_symbols::intern::interface::InternServicePort;
     /// Borrow the service installed on the owner.
@@ -21,7 +21,7 @@ pub(crate) trait LiteralBinding {
 }
 
 /// Bind the literal values encountered while traversing an expression.
-pub(crate) trait ScalarLiterals {
+pub(crate) trait ScalarLiteralsServicePort {
     /// Resolve a qualified column, or preserve an unqualified literal name.
     fn column<'a>(
         &self,

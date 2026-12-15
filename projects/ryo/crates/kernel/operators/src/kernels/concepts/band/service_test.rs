@@ -682,7 +682,7 @@ fn cross_file_asymmetric_everypiece_equijoin_scans_large_partner_without_rows_of
 
 #[test]
 fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
-    use super::interface::PairKernel as _;
+    use super::interface::BandServicePort as _;
     use super::schema::{BandHandled, PairContext, PairPhase};
     use crate::OperatorFault;
     use crate::compare::types::Scalar;

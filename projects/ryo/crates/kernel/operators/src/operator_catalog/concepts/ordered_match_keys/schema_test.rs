@@ -1,7 +1,7 @@
 //! Verify the historical partition hash and physical-column ordering.
 use super::schema::Key;
 use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
-use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
+use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort as _;
 use crate::test_tables::{PORTS, Store, TestWriter};
 use crate::test_tables::{PortCall, TestTable};
 use crate::{OutputColumn, Side};

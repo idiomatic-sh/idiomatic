@@ -226,7 +226,7 @@ where
     None
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
     super::interface::InputResolution for Owner
 {
     fn resolve_input<'p, 't, D, S, P, R>(

@@ -7,12 +7,12 @@ pub(super) fn make(
 }
 
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem};
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
 pub(super) struct LowerItem<Owner>(pub(super) Owner);
-impl<Owner: OperationInstruments> FunctionsItem for LowerItem<Owner> {
+impl<Owner: ObservationServicePort> FunctionsItem for LowerItem<Owner> {
     const NAME: crate::compare::types::Function = crate::compare::types::Function::Lower;
     fn apply(
         &self,

@@ -22,8 +22,8 @@ fn shape(arguments: &SpanBoundsArguments, shapes: &[&Shape]) -> Result<Shape, Op
     ))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::SpanBoundsKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::SpanBoundsKernelServicePort for Owner
 {
     type Arguments = SpanBoundsArguments;
     /// Append both endpoints; splitting a stored span does not need the original file.

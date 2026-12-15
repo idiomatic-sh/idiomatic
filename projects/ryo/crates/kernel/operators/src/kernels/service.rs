@@ -1,9 +1,9 @@
 // ignore: idiomatic.arch/file-length - KernelsService owns all inherent &self methods using its injected compare and instruments collaborators in one module (clippy::multiple_inherent_impl forbids splitting inherent impls across files)
 //! Invoke the selected operator implementation over bound schemas and worker tables.
 use crate::compare::collections::functions::interface::{
-    FunctionKind, KernelBinding, PredicateMode, ScalarBindings, ScalarFamily,
+    FunctionKind, KernelBindingServicePort, PredicateMode, ScalarBindings, ScalarFamily,
 };
-use crate::compare::concepts::binding::interface::ScalarWords;
+use crate::compare::concepts::binding::interface::ScalarWordsServicePort;
 use crate::compare::interface::{
     Compare, ScalarDispatchServicePort as _, ScalarSelectionServicePort,
 };
@@ -15,36 +15,36 @@ use crate::compare::service::{
 use crate::compare::types::{
     BoundComparison, Function, LiteralText, Membership, PredicateOutcome, Scalar,
 };
-use crate::kernels::concepts::band::interface::PairKernel as _;
+use crate::kernels::concepts::band::interface::BandServicePort as _;
 use crate::kernels::concepts::binding::interface::KernelPrepare;
-use crate::kernels::concepts::execute::interface::StandardKernels as _;
+use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
 use crate::kernels::concepts::execute::schema::{
     AntiPhase, KernelDispatch, KernelProgress, KernelState, PairProbeState, PrimaryCount, PullKind,
 };
 use crate::kernels::concepts::execute::service::{self as execute, check_step_ready};
-use crate::kernels::concepts::flat_eval::interface::ProjectionBinding as _;
-use crate::kernels::concepts::keyed::interface::KeyedKernels as _;
+use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort as _;
+use crate::kernels::concepts::keyed::interface::KeyedServicePort as _;
 use crate::kernels::concepts::keyed::schema::{
     Form, NullKeyPolicy, PairProbePhase, PendingPairFrame, ProbeTarget, RestrictedTarget,
     SelectProbe,
 };
 use crate::kernels::concepts::keyed::service as keyed;
-use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
+use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, StepRecipe};
 use crate::kernels::concepts::select::service as select_kernel;
-use crate::kernels::concepts::select_order::interface::PairedOrder as _;
+use crate::kernels::concepts::select_order::interface::SelectOrderServicePort as _;
 use crate::kernels::concepts::select_order::service as select_order;
-use crate::kernels::concepts::unary::interface::UnaryKernels as _;
+use crate::kernels::concepts::unary::interface::UnaryServicePort as _;
 use crate::kernels::interface::Kernels;
 use crate::kernels::types::{Evaluation, KernelRun, Replacements, Swapped};
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::interface::{
-    BaseKernel as _, SelectKernel as _,
+    BaseKernelServicePort as _, SelectKernelServicePort as _,
 };
 use crate::operator_catalog::collections::operators::select::types::Selection;
-use crate::operator_catalog::concepts::columns::interface::RowWrite as _;
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments as _;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::concepts::select_execution::service::{
     next_candidate, open_candidates_with_reach,
 };
@@ -74,7 +74,7 @@ use crate::steps::types::PlanNodeId;
 use crate::steps::types::SourceOrdinal;
 use crate::stops::interface::Stops;
 use instrumentation::Instruments;
-use operators::interface::{OperatorBindings, OperatorRecipe};
+use operators::interface::{OperatorBindings, OperatorRecipeServicePort};
 use ryo_table::{
     column_read::interface::ColumnReadServicePort as ColumnRead,
     stored_read::interface::StoredReadServicePort as _,
@@ -125,7 +125,7 @@ impl<
     Words: ryo_symbols::intern::interface::InternServicePort,
     Ops: OperatorBindings<OperatorCall>,
     Fns,
-> OperatorRecipe<OperatorCall> for KernelsService<C, I, Words, Ops, Fns>
+> OperatorRecipeServicePort<OperatorCall> for KernelsService<C, I, Words, Ops, Fns>
 {
     fn bind_item(
         &self,
@@ -170,7 +170,7 @@ impl<
     }
 }
 impl<C, I: Instruments, Words, Ops, Fns: ScalarSelectionServicePort>
-    crate::operator_catalog::concepts::observation::interface::OperationInstruments
+    crate::operator_catalog::concepts::observation::interface::ObservationServicePort
     for KernelsService<C, I, Words, Ops, Fns>
 {
     type Kit = I;
@@ -470,7 +470,9 @@ impl<C, I, Words, Ops, Fns> ScalarFamily for KernelsService<C, I, Words, Ops, Fn
     type Selection = Fns;
 }
 
-impl<C: Compare, I, Words, Ops, Fns> KernelBinding for KernelsService<C, I, Words, Ops, Fns> {
+impl<C: Compare, I, Words, Ops, Fns> KernelBindingServicePort
+    for KernelsService<C, I, Words, Ops, Fns>
+{
     fn bind(
         &self,
         function: Function,
@@ -639,7 +641,7 @@ impl<
         columns: &[Vec<Col>],
         rows: &[RowNumber],
         answers: &mut crate::compare::types::AnswerBank,
-        res: &mut impl ScalarWords,
+        res: &mut impl ScalarWordsServicePort,
     ) -> Result<ScalarCell, OperatorFault>
     where
         Col: ColumnRead,
@@ -744,7 +746,7 @@ impl<
         left: ScalarCell,
         right: ScalarCell,
         answers: &mut crate::compare::types::AnswerBank,
-        res: &mut impl ScalarWords,
+        res: &mut impl ScalarWordsServicePort,
     ) -> Result<ScalarCell, OperatorFault> {
         let Some(slot) =
             crate::compare::service::lookup_dynamic_pattern_slot(function, right, answers, res)
@@ -1827,7 +1829,7 @@ impl<
         P: PlanInputs<Store>,
         R: Resources,
     {
-        use crate::kernels::concepts::subgraph::interface::PartitionRestriction as _;
+        use crate::kernels::concepts::subgraph::interface::SubgraphServicePort as _;
         use crate::kernels::concepts::subgraph::schema::SlotAvailability;
         use crate::kernels::concepts::subgraph::service::subgraph_slots_availability;
         use crate::prepare::types::StepScope;
@@ -2892,7 +2894,7 @@ where
 }
 
 impl<C, I, Ops, Fns, Words: ryo_symbols::intern::interface::InternServicePort>
-    crate::compare::concepts::binding::interface::LiteralBinding
+    crate::compare::concepts::binding::interface::BindingServicePort
     for KernelsService<C, I, Words, Ops, Fns>
 {
     type Words = Words;

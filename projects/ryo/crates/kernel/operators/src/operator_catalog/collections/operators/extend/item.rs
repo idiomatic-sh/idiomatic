@@ -34,8 +34,8 @@ fn shape(arguments: &ExtendArguments, shapes: &[&Shape]) -> Result<Shape, Operat
     ))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::ExtendKernel for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::super::interface::ExtendKernelServicePort for Owner
 {
     type Arguments = ExtendArguments;
     /// Append authored constants to the existing row columns.

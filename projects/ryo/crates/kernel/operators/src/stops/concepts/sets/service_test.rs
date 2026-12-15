@@ -56,7 +56,7 @@ fn physical_column_maps_projected_and_identity_columns() {
 
 #[test]
 fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
-    use super::interface::KindExclusion as _;
+    use super::interface::SetsServicePort as _;
     use crate::compare::types::Scalar;
     use crate::test_tables::TestTable;
     use crate::{

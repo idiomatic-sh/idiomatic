@@ -4,7 +4,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::table::types::RowNumber;
 
 /// Pair strictly later rows of each key, consuming each right-side row at most once.
-pub(crate) trait OrderedMerge {
+pub(crate) trait OrderedMatchKeysServicePort {
     /// Merge rows in semantic key and signed order, consuming each right-hand row at most once.
     fn merge_keys<K>(
         &self,

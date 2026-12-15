@@ -3,13 +3,13 @@ use super::schema::{
     AntiStep, Form, PairEquijoinColumns, PairTarget, PendingAnti, PendingPairFrame,
     ProbeEligibility, ProbeTarget, RestrictedTarget, SelectedKey,
 };
-use crate::kernels::concepts::keyed::interface::KeyedKernels;
-use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
+use crate::kernels::concepts::keyed::interface::KeyedServicePort;
+use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::operands::types::CountMark;
-use crate::operator_catalog::collections::operators::interface::AntijoinKernel as _;
-use crate::operator_catalog::collections::operators::interface::UnionKernel as _;
+use crate::operator_catalog::collections::operators::interface::AntijoinKernelServicePort as _;
+use crate::operator_catalog::collections::operators::interface::UnionKernelServicePort as _;
 use crate::operator_catalog::collections::operators::select;
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::OperatorCall;
@@ -487,7 +487,7 @@ pub(crate) fn release_pending_pairs<S>(
     }
 }
 
-impl<Owner: OperationInstruments> KeyedKernels for Owner {
+impl<Owner: ObservationServicePort> KeyedServicePort for Owner {
     fn pair_probe_eligibility<S>(
         &self,
         program: &PreparedProgram,
