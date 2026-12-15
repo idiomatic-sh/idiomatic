@@ -426,7 +426,7 @@ fn check_source_reader() {
         parser.clone(),
         ryo_language::testing::dictionaries::factory::new(parser.clone()),
     );
-    let targets = crate::factory::build_targets(parser.clone(), view.clone());
+    let targets = crate::fixtures::contracts::targets(parser.clone(), view.clone());
     let plain = super::factory::new(
         parser.clone(),
         ryo_language::LosslessTreesService,

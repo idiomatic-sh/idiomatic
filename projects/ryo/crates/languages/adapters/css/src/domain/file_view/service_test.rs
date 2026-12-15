@@ -192,10 +192,11 @@ fn succeeds() {
     check(&super::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        |file, at| {
+        701_u64,
+        |expected, file, at| {
             assert_eq!(file, FileId::from(0_u32));
             assert_eq!(at, Position::from(1_u32));
-            ryo_language::NodeId::from(701_u64)
+            ryo_language::NodeId::from(*expected)
         },
     ));
 }

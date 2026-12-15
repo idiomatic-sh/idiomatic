@@ -156,7 +156,12 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
         parser_probe.clone(),
         |reason| ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason),
     );
-    let adapter = crate::factory::build_syntax(storage.clone(), view, targets);
+    let adapter = crate::outbound::syntax::adapters::cssparser::factory::new(
+        storage.clone(),
+        ryo_language::SourceTextService::owned(storage.clone()),
+        view,
+        targets,
+    );
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
         storage.clone(),
     ));
@@ -236,9 +241,9 @@ fn subject(service: &impl WalkedTargetsServicePort<QuietKit>, input: Input) -> V
 }
 
 /// Offset the encoded node so the default production codec cannot satisfy the expectation.
-fn numbered(file: FileId, at: ryo_language::Position) -> ryo_language::NodeId {
+fn numbered(base: u64, file: FileId, at: ryo_language::Position) -> ryo_language::NodeId {
     assert_eq!(file, FileId::from(0_u32));
-    ryo_language::NodeId::from(700_u64 + u64::from(u32::from(at)))
+    ryo_language::NodeId::from(base + u64::from(u32::from(at)))
 }
 
 /// Return a distinctive symbol for the binding supplied by the worker.
@@ -256,7 +261,8 @@ fn succeeds() {
     let view = crate::domain::file_view::factory::new(
         probe.clone(),
         ryo_language::testing::dictionaries::factory::new(probe.clone()),
-        numbered,
+        700_u64,
+        |base, file, at| numbered(*base, file, at),
     );
     check(
         &super::factory::new(Probe::clone(&probe), view, probe.clone(), binding),
@@ -266,7 +272,7 @@ fn succeeds() {
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
     );
-    let standard = crate::factory::build_targets(QuietKit, plain_view.clone());
+    let standard = crate::fixtures::contracts::targets(QuietKit, plain_view.clone());
     let observed = super::factory::new(QuietKit, plain_view, probe.clone(), |reason| {
         ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason)
     });

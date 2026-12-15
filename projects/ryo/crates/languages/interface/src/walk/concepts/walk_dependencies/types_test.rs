@@ -19,7 +19,10 @@ fn standalone_input_preserves_its_recorder() {
             instruments,
             crate::testing::dictionaries::factory::new(instruments),
         ),
-        relations: crate::DecodedService,
+        relations: super::types::TargetRoles {
+            targets: crate::TargetsService,
+            unknown_symbol: |reason| crate::Terms::unknown_symbol(&crate::TermsService, reason),
+        },
     };
     let text = inputs
         .source

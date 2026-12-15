@@ -38,3 +38,12 @@ pub struct TextRoles<W, L, C, S, D, R> {
     /// Additional relation-specific services.
     pub relations: R,
 }
+
+/// Target policies shared by a parser and its reference readers.
+#[derive(Clone, Debug)]
+pub struct TargetRoles<T, S> {
+    /// Resolve a written path against its source file.
+    pub targets: T,
+    /// Encode an unknown symbol for an unbound import.
+    pub unknown_symbol: S,
+}

@@ -43,11 +43,16 @@ fn check_item_contracts(
 #[test]
 fn sibling_selection_fails() {
     let mut cases = support::relations::item_fixtures();
+    let reference = cases
+        .iter()
+        .find(|case| case.expected.relation == "reference")
+        .expect("reference fixture")
+        .relation;
     let comment = cases
         .iter_mut()
-        .find(|case| case.relation == ryo_language::Relation::Comment)
+        .find(|case| case.expected.relation == "comment")
         .expect("comment fixture");
-    comment.relation = ryo_language::Relation::Reference;
+    comment.relation = reference;
     let failure = check_item_contracts(cases).expect_err("sibling fill");
     assert!(
         failure
@@ -63,7 +68,7 @@ fn same_member_in_another_provider_fails() {
     use ryo_replay::rows::{RowProvider as _, check_item_contracts};
     let comment = support::relations::item_fixtures()
         .into_iter()
-        .find(|case| case.relation == ryo_language::Relation::Comment)
+        .find(|case| case.expected.relation == "comment")
         .expect("comment fixture");
     let failure = check_item_contracts(
         vec![comment],

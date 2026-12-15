@@ -232,25 +232,35 @@ impl<W: WalkProviderServicePort> ryo_language::ParsedVisitServicePort<W> for NoV
 /// The production walk must balance its syntax measurement before forwarding the error.
 fn failed_parse() -> Result<bool, WalkError> {
     let point = PointProbe::new("css.walk.syntax");
-    let view = crate::fixtures::contracts::view(
-        point.worker(),
-        ryo_language::testing::dictionaries::factory::new(point.worker()),
-    );
-    let targets = crate::factory::build_targets(point.worker(), view.clone());
-    let readers = crate::factory::build_readers(
-        point.worker(),
-        ryo_language::testing::dictionaries::factory::new(point.worker()),
-        view.clone(),
-        targets,
-    );
     let calls = Arc::new(AtomicUsize::new(0));
+    let words = ryo_language::testing::dictionaries::factory::new(point.worker());
+    let trees = ryo_language::testing::trees::factory::new(point.worker());
     let worker = super::factory::new(
         point.worker(),
-        FailingSyntax(Arc::clone(&calls)),
-        crate::domain::language::factory::new(point.worker()),
-        crate::fixtures::contracts::grammar(point.worker()),
-        view,
-        super::readers::fills::factory::new(point.worker(), readers),
+        ryo_language::WalkParts {
+            roles: ryo_language::TextRoles {
+                dictionaries: words.clone(),
+                lookup: ryo_language::FileTrees::lookup(&trees).clone(),
+                cells: ryo_language::CellsService,
+                source: ryo_language::SourceTextService::owned(point.worker()),
+                diagnostics: ryo_language::DiagnosticRowsService::new(point.worker(), words),
+                relations: ryo_language::TargetRoles {
+                    targets: ryo_language::TargetsService,
+                    unknown_symbol: |reason| {
+                        ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason)
+                    },
+                },
+            },
+            constructors: (
+                |_, _, _, _| FailingSyntax(Arc::clone(&calls)),
+                crate::domain::language::factory::new,
+                crate::domain::syntax::factory::new,
+                super::readers::fills::factory::new,
+                crate::domain::file_view::factory::new,
+                crate::domain::walked_targets::factory::new,
+                crate::factory::build_readers,
+            ),
+        },
     );
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
         point.storage(),
