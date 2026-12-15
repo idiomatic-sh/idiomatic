@@ -42,7 +42,7 @@ Generalize by default. Write each asset for every instance of the design, even w
 
 **Check the selection.** Validation filters match substrings of `<package>/<kind>/<name>@<version>`. In Ryo, `tm validate spec/language@` selects only that spec. Add `spec/language-crate@` for its parent. Check version counts and use full IDs to disambiguate. Report cached proofs (“kept from an earlier run”) separately from fresh ones.
 
-**Select packages before compiling.** For one crate run `cargo nextest run --locked --all-features --no-tests=fail -p <package>`. Add `-E` for one test. Run changed doctests with `cargo test --locked --all-features -p <package> --doc`. In Ryo, `asymptote check --tool test-language/<language>` already selects one package. Check the manifest before assuming a tool is cheap. Ryo’s `test-cli` and `test-core` use `--workspace -E`, which still builds unrelated test binaries.
+**Select packages before compiling.** For one crate run `cargo nextest run --locked --all-features --no-tests=fail -p <package>`. Add `-E` for one test. Run the package’s doctests with `cargo test --locked --all-features -p <package> --doc`. In Ryo, `asymptote check --tool test-language/<language>` already selects one package. Check the manifest before assuming a tool is cheap. Ryo’s `test-cli` and `test-core` use `--workspace -E`, which still builds unrelated test binaries.
 
 **Keep the integration check.** A package build can resolve different Cargo features even when Nextest selects identical tests. Use the focused result for feedback. Run the configured Asymptote checks on the integrated snapshot before claiming coverage.
 
