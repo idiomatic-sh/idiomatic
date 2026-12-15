@@ -19,9 +19,12 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// Pinned standard-library output under the fixtures directory.
+const STANDARD: &str = "standard";
+
 /// What a row reads.
 #[derive(Clone, Copy, Debug)]
-enum Given {
+enum Input {
     /// The elements of a file, one line each: how deep, its kind and the bytes it spans.
     Outline(&'static [u8]),
     /// Whether the kinds of the elements of a file, white space left out, hold the kinds in a row, in order.
@@ -43,8 +46,6 @@ enum Given {
     Refused,
 }
 
-/// Case input type.
-type Input = Given;
 /// Case value type.
 type Value = Seen;
 /// Case failure type.
@@ -185,7 +186,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_function_is_a_func_decl_over_a_func_type_that_starts_at_func"),
         word: Word::Succeeds,
-        input: || Given::Outline(b"package p\nfunc f(a int) {}\n"),
+        input: || Input::Outline(b"package p\nfunc f(a int) {}\n"),
         expect: Expect::Value(Seen::Outline(
             "file 0..27 |  package-token 0..7 |  whitespace 7..8 |  ident 8..9 |   ident-token 8..9 |  whitespace 9..10 |  func-decl 10..26 |   func-type 10..23 |    func 10..14 |    whitespace 14..15 |    ident 15..16 |     ident-token 15..16 |    field-list 16..23 |     lparen 16..17 |     field 17..22 |      ident 17..18 |       ident-token 17..18 |      whitespace 18..19 |      ident 19..22 |       ident-token 19..22 |     rparen 22..23 |   whitespace 23..24 |   block-stmt 24..26 |    lbrace 24..25 |    rbrace 25..26 |  whitespace 26..27",
         )),
@@ -194,7 +195,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("the_tokens_of_a_file_spell_it"),
         word: Word::Succeeds,
         input: || {
-            Given::Spell(&[
+            Input::Spell(&[
                 b"package p\n\n// c\nfunc f() { return }\n",
                 b"package p\nvar a = `r\r\nw`\n",
                 b"",
@@ -209,7 +210,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_byte_order_mark_is_white_space"),
         word: Word::Succeeds,
-        input: || Given::Outline(b"\xef\xbb\xbfpackage p\n"),
+        input: || Input::Outline(b"\xef\xbb\xbfpackage p\n"),
         expect: Expect::Value(Seen::Outline(
             "file 0..13 |  whitespace 0..3 |  package-token 3..10 |  whitespace 10..11 |  ident 11..12 |   ident-token 11..12 |  whitespace 12..13",
         )),
@@ -217,7 +218,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("bytes_that_are_not_utf8_are_an_error_token_and_a_report"),
         word: Word::Succeeds,
-        input: || Given::Outline(b"package p\n\xff\xfe"),
+        input: || Input::Outline(b"package p\n\xff\xfe"),
         expect: Expect::Value(Seen::Outline(
             "file 0..12 |  package-token 0..7 |  whitespace 7..8 |  ident 8..9 |   ident-token 8..9 |  whitespace 9..10 |  error 10..12",
         )),
@@ -225,32 +226,32 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("bytes_that_are_not_utf8_are_reported_once"),
         word: Word::Succeeds,
-        input: || Given::Diagnoses(b"package p\n\xff\xfe"),
+        input: || Input::Diagnoses(b"package p\n\xff\xfe"),
         expect: Expect::Value(Seen::Diagnoses(1)),
     },
     Case {
         name: CaseName("a_file_that_is_well_formed_has_nothing_reported"),
         word: Word::Succeeds,
-        input: || Given::Diagnoses(b"package p\nfunc f() {}\n"),
+        input: || Input::Diagnoses(b"package p\nfunc f() {}\n"),
         expect: Expect::Value(Seen::Diagnoses(0)),
     },
     Case {
         name: CaseName("a_file_that_is_broken_still_has_its_tree_and_a_report"),
         word: Word::Succeeds,
-        input: || Given::Diagnoses(b"package p\nfunc f( {\n"),
+        input: || Input::Diagnoses(b"package p\nfunc f( {\n"),
         expect: Expect::Value(Seen::Diagnoses(1)),
     },
     Case {
         name: CaseName("reading_a_file_twice_gives_the_same_tree"),
         word: Word::Succeeds,
-        input: || Given::Twice(b"package p\n\nfunc f() { x := []int{1, 2}; _ = x }\n"),
+        input: || Input::Twice(b"package p\n\nfunc f() { x := []int{1, 2}; _ = x }\n"),
         expect: Expect::Value(Seen::Same(true)),
     },
     Case {
         name: CaseName("a_group_of_parameters_that_share_a_type_is_one_field_however_long"),
         word: Word::Succeeds,
         input: || {
-            Given::Count(
+            Input::Count(
                 b"package p\nfunc f(a, b, c, d, e, f, g, h, i, j, k, l *byte) {}\n",
                 "field",
             )
@@ -261,7 +262,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_declaration_after_a_label_is_a_statement"),
         word: Word::Succeeds,
         input: || {
-            Given::Holds(
+            Input::Holds(
                 b"package p\nfunc f() {\nL:\n\tvar a int\n}\n",
                 "labeled-stmt ident ident-token colon decl-stmt gen-decl",
             )
@@ -272,7 +273,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("the_star_of_a_conversion_to_a_pointer_is_the_star_of_the_conversion"),
         word: Word::Succeeds,
         input: || {
-            Given::Holds(
+            Input::Holds(
                 b"package p\nvar a = *(*[8]byte)(s)\n",
                 "star-expr mul call-expr paren-expr",
             )
@@ -283,7 +284,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_label_with_no_statement_has_the_empty_statement_go_parser_makes"),
         word: Word::Succeeds,
         input: || {
-            Given::Holds(
+            Input::Holds(
                 b"package p\nfunc f() {\nL:\n}\n",
                 "labeled-stmt ident ident-token colon empty-stmt rbrace",
             )
@@ -294,7 +295,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_default_clause_in_a_select_is_a_comm_clause"),
         word: Word::Succeeds,
         input: || {
-            Given::Holds(
+            Input::Holds(
                 b"package p\nfunc f() {\n\tselect {\n\tdefault:\n\t}\n}\n",
                 "select-stmt select block-stmt lbrace comm-clause default",
             )
@@ -305,7 +306,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_type_switch_has_the_assignment_and_the_assertion_go_parser_makes"),
         word: Word::Succeeds,
         input: || {
-            Given::Holds(
+            Input::Holds(
                 b"package p\nfunc f() {\n\tswitch t := x.(type) {\n\t}\n}\n",
                 "type-switch-stmt switch assign-stmt ident ident-token define type-assert-expr",
             )
@@ -316,7 +317,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_tree_that_is_not_go_parsers_is_a_difference"),
         word: Word::Succeeds,
         input: || {
-            Given::Standard(
+            Input::Standard(
                 "package p\n",
                 "tree 0 N file 0 10\ntree 1 T package-token 0 7\n",
             )
@@ -328,7 +329,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("every_pinned_relation_corpus_and_suite_file_has_go_parsers_tree"),
         word: Word::Succeeds,
-        input: || Given::Pinned,
+        input: || Input::Pinned,
         expect: Expect::Value(Seen::Pinned(&[])),
     },
     Case {
@@ -336,7 +337,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             "every_file_go_parser_refuses_and_the_language_does_not_read_to_its_tree_has_a_syntax_error",
         ),
         word: Word::Succeeds,
-        input: || Given::Refused,
+        input: || Input::Refused,
         expect: Expect::Value(Seen::Refused(&[])),
     },
 ];
@@ -344,8 +345,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs one `tree_sitter_go` adapter test scenario.
 fn subject(given: Input) -> Result<Value, Failure> {
     Ok(match given {
-        Given::Outline(bytes) => Seen::Outline(leaked(outline(bytes).join(" | "))),
-        Given::Holds(bytes, window) => {
+        Input::Outline(bytes) => Seen::Outline(leaked(outline(bytes).join(" | "))),
+        Input::Holds(bytes, window) => {
             let window: Vec<&str> = window.split(' ').collect();
             Seen::Holds(
                 kinds(bytes)
@@ -353,18 +354,18 @@ fn subject(given: Input) -> Result<Value, Failure> {
                     .any(|each| each.iter().eq(window.iter())),
             )
         }
-        Given::Count(bytes, kind) => {
+        Input::Count(bytes, kind) => {
             Seen::Count(kinds(bytes).iter().filter(|each| *each == kind).count())
         }
-        Given::Spell(files) => Seen::Spelled(files.iter().all(|bytes| spelled(bytes))),
-        Given::Diagnoses(bytes) => {
+        Input::Spell(files) => Seen::Spelled(files.iter().all(|bytes| spelled(bytes))),
+        Input::Diagnoses(bytes) => {
             Seen::Diagnoses(usize::from(reading::tree_of(bytes).syntax_error_count()))
         }
-        Given::Twice(bytes) => Seen::Same(outline(bytes) == outline(bytes)),
-        Given::Standard(text, block_text) => Seen::Standard(
+        Input::Twice(bytes) => Seen::Same(outline(bytes) == outline(bytes)),
+        Input::Standard(text, block_text) => Seen::Standard(
             walk::differs(&ours(text.as_bytes()), &walk::parsed(block_text)).map(leaked),
         ),
-        Given::Refused => {
+        Input::Refused => {
             let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
             let files = walk::refused_files(&fixtures);
             if files.is_empty() {
@@ -387,9 +388,9 @@ fn subject(given: Input) -> Result<Value, Failure> {
             }
             Seen::Refused(Box::leak(failing.into_boxed_slice()))
         }
-        Given::Pinned => {
+        Input::Pinned => {
             let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-            if !fixtures.join("standard").join("output.txt").is_file() {
+            if !fixtures.join(STANDARD).join("output.txt").is_file() {
                 return Err(());
             }
             let files = walk::pinned(&fixtures);

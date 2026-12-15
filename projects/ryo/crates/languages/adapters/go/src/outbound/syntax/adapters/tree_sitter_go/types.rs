@@ -2,7 +2,7 @@
 use crate::domain::grammar::types::{ByteIndex, Index, Raw};
 use crate::domain::pieces::types::AstPieces;
 use crate::domain::tree_shapes::types::ShapeVisit;
-use ryo_language::{ByteSlice, Offset};
+use ryo_language::{ByteSlice, Count, Offset};
 use tree_sitter::Parser;
 
 /// A spelling the language has no token for: the text the library names an anonymous node by.
@@ -69,7 +69,7 @@ pub(super) struct WriteCursor<'b> {
     /// Where the last token written ends.
     pub end: Offset,
     /// How many bytes of the file the library read.
-    pub readable: ByteIndex,
+    pub readable: Count,
     /// The file's bytes.
     pub bytes: ByteSlice<'b>,
 }
