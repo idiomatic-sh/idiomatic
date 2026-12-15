@@ -497,10 +497,7 @@ pub(crate) fn compute_static_partition_entry(
 impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
     super::interface::SubgraphServicePort for Owner
 {
-    fn precompute_partition_subgraphs(
-        &self,
-        program: &PreparedProgram,
-    ) -> rustc_hash::FxHashMap<PartitionTarget, StaticPartitionEntry> {
+    fn precompute_partition_subgraphs(&self, program: &mut PreparedProgram) {
         use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::precompute_partition_subgraphs)).into();
@@ -521,7 +518,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                 },
             ],
         );
-        entries
+        program.as_mut().partition_subgraphs = entries;
+        propagate_probe_reachability(program);
     }
 }
 
@@ -610,7 +608,7 @@ fn discover_partitions(
 
 /// Propagate `ProbeReachability::HeavyPartition` forward in topological order from heavy closed
 /// partition-keyed subgraphs through pushable two-source `Select` and `Antijoin` operators.
-pub(crate) fn propagate_probe_reachability(program: &mut PreparedProgram) {
+fn propagate_probe_reachability(program: &mut PreparedProgram) {
     use crate::prepare::types::{FaultRisk, ProbeReachability};
     let heavy_roots: Vec<PlanNodeId> = program
         .as_ref()

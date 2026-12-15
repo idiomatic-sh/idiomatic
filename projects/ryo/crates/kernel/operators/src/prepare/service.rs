@@ -1,18 +1,21 @@
 //! Assemble logical graphs and read the immutable results of binding.
 use crate::kernels::concepts::binding::interface::KernelPrepare;
+use crate::kernels::concepts::recipe::types::PreparedStep;
 use crate::operator_catalog::collections::operators::interface::OperatorShape;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::prefix::interface::PrefixServicePort as _;
 use crate::prepare::interface::Prepare;
-use crate::prepare::types::BoundNode;
 use crate::prepare::types::{
     BorrowedPlanLists, BoundSource, DeclaredInput, Gate, InputDemand, LogicalCapacity, LogicalNode,
     LogicalProgram, OwnedDeclaredSource, OwnedLogicalGraph, OwnedLogicalProgram, OwnedPlanInput,
     PlanInput, PlanInputList, PreparedProgram, RuleFault, RuleOrdinal, RuleOutput, StepSummary,
     SubjectScope, TreeInput,
 };
+use crate::prepare::types::{BoundNode, InputNumber, InputSet, Producer, RowFailure};
 use crate::steps::types::PlanNodeId;
+use rustc_hash::FxHashMap;
+use std::sync::Arc;
 
 use ryo_table::table::schema::{ColumnNumber, Shape};
 
@@ -311,7 +314,7 @@ pub fn relation_inputs(
         .zip(&bound.sources)
         .filter_map(|(producer, source)| match (producer, source) {
             (
-                crate::prepare::types::Producer::Relation(rel_input),
+                Producer::Relation(rel_input),
                 BoundSource::Tree { relation, .. } | BoundSource::Catalog { relation, .. },
             ) => Some(crate::prepare::types::DirectRelationInput {
                 input: *rel_input,
@@ -409,9 +412,7 @@ impl<K: KernelPrepare, I: Instruments, Words: ryo_symbols::intern::interface::In
         let mut graph = self.build_graph(logical, symbols)?;
         let admission_faults = self.bind_steps(&mut graph, kind_words, symbols)?;
         self.collect_demands(&mut graph, logical, &admission_faults)?;
-        let partition_subgraphs = self.precompute_partition_subgraphs(&graph);
-        graph.as_mut().partition_subgraphs = partition_subgraphs;
-        crate::prepare::concepts::subgraph::service::propagate_probe_reachability(&mut graph);
+        self.precompute_partition_subgraphs(&mut graph);
         let prefix = self.compile_program(graph.as_ref(), kind_words, symbols);
         graph.as_mut().prefix = prefix;
         Ok(graph)
@@ -423,10 +424,10 @@ impl<K: KernelPrepare, I: Instruments, Words: ryo_symbols::intern::interface::In
         graph: &mut PreparedProgram,
         kind_words: &[CellWord],
         symbols: &mut ryo_symbols::intern::types::Dictionary,
-    ) -> Result<rustc_hash::FxHashMap<PlanNodeId, OperatorFault>, OperatorFault> {
+    ) -> Result<FxHashMap<PlanNodeId, OperatorFault>, OperatorFault> {
         use crate::prepare::concepts::stop_meta::interface::StopMetaServicePort as _;
         graph.as_mut().compile_cache = Some(std::sync::Mutex::default());
-        let mut faults = rustc_hash::FxHashMap::default();
+        let mut faults = FxHashMap::default();
         let outcome = (|| -> Result<(), OperatorFault> {
             for index in 0..graph.as_ref().nodes.len() {
                 let node = graph
@@ -438,11 +439,7 @@ impl<K: KernelPrepare, I: Instruments, Words: ryo_symbols::intern::interface::In
                     .map_err(|_overflow| OperatorFault::WrongOperation)?
                     .into();
                 if !faults.is_empty()
-                    && let Some(fault) =
-                        crate::prepare::concepts::binding::service::inherited_schema_fault(
-                            node, &faults,
-                        )
-                        .cloned()
+                    && let Some(fault) = inherited_schema_fault(node, &faults).cloned()
                 {
                     let _prior = faults.insert(id, fault);
                 }
@@ -453,12 +450,7 @@ impl<K: KernelPrepare, I: Instruments, Words: ryo_symbols::intern::interface::In
                 let result = self
                     .kernels
                     .prepare(graph, id, &shapes, kind_words, symbols);
-                crate::prepare::concepts::binding::service::record_step_result(
-                    graph,
-                    id,
-                    result,
-                    &mut faults,
-                )?;
+                record_step_result(graph, id, result, &mut faults)?;
             }
             Ok(())
         })();
@@ -525,5 +517,104 @@ impl<K, I, Words: ryo_symbols::intern::interface::InternServicePort>
     type Words = Words;
     fn literals(&self) -> &Words {
         &self.dictionaries
+    }
+}
+
+/// Store a prepared kernel step or record its admission fault on the bound node.
+fn record_step_result(
+    graph: &mut PreparedProgram,
+    id: PlanNodeId,
+    result: Result<PreparedStep, OperatorFault>,
+    faults: &mut FxHashMap<PlanNodeId, OperatorFault>,
+) -> Result<(), OperatorFault> {
+    let record = graph
+        .as_mut()
+        .nodes
+        .get_mut(plan_index(id).0)
+        .ok_or(OperatorFault::MissingInput)?;
+    let refusal = match result {
+        Ok(bound) => {
+            let refusal =
+                if let crate::kernels::concepts::recipe::types::BoundOperation::Select(selection) =
+                    &bound.as_ref().data
+                {
+                    selection.admission.as_deref().cloned()
+                } else {
+                    None
+                };
+            record.binding = Some(Arc::new(bound));
+            refusal
+        }
+        Err(fault) => Some(fault),
+    };
+    if let Some(fault) = refusal {
+        if let Some(fault) = schema_fault(&record.call, id, fault) {
+            let _first = faults.entry(id).or_insert(fault);
+        }
+        record.summary.fails = RowFailure::OnRows(InputSet(
+            (0..record.producers.len()).map(InputNumber::from).collect(),
+        ));
+        record.profile.subgraph_may_fault = crate::prepare::types::FaultRisk::MayFault;
+    }
+    Ok(())
+}
+
+/// Follow only the predecessor schemas consulted by the original static operation.
+fn inherited_schema_fault<'a>(
+    node: &BoundNode,
+    faults: &'a FxHashMap<PlanNodeId, OperatorFault>,
+) -> Option<&'a OperatorFault> {
+    use crate::operator_catalog::types::OperatorCall as Call;
+    let fault = |source: &Producer| {
+        if let Producer::Node(id) = source {
+            faults.get(id)
+        } else {
+            None
+        }
+    };
+    if let Call::Difference(set) | Call::Intersection(set) = &node.call {
+        let left = set.written_inputs.0.iter().position(|id| *id == set.left)?;
+        return fault(node.producers.get(left)?);
+    }
+    if matches!(
+        &node.call,
+        Call::Axis(_) | Call::Antijoin(_) | Call::Union(_)
+    ) {
+        return fault(node.producers.first()?);
+    }
+    node.producers.iter().find_map(fault)
+}
+
+/// A select's predicate belongs to its schema in build 139. Keep the authored source ordinals
+/// on the rule diagnostic, independently of a future file's first-ask fault.
+fn schema_fault(
+    call: &OperatorCall,
+    node: PlanNodeId,
+    fault: OperatorFault,
+) -> Option<OperatorFault> {
+    use crate::operator_catalog::types::OperatorCall as Call;
+    match (call, fault) {
+        (Call::Select(select), OperatorFault::InvalidPattern(detail)) => {
+            let crate::operator_catalog::errors::InvalidPatternFault { pattern, reason } = *detail;
+            let index = u32::from(node);
+            let sources = select
+                .sources
+                .iter()
+                .map(|source| usize::from(source.step))
+                .collect::<Vec<_>>();
+            Some(OperatorFault::InvalidPattern(Box::new(
+                crate::operator_catalog::errors::InvalidPatternFault {
+                    pattern,
+                    reason: format!("{} in step {index} over {sources:?}", reason.as_ref()).into(),
+                },
+            )))
+        }
+        (
+            Call::Union(_) | Call::Difference(_) | Call::Intersection(_),
+            fault @ (OperatorFault::NoColumnNamed(_)
+            | OperatorFault::MissingInput
+            | OperatorFault::ShapeMismatch),
+        ) => Some(fault),
+        _ => None,
     }
 }

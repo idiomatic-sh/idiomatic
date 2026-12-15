@@ -1,19 +1,16 @@
 //! Bind public graph inputs to their shapes, consumers, and admission faults.
-use crate::kernels::concepts::recipe::types::PreparedStep;
 use crate::operator_catalog::collections::operators::interface::OperatorShape;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::{intern_shape, plan_index};
 use crate::prepare::types::{
-    BoundNode, BoundSource, Consumers, InputNumber, InputSet, LogicalProgram, NodeProfile,
-    PlanInput, PreparedProgram, Producer, RowFailure,
+    BoundNode, BoundSource, Consumers, LogicalProgram, NodeProfile, PlanInput, PreparedProgram,
+    Producer, RowFailure,
 };
 use crate::steps::types::PlanNodeId;
-use rustc_hash::FxHashMap;
 
 use ryo_table::table::schema::Shape;
-use std::sync::Arc;
 
 /// Translate a borrowed plan source to the owned reference kept by a worker.
 fn producer(source: PlanInput<'_>) -> Producer {
@@ -408,15 +405,15 @@ impl<
                         .copied()
                         .map(|input| source_shape(input, &graph, logical))
                         .collect::<Result<Vec<_>, _>>();
-                    let shape = sources
-                        .as_ref()
-                        .map_err(Clone::clone)
-                        .and_then(|inputs| self.shape_of(node.call, inputs));
-                    let (output, fault) = match shape {
-                        Ok(shape) => (intern_shape(&mut interned_shapes, shape), None),
-                        Err(fault) => (empty_shape.clone(), Some(fault)),
+                    // Retain every resolved input when the call itself fails. A missing
+                    // source instead invalidates the entire input list and its consumers.
+                    let (source_shapes, output, fault) = match sources {
+                        Ok(inputs) => match self.shape_of(node.call, &inputs) {
+                            Ok(shape) => (inputs, intern_shape(&mut interned_shapes, shape), None),
+                            Err(fault) => (inputs, empty_shape.clone(), Some(fault)),
+                        },
+                        Err(fault) => (Vec::new(), empty_shape.clone(), Some(fault)),
                     };
-                    let source_shapes = sources.unwrap_or_default();
                     let summary =
                         self.describe(node.call, &source_shapes, &output, node.scope, symbols);
                     let profile = compute_node_profile(
@@ -676,45 +673,6 @@ fn count_consumers(
     Ok(())
 }
 
-/// Store a prepared kernel step or record its admission fault on the bound node.
-pub(in crate::prepare) fn record_step_result(
-    graph: &mut PreparedProgram,
-    id: PlanNodeId,
-    result: Result<PreparedStep, OperatorFault>,
-    faults: &mut FxHashMap<PlanNodeId, OperatorFault>,
-) -> Result<(), OperatorFault> {
-    let record = graph
-        .as_mut()
-        .nodes
-        .get_mut(plan_index(id).0)
-        .ok_or(OperatorFault::MissingInput)?;
-    let refusal = match result {
-        Ok(bound) => {
-            let refusal =
-                if let crate::kernels::concepts::recipe::types::BoundOperation::Select(selection) =
-                    &bound.as_ref().data
-                {
-                    selection.admission.as_deref().cloned()
-                } else {
-                    None
-                };
-            record.binding = Some(Arc::new(bound));
-            refusal
-        }
-        Err(fault) => Some(fault),
-    };
-    if let Some(fault) = refusal {
-        if let Some(fault) = schema_fault(&record.call, id, fault) {
-            let _first = faults.entry(id).or_insert(fault);
-        }
-        record.summary.fails = RowFailure::OnRows(InputSet(
-            (0..record.producers.len()).map(InputNumber::from).collect(),
-        ));
-        record.profile.subgraph_may_fault = crate::prepare::types::FaultRisk::MayFault;
-    }
-    Ok(())
-}
-
 /// A producer must precede its consumer and every emitted node must exist.
 fn validate_ordinals(logical: &LogicalProgram<'_>) -> Result<(), OperatorFault> {
     if logical
@@ -737,64 +695,4 @@ fn validate_ordinals(logical: &LogicalProgram<'_>) -> Result<(), OperatorFault> 
         return Err(OperatorFault::WrongOperation);
     }
     Ok(())
-}
-
-/// Follow only the predecessor schemas consulted by the original static operation.
-pub(in crate::prepare) fn inherited_schema_fault<'a>(
-    node: &BoundNode,
-    faults: &'a FxHashMap<PlanNodeId, OperatorFault>,
-) -> Option<&'a OperatorFault> {
-    use crate::operator_catalog::types::OperatorCall as Call;
-    let fault = |source: &Producer| {
-        if let Producer::Node(id) = source {
-            faults.get(id)
-        } else {
-            None
-        }
-    };
-    if let Call::Difference(set) | Call::Intersection(set) = &node.call {
-        let left = set.written_inputs.0.iter().position(|id| *id == set.left)?;
-        return fault(node.producers.get(left)?);
-    }
-    if matches!(
-        &node.call,
-        Call::Axis(_) | Call::Antijoin(_) | Call::Union(_)
-    ) {
-        return fault(node.producers.first()?);
-    }
-    node.producers.iter().find_map(fault)
-}
-
-/// A select's predicate belongs to its schema in build 139. Keep the authored source ordinals
-/// on the rule diagnostic, independently of a future file's first-ask fault.
-fn schema_fault(
-    call: &OperatorCall,
-    node: PlanNodeId,
-    fault: OperatorFault,
-) -> Option<OperatorFault> {
-    use crate::operator_catalog::types::OperatorCall as Call;
-    match (call, fault) {
-        (Call::Select(select), OperatorFault::InvalidPattern(detail)) => {
-            let crate::operator_catalog::errors::InvalidPatternFault { pattern, reason } = *detail;
-            let index = u32::from(node);
-            let sources = select
-                .sources
-                .iter()
-                .map(|source| usize::from(source.step))
-                .collect::<Vec<_>>();
-            Some(OperatorFault::InvalidPattern(Box::new(
-                crate::operator_catalog::errors::InvalidPatternFault {
-                    pattern,
-                    reason: format!("{} in step {index} over {sources:?}", reason.as_ref()).into(),
-                },
-            )))
-        }
-        (
-            Call::Union(_) | Call::Difference(_) | Call::Intersection(_),
-            fault @ (OperatorFault::NoColumnNamed(_)
-            | OperatorFault::MissingInput
-            | OperatorFault::ShapeMismatch),
-        ) => Some(fault),
-        _ => None,
-    }
 }
