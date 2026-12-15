@@ -1,4 +1,14 @@
 //! Bind the selected engine component to its caller-supplied inputs.
+//!
+//! Import `selection::interface::SelectionServicePort` to select a product after
+//! `factory::new` binds its inputs. Budget callers now select `.budget()`.
+//! Use `.screen()` with `ScreenParts` and accept the resulting `ScreenServicePort`
+//! where a worker previously named `ScreenService<Env>`. Select the content pass
+//! with `.clauses()`. Configure `.witness_run()` with the row guard from `.probe()`
+//! or another `ProbeServicePort`. A `screen::types::CostInputs` value supplies
+//! the compactor, price policy and recorder for `.cost()`. `Count::from` maps each
+//! `WitnessFamily` to its build 139 rank. Select `.compact()` for the engine's
+//! reachable-instruction compaction and syntax metadata.
 
 use crate::ProbeServicePort;
 use crate::cross_file::interface::RuleBudgetServicePort;
