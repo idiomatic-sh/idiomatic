@@ -1,6 +1,6 @@
 //! Bind Python parsing and catalog readers to one semantic model.
 use super::use_case::{WalkNotes, WalkPorts, WalkProviderService, fixed_names};
-use crate::domain::labels::service::LabelsService;
+
 use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_names::service::ModelNamesService;
 use crate::settings::Settings;
@@ -8,9 +8,6 @@ use crate::types::ModelLookups;
 use crate::types::{PythonSemantics, PythonWalk, SemanticProvider};
 use std::sync::Arc;
 
-/// Concrete projection of the worker graph shared by normal and direct readers.
-type Worker<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y> =
-    WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y>>;
 /// Keep the reader and parser graphs on the same worker and dictionary.
 pub(crate) fn new<
     I,
@@ -55,6 +52,7 @@ pub(crate) fn new<
     ExpressionFactory,
     NodesFactory,
     LabelsFactory,
+    Labels,
     DeclareFactory,
     DefineFactory,
     ResolveFactory,
@@ -98,7 +96,35 @@ pub(crate) fn new<
         ryo_language::TextRoles<Words, Q, C, (), Diag, Settings>,
         Constructors,
     >,
-) -> Worker<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y>
+) -> WalkProviderService<
+    WalkPorts<
+        impl crate::domain::model_view::interface::ParsedModuleServicePort<I>,
+        impl crate::outbound::notes::interface::NotesOutboundPort,
+        I,
+        impl crate::outbound::brace_format::interface::BraceFormatOutboundPort,
+        impl crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort,
+        impl crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort,
+        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+        impl crate::domain::fact_notes::interface::FactNotesServicePort,
+        impl super::readers::fills::interface::FillsServicePort<I>,
+        impl crate::domain::format_syntax::interface::FormatSyntaxServicePort<Nodes = G>
+        + Send
+        + Sync
+        + 'static,
+        impl crate::domain::raw_format::interface::RawFormatServicePort<Nodes = G>
+        + Send
+        + Sync
+        + 'static,
+        impl crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort<
+            Nodes = G,
+        > + Send
+        + Sync
+        + 'static,
+        impl crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
+        impl crate::domain::model_names::interface::NameBatchServicePort,
+        impl ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+    >,
+>
 where
     I: ryo_language::Instruments,
     Words: ryo_language::Dictionaries<Instruments = I>,
@@ -146,14 +172,14 @@ where
     )>,
     ParserFactory: FnOnce(Settings, I, Fields, G, Ann) -> S,
     LanguageFactory: FnOnce(I) -> A,
-    SyntaxFactory: FnOnce(I, C, Q, LabelsService, fn() -> ryo_language::FixedNames) -> Y,
+    SyntaxFactory: FnOnce(I, C, Q, Labels, crate::types::FixedCatalog) -> Y,
     FillsFactory: FnOnce(I, Readers) -> R,
     CodecFactory: FnOnce(I) -> N,
     BraceFactory: FnOnce(Brace, I) -> B,
     PercentFactory: FnOnce(Percent, I) -> F,
     ExpressionFactory: FnOnce(I) -> L,
     NodesFactory: FnOnce() -> G,
-    LabelsFactory: FnOnce() -> LabelsService,
+    LabelsFactory: FnOnce() -> Labels,
     DeclareFactory: FnOnce(
         ModelLexicalService,
         I,
@@ -276,7 +302,7 @@ where
         resolve,
         lookups,
         builder,
-        batch,
+        names_batch,
         origins,
         builtins,
         lexical,
@@ -302,7 +328,7 @@ where
     let nodes = nodes();
     let model = lookups(ModelLexicalService, kit(), declare, define, resolve);
     let builder = builder(&model);
-    let spelling = batch(model.names, dictionaries, kit());
+    let spelling = names_batch(model.names, dictionaries, kit());
     let origin = crate::domain::unresolved_names::service::UnresolvedNamesService;
     let qualification = crate::domain::qualification::service::QualificationService;
     let origins = origins(origin, kit());
@@ -320,22 +346,15 @@ where
     let lexical = Arc::new(lexical(scope, names, nodes, wire, read, vocabulary, kit()));
     let words = || spelling.clone();
     let literals = literals(words(), nodes, kit());
-    let query = lookup.clone();
-    let facts_copy = Arc::clone(&lexical);
-    let grammar = syntax(kit(), cells.clone(), lookup.clone(), labels(), fixed_names);
+    let tree = lookup.clone();
+    let shared = Arc::clone(&lexical);
+    let fixed = fixed_names();
+    let grammar = syntax(kit(), cells.clone(), lookup.clone(), labels(), fixed);
     let layout = layout(nodes, links(kit()), kit());
-    let texts = literals.clone();
-    let items = readers(
-        query,
-        words(),
-        diagnostics,
-        &model,
-        nodes,
-        texts,
-        facts_copy,
-    );
-    let syntax = semantic(words(), nodes, kit());
-    let annotations = annotations(builder.clone(), model.lexical, lexical, syntax, kit());
+    let text = literals.clone();
+    let items = readers(tree, words(), diagnostics, &model, nodes, text, shared);
+    let expressions = semantic(words(), nodes, kit());
+    let annotations = annotations(builder.clone(), model.lexical, lexical, expressions, kit());
     let direct = PythonWalk {
         renderer: renderer(words(), kit()),
         nodes,

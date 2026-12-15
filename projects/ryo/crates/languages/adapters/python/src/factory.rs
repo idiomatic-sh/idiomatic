@@ -221,7 +221,7 @@ where
         cells(),
         lookup.clone(),
         crate::domain::labels::factory::new(),
-        crate::inbound::use_cases::walk::use_case::fixed_names,
+        crate::inbound::use_cases::walk::use_case::fixed_names(),
     );
     let readers = build_readers(
         lookup,

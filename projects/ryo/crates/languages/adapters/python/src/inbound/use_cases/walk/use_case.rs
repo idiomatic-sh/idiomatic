@@ -59,7 +59,7 @@ use ryo_language::{
     ParsedFile, ParsedVisitServicePort, PointName, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest, WordForm,
 };
-use std::collections::HashSet;
+
 use strum::EnumCount as _;
 
 /// Whether `text` is a valid Python identifier (`XID_Start` or `_`, then `XID_Continue`).
@@ -182,7 +182,7 @@ impl Default for PythonWalkScratch {
     /// the same word in every file, so no word is forgotten when a file begins.
     fn default() -> Self {
         let mut file = PythonScratch::default();
-        file.model.words.get_mut().fixed.declared = fixed_names().0;
+        file.model.words.get_mut().fixed.declared = FixedNames::from(fixed_names()).0;
         Self {
             file,
             buffers: FillBuffers::default(),
@@ -594,8 +594,8 @@ where
 const PROVENANCE: &[&str] = &[BUILTIN, LOCAL, UNRESOLVED, AMBIGUOUS];
 
 /// The texts Python's fillers write that are the same in every file: the fixed names of the run.
-pub(crate) fn fixed_names() -> FixedNames {
-    let concepts: [&[&'static str]; 18] = [
+pub(crate) const fn fixed_names() -> crate::types::FixedCatalog {
+    crate::types::FixedCatalog{concepts:&[
         crate::domain::token_links::constants::FIXED_NAMES,
         crate::domain::relations::collections::relations::expression_type::constants::FIXED_NAMES,
         crate::domain::expression_types::constants::FIXED_NAMES,
@@ -614,27 +614,8 @@ pub(crate) fn fixed_names() -> FixedNames {
         crate::inbound::use_cases::walk::readers::brace_format::constants::FIXED_NAMES,
         crate::domain::binding_facts::constants::FIXED_NAMES,
         PROVENANCE,
-    ];
-    let implicit = crate::domain::lexical_facts::constants::FIXED_NAMES;
-    let catalogs = BUILTIN_ATTRIBUTES
-        .iter()
-        .chain(MODULE_GLOBALS)
-        .map(|entry| entry.name);
-    let mut stated = HashSet::new();
-    FixedNames(
-        concepts
-            .into_iter()
-            .chain([implicit])
-            .flatten()
-            .map(|&text| NameText::from(text))
-            .chain(BUILTIN_NAMES.iter().copied())
-            .chain(catalogs)
-            .filter(|name| {
-                let text = <&str>::from(*name);
-                !text.is_empty() && stated.insert(text)
-            })
-            .collect(),
-    )
+        crate::domain::lexical_facts::constants::FIXED_NAMES,
+    ],builtins:BUILTIN_NAMES,catalogs:&[BUILTIN_ATTRIBUTES,MODULE_GLOBALS]}
 }
 
 impl<I: Instruments, M: BuildModel<Instruments = I>, G> SemanticsAccess

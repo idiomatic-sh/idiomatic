@@ -57,8 +57,12 @@ fn subject(_input: Input) -> Value {
 }
 
 /// Select a distinct vocabulary to prove forwarding.
-fn fixed() -> ryo_language::FixedNames {
-    ryo_language::FixedNames(vec![NameText::from("fixture")])
+const fn fixed() -> crate::types::FixedCatalog {
+    crate::types::FixedCatalog {
+        concepts: &[&["fixture", "", "fixture"]],
+        builtins: &[],
+        catalogs: &[],
+    }
 }
 
 /// Check the selected grammar against the independent provider corpus.
@@ -93,7 +97,7 @@ fn check(service: &impl SyntaxServicePort) {
         ))
         .clone(),
         crate::domain::labels::factory::new(),
-        fixed,
+        fixed(),
     );
     let actual = point
         .verify_once(|| reader.token_text(table, text, token))
@@ -134,7 +138,7 @@ fn succeeds() {
         ))
         .clone(),
         crate::domain::labels::factory::new(),
-        fixed,
+        fixed(),
     ));
 
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));

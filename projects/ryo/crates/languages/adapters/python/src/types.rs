@@ -178,3 +178,41 @@ pub(crate) struct ModelLookups<
     /// Recorder supplied by the worker.
     pub(crate) instruments: I,
 }
+
+/// Immutable sources of Python's fixed words, in precedence order.
+#[derive(Clone, Copy)]
+pub(crate) struct FixedCatalog {
+    /// Names written by the selected concept and relation readers.
+    pub(crate) concepts: &'static [&'static [&'static str]],
+    /// Builtins by language version.
+    pub(crate) builtins: &'static [ryo_language::NameText<'static>],
+    /// Attributes and module globals declared by Python.
+    pub(crate) catalogs: &'static [&'static [crate::domain::lexical_facts::types::CatalogName]],
+}
+
+impl From<FixedCatalog> for ryo_language::FixedNames {
+    fn from(sources: FixedCatalog) -> Self {
+        let mut stated = std::collections::HashSet::new();
+        let names = sources
+            .catalogs
+            .iter()
+            .copied()
+            .flatten()
+            .map(|entry| entry.name);
+        Self(
+            sources
+                .concepts
+                .iter()
+                .copied()
+                .flatten()
+                .map(|&text| ryo_language::NameText::from(text))
+                .chain(sources.builtins.iter().copied())
+                .chain(names)
+                .filter(|name| {
+                    let text = <&str>::from(*name);
+                    !text.is_empty() && stated.insert(text)
+                })
+                .collect(),
+        )
+    }
+}

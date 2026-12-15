@@ -166,7 +166,7 @@ where
     })
     .registration();
     ryo_python::factory::new(
-        kit.clone(),
+        kit,
         dependencies,
         dictionaries,
         &mut ryo_language::OrdinaryRegistration(SymbolTableService, trees),
