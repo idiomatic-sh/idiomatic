@@ -8,8 +8,8 @@ use crate::scan::concepts::{
 use crate::selection::types::ScanParts;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 /// Bind the caller-selected worker graph to the scan.
-pub(crate) fn new<E>(
-    parts: ScanParts<E>,
+pub(crate) fn new<E, Pass>(
+    parts: ScanParts<E, Pass>,
 ) -> impl ScanServicePort<
     Instruments = E::Instruments,
     Locate = E::Locate,
@@ -19,6 +19,7 @@ pub(crate) fn new<E>(
 >
 where
     E: ScanEnv,
+    Pass: super::concepts::screening_pass::interface::ScreeningPassServicePort<E::Instruments>,
 {
     let ScanParts {
         pass,
@@ -68,7 +69,7 @@ where
         reader.clone(),
         instruments.clone(),
     );
-    ScanService::<E>::new(
+    ScanService::<E, Pass>::new(
         FileDemandService::new(instruments.clone()),
         visit,
         lend,

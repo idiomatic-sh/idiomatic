@@ -26,7 +26,7 @@ use ryo_table::{
 };
 use ryo_tree::tree_read::types::Presence;
 
-use super::concepts::screening_pass::interface::ScreeningPass;
+use super::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::screen::interface::ScreenServicePort as Screen;
 
 use ryo_language::SymbolTable;
@@ -49,14 +49,6 @@ pub trait ScanEnv: Sized + Send + Sync {
     type Locate: Locate + Clone + Send + Sync;
     /// Static per-language reader opener.
     type Openers: WholeFileOpeners<Instruments = Self::Instruments> + Send + Sync;
-    /// Two-pass file screening driver invoked inside each file visit.
-    type ScreeningPass: ScreeningPass<
-            <Self::Stores as StoreFactory>::Store,
-            Self::Locate,
-            Self::Host,
-            Self::Project,
-            Self::Instruments,
-        >;
     /// Operator graph runner.
     type Run: Run<<Self::Stores as StoreFactory>::Store> + Send + Sync;
     /// Program binder run once per compatible load and target during `share`.
@@ -95,8 +87,8 @@ type EnvFileVisitService<E> = FileVisitService<
 >;
 
 /// Constructed [`FileLendService`] specialized for [`ScanEnv`].
-type EnvFileLendService<E> = FileLendService<
-    <E as ScanEnv>::ScreeningPass,
+type EnvFileLendService<E, Pass> = FileLendService<
+    Pass,
     RuleEvalService<
         <E as ScanEnv>::Run,
         <E as ScanEnv>::Operators,
@@ -114,25 +106,27 @@ type EnvFileLendService<E> = FileLendService<
 >;
 
 /// Concrete [`ScanServicePort`] service holding its constructed sub-services and openers.
-pub(super) struct ScanService<E>
+pub(super) struct ScanService<E, Pass>
 where
     E: ScanEnv,
+    Pass: ScreeningPassServicePort<E::Instruments>,
 {
     /// Resolve per-file plans against the worker selection cache.
     demand: FileDemandService<E::Instruments>,
     /// Owner-side preparation and worker-open sub-service.
     visit: EnvFileVisitService<E>,
     /// Per-file reader delivery and evaluation sub-service.
-    lend: EnvFileLendService<E>,
+    lend: EnvFileLendService<E, Pass>,
     /// Typed per-language worker opener.
     openers: E::Openers,
     /// Measuring adapter.
     instruments: E::Instruments,
 }
 
-impl<E> core::fmt::Debug for ScanService<E>
+impl<E, Pass> core::fmt::Debug for ScanService<E, Pass>
 where
     E: ScanEnv,
+    Pass: ScreeningPassServicePort<E::Instruments>,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(ScanService))
@@ -140,15 +134,16 @@ where
     }
 }
 
-impl<E> ScanService<E>
+impl<E, Pass> ScanService<E, Pass>
 where
     E: ScanEnv,
+    Pass: ScreeningPassServicePort<E::Instruments>,
 {
     /// Keep a single worker graph for the request.
     pub(super) fn new<I>(
         demand: FileDemandService<E::Instruments>,
         visit: EnvFileVisitService<E>,
-        lend: EnvFileLendService<E>,
+        lend: EnvFileLendService<E, Pass>,
         openers: E::Openers,
         instruments: I,
     ) -> Self
@@ -191,9 +186,10 @@ where
     }
 }
 
-impl<E> ScanWorkers for ScanService<E>
+impl<E, Pass> ScanWorkers for ScanService<E, Pass>
 where
     E: ScanEnv,
+    Pass: ScreeningPassServicePort<E::Instruments>,
 {
     type Instruments = E::Instruments;
     type Locate = E::Locate;
@@ -255,9 +251,10 @@ where
     }
 }
 
-impl<E> ScanServicePort for ScanService<E>
+impl<E, Pass> ScanServicePort for ScanService<E, Pass>
 where
     E: ScanEnv,
+    Pass: ScreeningPassServicePort<E::Instruments>,
 {
     fn scan<'s, X, O>(
         &'s self,

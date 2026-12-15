@@ -12,7 +12,7 @@ use crate::scan::concepts::file_visit::service::FileVisitService;
 use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{BindingPlace, FileAnswers, RuleAnswer, RuleOutcome};
 use crate::scan::concepts::rule_eval::service::RuleEvalService;
-use crate::scan::concepts::screening_pass::service::{ScreeningPassEnv, ScreeningPassService};
+use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::errors::{FileRefusal, ScanError};
 use crate::scan::service_test::RecordingSink;
 use crate::scan::service_test::fake_store::Store;
@@ -23,6 +23,8 @@ use crate::scan::types::{
 };
 use crate::screen::interface::{ScreenFile, ScreenServicePort as Screen};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
+use crate::selection::interface::SelectionServicePort as _;
+use crate::selection::types::ScreeningPassInputs;
 use instrumentation::Off;
 use ryo_language::{
     FilePath, FileProject, LanguageNaming, NoteRequest, NumberedConsumer, ObservedEntries,
@@ -201,21 +203,6 @@ impl Screen for StubScreen {
     }
 }
 
-struct StubPassEnv<D, A, T>(std::marker::PhantomData<(D, A, T)>);
-impl<
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    A: ryo_table::table::interface::TableServicePort,
-    T: ryo_tree::trees::interface::TreesServicePort,
-> ScreeningPassEnv for StubPassEnv<D, A, T>
-{
-    type Table = A;
-    type Trees = T;
-    type Dictionaries = D;
-    type Screen = StubScreen;
-    type Symbols = SymbolTableService;
-    type Instruments = Off;
-}
-
 struct StubRunner<Prefix>(Prefix);
 impl<Prefix: PrefixServicePort> Run<TestStore> for StubRunner<Prefix> {
     type Prefix = Prefix;
@@ -280,7 +267,7 @@ fn make_scan_file<'a>(
 }
 
 type TestLendService<Prefix, D, L, A, T, Y> = FileLendService<
-    ScreeningPassService<StubPassEnv<D, A, T>>,
+    T,
     RuleEvalService<StubRunner<Prefix>, OperatorCatalogService<Off>, Off, D, A, Y>,
     SymbolTableService,
     L,
@@ -295,21 +282,22 @@ fn make_test_lend_svc<L>() -> TestLendService<
     impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     L,
     impl ryo_table::table::interface::TableServicePort,
-    impl ryo_tree::trees::interface::TreesServicePort,
+    impl ScreeningPassServicePort<Off>,
     impl ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 >
 where
     L: ryo_tree::locate::interface::LocateServicePort,
 {
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    let pass = ScreeningPassService::<StubPassEnv<_, _, _>>::new(
-        StubScreen,
-        SymbolTableService,
-        ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
-        &trees,
-        Off,
-    );
+    let pass = crate::factory::new(ScreeningPassInputs {
+        screen: StubScreen,
+        symbols: SymbolTableService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        table: crate::scan::service_test::fake_store::table(Off),
+        lookup: trees.lookup().clone(),
+        instruments: Off,
+    })
+    .screening_pass();
     FileLendService::new(
         pass,
         RuleEvalService::new(
@@ -587,7 +575,7 @@ fn visit_test_reader<R, L>(
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
         L,
         impl ryo_table::table::interface::TableServicePort,
-        impl ryo_tree::trees::interface::TreesServicePort,
+        impl ScreeningPassServicePort<Off>,
         impl ryo_tree::tree_lookup::interface::TreeLookupServicePort,
     >,
     file: ScanFile<'_, StubProject, StubObserve>,

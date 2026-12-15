@@ -309,9 +309,6 @@ impl<
     type Stores = Store;
     type Locate = T::Locate;
     type Openers = HostOpeners<T, D>;
-    type ScreeningPass = crate::subject::ScreeningPassService<
-        crate::scan_builder::DemoPassEnv<S, instrumentation::Off, D, T, A>,
-    >;
     type Run = ryo_operators::RunService<
         ryo_operators::KernelsService<
             ryo_operators::CompareService<instrumentation::Off>,
@@ -362,7 +359,7 @@ pub(crate) fn build_host_scan_service() -> impl ScanServicePort<
 > {
     use crate::program_builder::bind_with;
     use crate::screen_fixture::screen_with;
-    use crate::subject::{ScanParts, ScreeningPassService};
+    use crate::subject::{ScanParts, ScreeningPassInputs};
     use crate::walk_fixture::DemoWalkFactory;
     use instrumentation::Off;
     use ryo_language::{NumberedWalk, SymbolTableService};
@@ -374,18 +371,19 @@ pub(crate) fn build_host_scan_service() -> impl ScanServicePort<
 
     let table = crate::fake_store::table(Off);
     let trees = ryo_tree::factory::new(Off, table.clone().row_lookup());
-    crate::subject::factory::new(ScanParts::<HostScanEnv<_, _, _, _, _, _>> {
+    crate::subject::factory::new(ScanParts::<HostScanEnv<_, _, _, _, _, _>, _> {
         trees: trees.clone(),
         table: table.clone(),
         dictionaries: ryo_symbols::factory::new(Off),
-        pass: ScreeningPassService::new(
-            screen_with(Off, ryo_symbols::factory::new(Off)),
-            SymbolTableService,
-            ryo_symbols::factory::new(Off),
+        pass: crate::subject::factory::new(ScreeningPassInputs {
+            screen: screen_with(Off, ryo_symbols::factory::new(Off)),
+            symbols: SymbolTableService,
+            dictionaries: ryo_symbols::factory::new(Off),
             table,
-            &trees,
-            Off,
-        ),
+            lookup: trees.lookup().clone(),
+            instruments: Off,
+        })
+        .screening_pass(),
         run: RunService::new(
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),

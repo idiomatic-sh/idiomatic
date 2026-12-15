@@ -19,7 +19,7 @@ use ryo_engine::{
     AbsentWord, BindingLayout, BindingPlace, CrossFile, EnabledRule, FileAnswers, FileLanguage,
     Handover, JobRules, RequestPlace, RowKeeping, RuleAnswer, ScanBinding, ScanEnv, ScanInputs,
     ScanLanguage, ScanLoad, ScanParts, ScanServicePort, ScanTarget, ScreenRequirements,
-    ScreeningPassEnv, ScreeningPassService, SyntaxGate, WholeFileOpeners, WorkerState as _,
+    ScreeningPassInputs, SyntaxGate, WholeFileOpeners, WorkerState as _,
 };
 use ryo_language::{
     LanguageBuild, LanguageConnection, LanguageNumber, NumberedWalk, RootPath, SourcePath,
@@ -104,31 +104,11 @@ impl<I: Instruments, D: Words<Instruments = I>, T: TreesServicePort> WholeFileOp
     }
 }
 
-/// Production [`ScreeningPassEnv`] and [`ScanEnv`] wired over measuring adapter `I`.
+/// Production [`ScanEnv`] wired over measuring adapter `I`.
 struct BenchScanEnv<I, D, O, T, A, Prefix, B, S>(
     PhantomData<(I, D, O, T, A, Prefix)>,
     PhantomData<(B, S)>,
 );
-impl<
-    I,
-    D: Words<Instruments = I>,
-    O: Words<Instruments = Off>,
-    T: TreesServicePort,
-    A: TableServicePort + 'static,
-    Prefix: PrefixServicePort + 'static,
-    B: ryo_programs::bind::interface::BindServicePort + 'static,
-    S: ryo_engine::ScreenServicePort + 'static,
-> ScreeningPassEnv for BenchScanEnv<I, D, O, T, A, Prefix, B, S>
-where
-    I: Instruments,
-{
-    type Dictionaries = D;
-    type Table = A;
-    type Trees = T;
-    type Screen = S;
-    type Symbols = SymbolTableService;
-    type Instruments = I;
-}
 impl<
     I,
     D: Words<Instruments = I>,
@@ -150,7 +130,6 @@ where
     type Trees = T;
     type Dictionaries = D;
     type Table = A;
-    type ScreeningPass = ScreeningPassService<Self>;
     type Run = BenchRunner<O, Prefix>;
     type Bind = B;
     type PrepareScreens = S;
@@ -340,15 +319,16 @@ where
         conn_walk,
         EmptyHost,
     );
-    let svc = ryo_engine::factory::new(ScanParts::<BenchScanEnv<I, D, O, T, A, Prefix, B, S>> {
-        pass: ScreeningPassService::new(
+    let svc = ryo_engine::factory::new(ScanParts::<BenchScanEnv<I, D, O, T, A, Prefix, B, S>, _> {
+        pass: ryo_engine::factory::new(ScreeningPassInputs {
             screen,
-            SymbolTableService,
-            dictionaries.clone(),
-            table.clone(),
-            &trees,
-            kit.clone(),
-        ),
+            symbols: SymbolTableService,
+            dictionaries: dictionaries.clone(),
+            table: table.clone(),
+            lookup: trees.lookup().clone(),
+            instruments: kit.clone(),
+        })
+        .screening_pass(),
         run: build_run_service(unmeasured.clone(), prefix),
         stores: Store::default(),
         bind: binder,

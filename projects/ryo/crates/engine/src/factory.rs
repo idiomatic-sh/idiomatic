@@ -2,6 +2,7 @@
 
 use crate::ProbeServicePort;
 use crate::cross_file::interface::RuleBudgetServicePort;
+use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::interface::ScanServicePort;
 use crate::scan::service::ScanEnv;
 use crate::screen::concepts::compact::interface::CompactServicePort;
@@ -12,6 +13,7 @@ use crate::screen::types::CostInputs;
 use crate::screen::types::ExactInputs;
 use crate::screen::types::ScreenParts;
 use crate::selection::types::ScanParts;
+use crate::selection::types::ScreeningPassInputs;
 use crate::selection::types::WitnessRunInputs;
 use crate::{ClausesServicePort, ExactServicePort, WitnessFamily, WitnessRunServicePort};
 use instrumentation::Instruments;
@@ -37,7 +39,19 @@ struct SelectionService<T> {
 
 impl<T> SelectionServicePort for SelectionService<T> {
     type Inputs = T;
-    fn scan<E>(
+    fn screening_pass<Sc, Sym, D, Tab, Lookup, Kit>(self) -> impl ScreeningPassServicePort<Kit>
+    where
+        Sc: ScreenServicePort,
+        Sym: ryo_language::SymbolTable + Send + Sync,
+        D: ryo_symbols::intern::interface::InternServicePort<Instruments = Kit>,
+        Tab: ryo_table::table::interface::TableServicePort,
+        Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+        Kit: Instruments,
+        T: Into<ScreeningPassInputs<Sc, Sym, D, Tab, Lookup, Kit>>,
+    {
+        crate::scan::concepts::screening_pass::factory::new(self.inputs.into())
+    }
+    fn scan<E, Pass>(
         self,
     ) -> impl ScanServicePort<
         Instruments = E::Instruments,
@@ -48,7 +62,8 @@ impl<T> SelectionServicePort for SelectionService<T> {
     >
     where
         E: ScanEnv,
-        T: Into<ScanParts<E>>,
+        Pass: ScreeningPassServicePort<E::Instruments>,
+        T: Into<ScanParts<E, Pass>>,
     {
         crate::scan::factory::new(self.inputs.into())
     }

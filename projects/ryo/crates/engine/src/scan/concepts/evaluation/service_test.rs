@@ -28,7 +28,7 @@ use crate::scan::concepts::rule_dispatch::types::{
     GroupLayoutKey, QueuedFrontier, QueuedFrontierKind,
 };
 use crate::scan::concepts::rule_eval::service::RuleEvalService;
-use crate::scan::concepts::screening_pass::service::{ScreeningPassEnv, ScreeningPassService};
+use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::errors::{FileRefusal, ProjectRefusal, ScanError};
 use crate::scan::service_test::RecordingSink;
 use crate::scan::service_test::fake_store::Store;
@@ -39,6 +39,8 @@ use crate::scan::types::{
 };
 use crate::screen::interface::{ScreenFile, ScreenServicePort as Screen};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
+use crate::selection::interface::SelectionServicePort as _;
+use crate::selection::types::ScreeningPassInputs;
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{
@@ -284,21 +286,6 @@ impl Screen for EmptyScreen {
         F: ScreenFile,
     {
     }
-}
-
-struct PassEnv<D, A, T>(std::marker::PhantomData<(D, A, T)>);
-impl<
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    A: ryo_table::table::interface::TableServicePort,
-    T: ryo_tree::trees::interface::TreesServicePort,
-> ScreeningPassEnv for PassEnv<D, A, T>
-{
-    type Table = A;
-    type Trees = T;
-    type Dictionaries = D;
-    type Screen = EmptyScreen;
-    type Symbols = SymbolTableService;
-    type Instruments = Off;
 }
 
 struct EmptyRunner<Prefix>(Prefix);
@@ -554,14 +541,15 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     let observe = StubObserve(ProjectSearchScope::Undeclared);
     let root = RootPath::from("/repo".to_owned());
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    let pass = ScreeningPassService::<PassEnv<_, _, _>>::new(
-        EmptyScreen,
-        SymbolTableService,
-        ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
-        &trees,
-        Off,
-    );
+    let pass = crate::factory::new(ScreeningPassInputs {
+        screen: EmptyScreen,
+        symbols: SymbolTableService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        table: crate::scan::service_test::fake_store::table(Off),
+        lookup: trees.lookup().clone(),
+        instruments: Off,
+    })
+    .screening_pass();
     let eval_svc = EvaluationService::new(
         pass,
         RuleEvalService::new(
@@ -1240,21 +1228,6 @@ impl Screen for ChecksReadingFunctionScreen {
     }
 }
 
-struct ChecksFunctionPassEnv<D, A, T>(std::marker::PhantomData<(D, A, T)>);
-impl<
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    A: ryo_table::table::interface::TableServicePort,
-    T: ryo_tree::trees::interface::TreesServicePort,
-> ScreeningPassEnv for ChecksFunctionPassEnv<D, A, T>
-{
-    type Table = A;
-    type Trees = T;
-    type Dictionaries = D;
-    type Screen = ChecksReadingFunctionScreen;
-    type Symbols = SymbolTableService;
-    type Instruments = Off;
-}
-
 fn two_load_enabled(places: [BindingPlace; 2]) -> [EnabledRule; 2] {
     [
         EnabledRule {
@@ -1272,26 +1245,22 @@ fn two_load_enabled(places: [BindingPlace; 2]) -> [EnabledRule; 2] {
     ]
 }
 
-fn checks_screening_pass() -> ScreeningPassService<
-    ChecksFunctionPassEnv<
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-        impl ryo_table::table::interface::TableServicePort,
-        impl ryo_tree::trees::interface::TreesServicePort,
-    >,
-> {
-    ScreeningPassService::<ChecksFunctionPassEnv<_, _, _>>::new(
-        ChecksReadingFunctionScreen,
-        SymbolTableService,
-        ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
-        &crate::scan::service_test::fake_store::trees(Off),
-        Off,
-    )
+fn checks_screening_pass() -> impl ScreeningPassServicePort<Off> {
+    crate::factory::new(ScreeningPassInputs {
+        screen: ChecksReadingFunctionScreen,
+        symbols: SymbolTableService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        table: crate::scan::service_test::fake_store::table(Off),
+        lookup: crate::scan::service_test::fake_store::trees(Off)
+            .lookup()
+            .clone(),
+        instruments: Off,
+    })
+    .screening_pass()
 }
 
 #[test]
 fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
-    use crate::scan::concepts::screening_pass::interface::ScreeningPass as _;
     use ryo_language::LanguageNumber;
 
     let lang = FileLanguage::Claimed(LanguageNumber::from(0_u32));
@@ -1358,14 +1327,15 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
     let table = crate::scan::service_test::fake_store::table(Off);
     let trees = crate::scan::service_test::fake_store::trees(Off);
     let reader = trees.lookup().clone();
-    let evaluation_pass = ScreeningPassService::<PassEnv<_, _, _>>::new(
-        EmptyScreen,
-        SymbolTableService,
-        dictionaries.clone(),
-        table.clone(),
-        &trees,
-        Off,
-    );
+    let evaluation_pass = crate::factory::new(ScreeningPassInputs {
+        screen: EmptyScreen,
+        symbols: SymbolTableService,
+        dictionaries: dictionaries.clone(),
+        table: table.clone(),
+        lookup: trees.lookup().clone(),
+        instruments: Off,
+    })
+    .screening_pass();
     let executor = RuleEvalService::new(
         EmptyRunner(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
         crate::scan::service_test::test_catalog(),
@@ -1416,14 +1386,15 @@ fn absent_named_relation_materializes_empty_table_without_language_lend() {
         ..FileDemand::default()
     };
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    let pass = ScreeningPassService::<PassEnv<_, _, _>>::new(
-        EmptyScreen,
-        SymbolTableService,
-        ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
-        &trees,
-        Off,
-    );
+    let pass = crate::factory::new(ScreeningPassInputs {
+        screen: EmptyScreen,
+        symbols: SymbolTableService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        table: crate::scan::service_test::fake_store::table(Off),
+        lookup: trees.lookup().clone(),
+        instruments: Off,
+    })
+    .screening_pass();
     let eval_svc = EvaluationService::new(
         pass,
         RuleEvalService::new(

@@ -45,7 +45,7 @@ impl AsRef<[ScreenedRule]> for ScreenedFile {
     }
 }
 
-/// Borrowed fields of a walked file lent into [`super::interface::ScreeningPass::pass`].
+/// Borrowed fields of a walked file lent into [`super::interface::ScreeningPassServicePort::pass`].
 pub struct LentWalk<'l, 'a, F> {
     /// Finished file tree written by the walk.
     pub tree: &'a FileColumns,
@@ -76,7 +76,7 @@ impl<F> fmt::Debug for LentWalk<'_, '_, F> {
     }
 }
 
-/// Language lend passed into [`super::interface::ScreeningPass::pass`].
+/// Language lend passed into [`super::interface::ScreeningPassServicePort::pass`].
 pub enum FileLend<'l, 'a, F> {
     /// Language's walked file and symbol arena borrowed inside `TypedReader::visit`.
     Lent(LentWalk<'l, 'a, F>),

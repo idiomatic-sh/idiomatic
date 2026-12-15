@@ -13,12 +13,12 @@ pub struct WitnessRunInputs<G, I> {
 }
 
 /// Collaborator bundle passed to the scan factory.
-pub struct ScanParts<E>
+pub struct ScanParts<E, Pass>
 where
     E: ScanEnv,
 {
     /// Two-pass file screening driver.
-    pub pass: E::ScreeningPass,
+    pub pass: Pass,
     /// Operator graph runner.
     pub run: E::Run,
     /// Table store factory.
@@ -49,7 +49,7 @@ where
     pub trees: E::Trees,
 }
 
-impl<E> fmt::Debug for ScanParts<E>
+impl<E, Pass> fmt::Debug for ScanParts<E, Pass>
 where
     E: ScanEnv,
 {
@@ -57,4 +57,21 @@ where
         f.debug_struct(stringify!(ScanParts))
             .finish_non_exhaustive()
     }
+}
+
+/// The screen, language and table collaborators selected for one worker.
+#[derive(Debug)]
+pub struct ScreeningPassInputs<Sc, Sym, D, Tab, Lookup, Kit> {
+    /// Chosen contents and checks policy.
+    pub screen: Sc,
+    /// Read per-file symbol values.
+    pub symbols: Sym,
+    /// Resolve shared words.
+    pub dictionaries: D,
+    /// Map file columns.
+    pub table: Tab,
+    /// Read per-file syntax properties.
+    pub lookup: Lookup,
+    /// Record pass events.
+    pub instruments: Kit,
 }

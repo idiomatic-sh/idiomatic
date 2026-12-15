@@ -11,7 +11,7 @@ use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{FileAnswers, ScanCounters, ScanResult};
 use crate::scan::concepts::rule_eval::interface::NodeFactoryServicePort;
 use crate::scan::concepts::rule_eval::types::LentFile;
-use crate::scan::concepts::screening_pass::interface::ScreeningPass;
+use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::errors::ScanError;
 use crate::scan::interface::CrossFileSink;
 use crate::scan::types::{
@@ -69,7 +69,7 @@ where
     H: HostTables,
     P: ProjectTables<I>,
     O: FileProject,
-    Pass: ScreeningPass<S, L, H, P, I>,
+    Pass: ScreeningPassServicePort<I>,
     Nodes: NodeFactoryServicePort<S, I>,
     I: Instruments,
     X: CrossFileSink<S, I>,
@@ -204,7 +204,7 @@ where
         S: Tables,
         P: ProjectTables<I>,
         O: FileProject,
-        Pass: ScreeningPass<S, L, H, P, I>,
+        Pass: ScreeningPassServicePort<I>,
         Nodes: NodeFactoryServicePort<S, I>,
     {
         self.eval.evaluate_file_body::<S, H, P, O, NoFactSource>(
@@ -223,7 +223,7 @@ where
         H: HostTables,
         P: ProjectTables<I>,
         O: FileProject,
-        Pass: ScreeningPass<S, L, H, P, I>,
+        Pass: ScreeningPassServicePort<I>,
         Nodes: NodeFactoryServicePort<S, I>,
         R: TypedReader,
     {

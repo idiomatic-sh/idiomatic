@@ -21,6 +21,7 @@
 
 use crate::ProbeServicePort;
 use crate::cross_file::interface::RuleBudgetServicePort;
+use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::interface::ScanServicePort;
 use crate::scan::service::ScanEnv;
 use crate::screen::concepts::compact::interface::CompactServicePort;
@@ -30,6 +31,7 @@ use crate::screen::types::CostInputs;
 use crate::screen::types::ExactInputs;
 use crate::screen::types::ScreenParts;
 use crate::selection::types::ScanParts;
+use crate::selection::types::ScreeningPassInputs;
 use crate::selection::types::WitnessRunInputs;
 use crate::{ClausesServicePort, ExactServicePort, WitnessFamily, WitnessRunServicePort};
 use instrumentation::Instruments;
@@ -44,9 +46,19 @@ use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 pub trait SelectionServicePort {
     /// Dependencies supplied to the constructor.
     type Inputs;
+    /// Assemble the per-file pass with the supplied screening and lookup policies.
+    fn screening_pass<Sc, Sym, D, Tab, Lookup, Kit>(self) -> impl ScreeningPassServicePort<Kit>
+    where
+        Sc: ScreenServicePort,
+        Sym: ryo_language::SymbolTable + Send + Sync,
+        D: ryo_symbols::intern::interface::InternServicePort<Instruments = Kit>,
+        Tab: ryo_table::table::interface::TableServicePort,
+        Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+        Kit: Instruments,
+        Self::Inputs: Into<ScreeningPassInputs<Sc, Sym, D, Tab, Lookup, Kit>>;
     /// Bind language readers, the selected screening pass and execution contracts once per request.
     #[must_use = "Use the selected scan for the request."]
-    fn scan<E>(
+    fn scan<E, Pass>(
         self,
     ) -> impl ScanServicePort<
         Instruments = E::Instruments,
@@ -57,7 +69,8 @@ pub trait SelectionServicePort {
     >
     where
         E: ScanEnv,
-        Self::Inputs: Into<ScanParts<E>>;
+        Pass: ScreeningPassServicePort<E::Instruments>,
+        Self::Inputs: Into<ScanParts<E, Pass>>;
     /// Select the unbounded budget with its own recorder.
     #[must_use = "use the selected budget component"]
     fn budget(self) -> impl RuleBudgetServicePort

@@ -31,7 +31,7 @@ use crate::scan::concepts::rule_dispatch::types::{
 };
 use crate::scan::concepts::rule_eval::interface::NodeFactoryServicePort;
 use crate::scan::concepts::rule_eval::types::LentFile;
-use crate::scan::concepts::screening_pass::interface::ScreeningPass;
+use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::concepts::screening_pass::types::FileLend;
 use crate::scan::concepts::upfront_fill::service::UpfrontWords;
 use crate::scan::errors::{FileRefusal, ScanError};
@@ -887,7 +887,7 @@ where
         S: Tables,
         P: ProjectTables<I>,
         O: FileProject,
-        Pass: ScreeningPass<S, L, H, P, I>,
+        Pass: ScreeningPassServicePort<I>,
         Nodes: NodeFactoryServicePort<S, I>,
         F: FactAccess,
     {

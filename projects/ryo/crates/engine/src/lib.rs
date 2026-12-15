@@ -55,8 +55,7 @@ pub use scan::concepts::outcomes::types::{
     BindingPlace, FileAnswers, OpenCounters, PartialRead, PartialRelation, RuleAnswer, RuleCount,
     RuleOutcome, ScanCounters, ScanResult,
 };
-pub use scan::concepts::screening_pass::interface::ScreeningPass;
-pub use scan::concepts::screening_pass::service::{ScreeningPassEnv, ScreeningPassService};
+pub use scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 pub use scan::concepts::screening_pass::types::{FileLend, LentWalk, ScreenedFile, ScreenedRule};
 pub use scan::errors::{
     BindingRefusal, FileRefusal, PartialCause, ProjectRefusal, ProviderFault, ScanError,
@@ -87,3 +86,4 @@ pub use screen::types::{
     Screens, Verdict, WordMatch, WordScan,
 };
 pub use selection::types::ScanParts;
+pub use selection::types::ScreeningPassInputs;

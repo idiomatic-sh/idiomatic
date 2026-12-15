@@ -55,7 +55,7 @@ impl<'a, F> LentFile<'a, F>
 where
     F: FactAccess,
 {
-    /// Re-borrows this lent file as a [`LentWalk`] for `ScreeningPass::pass`.
+    /// Re-borrows this lent file as a [`LentWalk`] for `ScreeningPassServicePort::pass`.
     #[must_use = "Pass LentWalk into FileLend::Lent."]
     pub(crate) fn as_walk(&mut self) -> LentWalk<'_, 'a, F> {
         LentWalk {

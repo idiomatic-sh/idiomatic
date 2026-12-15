@@ -13,8 +13,8 @@ use crate::{
     ProjectNotes, ProjectTables, RequestPlace, RowKeeping, ScanBinding, ScanEnv, ScanError,
     ScanFile, ScanInputs, ScanLoad, ScanParts, ScanScratch, ScanServicePort, ScanTarget,
     ScreenFile, ScreenRequirements, ScreenScratch, ScreenServicePort as Screen, ScreenTarget,
-    ScreenedFile, ScreeningPass, Screens, SelectionNumber, SyntaxGate, Verdict, WholeFileOpeners,
-    WitnessAvailability, WorkerState as _,
+    ScreenedFile, ScreeningPassServicePort, Screens, SelectionNumber, SyntaxGate, Verdict,
+    WholeFileOpeners, WitnessAvailability, WorkerState as _,
 };
 use fake_store::{Store, TestTable};
 use instrumentation::Off;
@@ -159,16 +159,17 @@ impl Screen for TestStub {
     {
     }
 }
-impl<L: ryo_tree::locate::interface::LocateServicePort> ScreeningPass<TestStore, L, Self, Self, Off>
-    for TestStub
-{
-    fn pass<O, F>(
+impl ScreeningPassServicePort<Off> for TestStub {
+    fn pass<S, L, H, P, O, F>(
         &self,
-        _: &ScanFile<'_, Self, O>,
+        _: &ScanFile<'_, P, O>,
         _: FileLend<'_, '_, F>,
-        _: &mut ScanScratch<'_, TestStore, L, Self, (), Off>,
+        _: &mut ScanScratch<'_, S, L, H, (), Off>,
     ) -> ScreenedFile
     where
+        S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
+        L: ryo_tree::locate::interface::LocateServicePort,
+        P: ProjectTables<Off>,
         O: FileProject,
         F: FactAccess,
     {
@@ -315,7 +316,6 @@ impl<
     type Project = TestStub;
     type Openers = AbortOpeners;
     type Stores = Store;
-    type ScreeningPass = TestStub;
     type Run = StubRun<Prefix>;
     type Bind = TestStub;
     type PrepareScreens = TestStub;
@@ -334,7 +334,7 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
     let stores = Store::default();
     let trees = fake_store::trees(Off);
     let locate = trees.locate();
-    let service = super::factory::new(ScanParts::<TestEnv<_, _, _, _>> {
+    let service = super::factory::new(ScanParts::<TestEnv<_, _, _, _>, _> {
         pass: stub,
         run: StubRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
         stores,

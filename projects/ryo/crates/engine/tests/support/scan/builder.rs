@@ -7,8 +7,8 @@ use crate::subject::selection::interface::SelectionServicePort as _;
 use crate::subject::{
     BindingLayout, BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, FileLanguage,
     FileRefusal, FileTablesRequest, HostTables, ProjectFileRead, ProjectTables, RequestPlace,
-    RuleAnswer, ScanBinding, ScanEnv, ScanParts, ScanServicePort, ScreeningPassEnv,
-    ScreeningPassService, WholeFileOpeners, WitnessAvailability,
+    RuleAnswer, ScanBinding, ScanEnv, ScanParts, ScanServicePort, ScreeningPassInputs,
+    WholeFileOpeners, WitnessAvailability,
 };
 use crate::walk_fixture::DemoWalkFactory;
 use instrumentation::{Instruments, Off};
@@ -146,27 +146,6 @@ impl<
     }
 }
 
-/// Concrete `ScreeningPassEnv` wired to `ScreenServicePort` and `I`.
-pub(crate) struct DemoPassEnv<S, I, D, T, A>(std::marker::PhantomData<(S, I, D, T, A)>);
-
-impl<
-    T: TreesServicePort,
-    A: TableServicePort + 'static,
-    I,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    S: crate::subject::ScreenServicePort + 'static,
-> ScreeningPassEnv for DemoPassEnv<S, I, D, T, A>
-where
-    I: Instruments + Clone + 'static,
-{
-    type Dictionaries = D;
-    type Table = A;
-    type Trees = T;
-    type Screen = S;
-    type Symbols = SymbolTableService;
-    type Instruments = I;
-}
-
 /// Concrete `ScanEnv` wiring every real `ryo_engine` and kernel service.
 struct DemoScanEnv<S, Prefix, I, D, O, T, A, B, C = NoCount>(
     std::marker::PhantomData<(I, D, O, T, A)>,
@@ -195,7 +174,6 @@ where
     type Stores = Store<C>;
     type Locate = T::Locate;
     type Openers = DemoOpeners<T, I, D>;
-    type ScreeningPass = ScreeningPassService<DemoPassEnv<S, I, D, T, A>>;
     type Run = EngineRun<Prefix, O>;
     type Bind = B;
     type PrepareScreens = S;
@@ -218,17 +196,18 @@ where
 {
     let table = crate::fake_store::table(instruments.clone());
     let trees = ryo_tree::factory::new(instruments.clone(), table.clone().row_lookup());
-    let pass = ScreeningPassService::new(
-        screen_with(
+    let pass = crate::subject::factory::new(ScreeningPassInputs {
+        screen: screen_with(
             instruments.clone(),
             ryo_symbols::factory::new(instruments.clone()),
         ),
-        SymbolTableService,
-        ryo_symbols::factory::new(instruments.clone()),
-        table.clone(),
-        &trees,
-        instruments.clone(),
-    );
+        symbols: SymbolTableService,
+        dictionaries: ryo_symbols::factory::new(instruments.clone()),
+        table: table.clone(),
+        lookup: trees.lookup().clone(),
+        instruments: instruments.clone(),
+    })
+    .screening_pass();
     let run = RunService::new(
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
@@ -243,7 +222,7 @@ where
         ),
         Off,
     );
-    crate::subject::factory::new(ScanParts::<DemoScanEnv<_, _, I, _, _, _, _, _, C>> {
+    crate::subject::factory::new(ScanParts::<DemoScanEnv<_, _, I, _, _, _, _, _, C>, _> {
         pass,
         run,
         stores,

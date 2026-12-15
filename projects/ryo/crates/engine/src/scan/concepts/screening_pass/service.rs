@@ -1,7 +1,7 @@
 //! Concrete [`ScreeningPassService`] driving the two-pass contents -> fill -> checks workflow
 //! and [`ScreenedFile`] operations.
 
-use super::interface::ScreeningPass;
+use super::interface::{ScreeningPassServicePort, ScreeningViews};
 use super::types::{
     ContentsPhaseState, FieldVocabulary, FileLend, GroupProjectionBuffers, GroupProjectionState,
     GroupScreenContext, GroupViewInputs, LazyScreenHandles, LentWalk, ScreenedFile, ScreenedRule,
@@ -35,11 +35,8 @@ use ryo_operators::FieldWords;
 use ryo_plan::{lower::types::BindingNumber, partition::types::RuleCut};
 use ryo_relations::{description::types::LanguageName, terms::types::Symbol};
 use ryo_symbols::{
-    intern::{interface::InternServicePort as _, types::Dictionary},
-    lookup::{
-        interface::LookupServicePort as _,
-        types::{TextBytes, TextId, TextLookup},
-    },
+    intern::types::Dictionary,
+    lookup::types::{TextBytes, TextId, TextLookup},
 };
 use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 use ryo_tree::{
@@ -103,22 +100,6 @@ where
     }
 }
 
-/// Collaborator environment injected into [`ScreeningPassService`].
-pub trait ScreeningPassEnv: Send + Sync {
-    /// Two-pass file screener (`contents` and `checks`).
-    type Screen: Screen;
-    /// Table mappings selected for the worker.
-    type Table: ryo_table::table::interface::TableServicePort;
-    /// Worker-owned syntax services.
-    type Trees: ryo_tree::trees::interface::TreesServicePort;
-    /// Resolve screening vocabulary.
-    type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
-    /// Language symbol table reader for position word projection.
-    type Symbols: SymbolTable + Send + Sync;
-    /// Measuring adapter for `execute.scan.{contents,fill,checks}`.
-    type Instruments: Instruments;
-}
-
 /// Counts recorded during the witness checks pass for one group.
 struct ChecksCounts {
     /// Distinct literal pairs evaluated.
@@ -127,101 +108,42 @@ struct ChecksCounts {
     literal_positions: Count,
 }
 
-/// Concrete [`ScreeningPass`] driving contents screening, up-front filling, and witness checks.
-pub struct ScreeningPassService<E>
-where
-    E: ScreeningPassEnv,
-{
+/// Concrete [`ScreeningPassServicePort`] driving contents screening, up-front filling, and witness checks.
+pub(super) struct ScreeningPassService<Sc, Sym, D, Tab, Lookup, Kit> {
     /// Fill file inputs.
-    upfront: UpfrontWords<
-        E::Dictionaries,
-        E::Table,
-        <E::Trees as ryo_tree::trees::interface::TreesServicePort>::Lookup,
-    >,
+    upfront: UpfrontWords<D, Tab, Lookup>,
     /// Bind grammar fields.
-    fields: crate::scan::concepts::word_projection::service::FieldWords<E::Dictionaries>,
+    fields: crate::scan::concepts::word_projection::service::FieldWords<D>,
     /// Clears fact state at each file boundary.
-    cache_reset: FactCacheReset<E::Instruments>,
+    cache_reset: FactCacheReset<Kit>,
     /// Partition file work before applying screens.
-    grouper: FileEntryGrouper<E::Instruments>,
+    grouper: FileEntryGrouper<Kit>,
     /// Foreign screen service.
-    screen: E::Screen,
+    screen: Sc,
     /// Language symbol table collaborator.
-    symbols: E::Symbols,
+    symbols: Sym,
     /// Measuring kit.
-    instruments: E::Instruments,
+    instruments: Kit,
 }
 
-impl<E: ScreeningPassEnv> core::fmt::Debug for ScreeningPassService<E> {
+impl<Sc, Sym, D, Tab, Lookup, Kit> core::fmt::Debug
+    for ScreeningPassService<Sc, Sym, D, Tab, Lookup, Kit>
+{
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("ScreeningPassService")
             .finish_non_exhaustive()
     }
 }
 
-impl<E> ScreeningPassService<E>
+impl<Sc, Sym, D, Tab, Lookup, Kit> ScreeningPassService<Sc, Sym, D, Tab, Lookup, Kit>
 where
-    E: ScreeningPassEnv,
+    Sc: Screen,
+    Sym: SymbolTable + Send + Sync,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Kit>,
+    Tab: ryo_table::table::interface::TableServicePort,
+    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    Kit: Instruments,
 {
-    /// Builds a `FileInputs` view over `inputs` for `Screen::contents`/`checks`.
-    #[must_use = "Pass the built FileInputs view into Screen::contents or Screen::checks."]
-    pub(super) fn make_screen_view<'a, 'f, S, F>(
-        &'a self,
-        inputs: &'a GroupViewInputs<'a, S>,
-        tree: &'a FileColumns,
-        cache: &'a FileFactCache<S>,
-        run_words: RunWordsView<'a>,
-        lazy: Option<LazyScreenHandles<'a, 'f, S, F>>,
-    ) -> FileInputs<
-        'a,
-        'f,
-        S,
-        F,
-        E::Dictionaries,
-        E::Table,
-        <E::Trees as ryo_tree::trees::interface::TreesServicePort>::Lookup,
-    >
-    where
-        S: Tables,
-        F: FactAccess,
-    {
-        let (provider, lazy_buffers) = match lazy {
-            Some(handles) => (Some(handles.provider), Some(handles.buffers)),
-            None => (None, None),
-        };
-        FileInputs {
-            catalog_words: &self.upfront.catalog,
-            file: inputs.file_id,
-            path: inputs.path,
-            source: inputs.source,
-            tree,
-            parse: inputs.lend_state.parse,
-            completeness: inputs.lend_state.completeness,
-            position_words: inputs.position_words,
-            kind_words: inputs.group.kind_words.as_slice(),
-            field_words: match inputs.vocab {
-                FieldVocabulary::Fixed => FieldWords::Fixed(inputs.field_words),
-                FieldVocabulary::PerFile => FieldWords::File(inputs.field_words),
-            },
-            text_kinds: &inputs.group.text_kinds,
-            bound: &inputs.group.bound,
-            catalog: inputs.catalog,
-            reader_store: inputs.reader_store,
-            cache,
-            provider,
-            hosted: inputs.hosted,
-            binding_hosted: &[],
-            named_tables: &[],
-            named_errors: &[],
-            project_tables: &[],
-            run_words_view: run_words,
-            lazy_buffers,
-            refusal_out: None,
-            walk: &inputs.group.walk,
-            file_language: inputs.file_language,
-            demanded_catalog: RefCell::new(Vec::new()),
-        }
-    }
     /// Completes post-checks tail fills and writes group screening verdicts.
     fn finish_group_screen<S, P, O, I>(
         &self,
@@ -244,115 +166,24 @@ where
         }
     }
     /// Builds the screening pass over `screen`, `symbols`, and `instruments`.
-    #[must_use = "Supply the screening pass in ScanParts."]
-    pub fn new(
-        screen: E::Screen,
-        symbols: E::Symbols,
-        dictionaries: E::Dictionaries,
-        table: E::Table,
-        trees: &E::Trees,
-        instruments: E::Instruments,
+    pub(super) fn new(
+        screen: Sc,
+        symbols: Sym,
+        fields: crate::scan::concepts::word_projection::service::FieldWords<D>,
+        upfront: UpfrontWords<D, Tab, Lookup>,
+        cache_reset: FactCacheReset<Kit>,
+        grouper: FileEntryGrouper<Kit>,
+        instruments: Kit,
     ) -> Self {
         Self {
-            fields: crate::scan::concepts::word_projection::service::FieldWords::new(
-                dictionaries.clone(),
-            ),
-            upfront: UpfrontWords::new(
-                dictionaries,
-                table,
-                ryo_tree::trees::interface::TreesServicePort::lookup(trees).clone(),
-            ),
-            cache_reset: FactCacheReset::new(instruments.clone()),
-            grouper: FileEntryGrouper::new(instruments.clone()),
+            upfront,
+            fields,
+            cache_reset,
+            grouper,
             screen,
             symbols,
             instruments,
         }
-    }
-
-    /// Projects per-element language `Symbol` words into run dictionary `TextId`s using a dense
-    /// per-file `Symbol -> TextId` cache (`cache`) and either read-only lookup (`FindOnly`) or
-    /// full interning (`Intern`). Returns `NonAsciiBareWord::Present` if any distinct token is a
-    /// bare non-ASCII identifier-like word whose Unicode normalization could differ from raw bytes.
-    pub(crate) fn project_position_words<F>(
-        &self,
-        lend: &FileLend<'_, '_, F>,
-        source: FileBytes<'_>,
-        dict: &mut Dictionary,
-        mode: WordProjectionMode,
-        cache: &mut Vec<TextId>,
-        out: &mut Vec<TextId>,
-    ) -> NonAsciiBareWord
-    where
-        F: FactAccess,
-    {
-        /// Maximum dense `Symbol` index cached in `cache` before falling back to direct lookup.
-        const MAX_CACHED_SYMBOL: usize = 65_536;
-
-        out.clear();
-        let FileLend::Lent(walk) = lend else {
-            return NonAsciiBareWord::Absent;
-        };
-        if walk.words.is_empty() {
-            return NonAsciiBareWord::Absent;
-        }
-        cache.clear();
-        let unmapped = TextId::from(u32::MAX);
-        let slice = ByteSlice::from(<&[u8]>::from(source));
-        let zero = TextId::from(0_u32);
-        let mut has_non_ascii_bare = NonAsciiBareWord::Absent;
-        out.reserve(walk.words.len());
-        for &sym in walk.words {
-            if sym == Symbol::NO_SYMBOL {
-                out.push(zero);
-                continue;
-            }
-            let sym_idx = usize::try_from(u32::from(sym)).unwrap_or(usize::MAX);
-            if sym_idx < MAX_CACHED_SYMBOL
-                && let Some(&cached) = cache.get(sym_idx)
-                && cached != unmapped
-            {
-                out.push(cached);
-                continue;
-            }
-            let id = match self.symbols.text_of(walk.symbols, slice, sym) {
-                SymbolText::Text(name) => {
-                    if is_normalizable_bare_word(name) == NonAsciiBareWord::Present {
-                        has_non_ascii_bare = NonAsciiBareWord::Present;
-                    }
-                    let bytes = TextBytes::from(<&str>::from(name).as_bytes());
-                    match mode {
-                        WordProjectionMode::FindOnly => match self
-                            .upfront
-                            .catalog
-                            .relations
-                            .dictionaries
-                            .find(&*dict, bytes)
-                        {
-                            TextLookup::Found(found) => found,
-                            TextLookup::Missing => zero,
-                        },
-                        WordProjectionMode::Intern => self
-                            .upfront
-                            .catalog
-                            .relations
-                            .dictionaries
-                            .intern(dict, bytes),
-                    }
-                }
-                SymbolText::NoBytes | SymbolText::NotUtf8 => zero,
-            };
-            if sym_idx < MAX_CACHED_SYMBOL && id != unmapped {
-                if sym_idx >= cache.len() {
-                    cache.resize(sym_idx.saturating_add(1_usize), unmapped);
-                }
-                if let Some(slot) = cache.get_mut(sym_idx) {
-                    *slot = id;
-                }
-            }
-            out.push(id);
-        }
-        has_non_ascii_bare
     }
 
     /// Resets the per-group fact cache and refreshes per-file field and optional pre-fill word projections.
@@ -547,7 +378,7 @@ where
         results: &mut [ScreenedRule],
     ) where
         S: Tables,
-        P: ProjectTables<E::Instruments>,
+        P: ProjectTables<Kit>,
         F: FactAccess,
     {
         let catalog = &core.shared.state().catalog;
@@ -651,7 +482,7 @@ where
     ) -> Option<ContentsPhaseState>
     where
         S: Tables,
-        P: ProjectTables<E::Instruments>,
+        P: ProjectTables<Kit>,
         F: FactAccess,
     {
         let binding_nums: Vec<BindingNumber> = entries.iter().map(|entry| entry.binding).collect();
@@ -763,20 +594,26 @@ where
     }
 }
 
-impl<S, L, H, P, E> ScreeningPass<S, L, H, P, E::Instruments> for ScreeningPassService<E>
+impl<Sc, Sym, D, Tab, Lookup, Kit> ScreeningPassServicePort<Kit>
+    for ScreeningPassService<Sc, Sym, D, Tab, Lookup, Kit>
 where
-    S: Tables,
-    L: Locate,
-    P: ProjectTables<E::Instruments>,
-    E: ScreeningPassEnv,
+    Sc: Screen,
+    Sym: SymbolTable + Send + Sync,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Kit>,
+    Tab: ryo_table::table::interface::TableServicePort,
+    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    Kit: Instruments,
 {
-    fn pass<O, F>(
+    fn pass<S, L, H, P, O, F>(
         &self,
         file: &ScanFile<'_, P, O>,
         mut lend: FileLend<'_, '_, F>,
-        scratch: &mut ScanScratch<'_, S, L, H, (), E::Instruments>,
+        scratch: &mut ScanScratch<'_, S, L, H, (), Kit>,
     ) -> ScreenedFile
     where
+        S: Tables,
+        L: Locate,
+        P: ProjectTables<Kit>,
         O: FileProject,
         F: FactAccess,
     {
@@ -828,5 +665,146 @@ where
             self.screen_one_group(key, &entries, &ctx, &mut lend, core, &mut results);
         }
         ScreenedFile::from(results)
+    }
+}
+
+impl<Sc, Sym, D, Tab, Lookup, Kit> ScreeningViews<D, Tab, Lookup>
+    for ScreeningPassService<Sc, Sym, D, Tab, Lookup, Kit>
+where
+    Sc: Screen,
+    Sym: SymbolTable + Send + Sync,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Kit>,
+    Tab: ryo_table::table::interface::TableServicePort,
+    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    Kit: Instruments,
+{
+    fn make_screen_view<'a, 'f, S, F>(
+        &'a self,
+        inputs: &'a GroupViewInputs<'a, S>,
+        tree: &'a FileColumns,
+        cache: &'a FileFactCache<S>,
+        run_words: RunWordsView<'a>,
+        lazy: Option<LazyScreenHandles<'a, 'f, S, F>>,
+    ) -> FileInputs<'a, 'f, S, F, D, Tab, Lookup>
+    where
+        S: Tables,
+        F: FactAccess,
+    {
+        let (provider, lazy_buffers) = match lazy {
+            Some(handles) => (Some(handles.provider), Some(handles.buffers)),
+            None => (None, None),
+        };
+        FileInputs {
+            catalog_words: &self.upfront.catalog,
+            file: inputs.file_id,
+            path: inputs.path,
+            source: inputs.source,
+            tree,
+            parse: inputs.lend_state.parse,
+            completeness: inputs.lend_state.completeness,
+            position_words: inputs.position_words,
+            kind_words: inputs.group.kind_words.as_slice(),
+            field_words: match inputs.vocab {
+                FieldVocabulary::Fixed => FieldWords::Fixed(inputs.field_words),
+                FieldVocabulary::PerFile => FieldWords::File(inputs.field_words),
+            },
+            text_kinds: &inputs.group.text_kinds,
+            bound: &inputs.group.bound,
+            catalog: inputs.catalog,
+            reader_store: inputs.reader_store,
+            cache,
+            provider,
+            hosted: inputs.hosted,
+            binding_hosted: &[],
+            named_tables: &[],
+            named_errors: &[],
+            project_tables: &[],
+            run_words_view: run_words,
+            lazy_buffers,
+            refusal_out: None,
+            walk: &inputs.group.walk,
+            file_language: inputs.file_language,
+            demanded_catalog: RefCell::new(Vec::new()),
+        }
+    }
+    fn project_position_words<F>(
+        &self,
+        lend: &FileLend<'_, '_, F>,
+        source: FileBytes<'_>,
+        dict: &mut Dictionary,
+        mode: WordProjectionMode,
+        cache: &mut Vec<TextId>,
+        out: &mut Vec<TextId>,
+    ) -> NonAsciiBareWord
+    where
+        F: FactAccess,
+    {
+        /// Maximum dense `Symbol` index cached in `cache` before falling back to direct lookup.
+        const MAX_CACHED_SYMBOL: usize = 65_536;
+
+        out.clear();
+        let FileLend::Lent(walk) = lend else {
+            return NonAsciiBareWord::Absent;
+        };
+        if walk.words.is_empty() {
+            return NonAsciiBareWord::Absent;
+        }
+        cache.clear();
+        let unmapped = TextId::from(u32::MAX);
+        let slice = ByteSlice::from(<&[u8]>::from(source));
+        let zero = TextId::from(0_u32);
+        let mut has_non_ascii_bare = NonAsciiBareWord::Absent;
+        out.reserve(walk.words.len());
+        for &sym in walk.words {
+            if sym == Symbol::NO_SYMBOL {
+                out.push(zero);
+                continue;
+            }
+            let sym_idx = usize::try_from(u32::from(sym)).unwrap_or(usize::MAX);
+            if sym_idx < MAX_CACHED_SYMBOL
+                && let Some(&cached) = cache.get(sym_idx)
+                && cached != unmapped
+            {
+                out.push(cached);
+                continue;
+            }
+            let id = match self.symbols.text_of(walk.symbols, slice, sym) {
+                SymbolText::Text(name) => {
+                    if is_normalizable_bare_word(name) == NonAsciiBareWord::Present {
+                        has_non_ascii_bare = NonAsciiBareWord::Present;
+                    }
+                    let bytes = TextBytes::from(<&str>::from(name).as_bytes());
+                    match mode {
+                        WordProjectionMode::FindOnly => match self
+                            .upfront
+                            .catalog
+                            .relations
+                            .dictionaries
+                            .find(&*dict, bytes)
+                        {
+                            TextLookup::Found(found) => found,
+                            TextLookup::Missing => zero,
+                        },
+                        WordProjectionMode::Intern => self
+                            .upfront
+                            .catalog
+                            .relations
+                            .dictionaries
+                            .intern(dict, bytes),
+                    }
+                }
+                SymbolText::NoBytes | SymbolText::NotUtf8 => zero,
+            };
+            if sym_idx < MAX_CACHED_SYMBOL && id != unmapped {
+                if sym_idx >= cache.len() {
+                    cache.resize(sym_idx.saturating_add(1_usize), unmapped);
+                }
+                if let Some(slot) = cache.get_mut(sym_idx) {
+                    *slot = id;
+                }
+            }
+            out.push(id);
+        }
+        has_non_ascii_bare
     }
 }
