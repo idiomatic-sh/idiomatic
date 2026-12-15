@@ -104,7 +104,11 @@ fn each_requirement_closes_its_clock_before_returning_to_the_consumer() {
     );
     assert_eq!(
         probe
-            .verify_once(|| requirements.next())
+            .verify_once(|| {
+                let end = requirements.next();
+                assert_eq!(requirements.next(), None);
+                end
+            })
             .expect("balanced exhaustion"),
         None
     );

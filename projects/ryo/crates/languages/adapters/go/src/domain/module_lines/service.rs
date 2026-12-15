@@ -95,6 +95,7 @@ impl<I: ryo_language::Instruments, L: LiteralTextServicePort> ModuleLinesService
             self.instruments
                 .measure(point, || lines.find_map(|at| self.required_at(tree, *at)))
         })
+        .fuse()
     }
     fn word_text<'a>(&self, tree: &WalkedTree<'a>, at: Position) -> Unquoted<'a> {
         let spelled = written(tree, at).0;

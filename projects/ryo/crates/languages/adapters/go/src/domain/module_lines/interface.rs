@@ -8,6 +8,7 @@ pub(crate) trait ModuleLinesServicePort {
     /// Decodes a `go.mod` word token (unquoting if quoted).
     fn word_text<'a>(&self, tree: &WalkedTree<'a>, at: Position) -> Unquoted<'a>;
     /// Read the requirements of both individual lines and require blocks.
+    /// Each pull through the first exhaustion is measured. Later pulls do no work.
     fn requirements<'a>(
         &'a self,
         tree: &'a WalkedTree<'_>,
