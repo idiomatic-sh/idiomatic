@@ -1,7 +1,8 @@
 //! Historical queued-walk and finite lattice checks through the real column-based execution.
-use super::item::run;
 use super::types::WorkQueue;
 use crate::cases::check;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
+use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort as _;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::operator_catalog::types::WorklistArguments;
 use crate::test_tables::{TestTable, TestWriter};
@@ -78,21 +79,21 @@ fn execute(
         &edge_shape,
         &lattice_shape,
     ])?);
-    run(
-        &declaration,
-        crate::operator_catalog::concepts::columns::schema::ShapedInput {
-            rows: &TestTable::from_rows(&root_shape, roots).reader(),
-            shape: &root_shape,
-        },
-        crate::operator_catalog::concepts::columns::schema::ShapedInput {
-            rows: &TestTable::from_rows(&edge_shape, edges).reader(),
-            shape: &edge_shape,
-        },
-        crate::operator_catalog::concepts::columns::schema::ShapedInput {
-            rows: &TestTable::from_rows(&lattice_shape, lattice).reader(),
-            shape: &lattice_shape,
-        },
+    crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .paired(
+        &TestTable::from_rows(&root_shape, roots).reader(),
+        &TestTable::from_rows(&edge_shape, edges).reader(),
+        [&TestTable::from_rows(&lattice_shape, lattice).reader()],
         &mut out,
+    )
+    .write_worklist(
+        &declaration,
+        &root_shape,
+        &edge_shape,
+        &lattice_shape,
         &mut WorkQueue::default(),
     )?;
     Ok(out.finish().rows_as_words())

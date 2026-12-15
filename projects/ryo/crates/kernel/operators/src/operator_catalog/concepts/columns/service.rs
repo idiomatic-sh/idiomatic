@@ -496,20 +496,88 @@ pub(crate) fn emit_partitioned<C>(
     );
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::ColumnsServicePort for Owner
+use super::interface::{ColumnsServicePort, PairIo};
+use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
+/// A single invocation over two independent column providers.
+pub(super) struct ColumnsService<'a, I, M, L, R, W, const N: usize> {
+    /// Recorder installed on the selected match worker.
+    kit: &'a I,
+    /// Ordered matching operations for these columns.
+    matcher: &'a M,
+    /// Primary row stream.
+    left: &'a L,
+    /// Indexable or column-only right input.
+    right: &'a R,
+    /// Additional traversal readers, if required.
+    related: [&'a R; N],
+    /// Exclusive output sink for the step.
+    writer: &'a mut W,
+}
+impl<'a, I, M, L, R, W, const N: usize> ColumnsService<'a, I, M, L, R, W, N>
+where
+    I: instrumentation::Instruments,
 {
+    /// Bind all sources before any cursor is opened.
+    pub(super) fn new(
+        kit: &'a I,
+        matcher: &'a M,
+        left: &'a L,
+        right: &'a R,
+        related: [&'a R; N],
+        writer: &'a mut W,
+    ) -> Self {
+        Self {
+            kit,
+            matcher,
+            left,
+            right,
+            related,
+            writer,
+        }
+    }
+}
+impl<'a, I, M, L, R, W, const N: usize> ColumnsServicePort<'a, N>
+    for ColumnsService<'a, I, M, L, R, W, N>
+where
+    I: instrumentation::Instruments,
+    M: OrderedMatchGroupsServicePort,
+    L: TableColumns,
+    R: TableColumns,
+    W: RowWriteServicePort,
+{
+    type Kit = I;
+    type Matcher = M;
+    type Left = L;
+    type Right = R;
+    type Writer = W;
+    fn recorder(&self) -> &'a I {
+        self.kit
+    }
+    fn matcher(&self) -> &'a M {
+        self.matcher
+    }
+    fn active_pair(&mut self) -> PairIo<'_, L, R, W, N> {
+        PairIo {
+            left: self.left,
+            right: self.right,
+            related: self.related,
+            writer: self.writer,
+        }
+    }
     fn copy_matching(
-        &self,
-        left: &impl TableColumns,
-        right: &impl TableColumns,
+        &mut self,
         order: &[ColumnNumber],
         expected: ryo_table::table::types::RowHit,
-        writer: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use crate::run::concepts::resources::service::{first as insert_row, membership};
         use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
-        use instrumentation::Instruments as _;
+        let kit = self.kit;
+        let PairIo {
+            left,
+            right,
+            writer,
+            ..
+        } = self.active_pair();
         let right_columns = cursors(right, order);
         let left_columns = all_columns(left)?;
         let mut members = DistinctRows::default();
@@ -517,7 +585,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
             let _new_member = insert_row(&mut members, &right_columns, row);
         }
         let mut emitted = DistinctRows::default();
-        self.operation_observer().measure_result(
+        kit.measure_result(
             concat!(module_path!(), stringify!(::copy_matching)).into(),
             || {
                 for row in row_numbers(left.rows())? {

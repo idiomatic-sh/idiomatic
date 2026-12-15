@@ -1,5 +1,6 @@
 //! Catalog and execution behavior for the difference operator.
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 
 use crate::operator_catalog::types::SetArguments;
 
@@ -22,28 +23,20 @@ item!(
     SetArguments,
     crate::operator_catalog::concepts::columns::service::bind_set_columns
 );
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::DifferenceKernelServicePort for Owner
+impl<'scan, Session>
+    crate::kernels::concepts::difference_kernel::interface::DifferenceKernelServicePort for Session
+where
+    Session: ColumnsServicePort<'scan, 0>,
 {
     /// Keep distinct left rows missing from the right input.
     fn difference(
-        &self,
-        left: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
-        right: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        &mut self,
         order: &[ryo_table::table::schema::ColumnNumber],
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
-        use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
         use instrumentation::Instruments as _;
-        self.operation_observer()
+        self.recorder()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                self.copy_matching(
-                    left,
-                    right,
-                    order,
-                    ryo_table::table::types::RowHit::Miss,
-                    writer,
-                )
+                self.copy_matching(order, ryo_table::table::types::RowHit::Miss)
             })
     }
 }

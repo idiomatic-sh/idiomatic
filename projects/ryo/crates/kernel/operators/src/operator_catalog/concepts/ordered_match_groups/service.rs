@@ -320,8 +320,15 @@ fn key_kinds(shape: &Shape, keys: &[ColumnName]) -> Result<Vec<CellKind>, Operat
         .collect()
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::OrderedMatchGroupsServicePort for Owner
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+impl<
+    C,
+    I: instrumentation::Instruments,
+    Words,
+    Ops,
+    Fns: crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
+> super::interface::OrderedMatchGroupsServicePort
+    for crate::kernels::service::KernelsService<C, I, Words, Ops, Fns>
 {
     fn consume_inputs<'a, Rows>(
         &self,
@@ -335,7 +342,6 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
     where
         Rows: TableColumns,
     {
-        use instrumentation::Instruments as _;
         self.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::consume_inputs)).into(),
             || {

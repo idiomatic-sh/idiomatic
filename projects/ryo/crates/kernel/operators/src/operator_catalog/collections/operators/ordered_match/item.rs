@@ -1,6 +1,6 @@
 //! Catalog and execution behavior for the ordered-match operator.
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::schema::ShapedInput;
+use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
 
 use crate::operator_catalog::types::OrderedMatchArguments;
 
@@ -18,41 +18,46 @@ fn shape(arguments: &OrderedMatchArguments, shapes: &[&Shape]) -> Result<Shape, 
 }
 
 use super::types::{Input, Pairing};
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort as _;
+use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 item!(OrderedMatchItem, OrderedMatch, OrderedMatchArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::OrderedMatchKernelServicePort for Owner
+impl<'scan, Session>
+    crate::kernels::concepts::ordered_match_kernel::interface::OrderedMatchKernelServicePort
+    for Session
+where
+    Session: ColumnsServicePort<'scan, 0, Right = <Session as ColumnsServicePort<'scan, 0>>::Left>,
+    Session::Matcher: OrderedMatchGroupsServicePort,
 {
     type Arguments = OrderedMatchArguments;
     /// Consume later rows once per key in order.
-    fn write_ordered_match<T>(
-        &self,
+    fn write_ordered_match(
+        &mut self,
         arguments: &OrderedMatchArguments,
-        left: ShapedInput<'_, T>,
-        right: ShapedInput<'_, T>,
+        left_shape: &Shape,
+        right_shape: &Shape,
         dictionary: &Dictionary,
-        out: &mut impl RowWriteServicePort,
-    ) -> Result<(), OperatorFault>
-    where
-        T: TableColumns,
-    {
+    ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
-        self.operation_observer()
+        self.recorder()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                self.pair_rows(
+                let matcher = self.matcher();
+                let PairIo {
+                    left,
+                    right,
+                    writer: out,
+                    related: [],
+                } = self.active_pair();
+                matcher.pair_rows(
                     &Input {
-                        rows: left.rows,
-                        shape: left.shape,
+                        rows: left,
+                        shape: left_shape,
                         keys: &arguments.left_on,
                         order: &arguments.left_order,
                     },
                     &Input {
-                        rows: right.rows,
-                        shape: right.shape,
+                        rows: right,
+                        shape: right_shape,
                         keys: &arguments.right_on,
                         order: &arguments.right_order,
                     },

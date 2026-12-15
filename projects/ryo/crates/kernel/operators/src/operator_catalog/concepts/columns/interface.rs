@@ -1,16 +1,48 @@
 //! Row- and batch-oriented output sink shared by eager store writers and lazy empty-skipping writers.
 
-/// Select and append complete rows without allocating a row buffer.
-pub(crate) trait ColumnsServicePort {
-    /// Keep the first copy of each left row whose membership in the right input
-    /// agrees with the requested hit or miss. Read right columns in left schema order.
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+
+/// Disjoint column and sink reborrows from the same paired step.
+pub(crate) struct PairIo<
+    'a,
+    L: TableColumnsServicePort,
+    R: TableColumnsServicePort,
+    W: RowWriteServicePort,
+    const N: usize,
+> {
+    /// Left reader in encounter order.
+    pub(crate) left: &'a L,
+    /// Right reader, which may provide an index.
+    pub(crate) right: &'a R,
+    /// Additional traversal sources in role order.
+    pub(crate) related: [&'a R; N],
+    /// Sink owned by this step.
+    pub(crate) writer: &'a mut W,
+}
+
+/// Inspect the bound columns, match ordered groups or emit distinct membership results.
+pub(crate) trait ColumnsServicePort<'scan, const N: usize> {
+    /// Selected instruments.
+    type Kit: instrumentation::Instruments + 'scan;
+    /// Selected ordered pairing strategy.
+    type Matcher: 'scan;
+    /// Outer input.
+    type Left: TableColumnsServicePort;
+    /// Lookup input.
+    type Right: TableColumnsServicePort;
+    /// Sink retained for the operation.
+    type Writer: RowWriteServicePort;
+    /// Instrument a complete operation including any nested membership pass.
+    fn recorder(&self) -> &'scan Self::Kit;
+    /// Use the worker's group matcher.
+    fn matcher(&self) -> &'scan Self::Matcher;
+    /// Lend disjoint access to the inputs and sink as a unit.
+    fn active_pair(&mut self) -> PairIo<'_, Self::Left, Self::Right, Self::Writer, N>;
+    /// Keep the first left row with the expected membership in the aligned right columns.
     fn copy_matching(
-        &self,
-        left: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
-        right: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        &mut self,
         order: &[ryo_table::table::schema::ColumnNumber],
         expected: ryo_table::table::types::RowHit,
-        writer: &mut impl RowWriteServicePort,
     ) -> Result<(), crate::operator_catalog::errors::OperatorFault>;
 }
 
@@ -22,13 +54,13 @@ pub(crate) trait RowWriteServicePort {
     /// Gather selected rows and columns from `from`.
     fn gather(
         &mut self,
-        from: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        from: &impl TableColumnsServicePort,
         rows: &[ryo_table::table::types::RowNumber],
         columns: &[ryo_table::table::schema::ColumnNumber],
     );
 
     /// Append every row from `from`.
-    fn append(&mut self, from: &impl ryo_table::table_columns::interface::TableColumnsServicePort);
+    fn append(&mut self, from: &impl TableColumnsServicePort);
 }
 
 impl<W> RowWriteServicePort for W
@@ -43,7 +75,7 @@ where
     #[inline]
     fn gather(
         &mut self,
-        from: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        from: &impl TableColumnsServicePort,
         rows: &[ryo_table::table::types::RowNumber],
         columns: &[ryo_table::table::schema::ColumnNumber],
     ) {
@@ -60,7 +92,7 @@ where
     }
 
     #[inline]
-    fn append(&mut self, from: &impl ryo_table::table_columns::interface::TableColumnsServicePort) {
+    fn append(&mut self, from: &impl TableColumnsServicePort) {
         use ryo_table::column_read::interface::ColumnReadServicePort as _;
         let rows = from.rows();
         let columns = (0..usize::from(from.width())).map(|index| {

@@ -17,7 +17,7 @@ fn shape(arguments: &SelectArguments, shapes: &[&Shape]) -> Result<Shape, Operat
 item!(SelectItem, Select, SelectArguments);
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::SelectKernelServicePort for Owner
+    crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort for Owner
 {
     /// Skip an empty product or execute the worker's bound candidate scan.
     fn select_rows<T>(

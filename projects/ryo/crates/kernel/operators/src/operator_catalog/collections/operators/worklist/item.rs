@@ -1,5 +1,6 @@
 //! Catalog and execution behavior for the worklist operator.
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
 
 use crate::operator_catalog::types::WorklistArguments;
 
@@ -55,6 +56,8 @@ use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::concepts::columns::service::{
     bind_columns, open_column, opened_columns, ordinal, row_numbers,
 };
+use instrumentation::Instruments as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::{
     column_read::interface::ColumnReadServicePort as _,
     table::{schema::ColumnNumber, types::RowNumber},
@@ -66,7 +69,6 @@ use crate::operator_catalog::concepts::worklist_lattice::schema::{
     BoundRow, Bounds, Lattice, Order, Reach, StateId,
 };
 
-use crate::operator_catalog::concepts::columns::schema::ShapedInput;
 use crate::operator_catalog::concepts::worklist_traversal::schema::{
     Scheduled, Transition, TransitionOutput, Traversal,
 };
@@ -409,15 +411,15 @@ fn select_keys(
 }
 
 /// Sort row ordinals in partition and root order without copying table cells.
-fn sort_roots(
+fn root_groups(
     target: &mut Vec<RowNumber>,
     rows: ryo_table::table::types::RowCount,
     compare: impl Fn(&RowNumber, &RowNumber) -> std::cmp::Ordering,
-) -> Result<(), OperatorFault> {
+) -> Result<impl Iterator<Item = &[RowNumber]>, OperatorFault> {
     target.clear();
     target.extend(row_numbers(rows)?);
-    target.sort_unstable_by(compare);
-    Ok(())
+    target.sort_unstable_by(&compare);
+    Ok(target.chunk_by(move |left, right| compare(left, right).is_eq()))
 }
 
 /// An empty lattice supports only an empty traversal.
@@ -495,139 +497,123 @@ where
     })
 }
 
-/// Execute the monotone worklist in partition, root and signed edge order.
-pub(super) fn run(
-    arguments: &WorklistArguments,
-    ShapedInput {
-        rows: roots,
-        shape: root_shape,
-    }: ShapedInput<'_, impl TableColumns>,
-    ShapedInput {
-        rows: edges,
-        shape: edge_shape,
-    }: ShapedInput<'_, impl TableColumns>,
-    ShapedInput {
-        rows: order,
-        shape: lattice_shape,
-    }: ShapedInput<'_, impl TableColumns>,
-    output: &mut impl TableWrite,
-    scratch: &mut WorkQueue,
-) -> Result<(), OperatorFault> {
-    let Some(lattice) = read_lattice(
-        &mut scratch.lattice,
-        order,
-        ordinal(lattice_shape, &arguments.lower)?,
-        ordinal(lattice_shape, &arguments.upper)?,
-    )?
-    else {
-        return empty_lattice(roots.rows(), edges.rows());
-    };
-    select_keys(&mut scratch.root_keys, root_shape, &arguments.root_keys)?;
-    select_keys(&mut scratch.edge_keys, edge_shape, &arguments.edge_keys)?;
-    let (mut root_opened, mut edge_opened) = (opened_columns(), opened_columns());
-    let root_fields = bind_columns(&mut root_opened, roots, &scratch.root_keys);
-    let edge_fields = bind_columns(&mut edge_opened, edges, &scratch.edge_keys);
-    scratch.root_kinds.clear();
-    scratch
-        .root_kinds
-        .extend(scratch.root_keys.iter().map(|&column| roots.kind(column)));
-    let (root_keys, edge_keys) = (root_fields.as_ref(), edge_fields.as_ref());
-    let root_part = |row| root_keys.iter().map(move |cursor| cursor.at(row));
-    let edge_part = |row| edge_keys.iter().map(move |cursor| cursor.at(row));
-    let root_column = ordinal(root_shape, &arguments.root)?;
-    let state_column = ordinal(root_shape, &arguments.state)?;
-    let [entity, initial] =
-        [root_column, state_column].map(|col| open_column(&mut root_opened, roots, col));
-    let output_kinds = [root_column, state_column].map(|column| roots.kind(column));
-    let transitions = index_edges(
-        arguments,
-        edges,
-        edge_shape,
-        edge_keys,
-        &mut edge_opened,
-        &lattice,
-        &mut scratch.edges,
-    )?;
-    let compare_roots = |left: &RowNumber, right: &RowNumber| {
-        root_part(*left)
-            .cmp(root_part(*right))
-            .then_with(|| entity.at(*left).cmp(&entity.at(*right)))
-    };
-    sort_roots(&mut scratch.roots, roots.rows(), compare_roots)?;
-    let bottom = bottom(&lattice);
-    for group in scratch
-        .roots
-        .chunk_by(|left, right| compare_roots(left, right).is_eq())
-    {
-        let Some(&first) = group.first() else {
-            continue;
-        };
-        let origin = entity.at(first);
-        let root_state = group.iter().try_fold(bottom, |previous, &row| {
-            join_states(&lattice, previous, state_id(&lattice, initial.at(row))?)
-        })?;
-        start(&mut scratch.traversal, first, origin, root_state);
-        while let Some(scheduled) = next(&mut scratch.traversal) {
-            let from = match scheduled {
-                Scheduled::Root(row) => entity.at(row),
-                Scheduled::Target(row) => transitions.target.at(row),
-            };
-            let active = state_word(&lattice, state(&scratch.traversal, from)?)?;
-            let compare = |row: RowNumber| {
-                edge_part(row)
-                    .cmp(root_part(first))
-                    .then_with(|| transitions.source.at(row).cmp(&from))
-                    .then_with(|| transitions.before.at(row).cmp(&active))
-            };
-            let start = scratch.edges.partition_point(|&row| compare(row).is_lt());
-            let matching = scratch.edges.get(start..).unwrap_or_default();
-            for &edge in matching.iter().take_while(|&&row| compare(row).is_eq()) {
-                let to = transitions.target.at(edge);
-                let after = transitions.after.at(edge);
-                if let Some(reached) = reach(&mut scratch.traversal, &lattice, edge, to, after)? {
-                    emit(
-                        output,
-                        &scratch.root_kinds,
-                        first,
-                        root_keys,
-                        &TransitionOutput {
-                            origin,
-                            from,
-                            to,
-                            rank: transitions.rank.at(edge),
-                            before: active,
-                            reached: state_word(&lattice, reached)?,
-                            kinds: output_kinds,
-                        },
-                    );
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 item!(WorklistItem, Worklist, WorklistArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::WorklistKernelServicePort for Owner
+impl<'scan, Session> crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort
+    for Session
+where
+    Session: ColumnsServicePort<'scan, 1>,
+    Session::Writer: TableWrite,
 {
     type Arguments = WorklistArguments;
     type Scratch = WorkQueue;
     /// Propagate state transitions from roots over the supplied lattice.
     fn write_worklist(
-        &self,
+        &mut self,
         arguments: &WorklistArguments,
-        roots: ShapedInput<'_, impl TableColumns>,
-        edges: ShapedInput<'_, impl TableColumns>,
-        lattice: ShapedInput<'_, impl TableColumns>,
-        out: &mut impl TableWrite,
+        root_shape: &Shape,
+        edge_shape: &Shape,
+        lattice_shape: &Shape,
         scratch: &mut WorkQueue,
     ) -> Result<(), OperatorFault> {
-        use instrumentation::Instruments as _;
-        self.operation_observer()
+        self.recorder()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                run(arguments, roots, edges, lattice, out, scratch)
+                let PairIo {
+                    left: roots,
+                    right: edges,
+                    related: [order],
+                    writer: output,
+                } = self.active_pair();
+                let Some(lattice) = read_lattice(
+                    &mut scratch.lattice,
+                    order,
+                    ordinal(lattice_shape, &arguments.lower)?,
+                    ordinal(lattice_shape, &arguments.upper)?,
+                )?
+                else {
+                    return empty_lattice(roots.rows(), edges.rows());
+                };
+                select_keys(&mut scratch.root_keys, root_shape, &arguments.root_keys)?;
+                select_keys(&mut scratch.edge_keys, edge_shape, &arguments.edge_keys)?;
+                let (mut root_opened, mut edge_opened) = (opened_columns(), opened_columns());
+                let root_fields = bind_columns(&mut root_opened, roots, &scratch.root_keys);
+                let edge_fields = bind_columns(&mut edge_opened, edges, &scratch.edge_keys);
+                scratch.root_kinds.clear();
+                scratch
+                    .root_kinds
+                    .extend(scratch.root_keys.iter().map(|&column| roots.kind(column)));
+                let (root_keys, edge_keys) = (root_fields.as_ref(), edge_fields.as_ref());
+                let root_part = |row| root_keys.iter().map(move |cursor| cursor.at(row));
+                let edge_part = |row| edge_keys.iter().map(move |cursor| cursor.at(row));
+                let root_column = ordinal(root_shape, &arguments.root)?;
+                let state_column = ordinal(root_shape, &arguments.state)?;
+                let [entity, initial] = [root_column, state_column]
+                    .map(|col| open_column(&mut root_opened, roots, col));
+                let output_kinds = [root_column, state_column].map(|column| roots.kind(column));
+                let transitions = index_edges(
+                    arguments,
+                    edges,
+                    edge_shape,
+                    edge_keys,
+                    &mut edge_opened,
+                    &lattice,
+                    &mut scratch.edges,
+                )?;
+                let groups = root_groups(&mut scratch.roots, roots.rows(), |left, right| {
+                    root_part(*left)
+                        .cmp(root_part(*right))
+                        .then_with(|| entity.at(*left).cmp(&entity.at(*right)))
+                })?;
+                let bottom = bottom(&lattice);
+                for group in groups {
+                    let Some(&first) = group.first() else {
+                        continue;
+                    };
+                    let origin = entity.at(first);
+                    let root_state = group.iter().try_fold(bottom, |previous, &row| {
+                        join_states(&lattice, previous, state_id(&lattice, initial.at(row))?)
+                    })?;
+                    start(&mut scratch.traversal, first, origin, root_state);
+                    while let Some(scheduled) = next(&mut scratch.traversal) {
+                        let from = match scheduled {
+                            Scheduled::Root(row) => entity.at(row),
+                            Scheduled::Target(row) => transitions.target.at(row),
+                        };
+                        let active = state_word(&lattice, state(&scratch.traversal, from)?)?;
+                        let compare = |row: RowNumber| {
+                            edge_part(row)
+                                .cmp(root_part(first))
+                                .then_with(|| transitions.source.at(row).cmp(&from))
+                                .then_with(|| transitions.before.at(row).cmp(&active))
+                        };
+                        let start = scratch.edges.partition_point(|&row| compare(row).is_lt());
+                        let matching = scratch.edges.get(start..).unwrap_or_default();
+                        for &edge in matching.iter().take_while(|&&row| compare(row).is_eq()) {
+                            let to = transitions.target.at(edge);
+                            let after = transitions.after.at(edge);
+                            if let Some(reached) =
+                                reach(&mut scratch.traversal, &lattice, edge, to, after)?
+                            {
+                                emit(
+                                    output,
+                                    &scratch.root_kinds,
+                                    first,
+                                    root_keys,
+                                    &TransitionOutput {
+                                        origin,
+                                        from,
+                                        to,
+                                        rank: transitions.rank.at(edge),
+                                        before: active,
+                                        reached: state_word(&lattice, reached)?,
+                                        kinds: output_kinds,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
+                Ok(())
             })
     }
 }

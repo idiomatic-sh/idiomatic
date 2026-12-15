@@ -42,7 +42,7 @@ impl OperatorsItem for RowsItem<'_> {
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::RowsKernelServicePort for Owner
+    crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort for Owner
 {
     /// Write a bound table of symbol literals.
     fn write_rows(

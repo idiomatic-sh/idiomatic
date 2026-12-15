@@ -1,10 +1,16 @@
 //! Execute ordered-pair and set-algebra kernels over already-opened input readers.
+use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort as _;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
+use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort as _;
 use crate::operator_catalog::collections::operators;
-use crate::operator_catalog::collections::operators::interface::AntijoinKernelServicePort as _;
-use crate::operator_catalog::collections::operators::interface::UnionKernelServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::ShapedInput;
+
+use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort as _;
+use crate::kernels::concepts::difference_kernel::interface::DifferenceKernelServicePort as _;
+use crate::kernels::concepts::intersection_kernel::interface::IntersectionKernelServicePort as _;
+use crate::kernels::concepts::ordered_match_kernel::interface::OrderedMatchKernelServicePort as _;
+use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort as _;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
@@ -17,18 +23,13 @@ use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::concepts::writers::service::{lazy_writer, writer};
 use crate::run::service::{publish, publish_optional};
 use instrumentation::Instruments as _;
-use operators::interface::{
-    AsOfKernelServicePort as _, DifferenceKernelServicePort as _,
-    IntersectionKernelServicePort as _, OrderedMatchKernelServicePort as _,
-    RowsKernelServicePort as _,
-};
 use ryo_table::{
     table_read::interface::TableReadServicePort as TableRead,
     table_write::interface::TableWriteServicePort as _,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
 
-impl<Owner: ObservationServicePort> OrderedSetsServicePort for Owner {
+impl<Owner: ObservationServicePort + PairedBindingServicePort> OrderedSetsServicePort for Owner {
     /// Execute `AsOf` or `OrderedMatch` over paired frame-slot readers sharing lifetime `'a`.
     fn run_paired<'a, D, S, P, R>(
         &self,
@@ -99,18 +100,11 @@ impl<Owner: ObservationServicePort> OrderedSetsServicePort for Owner {
                 };
                 let result = {
                     let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
-                    let outcome = self.write_as_of(
+                    let outcome = self.paired(left, right, [], &mut out).write_as_of(
                         arguments,
-                        ShapedInput {
-                            rows: left,
-                            shape: left_shape,
-                        },
-                        ShapedInput {
-                            rows: right,
-                            shape: right_shape,
-                        },
+                        left_shape,
+                        right_shape,
                         run.excluded,
-                        &mut out,
                     );
                     self.finish_lazy(out, outcome)?
                 };
@@ -138,18 +132,11 @@ impl<Owner: ObservationServicePort> OrderedSetsServicePort for Owner {
         };
         let result = {
             let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
-            let outcome = self.write_ordered_match(
+            let outcome = self.paired(left, right, [], &mut out).write_ordered_match(
                 arguments,
-                ShapedInput {
-                    rows: left,
-                    shape: left_shape,
-                },
-                ShapedInput {
-                    rows: right,
-                    shape: right_shape,
-                },
+                left_shape,
+                right_shape,
                 run.resources.symbols(),
-                &mut out,
             );
             self.finish_lazy(out, outcome)?
         };
@@ -197,10 +184,10 @@ impl<Owner: ObservationServicePort> OrderedSetsServicePort for Owner {
             let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
             let outcome = match expected {
                 ryo_table::table::types::RowHit::Miss => {
-                    self.difference(left, right, order, &mut out)
+                    self.paired(left, right, [], &mut out).difference(order)
                 }
                 ryo_table::table::types::RowHit::Hit => {
-                    self.intersection(left, right, order, &mut out)
+                    self.paired(left, right, [], &mut out).intersection(order)
                 }
             };
             self.finish_lazy(out, outcome)?
@@ -286,10 +273,8 @@ impl<Owner: ObservationServicePort> OrderedSetsServicePort for Owner {
             Vec::new()
         };
         let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
-        let answer = self.antijoin(
+        let answer = self.paired(left, right, [], &mut out).antijoin(
             arguments,
-            left,
-            right,
             operators::antijoin::types::AntijoinShapes {
                 left: left_shape,
                 right: right_shape,
@@ -299,7 +284,6 @@ impl<Owner: ObservationServicePort> OrderedSetsServicePort for Owner {
                 phase,
                 right_reaches: &right_reaches,
             },
-            &mut out,
         );
         let result = self.finish_lazy(out, answer)?;
         publish_optional(run, result);

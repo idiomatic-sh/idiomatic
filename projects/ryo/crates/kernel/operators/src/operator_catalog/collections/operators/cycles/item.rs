@@ -1,5 +1,4 @@
 //! Catalog and execution behavior for the cycles operator.
-use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::service::{first, named};
 use crate::operator_catalog::errors::OperatorFault;
@@ -37,18 +36,12 @@ where
         scratch: &mut crate::kernels::schema::GraphScratch,
         shape: &Shape,
     ) -> Result<(), OperatorFault> {
-        use super::super::interface::GraphTraversalServicePort as _;
+        use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort as _;
 
         use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 
-        use crate::operator_catalog::concepts::columns::schema::ShapedInput;
         use instrumentation::Instruments as _;
         let owner = self.worker();
-        let UnaryIo {
-            source,
-            writer: out,
-            ..
-        } = self.active_io();
 
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
@@ -57,15 +50,7 @@ where
                     start: &arguments.source,
                     end: &arguments.destination,
                 };
-                owner.cyclic_vertices(
-                    scratch,
-                    endpoints,
-                    ShapedInput {
-                        rows: source,
-                        shape,
-                    },
-                    out,
-                )
+                self.cyclic_vertices(scratch, endpoints, shape)
             },
         )
     }

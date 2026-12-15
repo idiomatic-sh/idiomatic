@@ -1,9 +1,10 @@
 //! Observe the operation through its real file-worker and store ports.
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 
+use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort as _;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
-use crate::operator_catalog::collections::operators::interface::AntijoinKernelServicePort as _;
 use ryo_table::{
     table::{
         schema::Shape,
@@ -239,16 +240,14 @@ fn mismatched_cell_kind_key_pair_is_not_dropped_under_single_file_clean()
         ryo_symbols::factory::new(instrumentation::Off),
         instrumentation::Off,
     )
+    .paired(&left.reader(), &right.reader(), [], &mut writer)
     .antijoin(
         &args,
-        &left.reader(),
-        &right.reader(),
         super::types::AntijoinShapes {
             left: &left_shape,
             right: &right_shape,
         },
         FileDomain::SingleFileClean.into(),
-        &mut writer,
     )?;
     let out = writer.finish();
     assert_eq!(
@@ -404,16 +403,14 @@ fn skewed_multikey_antijoin_probes_trigger_composite_fallback_n_vs_4n()
             ryo_symbols::factory::new(instrumentation::Off),
             instrumentation::Off,
         )
+        .paired(&left.reader(), &counted_right, [], &mut writer)
         .antijoin(
             &args,
-            &left.reader(),
-            &counted_right,
             super::types::AntijoinShapes {
                 left: &schema,
                 right: &schema,
             },
             FileDomain::General.into(),
-            &mut writer,
         )?;
         let out = writer.finish();
         Ok((out.rows_as_words().len(), probes.get()))
@@ -556,16 +553,14 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
         ryo_symbols::factory::new(instrumentation::Off),
         instrumentation::Off,
     )
+    .paired(&left, &right, [], &mut writer)
     .antijoin(
         &args,
-        &left,
-        &right,
         super::types::AntijoinShapes {
             left: &shape,
             right: &shape,
         },
         FileDomain::General.into(),
-        &mut writer,
     )?;
     assert_eq!(writer.finish().rows_as_words(), vec![vec![1_u64]]);
 
@@ -708,10 +703,9 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
         ryo_symbols::factory::new(instrumentation::Off),
         instrumentation::Off,
     )
+    .paired(&left, &right, [], &mut writer)
     .antijoin(
         &args,
-        &left,
-        &right,
         super::types::AntijoinShapes {
             left: &shape,
             right: &shape,
@@ -721,7 +715,6 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
             phase: PairPhase::CrossFile,
             right_reaches: &[KeyReach::EveryPiece],
         },
-        &mut writer,
     )?;
     assert_eq!(
         writer.finish().rows_as_words(),
@@ -744,10 +737,9 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
         ryo_symbols::factory::new(instrumentation::Off),
         instrumentation::Off,
     )
+    .paired(&left, &right_early, [], &mut early_writer)
     .antijoin(
         &args,
-        &left,
-        &right_early,
         super::types::AntijoinShapes {
             left: &shape,
             right: &shape,
@@ -757,7 +749,6 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
             phase: PairPhase::CrossFile,
             right_reaches: &[KeyReach::EveryPiece],
         },
-        &mut early_writer,
     )?;
     assert_eq!(
         early_writer.finish().rows_as_words(),
@@ -814,10 +805,8 @@ fn cross_file_translated_scan_skips_postings_on_both_sides_of_the_tiny_buffer_li
             rows,
         };
         let mut writer = store.write(&prepared, 7.into());
-        worker.antijoin(
+        worker.paired(&left, &right, [], &mut writer).antijoin(
             &args,
-            &left,
-            &right,
             super::types::AntijoinShapes {
                 left: &shape,
                 right: &shape,
@@ -827,7 +816,6 @@ fn cross_file_translated_scan_skips_postings_on_both_sides_of_the_tiny_buffer_li
                 phase: PairPhase::CrossFile,
                 right_reaches: &[KeyReach::EveryPiece],
             },
-            &mut writer,
         )?;
         assert_eq!(
             writer.finish().rows_as_words(),

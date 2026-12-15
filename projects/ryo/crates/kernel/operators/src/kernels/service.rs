@@ -9,6 +9,7 @@ use crate::compare::interface::CompareServicePort;
 
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::band::interface::BandServicePort as _;
+use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
 use crate::kernels::concepts::binding::interface::KernelPrepare;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
 use crate::kernels::concepts::execute::schema::{
@@ -25,15 +26,13 @@ use crate::kernels::concepts::keyed::service as keyed;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, StepRecipe};
 use crate::kernels::concepts::select::service as select_kernel;
+use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort as _;
 use crate::kernels::concepts::select_order::service as select_order;
 use crate::kernels::interface::Kernels;
 use crate::kernels::types::{Evaluation, KernelRun, Replacements, Swapped};
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators;
-use crate::operator_catalog::collections::operators::interface::{
-    BaseKernelServicePort as _, SelectKernelServicePort as _,
-};
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;

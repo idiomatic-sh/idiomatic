@@ -3,11 +3,12 @@ use super::schema::{
     AntiStep, Form, PairEquijoinColumns, PairTarget, PendingAnti, PendingPairFrame,
     ProbeEligibility, ProbeTarget, RestrictedTarget, SelectedKey,
 };
+use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort as _;
 use crate::kernels::concepts::keyed::interface::KeyedServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort as _;
 use crate::operands::types::CountMark;
-use crate::operator_catalog::collections::operators::interface::AntijoinKernelServicePort as _;
-use crate::operator_catalog::collections::operators::interface::UnionKernelServicePort as _;
 use crate::operator_catalog::collections::operators::select;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
@@ -487,7 +488,7 @@ pub(crate) fn release_pending_pairs<S>(
     }
 }
 
-impl<Owner: ObservationServicePort> KeyedServicePort for Owner {
+impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort for Owner {
     fn pair_probe_eligibility<S>(
         &self,
         program: &PreparedProgram,
@@ -612,16 +613,13 @@ impl<Owner: ObservationServicePort> KeyedServicePort for Owner {
             &node.shape,
             left_read.rows(),
         )?;
-        let outcome = self.antijoin(
+        let outcome = self.paired(&left_read, right, [], &mut writer).antijoin(
             args,
-            &left_read,
-            right,
             crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes {
                 left: left_shape,
                 right: right_shape,
             },
             crate::operands::types::FileDomain::General.into(),
-            &mut writer,
         );
         finish(&mut buffers.store, writer, outcome)
     }
@@ -743,16 +741,13 @@ impl<Owner: ObservationServicePort> KeyedServicePort for Owner {
             &node.shape,
             left_read.rows(),
         )?;
-        let outcome = self.antijoin(
+        let outcome = self.paired(&left_read, right, [], &mut writer).antijoin(
             args,
-            &left_read,
-            right,
             crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes {
                 left: left_shape,
                 right: right_shape,
             },
             node.profile.file_domain.into(),
-            &mut writer,
         );
         finish(&mut buffers.store, writer, outcome)
     }

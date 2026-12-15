@@ -3,14 +3,15 @@ use super::types::{
     AntijoinContext, KeyEquality, KeyGroup, KeyHash, KeyMatch, KeyPair, LeftKeyEntry, PairKind,
     ProbePolicy, RightKeyEntry, ScanDecision, SelectivityRank,
 };
+use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::operands::types::{FileDomain, StepInputs};
-use crate::operator_catalog::collections::operators::interface::AntijoinKernelServicePort;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
 use crate::operator_catalog::concepts::columns::service::{
     all_columns, cursors, first, ordinals, row_numbers, selected,
 };
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
 use ryo_table::{
@@ -514,24 +515,32 @@ fn order_key_pairs(
 
 item!(AntijoinItem, Antijoin, AntijoinArguments);
 
-impl<Owner: ObservationServicePort> AntijoinKernelServicePort for Owner {
+impl<'scan, Session> AntijoinKernelServicePort for Session
+where
+    Session: ColumnsServicePort<'scan, 0>,
+    Session::Right: TableRead,
+{
     type Arguments = AntijoinArguments;
     /// Exclude a left row when the right-hand store finds its complete key, honoring cross-file
     /// `KeyReach` metadata to flip asymmetric `EveryPiece` probes to build-left / stream-scan-right.
     fn antijoin(
-        &self,
+        &mut self,
         arguments: &AntijoinArguments,
-        left: &impl TableColumns,
-        right: &impl TableRead,
         shapes: crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes<
             '_,
         >,
         ctx: AntijoinContext<'_>,
-        writer: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
-        self.operation_observer().measure(
+        self.recorder().measure(
             concat!(module_path!(), stringify!(::run_with_context)).into(),
             || {
+                use ryo_table::stored_read::interface::StoredReadServicePort as _;
+                let PairIo {
+                    left,
+                    right,
+                    writer,
+                    related: [],
+                } = self.active_pair();
                 if arguments.left_on.len() != arguments.right_on.len() {
                     return Err(OperatorFault::ShapeMismatch);
                 }

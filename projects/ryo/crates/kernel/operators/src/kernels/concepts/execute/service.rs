@@ -2,8 +2,10 @@
 use super::schema::{KernelDispatch, PullKind, PullRequest};
 use crate::kernels::concepts::axis::interface::AxisServicePort as _;
 use crate::kernels::concepts::axis::service as axis_kernel;
+use crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort as _;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::recipe::types::{PreparedStep, StepRecipe};
 use crate::kernels::concepts::render_syntax_kernel::interface::RenderSyntaxKernelServicePort as _;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
@@ -11,7 +13,6 @@ use crate::kernels::concepts::traversal::schema::SubtreeTables;
 use crate::kernels::concepts::unary::interface::UnaryServicePort as _;
 use crate::kernels::concepts::unary::service as unary;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
-use crate::operator_catalog::collections::operators::interface::AxisKernelServicePort as _;
 use crate::operator_catalog::concepts::columns::service::position;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
@@ -468,7 +469,9 @@ where
     }
 }
 
-impl<Owner: ObservationServicePort + UnaryBindingServicePort> ExecuteServicePort for Owner {
+impl<Owner: ObservationServicePort + UnaryBindingServicePort + PairedBindingServicePort>
+    ExecuteServicePort for Owner
+{
     /// Run `RenderSyntax` over an already-opened source reader and publish its finished table.
     fn run_render<D, S, P, R>(
         &self,

@@ -1,5 +1,4 @@
 //! Catalog and execution behavior for the closure operator.
-use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::EdgeKeys;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::service::{first, named, pick};
@@ -42,18 +41,12 @@ where
         scratch: &mut crate::kernels::schema::GraphScratch,
         shape: &Shape,
     ) -> Result<(), OperatorFault> {
-        use super::super::interface::GraphTraversalServicePort as _;
+        use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort as _;
 
         use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 
-        use crate::operator_catalog::concepts::columns::schema::ShapedInput;
         use instrumentation::Instruments as _;
         let owner = self.worker();
-        let UnaryIo {
-            source,
-            writer: out,
-            ..
-        } = self.active_io();
 
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
@@ -66,15 +59,11 @@ where
                     EdgeKeys::Written(names) => names.as_slice(),
                     EdgeKeys::Unwritten => &[],
                 };
-                owner.reach(
+                self.reach(
                     scratch,
                     endpoints,
                     partitions,
-                    ShapedInput {
-                        rows: source,
-                        shape,
-                    },
-                    out,
+                    shape,
                     crate::kernels::schema::Destinations::Reachable,
                 )
             },

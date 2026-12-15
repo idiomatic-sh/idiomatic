@@ -1,10 +1,11 @@
 //! Graph reachability, strongly-connected components, and traversal execution helpers.
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::kernels::concepts::storage::schema::{
     Components, EdgeOffset, GraphFault, NodeSlot, PartitionedVertex, Vertex, Visit, VisitMark,
 };
 use crate::kernels::schema::{Adjacency, Destinations, Endpoints, GraphScratch, Search};
-use crate::operator_catalog::collections::operators;
+
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::columns::service::{
     bind_columns, clear_partitions, emit_partitioned, enter_partition, lookup_partition,
@@ -31,13 +32,12 @@ use ryo_table::{
 };
 
 use super::interface::TraversalServicePort;
-use crate::operator_catalog::collections::operators::interface::{
-    OrderedDfsKernelServicePort as _, SubtreeClassKernelServicePort as _,
-    WorklistKernelServicePort as _,
-};
+use crate::kernels::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort as _;
+use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort as _;
+use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort as _;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use instrumentation::Instruments as _;
-impl<Owner: ObservationServicePort> TraversalServicePort for Owner {
+impl<Owner: ObservationServicePort + PairedBindingServicePort> TraversalServicePort for Owner {
     /// Enumerate the live subtrees and their equivalence classes over already-opened readers.
     fn subtree_class<D, S, P, R>(
         &self,
@@ -54,13 +54,8 @@ impl<Owner: ObservationServicePort> TraversalServicePort for Owner {
         let result = {
             let mut out = writer(run.buffers, run.node, input.rows())?;
             if let Some(tables) = rest {
-                self.write_subtree_class(
-                    arguments,
-                    input,
-                    [tables.edges, tables.nodes, tables.leaves],
-                    shapes,
-                    &mut out,
-                )?;
+                self.paired(input, tables.edges, [tables.nodes, tables.leaves], &mut out)
+                    .write_subtree_class(arguments, shapes)?;
             }
             out.finish()
         };
@@ -86,17 +81,10 @@ impl<Owner: ObservationServicePort> TraversalServicePort for Owner {
                 let shapes = &node.source_shapes;
                 let result = {
                     let mut out = writer(run.buffers, run.node, roots.rows())?;
-                    self.write_ordered_dfs(
+                    self.paired(roots, edges, [], &mut out).write_ordered_dfs(
                         arguments,
-                        ShapedInput {
-                            rows: roots,
-                            shape: shapes.first().ok_or(OperatorFault::MissingInput)?,
-                        },
-                        ShapedInput {
-                            rows: edges,
-                            shape: shapes.get(1).ok_or(OperatorFault::MissingInput)?,
-                        },
-                        &mut out,
+                        shapes.first().ok_or(OperatorFault::MissingInput)?,
+                        shapes.get(1).ok_or(OperatorFault::MissingInput)?,
                         &mut run.buffers.scratch.ordered_walk,
                     )?;
                     out.finish()
@@ -124,29 +112,20 @@ impl<Owner: ObservationServicePort> TraversalServicePort for Owner {
         let [roots, edges, lattice] = readers;
         let result = {
             let mut out = writer(run.buffers, run.node, roots.rows())?;
-            self.write_worklist(
-                arguments,
-                ShapedInput {
-                    rows: roots,
-                    shape: shapes
+            self.paired(roots, edges, [lattice], &mut out)
+                .write_worklist(
+                    arguments,
+                    shapes
                         .get(usize::from(roots_position))
                         .ok_or(OperatorFault::ShapeMismatch)?,
-                },
-                ShapedInput {
-                    rows: edges,
-                    shape: shapes
+                    shapes
                         .get(usize::from(edges_position))
                         .ok_or(OperatorFault::ShapeMismatch)?,
-                },
-                ShapedInput {
-                    rows: lattice,
-                    shape: shapes
+                    shapes
                         .get(usize::from(lattice_position))
                         .ok_or(OperatorFault::ShapeMismatch)?,
-                },
-                &mut out,
-                &mut run.buffers.scratch.worklist,
-            )?;
+                    &mut run.buffers.scratch.worklist,
+                )?;
             out.finish()
         };
         publish(run, result);
@@ -600,35 +579,36 @@ pub(crate) fn graph_fault(fault: GraphFault) -> OperatorFault {
     }
 }
 
-use crate::operator_catalog::concepts::columns::schema::ShapedInput;
-impl<Owner: ObservationServicePort> operators::interface::GraphTraversalServicePort for Owner {
+impl<'scan, Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>>
+    crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort for Session
+{
     fn reach(
-        &self,
+        &mut self,
         scratch: &mut GraphScratch,
         endpoints: Endpoints<'_>,
         partitions: &[ColumnName],
-        input: ShapedInput<'_, impl TableColumns>,
-        out: &mut impl RowWriteServicePort,
+        shape: &Shape,
         destinations: Destinations,
     ) -> Result<(), OperatorFault> {
+        let io = self.active_io();
         traverse(
             scratch,
             endpoints,
             partitions,
-            input.rows,
-            input.shape,
-            out,
+            io.source,
+            shape,
+            io.writer,
             destinations,
         )
         .map_err(graph_fault)
     }
     fn cyclic_vertices(
-        &self,
+        &mut self,
         scratch: &mut GraphScratch,
         endpoints: Endpoints<'_>,
-        input: ShapedInput<'_, impl TableColumns>,
-        out: &mut impl RowWriteServicePort,
+        shape: &Shape,
     ) -> Result<(), OperatorFault> {
-        cycles(scratch, endpoints, input.rows, input.shape, out).map_err(graph_fault)
+        let io = self.active_io();
+        cycles(scratch, endpoints, io.source, shape, io.writer).map_err(graph_fault)
     }
 }

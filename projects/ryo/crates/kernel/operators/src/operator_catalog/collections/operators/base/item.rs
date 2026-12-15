@@ -40,7 +40,7 @@ impl OperatorsItem for BaseItem<'_> {
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::BaseKernelServicePort for Owner
+    crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort for Owner
 {
     /// Publish a ready base table according to its ownership and row count.
     fn finish_base<T>(

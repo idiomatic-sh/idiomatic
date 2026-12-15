@@ -1,6 +1,6 @@
 //! Catalog and execution behavior for the ordered-dfs operator.
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::schema::ShapedInput;
+use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
 
 use crate::operator_catalog::types::OrderedDfsArguments;
 
@@ -29,11 +29,7 @@ fn shape(arguments: &OrderedDfsArguments, shapes: &[&Shape]) -> Result<Shape, Op
 use super::types::{EdgeRange, EdgeRun, VertexHash};
 use ryo_table::{
     column_read::interface::ColumnReadServicePort as ColumnRead,
-    table::{
-        schema::ColumnNumber,
-        types::{CellWord, RowNumber},
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
+    table::types::{CellWord, RowNumber},
     table_write::interface::TableWriteServicePort as TableWrite,
 };
 use std::hash::Hasher as _;
@@ -179,24 +175,6 @@ fn matches_source(
     }
 }
 
-/// Record output column kinds once per call, reusing the walk buffer.
-fn fill_output_kinds(
-    output_kinds: &mut Vec<CellKind>,
-    root_columns: &[ColumnNumber],
-    roots: &impl TableColumns,
-    edge_outputs: [ColumnNumber; 3],
-    edges: &impl TableColumns,
-) {
-    output_kinds.clear();
-    output_kinds.extend(
-        root_columns
-            .iter()
-            .map(|&column| roots.kind(column))
-            .chain(edge_outputs.map(|number| edges.kind(number)))
-            .chain([CellKind::Number]),
-    );
-}
-
 /// The four non-partition cells appended for each visited DFS edge.
 struct EdgeVisit {
     /// Source vertex cell of the visited edge.
@@ -245,138 +223,137 @@ use crate::operator_catalog::concepts::columns::service::{
 };
 use crate::operator_catalog::concepts::columns::service::{clear_partitions, enter_partition};
 
-/// Walk each distinct root and emit every visited edge in deterministic depth-first order.
-pub(super) fn run(
-    arguments: &OrderedDfsArguments,
-    roots: &impl TableColumns,
-    edges: &impl TableColumns,
-    root_shape: &Shape,
-    edge_shape: &Shape,
-    out: &mut impl TableWrite,
-    walk: &mut Walk,
-) -> Result<(), OperatorFault> {
-    bind_partitions(walk, arguments, root_shape, edge_shape)?;
-    let mut root_opened = opened_columns();
-    let bound_roots = bind_columns(&mut root_opened, roots, &walk.root_columns);
-    let Some((root, root_partitions)) = bound_roots.as_ref().split_last() else {
-        return Err(OperatorFault::ShapeMismatch);
-    };
-    let edge_outputs = [
-        ordinal(edge_shape, &arguments.source)?,
-        ordinal(edge_shape, &arguments.destination)?,
-        ordinal(edge_shape, &arguments.edge)?,
-    ];
-    let mut edge_opened = opened_columns();
-    let [source, destination, edge] =
-        edge_outputs.map(|number| open_column(&mut edge_opened, edges, number));
-    let order = open_column(
-        &mut edge_opened,
-        edges,
-        ordinal(edge_shape, &arguments.order)?,
-    );
-    let bound_edges = bind_columns(&mut edge_opened, edges, &walk.edge_columns);
-    let partitions = bound_edges.as_ref();
-    fill_output_kinds(
-        &mut walk.output_kinds,
-        &walk.root_columns,
-        roots,
-        edge_outputs,
-        edges,
-    );
-    sort_edges(
-        &mut walk.ordered,
-        &mut walk.outgoing,
-        edges.rows(),
-        partitions,
-        &source,
-        &order,
-    )?;
-    clear_partitions(&mut walk.roots_seen);
-    for row in row_numbers(roots.rows())? {
-        let origin = root.at(row);
-        if enter_partition(&mut walk.roots_seen, bound_roots.as_ref(), row) != row {
-            continue;
+/// Skip exhausted ranges and resume the parent frame in place.
+fn next_edge(
+    stack: &mut Vec<EdgeRange>,
+    ordered: &[RowNumber],
+) -> Result<Option<RowNumber>, OperatorFault> {
+    while let Some(frame) = stack.last_mut() {
+        if let Some(index) = frame.0.next() {
+            return ordered
+                .get(index)
+                .copied()
+                .map(Some)
+                .ok_or(OperatorFault::ShapeMismatch);
         }
-        let partition_hash = hash_prefix(root_partitions, row);
-        let neighbors = |vertex| {
-            edge_range(
-                &walk.outgoing,
-                &walk.ordered,
-                vertex_hash(partition_hash.clone(), vertex),
-                |first| {
-                    matches_source(
-                        partitions,
-                        first,
-                        root_partitions,
-                        row,
-                        source.at(first).cmp(&vertex),
-                    )
-                },
-            )
-        };
-        walk.visited.clear();
-        let _: bool = walk.visited.insert(origin);
-        walk.stack.clear();
-        walk.stack.push(neighbors(origin));
-        let mut sequence = 0_u64;
-        while let Some(frame) = walk.stack.last_mut() {
-            let Some(edge_index) = frame.0.next() else {
-                let _: Option<EdgeRange> = walk.stack.pop();
-                continue;
-            };
-            let Some(&current) = walk.ordered.get(edge_index) else {
-                return Err(OperatorFault::ShapeMismatch);
-            };
-            let next = destination.at(current);
-            emit_visit(
-                out,
-                &walk.output_kinds,
-                bound_roots.as_ref(),
-                row,
-                &EdgeVisit {
-                    source: source.at(current),
-                    destination: next,
-                    edge: edge.at(current),
-                    sequence: CellWord::from(sequence),
-                },
-            );
-            sequence += 1;
-            if walk.visited.insert(next) {
-                walk.stack.push(neighbors(next));
-            }
-        }
+        let _exhausted = stack.pop();
     }
-    Ok(())
+    Ok(None)
 }
-
 item!(OrderedDfsItem, OrderedDfs, OrderedDfsArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::OrderedDfsKernelServicePort for Owner
+impl<'scan, Session>
+    crate::kernels::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort for Session
+where
+    Session: ColumnsServicePort<'scan, 0>,
+    Session::Writer: TableWrite,
 {
     type Arguments = OrderedDfsArguments;
     type Scratch = Walk;
     /// Visit roots and edges in the requested depth-first order.
     fn write_ordered_dfs(
-        &self,
+        &mut self,
         arguments: &OrderedDfsArguments,
-        roots: ShapedInput<'_, impl TableColumns>,
-        edges: ShapedInput<'_, impl TableColumns>,
-        out: &mut impl TableWrite,
+        root_shape: &Shape,
+        edge_shape: &Shape,
         walk: &mut Walk,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
-        self.operation_observer()
+        use ryo_table::stored_read::interface::StoredReadServicePort as _;
+        self.recorder()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                run(
-                    arguments,
-                    roots.rows,
-                    edges.rows,
-                    roots.shape,
-                    edges.shape,
-                    out,
-                    walk,
-                )
+                let PairIo {
+                    left: roots,
+                    right: edges,
+                    related: [],
+                    writer: out,
+                } = self.active_pair();
+                bind_partitions(walk, arguments, root_shape, edge_shape)?;
+                let mut root_opened = opened_columns();
+                let bound_roots = bind_columns(&mut root_opened, roots, &walk.root_columns);
+                let Some((root, root_partitions)) = bound_roots.as_ref().split_last() else {
+                    return Err(OperatorFault::ShapeMismatch);
+                };
+                let edge_outputs = [
+                    ordinal(edge_shape, &arguments.source)?,
+                    ordinal(edge_shape, &arguments.destination)?,
+                    ordinal(edge_shape, &arguments.edge)?,
+                ];
+                let mut edge_opened = opened_columns();
+                let [source, destination, edge] =
+                    edge_outputs.map(|number| open_column(&mut edge_opened, edges, number));
+                let order = open_column(
+                    &mut edge_opened,
+                    edges,
+                    ordinal(edge_shape, &arguments.order)?,
+                );
+                let bound_edges = bind_columns(&mut edge_opened, edges, &walk.edge_columns);
+                let partitions = bound_edges.as_ref();
+                walk.output_kinds.clear();
+                walk.output_kinds.extend(
+                    walk.root_columns
+                        .iter()
+                        .map(|&column| roots.kind(column))
+                        .chain(edge_outputs.map(|number| edges.kind(number)))
+                        .chain([CellKind::Number]),
+                );
+                sort_edges(
+                    &mut walk.ordered,
+                    &mut walk.outgoing,
+                    edges.rows(),
+                    partitions,
+                    &source,
+                    &order,
+                )?;
+                clear_partitions(&mut walk.roots_seen);
+                for row in row_numbers(roots.rows())? {
+                    let origin = root.at(row);
+                    if enter_partition(&mut walk.roots_seen, bound_roots.as_ref(), row) != row {
+                        continue;
+                    }
+                    let partition_hash = hash_prefix(root_partitions, row);
+                    let neighbors = |vertex| {
+                        edge_range(
+                            &walk.outgoing,
+                            &walk.ordered,
+                            vertex_hash(partition_hash.clone(), vertex),
+                            |first| {
+                                matches_source(
+                                    partitions,
+                                    first,
+                                    root_partitions,
+                                    row,
+                                    source.at(first).cmp(&vertex),
+                                )
+                            },
+                        )
+                    };
+                    walk.visited.clear();
+                    let _: bool = walk.visited.insert(origin);
+                    walk.stack.clear();
+                    walk.stack.push(neighbors(origin));
+                    let mut sequence = 0_u64;
+                    while let Some(current) = next_edge(&mut walk.stack, &walk.ordered)? {
+                        let next = destination.at(current);
+                        emit_visit(
+                            out,
+                            &walk.output_kinds,
+                            bound_roots.as_ref(),
+                            row,
+                            &EdgeVisit {
+                                source: source.at(current),
+                                destination: next,
+                                edge: edge.at(current),
+                                sequence: CellWord::from(sequence),
+                            },
+                        );
+                        sequence += 1;
+                        if walk.visited.insert(next) {
+                            walk.stack.push(neighbors(next));
+                        }
+                    }
+                }
+                Ok(())
             })
     }
 }

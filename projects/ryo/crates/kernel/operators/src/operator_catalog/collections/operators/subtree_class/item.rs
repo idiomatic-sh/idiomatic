@@ -1,5 +1,6 @@
 //! Catalog and execution behavior for the subtree-class operator.
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
 
 use crate::operator_catalog::types::SubtreeClassArguments;
 
@@ -226,116 +227,111 @@ fn first_matching_row(
     table.find(column, key).next()
 }
 
-/// Discover only the subtrees rooted at input rows, then project their classes in input order.
-fn run<S>(
-    arguments: &SubtreeClassArguments,
-    input: &impl TableRead,
-    edges: &S,
-    nodes: &S,
-    leaves: &S,
-    shapes: &[Shape],
-    out: &mut impl TableWrite,
-) -> Result<(), OperatorFault>
-where
-    S: TableRead,
-{
-    let [source_shape, edges_shape, nodes_shape, leaves_shape, ..] = shapes else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let id = input.column(ordinal(source_shape, &arguments.id)?);
-    let parent = ordinal(edges_shape, &arguments.parent)?;
-    let child = edges.column(ordinal(edges_shape, &arguments.child)?);
-    let steps = cursors(edges, &ordinals(edges_shape, &arguments.step)?);
-    let node_id = ordinal(nodes_shape, &arguments.id)?;
-    let node_labels = cursors(nodes, &ordinals(nodes_shape, &arguments.label)?);
-    let leaf_id = ordinal(leaves_shape, &arguments.id)?;
-    let leaf_labels = cursors(leaves, &ordinals(leaves_shape, &arguments.leaf_label)?);
-    let mut frontier = Vec::new();
-    for at in row_numbers(input.rows())? {
-        frontier.push(NodeId::from(u64::from(id.at(at))));
-    }
-    let mut members = FxHashMap::default();
-    let mut order = Vec::new();
-    let mut next = Vec::new();
-    while !frontier.is_empty() {
-        frontier.sort_unstable();
-        frontier.dedup();
-        for root in frontier.drain(..) {
-            let std::collections::hash_map::Entry::Vacant(entry) = members.entry(root) else {
-                continue;
-            };
-            let member = if let Some(at) =
-                first_matching_row(leaves, leaf_id, u64::from(root).into())
-            {
-                Member::Leaf(at)
-            } else if let Some(at) = first_matching_row(nodes, node_id, u64::from(root).into()) {
-                let mut children = Vec::new();
-                edges.matching(parent, u64::from(root).into(), &mut children);
-                children.sort_unstable_by(|left, right| {
-                    steps
-                        .iter()
-                        .map(|step| step.at(*left))
-                        .cmp(steps.iter().map(|step| step.at(*right)))
-                        .then_with(|| child.at(*left).cmp(&child.at(*right)))
-                });
-                for &row in &children {
-                    next.push(NodeId::from(u64::from(child.at(row))));
-                }
-                Member::Inner(at, children)
-            } else {
-                Member::Unknown
-            };
-            let _root = entry.insert(member);
-            order.push(root);
-        }
-        std::mem::swap(&mut next, &mut frontier);
-    }
-    let fields = Fields {
-        leaf: &leaf_labels,
-        node: &node_labels,
-        steps: &steps,
-        child,
-    };
-    let classes = classify(&order, &members, &fields)?;
-    let output_columns = crate::operator_catalog::concepts::columns::service::all_columns(input)?;
-    for at in row_numbers(input.rows())? {
-        if let Some(Some(class)) = classes.get(&NodeId::from(u64::from(id.at(at)))) {
-            crate::operator_catalog::concepts::columns::service::with_field(
-                out,
-                input,
-                &output_columns,
-                at,
-                CellKind::Number,
-                *class,
-            );
-        }
-    }
-    Ok(())
-}
-
 item!(SubtreeClassItem, SubtreeClass, SubtreeClassArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::SubtreeClassKernelServicePort for Owner
+impl<'scan, Session>
+    crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort
+    for Session
+where
+    Session: ColumnsServicePort<'scan, 2>,
+    Session::Writer: TableWrite,
+    Session::Left: TableRead,
+    Session::Right: TableRead,
 {
     type Arguments = SubtreeClassArguments;
     /// Classify the input rows by their ordered subtrees.
-    fn write_subtree_class<S>(
-        &self,
+    fn write_subtree_class(
+        &mut self,
         arguments: &SubtreeClassArguments,
-        input: &impl TableRead,
-        related: [&S; 3],
         shapes: &[Shape],
-        out: &mut impl TableWrite,
-    ) -> Result<(), OperatorFault>
-    where
-        S: TableRead,
-    {
+    ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
-        self.operation_observer()
+        use ryo_table::stored_read::interface::StoredReadServicePort as _;
+        use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+        self.recorder()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                let [edges, nodes, leaves] = related;
-                run(arguments, input, edges, nodes, leaves, shapes, out)
+                let PairIo {
+                    left: input,
+                    right: edges,
+                    related: [nodes, leaves],
+                    writer: out,
+                } = self.active_pair();
+                let [source_shape, edges_shape, nodes_shape, leaves_shape, ..] = shapes else {
+                    return Err(OperatorFault::MissingInput);
+                };
+                let id = input.column(ordinal(source_shape, &arguments.id)?);
+                let parent = ordinal(edges_shape, &arguments.parent)?;
+                let child = edges.column(ordinal(edges_shape, &arguments.child)?);
+                let steps = cursors(edges, &ordinals(edges_shape, &arguments.step)?);
+                let node_id = ordinal(nodes_shape, &arguments.id)?;
+                let node_labels = cursors(nodes, &ordinals(nodes_shape, &arguments.label)?);
+                let leaf_id = ordinal(leaves_shape, &arguments.id)?;
+                let leaf_labels = cursors(leaves, &ordinals(leaves_shape, &arguments.leaf_label)?);
+                let mut frontier = Vec::new();
+                for at in row_numbers(input.rows())? {
+                    frontier.push(NodeId::from(u64::from(id.at(at))));
+                }
+                let mut members = FxHashMap::default();
+                let mut order = Vec::new();
+                let mut next = Vec::new();
+                while !frontier.is_empty() {
+                    frontier.sort_unstable();
+                    frontier.dedup();
+                    for root in frontier.drain(..) {
+                        let std::collections::hash_map::Entry::Vacant(entry) = members.entry(root)
+                        else {
+                            continue;
+                        };
+                        let member = if let Some(at) =
+                            first_matching_row(leaves, leaf_id, u64::from(root).into())
+                        {
+                            Member::Leaf(at)
+                        } else if let Some(at) =
+                            first_matching_row(nodes, node_id, u64::from(root).into())
+                        {
+                            let mut children = Vec::new();
+                            edges.matching(parent, u64::from(root).into(), &mut children);
+                            children.sort_unstable_by(|left, right| {
+                                steps
+                                    .iter()
+                                    .map(|step| step.at(*left))
+                                    .cmp(steps.iter().map(|step| step.at(*right)))
+                                    .then_with(|| child.at(*left).cmp(&child.at(*right)))
+                            });
+                            for &row in &children {
+                                next.push(NodeId::from(u64::from(child.at(row))));
+                            }
+                            Member::Inner(at, children)
+                        } else {
+                            Member::Unknown
+                        };
+                        let _root = entry.insert(member);
+                        order.push(root);
+                    }
+                    std::mem::swap(&mut next, &mut frontier);
+                }
+                let fields = Fields {
+                    leaf: &leaf_labels,
+                    node: &node_labels,
+                    steps: &steps,
+                    child,
+                };
+                let classes = classify(&order, &members, &fields)?;
+                let output_columns =
+                    crate::operator_catalog::concepts::columns::service::all_columns(input)?;
+                for at in row_numbers(input.rows())? {
+                    if let Some(Some(class)) = classes.get(&NodeId::from(u64::from(id.at(at)))) {
+                        crate::operator_catalog::concepts::columns::service::with_field(
+                            out,
+                            input,
+                            &output_columns,
+                            at,
+                            CellKind::Number,
+                            *class,
+                        );
+                    }
+                }
+                Ok(())
             })
     }
 }

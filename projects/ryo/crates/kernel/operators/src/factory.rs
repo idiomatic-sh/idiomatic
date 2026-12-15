@@ -131,3 +131,34 @@ where
         crate::kernels::concepts::unary::factory::new(self, source, file, writer)
     }
 }
+
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
+
+impl<Owner> PairedBindingServicePort for Owner
+where
+    Owner: OrderedMatchGroupsServicePort
+        + crate::operator_catalog::concepts::observation::interface::ObservationServicePort,
+{
+    fn paired<'scan, L, R, W, const N: usize>(
+        &'scan self,
+        left: &'scan L,
+        right: &'scan R,
+        related: [&'scan R; N],
+        writer: &'scan mut W,
+    ) -> impl crate::operator_catalog::concepts::columns::interface::ColumnsServicePort<
+        'scan,
+        N,
+        Left = L,
+        Right = R,
+        Writer = W,
+        Matcher: OrderedMatchGroupsServicePort,
+    > + 'scan
+    where
+        L: ryo_table::table_columns::interface::TableColumnsServicePort,
+        R: ryo_table::table_columns::interface::TableColumnsServicePort,
+        W: crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
+    {
+        crate::operator_catalog::concepts::columns::factory::new(self, left, right, related, writer)
+    }
+}

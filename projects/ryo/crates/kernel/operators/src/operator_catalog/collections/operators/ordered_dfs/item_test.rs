@@ -1,8 +1,9 @@
 //! Original edge-order, duplicate-rank and typed call dispatch observations.
-use super::item::run;
 use super::types::Walk;
 use crate::OperatorFault;
 use crate::cases::check;
+use crate::kernels::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort as _;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::test_tables::{TestTable, TestWriter};
@@ -59,15 +60,17 @@ fn walk(
     };
     let mut writer =
         TestWriter::new(&super::factory::new(&args).shape(&[&roots_shape, &edges_shape])?);
-    run(
-        &args,
+    crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .paired(
         &TestTable::from_rows(&roots_shape, roots).reader(),
         &TestTable::from_rows(&edges_shape, edges).reader(),
-        &roots_shape,
-        &edges_shape,
+        [],
         &mut writer,
-        &mut Walk::default(),
-    )?;
+    )
+    .write_ordered_dfs(&args, &roots_shape, &edges_shape, &mut Walk::default())?;
     Ok(writer.finish().rows_as_words())
 }
 
@@ -294,15 +297,12 @@ fn partitioned_walk_binds_columns_once_across_sort_visits_and_emission() {
             );
             let store = Store::<true>::default();
             let _old = PORTS.replace(Some(Vec::new()));
-            run(
-                &args,
-                &store.read(&roots),
-                &store.read(&edges),
-                &roots_shape,
-                &edges_shape,
-                &mut writer,
-                &mut Walk::default(),
+            crate::test_worker::kernels(
+                ryo_symbols::factory::new(instrumentation::Off),
+                instrumentation::Off,
             )
+            .paired(&store.read(&roots), &store.read(&edges), [], &mut writer)
+            .write_ordered_dfs(&args, &roots_shape, &edges_shape, &mut Walk::default())
             .expect("ordered walk");
             let calls = PORTS.take().expect("trace started");
             let expected = (0..edge_count)
@@ -363,15 +363,12 @@ fn aliased_walk_arguments_open_each_physical_column_once() {
     );
     let store = Store::<true>::default();
     let _old = PORTS.replace(Some(Vec::new()));
-    run(
-        &args,
-        &store.read(&roots),
-        &store.read(&edges),
-        &roots_shape,
-        &edges_shape,
-        &mut writer,
-        &mut Walk::default(),
+    crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
     )
+    .paired(&store.read(&roots), &store.read(&edges), [], &mut writer)
+    .write_ordered_dfs(&args, &roots_shape, &edges_shape, &mut Walk::default())
     .expect("aliased ordered walk succeeds");
     let calls = PORTS.take().expect("trace started");
     assert_eq!(

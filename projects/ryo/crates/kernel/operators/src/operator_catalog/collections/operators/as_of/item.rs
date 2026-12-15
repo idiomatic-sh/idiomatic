@@ -1,7 +1,7 @@
 //! Catalog and execution behavior for the as-of operator.
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::schema::ShapedInput;
-use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
+use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 
 use crate::operator_catalog::types::AsOfArguments;
 
@@ -20,35 +20,41 @@ fn shape(arguments: &AsOfArguments, shapes: &[&Shape]) -> Result<Shape, Operator
 
 item!(AsOfItem, AsOf, AsOfArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::AsOfKernelServicePort for Owner
+impl<'scan, Session> crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort
+    for Session
+where
+    Session: ColumnsServicePort<'scan, 0, Right = <Session as ColumnsServicePort<'scan, 0>>::Left>,
+    Session::Matcher: OrderedMatchGroupsServicePort,
 {
     type Arguments = AsOfArguments;
     /// Pair each left row with its nearest eligible peers.
-    fn write_as_of<T>(
-        &self,
+    fn write_as_of(
+        &mut self,
         arguments: &AsOfArguments,
-        left: ShapedInput<'_, T>,
-        right: ShapedInput<'_, T>,
+        left_shape: &Shape,
+        right_shape: &Shape,
         excluded: Option<&[ryo_table::table::types::CellWord]>,
-        out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
-    ) -> Result<(), OperatorFault>
-    where
-        T: ryo_table::table_columns::interface::TableColumnsServicePort,
-    {
+    ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
-        self.operation_observer()
+        self.recorder()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                self.pair_rows(
+                let matcher = self.matcher();
+                let PairIo {
+                    left,
+                    right,
+                    writer: out,
+                    related: [],
+                } = self.active_pair();
+                matcher.pair_rows(
                     &super::super::ordered_match::types::Input {
-                        rows: left.rows,
-                        shape: left.shape,
+                        rows: left,
+                        shape: left_shape,
                         keys: &arguments.left_on,
                         order: &arguments.left_order,
                     },
                     &super::super::ordered_match::types::Input {
-                        rows: right.rows,
-                        shape: right.shape,
+                        rows: right,
+                        shape: right_shape,
                         keys: &arguments.right_on,
                         order: &arguments.right_order,
                     },
