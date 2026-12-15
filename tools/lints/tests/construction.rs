@@ -9,6 +9,7 @@ pub struct Unit;
 pub trait ServiceInterface { fn answer(&self) -> Answer; }
 pub mod adapters {
     #[derive(Default)] pub struct Native;
+    #[derive(Clone)] pub struct SharedConnection;
     impl super::ServiceInterface for Native { fn answer(&self) -> super::Answer { super::Answer(7) } }
     impl Native { pub fn new() -> Self { Self } }
 }
@@ -390,6 +391,15 @@ fn resources_reserve_selection_for_the_top_level_build() {
 pub trait QueryServicePort {}
 impl QueryServicePort for adapters::Native {}
 pub fn opaque() -> impl QueryServicePort { adapters::Native }
+pub struct Wrapped<T>(pub T);
+pub struct Shared(pub adapters::Native);
+impl Shared {
+    pub fn read(&self) -> adapters::Native { adapters::Native }
+}
+pub trait RunUseCase {}
+pub struct SqliteRun;
+impl RunUseCase for SqliteRun {}
+impl SqliteRun { pub fn open() -> Self { Self } }
 pub struct Selector;
 impl Selector {
     pub fn choose(&self) -> impl QueryServicePort { adapters::Native }
@@ -397,6 +407,58 @@ impl Selector {
 "#
         ),
     );
+    for (name, choice, pass) in [
+        (
+            "production path",
+            "crate::resources::query::run::composition::build()",
+            true,
+        ),
+        (
+            "direct operation factory",
+            "crate::resources::query::run::factory::new()",
+            false,
+        ),
+        (
+            "renamed operation factory",
+            "{ use crate::resources::query::run::factory::new as make; make() }",
+            false,
+        ),
+        (
+            "aliased operation module",
+            "{ use crate::resources::query::run as q; q::factory::new() }",
+            false,
+        ),
+        (
+            "second constructor",
+            "crate::resources::query::run::composition::compose(unrelated)",
+            false,
+        ),
+        ("runner", "crate::resources::factory::new()", true),
+    ] {
+        let source = format!(
+            r"#![allow(dead_code)]
+            mod resources {{
+                pub mod factory {{ pub fn new() {{}} }}
+                pub mod query {{ pub mod run {{
+                    pub mod factory {{ pub fn new() {{}} }}
+                    pub mod composition {{
+                        pub fn build() {{ compose(super::factory::new) }}
+                        pub fn compose(bind: fn()) {{ bind() }}
+                    }}
+                }} }}
+            }}
+            mod factory {{ fn unrelated() {{}} pub fn new() {{ {choice} }} }}"
+        );
+        let output = consumer.check(&source);
+        assert_eq!(output.status.success(), pass, "{name}: {output:?}");
+        if !pass {
+            assert!(
+                String::from_utf8_lossy(&output.stdout).contains("composition_construction")
+                    || String::from_utf8_lossy(&output.stderr).contains("composition_construction"),
+                "{name}: {output:?}"
+            );
+        }
+    }
     for (name, body, pass) in [
         (
             "top-level selector",
@@ -406,6 +468,36 @@ impl Selector {
         (
             "only forwards",
             "fn helper<T>(x: T) -> T { x } fn compose<T>(x: T) -> T { helper(x) }",
+            true,
+        ),
+        (
+            "parts and wrappers retain supplied values",
+            "struct Parts<T> { dep: T } fn assemble(dep: impl foreign::QueryServicePort) { let _ = Parts { dep: foreign::Wrapped(dep) }; }",
+            true,
+        ),
+        (
+            "renamed method returns an adapter",
+            "fn compose(c: foreign::Shared) { let _ = c.read(); }",
+            false,
+        ),
+        (
+            "borrowed connection handle",
+            "fn compose(c: super::connections::Shared) { let _ = c.read(); }",
+            true,
+        ),
+        (
+            "method creates a new connection",
+            "fn compose(c: super::connections::Shared) { let _ = c.replace(); }",
+            false,
+        ),
+        (
+            "opaque use case replacement",
+            "fn prepare(_: impl foreign::RunUseCase) -> impl foreign::RunUseCase { foreign::SqliteRun::open() }",
+            false,
+        ),
+        (
+            "supplied use case",
+            "fn prepare(op: impl foreign::RunUseCase) -> impl foreign::RunUseCase { op }",
             true,
         ),
         (
@@ -460,7 +552,15 @@ impl Selector {
         ),
     ] {
         let source = format!(
-            "#![allow(dead_code)]\nmod resources {{ mod query {{ mod run {{ mod composition {{ {body} }} }} }} }}"
+            "#![allow(dead_code)]\nmod resources {{ mod query {{ mod run {{
+                mod connections {{
+                    pub struct Shared(pub foreign::adapters::SharedConnection);
+                    impl Shared {{
+                        pub fn read(&self) -> foreign::adapters::SharedConnection {{ self.0.clone() }}
+                        pub fn replace(&self) -> foreign::adapters::SharedConnection {{ foreign::adapters::SharedConnection }}
+                    }}
+                }}
+                mod composition {{ {body} }} }} }} }}"
         );
         let output = consumer.check(&source);
         let stderr = String::from_utf8_lossy(&output.stderr);

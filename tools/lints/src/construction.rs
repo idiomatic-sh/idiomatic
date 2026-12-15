@@ -264,7 +264,9 @@ impl Construction {
         let is_port = |id| {
             let name = tcx.item_name(id);
             name.as_str().ends_with("Interface")
-                || (resource && name.as_str().ends_with("ServicePort"))
+                || (resource
+                    && (name.as_str().ends_with("ServicePort")
+                        || name.as_str().ends_with("UseCase")))
         };
         match value.kind() {
             ty::Adt(definition, arguments) => {
@@ -293,6 +295,97 @@ impl Construction {
         }
     }
 
+    /// Check the resolved target even when the caller imports it under another name.
+    /// The crate and runner factories select operations through the resource build.
+    fn bypasses_resource_build(cx: &LateContext<'_>, owner: DefId, expr: &Expr<'_>) -> bool {
+        let ExprKind::Path(ref path) = expr.kind else {
+            return false;
+        };
+        let Some(target) = cx.qpath_res(path, expr.hir_id).opt_def_id() else {
+            return false;
+        };
+        if !target.is_local()
+            || cx.tcx.def_kind(target) != DefKind::Fn
+            || !matches!(cx.tcx.item_name(target).as_str(), "new" | "compose")
+        {
+            return false;
+        }
+        let selected = Self::definition_path(cx.tcx, target);
+        let [_, root, _, _, role, function] = selected.as_slice() else {
+            return false;
+        };
+        if root != "resources"
+            || !matches!(
+                (role.as_str(), function.as_str()),
+                ("factory", "new") | ("composition", "compose")
+            )
+        {
+            return false;
+        }
+        let caller = Self::definition_path(cx.tcx, owner);
+        matches!(caller.as_slice(), [_, module, ..] if module == "factory")
+            || matches!(caller.as_slice(), [_, root, module, ..] if root == "resources" && module == "factory")
+            || matches!(caller.as_slice(), [_, root, _, _, module, ..] if root == "resources" && matches!(module.as_str(), "entry" | "command"))
+    }
+
+    /// A connection accessor may clone an already selected handle. Require an
+    /// exact field read from the receiver and a resolved Clone call with no setup.
+    fn clones_field(tcx: TyCtxt<'_>, method: DefId) -> bool {
+        let Some(local) = method.as_local() else {
+            return false;
+        };
+        let body = tcx.hir_body_owned_by(local);
+        let [receiver] = body.params else {
+            return false;
+        };
+        let PatKind::Binding(_, binding, _, None) = receiver.pat.kind else {
+            return false;
+        };
+        let ExprKind::Block(block, _) = body.value.kind else {
+            return false;
+        };
+        let Some(tail) = block.expr else {
+            return false;
+        };
+        let ExprKind::MethodCall(_, field, [], _) = tail.kind else {
+            return false;
+        };
+        let ExprKind::Field(base, _) = field.kind else {
+            return false;
+        };
+        let ExprKind::Path(ref path) = base.kind else {
+            return false;
+        };
+        let typeck = tcx.typeck(local);
+        block.stmts.is_empty()
+            && matches!(typeck.qpath_res(path, base.hir_id), Res::Local(id) if id == binding)
+            && typeck
+                .type_dependent_def_id(tail.hir_id)
+                .and_then(|id| tcx.trait_of_assoc(id))
+                .is_some_and(|parent| Some(parent) == tcx.lang_items().clone_trait())
+    }
+
+    /// An opaque use case can hide an otherwise ordinary constructor in a helper.
+    /// Inspect its returned expression without treating pure local helpers as selectors.
+    fn returns_port(tcx: TyCtxt<'_>, owner: DefId, expr: &Expr<'_>) -> bool {
+        if !matches!(tcx.def_kind(owner), DefKind::Fn | DefKind::AssocFn) {
+            return false;
+        }
+        let body = tcx.hir_body_owned_by(owner.expect_local());
+        let ExprKind::Block(block, _) = body.value.kind else {
+            return false;
+        };
+        block.expr.is_some_and(|tail| tail.hir_id == expr.hir_id)
+            && Self::constructed(
+                tcx,
+                tcx.fn_sig(owner)
+                    .instantiate_identity()
+                    .skip_binder()
+                    .output(),
+                true,
+            )
+    }
+
     fn default(tcx: TyCtxt<'_>, id: DefId) -> bool {
         Self::definition_path(tcx, id) == ["core", "default", "Default", "default"]
             || tcx.trait_of_assoc(id).is_some_and(|item| {
@@ -304,6 +397,15 @@ impl Construction {
 impl<'tcx> LateLintPass<'tcx> for Construction {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         let owner = Self::owner(cx.tcx, expr.hir_id.owner.def_id).to_def_id();
+        if Self::bypasses_resource_build(cx, owner, expr) {
+            span_lint(
+                cx,
+                COMPOSITION_CONSTRUCTION,
+                expr.span,
+                "call the operation's composition::build from the edge factory",
+            );
+            return;
+        }
         if !Self::in_composition(cx.tcx, owner)
             || Self::builder(cx.tcx, owner)
             || Self::provider_bootstrap(cx.tcx, owner)
@@ -352,12 +454,20 @@ impl<'tcx> LateLintPass<'tcx> for Construction {
                             let crate_name = cx.tcx.crate_name(id.krate);
                             let owned_call = !Self::checked_helper(cx.tcx, id)
                                 && !matches!(crate_name.as_str(), "core" | "alloc" | "std");
-                            (default || owned_call)
-                                && Self::constructed(cx.tcx, cx.typeck_results().expr_ty(expr), resource)
+                            // Tuple wrappers carry a value already checked as a child expression.
+                            let wrapper = resource && matches!(cx.tcx.def_kind(id), DefKind::Ctor(..));
+                            (default || (owned_call && !wrapper))
+                                && (Self::constructed(cx.tcx, cx.typeck_results().expr_ty(expr), resource)
+                                    || (resource && Self::returns_port(cx.tcx, owner, expr)))
                         })
                 } else {
                     false
                 }
+            }
+            ExprKind::Struct(..) if resource => {
+                // Inspect the constructor itself. Each field expression is visited separately.
+                matches!(cx.typeck_results().expr_ty(expr).kind(), ty::Adt(def, _) if Self::implementation(cx.tcx, def.did())
+                    || cx.tcx.item_name(def.did()).as_str().ends_with("Service"))
             }
             ExprKind::Struct(..) => Self::constructed(cx.tcx, cx.typeck_results().expr_ty(expr), resource),
             ExprKind::MethodCall(..) => cx
@@ -369,7 +479,8 @@ impl<'tcx> LateLintPass<'tcx> for Construction {
                             && !Self::checked_helper(cx.tcx, id)
                             && cx.tcx.trait_of_assoc(id).is_none()
                             && !matches!(cx.tcx.crate_name(id.krate).as_str(), "core" | "alloc" | "std")
-                            && Self::constructed(cx.tcx, cx.typeck_results().expr_ty(expr), resource))
+                            && Self::constructed(cx.tcx, cx.tcx.fn_sig(id).instantiate_identity().skip_binder().output(), resource)
+                            && !Self::clones_field(cx.tcx, id))
                 }),
             _ => false,
         };
