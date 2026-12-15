@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use instrumentation::Instruments;
 use ryo_engine::{
-    CrossFileEnv, CrossFileParts, CrossFileService, ExactService, ProjectPopulation, ScanEnv,
-    ScanParts, ScanService, ScreenParts, ScreenServicePort, ScreeningPassEnv, ScreeningPassService,
+    CrossFileEnv, CrossFileParts, CrossFileService, ProjectPopulation, ScanEnv, ScanParts,
+    ScanService, ScreenParts, ScreenServicePort, ScreeningPassEnv, ScreeningPassService,
 };
 use ryo_language::{LanguageConnection, LanguagePortService, RootPath, SymbolTableService};
 use ryo_operators::{
@@ -838,7 +838,12 @@ where
             })
             .witness_run(),
             compare: inputs.compare,
-            exact: ExactService::new(CatalogService, inputs.operators.clone(), kit.clone()),
+            exact: ryo_engine::factory::new(ryo_engine::screen::types::ExactInputs {
+                catalog: CatalogService,
+                operators: inputs.operators.clone(),
+                instruments: kit.clone(),
+            })
+            .exact(),
             description: DescriptionService,
             instruments: kit.clone(),
         })

@@ -5,7 +5,7 @@ use crate::screen::concepts::compile::types::{
     ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId, NEED_ANY, NEED_EMPTY, NeedId, ReachMode,
     ScreenDomain, ScreenNeed, StepDirection, SyntaxOnlyFlag, WitnessEdge, WitnessProgram,
 };
-use crate::screen::concepts::patterns::service::pattern_validity;
+
 use crate::screen::concepts::patterns::types::{CompiledPattern, PatternValidity};
 use rustc_hash::FxHashMap;
 use ryo_table::table::types::Count;
@@ -82,7 +82,7 @@ impl ReachableCompactor<'_> {
                 let valid = self
                     .patterns
                     .get(pat_slot.0)
-                    .is_some_and(|pat| pattern_validity(pat) == PatternValidity::Valid);
+                    .is_some_and(|pat| PatternValidity::from(pat) == PatternValidity::Valid);
                 let resolved = if valid { NEED_EMPTY } else { NEED_ANY };
                 if let Some(entry) = self.needs.remap.get_mut(old.0) {
                     *entry = Count::from(resolved.0);

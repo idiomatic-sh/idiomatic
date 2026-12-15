@@ -72,8 +72,7 @@ pub use scan::types::{
 pub use screen::concepts::clauses::interface::ClausesServicePort;
 pub use screen::concepts::compile::types::WitnessProgram;
 pub use screen::concepts::cost::types::WitnessFamily;
-pub use screen::concepts::exact::interface::ExactAnalysis;
-pub use screen::concepts::exact::service::ExactService;
+pub use screen::concepts::exact::interface::ExactServicePort;
 pub use screen::concepts::exact::types::LocationColumn;
 pub use screen::concepts::probe::interface::ProbeServicePort;
 pub use screen::concepts::proved_nodes::interface::ProvedNodes;

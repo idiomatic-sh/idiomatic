@@ -4,6 +4,7 @@ use super::constants::{
     CLASS_CLOSE, CLASS_NEGATIONS, CLASS_OPEN, EMPTY_LITERAL, GATE_ALTERNATION, GLOBSTAR_PREFIX,
     UNSUPPORTED_GLOB_CHARS, WILDCARD_DELIMITERS,
 };
+use super::interface::PatternsServicePort;
 use super::types::{
     CompiledMatcher, CompiledOutcome, CompiledPattern, GlobLiteral, GlobPatternText, PatternKey,
     PatternMatch, PatternMemo, PatternValidity,
@@ -16,7 +17,7 @@ use std::sync::{Arc, OnceLock};
 
 /// Sub-service owning the injected `CompareServicePort` collaborator and thread-safe pattern memo.
 #[derive(Debug)]
-pub(crate) struct PatternCompiler<C, I> {
+pub(super) struct PatternsService<C, I> {
     /// Recorder for compilation and memo retrieval.
     instruments: I,
     /// Injected pattern comparison compiler.
@@ -25,14 +26,14 @@ pub(crate) struct PatternCompiler<C, I> {
     memo: PatternMemo,
 }
 
-impl<C, I> PatternCompiler<C, I>
+impl<C, I> PatternsService<C, I>
 where
     I: instrumentation::Instruments,
     C: CompareServicePort,
 {
     /// Constructs a pattern compiler owning its `CompareServicePort` collaborator and empty memo.
-    #[must_use = "Store PatternCompiler inside WitnessCompiler to compile regex and glob patterns."]
-    pub(crate) fn new(compare: C, instruments: I) -> Self {
+    #[must_use = "Store the pattern compiler inside the witness compiler to compile regex and glob patterns."]
+    pub(super) fn new(compare: C, instruments: I) -> Self {
         Self {
             instruments,
             compare,
@@ -65,32 +66,6 @@ where
                 }
             }
         }
-    }
-
-    /// Looks up or initializes the compiled matcher for `key`, releasing the memo lock before compiling.
-    #[must_use = "Use the compiled pattern to evaluate witnesses or invalidate certificates."]
-    pub(crate) fn compile(&self, key: &PatternKey) -> CompiledPattern {
-        let start = self
-            .instruments
-            .enter(crate::screen::types::ScreenPoint::PreparePattern.into());
-        let slot = match self.memo.entries.lock() {
-            Ok(mut guard) => {
-                let entry = guard
-                    .entry(key.clone())
-                    .or_insert_with(|| Arc::new(OnceLock::new()));
-                Arc::clone(entry)
-            }
-            Err(poisoned) => {
-                let mut guard = poisoned.into_inner();
-                let entry = guard
-                    .entry(key.clone())
-                    .or_insert_with(|| Arc::new(OnceLock::new()));
-                Arc::clone(entry)
-            }
-        };
-        let outcome = slot.get_or_init(|| self.compile_key(key)).clone();
-        self.instruments.leave(start, &[]);
-        CompiledPattern { outcome }
     }
 }
 
@@ -158,7 +133,7 @@ fn build_literal_gate(patterns: &[LiteralText]) -> Option<Regex> {
 
 /// Evaluates a byte slice against a compiled matcher, applying the literal gate before `holds`.
 #[must_use = "Inspect the match result to decide whether a witness holds."]
-pub(crate) fn matcher_holds(matcher: &CompiledMatcher, text: TextBytes<'_>) -> PatternMatch {
+fn matcher_holds(matcher: &CompiledMatcher, text: TextBytes<'_>) -> PatternMatch {
     let passed = match matcher {
         CompiledMatcher::Regex(comparison) => {
             ryo_operators::compare::service::holds(comparison, text) == PredicateOutcome::Holds
@@ -188,15 +163,6 @@ pub(crate) fn test_pattern(pattern: &CompiledPattern, text: TextBytes<'_>) -> Pa
     }
 }
 
-/// Reports whether a compiled pattern bound cleanly.
-#[must_use = "Use validity to guard exact certificates that depend on this pattern."]
-pub(crate) fn pattern_validity(pattern: &CompiledPattern) -> PatternValidity {
-    match pattern.outcome {
-        CompiledOutcome::Ready(_) => PatternValidity::Valid,
-        CompiledOutcome::Refused => PatternValidity::Refused,
-    }
-}
-
 /// Evaluates `pattern` directly against raw bytes, bypassing the tagged cache.
 #[must_use = "Inspect PatternMatch to decide whether raw bytes matched, missed, or are unknown."]
 pub(crate) fn match_bytes_direct(
@@ -212,5 +178,42 @@ pub(crate) fn match_bytes_direct(
         (PatternMatch::Unknown, _) => PatternMatch::Unknown,
         (PatternMatch::Matches, Polarity::Positive) => PatternMatch::Matches,
         (PatternMatch::Misses, Polarity::Positive) => PatternMatch::Misses,
+    }
+}
+
+impl<C: CompareServicePort + Send + Sync, I: instrumentation::Instruments> PatternsServicePort
+    for PatternsService<C, I>
+{
+    fn compile(&self, key: &PatternKey) -> CompiledPattern {
+        let start = self
+            .instruments
+            .enter(crate::screen::types::ScreenPoint::PreparePattern.into());
+        let slot = match self.memo.entries.lock() {
+            Ok(mut guard) => {
+                let entry = guard
+                    .entry(key.clone())
+                    .or_insert_with(|| Arc::new(OnceLock::new()));
+                Arc::clone(entry)
+            }
+            Err(poisoned) => {
+                let mut guard = poisoned.into_inner();
+                let entry = guard
+                    .entry(key.clone())
+                    .or_insert_with(|| Arc::new(OnceLock::new()));
+                Arc::clone(entry)
+            }
+        };
+        let outcome = slot.get_or_init(|| self.compile_key(key)).clone();
+        self.instruments.leave(start, &[]);
+        CompiledPattern { outcome }
+    }
+}
+
+impl From<&CompiledPattern> for PatternValidity {
+    fn from(pattern: &CompiledPattern) -> Self {
+        match pattern.outcome {
+            CompiledOutcome::Ready(_) => Self::Valid,
+            CompiledOutcome::Refused => Self::Refused,
+        }
     }
 }

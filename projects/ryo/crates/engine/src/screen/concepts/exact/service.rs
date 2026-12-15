@@ -2,8 +2,8 @@
 //! Exact-certificate derivation and catalog-backed column provenance analysis.
 
 use super::interface::{
-    BindingRequirements, ColumnAnalysis, ExactAnalysis, ExactRows, ProjectExact, RelationFacts,
-    SourceMetadata,
+    BindingRequirementsServicePort, ColumnAnalysisServicePort, ExactRowsServicePort,
+    ExactServicePort, ProjectExactServicePort, RelationFactsServicePort, SourceMetadataServicePort,
 };
 use super::types::{
     CollectedClauses, ColumnProvenance, DomainColumnAlignment, ExactColumn, ExactField,
@@ -17,13 +17,17 @@ use crate::screen::concepts::clauses::types::{
     DerivedRequirements, InsertionState, RawClause, RuleRequirements, UnsatisfiableFlag,
     WordClauseOrigin,
 };
-use crate::screen::concepts::column_mapping::interface::{ClassifyField, PhysicalColumn};
+use crate::screen::concepts::column_mapping::interface::{
+    ClassifyFieldServicePort, ColumnMappingServicePort,
+};
 use crate::screen::concepts::compile::types::{
     ClauseCollectionInput, DOMAIN_ANY, DomainId, ExactEligibility, ExactProjectionSpec,
     ExactRowState, FactSlot, NEED_EMPTY, NeedId, RootCertificate, RootIndex, TargetOffer,
     WitnessProgram,
 };
-use crate::screen::concepts::rule_clauses::interface::{RuleClauses, WordClauses};
+use crate::screen::concepts::rule_clauses::interface::{
+    RuleClausesServicePort, WordClausesServicePort,
+};
 use crate::screen::types::{
     ProgramRequirementSlot, ScreenCount, ScreenPoint, ScreenRequirements, ScreenTarget,
     TargetCacheKey,
@@ -138,9 +142,8 @@ struct ExactColumnsBuf {
     overflow: Vec<ExactColumn>,
 }
 
-impl ExactColumnsBuf {
-    /// Creates an empty column buffer.
-    fn new() -> Self {
+impl Default for ExactColumnsBuf {
+    fn default() -> Self {
         Self {
             inline: [ExactColumn {
                 depth: TreeDepth(0_u8),
@@ -150,7 +153,8 @@ impl ExactColumnsBuf {
             overflow: Vec::new(),
         }
     }
-
+}
+impl ExactColumnsBuf {
     /// Appends one column entry.
     fn push(&mut self, col: ExactColumn) {
         let len = usize::from(self.inline_len);
@@ -183,13 +187,9 @@ impl ExactColumnsBuf {
 
 /// Catalog-backed exact analysis for witness preparation and root certification.
 #[derive(Debug)]
-pub struct ExactService<Cat, Op, I> {
-    /// Recorder for clause binding.
-    instruments: I,
-    /// Injected catalog lookup collaborator.
-    catalog: Cat,
-    /// Injected operator catalog resolving operator names.
-    operators: Op,
+pub(super) struct ExactService<Cat, Op, I> {
+    /// Catalogs and recorder shared by every step of exact analysis.
+    inputs: crate::screen::types::ExactInputs<Cat, Op, I>,
 }
 
 impl<Cat, Op, I> ExactService<Cat, Op, I>
@@ -225,11 +225,13 @@ where
 
     /// Constructs an exact analyzer owning its `Catalog` and `OperatorCatalog` collaborators.
     #[must_use = "Pass the selected analyzer to the screen through ScreenParts."]
-    pub const fn new(catalog: Cat, operators: Op, instruments: I) -> Self {
+    pub(super) const fn new(catalog: Cat, operators: Op, instruments: I) -> Self {
         Self {
-            instruments,
-            catalog,
-            operators,
+            inputs: crate::screen::types::ExactInputs {
+                catalog,
+                operators,
+                instruments,
+            },
         }
     }
 
@@ -258,7 +260,7 @@ where
                     let expands = offers
                         .get(relation)
                         .map_or(Expansions::Included, |item| item.expands);
-                    let own_tree = self.catalog.covers_own_tree_for(*relation, expands)
+                    let own_tree = self.inputs.catalog.covers_own_tree_for(*relation, expands)
                         == TreeCoverage::OwnTree;
                     if !own_tree {
                         return None;
@@ -317,9 +319,9 @@ where
         let Ok(col_idx) = usize::try_from(u32::from(column)) else {
             return None;
         };
-        let rel_col = *self.catalog.columns(relation).get(col_idx)?;
-        let rel_name = self.catalog.name(relation);
-        let col_name = self.catalog.column_name(rel_col);
+        let rel_col = *self.inputs.catalog.columns(relation).get(col_idx)?;
+        let rel_name = self.inputs.catalog.name(relation);
+        let col_name = self.inputs.catalog.column_name(rel_col);
         columns
             .iter()
             .find(|decl| decl.relation == rel_name && decl.column == col_name)
@@ -463,33 +465,6 @@ where
         }
     }
 
-    /// Walks a rule's own prepared graph to derive conjunctive/disjunctive literal word clauses.
-    #[cfg(test)]
-    pub(crate) fn collect_word_clauses(
-        &self,
-        plan: &PreparedProgram,
-        node: PlanNodeId,
-        symbols: &FrozenDictionary,
-        offers: &FxHashMap<Relation, TargetOffer>,
-        memo: &mut FxHashMap<PlanNodeId, ClauseList>,
-        active: &mut FxHashSet<PlanNodeId>,
-    ) -> ClauseList {
-        let mut combined_memo = FxHashMap::default();
-        let collected = self.collect_rule_clauses(
-            ClauseCollectionInput {
-                plan,
-                symbols,
-                offers,
-                source_words: SourceWords::Undeclared,
-            },
-            node,
-            &mut combined_memo,
-            active,
-        );
-        let _old = memo.insert(node, collected.words.clone());
-        collected.words
-    }
-
     /// Classifies whether `node` is a single-input identity-preserving step allowed to propagate exact rows.
     fn identity_preservation(
         &self,
@@ -497,7 +472,7 @@ where
         node: PlanNodeId,
     ) -> IdentityPreservation {
         let call = ryo_operators::prepare::service::call(plan, node);
-        match self.operators.name(call) {
+        match self.inputs.operators.name(call) {
             OperatorName::Project | OperatorName::Order | OperatorName::Extend => {
                 IdentityPreservation::Preserving
             }
@@ -571,34 +546,34 @@ fn plain_prefixed_clause(
     }
 }
 
-impl<Cat: Catalog, Op, I> RelationFacts for ExactService<Cat, Op, I> {
+impl<Cat: Catalog, Op, I> RelationFactsServicePort for ExactService<Cat, Op, I> {
     /// Returns the row scope of `relation`.
     fn scope_of(&self, relation: Relation) -> RowScope {
-        self.catalog.scope_of(relation)
+        self.inputs.catalog.scope_of(relation)
     }
 
     /// Returns the fact form of `relation`.
     fn fact_form(&self, relation: Relation) -> FactForm {
-        self.catalog.fact_form(relation)
+        self.inputs.catalog.fact_form(relation)
     }
 }
 
-impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> SourceMetadata
+impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> SourceMetadataServicePort
     for ExactService<Cat, Op, I>
 {
     /// Resolves the [`OperatorName`] of `call` via the owned `OperatorCatalog`.
     fn operator_name(&self, call: &ryo_operators::OperatorCall) -> OperatorName {
-        self.operators.name(call)
+        self.inputs.operators.name(call)
     }
 
     /// Reports whether `relation` covers the file's own syntax tree under `expands`.
     fn covers_own_tree(&self, relation: Relation, expands: Expansions) -> TreeCoverage {
-        self.catalog.covers_own_tree_for(relation, expands)
+        self.inputs.catalog.covers_own_tree_for(relation, expands)
     }
 
     /// Returns the tree reading form of `relation`.
     fn tree_reading(&self, relation: Relation) -> TreeReading {
-        self.catalog.tree_reading(relation)
+        self.inputs.catalog.tree_reading(relation)
     }
 
     /// Resolves the physical key column ordinal for a keyed filled relation, when present.
@@ -609,6 +584,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> SourceMetadata
                 ..
             } => {
                 let Some(pos) = self
+                    .inputs
                     .catalog
                     .columns(relation)
                     .iter()
@@ -630,7 +606,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> SourceMetadata
     }
 }
 
-impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
+impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePort
     for ExactService<Cat, Op, I>
 {
     /// Resolves a column named `name` on `source`, returning its logical column ordinal and [`CellKind`].
@@ -658,10 +634,10 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
                 })
             }
             BoundSource::Catalog { relation, .. } => {
-                let cols = self.catalog.columns(*relation);
-                let kinds = self.catalog.kinds(*relation);
+                let cols = self.inputs.catalog.columns(*relation);
+                let kinds = self.inputs.catalog.kinds(*relation);
                 cols.iter().enumerate().find_map(|(idx, &col)| {
-                    if <&str>::from(self.catalog.column_name(col)) == expected {
+                    if <&str>::from(self.inputs.catalog.column_name(col)) == expected {
                         let kind = *kinds.get(idx)?;
                         col_num_from_index(Count::from(idx))
                             .map(|column| SourceColumnInfo { column, kind })
@@ -673,11 +649,11 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
             BoundSource::Tree {
                 relation, columns, ..
             } => {
-                let cols = self.catalog.columns(*relation);
-                let kinds = self.catalog.kinds(*relation);
+                let cols = self.inputs.catalog.columns(*relation);
+                let kinds = self.inputs.catalog.kinds(*relation);
                 if columns.is_empty() {
                     cols.iter().enumerate().find_map(|(idx, &col)| {
-                        if <&str>::from(self.catalog.column_name(col)) == expected {
+                        if <&str>::from(self.inputs.catalog.column_name(col)) == expected {
                             let kind = *kinds.get(idx)?;
                             col_num_from_index(Count::from(idx))
                                 .map(|column| SourceColumnInfo { column, kind })
@@ -691,7 +667,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
                             return None;
                         };
                         let &col = cols.get(phys_idx)?;
-                        if <&str>::from(self.catalog.column_name(col)) == expected {
+                        if <&str>::from(self.inputs.catalog.column_name(col)) == expected {
                             let kind = *kinds.get(phys_idx)?;
                             col_num_from_index(Count::from(logical_idx))
                                 .map(|column| SourceColumnInfo { column, kind })
@@ -727,7 +703,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
                 cols.get(idx).map(|col| col.kind)
             }
             BoundSource::Catalog { relation, .. } => {
-                self.catalog.kinds(*relation).get(idx).copied()
+                self.inputs.catalog.kinds(*relation).get(idx).copied()
             }
             BoundSource::Tree {
                 relation, columns, ..
@@ -738,7 +714,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
                 let Ok(phys_idx) = usize::try_from(u32::from(phys)) else {
                     return Proof::Unproven;
                 };
-                self.catalog.kinds(*relation).get(phys_idx).copied()
+                self.inputs.catalog.kinds(*relation).get(phys_idx).copied()
             }
             BoundSource::Other => None,
         };
@@ -770,7 +746,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
                     let expands = offers
                         .get(relation)
                         .map_or(Expansions::Included, |item| item.expands);
-                    let own_tree = self.catalog.covers_own_tree_for(*relation, expands)
+                    let own_tree = self.inputs.catalog.covers_own_tree_for(*relation, expands)
                         == TreeCoverage::OwnTree;
                     if own_tree {
                         match self.physical_column(columns, column) {
@@ -794,7 +770,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
                     let expands = offers
                         .get(relation)
                         .map_or(Expansions::Included, |item| item.expands);
-                    let own_tree = self.catalog.covers_own_tree_for(*relation, expands)
+                    let own_tree = self.inputs.catalog.covers_own_tree_for(*relation, expands)
                         == TreeCoverage::OwnTree;
                     if own_tree
                         && self.physical_column(columns, column)
@@ -881,7 +857,9 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
     }
 }
 
-impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> RuleClauses for ExactService<Cat, Op, I> {
+impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> RuleClausesServicePort
+    for ExactService<Cat, Op, I>
+{
     /// Looks up or computes file requirements for `rule` under `target` using a per-program lock.
     fn cached_rule_requirements(
         &self,
@@ -1001,7 +979,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> RuleClauses for ExactSer
     }
 }
 
-impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> BindingRequirements
+impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> BindingRequirementsServicePort
     for ExactService<Cat, Op, I>
 {
     /// Derives and caches unbound prerequisite clauses for all admitted bindings.
@@ -1014,6 +992,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> BindingRequirements
         target: ScreenTarget<'_>,
     ) -> DerivedRequirements {
         let start = self
+            .inputs
             .instruments
             .enter(ScreenPoint::PrepareBindClauses.into());
         let mut entries = Vec::with_capacity(admitted.len());
@@ -1031,7 +1010,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> BindingRequirements
                 requirements: lookup.requirements,
             });
         }
-        self.instruments.leave(
+        self.inputs.instruments.leave(
             start,
             &[MeasurementCount {
                 name: ScreenCount::RowsIn.into(),
@@ -1045,7 +1024,9 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> BindingRequirements
     }
 }
 
-impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRows for ExactService<Cat, Op, I> {
+impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRowsServicePort
+    for ExactService<Cat, Op, I>
+{
     /// Derives an initial [`ExactRowState`] for a direct `BoundSource::Tree` or unique-key
     /// `BoundSource::Catalog` leaf using the source's own input columns (not the consumer's output shape).
     fn source_exact_row(
@@ -1061,13 +1042,13 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRows for ExactServi
                 columns,
                 ..
             } => {
-                let kinds = self.catalog.kinds(*relation);
+                let kinds = self.inputs.catalog.kinds(*relation);
                 let col_count = if columns.is_empty() {
                     kinds.len()
                 } else {
                     columns.len()
                 };
-                let mut cols = ExactColumnsBuf::new();
+                let mut cols = ExactColumnsBuf::default();
                 let mut derivation = RowDerivation::Pure;
                 for logical_idx in 0_usize..col_count {
                     let Some(phys) = col_num_from_index(Count::from(logical_idx))
@@ -1111,8 +1092,8 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRows for ExactServi
                 let Some(key_col) = fact.key_column else {
                     return Proof::Unproven;
                 };
-                let kinds = self.catalog.kinds(*relation);
-                let mut cols = ExactColumnsBuf::new();
+                let kinds = self.inputs.catalog.kinds(*relation);
+                let mut cols = ExactColumnsBuf::default();
                 let mut derivation = RowDerivation::Pure;
                 for (idx, &kind) in kinds.iter().enumerate() {
                     let Some(col_num) = col_num_from_index(Count::from(idx)) else {
@@ -1184,7 +1165,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRows for ExactServi
         let shape_cols = ryo_table::table::schema::Shape::as_ref(
             ryo_operators::prepare::service::shape(plan, node),
         );
-        let mut cols = ExactColumnsBuf::new();
+        let mut cols = ExactColumnsBuf::default();
         let mut derivation = RowDerivation::Pure;
         for col_idx in 0_usize..shape_cols.len() {
             let Some(origin) = summary.columns.get(col_idx) else {
@@ -1220,7 +1201,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRows for ExactServi
     }
 }
 
-impl<Cat, Op, I> ProjectExact for ExactService<Cat, Op, I> {
+impl<Cat, Op, I> ProjectExactServicePort for ExactService<Cat, Op, I> {
     /// Projects exact row columns from a single surviving input side (`kept_input`) through
     /// `node`'s `summary.columns`, rejecting if any `Location` column would come from another input
     /// or if a strict subset projection omits a depth-0 node identity column.
@@ -1242,7 +1223,7 @@ impl<Cat, Op, I> ProjectExact for ExactService<Cat, Op, I> {
         let shape_cols = ryo_table::table::schema::Shape::as_ref(
             ryo_operators::prepare::service::shape(plan, node),
         );
-        let mut cols = ExactColumnsBuf::new();
+        let mut cols = ExactColumnsBuf::default();
         let mut derivation = RowDerivation::Pure;
         let mut has_depth0_node = false;
         for (col_idx, shape_col) in shape_cols.iter().enumerate() {
@@ -1312,7 +1293,7 @@ impl<Cat, Op, I> ProjectExact for ExactService<Cat, Op, I> {
         let shape_cols = ryo_table::table::schema::Shape::as_ref(
             ryo_operators::prepare::service::shape(plan, node),
         );
-        let mut cols = ExactColumnsBuf::new();
+        let mut cols = ExactColumnsBuf::default();
         let mut derivation = RowDerivation::Pure;
         let mut has_depth0_node = false;
         for col_idx in 0_usize..shape_cols.len() {
@@ -1360,7 +1341,7 @@ impl<Cat, Op, I> ProjectExact for ExactService<Cat, Op, I> {
     }
 }
 
-impl<Cat, Op, I> WordClauses for ExactService<Cat, Op, I> {
+impl<Cat, Op, I> WordClausesServicePort for ExactService<Cat, Op, I> {
     /// Builds one word clause from `GlobAny` `literals` using `spelling`, allowing prefix `*`/`?`
     /// wildcards ahead of the final separator for `Spelling::LastSegment` when the last segment is exact.
     fn plain_spelled_clause(
@@ -1446,7 +1427,7 @@ impl<Cat, Op, I> WordClauses for ExactService<Cat, Op, I> {
     }
 }
 
-impl<Cat, Op, I> PhysicalColumn for ExactService<Cat, Op, I> {
+impl<Cat, Op, I> ColumnMappingServicePort for ExactService<Cat, Op, I> {
     /// Maps a projected tree column ordinal to its physical native column ordinal.
     fn physical_column(
         &self,
@@ -1463,7 +1444,7 @@ impl<Cat, Op, I> PhysicalColumn for ExactService<Cat, Op, I> {
     }
 }
 
-impl<Cat, Op, I> ClassifyField for ExactService<Cat, Op, I> {
+impl<Cat, Op, I> ClassifyFieldServicePort for ExactService<Cat, Op, I> {
     /// Maps a table `CellKind` to its [`ExactField`] when unambiguous.
     fn field_from_kind(&self, kind: CellKind) -> ExactField {
         match kind {
@@ -1475,7 +1456,9 @@ impl<Cat, Op, I> ClassifyField for ExactService<Cat, Op, I> {
     }
 }
 
-impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactAnalysis for ExactService<Cat, Op, I> {
+impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactServicePort
+    for ExactService<Cat, Op, I>
+{
     /// Finalizes a [`RootCertificate`] if `row` certifies pure depth-zero location columns.
     fn build_certificate(
         &self,

@@ -420,7 +420,7 @@ pub(crate) struct GuardWitness {
 }
 
 /// Intermediate exact-row provenance for one prepared node.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExactRowState {
     /// Node domain equal to this step's exact anchor positions.
     pub nodes: DomainId,
@@ -471,7 +471,7 @@ pub(crate) struct CompileInput<'a> {
     pub target: &'a CompileTarget,
 }
 
-/// Pure per-compilation mutable state passed into [`crate::screen::concepts::compile::service::WitnessCompiler`] methods.
+/// Pure per-compilation mutable state passed into [`crate::screen::concepts::compile::interface::CompileServicePort`] methods.
 #[derive(Debug)]
 pub(crate) struct CompileState {
     /// Program being built.

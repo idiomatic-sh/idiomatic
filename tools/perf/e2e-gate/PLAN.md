@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Exact screening and proof construction.** The engine's exact analyzer now takes the selected catalog and operators. The engine factory wires the internal pattern compiler, witness compiler and root finalizer through private ports. Selecting another compiler replaces the complete compilation policy. Individual recursive helpers are still internal to its implementation. The replay checks all eleven borrowed file operations against a three-token file outside timing. Opus review prompted an explicit assertion that a refused pattern yields zero exact certificates.
+
+The matched engine scan went from 1,198 to 1,130 findings and screening from 174 to 107. The integrated engine, SDK and query run passed all 505 tests and all 4,172 engine replay checks. The additional refusal assertion passed separately. Asymptote formatting, Clippy and all 14 memory counters passed. Workspace counts still refer to the earlier SDK checkpoint.
+
 **Full workspace.** The integrated scan at `9c26ed608` through the SDK cases found 8,474 findings and 29 suppressions, down 159 findings from #1090. It removed 231 and added 72, including 24 contract-test findings. The provider changes are excluded. A real scaffold exposed a stale child spec pin on #1096. Language-crate 0.4.68 now selects language 0.5.64. Both definitions validated and TM resolves the worker-binding rule on the Go provider factory. Check a real placement alongside the version proofs whenever updating a nested spec.
 
 **Outbound collections.** [#1096](https://github.com/idiomatic-sh/idiomatic/pull/1096) also covers ports with several implementations used together. One slot holds a tuple of distinct factories for that port. All 44 worker-binding scenarios validated. The additional cases requested in Opus review reject nested groups, stray tuples, split roles and parser groups.

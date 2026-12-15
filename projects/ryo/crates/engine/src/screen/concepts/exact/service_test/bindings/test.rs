@@ -1,0 +1,46 @@
+//! Derive requirements twice and verify new entries are charged only once.
+use crate::screen::{
+    concepts::{clauses::types::ClauseBinding, exact::interface::BindingRequirementsServicePort},
+    types::{ScreenRequirements, ScreenTarget},
+};
+use ryo_operators::RuleOrdinal;
+use ryo_table::table::types::Count;
+#[test]
+fn derive_caches_one_requirement_per_admitted_rule() {
+    check(&super::super::super::factory::new(
+        ryo_relations::CatalogService,
+        crate::scan::service_test::test_catalog(),
+        instrumentation::Off,
+    ));
+}
+fn check(service: &impl BindingRequirementsServicePort) {
+    let (programs, bound, _, _) = crate::screen::service_test::parity_programs();
+    let rule = RuleOrdinal::from(0_u32);
+    let binding = *ryo_programs::bindings(&bound, rule)
+        .first()
+        .expect("bound first rule");
+    let admitted = [ClauseBinding { rule, binding }];
+    let cache = ScreenRequirements::for_programs(&programs);
+    assert_eq!(
+        service
+            .derive_binding_requirements(
+                &programs,
+                &cache,
+                &bound,
+                &admitted,
+                ScreenTarget::Unclaimed
+            )
+            .insertions,
+        Count::from(1_usize)
+    );
+    let reused = service.derive_binding_requirements(
+        &programs,
+        &cache,
+        &bound,
+        &admitted,
+        ScreenTarget::Unclaimed,
+    );
+    assert_eq!(reused.insertions, Count::from(0_usize));
+    assert_eq!(reused.entries.len(), 1_usize);
+    assert_eq!(reused.entries.first().map(|row| row.binding), Some(binding));
+}

@@ -1,6 +1,7 @@
 //! Tests for witness algebra compilation, arrangement, compaction, and B3 provenance.
 
-use super::service::{WitnessCompiler, add_domain_inst, add_need_inst};
+use super::interface::CompileServicePort;
+use super::service::{add_domain_inst, add_need_inst};
 use super::types::{
     CompileInput, CompileState, CompileTarget, ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId,
     ExactEligibility, FactAvailability, FactSlot, NEED_ANY, NEED_EMPTY, NeedId, ReachMode,
@@ -8,7 +9,6 @@ use super::types::{
 };
 use crate::screen::concepts::cost::interface::CostServicePort as _;
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::exact::service::ExactService;
 use crate::screen::concepts::{compact, cost};
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
@@ -388,9 +388,12 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
         kinds: FxHashMap::default(),
         fields: FxHashMap::default(),
     };
-    let compiler = WitnessCompiler::new(
-        CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        ExactService::new(
+    let compiler = super::factory::new(
+        crate::screen::concepts::patterns::factory::new(
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
+        crate::screen::concepts::exact::factory::new(
             CatalogService,
             ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
@@ -524,9 +527,12 @@ fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_fl
         kinds: FxHashMap::default(),
         fields: FxHashMap::default(),
     };
-    let compiler = WitnessCompiler::new(
-        CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        ExactService::new(
+    let compiler = super::factory::new(
+        crate::screen::concepts::patterns::factory::new(
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
+        crate::screen::concepts::exact::factory::new(
             CatalogService,
             ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
@@ -724,9 +730,12 @@ fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
         kinds,
         fields,
     };
-    let compiler = WitnessCompiler::new(
-        CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        ExactService::new(
+    let compiler = super::factory::new(
+        crate::screen::concepts::patterns::factory::new(
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
+        crate::screen::concepts::exact::factory::new(
             CatalogService,
             ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
@@ -975,9 +984,12 @@ fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed
         kinds,
         fields: FxHashMap::default(),
     };
-    let compiler = WitnessCompiler::new(
-        CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        ExactService::new(
+    let compiler = super::factory::new(
+        crate::screen::concepts::patterns::factory::new(
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
+        crate::screen::concepts::exact::factory::new(
             CatalogService,
             ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
@@ -1043,7 +1055,7 @@ fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed
 /// Treat one file relation as project-scoped to distinguish the injected metadata from the catalog.
 struct ProjectFacts(Relation);
 
-impl crate::screen::concepts::exact::interface::RelationFacts for ProjectFacts {
+impl crate::screen::concepts::exact::interface::RelationFactsServicePort for ProjectFacts {
     fn scope_of(&self, relation: Relation) -> ryo_relations::catalog::types::RowScope {
         if relation == self.0 {
             ryo_relations::catalog::types::RowScope::Project
@@ -1060,14 +1072,19 @@ impl crate::screen::concepts::exact::interface::RelationFacts for ProjectFacts {
 #[test]
 fn compiler_uses_injected_scope_for_provider_fills() {
     let relation = Relation::CallArgument;
-    let exact = ExactService::new(
+    let exact = crate::screen::concepts::exact::factory::new(
         CatalogService,
         crate::scan::service_test::test_catalog(),
         Off,
     );
-    let compare = || CompareService::new(ryo_operators::FunctionItems::all(), Off);
-    let file = WitnessCompiler::new(compare(), exact, DescriptionService, Off);
-    let project = WitnessCompiler::new(compare(), ProjectFacts(relation), DescriptionService, Off);
+    let compare = || {
+        crate::screen::concepts::patterns::factory::new(
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        )
+    };
+    let file = super::factory::new(compare(), exact, DescriptionService, Off);
+    let project = super::factory::new(compare(), ProjectFacts(relation), DescriptionService, Off);
     assert_eq!(
         file.is_provider_filled_for_file(relation),
         Presence::Present
@@ -1075,5 +1092,90 @@ fn compiler_uses_injected_scope_for_provider_fills() {
     assert_eq!(
         project.is_provider_filled_for_file(relation),
         Presence::Absent
+    );
+}
+
+#[test]
+fn compiler_contract() {
+    check(&super::factory::new(
+        crate::screen::concepts::patterns::factory::new(
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
+        crate::screen::concepts::exact::factory::new(
+            CatalogService,
+            crate::scan::service_test::test_catalog(),
+            Off,
+        ),
+        DescriptionService,
+        Off,
+    ));
+}
+fn check(
+    service: &impl CompileServicePort<
+        Analysis: crate::screen::concepts::exact::interface::ExactServicePort,
+    >,
+) {
+    use super::types::ScopeTag;
+    use crate::screen::{
+        concepts::{clauses::types::ClauseBinding, roots::service::AdmittedBinding},
+        types::{ScreenRequirements, ScreenTarget},
+    };
+    use ryo_operators::RuleOrdinal;
+    let (programs, bound, _, _) = crate::screen::service_test::parity_programs();
+    let rule = RuleOrdinal::from(0_u32);
+    let binding = *ryo_programs::bindings(&bound, rule)
+        .first()
+        .expect("first rule is bound");
+    let admitted = [AdmittedBinding { rule, binding }];
+    let requirements = ScreenRequirements::for_programs(&programs);
+    assert_eq!(
+        service.is_provider_filled_for_file(Relation::CallArgument),
+        Presence::Present
+    );
+    assert_eq!(
+        service
+            .derive_binding_requirements(
+                &programs,
+                &requirements,
+                &bound,
+                &[ClauseBinding { rule, binding }],
+                ScreenTarget::Unclaimed
+            )
+            .insertions,
+        Count::from(1_usize)
+    );
+    let target = CompileTarget {
+        offers: FxHashMap::default(),
+        kinds: FxHashMap::default(),
+        fields: FxHashMap::default(),
+    };
+    let scope = ScopeTag(8_u64);
+    let built = build_literal_domain_plan();
+    let mut state = CompileState::with_scope(scope);
+    let input = CompileInput {
+        loaded: &built.programs,
+        plan: &built.plan,
+        target: &target,
+    };
+    // The target declared no kind vocabulary, so even an absent spelling cannot be pruned.
+    assert_eq!(
+        service
+            .compile_node(&mut state, input, built.n_absent_kind)
+            .domain,
+        DOMAIN_ANY
+    );
+    assert_eq!(
+        service
+            .compile_witness_roots(&programs, &bound, &admitted, &target, ScopeTag(7_u64))
+            .scope_tag,
+        ScopeTag(7_u64)
+    );
+    let program = service.compile_witness_roots(&programs, &bound, &admitted, &target, scope);
+    assert_eq!(program.scope_tag, scope);
+    assert!(program.by_binding.contains_key(&binding));
+    assert_eq!(
+        service.collect_asked_first(&program, &bound, &admitted),
+        Box::<[Relation]>::default()
     );
 }

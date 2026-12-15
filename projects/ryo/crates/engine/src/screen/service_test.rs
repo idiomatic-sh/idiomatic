@@ -1,4 +1,6 @@
 //! Tests for `ScreenService`, shared preparation, two-pass screening, and outcome recording.
+#[cfg(test)]
+mod preparation;
 
 use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
 use crate::screen::concepts::compile::types::{
@@ -20,8 +22,8 @@ use ryo_symbols::lookup::types::TextId;
 use ryo_symbols::lookup::types::TextLookup;
 
 use crate::screen::concepts::exact::interface::{
-    BindingRequirements, ColumnAnalysis, ExactAnalysis, ExactRows, ProjectExact, RelationFacts,
-    SourceMetadata,
+    BindingRequirementsServicePort, ColumnAnalysisServicePort, ExactRowsServicePort,
+    ExactServicePort, ProjectExactServicePort, RelationFactsServicePort, SourceMetadataServicePort,
 };
 
 use super::concepts::clauses::interface::ClausesServicePort as _;
@@ -31,7 +33,6 @@ use super::concepts::clauses::types::{
 use super::concepts::compile::types::{
     BindingWitnessPlan, NEED_EMPTY, RootIndex, ScreenDomain, WitnessProgram,
 };
-use super::concepts::exact::service::ExactService;
 use super::concepts::witness_run::interface::WitnessRunServicePort as _;
 use super::interface::{ScreenFile, ScreenServicePort};
 use super::types::ScreenParts;
@@ -256,7 +257,7 @@ fn make_service(kit: &RecordingKit) -> impl ScreenServicePort {
         })
         .witness_run(),
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        exact: ExactService::new(
+        exact: crate::screen::concepts::exact::factory::new(
             CatalogService,
             crate::scan::service_test::test_catalog(),
             RecordingKit {
@@ -781,7 +782,6 @@ fn intern_kind_words(dict: &mut Dictionary, kind_names: &[&str]) -> Cow<'static,
     )
 }
 
-type CatalogExact = ExactService<CatalogService, OperatorCatalogService<Off>, Off>;
 const KINDS: [&str; 4] = ["blank", "root", "function", "call"];
 
 struct ParityIdentifiers;
@@ -807,8 +807,8 @@ fn col(name: &str) -> ColumnName {
     ColumnName::from(name.to_owned())
 }
 
-fn catalog_exact() -> CatalogExact {
-    ExactService::new(
+fn catalog_exact() -> impl ExactServicePort + Send + Sync {
+    crate::screen::concepts::exact::factory::new(
         CatalogService,
         crate::scan::service_test::test_catalog(),
         Off,
@@ -821,7 +821,7 @@ fn new_screen_service() -> impl ScreenServicePort {
 
 fn with_analysis<A>(exact: A) -> impl ScreenServicePort
 where
-    A: ExactAnalysis + Send + Sync,
+    A: ExactServicePort + Send + Sync,
 {
     crate::factory::new(ScreenParts {
         dictionaries: ryo_symbols::factory::new(Off),
@@ -1506,11 +1506,11 @@ fn derived_lower_rule() -> PlannedRule {
     )
 }
 
-fn build_parity_suite() -> (
-    impl ScreenServicePort,
+/// Four real, independently bound rules shared by exact metadata and end-to-end parity tests.
+pub(super) fn parity_programs() -> (
     Programs,
     BoundPrograms,
-    Screens,
+    Dictionary,
     Cow<'static, [CellWord]>,
 ) {
     let r_antijoin = local_rule(
@@ -1570,12 +1570,22 @@ fn build_parity_suite() -> (
         ],
         2,
     );
-    let (programs, bound, mut owner_dict, kind_words) = build_and_bind(vec![
+    build_and_bind(vec![
         r_antijoin,
         r_starts_with,
         r_derived_lower,
         r_unrepresented,
-    ]);
+    ])
+}
+
+fn build_parity_suite() -> (
+    impl ScreenServicePort,
+    Programs,
+    BoundPrograms,
+    Screens,
+    Cow<'static, [CellWord]>,
+) {
+    let (programs, bound, mut owner_dict, kind_words) = parity_programs();
     let service = new_screen_service();
     let screens = prepare_claimed_screens(
         &service,
@@ -2802,7 +2812,7 @@ fn c3a_two_source_select_scalar_filter_after_join_narrows_certified_domain() {
 /// Analyze the plan normally, but require evaluation even for a proven root.
 struct EvaluateAll<A>(A, Arc<std::sync::atomic::AtomicUsize>);
 
-impl<A: RelationFacts> RelationFacts for EvaluateAll<A> {
+impl<A: RelationFactsServicePort> RelationFactsServicePort for EvaluateAll<A> {
     fn scope_of(&self, relation: Relation) -> RowScope {
         self.0.scope_of(relation)
     }
@@ -2810,7 +2820,7 @@ impl<A: RelationFacts> RelationFacts for EvaluateAll<A> {
         self.0.fact_form(relation)
     }
 }
-impl<A: SourceMetadata> SourceMetadata for EvaluateAll<A> {
+impl<A: SourceMetadataServicePort> SourceMetadataServicePort for EvaluateAll<A> {
     fn operator_name(&self, call: &OperatorCall) -> OperatorName {
         self.0.operator_name(call)
     }
@@ -2824,7 +2834,7 @@ impl<A: SourceMetadata> SourceMetadata for EvaluateAll<A> {
         self.0.key_column_for(relation, form)
     }
 }
-impl<A: ColumnAnalysis> ColumnAnalysis for EvaluateAll<A> {
+impl<A: ColumnAnalysisServicePort> ColumnAnalysisServicePort for EvaluateAll<A> {
     fn find_source_column(
         &self,
         plan: &PreparedProgram,
@@ -2865,7 +2875,7 @@ impl<A: ColumnAnalysis> ColumnAnalysis for EvaluateAll<A> {
             .domain_column_alignment(plan, node, input, test_column, domain_column, offers)
     }
 }
-impl<A: BindingRequirements> BindingRequirements for EvaluateAll<A> {
+impl<A: BindingRequirementsServicePort> BindingRequirementsServicePort for EvaluateAll<A> {
     fn derive_binding_requirements(
         &self,
         programs: &Programs,
@@ -2878,7 +2888,7 @@ impl<A: BindingRequirements> BindingRequirements for EvaluateAll<A> {
             .derive_binding_requirements(programs, requirements, bound, admitted, target)
     }
 }
-impl<A: ExactRows> ExactRows for EvaluateAll<A> {
+impl<A: ExactRowsServicePort> ExactRowsServicePort for EvaluateAll<A> {
     fn source_exact_row(
         &self,
         source: &BoundSource,
@@ -2898,7 +2908,7 @@ impl<A: ExactRows> ExactRows for EvaluateAll<A> {
             .propagate_exact_row(plan, node, node_domain, input_rows)
     }
 }
-impl<A: ProjectExact> ProjectExact for EvaluateAll<A> {
+impl<A: ProjectExactServicePort> ProjectExactServicePort for EvaluateAll<A> {
     fn project_exact_from_input(
         &self,
         plan: &PreparedProgram,
@@ -2919,7 +2929,7 @@ impl<A: ProjectExact> ProjectExact for EvaluateAll<A> {
             .project_exact_same_node(plan, node, inputs, out_domain, guard, extra_facts)
     }
 }
-impl<A: ExactAnalysis> ExactAnalysis for EvaluateAll<A> {
+impl<A: ExactServicePort> ExactServicePort for EvaluateAll<A> {
     fn build_certificate(
         &self,
         program: &WitnessProgram,
@@ -2997,24 +3007,27 @@ fn selected_analysis_can_withhold_a_valid_root_certificate() {
 
 #[test]
 fn screen_service_contract() {
-    check(&super::factory::new(ScreenParts {
-        dictionaries: ryo_symbols::factory::new(Off),
-        price: super::concepts::cost::factory::new(
+    let patterns = super::concepts::patterns::factory::new(
+        CompareService::new(ryo_operators::FunctionItems::all(), Off),
+        Off,
+    );
+    check(&super::factory::new(
+        super::concepts::cost::factory::new(
             super::concepts::compact::factory::new(Off),
             Count::from,
             Off,
         ),
-        clauses: crate::factory::new(Off).clauses(),
-        witness_run: crate::factory::new(crate::selection::types::WitnessRunInputs {
+        ryo_symbols::factory::new(Off),
+        crate::factory::new(Off).clauses(),
+        crate::factory::new(crate::selection::types::WitnessRunInputs {
             guards: crate::factory::new(Off).probe(),
             instruments: Off,
         })
         .witness_run(),
-        compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        exact: catalog_exact(),
-        description: DescriptionService,
-        instruments: Off,
-    }));
+        super::concepts::compile::factory::new(patterns, catalog_exact(), DescriptionService, Off),
+        super::concepts::roots::factory::new(Off),
+        Off,
+    ));
 }
 
 fn check(service: &impl ScreenServicePort) {

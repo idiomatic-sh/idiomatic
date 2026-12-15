@@ -1,6 +1,7 @@
 //! Tests for shared grouped glob and regex pattern memoization.
 
-use super::service::{PatternCompiler, pattern_validity, required_literal, test_pattern};
+use super::interface::PatternsServicePort;
+use super::service::{required_literal, test_pattern};
 use super::types::{
     GlobLiteral, GlobPatternText, PatternKey, PatternMatch, PatternText, PatternValidity,
 };
@@ -84,7 +85,7 @@ fn a_grouped_pattern_binds_once() {
         barrier: None,
         refuse_all: false,
     };
-    let compiler = PatternCompiler::new(compare, Off);
+    let compiler = super::factory::new(compare, Off);
     let key = PatternKey::Globs(
         vec![
             LiteralText::from(String::from("*_alpha.ext")),
@@ -121,7 +122,7 @@ fn distinct_keys_initialize_concurrently_outside_memo_lock() {
         barrier: Some(barrier),
         refuse_all: false,
     };
-    let compiler = Arc::new(PatternCompiler::new(compare, Off));
+    let compiler = Arc::new(super::factory::new(compare, Off));
     let cmp_a = Arc::clone(&compiler);
     let thread_a = std::thread::spawn(move || {
         cmp_a.compile(&PatternKey::Regex(PatternText(Box::from("alpha_[0-9]+"))))
@@ -152,10 +153,17 @@ fn refused_bind_preserves_unknown_polarity_and_marks_refused() {
         barrier: None,
         refuse_all: true,
     };
-    let compiler = PatternCompiler::new(compare, Off);
-    let pat = compiler.compile(&PatternKey::Regex(PatternText(Box::from("[unclosed"))));
+    check(&super::factory::new(compare, Off));
+}
+fn check(service: &impl PatternsServicePort) {
+    let valid = PatternKey::Regex(PatternText(Box::from("valid")));
     assert_eq!(
-        pattern_validity(&pat),
+        PatternValidity::from(&service.compile(&valid)),
+        PatternValidity::Refused
+    );
+    let pat = service.compile(&PatternKey::Regex(PatternText(Box::from("[unclosed"))));
+    assert_eq!(
+        PatternValidity::from(&pat),
         PatternValidity::Refused,
         "refused pattern must report PatternValidity::Refused"
     );

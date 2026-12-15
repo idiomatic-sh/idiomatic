@@ -18,11 +18,11 @@ use ryo_engine::screen::concepts::compile::types::{
     DOMAIN_EMPTY, ExactProjectionSpec, NEED_EMPTY, RootIndex,
 };
 use ryo_engine::screen::concepts::exact::types::{
-    ColumnProvenance, DomainColumnAlignment, FactKeyColumn, Proof,
+    ColumnProvenance, DomainColumnAlignment, FactKeyColumn, Proof, SourceColumnInfo,
 };
 use ryo_engine::{
-    Completeness, DomainDemand, ExactAnalysis, Facts, LocationColumn, ParseRecovery, PositionWords,
-    ProjectionCoverage, RowsKnown, ScreenFile, ScreenRequirements, ScreenScratch,
+    Completeness, DomainDemand, ExactServicePort, Facts, LocationColumn, ParseRecovery,
+    PositionWords, ProjectionCoverage, RowsKnown, ScreenFile, ScreenRequirements, ScreenScratch,
     ScreenServicePort, ScreenTarget, ScreenWord, Verdict, WitnessProgram, WordMatch, WordScan,
 };
 use ryo_engine::{Occupancy, ProvedNodes as _, ScreenPlan as _, ScreenResults as _};
@@ -289,7 +289,7 @@ pub(crate) struct ScreenPrepared<S, O: Words<Instruments = Off>, R>(
 
 /// Check fixture expectations on a separate instance outside the measured screen pass.
 fn verify_exact_analysis(
-    exact: &impl ExactAnalysis,
+    exact: &impl ExactServicePort,
     programs: &Programs,
     bound: &BoundPrograms,
 ) -> Result<(), ReplayError> {
@@ -344,7 +344,11 @@ fn verify_exact_analysis(
     let name = ColumnNumber::from(1_u32);
     let input = InputNumber::from(0_usize);
     let offers = rustc_hash::FxHashMap::default();
-    if !matches!(exact.find_source_column(plan, &source, &ColumnName::from("name".to_owned())), Proof::Proven(info) if info.column == name && info.kind == CellKind::Symbol)
+    if exact.find_source_column(plan, &source, &ColumnName::from("name".to_owned()))
+        != Proof::Proven(SourceColumnInfo {
+            column: name,
+            kind: CellKind::Symbol,
+        })
         || exact.input_column_kind(plan, &source, name) != Proof::Proven(CellKind::Symbol)
         || exact.trace_column_provenance(plan, node, input, name, &offers)
             != (ColumnProvenance::FactColumn {
@@ -367,7 +371,7 @@ fn verify_exact_analysis(
 
 /// Apply the fixture projection to a tree row with the same location ordinals as a function.
 fn verify_projections(
-    exact: &impl ExactAnalysis,
+    exact: &impl ExactServicePort,
     plan: &PreparedProgram,
     node: PlanNodeId,
 ) -> Result<(), ReplayError> {
@@ -537,6 +541,7 @@ fn verify_screen_views() -> Result<(), ReplayError> {
         .first()
         .ok_or_else(|| ReplayError::new("missing three-token file"))?;
     let view = CorpusScreenFile(file, &state.3, &state.4, &state.5, &state.7);
+    crate::screening::verify_corpus_file(&view)?;
     // A known skip is final. An unknown binding survives without witness work.
     let mut guarded = [Verdict::Skip, Verdict::ExactCandidate];
     let unknown = BindingNumber(Count::from(2_usize));

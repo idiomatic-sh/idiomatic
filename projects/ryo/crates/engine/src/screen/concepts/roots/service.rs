@@ -1,7 +1,8 @@
 //! Admitted-binding descriptors, crossing domain-step extraction, word-intern analysis, and exact-certificate finalization.
 
+use super::interface::RootsServicePort;
 use crate::screen::concepts::compile::types::{
-    DomainId, NeedId, ScreenDomain, ScreenNeed, WitnessProgram,
+    DomainId, NeedId, RootCertificate, ScreenDomain, ScreenNeed, WitnessProgram,
 };
 use crate::screen::types::{ScreenCount, ScreenPoint};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
@@ -248,28 +249,29 @@ pub(crate) fn single_domain_step(bound: &CrossingBound) -> Option<StepNumber> {
 
 /// Finalizes the exact certificates attached to the compiled roots.
 #[derive(Debug)]
-pub(crate) struct ExactCertificates<I> {
+pub(super) struct RootsService<I> {
     /// Measures certificate finalization with the screen service's instrument kit.
     instruments: I,
 }
 
-impl<I: Instruments> ExactCertificates<I> {
+impl<I: Instruments> RootsService<I> {
     /// Bind the screen service's instruments once at construction.
     #[must_use = "Store the certificate finalizer in the screen service."]
-    pub(crate) fn new(instruments: I) -> Self {
+    pub(super) fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
 
-    /// Sort and deduplicate exact certificates, counting only the roots retained.
-    pub(crate) fn finalize(&self, program: &mut WitnessProgram) {
+impl<I: Instruments> RootsServicePort for RootsService<I> {
+    fn finalize(&self, certificates: &mut Vec<RootCertificate>) {
         let start = self.instruments.enter(ScreenPoint::PrepareProof.into());
-        program.exact.sort_unstable_by_key(|cert| cert.root);
-        program.exact.dedup_by_key(|cert| cert.root);
+        certificates.sort_unstable_by_key(|cert| cert.root);
+        certificates.dedup_by_key(|cert| cert.root);
         self.instruments.leave(
             start,
             &[MeasurementCount {
                 name: ScreenCount::RowsOut.into(),
-                value: CountAmount::from(u64::try_from(program.exact.len()).unwrap_or(u64::MAX)),
+                value: CountAmount::from(u64::try_from(certificates.len()).unwrap_or(u64::MAX)),
             }],
         );
     }

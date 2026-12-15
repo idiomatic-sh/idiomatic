@@ -20,7 +20,7 @@ use ryo_table::table::{
 };
 
 /// Scope and fact form used to decide which relations to fill.
-pub trait RelationFacts {
+pub trait RelationFactsServicePort {
     /// Returns the row scope of `relation`.
     #[must_use = "Inspect RowScope to separate file-scoped facts from project-scoped facts."]
     fn scope_of(&self, relation: Relation) -> RowScope;
@@ -30,7 +30,7 @@ pub trait RelationFacts {
 }
 
 /// Operator names and relation properties used during compilation.
-pub trait SourceMetadata: RelationFacts {
+pub trait SourceMetadataServicePort: RelationFactsServicePort {
     /// Resolves the [`OperatorName`] of `call` via the owned `OperatorCatalog`.
     #[must_use = "Inspect the resolved OperatorName to dispatch exact-row or guard logic."]
     fn operator_name(&self, call: &ryo_operators::OperatorCall) -> OperatorName;
@@ -46,7 +46,7 @@ pub trait SourceMetadata: RelationFacts {
 }
 
 /// Resolution of logical input columns and their tree origins.
-pub trait ColumnAnalysis {
+pub trait ColumnAnalysisServicePort {
     /// Resolves a column named `name` on `source`, returning its logical column ordinal and [`CellKind`].
     #[must_use = "Use the resolved SourceColumnInfo for Select condition witness analysis."]
     fn find_source_column(
@@ -88,7 +88,7 @@ pub trait ColumnAnalysis {
 }
 
 /// Prerequisites for admitted bindings.
-pub trait BindingRequirements {
+pub trait BindingRequirementsServicePort {
     /// Derives and caches unbound prerequisite clauses for all admitted bindings.
     #[must_use = "Pass the derived requirements into bind_clause_atoms to intern clause atoms."]
     fn derive_binding_requirements(
@@ -102,7 +102,7 @@ pub trait BindingRequirements {
 }
 
 /// Exact row proofs at leaves and identity-preserving steps.
-pub trait ExactRows {
+pub trait ExactRowsServicePort {
     /// Derives an initial [`ExactRowState`] for a direct `BoundSource::Tree` or unique-key
     /// `BoundSource::Catalog` leaf using the source's own input columns (not the consumer's output shape).
     #[must_use = "Attach the derived source ExactRowState to the leaf NodeWitness."]
@@ -124,7 +124,7 @@ pub trait ExactRows {
 }
 
 /// Project exact source rows through a prepared plan.
-pub trait ProjectExact {
+pub trait ProjectExactServicePort {
     /// Projects exact row columns from a single surviving input side (`kept_input`) through
     /// `node`'s `summary.columns`, rejecting if any `Location` column would come from another input
     /// or if a strict subset projection omits a depth-0 node identity column.
@@ -150,8 +150,12 @@ pub trait ProjectExact {
 }
 
 /// Analyze a prepared binding and certify the roots that can emit directly from witnesses.
-pub trait ExactAnalysis:
-    SourceMetadata + ColumnAnalysis + ExactRows + BindingRequirements + ProjectExact
+pub trait ExactServicePort:
+    SourceMetadataServicePort
+    + ColumnAnalysisServicePort
+    + ExactRowsServicePort
+    + BindingRequirementsServicePort
+    + ProjectExactServicePort
 {
     /// Finalizes a [`RootCertificate`] if `row` certifies pure depth-zero location columns.
     #[must_use = "Attach the RootCertificate to WitnessProgram::exact when proved."]

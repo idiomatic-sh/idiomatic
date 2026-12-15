@@ -3,9 +3,9 @@
 use crate::fake_store::{CrossingCounter, NoCount, Store, TestTable};
 use crate::subject::selection::interface::SelectionServicePort as _;
 use crate::subject::{
-    Availability, Completeness, DomainDemand, ExactService, Facts, Numbering, Offered,
-    ParseRecovery, PositionWords, Presence, ProjectionCoverage, RelationOffer, RowsKnown,
-    ScreenFile, ScreenLanguage, ScreenParts, ScreenServicePort, ScreenWord, WordMatch, WordScan,
+    Availability, Completeness, DomainDemand, Facts, Numbering, Offered, ParseRecovery,
+    PositionWords, Presence, ProjectionCoverage, RelationOffer, RowsKnown, ScreenFile,
+    ScreenLanguage, ScreenParts, ScreenServicePort, ScreenWord, WordMatch, WordScan,
 };
 use instrumentation::{Instruments, Off};
 use ryo_language::{ByteSlice, IdentifierTest, LanguageNumber, SourcePath, SourceWords, WordForm};
@@ -96,11 +96,12 @@ where
         )
         .witness_run(),
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        exact: ExactService::new(
-            CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            instruments.clone(),
-        ),
+        exact: crate::subject::factory::new(crate::subject::screen::types::ExactInputs {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            instruments: instruments.clone(),
+        })
+        .exact(),
         description: DescriptionService,
         instruments,
     })

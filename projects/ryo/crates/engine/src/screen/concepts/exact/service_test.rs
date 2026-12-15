@@ -1,13 +1,16 @@
 //! Tests for exact-certificate derivation.
 
-use super::interface::{ExactAnalysis as _, ExactRows as _};
-use super::service::ExactService;
+use super::interface::{ExactRowsServicePort as _, ExactServicePort};
 use super::types::{ExactColumn, ExactField, LocationColumn, Proof, RowDerivation, TreeDepth};
-use crate::screen::concepts::column_mapping::interface::ClassifyField as _;
+use crate::screen::concepts::column_mapping::interface::{
+    ClassifyFieldServicePort as _, ColumnMappingServicePort,
+};
 use crate::screen::concepts::compile::types::{
     DOMAIN_ANY, DomainId, ExactRowState, NEED_EMPTY, RootIndex, ScreenDomain, WitnessProgram,
 };
-use crate::screen::concepts::rule_clauses::interface::{RuleClauses as _, WordClauses as _};
+use crate::screen::concepts::rule_clauses::interface::{
+    RuleClausesServicePort, WordClausesServicePort as _,
+};
 use instrumentation::Off;
 use ryo_operators::{
     AntijoinArguments, CountMark, ExpressionColumn, Function, FunctionCall, LiteralText,
@@ -26,9 +29,8 @@ use ryo_table::table::{
 use ryo_tree::tree_read::types::KindBits;
 
 /// Bind the test catalogs for exact-analysis cases.
-fn exact_service() -> ExactService<CatalogService, ryo_operators::OperatorCatalogService<Off>, Off>
-{
-    ExactService::new(
+fn exact_service() -> impl ExactServicePort + ColumnMappingServicePort + RuleClausesServicePort {
+    super::factory::new(
         CatalogService,
         crate::scan::service_test::test_catalog(),
         Off,
@@ -62,7 +64,14 @@ fn field_from_kind_maps_location_columns_and_rejects_scalars() {
 
 #[test]
 fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
-    let analyzer = exact_service();
+    check(&super::factory::new(
+        CatalogService,
+        crate::scan::service_test::test_catalog(),
+        Off,
+    ));
+}
+
+fn check(analyzer: &impl ExactServicePort) {
     let mut program = WitnessProgram::empty();
     let kind_dom = DomainId(program.domains.len());
     program
@@ -114,22 +123,23 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
         .into(),
         derivation: RowDerivation::Pure,
     };
-    let cert = analyzer.build_certificate(&program, RootIndex(0_usize), &certified);
-    assert!(
-        matches!(cert, Proof::Proven(_)),
-        "pure depth-zero File/Node/Span row over a constrained domain must certify"
+    let expected = Proof::Proven(crate::screen::concepts::compile::types::RootCertificate {
+        root: RootIndex(0_usize),
+        nodes: kind_dom,
+        guard: NEED_EMPTY,
+        facts: Box::new([]),
+        columns: vec![
+            LocationColumn::File,
+            LocationColumn::Node,
+            LocationColumn::Span,
+        ]
+        .into_boxed_slice(),
+    });
+    assert_eq!(
+        analyzer.build_certificate(&program, RootIndex(0_usize), &certified),
+        expected,
+        "pure depth-zero File/Node/Span row over a constrained domain must preserve root, guard and projection order"
     );
-    if let Proof::Proven(proof) = cert {
-        assert_eq!(
-            proof.columns.as_ref(),
-            &[
-                LocationColumn::File,
-                LocationColumn::Node,
-                LocationColumn::Span
-            ],
-            "certificate must preserve exact LocationColumn order"
-        );
-    }
 }
 
 fn col(name: &str) -> ColumnName {
@@ -638,7 +648,7 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
 
 #[test]
 fn fact_key_resolves_physical_column_only_for_indexed_relations() {
-    use super::interface::{RelationFacts as _, SourceMetadata as _};
+    use super::interface::{RelationFactsServicePort as _, SourceMetadataServicePort as _};
     use super::types::FactKeyColumn;
 
     let analyzer = exact_service();
@@ -653,3 +663,43 @@ fn fact_key_resolves_physical_column_only_for_indexed_relations() {
     );
     assert_eq!(key(Relation::SyntaxTree), FactKeyColumn::Unindexed);
 }
+
+mod relations;
+
+mod metadata;
+
+mod fields;
+
+mod ordinals;
+
+mod columns;
+
+mod words;
+
+mod requirements;
+
+fn projection_row(fields: &[ExactField]) -> ExactRowState {
+    ExactRowState {
+        nodes: super::super::compile::types::DOMAIN_EMPTY,
+        guard: NEED_EMPTY,
+        extra_facts: Box::new([]),
+        columns: fields
+            .iter()
+            .map(|&field| ExactColumn {
+                depth: TreeDepth(0_u8),
+                field,
+            })
+            .collect(),
+        derivation: if fields.contains(&ExactField::Other) {
+            RowDerivation::HasDerived
+        } else {
+            RowDerivation::Pure
+        },
+    }
+}
+
+mod projections;
+
+mod rows;
+
+mod bindings;

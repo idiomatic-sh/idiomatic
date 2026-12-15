@@ -1,6 +1,7 @@
-// ignore: idiomatic.arch/file-length - Cohesive witness compiler combining WitnessProgram operations, algebra simplification, node compilation, and root preparation under one WitnessCompiler impl.
+// ignore: idiomatic.arch/file-length - Cohesive witness compiler combining WitnessProgram operations, algebra simplification, node compilation, and root preparation under one CompileService impl.
 //! Step-level witness compiler, inherent `WitnessProgram` operations, and root compilation.
 
+use super::interface::CompileServicePort;
 use super::types::ExactProjectionSpec;
 use super::types::{
     BindingWitnessPlan, CompileInput, CompileState, CompileTarget, CrossingDomainRoot, DOMAIN_ANY,
@@ -11,12 +12,13 @@ use super::types::{
 };
 use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::exact::interface::{ExactAnalysis, RelationFacts};
+use crate::screen::concepts::exact::interface::{ExactServicePort, RelationFactsServicePort};
 use crate::screen::concepts::exact::types::{
     ColumnProvenance, DomainColumnAlignment, ExactField, FactKeyColumn, LocationColumn, Proof,
     RowDerivation, TreeDepth,
 };
-use crate::screen::concepts::patterns::service::{PatternCompiler, pattern_validity};
+use crate::screen::concepts::patterns::interface::PatternsServicePort;
+
 use crate::screen::concepts::patterns::types::{PatternKey, PatternText, PatternValidity};
 use crate::screen::concepts::roots::service::{AdmittedBinding, single_domain_step};
 use crate::screen::constants::{FLAG_FALSE_BYTES, FLAG_TRUE_BYTES};
@@ -26,9 +28,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::prepare::service::select_arguments;
 use ryo_operators::prepare::types::SelectCall;
 use ryo_operators::{
-    BoundSource, ColumnOrigin, Comparator, CompareServicePort, ExpressionColumn, Function, Gate,
-    InputNumber, LiteralText, OperatorName, PlanConstant, PlanExpression, PlanNodeId, PlanNumber,
-    ProbeMark, RowCondition, RowFailure, SelectArguments, SelectedColumns, SourceAlias, StepScope,
+    BoundSource, ColumnOrigin, Comparator, ExpressionColumn, Function, Gate, InputNumber,
+    LiteralText, OperatorName, PlanConstant, PlanExpression, PlanNodeId, PlanNumber, ProbeMark,
+    RowCondition, RowFailure, SelectArguments, SelectedColumns, SourceAlias, StepScope,
     StepSummary, StepTest, TreeForm, WholeNumber,
 };
 use ryo_plan::partition::types::{CrossingBound, Cut, RuleCut};
@@ -194,7 +196,7 @@ impl WitnessProgram {
 
 impl CompileState {
     /// Initializes fresh per-compilation state seeded with `scope_tag`.
-    #[must_use = "Pass CompileState into WitnessCompiler methods to build a WitnessProgram."]
+    #[must_use = "Pass CompileState into CompileService methods to build a WitnessProgram."]
     pub(crate) fn with_scope(scope_tag: ScopeTag) -> Self {
         let mut program = WitnessProgram::empty();
         program.scope_tag = scope_tag;
@@ -280,7 +282,7 @@ pub(crate) fn add_need_inst(program: &mut WitnessProgram, need: ScreenNeed) -> N
 }
 
 /// Combines upstream `(domain, need)` pairs according to `Gate`.
-pub(crate) fn combine_gate_witnesses(
+fn combine_gate_witnesses(
     program: &mut WitnessProgram,
     gate: &Gate,
     inputs: &[GateWitness],
@@ -349,10 +351,7 @@ pub(crate) fn combine_gate_witnesses(
 
 /// Returns exact wildcard-free literal spellings when `test` is a plain `GlobAny` test.
 #[must_use = "Use the returned PatternText list for direct kind, field, or text literal witnesses."]
-pub(crate) fn exact_literal_globs(
-    test: &StepTest,
-    symbols: &FrozenDictionary,
-) -> Option<Vec<PatternText>> {
+fn exact_literal_globs(test: &StepTest, symbols: &FrozenDictionary) -> Option<Vec<PatternText>> {
     if test.function != Function::GlobAny || test.literals.is_empty() {
         return None;
     }
@@ -374,7 +373,7 @@ pub(crate) fn exact_literal_globs(
 
 /// Extracts a [`PatternKey`] from a static `StepTest` when it uses glob or regex matching.
 #[must_use = "Compile the returned PatternKey into the WitnessProgram pattern table."]
-pub(crate) fn build_pattern_key(test: &StepTest, symbols: &FrozenDictionary) -> Option<PatternKey> {
+fn build_pattern_key(test: &StepTest, symbols: &FrozenDictionary) -> Option<PatternKey> {
     match test.function {
         Function::GlobAny => {
             let mut globs = Vec::with_capacity(test.literals.len());
@@ -443,7 +442,7 @@ struct StepTestTarget<'a> {
     witness: &'a NodeWitness,
 }
 
-/// Borrowed fields of a `BoundSource::Tree` passed to [`WitnessCompiler::compile_tree_source`].
+/// Borrowed fields of a `BoundSource::Tree` passed to [`CompileService::compile_tree_source`].
 #[derive(Clone, Copy)]
 struct TreeSourceRef<'a> {
     /// Backing catalog relation.
@@ -658,11 +657,11 @@ struct SplitBindingInput<'a> {
     has_late_reads: Presence,
 }
 
-/// Constructed preparation sub-service owning `PatternCompiler`, exact analysis, and `Description`.
+/// Constructed preparation sub-service owning `PatternsServicePort`, exact analysis, and `Description`.
 #[derive(Debug)]
-pub(crate) struct WitnessCompiler<C, A, Desc, I> {
+pub(super) struct CompileService<C, A, Desc, I> {
     /// Owned pattern compiler and shared pattern memo.
-    patterns: PatternCompiler<C, I>,
+    patterns: C,
     /// Provenance analysis selected by the screen composition root.
     exact: A,
     /// Owned relation description lookup.
@@ -671,56 +670,29 @@ pub(crate) struct WitnessCompiler<C, A, Desc, I> {
     instruments: I,
 }
 
-impl<C, A, Desc, I: Instruments> WitnessCompiler<C, A, Desc, I>
+impl<C, A, Desc, I: Instruments> CompileService<C, A, Desc, I>
 where
-    C: CompareServicePort,
-    A: RelationFacts,
-    Desc: Description,
+    C: PatternsServicePort,
+    A: RelationFactsServicePort,
+    Desc: Description + Send + Sync,
 {
     /// Constructs a witness compiler owning its injected preparation collaborators.
-    #[must_use = "Store WitnessCompiler inside ScreenService to prepare witness programs and clauses."]
-    pub(crate) fn new(compare: C, exact: A, description: Desc, instruments: I) -> Self {
+    #[must_use = "Store CompileService inside ScreenService to prepare witness programs and clauses."]
+    pub(super) fn new(patterns: C, exact: A, description: Desc, instruments: I) -> Self {
         Self {
-            patterns: PatternCompiler::new(compare, instruments.clone()),
+            patterns,
             exact,
             description,
             instruments,
         }
     }
-
-    /// Reports whether `relation` is a file-scoped provider-filled relation to ask before checks.
-    #[must_use = "Include eligible provider-filled relations in asked_first."]
-    pub(crate) fn is_provider_filled_for_file(&self, relation: Relation) -> Presence {
-        if self.exact.scope_of(relation) == RowScope::File
-            && self.description.class_of(relation) != Class::Engine
-            && matches!(self.exact.fact_form(relation), FactForm::Filled { .. })
-        {
-            Presence::Present
-        } else {
-            Presence::Absent
-        }
-    }
 }
-impl<C, A, Desc, I: Instruments> WitnessCompiler<C, A, Desc, I>
+impl<C, A, Desc, I: Instruments> CompileService<C, A, Desc, I>
 where
-    C: CompareServicePort,
-    A: ExactAnalysis,
-    Desc: Description,
+    C: PatternsServicePort,
+    A: ExactServicePort + Send + Sync,
+    Desc: Description + Send + Sync,
 {
-    /// Derives and caches unbound prerequisite clauses for all admitted bindings.
-    #[must_use = "Pass the derived requirements into bind_clause_atoms to build the ClauseTable."]
-    pub(crate) fn derive_binding_requirements(
-        &self,
-        programs: &Programs,
-        requirements: &ScreenRequirements,
-        bound: &BoundPrograms,
-        admitted: &[ClauseBinding],
-        target: ScreenTarget<'_>,
-    ) -> DerivedRequirements {
-        self.exact
-            .derive_binding_requirements(programs, requirements, bound, admitted, target)
-    }
-
     /// Builds the [`WitnessFact`] descriptor for `relation` using owned catalog and description collaborators.
     fn build_fact_entry(&self, relation: Relation, offer: Option<TargetOffer>) -> WitnessFact {
         let scope = self.exact.scope_of(relation);
@@ -1022,7 +994,7 @@ where
             .program
             .patterns
             .get(pat_slot.0)
-            .map_or(PatternValidity::Refused, pattern_validity)
+            .map_or(PatternValidity::Refused, PatternValidity::from)
             == PatternValidity::Refused
         {
             let invalid = add_need_inst(&mut state.program, ScreenNeed::InvalidPattern(pat_slot));
@@ -2374,115 +2346,6 @@ where
         cond_res
     }
 
-    /// Compiles one `PlanNodeId` in the merged `PreparedProgram` bottom-up.
-    pub(crate) fn compile_node(
-        &self,
-        state: &mut CompileState,
-        input: CompileInput<'_>,
-        node: PlanNodeId,
-    ) -> NodeWitness {
-        if let Some(cached) = state.nodes.get(&node) {
-            return cached.clone();
-        }
-        let shape = ryo_operators::prepare::service::shape(input.plan, node);
-        let sources = ryo_operators::prepare::service::sources(input.plan, node);
-        let summary = ryo_operators::prepare::service::summary(input.plan, node);
-        let call = ryo_operators::prepare::service::call(input.plan, node);
-        if self.exact.operator_name(call) == OperatorName::Antijoin
-            && sources.len() == 2_usize
-            && matches!(&summary.gate, Gate::AllOf(req) if req.0.as_ref() == [InputNumber::from(0_usize)])
-        {
-            return self.compile_antijoin_node(state, input, node, shape, sources, summary);
-        }
-        let compiled_inputs: Vec<NodeWitness> = sources
-            .iter()
-            .map(|src| self.compile_source(state, input, src, shape))
-            .collect();
-        let input_gates: Vec<GateWitness> = compiled_inputs
-            .iter()
-            .map(|item| GateWitness {
-                domain: item.domain,
-                need: item.need,
-            })
-            .collect();
-        let mut gate = combine_gate_witnesses(&mut state.program, &summary.gate, &input_gates);
-        let mut input_domains: Vec<DomainId> = compiled_inputs.iter().map(|w| w.domain).collect();
-        let exact_valid = self.apply_node_step_tests(
-            state,
-            input,
-            node,
-            &compiled_inputs,
-            &mut input_domains,
-            &mut gate.need,
-        );
-        let mut dom_state =
-            initial_node_domain(summary, &compiled_inputs, &input_domains, gate.domain);
-        let mut need = gate.need;
-        let select_capture = if let SelectCall::Select(select) = select_arguments(input.plan, node)
-        {
-            let cx = SelectCompileCtx {
-                node,
-                select,
-                sources,
-                compiled_inputs: &compiled_inputs,
-                summary_columns: &summary.columns,
-                step_tests: &summary.tests,
-                exact_valid,
-                all_of: if matches!(summary.gate, Gate::AllOf(_)) {
-                    Presence::Present
-                } else {
-                    Presence::Absent
-                },
-            };
-            let cond_res = self.apply_select_overlay(
-                state,
-                input,
-                cx,
-                &mut input_domains,
-                &mut dom_state,
-                &mut need,
-            );
-            Some((cx, cond_res))
-        } else {
-            None
-        };
-        if dom_state.domain != DOMAIN_ANY {
-            let some_dom = add_need_inst(&mut state.program, ScreenNeed::Some(dom_state.domain));
-            let both = ScreenNeed::Both {
-                left: need,
-                right: some_dom,
-            };
-            need = add_need_inst(&mut state.program, both);
-        }
-        let fact_slot = if let [single] = compiled_inputs.as_slice() {
-            single.fact_slot
-        } else {
-            None
-        };
-        let exact = match select_capture {
-            Some((cx, cond_res)) => {
-                self.propagate_select_exact(state, input, cx, &input_domains, dom_state, cond_res)
-            }
-            None => self.propagate_node_exact(
-                input,
-                node,
-                dom_state.domain,
-                &compiled_inputs,
-                exact_valid,
-            ),
-        };
-        let witness = NodeWitness {
-            domain: dom_state.domain,
-            domain_column: dom_state.domain_column,
-            edge_columns: dom_state.edge_columns,
-            need,
-            exact,
-            fact_slot,
-        };
-        let _old = state.nodes.insert(node, witness.clone());
-        witness
-    }
-
     /// Resolves split-crossing `BoundKey`s through `ColumnOrigin::Input` provenance to raw
     /// catalog columns on `fact_slot`, returning a disjunctive `NeedId` only when every key maps
     /// to a symbol column of `fact_slot`.
@@ -2692,104 +2555,6 @@ where
                 );
             }
         }
-    }
-
-    /// Compiles all admitted bindings into a [`WitnessProgram`] seeded with `scope_tag`.
-    #[must_use = "Arrange, finalize certificates, and store the compiled WitnessProgram in Screens."]
-    pub(crate) fn compile_witness_roots(
-        &self,
-        programs: &Programs,
-        bound: &BoundPrograms,
-        admitted: &[AdmittedBinding],
-        target: &CompileTarget,
-        scope_tag: ScopeTag,
-    ) -> WitnessProgram {
-        let start = self.instruments.enter(ScreenPoint::PrepareRoots.into());
-        let input = CompileInput {
-            loaded: programs,
-            plan: ryo_programs::bound_plan(bound),
-            target,
-        };
-        let mut state = CompileState::with_scope(scope_tag);
-        for &entry in admitted {
-            self.compile_binding(&mut state, input, bound, entry);
-        }
-        self.instruments.leave(start, &[]);
-        state.program
-    }
-
-    /// Collects the ordered set of provider-filled file relations referenced by `program.roots`
-    /// and present on at least one admitted binding's gate-required path (never tail-only RHS).
-    #[must_use = "Store the asked_first relations on Screens for pre-checks provider filling."]
-    pub(crate) fn collect_asked_first(
-        &self,
-        program: &WitnessProgram,
-        bound: &BoundPrograms,
-        admitted: &[AdmittedBinding],
-    ) -> Box<[Relation]> {
-        if program.facts.is_empty() {
-            return Box::new([]);
-        }
-        let mut root_slots: Vec<FactSlot> = Vec::new();
-        for &root_need in &program.roots {
-            program.collect_need_fact_slots(root_need, &mut root_slots);
-        }
-        if root_slots.is_empty() {
-            return Box::new([]);
-        }
-        let any_gate_filled = admitted.iter().any(|entry| {
-            ryo_programs::gate_reads(bound, entry.binding)
-                .is_ok_and(|gate| !gate.gate_filled.is_empty())
-        });
-        let mut asked_inline: [Option<Relation>; INLINE_ASKED_RELATIONS] =
-            [None; INLINE_ASKED_RELATIONS];
-        let mut asked_len = 0_usize;
-        let mut asked_overflow: Vec<Relation> = Vec::new();
-        for slot in root_slots {
-            if let Some(fact) = program.facts.get(slot.0)
-                && fact.available == FactAvailability::Available
-                && self.is_provider_filled_for_file(fact.relation) == Presence::Present
-                && (!any_gate_filled
-                    || admitted.iter().any(|entry| {
-                        ryo_programs::gate_reads(bound, entry.binding).is_ok_and(|gate| {
-                            gate.gate_filled
-                                .iter()
-                                .any(|filled| filled.relation == fact.relation)
-                        })
-                    }))
-            {
-                if asked_overflow.is_empty() {
-                    let seen = asked_inline
-                        .get(..asked_len)
-                        .is_some_and(|slice| slice.contains(&Some(fact.relation)));
-                    if !seen {
-                        if let Some(slot_ref) = asked_inline.get_mut(asked_len) {
-                            *slot_ref = Some(fact.relation);
-                            asked_len += 1_usize;
-                        } else {
-                            asked_overflow.extend(asked_inline.iter().flatten().copied());
-                            asked_overflow.push(fact.relation);
-                        }
-                    }
-                } else if !asked_overflow.contains(&fact.relation) {
-                    asked_overflow.push(fact.relation);
-                } else {
-                    // Already recorded in overflow list.
-                }
-            }
-        }
-        if asked_overflow.is_empty() {
-            let mut out = Vec::with_capacity(asked_len);
-            if let Some(slice) = asked_inline.get(..asked_len) {
-                for relation in slice.iter().flatten().copied() {
-                    out.push(relation);
-                }
-            }
-            out.sort_unstable();
-            return out.into_boxed_slice();
-        }
-        asked_overflow.sort_unstable();
-        asked_overflow.into_boxed_slice()
     }
 }
 
@@ -3814,5 +3579,246 @@ fn exact_emit_key_valid(row: &ExactRowState, emit_key: &[ColumnNumber]) -> Prese
         Presence::Present
     } else {
         Presence::Absent
+    }
+}
+
+impl<C, A, Desc, I> CompileServicePort for CompileService<C, A, Desc, I>
+where
+    C: PatternsServicePort,
+    A: RelationFactsServicePort + Send + Sync,
+    Desc: Description + Send + Sync,
+    I: Instruments,
+{
+    type Analysis = A;
+    fn is_provider_filled_for_file(&self, relation: Relation) -> Presence {
+        if self.exact.scope_of(relation) == RowScope::File
+            && self.description.class_of(relation) != Class::Engine
+            && matches!(self.exact.fact_form(relation), FactForm::Filled { .. })
+        {
+            Presence::Present
+        } else {
+            Presence::Absent
+        }
+    }
+    fn derive_binding_requirements(
+        &self,
+        programs: &Programs,
+        requirements: &ScreenRequirements,
+        bound: &BoundPrograms,
+        admitted: &[ClauseBinding],
+        target: ScreenTarget<'_>,
+    ) -> DerivedRequirements
+    where
+        A: ExactServicePort,
+    {
+        self.exact
+            .derive_binding_requirements(programs, requirements, bound, admitted, target)
+    }
+    fn compile_node(
+        &self,
+        state: &mut CompileState,
+        input: CompileInput<'_>,
+        node: PlanNodeId,
+    ) -> NodeWitness
+    where
+        A: ExactServicePort,
+    {
+        if let Some(cached) = state.nodes.get(&node) {
+            return cached.clone();
+        }
+        let shape = ryo_operators::prepare::service::shape(input.plan, node);
+        let sources = ryo_operators::prepare::service::sources(input.plan, node);
+        let summary = ryo_operators::prepare::service::summary(input.plan, node);
+        let call = ryo_operators::prepare::service::call(input.plan, node);
+        if self.exact.operator_name(call) == OperatorName::Antijoin
+            && sources.len() == 2_usize
+            && matches!(&summary.gate, Gate::AllOf(req) if req.0.as_ref() == [InputNumber::from(0_usize)])
+        {
+            return self.compile_antijoin_node(state, input, node, shape, sources, summary);
+        }
+        let compiled_inputs: Vec<NodeWitness> = sources
+            .iter()
+            .map(|src| self.compile_source(state, input, src, shape))
+            .collect();
+        let input_gates: Vec<GateWitness> = compiled_inputs
+            .iter()
+            .map(|item| GateWitness {
+                domain: item.domain,
+                need: item.need,
+            })
+            .collect();
+        let mut gate = combine_gate_witnesses(&mut state.program, &summary.gate, &input_gates);
+        let mut input_domains: Vec<DomainId> = compiled_inputs.iter().map(|w| w.domain).collect();
+        let exact_valid = self.apply_node_step_tests(
+            state,
+            input,
+            node,
+            &compiled_inputs,
+            &mut input_domains,
+            &mut gate.need,
+        );
+        let mut dom_state =
+            initial_node_domain(summary, &compiled_inputs, &input_domains, gate.domain);
+        let mut need = gate.need;
+        let select_capture = if let SelectCall::Select(select) = select_arguments(input.plan, node)
+        {
+            let cx = SelectCompileCtx {
+                node,
+                select,
+                sources,
+                compiled_inputs: &compiled_inputs,
+                summary_columns: &summary.columns,
+                step_tests: &summary.tests,
+                exact_valid,
+                all_of: if matches!(summary.gate, Gate::AllOf(_)) {
+                    Presence::Present
+                } else {
+                    Presence::Absent
+                },
+            };
+            let cond_res = self.apply_select_overlay(
+                state,
+                input,
+                cx,
+                &mut input_domains,
+                &mut dom_state,
+                &mut need,
+            );
+            Some((cx, cond_res))
+        } else {
+            None
+        };
+        if dom_state.domain != DOMAIN_ANY {
+            let some_dom = add_need_inst(&mut state.program, ScreenNeed::Some(dom_state.domain));
+            let both = ScreenNeed::Both {
+                left: need,
+                right: some_dom,
+            };
+            need = add_need_inst(&mut state.program, both);
+        }
+        let fact_slot = if let [single] = compiled_inputs.as_slice() {
+            single.fact_slot
+        } else {
+            None
+        };
+        let exact = match select_capture {
+            Some((cx, cond_res)) => {
+                self.propagate_select_exact(state, input, cx, &input_domains, dom_state, cond_res)
+            }
+            None => self.propagate_node_exact(
+                input,
+                node,
+                dom_state.domain,
+                &compiled_inputs,
+                exact_valid,
+            ),
+        };
+        let witness = NodeWitness {
+            domain: dom_state.domain,
+            domain_column: dom_state.domain_column,
+            edge_columns: dom_state.edge_columns,
+            need,
+            exact,
+            fact_slot,
+        };
+        let _old = state.nodes.insert(node, witness.clone());
+        witness
+    }
+    fn compile_witness_roots(
+        &self,
+        programs: &Programs,
+        bound: &BoundPrograms,
+        admitted: &[AdmittedBinding],
+        target: &CompileTarget,
+        scope_tag: ScopeTag,
+    ) -> WitnessProgram
+    where
+        A: ExactServicePort,
+    {
+        let start = self.instruments.enter(ScreenPoint::PrepareRoots.into());
+        let input = CompileInput {
+            loaded: programs,
+            plan: ryo_programs::bound_plan(bound),
+            target,
+        };
+        let mut state = CompileState::with_scope(scope_tag);
+        for &entry in admitted {
+            self.compile_binding(&mut state, input, bound, entry);
+        }
+        self.instruments.leave(start, &[]);
+        state.program
+    }
+    fn collect_asked_first(
+        &self,
+        program: &WitnessProgram,
+        bound: &BoundPrograms,
+        admitted: &[AdmittedBinding],
+    ) -> Box<[Relation]>
+    where
+        A: ExactServicePort,
+    {
+        if program.facts.is_empty() {
+            return Box::new([]);
+        }
+        let mut root_slots: Vec<FactSlot> = Vec::new();
+        for &root_need in &program.roots {
+            program.collect_need_fact_slots(root_need, &mut root_slots);
+        }
+        if root_slots.is_empty() {
+            return Box::new([]);
+        }
+        let any_gate_filled = admitted.iter().any(|entry| {
+            ryo_programs::gate_reads(bound, entry.binding)
+                .is_ok_and(|gate| !gate.gate_filled.is_empty())
+        });
+        let mut asked_inline: [Option<Relation>; INLINE_ASKED_RELATIONS] =
+            [None; INLINE_ASKED_RELATIONS];
+        let mut asked_len = 0_usize;
+        let mut asked_overflow: Vec<Relation> = Vec::new();
+        for slot in root_slots {
+            if let Some(fact) = program.facts.get(slot.0)
+                && fact.available == FactAvailability::Available
+                && self.is_provider_filled_for_file(fact.relation) == Presence::Present
+                && (!any_gate_filled
+                    || admitted.iter().any(|entry| {
+                        ryo_programs::gate_reads(bound, entry.binding).is_ok_and(|gate| {
+                            gate.gate_filled
+                                .iter()
+                                .any(|filled| filled.relation == fact.relation)
+                        })
+                    }))
+            {
+                if asked_overflow.is_empty() {
+                    let seen = asked_inline
+                        .get(..asked_len)
+                        .is_some_and(|slice| slice.contains(&Some(fact.relation)));
+                    if !seen {
+                        if let Some(slot_ref) = asked_inline.get_mut(asked_len) {
+                            *slot_ref = Some(fact.relation);
+                            asked_len += 1_usize;
+                        } else {
+                            asked_overflow.extend(asked_inline.iter().flatten().copied());
+                            asked_overflow.push(fact.relation);
+                        }
+                    }
+                } else if !asked_overflow.contains(&fact.relation) {
+                    asked_overflow.push(fact.relation);
+                } else {
+                    // Already recorded in overflow list.
+                }
+            }
+        }
+        if asked_overflow.is_empty() {
+            let mut out = Vec::with_capacity(asked_len);
+            if let Some(slice) = asked_inline.get(..asked_len) {
+                for relation in slice.iter().flatten().copied() {
+                    out.push(relation);
+                }
+            }
+            out.sort_unstable();
+            return out.into_boxed_slice();
+        }
+        asked_overflow.sort_unstable();
+        asked_overflow.into_boxed_slice()
     }
 }

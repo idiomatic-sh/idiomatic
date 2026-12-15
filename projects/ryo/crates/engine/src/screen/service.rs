@@ -3,19 +3,17 @@
 use super::concepts::clauses::interface::ClausesServicePort;
 use super::concepts::clauses::service::ClauseBinder;
 use super::concepts::clauses::types::{ClauseBinding, ClauseTable};
-use super::concepts::compile::service::WitnessCompiler;
 use super::concepts::compile::types::{
     CompileTarget, FactAvailability, ScopeTag, ScreenDomain, TargetOffer, WitnessProgram,
 };
 use super::concepts::cost::interface::CostServicePort;
-use super::concepts::exact::interface::ExactAnalysis;
+use super::concepts::exact::interface::ExactServicePort;
 use super::concepts::patterns::types::PatternText;
-use super::concepts::roots::service::{
-    AdmittedBinding, ExactCertificates, collect_word_intern_bindings,
-};
+use super::concepts::roots::service::{AdmittedBinding, collect_word_intern_bindings};
 use super::concepts::witness_run::constants::BITS_PER_WORD;
 use super::concepts::witness_run::interface::WitnessRunServicePort;
 use super::concepts::witness_run::types::BitWord;
+use super::concepts::{compile::interface::CompileServicePort, roots::interface::RootsServicePort};
 use super::interface::{ScreenFile, ScreenServicePort};
 use super::types::{
     Availability, LocatedNodes, NodeSet, Occupancy, ScreenCount, ScreenPoint, ScreenRequirements,
@@ -31,10 +29,10 @@ use crate::screen::concepts::witness_scratch::interface::WitnessScratch as _;
 use crate::screen::concepts::word_demand::interface::WordDemand;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::{CompareServicePort, RuleOrdinal};
+use ryo_operators::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::{BoundPrograms, Programs, TreeNeed};
-use ryo_relations::{catalog::types::Relation, description::interface::Description};
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::{TextBytes, TextCount};
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::{FieldCode, KindBits, Presence};
@@ -45,15 +43,14 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Concrete [`ScreenServicePort`] service holding its injected collaborators and per-instance scope counter.
-pub(super) struct ScreenService<P, D, C, W, M, A, R, I>
+pub(super) struct ScreenService<P, D, C, W, Compiler, Certificates, I>
 where
     P: CostServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     C: ClausesServicePort,
     W: WitnessRunServicePort,
-    M: CompareServicePort + Send + Sync + 'static,
-    A: ExactAnalysis + Send + Sync,
-    R: Description + Send + Sync,
+    Compiler: CompileServicePort<Analysis: ExactServicePort>,
+    Certificates: RootsServicePort,
     I: Instruments,
 {
     /// Cost-ordering strategy for witness programs.
@@ -65,29 +62,30 @@ where
     /// Checks-pass strategy.
     witness_run: W,
     /// Constructed witness and requirement compiler owning comparison, exact analysis and relation description.
-    compiler: WitnessCompiler<M, A, R, I>,
+    compiler: Compiler,
     /// Finalizes and counts the exact root proofs.
-    certificates: ExactCertificates<I>,
+    certificates: Certificates,
     /// Measuring adapter.
     instruments: I,
     /// Per-instance salted monotonic scope counter tagging each prepared `Screens` for worker caches.
     next_scope: AtomicU64,
 }
 
-impl<P, D, C, W, M, A, R, I> core::fmt::Debug for ScreenService<P, D, C, W, M, A, R, I>
+impl<P, D, C, W, Compiler, Certificates, I> core::fmt::Debug
+    for ScreenService<P, D, C, W, Compiler, Certificates, I>
 where
     P: CostServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     C: ClausesServicePort,
     W: WitnessRunServicePort,
-    M: CompareServicePort + Send + Sync + 'static,
-    A: ExactAnalysis + Send + Sync,
-    R: Description + Send + Sync,
+    Compiler: CompileServicePort<Analysis: ExactServicePort>,
+    Certificates: RootsServicePort,
     I: Instruments,
     P: core::fmt::Debug,
     C: core::fmt::Debug,
     W: core::fmt::Debug,
-    WitnessCompiler<M, A, R, I>: core::fmt::Debug,
+    Compiler: core::fmt::Debug,
+    Certificates: core::fmt::Debug,
     I: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -103,15 +101,14 @@ where
     }
 }
 
-impl<P, D, C, W, M, A, R, I> ScreenService<P, D, C, W, M, A, R, I>
+impl<P, D, C, W, Compiler, Certificates, I> ScreenService<P, D, C, W, Compiler, Certificates, I>
 where
     P: CostServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     C: ClausesServicePort,
     W: WitnessRunServicePort,
-    M: CompareServicePort + Send + Sync + 'static,
-    A: ExactAnalysis + Send + Sync,
-    R: Description + Send + Sync,
+    Compiler: CompileServicePort<Analysis: ExactServicePort>,
+    Certificates: RootsServicePort,
     I: Instruments,
 {
     /// Constructs the screen service from its injected collaborator bundle.
@@ -121,8 +118,8 @@ where
         binder: ClauseBinder<D>,
         clauses: C,
         witness_run: W,
-        compiler: WitnessCompiler<M, A, R, I>,
-        certificates: ExactCertificates<I>,
+        compiler: Compiler,
+        certificates: Certificates,
         instruments: I,
     ) -> Self {
         let salt_hash = RandomState::new().hash_one(0_u64);
@@ -228,15 +225,15 @@ fn collect_binding_tree_needs(
     tree_needs
 }
 
-impl<P, D, C, W, M, A, R, I> ScreenServicePort for ScreenService<P, D, C, W, M, A, R, I>
+impl<P, D, C, W, Compiler, Certificates, I> ScreenServicePort
+    for ScreenService<P, D, C, W, Compiler, Certificates, I>
 where
     P: CostServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     C: ClausesServicePort,
     W: WitnessRunServicePort,
-    M: CompareServicePort + Send + Sync + 'static,
-    A: ExactAnalysis + Send + Sync,
-    R: Description + Send + Sync,
+    Compiler: CompileServicePort<Analysis: ExactServicePort>,
+    Certificates: RootsServicePort,
     I: Instruments,
 {
     fn prepare_screens(
@@ -288,7 +285,7 @@ where
             &compile_target,
             scope_tag,
         );
-        self.certificates.finalize(&mut program);
+        self.certificates.finalize(&mut program.exact);
 
         self.price.arrange(&mut program);
 
