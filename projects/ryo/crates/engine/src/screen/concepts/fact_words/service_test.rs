@@ -22,9 +22,19 @@ use ryo_operators::{Compare as _, CompareService, FrontierPlace, Function};
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
-use ryo_table::{table::{types::{CellKind, CellWord, Count, DirectSlice, RowCount, RowNumber}, schema::ColumnNumber}, column_read::interface::ColumnReadServicePort as ColumnRead, stored_read::interface::StoredReadServicePort as StoredRead, table_columns::interface::TableColumnsServicePort as TableColumns};
-use ryo_tree::{FileTree, tree_read::types::Presence};
-use ryo_tree::{FileTreeFactory, trees::interface::TreesServicePort as _};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        schema::ColumnNumber,
+        types::{CellKind, CellWord, Count, DirectSlice, RowCount, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+};
+use ryo_tree::tree_read::types::Presence;
+use ryo_tree::{
+    tree_read::interface::TreeReadServicePort, trees::interface::TreesServicePort as _,
+};
 use std::cell::Cell;
 
 #[derive(Clone, Copy)]
@@ -64,8 +74,8 @@ impl TableColumns for EmptyReader {
     }
 }
 
-struct CountingWordFile {
-    tree: FileTree<Off>,
+struct CountingWordFile<T> {
+    tree: T,
     words: Vec<u32>,
     texts: Vec<&'static [u8]>,
     emit_raw_text: Presence,
@@ -73,12 +83,14 @@ struct CountingWordFile {
     test_text_calls: Cell<usize>,
 }
 
-impl ScreenFile for CountingWordFile {
-    type Tree = FileTree<Off>;
+impl<T: TreeReadServicePort> ScreenFile for CountingWordFile<T> {
     type Reader<'r> = EmptyReader;
 
-    fn tree(&self) -> &Self::Tree {
-        &self.tree
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+        self.tree.as_ref()
+    }
+    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> Presence {
+        self.tree.intersects(kinds)
     }
     fn source(&self) -> ByteSlice<'_> {
         ByteSlice::from(b"".as_slice())
@@ -189,7 +201,7 @@ fn make_program(scope: u64, patterns: &[&str]) -> WitnessProgram {
 fn probe_need(
     program: &WitnessProgram,
     pattern: usize,
-    file: &CountingWordFile,
+    file: &CountingWordFile<impl TreeReadServicePort>,
     eval: &mut WitnessEvalState,
 ) -> NeedMemoAnswer {
     FactWordProbe::new(Off).evaluate(
@@ -213,7 +225,14 @@ fn fact_column_need_caches_distinct_words_after_miss_and_resets_per_file() {
         words.push(u32::try_from(idx % 2_usize).unwrap_or(0_u32));
     }
     let file = CountingWordFile {
-        tree: FileTreeFactory::new(Off).empty(),
+        tree: ryo_tree::factory::new(
+            Off,
+            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+                Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )),
+        )
+        .empty(),
         words,
         texts: vec![b"alpha", b"beta", b"gamma"],
         emit_raw_text: Presence::Absent,
@@ -244,7 +263,14 @@ fn fact_column_need_caches_distinct_words_after_miss_and_resets_per_file() {
     assert_eq!(file.any_word_calls.get(), 1_usize);
 
     let next_file = CountingWordFile {
-        tree: FileTreeFactory::new(Off).empty(),
+        tree: ryo_tree::factory::new(
+            Off,
+            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+                Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )),
+        )
+        .empty(),
         words: vec![2_u32],
         texts: vec![b"alpha", b"beta", b"gamma"],
         emit_raw_text: Presence::Absent,
@@ -267,7 +293,14 @@ fn fact_column_need_caches_distinct_words_after_miss_and_resets_per_file() {
 fn fact_column_need_promotes_on_second_hit_and_handles_raw_text_uncacheable() {
     let program = make_program(9_u64, &["^alpha$", "^beta$", "^gamma$"]);
     let file = CountingWordFile {
-        tree: FileTreeFactory::new(Off).empty(),
+        tree: ryo_tree::factory::new(
+            Off,
+            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+                Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )),
+        )
+        .empty(),
         words: vec![0_u32, 0_u32, 1_u32],
         texts: vec![b"alpha", b"beta", b"gamma"],
         emit_raw_text: Presence::Absent,
@@ -298,7 +331,14 @@ fn fact_column_need_promotes_on_second_hit_and_handles_raw_text_uncacheable() {
     assert_eq!(file.any_word_calls.get(), 2_usize);
 
     let raw_file = CountingWordFile {
-        tree: FileTreeFactory::new(Off).empty(),
+        tree: ryo_tree::factory::new(
+            Off,
+            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+                Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )),
+        )
+        .empty(),
         words: vec![0_u32, 1_u32],
         texts: vec![b"alpha", b"beta", b"gamma"],
         emit_raw_text: Presence::Present,
@@ -354,7 +394,14 @@ impl instrumentation::Instruments for PredicateResults {
 fn predicate_result_precedes_independent_domain_rejection() {
     let program = make_program(7_u64, &["^missing$", "^alpha$"]);
     let file = CountingWordFile {
-        tree: FileTreeFactory::new(Off).empty(),
+        tree: ryo_tree::factory::new(
+            Off,
+            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+                Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )),
+        )
+        .empty(),
         words: vec![0_u32],
         texts: vec![b"alpha"],
         emit_raw_text: Presence::Absent,
