@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**[Table ownership scan](https://github.com/idiomatic-sh/idiomatic/commit/4713ff0df).** TM reported **9,589 active and 30 suppressed** across 20 crates. The only change since the prior scan was 38 resolved cell ownership reports. Engine cleared 15, query nine, the language interface seven and operators seven. Five of 43 cell ownership reports remain. The narrow source copy reproduced 38 of 43 and cleared 33. It missed five query findings and could not establish the full result.
+
+**Evidence and follow-up.** [#1050](https://github.com/idiomatic-sh/idiomatic/pull/1050) is published. The table rule and its workspace owner passed local validation, as did all 395 versions. Opus asked for the actual API and lifetime-bound reader check. The table crate exposes the factory through TablesServicePort and the associated reader and writer through WorkerTablesServicePort. The new reader scenario passed. The scan predates this scenario-only change. Remote Ryo checks remain pending. Next, verify the query fixture moves and private reader proofs on an integrated snapshot.
+
 **Timing gate for restored answers.** Published #1044 restored a store width oracle. Comparing it with its direct parent dropped 76 timings because the extra expected file changed each manifest digest. The local checker now pairs all 1,624 captures against #1043 and all 1,596 against #1029, both at #1044 and with the changes through #1049. It verifies both inventories and every original artifact before accepting an added expected file in place. It still requires all named result checks. A file pin alone cannot prove the program used the file. The separate store width mutation failed 21 checks.
 
 **Verification.** All 450 CI checker tests and seven subtests passed locally. Simulated executions rejected slower candidates and missing result checks. Hard links across fixture directories also failed. Claude Opus reviewed the change. Remote timing and architecture checks remain outstanding. These counts measure pairing only. The latest full TM inventory remains 9,627 active and 30 suppressed. Next, resolve the reader lifetime checks and migrate query and store components in parallel.
@@ -203,13 +207,13 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 
 | Area | Crate path under `crates/` | Active | Suppressed |
 |---|---|---:|---:|
-| Adapters | `engine` | 1,327 | 9 |
-| Adapters | `languages/interface` | 801 | 10 |
+| Adapters | `engine` | 1,312 | 9 |
+| Adapters | `languages/interface` | 794 | 10 |
 | Adapters | `kernel/table/adapters/store` | 18 | 0 |
 | Adapters | `kernel/table/adapters/column_pool` | 0 | 0 |
 | Edges | `edges/sdk` | 575 | 3 |
 | Edges | `edges/cli` | 342 | 2 |
-| Kernel | `kernel/operators` | 2,202 | 5 |
+| Kernel | `kernel/operators` | 2,195 | 5 |
 | Kernel | `kernel/plan` | 590 | 0 |
 | Kernel | `kernel/ryoql` | 312 | 0 |
 | Kernel | `kernel/programs` | 169 | 0 |
@@ -226,9 +230,9 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/css` | 81 | 0 |
 | Providers | `languages/adapters/markdown` | 65 | 0 |
 | Providers | `languages/adapters/json` | 10 | 0 |
-| Workflows | `workflows/query` | 596 | 1 |
+| Workflows | `workflows/query` | 587 | 1 |
 | Workflows | `workflows/validate` | 0 | 0 |
-| **Total** | **20 crates with remaining work** | **9,627** | **30** |
+| **Total** | **20 crates with remaining work** | **9,589** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 

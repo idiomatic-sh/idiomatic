@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 84 | 5 |
+| [Asset bugs](#asset-bugs) | 85 | 5 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [x] **Stale table port identities rejected real storage owners** · The table crate removed the old root exports. Use the actual table service contracts for the worker, reader, writer and factory. Check the fill port or its language re-export explicitly. A renamed field or a matching trait name in a different crate cannot grant storage. TM scenarios cover the imported lifetime-bound reader, changed associations, unrelated aliases and unguarded modules. The full Ryo scan cleared 38 findings without new ones.
 - [ ] **Generated kind collector constructs its own service** · The shared kinds! expansion currently constructs KindIndexService from the supplied worker kit. Select the collector once at construction and use the bound contract without losing the service measurement point. Current placement checks inspect written macro calls and cannot prove the expanded dependency graph.
 - [x] **Provider syntax template split generation from vocabulary measurement** · All nine providers now declare their variant families and fallback beside Kind and retain the measured name collector in the service. The template and structural check agree on both placements. All 16 new obligations on eight legacy providers cleared in a focused scan. The already migrated JSON provider preserved its ordered vocabulary and point.
 - [x] **Workflow templates required unreachable public items and reexported fixture types** · A workflow scaffold required public declarations inside private modules and visible aliases for inbound data. Those conflicted with Rust visibility checks and the reexport rule. Keep outbound, application and test helpers crate-visible and reference the original contract types. All 13 affected definitions passed. A filled scaffold passed five tests with unreachable public items denied. Ten mutations failed, including seven visibility rewrites rejected independently by TM and rustc.
