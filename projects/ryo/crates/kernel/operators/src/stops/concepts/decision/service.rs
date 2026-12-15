@@ -1,0 +1,364 @@
+//! Recursive emptiness decisions for one active file.
+use super::interface::DecisionServicePort;
+use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
+use crate::compare::types::Scalar;
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prefix::interface::PrefixServicePort;
+use crate::prepare::concepts::stop_meta::service as stop_meta;
+use crate::prepare::constants::{
+    STOP_FLAG_BASE_FACT, STOP_FLAG_FACT_WORDS, STOP_FLAG_FILE, STOP_FLAG_KIND,
+};
+use crate::prepare::types::{
+    BoundNode, PreparedProgram, RelationOverflow, StepScope, StopDeps, StopFlags,
+};
+use crate::run::concepts::inputs::service as inputs;
+use crate::run::types::FileBuffers;
+use crate::run::types::{
+    EmptyRelationMask, KnownStop, NodeTable, OverflowEpoch, RunPhase, StopEpoch, WorkerStorage,
+};
+use crate::steps::types::PlanNodeId;
+use crate::stops::concepts::sets::interface::SetsServicePort as _;
+use crate::stops::types::StopAnswer;
+use instrumentation::Instruments;
+use ryo_symbols::lookup::types::TextLookup;
+use ryo_table::stored_read::interface::StoredReadServicePort;
+use ryo_table::table::types::CellWord;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_read::types::Presence;
+use std::ops::Index;
+
+/// Holds one exclusive frame borrow throughout a recursive stop check.
+pub(super) struct DecisionService<'a, I, Prefix, E, S: Tables, P, R> {
+    /// Record the worker's decision.
+    instruments: &'a I,
+    /// Match lazy file prefixes.
+    prefix: &'a Prefix,
+    /// Bind file comparisons to the worker's selected scalar policy.
+    evaluator: &'a E,
+    /// Active memo and table storage.
+    buffers: &'a mut FileBuffers<S>,
+    /// Provider of already-known facts.
+    inputs: &'a P,
+    /// File path and symbol dictionary.
+    resources: &'a mut R,
+}
+impl<
+    'a,
+    I: Instruments,
+    Prefix: PrefixServicePort,
+    E: EvaluationBindingServicePort,
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+> DecisionService<'a, I, Prefix, E, S, P, R>
+{
+    /// Bind the active file before descending through the producer DAG.
+    pub(super) const fn new(
+        instruments: &'a I,
+        prefix: &'a Prefix,
+        evaluator: &'a E,
+        buffers: &'a mut FileBuffers<S>,
+        inputs: &'a P,
+        resources: &'a mut R,
+    ) -> Self {
+        Self {
+            instruments,
+            prefix,
+            evaluator,
+            buffers,
+            inputs,
+            resources,
+        }
+    }
+    /// Preceding producers form a DAG. Cache per-file stop answers in O(1); any overwrite of a
+    /// previously populated slot (`replace_frame` / `replace` / `seed`) advances `known_epoch`.
+    fn known(&mut self, program: &PreparedProgram, node: PlanNodeId, file: CellWord) -> StopAnswer {
+        let index = crate::prepare::concepts::demands::service::plan_index(node).0;
+        let bound = Index::index(program.as_ref(), node);
+        match crate::run::concepts::inputs::service::stored(&self.buffers.scratch, node) {
+            NodeTable::Empty => return StopAnswer::Empty,
+            NodeTable::Materialized(table) => {
+                return if usize::from(StoredReadServicePort::rows(
+                    &self.buffers.store.read(table.as_ref()),
+                )) == 0
+                {
+                    StopAnswer::Empty
+                } else {
+                    StopAnswer::Proceed
+                };
+            }
+            NodeTable::Absent => {}
+        }
+        if bound.lifetime == StepScope::CrossFile || bound.fault.is_some() {
+            return StopAnswer::Proceed;
+        }
+        let (cached, try_prefix) = {
+            let state = &self.buffers.scratch;
+            let entry = state
+                .known
+                .get(index)
+                .copied()
+                .filter(|item| item.epoch == state.known_epoch);
+            let prefix_eligible = state.prefix_ref().is_some_and(|prefix| {
+                prefix.suspended_depth.0 == 0
+                    && prefix.evaluated_fingerprint == program.as_ref().prefix.fingerprint
+            }) && program
+                .as_ref()
+                .prefix
+                .node_to_matcher
+                .get(index)
+                .is_some_and(Option::is_some);
+            (entry, prefix_eligible)
+        };
+        if cached.is_some_and(|entry| entry.answer == StopAnswer::Empty) {
+            return StopAnswer::Empty;
+        }
+        if try_prefix
+            && self.prefix.is_known_empty(
+                program,
+                node,
+                &mut self.buffers.scratch,
+                self.inputs,
+                self.resources,
+            ) == Presence::Present
+        {
+            return StopAnswer::Empty;
+        }
+        if let Some(entry) = cached {
+            let after = &self.buffers.scratch;
+            let deps = bound.profile.relation_deps;
+            let mask_clean =
+                (deps.mask.0 & (after.empty_fills_mask.0 ^ entry.seen_empty_mask.0)) == 0;
+            let overflow_clean = deps.overflow == RelationOverflow::Bounded
+                || entry.seen_overflow == after.empty_fills_overflow;
+            if mask_clean && overflow_clean {
+                return StopAnswer::Proceed;
+            }
+        }
+        let decision = self.uncached(program, bound, file);
+        Self::cache_known(&mut self.buffers.scratch, node, decision);
+        decision
+    }
+
+    /// Preserve short-circuit order across syntax, file, upstream and relation checks.
+    fn uncached(
+        &mut self,
+        program: &PreparedProgram,
+        bound: &BoundNode,
+        file: CellWord,
+    ) -> StopAnswer {
+        let flags = bound.stop_flags;
+        let select_mask = StopFlags(STOP_FLAG_KIND.0 | STOP_FLAG_FILE.0 | STOP_FLAG_FACT_WORDS.0);
+        let select = if stop_meta::has_stop_flag(flags, select_mask) == Presence::Present {
+            condition(bound)
+        } else {
+            None
+        };
+        let fact_mask = StopFlags(STOP_FLAG_BASE_FACT.0 | STOP_FLAG_FACT_WORDS.0);
+        let known_empty = (stop_meta::has_stop_flag(flags, STOP_FLAG_KIND) == Presence::Present
+            && select.is_some_and(|test| {
+                crate::stops::concepts::sets::factory::new(
+                    self.instruments,
+                    &*self.buffers,
+                    self.inputs,
+                )
+                .excludes_kinds(program, bound, test)
+                    == StopAnswer::Empty
+            }))
+            || (stop_meta::has_stop_flag(flags, STOP_FLAG_FILE) == Presence::Present
+                && select.is_some_and(|test| {
+                    self.evaluator
+                        .evaluation(self.resources)
+                        .file_rejection(test, file, bound.profile.file_domain)
+                        .is_some()
+                }))
+            || self.needs_known(program, bound, file) == StopAnswer::Empty
+            || (stop_meta::has_stop_flag(flags, fact_mask) == Presence::Present && {
+                let empty_word =
+                    select.and_then(|_| match self.resources.find_word([].as_slice().into()) {
+                        TextLookup::Found(id) => Some(CellWord::from(u64::from(u32::from(id)))),
+                        TextLookup::Missing => None,
+                    });
+                crate::stops::concepts::sets::factory::new(
+                    self.instruments,
+                    &*self.buffers,
+                    self.inputs,
+                )
+                .excludes_facts(program, bound, select, empty_word)
+                    == StopAnswer::Empty
+            });
+        if known_empty {
+            StopAnswer::Empty
+        } else {
+            StopAnswer::Proceed
+        }
+    }
+
+    /// Store `decision` in the per-file known-stop table for `node`.
+    fn cache_known<T, Prepared>(
+        writable: &mut WorkerStorage<T, Prepared>,
+        node: PlanNodeId,
+        decision: StopAnswer,
+    ) {
+        let index = crate::prepare::concepts::demands::service::plan_index(node).0;
+        let entry = KnownStop {
+            epoch: writable.known_epoch,
+            seen_empty_mask: writable.empty_fills_mask,
+            seen_overflow: writable.empty_fills_overflow,
+            answer: decision,
+        };
+        if let Some(slot) = writable.known.get_mut(index) {
+            *slot = entry;
+        } else {
+            writable.known.resize(
+                index,
+                KnownStop {
+                    epoch: StopEpoch(0),
+                    seen_empty_mask: EmptyRelationMask(0),
+                    seen_overflow: OverflowEpoch(0),
+                    answer: StopAnswer::Proceed,
+                },
+            );
+            writable.known.push(entry);
+        }
+    }
+
+    /// Check whether required upstream producers are already known empty in this file.
+    fn needs_known(
+        &mut self,
+        program: &PreparedProgram,
+        bound: &BoundNode,
+        file: CellWord,
+    ) -> StopAnswer {
+        let empty = match &bound.stop_deps {
+            StopDeps::None => false,
+            StopDeps::One(id) => self.known(program, *id, file) == StopAnswer::Empty,
+            StopDeps::AnyTwo(first, second) => {
+                self.known(program, *first, file) == StopAnswer::Empty
+                    || self.known(program, *second, file) == StopAnswer::Empty
+            }
+            StopDeps::AnyMany(ids) => {
+                let mut any_empty = false;
+                for &id in ids {
+                    if self.known(program, id, file) == StopAnswer::Empty {
+                        any_empty = true;
+                        break;
+                    }
+                }
+                any_empty
+            }
+            StopDeps::AllOf(ids) => {
+                let mut all_empty = !ids.is_empty();
+                for &id in ids {
+                    if self.known(program, id, file) != StopAnswer::Empty {
+                        all_empty = false;
+                        break;
+                    }
+                }
+                all_empty
+            }
+        };
+        if empty {
+            StopAnswer::Empty
+        } else {
+            StopAnswer::Proceed
+        }
+    }
+
+    /// Check precomputed upstream stop dependencies against already-stored per-file tables.
+    fn needs_stored(&self, bound: &BoundNode) -> StopAnswer {
+        let empty = match &bound.stop_deps {
+            StopDeps::None => false,
+            StopDeps::One(id) => inputs::stored_stop(self.buffers, *id) == StopAnswer::Empty,
+            StopDeps::AnyTwo(first, second) => {
+                inputs::stored_stop(self.buffers, *first) == StopAnswer::Empty
+                    || inputs::stored_stop(self.buffers, *second) == StopAnswer::Empty
+            }
+            StopDeps::AnyMany(ids) => ids
+                .iter()
+                .any(|&id| inputs::stored_stop(self.buffers, id) == StopAnswer::Empty),
+            StopDeps::AllOf(ids) => {
+                !ids.is_empty()
+                    && ids
+                        .iter()
+                        .all(|&id| inputs::stored_stop(self.buffers, id) == StopAnswer::Empty)
+            }
+        };
+        if empty {
+            StopAnswer::Empty
+        } else {
+            StopAnswer::Proceed
+        }
+    }
+}
+impl<
+    I: Instruments,
+    Prefix: PrefixServicePort,
+    E: EvaluationBindingServicePort,
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+> DecisionServicePort for DecisionService<'_, I, Prefix, E, S, P, R>
+{
+    fn stopped(&mut self, program: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
+        let start = self.instruments.enter(crate::stops::constants::STOP.into());
+        let decision = match self.inputs.phase() {
+            RunPhase::AfterLastFile(_) => StopAnswer::Proceed,
+            RunPhase::File(file) => {
+                let bound = Index::index(program.as_ref(), node);
+                match crate::run::concepts::inputs::service::stored(&self.buffers.scratch, node) {
+                    NodeTable::Empty => StopAnswer::Empty,
+                    NodeTable::Materialized(table) => {
+                        if usize::from(StoredReadServicePort::rows(
+                            &self.buffers.store.read(table.as_ref()),
+                        )) == 0
+                        {
+                            StopAnswer::Empty
+                        } else {
+                            StopAnswer::Proceed
+                        }
+                    }
+                    NodeTable::Absent => {
+                        if bound.lifetime == StepScope::PerFile && bound.fault.is_none() {
+                            if self.needs_stored(bound) == StopAnswer::Empty {
+                                StopAnswer::Empty
+                            } else {
+                                self.known(program, node, file)
+                            }
+                        } else {
+                            match self.known(program, node, file) {
+                                StopAnswer::Empty => StopAnswer::Empty,
+                                StopAnswer::Proceed => self.needs_stored(bound),
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        self.instruments.outcome(
+            crate::stops::constants::STOP.into(),
+            match decision {
+                StopAnswer::Empty => crate::stops::constants::EMPTY.into(),
+                StopAnswer::Proceed => crate::stops::constants::PROCEED.into(),
+            },
+        );
+        self.instruments.leave(start, &[]);
+        decision
+    }
+}
+
+/// Inspect only a Select's prepared predicate when proving a node empty.
+fn condition(bound: &BoundNode) -> Option<&Scalar> {
+    let step = bound.binding.as_ref()?;
+    match &step.as_ref().as_ref().data {
+        BoundOperation::Select(select) => Some(&select.condition),
+        BoundOperation::Read
+        | BoundOperation::Pattern(_)
+        | BoundOperation::Ranks(_)
+        | BoundOperation::Columns(_)
+        | BoundOperation::Rows(_) => None,
+    }
+}

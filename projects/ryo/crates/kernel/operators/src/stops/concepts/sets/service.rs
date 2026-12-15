@@ -1,257 +1,590 @@
 //! Single-pass membership tests against sparse `SymbolSet` bitmaps and open-file tree vocabularies.
 use super::interface::SetsServicePort;
+use super::schema::Projection;
 use crate::compare::schema::MembershipHit;
 use crate::compare::types::{Comparator, Membership, Scalar, SymbolSet};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram, TreeForm};
+use crate::prepare::types::{BoundSource, Producer};
+use crate::run::concepts::inputs::types::FactSource;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent};
 use crate::steps::types::SourceOrdinal;
 use crate::stops::types::StopAnswer;
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
+use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellKind::Symbol;
 use ryo_table::table::types::CellWord;
+use ryo_table::table_read::interface::TableReadServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
-use ryo_tree::tree_read::types::{FieldCode, Presence};
+use ryo_tree::tree_read::types::FieldCode;
+use std::cell::OnceCell;
 
-/// Fast O(1)/O(log B) membership test against a sparse 64-bit `SymbolSet`, delegating to `compare`.
-#[must_use = "Inspect symbol membership before proving a predicate leaf empty."]
-pub(crate) fn symbol_set_contains(set: &SymbolSet, word: CellWord) -> Presence {
-    match MembershipHit::from((set, word)) {
-        MembershipHit::Present => Presence::Present,
-        MembershipHit::Absent => Presence::Absent,
-    }
-}
-
-/// Restore the physical native column underlying a projected or complete view.
-pub(crate) fn physical_column(
-    columns: &[ColumnNumber],
-    column: ColumnNumber,
-) -> Option<ColumnNumber> {
-    if columns.is_empty() {
-        return Some(column);
-    }
-    let Ok(index) = usize::try_from(u32::from(column)) else {
-        return None;
-    };
-    columns.get(index).copied()
-}
-
-/// Check whether a single `TreeForm::Elements` kind word is absent from the open file's tree.
-fn absent_kind<S>(
-    program: &PreparedProgram,
-    buffers: &FileBuffers<S>,
-    bound: &BoundNode,
-    inputs: &impl PlanInputsServicePort<S>,
+/// Parameters identifying one symbol column and literal word to probe for early emptiness.
+#[derive(Clone, Copy)]
+struct FactProbe<'a> {
+    /// Prepared graph supplying relation demands.
+    program: &'a PreparedProgram,
+    /// Bound node whose source is being probed.
+    bound: &'a BoundNode,
+    /// Source ordinal on `bound`.
     source: SourceOrdinal,
+    /// Column within the probed source.
     column: ColumnNumber,
+    /// Literal symbol word that must appear in the column.
     word: CellWord,
-) -> StopAnswer
-where
-    S: Tables,
-{
-    let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
-        program, buffers, bound, source,
-    ) else {
-        return StopAnswer::Proceed;
-    };
-    if resolved.form != TreeForm::Elements
-        || physical_column(resolved.columns, column) != Some(1.into())
-        || matches!(
-            inputs.native_extent(resolved.relation),
-            NativeExtent::Filled
-        )
-    {
-        return StopAnswer::Proceed;
-    }
-    let kind_words = inputs.kind_words();
-    if inputs.tree_reader().kinds(inputs.tree()).any(|code| {
-        let idx = usize::from(u16::from(code));
-        idx >= kind_words.len() || kind_words.get(idx) == Some(&word)
-    }) {
-        StopAnswer::Proceed
-    } else {
-        StopAnswer::Empty
-    }
 }
 
-/// Check in a single `kinds_present()` pass whether every word in `set` is absent from the tree.
-fn absent_kind_set<S>(
-    program: &PreparedProgram,
-    buffers: &FileBuffers<S>,
-    bound: &BoundNode,
-    inputs: &impl PlanInputsServicePort<S>,
-    source: SourceOrdinal,
-    column: ColumnNumber,
-    set: &SymbolSet,
-) -> StopAnswer
-where
-    S: Tables,
-{
-    if set.words.is_empty() {
-        return StopAnswer::Empty;
-    }
-    let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
-        program, buffers, bound, source,
-    ) else {
-        return StopAnswer::Proceed;
-    };
-    if resolved.form != TreeForm::Elements
-        || physical_column(resolved.columns, column) != Some(1.into())
-        || matches!(
-            inputs.native_extent(resolved.relation),
-            NativeExtent::Filled
-        )
-    {
-        return StopAnswer::Proceed;
-    }
-    let kind_words = inputs.kind_words();
-    if inputs.tree_reader().kinds(inputs.tree()).any(|code| {
-        let idx = usize::from(u16::from(code));
-        kind_words
-            .get(idx)
-            .is_none_or(|&present| symbol_set_contains(set, present) == Presence::Present)
-    }) {
-        StopAnswer::Proceed
-    } else {
-        StopAnswer::Empty
-    }
+/// Read the worker's tree and already-filled relations without taking a mutable borrow.
+pub(super) struct SetsService<'a, I, S: Tables, P> {
+    /// Recorder shared by all decisions for the worker.
+    instruments: &'a I,
+    /// Existing relation fills and tables.
+    buffers: &'a FileBuffers<S>,
+    /// Syntax and facts for the current file.
+    inputs: &'a P,
 }
 
-/// Check in a single `kinds_present()` pass whether every literal symbol in `items` is absent.
-fn absent_kind_items<S>(
-    program: &PreparedProgram,
-    buffers: &FileBuffers<S>,
-    bound: &BoundNode,
-    inputs: &impl PlanInputsServicePort<S>,
-    source: SourceOrdinal,
-    column: ColumnNumber,
-    items: &[Scalar],
-) -> StopAnswer
-where
-    S: Tables,
-{
-    if items.is_empty() {
-        return StopAnswer::Empty;
+impl<'a, I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsService<'a, I, S, P> {
+    /// Borrow the worker state for a single read-only probe.
+    pub(super) const fn new(
+        instruments: &'a I,
+        buffers: &'a FileBuffers<S>,
+        inputs: &'a P,
+    ) -> Self {
+        Self {
+            instruments,
+            buffers,
+            inputs,
+        }
     }
-    if !items
-        .iter()
-        .all(|item| matches!(item, Scalar::Value(Symbol, _)))
-    {
-        return StopAnswer::Proceed;
-    }
-    let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
-        program, buffers, bound, source,
-    ) else {
-        return StopAnswer::Proceed;
-    };
-    if resolved.form != TreeForm::Elements
-        || physical_column(resolved.columns, column) != Some(1.into())
-        || matches!(
-            inputs.native_extent(resolved.relation),
-            NativeExtent::Filled
-        )
-    {
-        return StopAnswer::Proceed;
-    }
-    let kind_words = inputs.kind_words();
-    if inputs.tree_reader().kinds(inputs.tree()).any(|code| {
-        let idx = usize::from(u16::from(code));
-        kind_words.get(idx).is_none_or(|present| {
-            items
-                .iter()
-                .any(|item| matches!(item, Scalar::Value(Symbol, word) if word == present))
-        })
-    }) {
-        StopAnswer::Proceed
-    } else {
-        StopAnswer::Empty
-    }
-}
-
-/// A field name is present only when this file both names its code and has an edge using it.
-pub(crate) fn absent_field<S>(inputs: &impl PlanInputsServicePort<S>, word: CellWord) -> StopAnswer
-where
-    S: Tables,
-{
-    let names = match inputs.field_words() {
-        FieldWords::Fixed(words) | FieldWords::File(words) => words,
-    };
-    if names.iter().enumerate().any(|(code, name)| {
-        *name == word
-            && u16::try_from(code)
-                .is_ok_and(|code| !inputs.tree()[FieldCode::from(code)].is_empty())
-    }) {
-        StopAnswer::Proceed
-    } else {
-        StopAnswer::Empty
-    }
-}
-
-/// Check in a single `field_words()` scan whether every word in `set` is absent from the tree.
-pub(crate) fn absent_field_set<S>(
-    inputs: &impl PlanInputsServicePort<S>,
-    set: &SymbolSet,
-) -> StopAnswer
-where
-    S: Tables,
-{
-    let names = match inputs.field_words() {
-        FieldWords::Fixed(words) | FieldWords::File(words) => words,
-    };
-    if names.iter().enumerate().any(|(code, name)| {
-        symbol_set_contains(set, *name) == Presence::Present
-            && u16::try_from(code)
-                .is_ok_and(|code| !inputs.tree()[FieldCode::from(code)].is_empty())
-    }) {
-        StopAnswer::Proceed
-    } else {
-        StopAnswer::Empty
-    }
-}
-
-/// Check in a single `field_words()` scan whether every literal symbol in `items` is absent.
-pub(crate) fn absent_field_items<S>(
-    inputs: &impl PlanInputsServicePort<S>,
-    items: &[Scalar],
-) -> StopAnswer
-where
-    S: Tables,
-{
-    let names = match inputs.field_words() {
-        FieldWords::Fixed(words) | FieldWords::File(words) => words,
-    };
-    if names.iter().enumerate().any(|(code, name)| {
-        items
-            .iter()
-            .any(|item| matches!(item, Scalar::Value(Symbol, word) if word == name))
-            && u16::try_from(code)
-                .is_ok_and(|code| !inputs.tree()[FieldCode::from(code)].is_empty())
-    }) {
-        StopAnswer::Proceed
-    } else {
-        StopAnswer::Empty
-    }
-}
-
-impl<Owner: ObservationServicePort> SetsServicePort for Owner {
-    fn excludes_kinds<S>(
+    /// Check whether a single `TreeForm::Elements` kind word is absent from the open file's tree.
+    fn absent_kind(
         &self,
         program: &PreparedProgram,
-        buffers: &FileBuffers<S>,
         bound: &BoundNode,
-        inputs: &impl PlanInputsServicePort<S>,
+        source: SourceOrdinal,
+        column: ColumnNumber,
+        word: CellWord,
+    ) -> StopAnswer {
+        let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
+            program,
+            self.buffers,
+            bound,
+            source,
+        ) else {
+            return StopAnswer::Proceed;
+        };
+        if resolved.form != TreeForm::Elements
+            || Option::<ColumnNumber>::from(Projection(resolved.columns, column)) != Some(1.into())
+            || matches!(
+                self.inputs.native_extent(resolved.relation),
+                NativeExtent::Filled
+            )
+        {
+            return StopAnswer::Proceed;
+        }
+        let kind_words = self.inputs.kind_words();
+        if self
+            .inputs
+            .tree_reader()
+            .kinds(self.inputs.tree())
+            .any(|code| {
+                let idx = usize::from(u16::from(code));
+                idx >= kind_words.len() || kind_words.get(idx) == Some(&word)
+            })
+        {
+            StopAnswer::Proceed
+        } else {
+            StopAnswer::Empty
+        }
+    }
+
+    /// Check in a single `kinds_present()` pass whether every word in `set` is absent from the tree.
+    fn absent_kind_set(
+        &self,
+        program: &PreparedProgram,
+        bound: &BoundNode,
+        source: SourceOrdinal,
+        column: ColumnNumber,
+        set: &SymbolSet,
+    ) -> StopAnswer {
+        if set.words.is_empty() {
+            return StopAnswer::Empty;
+        }
+        let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
+            program,
+            self.buffers,
+            bound,
+            source,
+        ) else {
+            return StopAnswer::Proceed;
+        };
+        if resolved.form != TreeForm::Elements
+            || Option::<ColumnNumber>::from(Projection(resolved.columns, column)) != Some(1.into())
+            || matches!(
+                self.inputs.native_extent(resolved.relation),
+                NativeExtent::Filled
+            )
+        {
+            return StopAnswer::Proceed;
+        }
+        let kind_words = self.inputs.kind_words();
+        if self
+            .inputs
+            .tree_reader()
+            .kinds(self.inputs.tree())
+            .any(|code| {
+                let idx = usize::from(u16::from(code));
+                kind_words.get(idx).is_none_or(|&present| {
+                    MembershipHit::from((set, present)) == MembershipHit::Present
+                })
+            })
+        {
+            StopAnswer::Proceed
+        } else {
+            StopAnswer::Empty
+        }
+    }
+
+    /// Check in a single `kinds_present()` pass whether every literal symbol in `items` is absent.
+    fn absent_kind_items(
+        &self,
+        program: &PreparedProgram,
+        bound: &BoundNode,
+        source: SourceOrdinal,
+        column: ColumnNumber,
+        items: &[Scalar],
+    ) -> StopAnswer {
+        if items.is_empty() {
+            return StopAnswer::Empty;
+        }
+        if !items
+            .iter()
+            .all(|item| matches!(item, Scalar::Value(Symbol, _)))
+        {
+            return StopAnswer::Proceed;
+        }
+        let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
+            program,
+            self.buffers,
+            bound,
+            source,
+        ) else {
+            return StopAnswer::Proceed;
+        };
+        if resolved.form != TreeForm::Elements
+            || Option::<ColumnNumber>::from(Projection(resolved.columns, column)) != Some(1.into())
+            || matches!(
+                self.inputs.native_extent(resolved.relation),
+                NativeExtent::Filled
+            )
+        {
+            return StopAnswer::Proceed;
+        }
+        let kind_words = self.inputs.kind_words();
+        if self
+            .inputs
+            .tree_reader()
+            .kinds(self.inputs.tree())
+            .any(|code| {
+                let idx = usize::from(u16::from(code));
+                kind_words.get(idx).is_none_or(|present| {
+                    items
+                        .iter()
+                        .any(|item| matches!(item, Scalar::Value(Symbol, word) if word == present))
+                })
+            })
+        {
+            StopAnswer::Proceed
+        } else {
+            StopAnswer::Empty
+        }
+    }
+
+    /// A field name is present only when this file both names its code and has an edge using it.
+    fn absent_field(&self, word: CellWord) -> StopAnswer {
+        let names = match self.inputs.field_words() {
+            FieldWords::Fixed(words) | FieldWords::File(words) => words,
+        };
+        if names.iter().enumerate().any(|(code, name)| {
+            *name == word
+                && u16::try_from(code)
+                    .is_ok_and(|code| !self.inputs.tree()[FieldCode::from(code)].is_empty())
+        }) {
+            StopAnswer::Proceed
+        } else {
+            StopAnswer::Empty
+        }
+    }
+
+    /// Check in a single `field_words()` scan whether every word in `set` is absent from the tree.
+    fn absent_field_set(&self, set: &SymbolSet) -> StopAnswer {
+        let names = match self.inputs.field_words() {
+            FieldWords::Fixed(words) | FieldWords::File(words) => words,
+        };
+        if names.iter().enumerate().any(|(code, name)| {
+            MembershipHit::from((set, *name)) == MembershipHit::Present
+                && u16::try_from(code)
+                    .is_ok_and(|code| !self.inputs.tree()[FieldCode::from(code)].is_empty())
+        }) {
+            StopAnswer::Proceed
+        } else {
+            StopAnswer::Empty
+        }
+    }
+
+    /// Check in a single `field_words()` scan whether every literal symbol in `items` is absent.
+    fn absent_field_items(&self, items: &[Scalar]) -> StopAnswer {
+        let names = match self.inputs.field_words() {
+            FieldWords::Fixed(words) | FieldWords::File(words) => words,
+        };
+        if names.iter().enumerate().any(|(code, name)| {
+            items
+                .iter()
+                .any(|item| matches!(item, Scalar::Value(Symbol, word) if word == name))
+                && u16::try_from(code)
+                    .is_ok_and(|code| !self.inputs.tree()[FieldCode::from(code)].is_empty())
+        }) {
+            StopAnswer::Proceed
+        } else {
+            StopAnswer::Empty
+        }
+    }
+
+    /// Evaluate positive kind equality, disjunction, or set membership leaves against `kinds_present()`.
+    fn kind_decision(
+        &self,
+        program: &PreparedProgram,
+        bound: &BoundNode,
         test: &Scalar,
-    ) -> StopAnswer
+    ) -> StopAnswer {
+        match test {
+            Scalar::And(left, right) => match self.kind_decision(program, bound, left) {
+                StopAnswer::Empty => StopAnswer::Empty,
+                StopAnswer::Proceed => self.kind_decision(program, bound, right),
+            },
+            Scalar::Or(left, right) => match self.kind_decision(program, bound, left) {
+                StopAnswer::Proceed => StopAnswer::Proceed,
+                StopAnswer::Empty => self.kind_decision(program, bound, right),
+            },
+            Scalar::Compare(Comparator::Equal, left, right) => {
+                match (left.as_ref(), right.as_ref()) {
+                    (Scalar::Column(source, column, Symbol), Scalar::Value(Symbol, word))
+                    | (Scalar::Value(Symbol, word), Scalar::Column(source, column, Symbol)) => {
+                        self.absent_kind(program, bound, *source, *column, *word)
+                    }
+                    _ => StopAnswer::Proceed,
+                }
+            }
+            Scalar::Member(left, items, Membership::Inside)
+                if let Scalar::Column(source, column, Symbol) = left.as_ref() =>
+            {
+                self.absent_kind_items(program, bound, *source, *column, items)
+            }
+            Scalar::MemberSet(left, Symbol, set, Membership::Inside)
+                if let Scalar::Column(source, column, Symbol) = left.as_ref() =>
+            {
+                self.absent_kind_set(program, bound, *source, *column, set)
+            }
+            Scalar::Column(..)
+            | Scalar::Value(..)
+            | Scalar::Compare(..)
+            | Scalar::Not(_)
+            | Scalar::Member(..)
+            | Scalar::MemberSet(..)
+            | Scalar::Test(..)
+            | Scalar::RejectedPattern(..)
+            | Scalar::Call(..) => StopAnswer::Proceed,
+        }
+    }
+    /// Read an already-filled relation without ever triggering a new provider fill.
+    fn read_already_filled_fact<'t>(
+        &self,
+        source: FactSource<'_>,
+        slot: &'t OnceCell<S::Table>,
+    ) -> Result<Option<S::Reader<'t>>, OperatorFault>
     where
-        S: Tables,
+        S: 't,
     {
-        let kit = self.operation_observer();
+        if !self.buffers.scratch.fills.contains(&source.relation) {
+            return Ok(None);
+        }
+        crate::run::concepts::inputs::service::read_filled_fact(
+            self.buffers,
+            self.inputs,
+            source,
+            slot,
+        )
+        .map(Some)
+    }
+
+    /// Probe one source column for a literal symbol against its native field or already-filled relation.
+    fn missing_fact_word(&self, probe: FactProbe<'_>, empty_word: Option<CellWord>) -> StopAnswer {
+        if let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
+            probe.program,
+            self.buffers,
+            probe.bound,
+            probe.source,
+        ) && !matches!(
+            self.inputs.native_extent(resolved.relation),
+            NativeExtent::Filled
+        ) {
+            let physical = Option::<ColumnNumber>::from(Projection(resolved.columns, probe.column));
+            if resolved.form != TreeForm::Edges || physical != Some(3.into()) {
+                return StopAnswer::Proceed;
+            }
+            if empty_word == Some(probe.word) {
+                return StopAnswer::Proceed;
+            }
+            return self.absent_field(probe.word);
+        }
+        let Some(Producer::Relation(id)) = probe.bound.producers.get(usize::from(probe.source))
+        else {
+            return StopAnswer::Proceed;
+        };
+        let Some(shape) = probe.bound.source_shapes.get(usize::from(probe.source)) else {
+            return StopAnswer::Proceed;
+        };
+        let slot = OnceCell::new();
+        match self.read_already_filled_fact(
+            FactSource {
+                program: probe.program,
+                relation: *id,
+                shape,
+            },
+            &slot,
+        ) {
+            Ok(Some(reader)) if reader.find(probe.column, probe.word).next().is_none() => {
+                StopAnswer::Empty
+            }
+            Ok(Some(_) | None) | Err(_) => StopAnswer::Proceed,
+        }
+    }
+
+    /// Check whether every literal symbol word in `set` is absent from `(source, column)` in one pass.
+    fn all_fact_words_missing(
+        &self,
+        probe: FactProbe<'_>,
+        set: &SymbolSet,
+        empty_word: Option<CellWord>,
+    ) -> StopAnswer {
+        if set.words.is_empty() {
+            return StopAnswer::Empty;
+        }
+        if let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
+            probe.program,
+            self.buffers,
+            probe.bound,
+            probe.source,
+        ) && !matches!(
+            self.inputs.native_extent(resolved.relation),
+            NativeExtent::Filled
+        ) {
+            let physical = Option::<ColumnNumber>::from(Projection(resolved.columns, probe.column));
+            if resolved.form != TreeForm::Edges || physical != Some(3.into()) {
+                return StopAnswer::Proceed;
+            }
+            if empty_word
+                .is_some_and(|empty| MembershipHit::from((set, empty)) == MembershipHit::Present)
+            {
+                return StopAnswer::Proceed;
+            }
+            return self.absent_field_set(set);
+        }
+        let Some(Producer::Relation(id)) = probe.bound.producers.get(usize::from(probe.source))
+        else {
+            return StopAnswer::Proceed;
+        };
+        let Some(shape) = probe.bound.source_shapes.get(usize::from(probe.source)) else {
+            return StopAnswer::Proceed;
+        };
+        let slot = OnceCell::new();
+        let Ok(Some(reader)) = self.read_already_filled_fact(
+            FactSource {
+                program: probe.program,
+                relation: *id,
+                shape,
+            },
+            &slot,
+        ) else {
+            return StopAnswer::Proceed;
+        };
+        for &word in set.words.iter() {
+            if reader.find(probe.column, word.0.into()).next().is_some() {
+                return StopAnswer::Proceed;
+            }
+        }
+        StopAnswer::Empty
+    }
+
+    /// Check whether every literal symbol item in `items` is absent from `(source, column)` in one pass.
+    fn all_fact_items_missing(
+        &self,
+        probe: FactProbe<'_>,
+        items: &[Scalar],
+        empty_word: Option<CellWord>,
+    ) -> StopAnswer {
+        if items.is_empty() {
+            return StopAnswer::Empty;
+        }
+        if !items
+            .iter()
+            .all(|item| matches!(item, Scalar::Value(Symbol, _)))
+        {
+            return StopAnswer::Proceed;
+        }
+        if let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
+            probe.program,
+            self.buffers,
+            probe.bound,
+            probe.source,
+        ) && !matches!(
+            self.inputs.native_extent(resolved.relation),
+            NativeExtent::Filled
+        ) {
+            let physical = Option::<ColumnNumber>::from(Projection(resolved.columns, probe.column));
+            if resolved.form != TreeForm::Edges || physical != Some(3.into()) {
+                return StopAnswer::Proceed;
+            }
+            if empty_word.is_some_and(|empty| {
+                items
+                    .iter()
+                    .any(|item| matches!(item, Scalar::Value(Symbol, word) if *word == empty))
+            }) {
+                return StopAnswer::Proceed;
+            }
+            return self.absent_field_items(items);
+        }
+        let Some(Producer::Relation(id)) = probe.bound.producers.get(usize::from(probe.source))
+        else {
+            return StopAnswer::Proceed;
+        };
+        let Some(shape) = probe.bound.source_shapes.get(usize::from(probe.source)) else {
+            return StopAnswer::Proceed;
+        };
+        let slot = OnceCell::new();
+        let Ok(Some(reader)) = self.read_already_filled_fact(
+            FactSource {
+                program: probe.program,
+                relation: *id,
+                shape,
+            },
+            &slot,
+        ) else {
+            return StopAnswer::Proceed;
+        };
+        for item in items {
+            if let Scalar::Value(Symbol, word) = item
+                && reader.find(probe.column, *word).next().is_some()
+            {
+                return StopAnswer::Proceed;
+            }
+        }
+        StopAnswer::Empty
+    }
+
+    /// Evaluate predicate leaves against provider facts without capturing `self` in a closure.
+    fn excludes_from_facts(
+        &self,
+        test: &Scalar,
+        program: &PreparedProgram,
+        bound: &BoundNode,
+        empty_word: Option<CellWord>,
+    ) -> StopAnswer {
+        match test {
+            Scalar::And(left, right) => {
+                match self.excludes_from_facts(left, program, bound, empty_word) {
+                    StopAnswer::Empty => StopAnswer::Empty,
+                    StopAnswer::Proceed => {
+                        self.excludes_from_facts(right, program, bound, empty_word)
+                    }
+                }
+            }
+            Scalar::Or(left, right) => {
+                match self.excludes_from_facts(left, program, bound, empty_word) {
+                    StopAnswer::Proceed => StopAnswer::Proceed,
+                    StopAnswer::Empty => {
+                        self.excludes_from_facts(right, program, bound, empty_word)
+                    }
+                }
+            }
+            Scalar::Compare(Comparator::Equal, left, right) => {
+                match (left.as_ref(), right.as_ref()) {
+                    (Scalar::Column(source, column, Symbol), Scalar::Value(Symbol, word))
+                    | (Scalar::Value(Symbol, word), Scalar::Column(source, column, Symbol)) => self
+                        .missing_fact_word(
+                            FactProbe {
+                                program,
+                                bound,
+                                source: *source,
+                                column: *column,
+                                word: *word,
+                            },
+                            empty_word,
+                        ),
+                    _ => StopAnswer::Proceed,
+                }
+            }
+            Scalar::Member(left, items, Membership::Inside)
+                if let Scalar::Column(source, column, Symbol) = left.as_ref() =>
+            {
+                self.all_fact_items_missing(
+                    FactProbe {
+                        program,
+                        bound,
+                        source: *source,
+                        column: *column,
+                        word: 0.into(),
+                    },
+                    items,
+                    empty_word,
+                )
+            }
+            Scalar::MemberSet(left, Symbol, set, Membership::Inside)
+                if let Scalar::Column(source, column, Symbol) = left.as_ref() =>
+            {
+                self.all_fact_words_missing(
+                    FactProbe {
+                        program,
+                        bound,
+                        source: *source,
+                        column: *column,
+                        word: 0.into(),
+                    },
+                    set,
+                    empty_word,
+                )
+            }
+            Scalar::Column(..)
+            | Scalar::Value(..)
+            | Scalar::Compare(..)
+            | Scalar::Not(_)
+            | Scalar::Member(..)
+            | Scalar::MemberSet(..)
+            | Scalar::Test(..)
+            | Scalar::RejectedPattern(..)
+            | Scalar::Call(..) => StopAnswer::Proceed,
+        }
+    }
+}
+impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsServicePort
+    for SetsService<'_, I, S, P>
+{
+    fn excludes_kinds(
+        &self,
+
+        program: &PreparedProgram,
+        bound: &BoundNode,
+        test: &Scalar,
+    ) -> StopAnswer {
+        let kit = self.instruments;
         let point = concat!(module_path!(), stringify!(::excludes_kinds)).into();
         let start = kit.enter(point);
-        let decision = kind_decision(program, buffers, bound, inputs, test);
+        let decision = self.kind_decision(program, bound, test);
         kit.outcome(
             point,
             match decision {
@@ -262,53 +595,43 @@ impl<Owner: ObservationServicePort> SetsServicePort for Owner {
         kit.leave(start, &[]);
         decision
     }
-}
-
-/// Evaluate positive kind equality, disjunction, or set membership leaves against `kinds_present()`.
-fn kind_decision<S>(
-    program: &PreparedProgram,
-    buffers: &FileBuffers<S>,
-    bound: &BoundNode,
-    inputs: &impl PlanInputsServicePort<S>,
-    test: &Scalar,
-) -> StopAnswer
-where
-    S: Tables,
-{
-    match test {
-        Scalar::And(left, right) => match kind_decision(program, buffers, bound, inputs, left) {
-            StopAnswer::Empty => StopAnswer::Empty,
-            StopAnswer::Proceed => kind_decision(program, buffers, bound, inputs, right),
-        },
-        Scalar::Or(left, right) => match kind_decision(program, buffers, bound, inputs, left) {
-            StopAnswer::Proceed => StopAnswer::Proceed,
-            StopAnswer::Empty => kind_decision(program, buffers, bound, inputs, right),
-        },
-        Scalar::Compare(Comparator::Equal, left, right) => match (left.as_ref(), right.as_ref()) {
-            (Scalar::Column(source, column, Symbol), Scalar::Value(Symbol, word))
-            | (Scalar::Value(Symbol, word), Scalar::Column(source, column, Symbol)) => {
-                absent_kind(program, buffers, bound, inputs, *source, *column, *word)
+    /// Check whether an already-filled base relation or its indexed literal leaves prove emptiness.
+    fn excludes_facts(
+        &self,
+        program: &PreparedProgram,
+        bound: &BoundNode,
+        select: Option<&Scalar>,
+        empty_word: Option<CellWord>,
+    ) -> StopAnswer {
+        let empty = match (&bound.call, bound.producers.as_slice()) {
+            (OperatorCall::Base(_), [Producer::Relation(id)])
+                if !matches!(bound.sources.as_slice(), [BoundSource::Tree { .. }])
+                    && let [shape] = bound.source_shapes.as_slice() =>
+            {
+                let slot = OnceCell::new();
+                matches!(
+                    self.read_already_filled_fact(
+                        FactSource {
+                            program,
+                            relation: *id,
+                            shape,
+                        },
+                        &slot,
+                    ),
+                    Ok(Some(reader)) if usize::from(StoredReadServicePort::rows(&reader)) == 0
+                )
             }
-            _ => StopAnswer::Proceed,
-        },
-        Scalar::Member(left, items, Membership::Inside)
-            if let Scalar::Column(source, column, Symbol) = left.as_ref() =>
-        {
-            absent_kind_items(program, buffers, bound, inputs, *source, *column, items)
+            _ => match select {
+                Some(test) => {
+                    self.excludes_from_facts(test, program, bound, empty_word) == StopAnswer::Empty
+                }
+                None => false,
+            },
+        };
+        if empty {
+            StopAnswer::Empty
+        } else {
+            StopAnswer::Proceed
         }
-        Scalar::MemberSet(left, Symbol, set, Membership::Inside)
-            if let Scalar::Column(source, column, Symbol) = left.as_ref() =>
-        {
-            absent_kind_set(program, buffers, bound, inputs, *source, *column, set)
-        }
-        Scalar::Column(..)
-        | Scalar::Value(..)
-        | Scalar::Compare(..)
-        | Scalar::Not(_)
-        | Scalar::Member(..)
-        | Scalar::MemberSet(..)
-        | Scalar::Test(..)
-        | Scalar::RejectedPattern(..)
-        | Scalar::Call(..) => StopAnswer::Proceed,
     }
 }

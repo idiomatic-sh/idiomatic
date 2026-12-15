@@ -2,10 +2,9 @@
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
-use crate::prepare::types::PreparedProgram;
 use crate::run::types::FileBuffers;
-use crate::steps::types::PlanNodeId;
-use crate::stops::types::StopAnswer;
+use crate::stops::concepts::decision::interface::DecisionServicePort;
+
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// Checks whether a node is already known empty in the current file.
 pub trait StopsServicePort<S: WorkerTablesServicePort>: Send + Sync {
@@ -15,15 +14,13 @@ pub trait StopsServicePort<S: WorkerTablesServicePort>: Send + Sync {
     type Prefix: PrefixServicePort;
     /// Borrow the configured syntax worker.
     fn prefix(&self) -> &Self::Prefix;
-    /// Decide whether execution can stop before making any producer.
-    fn stopped<P, R>(
-        &self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        buffers: &mut FileBuffers<S>,
-        inputs: &mut P,
-        resources: &mut R,
-    ) -> StopAnswer
+    /// Borrow one worker frame and its file inputs for the duration of a stop check.
+    fn for_file<'a, P, R>(
+        &'a self,
+        buffers: &'a mut FileBuffers<S>,
+        inputs: &'a P,
+        resources: &'a mut R,
+    ) -> impl DecisionServicePort + 'a
     where
         P: PlanInputsServicePort<S>,
         R: FileResourcesServicePort;

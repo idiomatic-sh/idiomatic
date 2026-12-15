@@ -1,4 +1,12 @@
 //! Compare file-decided stops with the actual prepared worker execution.
+use super::interface::StopsServicePort;
+use super::service::StopsService;
+use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
+use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
+use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort as _;
+use crate::compare::concepts::glob_pattern::types::GlobText;
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort as _;
 use crate::compare::types::Comparator;
 use crate::compare::types::ExpressionColumn;
 use crate::compare::types::ExpressionPair;
@@ -6,15 +14,19 @@ use crate::compare::types::PlanConstant;
 use crate::compare::types::PlanExpression;
 use crate::compare::types::RowComparison;
 use crate::compare::types::SourceAlias;
+use crate::compare::types::{Function, FunctionItems, PredicateOutcome};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operands::types::CountMark;
 use crate::operands::types::ProbeMark;
 use crate::operands::types::RowCondition;
 use crate::operands::types::SelectSource;
 use crate::operands::types::SelectedColumns;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::ProjectArguments;
 use crate::operator_catalog::types::SelectArguments;
+use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::concepts::stop_meta::service::has_stop_flag;
 use crate::prepare::constants::{STOP_FLAG_FILE, STOP_FLAG_KIND};
 use crate::prepare::types::PlanInput;
@@ -28,6 +40,7 @@ use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::Publication;
 use crate::run::types::TableHandle;
+use crate::stops::concepts::decision::interface::DecisionServicePort as _;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
@@ -35,6 +48,7 @@ use crate::test_worker as worker;
 use crate::test_worker::Work;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::TextBytes;
@@ -109,7 +123,7 @@ fn stops_no_rows_leaf_only_after_relation_is_already_filled() {
     assert_eq!(
         stop(&mut work),
         StopAnswer::Proceed,
-        "unfilled base relation must not be eagerly filled by StopsServicePort::stopped"
+        "unfilled base relation must not be eagerly filled by DecisionServicePort::stopped"
     );
     assert!(
         work.input.fail_next_fill,
@@ -753,4 +767,89 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
         StopAnswer::Proceed,
         "present kind in multi-word MemberSet must allow node 0 and downstream node 1 to proceed"
     );
+}
+
+#[test]
+fn selected_policy_binds_globs_and_records_file_stops() {
+    let tree = crate::builder::empty_tree();
+    let kit = Recorder::default();
+    let service = StopsService::new(
+        FunctionItems,
+        crate::builder::prefix(kit.clone(), &tree),
+        crate::builder::globs(&kit),
+        kit,
+    );
+    check(&service);
+}
+
+fn check(
+    service: &(
+         impl StopsServicePort<Store>
+         + ExpressionBindingServicePort
+         + GlobCompilerServicePort
+         + ScalarBindingsServicePort<Selection = FunctionItems>
+         + ObservationServicePort<Kit = Recorder>
+     ),
+) {
+    let mut work = worker::restore(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &select(equals("file", "other.py")),
+        [PlanInput::Catalog {
+            input: 0.into(),
+            relation: Relation::SyntaxTree,
+            slot: 0.into(),
+        }],
+        &[shape(&[("file", CellKind::File)])],
+        vec![],
+        Off,
+    )
+    .unwrap();
+    assert_eq!(service.prefix().has_matchers(&work.plan), Presence::Absent);
+    assert_eq!(
+        service.selected_functions().select(Function::GlobAny),
+        Function::GlobAny
+    );
+    let matching = b"django/input.py".as_slice().into();
+    let other = b"other.py".as_slice().into();
+    let glob = service
+        .glob_compiler()
+        .compile_globs([GlobText("django/*")]);
+    assert_eq!(glob.holds(matching), PredicateOutcome::Holds);
+    assert_eq!(glob.holds(other), PredicateOutcome::Fails);
+    let bound = service
+        .bind_expression(Function::GlobAny, b"django/*".as_slice().into())
+        .expect("bound glob");
+    assert_eq!(
+        service.evaluate_bound(&bound, matching),
+        PredicateOutcome::Holds
+    );
+    assert_eq!(
+        service.evaluate_bound(&bound, other),
+        PredicateOutcome::Fails
+    );
+    assert!(matches!(
+        service.bind_expression(Function::Concat, other),
+        Err(OperatorFault::WrongTest)
+    ));
+    work.input.fail_next_fill = true;
+    let mut probe = service.for_file(work.worker.frame_mut(), &work.input, &mut work.context);
+    assert_eq!(probe.stopped(&work.plan, work.node), StopAnswer::Empty);
+    drop(probe);
+    work.input.closed = true;
+    assert_eq!(
+        service
+            .for_file(work.worker.frame_mut(), &work.input, &mut work.context)
+            .stopped(&work.plan, work.node),
+        StopAnswer::Proceed
+    );
+    assert!(work.input.fail_next_fill);
+    let snapshot = service
+        .operation_observer()
+        .snapshot()
+        .expect("stops close");
+    let point = &snapshot.threads[&std::thread::current().id()].points["operators.stop"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(point.outcomes["Empty"], 1);
+    assert_eq!(point.outcomes["Proceed"], 1);
 }

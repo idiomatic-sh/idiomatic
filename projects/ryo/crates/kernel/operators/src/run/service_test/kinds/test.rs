@@ -25,6 +25,7 @@ use crate::run::interface::RunServicePort;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::TextCarriage;
+use crate::stops::concepts::decision::interface::DecisionServicePort as _;
 use crate::stops::interface::StopsServicePort as _;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::Store;
@@ -363,13 +364,8 @@ fn kind_name_checks_observe_only_supported_native_columns() {
                 crate::builder::globs(&Off),
                 Off
             )
-            .stopped(
-                &work.plan,
-                work.node,
-                work.worker.frame_mut(),
-                &mut work.input,
-                &mut work.context
-            ),
+            .for_file(work.worker.frame_mut(), &work.input, &mut work.context)
+            .stopped(&work.plan, work.node),
             StopAnswer::Empty
         ));
     }

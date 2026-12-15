@@ -1,15 +1,17 @@
 //! Unit tests for `SymbolSet` bitmask lookup and physical column projection mapping.
-use super::interface::SetsServicePort as _;
-use super::service::{physical_column, symbol_set_contains};
-use crate::compare::types::{BitMask, BlockIndex, LiteralWord, Scalar, SymbolSet, SymbolSetBlock};
+use super::interface::SetsServicePort;
+use super::schema::Projection;
+use crate::compare::schema::MembershipHit;
+use crate::compare::types::{
+    BitMask, BlockIndex, LiteralWord, Membership, Scalar, SymbolSet, SymbolSetBlock,
+};
+use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::interface::RunServicePort as _;
-use crate::stops::service::StopsService;
 use crate::test_tables::TestTable;
-use crate::test_worker::Inputs;
 use crate::{
-    compare::types::Comparator, compare::types::FunctionItems,
-    operator_catalog::types::OperatorCall, prepare::types::PlanInput, prepare::types::TreeForm,
-    prepare::types::TreeInput, run::types::NativeExtent, stops::types::StopAnswer,
+    compare::types::Comparator, operator_catalog::types::OperatorCall, prepare::types::PlanInput,
+    prepare::types::TreeForm, prepare::types::TreeInput, run::types::NativeExtent,
+    stops::types::StopAnswer,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -18,7 +20,7 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, CellWord};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
-use ryo_tree::tree_read::types::Presence;
+
 use std::ops::Index;
 
 #[test]
@@ -39,35 +41,38 @@ fn symbol_set_contains_handles_linear_and_binary_search_paths() {
         blocks: blocks.into(),
     };
     assert_eq!(
-        symbol_set_contains(&set, CellWord::from(1_u64)),
-        Presence::Present
+        MembershipHit::from((&set, CellWord::from(1_u64))),
+        MembershipHit::Present
     );
     assert_eq!(
-        symbol_set_contains(&set, CellWord::from(1024_u64)),
-        Presence::Present
+        MembershipHit::from((&set, CellWord::from(1024_u64))),
+        MembershipHit::Present
     );
     assert_eq!(
-        symbol_set_contains(&set, CellWord::from(2_u64)),
-        Presence::Absent
+        MembershipHit::from((&set, CellWord::from(2_u64))),
+        MembershipHit::Absent
     );
     assert_eq!(
-        symbol_set_contains(&set, CellWord::from(9999_u64)),
-        Presence::Absent
+        MembershipHit::from((&set, CellWord::from(9999_u64))),
+        MembershipHit::Absent
     );
 }
 
 #[test]
 fn physical_column_maps_projected_and_identity_columns() {
     assert_eq!(
-        physical_column(&[], ColumnNumber::from(3_u32)),
+        Option::<ColumnNumber>::from(Projection(&[], ColumnNumber::from(3_u32))),
         Some(ColumnNumber::from(3_u32))
     );
     let projected = [ColumnNumber::from(1_u32), ColumnNumber::from(3_u32)];
     assert_eq!(
-        physical_column(&projected, ColumnNumber::from(1_u32)),
+        Option::<ColumnNumber>::from(Projection(&projected, ColumnNumber::from(1_u32))),
         Some(ColumnNumber::from(3_u32))
     );
-    assert_eq!(physical_column(&projected, ColumnNumber::from(2_u32)), None);
+    assert_eq!(
+        Option::<ColumnNumber>::from(Projection(&projected, ColumnNumber::from(2_u32))),
+        None
+    );
 }
 
 #[test]
@@ -97,43 +102,77 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
     work.input.grammar_kinds = TestTable::vocabulary([7.into()]);
     work.input.extent = NativeExtent::Whole;
     let kit = Recorder::default();
-    let stops = StopsService::new(
-        FunctionItems,
-        crate::builder::prefix(kit.clone(), &work.input.tree),
-        crate::builder::globs(&kit),
-        kit.clone(),
-    );
     let node = Index::index(work.plan.as_ref(), work.node);
-    let kind = |word: u64| {
-        Box::new(Scalar::Compare(
-            Comparator::Equal,
-            Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Symbol)),
-            Box::new(Scalar::Value(CellKind::Symbol, word.into())),
-        ))
-    };
-    let evaluate = |test: &Scalar, inputs: &Inputs<_>| {
-        stops.excludes_kinds(&work.plan, work.worker.frame(), node, inputs, test)
-    };
-    assert_eq!(
-        evaluate(&Scalar::Or(kind(8), kind(7)), &work.input),
-        StopAnswer::Proceed
-    );
-    assert_eq!(
-        evaluate(&Scalar::And(kind(7), kind(8)), &work.input),
-        StopAnswer::Empty
-    );
-    assert_eq!(
-        evaluate(&Scalar::Or(kind(8), kind(9)), &work.input),
-        StopAnswer::Empty
+    let buffers = work.worker.frame();
+    check(
+        &super::factory::new(&kit, buffers, &work.input),
+        &work.plan,
+        node,
     );
     work.input.grammar_kinds = TestTable::vocabulary([]);
-    assert_eq!(evaluate(&kind(8), &work.input), StopAnswer::Proceed);
+    let missing = kind(8);
+    assert_eq!(
+        super::factory::new(&kit, buffers, &work.input).excludes_kinds(&work.plan, node, &missing),
+        StopAnswer::Proceed
+    );
     work.input.extent = NativeExtent::Filled;
     work.input.grammar_kinds = TestTable::vocabulary([7.into()]);
-    assert_eq!(evaluate(&kind(8), &work.input), StopAnswer::Proceed);
+    assert_eq!(
+        super::factory::new(&kit, buffers, &work.input).excludes_kinds(&work.plan, node, &missing),
+        StopAnswer::Proceed
+    );
     let snapshot = kit.snapshot().expect("each decision closes");
     let measured = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::stops::concepts::sets::service::excludes_kinds"];
     assert_eq!(measured.calls, 5);
     assert_eq!(measured.outcomes["Proceed"], 3);
     assert_eq!(measured.outcomes["Empty"], 2);
+}
+
+fn kind(word: u64) -> Scalar {
+    Scalar::Compare(
+        Comparator::Equal,
+        Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Symbol)),
+        Box::new(Scalar::Value(CellKind::Symbol, word.into())),
+    )
+}
+
+fn check(service: &impl SetsServicePort, plan: &PreparedProgram, node: &BoundNode) {
+    assert_eq!(
+        service.excludes_kinds(
+            plan,
+            node,
+            &Scalar::Or(Box::new(kind(8)), Box::new(kind(7)))
+        ),
+        StopAnswer::Proceed
+    );
+    assert_eq!(
+        service.excludes_kinds(
+            plan,
+            node,
+            &Scalar::And(Box::new(kind(7)), Box::new(kind(8)))
+        ),
+        StopAnswer::Empty
+    );
+    assert_eq!(
+        service.excludes_kinds(
+            plan,
+            node,
+            &Scalar::Or(Box::new(kind(8)), Box::new(kind(9)))
+        ),
+        StopAnswer::Empty
+    );
+    // A native element source is not an indexed field or a filled provider relation.
+    assert_eq!(
+        service.excludes_facts(plan, node, Some(&kind(8)), None),
+        StopAnswer::Proceed
+    );
+    let empty = Scalar::Member(
+        Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Symbol)),
+        Vec::new(),
+        Membership::Inside,
+    );
+    assert_eq!(
+        service.excludes_facts(plan, node, Some(&empty), None),
+        StopAnswer::Empty
+    );
 }

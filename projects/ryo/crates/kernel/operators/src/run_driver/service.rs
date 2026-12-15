@@ -22,6 +22,7 @@ use crate::run::types::Publication;
 use crate::run::types::RunPhase;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, TableHandle};
 use crate::steps::types::PlanNodeId;
+use crate::stops::concepts::decision::interface::DecisionServicePort as _;
 use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -182,7 +183,8 @@ macro_rules! evaluate_demanded {
             }
             if $self
                 .stops
-                .stopped($program, $node, $buffers, $inputs, $resources)
+                .for_file($buffers, $inputs, $resources)
+                .stopped($program, $node)
                 == StopAnswer::Empty
             {
                 $self
@@ -400,6 +402,7 @@ where
         resources: &mut impl FileResourcesServicePort,
     ) -> StopAnswer {
         self.stops
-            .stopped(program, node, buffers, inputs, resources)
+            .for_file(buffers, inputs, resources)
+            .stopped(program, node)
     }
 }
