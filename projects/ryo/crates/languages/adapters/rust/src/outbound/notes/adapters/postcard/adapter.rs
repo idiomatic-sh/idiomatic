@@ -4,39 +4,42 @@
 use super::schemas::{note_from, write_as};
 use crate::domain::fact_notes::types::Note;
 use crate::outbound::notes::errors::NotesError;
-use crate::outbound::notes::interface::NotesPort;
-use ryo_language::{ByteSlice, Bytes};
+use crate::outbound::notes::interface::NotesOutboundPort;
+use ryo_language::{ByteSlice, Bytes, Instruments};
 
 /// The `postcard` notes adapter.
 #[derive(Debug)]
-pub(crate) struct NotesPostcardAdapter<I> {
+pub(super) struct NotesPostcardAdapter<I> {
     /// Instruments selected by the linked provider.
-    pub(crate) instruments: I,
+    kit: I,
 }
 
-impl<I: ryo_language::Instruments> NotesPort for NotesPostcardAdapter<I> {
+impl<I: Instruments> NotesPostcardAdapter<I> {
+    /// Bind the caller's measuring kit.
+    pub(super) const fn new(kit: I) -> Self {
+        Self { kit }
+    }
+}
+
+impl<I: Instruments> NotesOutboundPort for NotesPostcardAdapter<I> {
     fn write(&self, note: &Note<'_>, out: &mut Bytes) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(NotesPostcardAdapter.write)
-            )));
+        let start = self.kit.enter(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NotesPostcardAdapter.write)
+        )));
         write_as(note, out);
-        self.instruments.leave(start, &[]);
+        self.kit.leave(start, &[]);
     }
 
     fn note_in<'a>(&self, bytes: ByteSlice<'a>) -> Result<Note<'a>, NotesError> {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(NotesPostcardAdapter.note_in)
-            )));
+        let start = self.kit.enter(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NotesPostcardAdapter.note_in)
+        )));
         let result = note_from(bytes);
-        self.instruments.leave(start, &[]);
+        self.kit.leave(start, &[]);
         result
     }
 }

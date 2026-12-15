@@ -1,6 +1,6 @@
 //! What every `job_scheduling` adapter must pass.
 
-use super::super::interface::JobSchedulingPort;
+use super::super::interface::JobSchedulingOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -28,7 +28,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Runs `count` jobs through one implementation, returning each job's turn order.
-pub(crate) fn turns(adapter: &impl JobSchedulingPort, count: u32) -> Vec<u32> {
+pub(crate) fn turns(adapter: &impl JobSchedulingOutboundPort, count: u32) -> Vec<u32> {
     let next = AtomicU32::new(0);
     let items: Vec<u32> = (0..count).collect();
     adapter.run(&items, &|_, _| next.fetch_add(1, Ordering::Relaxed))
@@ -39,7 +39,7 @@ pub(crate) fn turns(adapter: &impl JobSchedulingPort, count: u32) -> Vec<u32> {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl JobSchedulingPort) {
+pub(crate) fn check(adapter: &impl JobSchedulingOutboundPort) {
     run(CASES, Word::Succeeds, |count| {
         let mut ran = turns(adapter, count);
         ran.sort_unstable();

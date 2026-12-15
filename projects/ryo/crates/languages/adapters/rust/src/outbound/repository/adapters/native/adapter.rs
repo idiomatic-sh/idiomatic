@@ -15,23 +15,23 @@ use crate::domain::paths::types::Placement;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
 use crate::domain::rust_targets::types::WrittenPath;
-use crate::outbound::repository::interface::RepositoryPort;
-use ryo_language::RootPath;
+use crate::outbound::repository::interface::RepositoryOutboundPort;
+use ryo_language::{Instruments, RootPath};
 
 /// The `native` repository adapter.
 #[derive(Debug)]
-pub(crate) struct RepositoryNativeAdapter<I> {
+pub(super) struct RepositoryNativeAdapter<I> {
     /// Kit chosen by the provider composition root.
-    instruments: I,
+    kit: I,
     /// The root of the repository, as the run names it.
     root: RootPath,
 }
 
-impl<I> RepositoryNativeAdapter<I> {
+impl<I: Instruments> RepositoryNativeAdapter<I> {
     /// The adapter over the files below `root`.
     #[must_use = "discarding the returned value drops computed data"]
-    pub(crate) const fn new(instruments: I, root: RootPath) -> Self {
-        Self { instruments, root }
+    pub(super) const fn new(kit: I, root: RootPath) -> Self {
+        Self { kit, root }
     }
 
     /// `path` placed under the root, where `path` is relative and may be empty.
@@ -107,9 +107,9 @@ fn read(path: &Path) -> Section<FileText> {
     }
 }
 
-impl<I: ryo_language::Instruments> RepositoryPort for RepositoryNativeAdapter<I> {
+impl<I: Instruments> RepositoryOutboundPort for RepositoryNativeAdapter<I> {
     fn text(&self, path: &RepoPath) -> Section<FileText> {
-        self.instruments.measure(
+        self.kit.measure(
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),

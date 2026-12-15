@@ -10,12 +10,12 @@ use crate::domain::paths::types::Section;
 use crate::domain::paths::{interface::SelectProject as _, service::PathsService};
 use crate::fixtures::contract::{QuietKit, Reading, want_file, want_flag, want_name};
 use crate::inbound::use_cases::project;
-use crate::outbound::conditions::factory::cargo_platform;
+use crate::outbound::conditions::adapters::cargo_platform;
 use crate::outbound::job_scheduling::fixtures::fake::JobSchedulingFake;
-use crate::outbound::manifest::factory::toml;
-use crate::outbound::notes::factory::postcard;
-use crate::outbound::notes::interface::NotesPort as _;
-use crate::outbound::pattern_matching::factory::globset;
+use crate::outbound::manifest::adapters::toml;
+use crate::outbound::notes::adapters::postcard;
+use crate::outbound::notes::interface::NotesOutboundPort as _;
+use crate::outbound::pattern_matching::adapters::globset;
 use crate::outbound::repository::fixtures::fake::RepositoryFake;
 use crate::types::RustProjectInputs;
 use ryo_language::ProjectInputsServicePort as _;
@@ -60,7 +60,8 @@ pub(crate) fn patched() -> Vec<(&'static str, &'static str)> {
 /// The notes of `facts`, written as the parse writes them.
 pub(crate) fn encode(facts: &ModuleFacts) -> ryo_language::Bytes {
     let mut out = ryo_language::Bytes::default();
-    postcard(QuietKit).write(&FactNotesService::new(QuietKit).note_of(facts), &mut out);
+    postcard::factory::new(QuietKit)
+        .write(&FactNotesService::new(QuietKit).note_of(facts), &mut out);
     out
 }
 
@@ -312,14 +313,14 @@ pub(crate) fn use_case_with_listing(
                 QuietKit,
                 ryo_language::factory::new(QuietKit).files(),
             ),
-            manifest: toml(QuietKit),
+            manifest: toml::factory::new(QuietKit),
             open_repository: move |_: &RootPath| RepositoryFake {
                 files: files.clone(),
             },
-            matching: globset(QuietKit),
+            matching: globset::factory::new(QuietKit),
             scheduler: JobSchedulingFake,
-            conditions: cargo_platform(QuietKit),
-            notes: postcard(QuietKit),
+            conditions: cargo_platform::factory::new(QuietKit),
+            notes: postcard::factory::new(QuietKit),
             instruments: QuietKit,
         },
         listing,

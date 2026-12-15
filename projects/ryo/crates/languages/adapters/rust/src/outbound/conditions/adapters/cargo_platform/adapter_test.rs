@@ -3,9 +3,8 @@
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::rust_targets::types::Platform;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::conditions::factory::cargo_platform;
 use crate::outbound::conditions::fixtures::contract::check;
-use crate::outbound::conditions::interface::ConditionsPort as _;
+use crate::outbound::conditions::interface::ConditionsOutboundPort as _;
 
 /// The platform as a manifest writes it.
 type Input = &'static str;
@@ -31,11 +30,27 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(platform: Input) -> Value {
     // The answer is leaked: a row compares it with text that lives for the whole run.
-    Box::leak(cargo_platform(QuietKit).show(&Platform(platform.into())).0)
+    Box::leak(
+        super::factory::new(QuietKit)
+            .show(&Platform(platform.into()))
+            .0,
+    )
 }
 
 #[test]
 fn succeeds() {
-    check(&cargo_platform(QuietKit));
+    check(&super::factory::new(QuietKit));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+#[test]
+fn factory_uses_the_callers_recorder() {
+    let point = ryo_replay::PointProbe::new(
+        "ryo_rust::outbound::conditions::adapters::cargo_platform::adapter::ConditionsCargoPlatformAdapter.show",
+    );
+    let adapter = super::factory::new(point.worker());
+    let answer = point
+        .verify_once(|| adapter.show(&Platform("cfg( unix )".into())))
+        .expect("one measured show");
+    assert_eq!(&*answer.0, "cfg(unix)");
 }

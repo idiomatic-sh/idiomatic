@@ -4,18 +4,26 @@ use std::str::FromStr as _;
 
 use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::rust_targets::types::Platform;
-use crate::outbound::conditions::interface::ConditionsPort;
+use crate::outbound::conditions::interface::ConditionsOutboundPort;
+use ryo_language::Instruments;
 
 /// The `cargo-platform` conditions adapter.
 #[derive(Debug)]
-pub(crate) struct ConditionsCargoPlatformAdapter<I> {
+pub(super) struct ConditionsCargoPlatformAdapter<I> {
     /// Kit chosen by the provider composition root.
-    pub(crate) instruments: I,
+    kit: I,
 }
 
-impl<I: ryo_language::Instruments> ConditionsPort for ConditionsCargoPlatformAdapter<I> {
+impl<I: Instruments> ConditionsCargoPlatformAdapter<I> {
+    /// Bind the caller's measuring kit.
+    pub(super) const fn new(kit: I) -> Self {
+        Self { kit }
+    }
+}
+
+impl<I: Instruments> ConditionsOutboundPort for ConditionsCargoPlatformAdapter<I> {
     fn show(&self, platform: &Platform) -> PlatformCondition {
-        self.instruments.measure(
+        self.kit.measure(
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),

@@ -8,12 +8,12 @@ use crate::domain::manifests::interface::ManifestsServicePort;
 use crate::domain::package_index::interface::PackageIndex;
 use crate::domain::packages::interface::ReadPackages;
 use crate::domain::paths::interface::SelectProject;
-use crate::outbound::conditions::interface::ConditionsPort;
-use crate::outbound::job_scheduling::interface::JobSchedulingPort;
-use crate::outbound::manifest::interface::ManifestPort;
-use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::pattern_matching::interface::PatternMatchingPort;
-use crate::outbound::repository::interface::RepositoryPort;
+use crate::outbound::conditions::interface::ConditionsOutboundPort;
+use crate::outbound::job_scheduling::interface::JobSchedulingOutboundPort;
+use crate::outbound::manifest::interface::ManifestOutboundPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
+use crate::outbound::pattern_matching::interface::PatternMatchingOutboundPort;
+use crate::outbound::repository::interface::RepositoryOutboundPort;
 use crate::types::RustProjectInputs;
 use ryo_language::{Instruments, RootPath};
 
@@ -75,14 +75,14 @@ where
     Context: ryo_language::ProjectContextServicePort + Send + Sync,
     Merger: MergeLinks + Send + Sync,
     Roles: ManifestsServicePort + Send + Sync,
-    Manifest: ManifestPort,
-    Matching: PatternMatchingPort,
-    Scheduler: JobSchedulingPort,
-    Conditions: ConditionsPort,
-    Notes: NotesPort,
+    Manifest: ManifestOutboundPort,
+    Matching: PatternMatchingOutboundPort,
+    Scheduler: JobSchedulingOutboundPort,
+    Conditions: ConditionsOutboundPort,
+    Notes: NotesOutboundPort,
     Kit: Instruments,
     Open: Fn(&RootPath) -> Repo + Send + Sync,
-    Repo: RepositoryPort,
+    Repo: RepositoryOutboundPort,
 {
     type ManifestRoles = Roles;
     type Manifest = Manifest;
@@ -100,7 +100,7 @@ where
         &self.manifest
     }
 
-    fn open_repository(&self, root: &RootPath) -> impl RepositoryPort {
+    fn open_repository(&self, root: &RootPath) -> impl RepositoryOutboundPort {
         (self.open_repository)(root)
     }
 

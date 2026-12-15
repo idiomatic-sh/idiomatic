@@ -5,16 +5,24 @@ use crate::domain::paths::types::EntryName;
 use crate::domain::paths::types::Matching;
 use crate::domain::rust_targets::types::Pattern;
 use crate::outbound::pattern_matching::errors::PatternMatchingError;
-use crate::outbound::pattern_matching::interface::PatternMatchingPort;
+use crate::outbound::pattern_matching::interface::PatternMatchingOutboundPort;
+use ryo_language::Instruments;
 
 /// The `globset` matching adapter.
 #[derive(Debug)]
-pub(crate) struct PatternMatchingGlobsetAdapter<I> {
+pub(super) struct PatternMatchingGlobsetAdapter<I> {
     /// Kit chosen by the provider composition root.
-    pub(crate) instruments: I,
+    kit: I,
 }
 
-impl<I: ryo_language::Instruments> PatternMatchingPort for PatternMatchingGlobsetAdapter<I> {
+impl<I: Instruments> PatternMatchingGlobsetAdapter<I> {
+    /// Bind the caller's measuring kit.
+    pub(super) const fn new(kit: I) -> Self {
+        Self { kit }
+    }
+}
+
+impl<I: Instruments> PatternMatchingOutboundPort for PatternMatchingGlobsetAdapter<I> {
     fn matches(
         &self,
         pattern: &Pattern,
@@ -34,7 +42,7 @@ impl<I: ryo_language::Instruments> PatternMatchingPort for PatternMatchingGlobse
         pattern: &Pattern,
         names: &[&EntryName],
     ) -> Result<Vec<Matching>, PatternMatchingError> {
-        self.instruments.measure(
+        self.kit.measure(
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),

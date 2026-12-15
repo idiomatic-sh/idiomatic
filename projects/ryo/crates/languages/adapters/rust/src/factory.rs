@@ -30,12 +30,6 @@ use crate::inbound::use_cases::walk::readers::fills::{
 };
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::conditions::factory::cargo_platform;
-use crate::outbound::job_scheduling::factory::rayon as job_scheduler;
-use crate::outbound::manifest::factory::toml;
-use crate::outbound::notes::factory::postcard;
-use crate::outbound::pattern_matching::factory::globset;
-use crate::outbound::repository::factory::native;
 use crate::types::{RustProjectInputs, RustSyntaxInputs};
 use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::{Instruments, ProjectInputsServicePort as _, RootPath};
@@ -411,7 +405,7 @@ where
                 elements,
                 decoded,
             ),
-            codec: postcard(instruments.clone()),
+            codec: crate::outbound::notes::adapters::postcard::factory::new(instruments.clone()),
         },
         instruments,
     })
@@ -434,7 +428,12 @@ where
     let repository_kit = instruments.clone();
     project::factory::new(
         RustProjectInputs {
-            open_repository: move |root: &RootPath| native(repository_kit.clone(), root.clone()),
+            open_repository: move |root: &RootPath| {
+                crate::outbound::repository::adapters::native::factory::new(
+                    repository_kit.clone(),
+                    root.clone(),
+                )
+            },
             indexer: package_index(instruments.clone()),
             selector: CargoSelection::new(instruments.clone()),
             paths: PathsService,
@@ -447,11 +446,17 @@ where
                 instruments.clone(),
                 dependencies.files,
             ),
-            manifest: toml(instruments.clone()),
-            matching: globset(instruments.clone()),
-            scheduler: job_scheduler(instruments.clone()),
-            conditions: cargo_platform(instruments.clone()),
-            notes: postcard(instruments.clone()),
+            manifest: crate::outbound::manifest::adapters::toml::factory::new(instruments.clone()),
+            matching: crate::outbound::pattern_matching::adapters::globset::factory::new(
+                instruments.clone(),
+            ),
+            scheduler: crate::outbound::job_scheduling::adapters::rayon::factory::new(
+                instruments.clone(),
+            ),
+            conditions: crate::outbound::conditions::adapters::cargo_platform::factory::new(
+                instruments.clone(),
+            ),
+            notes: crate::outbound::notes::adapters::postcard::factory::new(instruments.clone()),
             instruments,
         },
         listing,

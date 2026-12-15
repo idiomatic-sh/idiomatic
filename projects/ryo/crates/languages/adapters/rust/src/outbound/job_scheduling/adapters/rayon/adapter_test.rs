@@ -2,9 +2,8 @@
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::job_scheduling::factory::rayon as scheduler;
 use crate::outbound::job_scheduling::fixtures::contract::check;
-use crate::outbound::job_scheduling::interface::JobSchedulingPort as _;
+use crate::outbound::job_scheduling::interface::JobSchedulingOutboundPort as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What a row of the cases asks of the adapter: how many threads the pool it is called inside has.
@@ -29,7 +28,7 @@ fn subject(threads: Input) -> Value {
     };
     let inside = AtomicBool::new(true);
     let items: Vec<u32> = (0..16_u32).collect();
-    let adapter = scheduler(QuietKit);
+    let adapter = super::factory::new(QuietKit);
     let results = pool.install(|| {
         adapter.run(&items, &|index, item| {
             if rayon::current_thread_index().is_none_or(|worker| worker >= threads) {
@@ -43,6 +42,18 @@ fn subject(threads: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    check(&scheduler(QuietKit));
+    check(&super::factory::new(QuietKit));
     run(CASES, Word::Succeeds, |threads| Ok(subject(threads)));
+}
+
+#[test]
+fn factory_uses_the_callers_recorder() {
+    let point = ryo_replay::PointProbe::new(
+        "ryo_rust::outbound::job_scheduling::adapters::rayon::adapter::JobSchedulingRayonAdapter.run",
+    );
+    let adapter = super::factory::new(point.worker());
+    let answer = point
+        .verify_once(|| adapter.run(&[7_usize, 2, 5], &|at, n| usize::from(at) + n))
+        .expect("one measured run");
+    assert_eq!(answer, [7, 3, 7]);
 }

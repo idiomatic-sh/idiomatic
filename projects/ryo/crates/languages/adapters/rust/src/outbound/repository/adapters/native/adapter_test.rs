@@ -1,7 +1,6 @@
 //! The `native` adapter of the repository port: the port's contract rows run through it, over files written for the purpose, then the
 //! cases specific to it.
 
-use super::adapter::RepositoryNativeAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
@@ -9,9 +8,8 @@ use crate::domain::paths::service::PathsService;
 use crate::domain::paths::types::{Height, Placement, RepoPath};
 use crate::domain::rust_targets::types::WrittenPath;
 use crate::outbound::repository::errors::RepositoryError;
-use crate::outbound::repository::factory::native;
 use crate::outbound::repository::fixtures::contract::{FILES, check};
-use crate::outbound::repository::interface::RepositoryPort as _;
+use crate::outbound::repository::interface::RepositoryOutboundPort as _;
 use ryo_language::RootPath;
 
 /// What a row of the cases asks of the files.
@@ -58,7 +56,7 @@ fn written() -> tempfile::TempDir {
 
 fn subject(scenario: Input) -> Value {
     let root = written();
-    let adapter = RepositoryNativeAdapter::new(
+    let adapter = super::factory::new(
         crate::fixtures::contract::QuietKit,
         RootPath::from(root.path().to_string_lossy().into_owned()),
     );
@@ -137,9 +135,25 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     let root = written();
-    check(&native(
+    check(&super::factory::new(
         crate::fixtures::contract::QuietKit,
         RootPath::from(root.path().to_string_lossy().into_owned()),
     ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+#[test]
+fn factory_uses_the_callers_recorder() {
+    let root = written();
+    let point = ryo_replay::PointProbe::new(
+        "ryo_rust::outbound::repository::adapters::native::adapter::RepositoryNativeAdapter.text",
+    );
+    let adapter = super::factory::new(
+        point.worker(),
+        RootPath::from(root.path().join("app").to_string_lossy().into_owned()),
+    );
+    let answer = point
+        .verify_once(|| adapter.text(&RepoPath("marker".into())))
+        .expect("one measured text");
+    assert_eq!(PathsService.present(answer).as_deref(), Some("app"));
 }

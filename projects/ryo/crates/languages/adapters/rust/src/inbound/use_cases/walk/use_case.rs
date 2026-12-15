@@ -27,7 +27,7 @@ use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VAL
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::{Kind, Leaf, ParserScratch};
 use crate::domain::tokens::types::Token;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::types::RustPoint;
 use ryo_language::author::concepts::builders::service::TableBuilderService;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
@@ -344,7 +344,7 @@ where
     H: FillsServicePort<I>,
     M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     I: Instruments,
 {
     type Scratch = RustScratch;
@@ -531,7 +531,7 @@ where
     H: FillsServicePort<I>,
     M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     I: Instruments,
     V: ParsedVisitServicePort<
         WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A>>,
@@ -661,7 +661,7 @@ where
     H: FillsServicePort<I>,
     M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
     S: Send + Sync + 'static,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     I: Instruments,
 {
     type Instruments = I;

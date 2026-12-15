@@ -6,9 +6,8 @@ use crate::domain::paths::types::Matching;
 use crate::domain::rust_targets::types::Pattern;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::pattern_matching::errors::PatternMatchingError;
-use crate::outbound::pattern_matching::factory::globset;
 use crate::outbound::pattern_matching::fixtures::contract::check;
-use crate::outbound::pattern_matching::interface::PatternMatchingPort as _;
+use crate::outbound::pattern_matching::interface::PatternMatchingOutboundPort as _;
 
 /// The pattern, and the path it is tried on.
 type Input = (&'static str, &'static str);
@@ -44,16 +43,33 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((pattern, text): Input) -> Result<Value, Failure> {
-    globset(QuietKit).matches(&Pattern(pattern.into()), &EntryName(text.into()))
+    super::factory::new(QuietKit).matches(&Pattern(pattern.into()), &EntryName(text.into()))
 }
 
 #[test]
 fn succeeds() {
-    check(&globset(QuietKit));
+    check(&super::factory::new(QuietKit));
     run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
     run(CASES, Word::Refuses, subject);
+}
+
+#[test]
+fn factory_uses_the_callers_recorder() {
+    let point = ryo_replay::PointProbe::new(
+        "ryo_rust::outbound::pattern_matching::adapters::globset::adapter::PatternMatchingGlobsetAdapter.match_batch",
+    );
+    let adapter = super::factory::new(point.worker());
+    let answer = point
+        .verify_once(|| {
+            adapter.match_batch(
+                &Pattern("lib/*".into()),
+                &[&EntryName("lib/a".into()), &EntryName("lib/a/b".into())],
+            )
+        })
+        .expect("one measured match_batch");
+    assert_eq!(answer, Ok(vec![Matching::Matches, Matching::Differs]));
 }

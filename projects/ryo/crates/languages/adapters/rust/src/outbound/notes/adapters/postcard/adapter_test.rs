@@ -4,7 +4,6 @@
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
-use crate::outbound::notes::factory::postcard;
 
 use crate::domain::fact_notes::types::Naming;
 use crate::domain::module_tree::types::{
@@ -15,7 +14,7 @@ use crate::domain::paths::types::Section;
 use crate::domain::rust_targets::types::WrittenPath;
 use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::fixtures::contract::check;
-use crate::outbound::notes::interface::NotesPort as _;
+use crate::outbound::notes::interface::NotesOutboundPort as _;
 use ryo_language::{Bytes, Offset};
 
 /// A scenario: what is done with the notes, shown.
@@ -76,7 +75,7 @@ fn written(segments: &[&str], enclosing: &[&str], place: (u32, u32)) -> WrittenP
 
 fn written_bytes(facts: &ModuleFacts) -> Bytes {
     let mut out = Bytes::default();
-    postcard(crate::fixtures::contract::QuietKit).write(
+    super::factory::new(crate::fixtures::contract::QuietKit).write(
         &FactNotesService::new(crate::fixtures::contract::QuietKit).note_of(facts),
         &mut out,
     );
@@ -85,7 +84,7 @@ fn written_bytes(facts: &ModuleFacts) -> Bytes {
 
 fn read_back() -> Result<String, NotesError> {
     let bytes = written_bytes(&facts());
-    let note = postcard(crate::fixtures::contract::QuietKit).note_in(bytes.as_slice());
+    let note = super::factory::new(crate::fixtures::contract::QuietKit).note_in(bytes.as_slice());
     note.map(|each| {
         (FactNotesService::new(crate::fixtures::contract::QuietKit)
             .facts_of(&each, &|_| Naming::Known)
@@ -97,7 +96,7 @@ fn read_back() -> Result<String, NotesError> {
 fn cut_short() -> Result<String, NotesError> {
     let mut raw = Vec::<u8>::from(written_bytes(&facts()));
     raw.truncate(raw.len().saturating_sub(1));
-    postcard(crate::fixtures::contract::QuietKit)
+    super::factory::new(crate::fixtures::contract::QuietKit)
         .note_in(ryo_language::ByteSlice::from(raw.as_slice()))
         .map(|_| String::new())
 }
@@ -107,7 +106,7 @@ fn trailing() -> Result<String, NotesError> {
     let mut raw = Vec::<u8>::from(bytes);
     raw.push(0);
     let extended = Bytes::from(raw);
-    postcard(crate::fixtures::contract::QuietKit)
+    super::factory::new(crate::fixtures::contract::QuietKit)
         .note_in(extended.as_slice())
         .map(|_| String::new())
 }
@@ -163,7 +162,34 @@ fn subject(shown: String) -> Value {
 
 #[test]
 fn succeeds() {
-    check(&postcard(crate::fixtures::contract::QuietKit));
+    check(&super::factory::new(crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, |input| input().map(subject));
     run(CASES, Word::Refuses, |input| input().map(subject));
+}
+
+#[test]
+fn factory_uses_the_callers_recorder() {
+    use crate::domain::fact_notes::types::{Note, NoteFlag};
+    let note = Note {
+        clean: NoteFlag(true),
+        declared: Vec::new(),
+        written: Vec::new(),
+    };
+    let mut bytes = Bytes::from(vec![9; 5]);
+    let point = ryo_replay::PointProbe::new(
+        "ryo_rust::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.write",
+    );
+    let adapter = super::factory::new(point.worker());
+    point
+        .verify_once(|| adapter.write(&note, &mut bytes))
+        .expect("one measured write");
+    assert_eq!(<&[u8]>::from(bytes.as_slice()), &[1, 0, 0]);
+    let read = ryo_replay::PointProbe::new(
+        "ryo_rust::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in",
+    );
+    let decoder = super::factory::new(read.worker());
+    let answer = read
+        .verify_once(|| decoder.note_in(bytes.as_slice()))
+        .expect("one measured read");
+    assert_eq!(answer, Ok(note));
 }

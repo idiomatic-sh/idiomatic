@@ -29,13 +29,13 @@ use crate::domain::paths::types::{
 };
 use crate::domain::rust_targets::types::Manifest as TargetManifest;
 use crate::domain::workspaces::types::{Looking, Reason, WorkspaceConfiguration};
-use crate::outbound::conditions::interface::ConditionsPort;
-use crate::outbound::job_scheduling::interface::JobSchedulingPort;
-use crate::outbound::manifest::interface::ManifestPort;
+use crate::outbound::conditions::interface::ConditionsOutboundPort;
+use crate::outbound::job_scheduling::interface::JobSchedulingOutboundPort;
+use crate::outbound::manifest::interface::ManifestOutboundPort;
 use crate::outbound::notes::errors::NotesError;
-use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::pattern_matching::interface::PatternMatchingPort;
-use crate::outbound::repository::interface::RepositoryPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
+use crate::outbound::pattern_matching::interface::PatternMatchingOutboundPort;
+use crate::outbound::repository::interface::RepositoryOutboundPort;
 use crate::types::RustManifests;
 use crate::types::RustPoint;
 use ryo_language::project::interface::ProjectUseCase;
@@ -97,15 +97,15 @@ pub(crate) trait ProjectPorts: Send + Sync {
     fn context(&self) -> &Self::Context;
 
     /// Cargo manifest parser adapter.
-    type Manifest: ManifestPort;
+    type Manifest: ManifestOutboundPort;
     /// Workspace glob matcher adapter.
-    type Matching: PatternMatchingPort;
+    type Matching: PatternMatchingOutboundPort;
     /// Parallel job scheduler running on the caller's pool.
-    type Scheduler: JobSchedulingPort;
+    type Scheduler: JobSchedulingOutboundPort;
     /// Platform `cfg(...)` evaluator adapter.
-    type Conditions: ConditionsPort;
+    type Conditions: ConditionsOutboundPort;
     /// Per-file note codec adapter.
-    type Notes: NotesPort;
+    type Notes: NotesOutboundPort;
     /// Builds the file and package ownership index before linking.
     type Indexer: PackageIndex;
     /// Selects project work from the supplied manifest paths and requested relations.
@@ -121,7 +121,7 @@ pub(crate) trait ProjectPorts: Send + Sync {
     fn manifest(&self) -> &Self::Manifest;
 
     /// Opens the repository adapter rooted at `root`.
-    fn open_repository(&self, root: &RootPath) -> impl RepositoryPort;
+    fn open_repository(&self, root: &RootPath) -> impl RepositoryOutboundPort;
 
     /// Borrows the glob matcher adapter.
     fn matching(&self) -> &Self::Matching;
@@ -399,7 +399,7 @@ struct CargoConfigurations<'a, R, M, P> {
     refused: Vec<PackageRefusal>,
 }
 
-impl<R: RepositoryPort, M: ManifestPort, P: crate::domain::paths::interface::Paths>
+impl<R: RepositoryOutboundPort, M: ManifestOutboundPort, P: crate::domain::paths::interface::Paths>
     CargoConfigurations<'_, R, M, P>
 {
     /// Read configurations from the nearest directory upward. At each level Cargo prefers

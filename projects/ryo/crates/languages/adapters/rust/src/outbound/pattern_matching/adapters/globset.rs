@@ -1,8 +1,9 @@
 //! The matching port, implemented with `globset`.
 
-pub(crate) mod adapter;
-pub(crate) mod schemas;
-pub(crate) mod types;
+mod adapter;
+pub(crate) mod factory;
+mod schemas;
+mod types;
 
 #[cfg(test)]
 mod adapter_test;

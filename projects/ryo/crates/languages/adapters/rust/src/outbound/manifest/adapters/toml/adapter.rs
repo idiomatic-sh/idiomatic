@@ -5,18 +5,26 @@ use crate::domain::paths::types::FileText;
 use crate::domain::rust_targets::types::Config;
 use crate::domain::rust_targets::types::Manifest;
 use crate::outbound::manifest::errors::ManifestError;
-use crate::outbound::manifest::interface::ManifestPort;
+use crate::outbound::manifest::interface::ManifestOutboundPort;
+use ryo_language::Instruments;
 
 /// The `toml` manifest adapter.
 #[derive(Debug)]
-pub(crate) struct ManifestTomlAdapter<I> {
+pub(super) struct ManifestTomlAdapter<I> {
     /// Kit chosen by the provider composition root.
-    pub(crate) instruments: I,
+    kit: I,
 }
 
-impl<I: ryo_language::Instruments> ManifestPort for ManifestTomlAdapter<I> {
+impl<I: Instruments> ManifestTomlAdapter<I> {
+    /// Bind the caller's measuring kit.
+    pub(super) const fn new(kit: I) -> Self {
+        Self { kit }
+    }
+}
+
+impl<I: Instruments> ManifestOutboundPort for ManifestTomlAdapter<I> {
     fn read(&self, text: &FileText) -> Result<Manifest, ManifestError> {
-        self.instruments.measure(
+        self.kit.measure(
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),

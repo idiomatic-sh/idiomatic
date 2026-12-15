@@ -1,11 +1,10 @@
 //! The `toml` adapter of the manifest port: the port's contract rows run through it, then the cases specific to it.
 
-use super::adapter::ManifestTomlAdapter;
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::paths::types::FileText;
 use crate::outbound::manifest::errors::ManifestError;
 use crate::outbound::manifest::fixtures::contract::{check, shown};
-use crate::outbound::manifest::interface::ManifestPort as _;
+use crate::outbound::manifest::interface::ManifestOutboundPort as _;
 
 /// The text of a manifest.
 type Input = &'static str;
@@ -64,22 +63,30 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(text: Input) -> Result<Value, Failure> {
-    ManifestTomlAdapter {
-        instruments: crate::fixtures::contract::QuietKit,
-    }
-    .read(&FileText(text.into()))
-    .map(|manifest| shown(&manifest))
+    super::factory::new(crate::fixtures::contract::QuietKit)
+        .read(&FileText(text.into()))
+        .map(|manifest| shown(&manifest))
 }
 
 #[test]
 fn succeeds() {
-    check(&ManifestTomlAdapter {
-        instruments: crate::fixtures::contract::QuietKit,
-    });
+    check(&super::factory::new(crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
     run(CASES, Word::Refuses, subject);
+}
+
+#[test]
+fn factory_uses_the_callers_recorder() {
+    let point = ryo_replay::PointProbe::new(
+        "ryo_rust::outbound::manifest::adapters::toml::adapter::ManifestTomlAdapter.read",
+    );
+    let adapter = super::factory::new(point.worker());
+    let answer = point
+        .verify_once(|| adapter.read(&FileText("[package]\nname = \"demo\"\n".into())))
+        .expect("one measured read");
+    assert_eq!(shown(&answer.expect("package manifest")), "package demo");
 }

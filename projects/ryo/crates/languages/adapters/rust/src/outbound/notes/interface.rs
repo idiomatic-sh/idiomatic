@@ -6,7 +6,7 @@ use crate::domain::fact_notes::types::Note;
 use ryo_language::{ByteSlice, Bytes};
 
 /// What every `notes` adapter implements.
-pub(crate) trait NotesPort: Send + Sync {
+pub(crate) trait NotesOutboundPort: Send + Sync {
     /// Writes `note` into `out`, in place of what it held.
     fn write(&self, note: &Note<'_>, out: &mut Bytes);
 
