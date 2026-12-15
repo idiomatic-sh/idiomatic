@@ -24,9 +24,10 @@ use super::types::{
     ByteSlice, CheckedNames, FilePath, ManifestName, ObservedEntries, ObservedEntryState,
     PrimaryFileRole, SourcePath,
 };
+#[cfg(feature = "testing")]
+use crate::FrozenDictionary;
 use crate::{
-    Dictionaries as _, FrozenDictionary, ProjectInputsServicePort as _, Shapes as _,
-    ShapesServicePort as _,
+    Dictionaries as _, ProjectInputsServicePort as _, Shapes as _, ShapesServicePort as _,
 };
 use instrumentation::Off;
 use ryo_relations::terms::types::Symbol;

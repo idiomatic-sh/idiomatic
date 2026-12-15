@@ -4,7 +4,6 @@
 
 use ryo_language::BaseRoles;
 use ryo_language::BuildersService;
-use ryo_language::DecodedService;
 use ryo_language::DiagnosticRowsService;
 use ryo_language::ElementReadsService;
 use ryo_language::ExpansionMarksService;
@@ -239,7 +238,7 @@ where
         ryo_go::factory::new(kit.clone(), selected, words, &mut registrar)?
     };
     let linked_html = {
-        let roles = |observer| BaseRoles {
+        let roles = |observer: I| BaseRoles {
             links: TargetsService,
             base: TargetResolutionService::owned(observer),
         };
@@ -248,7 +247,7 @@ where
         ryo_html::factory::new(kit.clone(), selected, words, &mut registrar)?
     };
     let linked_json = {
-        let roles = |_| DecodedService;
+        let roles = |observer: I| ryo_language::factory::new(observer).decoded();
         let words = dictionary();
         let selected = Selection::new(inputs(), words.clone(), text, diag, roles).bind();
         ryo_json::factory::new(kit.clone(), selected, words, &mut registrar)?
@@ -266,9 +265,9 @@ where
         ryo_python::factory::new(kit.clone(), selected, words, &mut registrar)?
     };
     let linked_rust = {
-        let roles = |observer| ExpansionRoles {
+        let roles = |observer: I| ExpansionRoles {
             elements: ElementReadsService,
-            decoded: DecodedService,
+            decoded: ryo_language::factory::new(observer.clone()).decoded(),
             symbols: SymbolTableService,
             names: NamesService,
             builders: BuildersService,

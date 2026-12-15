@@ -268,13 +268,12 @@ fn registration(
         }",
         ),
         "go" => (&["ryo_language::TermsService"], "TermsService"),
-        "json" => (&["ryo_language::DecodedService"], "DecodedService"),
+        "json" => (&[], "ryo_language::factory::new(observer).decoded()"),
         "markdown" => (&["ryo_language::TargetsService"], "TargetsService"),
         "python" => (&["ryo_python::settings::Settings"], "Settings::default()"),
         "rust" => (
             &[
                 "ryo_language::BuildersService",
-                "ryo_language::DecodedService",
                 "ryo_language::ElementReadsService",
                 "ryo_language::ExpansionMarksService",
                 "ryo_language::ExpansionRoles",
@@ -283,7 +282,7 @@ fn registration(
             ],
             "ExpansionRoles {
             elements: ElementReadsService,
-            decoded: DecodedService,
+            decoded: ryo_language::factory::new(observer.clone()).decoded(),
             symbols: SymbolTableService,
             names: NamesService,
             builders: BuildersService,
@@ -323,8 +322,8 @@ fn registration(
     };
     let own_source = matches!(name, "python" | "rust");
     let own_diagnostics = name == "rust";
-    let observer = if matches!(name, "rust" | "html") {
-        "observer"
+    let observer = if matches!(name, "rust" | "html" | "json") {
+        "observer: I"
     } else {
         "_"
     };
