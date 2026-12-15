@@ -270,9 +270,9 @@ impl Instruments for FullPopCounter {
     type Start = ();
     fn enter(&self, point: PointName) -> Self::Start {
         if point == StorePoint::PopulationFull.into() {
-            assert!(
-                std::path::Path::new(std::panic::Location::caller().file())
-                    .ends_with("population/service.rs"),
+            assert_eq!(
+                std::path::Path::new(std::panic::Location::caller().file()),
+                std::path::Path::new(file!()).with_file_name("service.rs"),
                 "the materialization clock must originate at the population owner"
             );
             let _prev = self.0.fetch_add(1, Ordering::Relaxed);
