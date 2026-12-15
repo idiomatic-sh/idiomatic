@@ -1,16 +1,12 @@
 //! Assemble the JSON vocabulary and convert between grammar and tree codes.
 
-use super::types::{Field, Kind, Valueness};
-use crate::domain::extras::types::Extra;
-use crate::domain::nodes::types::Node;
-use crate::domain::tokens::types::Token;
-use ryo_language::FieldCode;
+use super::types::{Field, kind_name, kind_of, kinds};
 use ryo_language::NameText;
 use ryo_language::walk::interface::SyntaxServicePort;
 use ryo_language::{ByteSlice, FileColumns, FileId, Instruments, NodeId, Position};
 use strum::IntoEnumIterator as _;
 
-ryo_language::kinds!(pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
+ryo_language::kinds!(@names pub(super));
 
 /// Builds the ordered names under the registering worker's instruments.
 #[derive(Clone)]
@@ -97,65 +93,5 @@ impl<Q: ryo_language::TreeLookup, I: Instruments, C: ryo_language::Cells> Syntax
             fields: ryo_language::FieldNames(Field::iter().map(NameText::from).collect()),
             fixed: ryo_language::FixedNames(Vec::new()),
         }
-    }
-}
-
-impl From<Kind> for ryo_language::KindBits {
-    fn from(kind: Kind) -> Self {
-        kind_bits(kind)
-    }
-}
-
-impl From<ryo_language::KindBits> for Kind {
-    fn from(bits: ryo_language::KindBits) -> Self {
-        kind_of(bits)
-    }
-}
-
-impl From<Kind> for NameText<'static> {
-    fn from(kind: Kind) -> Self {
-        kind_name(kind)
-    }
-}
-
-impl From<Kind> for Valueness {
-    fn from(kind: Kind) -> Self {
-        match kind {
-            Kind::Token(
-                Token::String | Token::Number | Token::True | Token::False | Token::Null,
-            )
-            | Kind::Node(Node::Object | Node::Array) => Valueness::Value,
-            Kind::Node(Node::JsonText | Node::Member)
-            | Kind::Token(
-                Token::BeginArray
-                | Token::BeginObject
-                | Token::EndArray
-                | Token::EndObject
-                | Token::NameSeparator
-                | Token::ValueSeparator
-                | Token::Ws,
-            )
-            | Kind::Extra(Extra::Error | Extra::LineComment | Extra::BlockComment) => {
-                Valueness::Other
-            }
-        }
-    }
-}
-
-impl From<Field> for FieldCode {
-    fn from(field: Field) -> Self {
-        let raw: u16 = match field {
-            Field::None => 0,
-            Field::Name => 1,
-            Field::Value => 2,
-        };
-        FieldCode(raw)
-    }
-}
-
-impl From<Field> for NameText<'static> {
-    fn from(field: Field) -> Self {
-        let text: &'static str = field.into();
-        Self::from(text)
     }
 }

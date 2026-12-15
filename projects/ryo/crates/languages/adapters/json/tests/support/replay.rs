@@ -18,7 +18,7 @@ impl RowProvider for Provider {
         catalog_fixtures()
             .into_iter()
             .find(|fixture| fixture.relation == selection)
-            .map(|fixture| fixture.expected.rows)
+            .map(|fixture| fixture.expected.reading.rows)
             .ok_or_else(|| ReplayError::new("missing relation oracle"))
     }
     fn read(
@@ -28,6 +28,7 @@ impl RowProvider for Provider {
         bytes: &[u8],
     ) -> Result<Vec<Vec<Cell>>, ReplayError> {
         read_catalog_fixture(port, selection, shown, bytes, &mut BTreeSet::new())
+            .map(|reading| reading.rows)
             .map_err(ReplayError::new)
     }
 }
