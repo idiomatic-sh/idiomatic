@@ -100,11 +100,8 @@ pub fn query_module_source_try_new(
     id: QueryView<'_>,
     text: QueryView<'_>,
 ) -> Result<QueryModuleSource, QueryBundleError> {
-    if <&str>::from(id).trim().is_empty() {
-        return Err(QueryBundleError::BlankSourceId);
-    }
     Ok(QueryModuleSource {
-        id: id.into(),
+        id: super::schema::CheckedSourceId::try_from(id)?.0,
         text: crate::query_tokens::types::SourceBytes(<&str>::from(text).into()),
     })
 }
