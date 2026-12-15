@@ -1,6 +1,8 @@
 //! Unit tests for `WorkerWriter`, `FillWriter` and `ValidatedFill` type state.
 
-use super::types::{FillWriter, ValidatedFill, WorkerWriter};
+use super::service::FillWriter;
+use super::service::WorkerWriter;
+use super::types::ValidatedFill;
 use crate::tables::concepts::worker_column::types::ColumnCache;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::concepts::worker_table::types::FilledInner;

@@ -1,6 +1,7 @@
 //! Unit tests for `ColumnReader` type constructors and accessors.
 
-use super::types::{ColumnCursor, ColumnReader, ReadAsks};
+use super::service::ColumnReader;
+use super::types::{ColumnCursor, ReadAsks};
 
 #[test]
 fn worker_column_round_trips_empty_cursor() {

@@ -4,7 +4,7 @@ use crate::tables::concepts::population::types::{PieceSelection, Population};
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 
 use crate::tables::concepts::worker_room::types::PieceBlock;
-use crate::tables::concepts::worker_table::types::{FilledInner, WorkerTableInner};
+use crate::tables::concepts::worker_table::types::WorkerTableInner;
 use ryo_table::table::types::Count;
 use std::marker::PhantomData;
 
@@ -34,18 +34,6 @@ impl<C: WorkerTableServicePort> Clone for ReaderSource<'_, C> {
 
 impl<C: WorkerTableServicePort> Copy for ReaderSource<'_, C> {}
 
-/// A `Copy` reader over one table or piece (pointers only, no destructor).
-pub(crate) struct WorkerReader<'t, C: WorkerTableServicePort>(pub(super) ReaderSource<'t, C>);
-
-impl<C: WorkerTableServicePort> Clone for WorkerReader<'_, C> {
-    #[inline]
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<C: WorkerTableServicePort> Copy for WorkerReader<'_, C> {}
-
 /// Iterator state for `WorkerPieces`.
 pub(crate) enum PiecesCursor<'t, C: WorkerTableServicePort> {
     /// Selected pieces from a `Population`.
@@ -66,28 +54,7 @@ pub(crate) enum PiecesCursor<'t, C: WorkerTableServicePort> {
 }
 
 /// Iterator over the pieces of a table a key can inhabit, each a `WorkerReader` read in place.
-pub(crate) struct WorkerPieces<'t, C: WorkerTableServicePort>(pub(super) PiecesCursor<'t, C>);
-
-/// Raw untranslated `Copy` reader returned by `WorkerTablesServicePort::raw` for validated fill extent checks.
-#[derive(Debug)]
-pub(crate) struct RawFillReader<'t, L> {
-    /// Shared validated language fill read without translation.
-    pub(super) filled: &'t FilledInner,
-    /// The chosen column reader family.
-    pub(super) columns: PhantomData<L>,
-}
-
-impl<L> Clone for RawFillReader<'_, L> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-impl<L> Copy for RawFillReader<'_, L> {}
-impl<'t, L> From<&'t FilledInner> for RawFillReader<'t, L> {
-    fn from(filled: &'t FilledInner) -> Self {
-        Self {
-            filled,
-            columns: PhantomData,
-        }
-    }
-}
+pub(crate) struct WorkerPieces<'t, C: WorkerTableServicePort, R>(
+    pub(super) PiecesCursor<'t, C>,
+    pub(super) PhantomData<R>,
+);

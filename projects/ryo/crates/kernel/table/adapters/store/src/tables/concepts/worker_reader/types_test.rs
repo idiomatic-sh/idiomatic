@@ -1,6 +1,7 @@
 //! Unit tests for `WorkerReader` and `WorkerPieces` type wrappers.
 
-use super::types::{PiecesCursor, ReaderSource, WorkerPieces, WorkerReader};
+use super::service::WorkerReader;
+use super::types::{PiecesCursor, ReaderSource, WorkerPieces};
 use instrumentation::Off;
 
 #[test]
@@ -11,7 +12,10 @@ fn empty_reader_and_single_pieces_preserve_cursor_state() {
     {
         let reader: WorkerReader<'_, C> = WorkerReader(ReaderSource::Empty);
         assert!(matches!(reader.0, ReaderSource::Empty));
-        let pieces = WorkerPieces(PiecesCursor::Single(Some(reader.0)));
+        let pieces: WorkerPieces<'_, C, WorkerReader<'_, C>> = WorkerPieces(
+            PiecesCursor::Single(Some(reader.0)),
+            std::marker::PhantomData,
+        );
         assert!(matches!(pieces.0, PiecesCursor::Single(Some(_))));
     }
     let context = crate::tables::types_test::context(

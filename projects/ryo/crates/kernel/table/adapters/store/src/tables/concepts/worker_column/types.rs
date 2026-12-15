@@ -40,10 +40,6 @@ pub(crate) enum ColumnCursor<'c> {
     Empty,
 }
 
-/// A `Copy` column cursor matched once per column for repeated row reads.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ColumnReader<'c>(pub(super) ColumnCursor<'c>);
-
 /// Per-column threshold-triggered translation cache shared across views of a lent filled table.
 #[derive(Debug)]
 pub(crate) struct ColumnCache {

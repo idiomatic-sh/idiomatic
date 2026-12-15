@@ -3,13 +3,9 @@
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use crate::tables::concepts::worker_table::types::FilledInner;
-use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
-use ryo_table::column_pool::types::PoolColumns;
 
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::RowCount;
 use std::rc::Rc;
 
 /// Lifecycle state of a `WorkerWriter` so `Drop` returns columns only on unfinished writers.
@@ -30,54 +26,6 @@ pub(crate) enum RetentionMode {
     Retained,
 }
 
-/// A computed or retained table being written; unfinished drops return acquired columns through `P::give`.
-#[derive(Debug)]
-pub(crate) struct WorkerWriter<C: WorkerTableServicePort> {
-    /// Declared shape being written.
-    pub(super) shape: Shape,
-    /// Acquired or retained column buffers.
-    pub(super) columns: Vec<Vec<CellWord>>,
-    /// Number of columns pre-acquired in `columns` at open time.
-    pub(super) pre_acquired: Count,
-    /// Next column slot eligible for `TableFillServicePort::take` without extra pool borrowing.
-    pub(super) next_take: Count,
-    /// Initial row-room hint supplied at open time.
-    pub(super) room_hint: RowCount,
-    /// Count of columns populated so far.
-    pub(super) filled_columns: Count,
-    /// Number of rows written so far.
-    pub(super) rows: RowCount,
-    /// Shared worker context holding pool, instruments, room, index, and table services.
-    pub(crate) context: Rc<C>,
-    /// Open vs finished lifecycle state for `Drop`.
-    pub(super) state: WriteState,
-    /// Pooled vs retained lifecycle policy for column installation, finishing, and drop.
-    pub(super) retention: RetentionMode,
-    /// Retained cell capacity currently charged to `ColumnPoolServicePort` (`0` for pooled writers).
-    pub(super) retained_cells: Count,
-}
-
-impl<C: WorkerTableServicePort> Drop for WorkerWriter<C> {
-    fn drop(&mut self) {
-        if self.state == WriteState::Finished {
-            return;
-        }
-        let columns = core::mem::take(&mut self.columns);
-        match self.retention {
-            RetentionMode::Retained => {
-                self.context
-                    .pool()
-                    .give_retained(self.retained_cells, PoolColumns(columns));
-            }
-            RetentionMode::Pooled => {
-                if !columns.is_empty() || columns.capacity() > 0 {
-                    self.context.pool().give(PoolColumns(columns));
-                }
-            }
-        }
-    }
-}
-
 /// Consumed parts extracted from a `FillWriter` during validation.
 #[derive(Debug)]
 pub(crate) struct FillerParts {
@@ -85,33 +33,6 @@ pub(crate) struct FillerParts {
     pub shape: Shape,
     /// Columns submitted by the language provider.
     pub submitted: Vec<Vec<CellWord>>,
-}
-
-/// A language's fill being written column by column using columns from the worker's bounded `ColumnPoolServicePort`.
-#[derive(Debug)]
-pub(crate) struct FillWriter<C: WorkerTableServicePort> {
-    /// Declared shape being filled.
-    pub(super) shape: Shape,
-    /// Reusable columns popped and ready for `TableFillServicePort::take` (reversed for O(1) pop).
-    pub(super) available: Vec<Vec<CellWord>>,
-    /// Columns submitted via `TableFillServicePort::column`.
-    pub(super) submitted: Vec<Vec<CellWord>>,
-    /// Shared worker context holding the bounded pool and measuring adapter.
-    pub(crate) context: Rc<C>,
-}
-
-impl<C: WorkerTableServicePort> Drop for FillWriter<C> {
-    fn drop(&mut self) {
-        let mut unused = core::mem::take(&mut self.available);
-        if !unused.is_empty() {
-            unused.reverse();
-            self.context.return_fill_columns(unused);
-        }
-        let unsubmitted = core::mem::take(&mut self.submitted);
-        if !unsubmitted.is_empty() {
-            self.context.return_fill_columns(unsubmitted);
-        }
-    }
 }
 
 /// Shared validated language fill holding original raw columns and a once-installed `WordMap`.

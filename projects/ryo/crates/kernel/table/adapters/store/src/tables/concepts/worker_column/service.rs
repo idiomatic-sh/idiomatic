@@ -1,6 +1,6 @@
 //! `ColumnReadServicePort` implementation and `ColumnService` lent-column translation.
 
-use super::types::{ColumnCache, ColumnCursor, ColumnReader, ReadAsks};
+use super::types::{ColumnCache, ColumnCursor, ReadAsks};
 use crate::tables::concepts::packed_words::types::PackedCell;
 use crate::tables::concepts::packed_words::types::PackedPrefix;
 use crate::tables::concepts::worker_room::types::PieceBlock;
@@ -22,6 +22,10 @@ use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 
 use super::types::NodeWord;
+/// A `Copy` column cursor matched once per column for repeated row reads.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ColumnReader<'c>(pub(super) ColumnCursor<'c>);
+
 impl<'c> From<ColumnCursor<'c>> for ColumnReader<'c> {
     fn from(cursor: ColumnCursor<'c>) -> Self {
         Self(cursor)

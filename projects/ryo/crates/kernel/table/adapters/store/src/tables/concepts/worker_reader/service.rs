@@ -7,7 +7,7 @@ use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort;
 use crate::tables::concepts::worker_table::types::{FilledInner, OwnedInner, WorkerTableInner};
 use ryo_table::row_lookup::types::IndexKey;
 
-use super::types::{PiecesCursor, RawFillReader, ReaderSource, WorkerPieces, WorkerReader};
+use super::types::{PiecesCursor, ReaderSource, WorkerPieces};
 use crate::tables::concepts::packed_words::types::PackedCell;
 use crate::tables::concepts::population::interface::PopulationServicePort as _;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
@@ -36,21 +36,55 @@ use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
 use std::marker::PhantomData;
 
-impl<'t, C: WorkerTableServicePort> WorkerReader<'t, C> {
-    /// Wraps a borrowed `ReaderSource` in a `WorkerReader`.
+/// A `Copy` reader over one table or piece (pointers only, no destructor).
+pub(super) struct WorkerReader<'t, C: WorkerTableServicePort>(pub(super) ReaderSource<'t, C>);
+
+impl<C: WorkerTableServicePort> Clone for WorkerReader<'_, C> {
     #[inline]
-    #[must_use = "discarding the reader drops the table view"]
-    const fn from_source(source: ReaderSource<'t, C>) -> Self {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<C: WorkerTableServicePort> Copy for WorkerReader<'_, C> {}
+
+/// Raw untranslated `Copy` reader returned by `WorkerTablesServicePort::raw` for validated fill extent checks.
+#[derive(Debug)]
+pub(super) struct RawFillReader<'t, L> {
+    /// Shared validated language fill read without translation.
+    pub(super) filled: &'t FilledInner,
+    /// The chosen column reader family.
+    pub(super) columns: PhantomData<L>,
+}
+
+impl<L> Clone for RawFillReader<'_, L> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<L> Copy for RawFillReader<'_, L> {}
+impl<'t, L> From<&'t FilledInner> for RawFillReader<'t, L> {
+    fn from(filled: &'t FilledInner) -> Self {
+        Self {
+            filled,
+            columns: PhantomData,
+        }
+    }
+}
+
+impl<'t, C: WorkerTableServicePort> From<ReaderSource<'t, C>> for WorkerReader<'t, C> {
+    fn from(source: ReaderSource<'t, C>) -> Self {
         Self(source)
     }
-
+}
+impl<'t, C: WorkerTableServicePort> WorkerReader<'t, C> {
     /// Opens a `Copy` `WorkerReader` borrowing `table`.
     #[inline]
     #[must_use = "discarding the reader drops the borrowed table view"]
     fn of_table(table: &'t WorkerTable<C>) -> Self {
         match table.inner.as_deref() {
-            Some(inner) => Self::from_source(ReaderSource::Table(inner)),
-            None => Self::from_source(ReaderSource::Empty),
+            Some(inner) => Self::from(ReaderSource::Table(inner)),
+            None => Self::from(ReaderSource::Empty),
         }
     }
 
@@ -62,11 +96,11 @@ impl<'t, C: WorkerTableServicePort> WorkerReader<'t, C> {
     }
 }
 
-impl<'t, C: WorkerTableServicePort> WorkerPieces<'t, C> {
+impl<'t, C: WorkerTableServicePort, R> WorkerPieces<'t, C, R> {
     /// Wraps a `PiecesCursor` in a `WorkerPieces` iterator.
     #[must_use = "discarding the piece iterator skips all matching pieces"]
     const fn from_cursor(cursor: PiecesCursor<'t, C>) -> Self {
-        Self(cursor)
+        Self(cursor, PhantomData)
     }
 
     /// Opens a `WorkerPieces` iterator for `table` on `(column, key)`.
@@ -101,12 +135,16 @@ impl<'t, C: WorkerTableServicePort> WorkerPieces<'t, C> {
     }
 }
 
-impl<'t, C: WorkerTableServicePort> Iterator for WorkerPieces<'t, C> {
-    type Item = WorkerReader<'t, C>;
+impl<'t, C, R> Iterator for WorkerPieces<'t, C, R>
+where
+    C: WorkerTableServicePort,
+    R: From<ReaderSource<'t, C>>,
+{
+    type Item = R;
 
     fn next(&mut self) -> Option<Self::Item> {
         match self.cursor_mut() {
-            PiecesCursor::Single(slot) => slot.take().map(Self::Item::from_source),
+            PiecesCursor::Single(slot) => slot.take().map(Self::Item::from),
             PiecesCursor::Population {
                 population,
                 selection,
@@ -123,7 +161,7 @@ impl<'t, C: WorkerTableServicePort> Iterator for WorkerPieces<'t, C> {
                 };
                 let piece = population.pieces.get(piece_pos)?;
                 *index = Count::from(current.saturating_add(1));
-                Some(Self::Item::from_source(ReaderSource::Piece {
+                Some(Self::Item::from(ReaderSource::Piece {
                     block: piece,
                     rooms,
                     _pool: PhantomData,
@@ -323,9 +361,9 @@ impl<L> StoredReadServicePort for RawFillReader<'_, L> {
     }
 }
 
-impl<L: WorkerColumnServicePort> TableColumnsServicePort for RawFillReader<'_, L> {
+impl<C: WorkerTableServicePort> TableColumnsServicePort for RawFillReader<'_, C> {
     type Cursor<'c>
-        = L::Cursor<'c>
+        = <C::Columns as WorkerColumnServicePort>::Cursor<'c>
     where
         Self: 'c;
     fn column(&self, column: ColumnNumber) -> Self::Cursor<'_> {
@@ -367,7 +405,7 @@ where
     where
         C: 't;
     type Pieces<'t>
-        = WorkerPieces<'t, C>
+        = WorkerPieces<'t, C, Self::Reader<'t>>
     where
         C: 't;
     fn open<'t>(&self, table: &'t Self::Table) -> Self::Reader<'t>
@@ -380,7 +418,7 @@ where
             })
     }
     type Raw<'t>
-        = RawFillReader<'t, C::Columns>
+        = RawFillReader<'t, C>
     where
         C: 't;
     fn raw<'t>(&self, filled: &'t FilledInner) -> Self::Raw<'t>

@@ -1,6 +1,5 @@
 //! Unit tests for `WorkerReader`, `ColumnReader` `Copy`, namespace parity, reserved words, bind order, and borrow proof.
 
-use crate::tables::concepts::worker_column::types::ColumnReader;
 use crate::tables::concepts::worker_table::types::TableStorage;
 use crate::tables::types_test::{test_node, test_shape};
 use instrumentation::Off;
@@ -25,13 +24,11 @@ use std::cell::Cell;
 
 #[test]
 fn a_reader_and_a_column_are_copy() {
-    const fn require_copy<T>()
+    const fn require_copy<T>(_: &T)
     where
         T: Copy,
     {
     }
-
-    require_copy::<ColumnReader<'_>>();
 
     let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
@@ -39,6 +36,7 @@ fn a_reader_and_a_column_are_copy() {
     let prepared = store.prepare(&shape);
     let table = store.write(&prepared, RowCount::from(0)).finish();
     let reader = store.read(&table);
+    require_copy(&reader.column(0.into()));
     let copied = reader;
     assert_eq!(reader.rows(), copied.rows());
     let mut pieces = store.pieces(&table, ColumnNumber::from(0), CellWord::from(0_u64));
