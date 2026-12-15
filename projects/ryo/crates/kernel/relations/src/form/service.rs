@@ -50,9 +50,9 @@ macro_rules! relation_row {
             };
         }
         impl $crate::catalog::interface::ColumnOrdinal for $crate::catalog::types::$column {
-            fn ordinal(self) -> ryo_table::table::types::ColumnNumber {
+            fn ordinal(self) -> ryo_table::table::schema::ColumnNumber {
                 let column = self;
-                ryo_table::table::types::ColumnNumber::from(relation_row!(@ordinal column, $module $column; 0; []; $( $variant, )*))
+                ryo_table::table::schema::ColumnNumber::from(relation_row!(@ordinal column, $module $column; 0; []; $( $variant, )*))
             }
         }
         impl RelationsItem for $crate::catalog::types::$item {
