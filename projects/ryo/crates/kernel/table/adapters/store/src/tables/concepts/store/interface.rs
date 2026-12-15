@@ -36,12 +36,14 @@ pub(crate) struct Operations<D, S, R, W, A> {
     /// Publish located answers.
     pub answers: A,
 }
-/// Encoding, transport and dictionary dependencies chosen by the worker factory.
-pub(crate) struct Transport<E, B, T> {
+/// Worker-owned packed storage operations and the pool reservation.
+pub(crate) struct ColumnStorage<E, B, T, H> {
     /// Encode a compact column.
     pub encoder: E,
     /// Receive and inspect packed blocks.
     pub receiver: B,
     /// Map words into the run namespace.
     pub translator: T,
+    /// Last to drop, after all bound pool handles held by the worker.
+    pub share: H,
 }

@@ -1,5 +1,5 @@
 //! Bind store before opening the worker.
-use super::interface::{Operations, StoreServicePort, Transport};
+use super::interface::{ColumnStorage, Operations, StoreServicePort};
 use super::service::StoreService;
 use crate::tables::concepts::answer_rows::interface::AnswerRowsServicePort;
 use crate::tables::concepts::distinct::interface::DistinctServicePort;
@@ -20,8 +20,7 @@ pub(crate) fn new<C, I, D, W, E, T, B, S, A, R, H>(
     context: Rc<C>,
     instruments: I,
     operations: Operations<D, S, R, W, A>,
-    packing: Transport<E, B, T>,
-    share: H,
+    storage: ColumnStorage<E, B, T, H>,
 ) -> impl StoreServicePort
 + WorkerTablesServicePort<
     Packed = crate::tables::concepts::packed_table::types::PackedTable,
@@ -40,5 +39,5 @@ where
     A: AnswerRowsServicePort,
     R: WorkerReaderServicePort<C, Table = WorkerTable<C>>,
 {
-    StoreService::new(context, instruments, operations, packing, share)
+    StoreService::new(context, instruments, operations, storage)
 }

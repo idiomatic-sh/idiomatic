@@ -50,7 +50,7 @@ use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::rc::Rc;
 
-use super::interface::{Operations, StoreServicePort, Transport};
+use super::interface::{ColumnStorage, Operations, StoreServicePort};
 
 /// Pack selected columns of a worker table.
 pub(super) struct StoreService<C, I, D, W, E, T, B, S, A, R, H>
@@ -74,12 +74,6 @@ where
     distinct: D,
     /// Injected writers.
     writers: W,
-    /// Injected encoder.
-    encoder: E,
-    /// Injected translator.
-    translator: T,
-    /// Injected receiver.
-    receiver: B,
     /// Injected shapes.
     shapes: S,
     /// Injected answers.
@@ -88,7 +82,7 @@ where
     readers: R,
     /// Fields drop in declaration order. Restore this thread's share only after
     /// all store-owned services have released the worker-bound pool.
-    _share: H,
+    storage: ColumnStorage<E, B, T, H>,
 }
 
 impl<C, I, D, W, E, T, B, S, A, R, H> StoreService<C, I, D, W, E, T, B, S, A, R, H>
@@ -115,25 +109,17 @@ where
             writers,
             answers,
         }: Operations<D, S, R, W, A>,
-        Transport {
-            encoder,
-            receiver,
-            translator,
-        }: Transport<E, B, T>,
-        share: H,
+        storage: ColumnStorage<E, B, T, H>,
     ) -> Self {
         Self {
             context,
             instruments,
             distinct,
             writers,
-            encoder,
-            translator,
-            receiver,
             shapes,
             answers,
             readers,
-            _share: share,
+            storage,
         }
     }
     /// Wraps newly encoded `words` in an `Arc<StoredWords>` carrying a fresh `WordsId`.
@@ -164,12 +150,24 @@ where
                 let full = self.context.population().materialize(pop);
                 full.columns.get(col_idx).map_or_else(
                     || self.store_words(Words::Constant(NULL_WORD)),
-                    |col| self.store_words(self.encoder.encode(col.get(..row_len).unwrap_or(col))),
+                    |col| {
+                        self.store_words(
+                            self.storage
+                                .encoder
+                                .encode(col.get(..row_len).unwrap_or(col)),
+                        )
+                    },
                 )
             }
             TableStorage::Owned(owned) => owned.columns.get(col_idx).map_or_else(
                 || self.store_words(Words::Constant(NULL_WORD)),
-                |col| self.store_words(self.encoder.encode(col.get(..row_len).unwrap_or(col))),
+                |col| {
+                    self.store_words(
+                        self.storage
+                            .encoder
+                            .encode(col.get(..row_len).unwrap_or(col)),
+                    )
+                },
             ),
             TableStorage::Filled(filled) => {
                 let Some(col) = filled.columns.get(col_idx) else {
@@ -193,17 +191,23 @@ where
                     CellKind::Symbol => match filled.word_map.get() {
                         Some(map) => {
                             let translated = self
+                                .storage
                                 .translator
                                 .translate(map, col.get(..row_len).unwrap_or(col));
                             self.store_words(Words::from(translated))
                         }
-                        None => {
-                            self.store_words(self.encoder.encode(col.get(..row_len).unwrap_or(col)))
-                        }
+                        None => self.store_words(
+                            self.storage
+                                .encoder
+                                .encode(col.get(..row_len).unwrap_or(col)),
+                        ),
                     },
-                    CellKind::File | CellKind::Span | CellKind::Number | CellKind::Flag => {
-                        self.store_words(self.encoder.encode(col.get(..row_len).unwrap_or(col)))
-                    }
+                    CellKind::File | CellKind::Span | CellKind::Number | CellKind::Flag => self
+                        .store_words(
+                            self.storage
+                                .encoder
+                                .encode(col.get(..row_len).unwrap_or(col)),
+                        ),
                 }
             }
         }
@@ -318,7 +322,7 @@ where
     where
         Self: 'a,
     {
-        self.receiver.inspect(packed)
+        self.storage.receiver.inspect(packed)
     }
 
     fn columns<'t>(
@@ -570,7 +574,7 @@ where
         files: FileRenumbering<'_>,
         words: WordRenumbering<'_>,
     ) -> PackedTable {
-        self.receiver.receive(&packed, files, words)
+        self.storage.receiver.receive(&packed, files, words)
     }
 
     fn population(
