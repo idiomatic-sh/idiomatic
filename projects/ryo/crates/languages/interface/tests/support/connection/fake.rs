@@ -48,9 +48,7 @@ pub(crate) static MANIFEST_NAMES: &[ManifestName] = &[
 ];
 
 /// Per-file state lent to `ConnectionService::file_source` during connection benchmarks.
-pub(crate) struct ConnFileState<D> {
-    /// Worker-owned spelling operations.
-    pub(crate) dictionaries: D,
+pub(crate) struct ConnFileState {
     /// Numeric file identifier.
     pub(crate) file: FileId,
     /// Token-link `(source, target)` position pairs to emit.
@@ -75,15 +73,13 @@ impl<I: instrumentation::Instruments, D: ryo_language::Dictionaries>
 }
 
 /// Keyed `TokenLink` filler declared via `ryo_language::fills!`.
-pub(crate) struct ConnTokenLinkFill<'a, I, D> {
-    /// Select the same file model as the worker.
-    pub(crate) words: std::marker::PhantomData<D>,
+pub(crate) struct ConnTokenLinkFill<'a, I> {
     /// Recorder borrowed from this connection's worker.
     pub(crate) instruments: &'a I,
 }
 
 ryo_language::fills! {
-    ConnTokenLinkFill<'_, I,D:ryo_language::Dictionaries> => TokenLink, file<'f>(<ConnWalk<I,D> as ryo_language::Fillers>::File<'f>) |file, _words, rows| {
+    ConnTokenLinkFill<'_, I> => TokenLink, file<'f>(ConnFileState) |file, _words, rows| {
         for &(src, dst) in &file.links {
             rows.write(TokenLinkRow {
                 source: CellsService.node_id(file.file, Position::from(src)),
@@ -121,15 +117,17 @@ impl<I: instrumentation::Instruments, D: ryo_language::Dictionaries>
 {
     const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
 
+    fn renderer(worker: &Self) -> &Self {
+        worker
+    }
     fn render(
-        file: &mut ConnFileState<D>,
+        &self,
+        _file: &mut ConnFileState,
         request: RenderRequest<'_>,
         words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
         if u32::from(request.node).is_multiple_of(2_u32) {
-            let text = file
-                .dictionaries
-                .intern(words, TextBytes::from(&b"rendered-expr"[..]));
+            let text = self.1.intern(words, TextBytes::from(&b"rendered-expr"[..]));
             Ok(RenderOutcome::Rendered(text))
         } else {
             Ok(RenderOutcome::Unsupported(RenderReason::from(1_u8)))

@@ -51,6 +51,8 @@ pub(crate) struct PythonWalk<
     U,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
 > {
+    /// Renderer shared by ordinary and lazy file callbacks.
+    pub(crate) renderer: crate::domain::rendering::service::RenderingService<I, Voc>,
     /// Named indentation reader shared by indexed and lazy views.
     pub(crate) indentation: U,
     /// Recorder for direct relation calls.

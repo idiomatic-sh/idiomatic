@@ -29,13 +29,9 @@ pub(crate) struct PythonFile<'f, I, M, G> {
 
 /// One walked file paired with the walk's borrowed ports (composed once at link time).
 #[derive(Debug)]
-pub(crate) struct PythonWalkFile<'f, N, B, F, L, I, M, G, U, Voc> {
+pub(crate) struct PythonWalkFile<'f, N, B, F, L, I, M, G> {
     /// Lazy semantic builder lent by the linked walk.
     pub(crate) builder: &'f M,
-    /// Named regions lent by the linked walk.
-    pub(crate) indentation: &'f U,
-    /// Renderer for individual syntax requests.
-    pub(crate) renderer: &'f crate::domain::rendering::service::RenderingService<I, Voc>,
     /// Whole-file expression types.
     pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I, G>,
     /// Finalized engine node table.

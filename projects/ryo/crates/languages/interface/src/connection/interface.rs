@@ -39,12 +39,16 @@ pub trait SyntaxRenderer<W: Fillers + ?Sized>: Send + Sync {
     /// Static rendering support declared by this renderer.
     const SUPPORT: super::types::RenderSupport;
 
+    /// Borrow the worker-owned renderer selected for this provider.
+    fn renderer(worker: &W) -> &Self;
+
     /// Renders one requested node in the given syntax context into `words`.
     ///
     /// # Errors
     ///
     /// Returns `WalkError` if rendering fails due to a parser or language refusal.
     fn render(
+        &self,
         file: &mut W::File<'_>,
         request: RenderRequest<'_>,
         words: &mut Dictionary,
@@ -61,6 +65,7 @@ pub struct NoSyntaxRenderer;
 
 /// Writes the requested relations in order and returns one answer per relation.
 pub type NamedWriter<W, Sink> = fn(
+    &W,
     &mut <W as Fillers>::File<'_>,
     NamedRequest<'_, '_>,
     &mut [&mut Sink],

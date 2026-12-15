@@ -195,8 +195,8 @@ compact_methods! {
         }
     }
     fn verify_render_outcomes() {
-        let (mut state, mut words, context) = (MockState::new(0_u32,ryo_symbols::factory::new(Off)), ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()), RenderContext::from("expr".to_owned()));
-        let selected = MockWalk(Off,std::marker::PhantomData);
+        let (mut state, mut words, context) = (MockState::new(0_u32), ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()), RenderContext::from("expr".to_owned()));
+        let selected = MockWalk(Off,ryo_symbols::factory::new(Off));
         let mut source = crate::connection::factory::new(&selected, &mut state);
         let mut render = |node: u32| source.render(RenderRequest { node: Position::from(node), context: &context }, &mut words);
         assert!(matches!(render(0_u32), Ok(RenderOutcome::Rendered(_))), "rendered");
@@ -210,8 +210,8 @@ compact_methods! {
         let probe = FillProbe::default();
         let mut store = test_tables::open_worker(probe.clone());
         let prepared = store.prepare(&token_link_shape());
-        let (mut state, mut words) = (MockState::new(7_u32,ryo_symbols::factory::new(Off)), ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()));
-        let selected = MockWalk(Off,std::marker::PhantomData);
+        let (mut state, mut words) = (MockState::new(7_u32), ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()));
+        let selected = MockWalk(Off,ryo_symbols::factory::new(Off));
         let mut source = crate::connection::factory::new(&selected, &mut state);
         for demand in demands {
             probe.reset();
@@ -235,8 +235,8 @@ compact_methods! {
         let prepared = store.prepare(&token_link_shape());
         let kit = instrumentation::recording::Recorder::default();
         let storage = instrumentation::recording::Recorder::default();
-        let (mut state, mut words) = (MockState::new(4_u32,ryo_symbols::factory::new(storage.clone())), ryo_symbols::factory::new(storage.clone()).layer(&FrozenDictionary::default()));
-        let selected = MockWalk(kit.clone(),std::marker::PhantomData);
+        let (mut state, mut words) = (MockState::new(4_u32), ryo_symbols::factory::new(storage.clone()).layer(&FrozenDictionary::default()));
+        let selected = MockWalk(kit.clone(),ryo_symbols::factory::new(storage.clone()));
         let mut source = crate::connection::factory::new(&selected, &mut state);
         let mut expect = |rel: Relation, demand: &Demand, want: (FactAnswer, usize)| {
             let mut sink = store.write_filled(&prepared);
@@ -286,11 +286,11 @@ compact_methods! {
         let probe = FillProbe::default();
         let mut store = test_tables::open_worker(probe.clone());
         let prepared = store.prepare(&shape_for(&[("label", CellKind::Symbol), ("file", CellKind::File), ("rank", CellKind::Number)]));
-        let mut state = MockState::new(2_u32,ryo_symbols::factory::new(Off));
+        let mut state = MockState::new(2_u32);
         let mut named_words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-        let mut run_named = |mock: &mut MockState<_>| {
-            let selected = MockWalk(Off,std::marker::PhantomData);
-            let mut source = crate::connection::factory::new(&selected, mock);
+        let named_worker = MockWalk(Off,ryo_symbols::factory::new(Off));
+        let mut run_named = |mock: &mut MockState| {
+            let mut source = crate::connection::factory::new(&named_worker, mock);
             let (mut sink_a, mut sink_b) = (store.write_filled(&prepared), store.write_filled(&prepared));
             let req = NamedRequest { relations: &[&SCHEMA_A, &SCHEMA_B], words: &mut named_words };
             source.named(req, &mut [&mut sink_a, &mut sink_b])
@@ -319,16 +319,15 @@ compact_methods! {
     }
 }
 
-struct MockWalk<I, D>(I, std::marker::PhantomData<D>);
-struct MockState<D> {
-    dictionaries: D,
+struct MockWalk<I, D>(I, D);
+struct MockState {
     file: FileId,
     short_named: bool,
     seen_renders: Vec<Position>,
 }
-impl<D> MockState<D> {
+impl MockState {
     compact_methods! {
-        fn new(file: u32,dictionaries:D) -> Self { Self {dictionaries, file: FileId::from(file), short_named: false, seen_renders: Vec::new() } }
+        fn new(file: u32) -> Self { Self {file: FileId::from(file), short_named: false, seen_renders: Vec::new() } }
     }
 }
 
@@ -358,16 +357,19 @@ macro_rules! no_fillers_except_token_link_group {
 impl<I: Instruments, D: crate::Dictionaries> SyntaxRenderer<MockWalk<I, D>> for MockWalk<I, D> {
     const SUPPORT: RenderSupport = RenderSupport::Supported;
 
+    fn renderer(worker: &Self) -> &Self {
+        worker
+    }
     fn render(
-        file: &mut MockState<D>,
+        &self,
+        file: &mut MockState,
         request: RenderRequest<'_>,
         words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
         file.seen_renders.push(request.node);
         match u32::from(request.node) {
             0_u32 => Ok(RenderOutcome::Rendered(
-                file.dictionaries
-                    .intern(words, TextBytes::from(&b"rendered"[..])),
+                self.1.intern(words, TextBytes::from(&b"rendered"[..])),
             )),
             1_u32 => Ok(RenderOutcome::NotApplicable),
             2_u32 => Ok(RenderOutcome::Unsupported(RenderReason::from(7_u8))),
@@ -381,7 +383,7 @@ impl<I: Instruments, D: crate::Dictionaries> Fillers for MockWalk<I, D> {
     fn instruments(&self) -> &Self::Instruments {
         &self.0
     }
-    type File<'f> = MockState<D>;
+    type File<'f> = MockState;
     type Renderer = Self;
     ryo_relations::each_relation!(no_fillers_except_token_link_group);
 
@@ -389,13 +391,13 @@ impl<I: Instruments, D: crate::Dictionaries> Fillers for MockWalk<I, D> {
     where
         Sink: crate::TableFill + ?Sized,
     {
-        crate::NamedFills::Provider(|file, request, out| {
+        crate::NamedFills::Provider(|worker, file, request, out| {
             if file.short_named {
                 return vec![Ok(FileRows::Complete)];
             }
             let mut results = Vec::with_capacity(request.relations.len());
             for (idx, (schema, sink)) in request.relations.iter().zip(out.iter_mut()).enumerate() {
-                let word = file.dictionaries.intern(
+                let word = worker.1.intern(
                     request.words,
                     TextBytes::from(<&str>::from(schema.name).as_bytes()),
                 );
@@ -575,8 +577,8 @@ fn note_dispatch_preserves_an_existing_prefix_and_forwards_the_source_once() {
     let mut absent = crate::connection::factory::new(&unrendered, &mut empty);
     absent.notes(finished, bytes, &mut output);
     assert_eq!(output, Bytes::from(b"kept:".to_vec()));
-    let mut state = MockState::new(7, ryo_symbols::factory::new(Off));
-    let selected = MockWalk(Off, std::marker::PhantomData);
+    let mut state = MockState::new(7);
+    let selected = MockWalk(Off, ryo_symbols::factory::new(Off));
     let mut source = crate::connection::factory::new(&selected, &mut state);
     source.notes(finished, bytes, &mut output);
     assert_eq!(output, Bytes::from(b"kept:hello".to_vec()));

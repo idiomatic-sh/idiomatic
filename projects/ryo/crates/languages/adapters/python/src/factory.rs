@@ -202,6 +202,10 @@ where
         lexical,
     );
     crate::types::PythonWalk {
+        renderer: crate::domain::rendering::service::RenderingService::new(
+            spelling.clone(),
+            instruments.clone(),
+        ),
         nodes,
         indentation: crate::domain::indent_region::factory::new(
             spelling,
@@ -508,10 +512,6 @@ where
             &model,
             nodes,
             Arc::clone(&lexical),
-        ),
-        renderer: crate::domain::rendering::service::RenderingService::new(
-            spelling.clone(),
-            instruments.clone(),
         ),
         types: crate::domain::type_facts::service::TypeFactsService::new(
             nodes,

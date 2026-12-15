@@ -46,7 +46,7 @@ impl<I: Instruments, D: ryo_language::Dictionaries> Fillers for ConnWalk<I, D> {
     fn instruments(&self) -> &Self::Instruments {
         &self.0
     }
-    type File<'f> = ConnFileState<D>;
+    type File<'f> = ConnFileState;
     type Renderer = Self;
 
     ryo_relations::each_relation!(conn_no_fillers_except_token_link);
@@ -59,8 +59,7 @@ impl<I: Instruments, D: ryo_language::Dictionaries> Fillers for ConnWalk<I, D> {
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
         ryo_language::KeyedFillDispatch::filled_keyed(
-            &ConnTokenLinkFill::<_, D> {
-                words: std::marker::PhantomData,
+            &ConnTokenLinkFill {
                 instruments: &self.0,
             },
             file,
@@ -93,11 +92,11 @@ impl<I: Instruments, D: ryo_language::Dictionaries> Fillers for ConnWalk<I, D> {
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Provider(|file, request, out| {
+        ryo_language::NamedFills::Provider(|worker, file, request, out| {
             let mut replies = Vec::with_capacity(request.relations.len());
             let file_word = CellWord::from(u64::from(u32::from(file.file)));
             for (schema, sink) in request.relations.iter().zip(out.iter_mut()) {
-                let label_word = file.dictionaries.intern(
+                let label_word = worker.1.intern(
                     request.words,
                     TextBytes::from(<&str>::from(schema.name).as_bytes()),
                 );
@@ -346,7 +345,6 @@ impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>> ConnectionP
                 .syntax_error_rows(&tree, file_id, &mut words, &mut diag_counter);
 
             let mut state = ConnFileState {
-                dictionaries: dictionaries.clone(),
                 file: file_id,
                 links: file.links.clone(),
                 named_rows: file.links.len(),
@@ -546,7 +544,6 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
     let mut named_words = dictionaries.layer(&FrozenDictionary::default());
     let selected = ConnWalk(Off, dictionaries.clone());
     let mut state = ConnFileState {
-        dictionaries: dictionaries.clone(),
         file: FileId::from(1_u32),
         links,
         named_rows: row_count,
@@ -587,7 +584,7 @@ use ryo_table::{RowNumber, TableError};
 pub(crate) struct FillReplay;
 /// Prepared file, word storage, demand and worker kit.
 pub(crate) struct FillInput<D>(
-    ConnFileState<D>,
+    ConnFileState,
     Dictionary,
     Demand,
     ConnWalk<ComponentKit, D>,
@@ -684,7 +681,6 @@ impl<D: ryo_language::Dictionaries> FillInput<D> {
             return Err(ReplayError::new("invalid token-link column dimensions"));
         }
         let state = ConnFileState {
-            dictionaries: dictionaries.clone(),
             file: FileId::from(1),
             named_rows: file.links.len(),
             links: file.links,

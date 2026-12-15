@@ -148,8 +148,6 @@ pub(crate) struct WalkPorts<
     pub(crate) direct: PythonWalk<I, R, U, Voc>,
     /// Lazy semantic stages selected by the provider.
     pub(crate) builder: <PythonSemantics as SemanticProvider<I>>::Builder,
-    /// Renderer for individual syntax requests.
-    pub(crate) renderer: crate::domain::rendering::service::RenderingService<I, Voc>,
     /// Whole-file expression types.
     pub(crate) types: crate::domain::type_facts::service::TypeFactsService<
         I,
@@ -575,9 +573,9 @@ where
                 nodes: &provider.ports.direct.nodes,
                 typed: std::cell::OnceCell::new(),
                 builder: &provider.ports.builder,
-                renderer: &provider.ports.renderer,
+
                 types: &provider.ports.types,
-                indentation: &provider.ports.direct.indentation,
+
                 notes: &provider.ports.notes,
                 brace_format: &provider.ports.brace_format,
                 format_syntax: &provider.ports.format_syntax,
@@ -699,7 +697,7 @@ impl<I: Instruments> Drop for IndexedGuard<'_, I> {
     }
 }
 
-impl<'a, N, B, F, L, I, U, Voc: crate::domain::model_names::interface::NameBatchServicePort>
+impl<'a, N, B, F, L, I>
     From<
         &'a mut PythonWalkFile<
             '_,
@@ -710,8 +708,6 @@ impl<'a, N, B, F, L, I, U, Voc: crate::domain::model_names::interface::NameBatch
             I,
             <PythonSemantics as SemanticProvider<I>>::Builder,
             <PythonSemantics as SemanticProvider<I>>::Nodes,
-            U,
-            Voc,
         >,
     > for IndexedGuard<'a, I>
 where
@@ -727,8 +723,6 @@ where
             I,
             <PythonSemantics as SemanticProvider<I>>::Builder,
             <PythonSemantics as SemanticProvider<I>>::Nodes,
-            U,
-            Voc,
         >,
     ) -> Self {
         let index = source
@@ -909,20 +903,14 @@ fn vocabulary_of(
     }
 }
 
-/// Indexed data and the worker's named reader for static file callbacks.
-pub(crate) struct DirectFile<'f, I: Instruments, U, Voc> {
-    /// Renderer selected by the worker.
-    pub(crate) renderer: &'f crate::domain::rendering::service::RenderingService<I, Voc>,
-    /// Materialized file used by ordinary relation readers.
+/// Materialized file used by ordinary relation readers.
+pub(crate) struct DirectFile<'f, I: Instruments> {
+    /// Indexed syntax for this visit.
     pub(crate) indexed: IndexedFile<'f, I>,
-    /// Worker reader for the named indentation relation.
-    pub(crate) indentation: &'f U,
 }
 
-impl<'a, 'f, I: Instruments, U, Voc: crate::domain::model_names::interface::NameBatchServicePort>
-    From<&'a mut DirectFile<'f, I, U, Voc>> for &'a mut IndexedFile<'f, I>
-{
-    fn from(file: &'a mut DirectFile<'f, I, U, Voc>) -> Self {
+impl<'a, 'f, I: Instruments> From<&'a mut DirectFile<'f, I>> for &'a mut IndexedFile<'f, I> {
+    fn from(file: &'a mut DirectFile<'f, I>) -> Self {
         &mut file.indexed
     }
 }
@@ -971,12 +959,16 @@ impl<
 {
     const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
 
+    fn renderer(worker: &Self) -> &Self {
+        worker
+    }
     fn render(
-        file: &mut DirectFile<'_, I, U, Voc>,
+        &self,
+        file: &mut DirectFile<'_, I>,
         request: RenderRequest<'_>,
         words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
-        Ok(file
+        Ok(self
             .renderer
             .render_file(&file.indexed.syntax, &request, words))
     }
@@ -994,7 +986,7 @@ impl<
         &self.instruments
     }
     type File<'f>
-        = DirectFile<'f, I, U, Voc>
+        = DirectFile<'f, I>
     where
         Self: 'f;
 
@@ -1044,12 +1036,12 @@ impl<
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Provider(|file, request, out| {
+        ryo_language::NamedFills::Provider(|worker, file, request, out| {
             let mut results = Vec::with_capacity(request.relations.len());
             for (idx, relation) in request.relations.iter().enumerate() {
                 if **relation == INDENT_REGION {
                     if let Some(sink) = out.get_mut(idx) {
-                        results.push(Ok(file.indentation.fill(
+                        results.push(Ok(worker.indentation.fill(
                             &file.indexed.syntax,
                             &mut file.indexed.buffers.regions,
                             &mut file.indexed.buffers.open_regions,
@@ -1123,7 +1115,11 @@ where
 {
     const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
 
+    fn renderer(worker: &Self) -> &Self {
+        worker
+    }
     fn render(
+        &self,
         file: &mut PythonWalkFile<
             '_,
             WalkNotes<N, E>,
@@ -1133,13 +1129,11 @@ where
             I,
             <PythonSemantics as SemanticProvider<I>>::Builder,
             <PythonSemantics as SemanticProvider<I>>::Nodes,
-            U,
-            Voc,
         >,
         request: RenderRequest<'_>,
         words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
-        let renderer = file.renderer;
+        let renderer = &self.direct().renderer;
         let target = IndexedGuard::from(file);
         Ok(renderer.render_file(&target.syntax, &request, words))
     }
@@ -1194,8 +1188,6 @@ where
         I,
         <PythonSemantics as SemanticProvider<I>>::Builder,
         <PythonSemantics as SemanticProvider<I>>::Nodes,
-        U,
-        Voc,
     >
     where
         Self: 'f;
@@ -1359,7 +1351,7 @@ where
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Provider(|file, request, out| {
+        ryo_language::NamedFills::Provider(|worker, file, request, out| {
             if !request.relations.iter().any(|rel| **rel == INDENT_REGION) {
                 return request
                     .relations
@@ -1367,7 +1359,7 @@ where
                     .map(|_| Err(WalkError::Unsupported))
                     .collect();
             }
-            let indentation = file.indentation;
+            let indentation = &worker.direct().indentation;
             let target = &mut *IndexedGuard::from(file);
             let mut results = Vec::with_capacity(request.relations.len());
             for (idx, relation) in request.relations.iter().enumerate() {

@@ -1066,8 +1066,6 @@ fn projected_demands_and_selected_import_reader() {
             minor: PythonMinor(11),
         };
         let mut file = crate::inbound::use_cases::walk::use_case::DirectFile {
-            indentation: &walk.ports.direct.indentation,
-            renderer: &walk.ports.renderer,
             indexed: crate::domain::relations::types::PythonFile {
                 builder: &walk.ports.builder,
                 types: &walk.ports.types,
@@ -1181,8 +1179,7 @@ fn indexed_views_share_analysis_and_materialize_once() -> Result<Value, Failure>
 
     struct ProjectionProbe(usize);
 
-    impl<W, N, B, F, L, U, Voc: crate::domain::model_names::interface::NameBatchServicePort>
-        ryo_language::ParsedVisitServicePort<W> for ProjectionProbe
+    impl<W, N, B, F, L> ryo_language::ParsedVisitServicePort<W> for ProjectionProbe
     where
         W: for<'f> ryo_language::Fillers<
                 Instruments = QuietKit,
@@ -1195,8 +1192,6 @@ fn indexed_views_share_analysis_and_materialize_once() -> Result<Value, Failure>
                     QuietKit,
                     <PythonSemantics as SemanticProvider<QuietKit>>::Builder,
                     <PythonSemantics as SemanticProvider<QuietKit>>::Nodes,
-                    U,
-                    Voc,
                 >,
             >,
     {
