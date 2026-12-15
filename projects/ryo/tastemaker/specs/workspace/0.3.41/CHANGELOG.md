@@ -1,4 +1,4 @@
-# workspace 0.3.41
+## 0.3.41
 
 Inherit the shared Rust import rules from idiomatic-rust 0.3.12.
 

@@ -15,7 +15,8 @@ let sites = axis(from=suspects,relation="syntax-child",direction=nearest-ancesto
 let local = select c.id as id,c.file as file,c.span as span,c.name as name,c.related as scope from sites as c join owners as i on c.source=i.id and c.related=i.related;
 let functions = select id,name from "defines" where kind="function";
 let scopes = select id from nodes where glob_any(kind,"{source-file,item-list,stmt-list,assoc-item-list}");
-let functions-in = axis(from=functions,relation="syntax-child",direction=nearest-ancestor,domain=scopes);
+let function-owners = axis(from=functions,relation="syntax-child",direction=nearest-ancestor,domain=scopes);
+let functions-in = select f.id as id,f.related as related,f.name as name from function-owners as f join nodes as n on f.related=n.id where n.kind!="assoc-item-list";
 let enclosing = axis(from=local,relation="syntax-child",direction=ancestor,domain=scopes);
 let defined = select c.id as id from enclosing as c join functions-in as f on c.related=f.related and c.name=f.name;
 let named = select id from nodes where kind="name";
@@ -24,20 +25,45 @@ let patterns = select b.id as id,e.child as child from binds as b join "syntax-c
 let labels = select p.id as id,p.child as child from patterns as p join named as n on p.child=n.id;
 let tokens = select l.id as id,e.child as token from labels as l join "syntax-child" as e on l.child=e.parent;
 let names = select b.id as id,t.text as name from tokens as b join "syntax-tree" as t on b.token=t.id where t.kind="ident";
-let boundaries = select id from nodes where glob_any(kind,"{param,let-stmt}");
+let boundaries = select id from nodes where glob_any(kind,"{param,let-stmt,for-expr,let-expr,match-arm}");
 let bindings = axis(from=names,relation="syntax-child",direction=nearest-ancestor,domain=boundaries);
 let params = select b.id as id,b.name as name from bindings as b join nodes as n on b.related=n.id where n.kind="param";
 let bodies = select id from nodes where glob_any(kind,"{fn,closure-expr}");
 let workers = axis(from=params,relation="syntax-child",direction=nearest-ancestor,domain=bodies);
 let nesting = axis(from=local,relation="syntax-child",direction=ancestor,domain=bodies);
-let arguments = select c.id as id from nesting as c join workers as p on c.related=p.related and c.name=p.name;
+let fns = select id from nodes where kind="fn";
+let call-fns = axis(from=local,relation="syntax-child",direction=nearest-ancestor,domain=fns);
+let sources = select id,name from bindings;
+let binding-fns = axis(from=sources,relation="syntax-child",direction=nearest-ancestor,domain=fns);
+let visible = select c.id as call,b.id as binding from call-fns as c join binding-fns as b on c.related=b.related and c.name=b.name;
+let same-name = select c.id as id,p.id as binding from nesting as c join workers as p on c.related=p.related and c.name=p.name;
+let arguments = select s.id as id from same-name as s join visible as v on s.id=v.call and s.binding=v.binding;
 let blocks = select id from nodes where kind="stmt-list";
 let statements = select e.child as id,e.parent as parent,e.ordinal as pos from blocks as b join "syntax-child" as e on b.id=e.parent;
-let assigned = select s.parent as parent,s.pos as pos,b.name as name from bindings as b join statements as s on b.related=s.id;
+let assigned = select b.id as binding,s.parent as parent,s.pos as pos,b.name as name from bindings as b join statements as s on b.related=s.id;
 let enclosing-stmts = axis(from=local,relation="syntax-child",direction=ancestor,domain=statements);
 let positions = select c.id as id,c.name as name,s.parent as parent,s.pos as pos from enclosing-stmts as c join statements as s on c.related=s.id;
-let shadowed = select c.id as id from positions as c join assigned as a on c.parent=a.parent and c.name=a.name where c.pos>a.pos;
-let declared = union(left=defined,right=arguments);
+let earlier = select c.id as id,a.binding as binding from positions as c join assigned as a on c.parent=a.parent and c.name=a.name where c.pos>a.pos;
+let shadowed = select e.id as id from earlier as e join visible as v on e.id=v.call and e.binding=v.binding;
+let expressions-with-bindings = select b.id as binding,b.related as scope from bindings as b join nodes as n on b.related=n.id where glob_any(n.kind,"{match-arm,for-expr}");
+let conditions = select b.id as binding,b.related as condition from bindings as b join nodes as n on b.related=n.id where n.kind="let-expr";
+let controls = select id from nodes where glob_any(kind,"{if-expr,while-expr}");
+let condition-parents = select e.parent as scope,c.binding as binding from conditions as c join "syntax-child" as e on c.condition=e.child;
+let conditional = select p.binding as binding,p.scope as scope from condition-parents as p join controls as c on p.scope=c.id;
+let loops = select e.binding as binding,e.scope as scope from expressions-with-bindings as e join nodes as n on e.scope=n.id where n.kind="for-expr";
+let controlled = union(left=conditional,right=loops);
+let children = select b.binding as binding,e.child as child,e.ordinal as pos from controlled as b join "syntax-child" as e on b.scope=e.parent;
+let branches = select c.binding as binding,c.child as id,c.pos as pos from children as c join nodes as n on c.child=n.id where n.kind="block-expr";
+let later = select c.id as id from branches as c join branches as a on c.binding=a.binding where c.pos>a.pos;
+let active = antijoin(left=branches,right=later,left-on=["id"],right-on=["id"]);
+let guarded = select binding,id from active;
+let arms = select e.binding as binding,e.scope as id from expressions-with-bindings as e join nodes as n on e.scope=n.id where n.kind="match-arm";
+let pattern-scopes = union(left=guarded,right=arms);
+let pattern-calls = axis(from=local,relation="syntax-child",direction=ancestor,domain=pattern-scopes);
+let matched = select c.id as id,p.binding as binding from pattern-calls as c join pattern-scopes as p on c.related=p.id;
+let captured = select m.id as id from matched as m join visible as v on m.id=v.call and m.binding=v.binding;
+let scoped = union(left=arguments,right=captured);
+let declared = union(left=defined,right=scoped);
 let hidden = union(left=declared,right=shadowed);
 let actual = antijoin(left=local,right=hidden,left-on=["id"],right-on=["id"]);
 let found = select file,span from actual;
@@ -140,3 +166,35 @@ fn caller() {
 }
 '''
 then.findings = [{path = "src/lib.rs", line = 4}]
+
+[[scenarios]]
+id = "control-flow"
+scenario = "Only the branch or arm binding a local callback shadows the import."
+given.files.'src/lib.rs' = '''
+use api::fetch;
+fn caller(f: Option<fn()>) {
+    if let Some(fetch) = f { fetch(); }
+    else { fetch(); }
+    for fetch in f { fetch(); }
+    match f { Some(fetch) => fetch(), None => fetch() }
+    while let Some(fetch) = f { fetch(); break; }
+    fetch();
+}
+'''
+then.findings = [{path = "src/lib.rs", line = 4}, {path = "src/lib.rs", line = 6}, {path = "src/lib.rs", line = 8}]
+
+[[scenarios]]
+id = "function-items"
+scenario = "An associated method and an outer function's parameter do not bind a bare call inside another function item."
+given.files.'src/lib.rs' = '''
+use api::fetch;
+impl Record {
+    fn fetch() {}
+    fn run() { fetch(); }
+}
+fn outer(fetch: fn()) {
+    fn inner() { fetch(); }
+    fetch();
+}
+'''
+then.findings = [{path = "src/lib.rs", line = 4}, {path = "src/lib.rs", line = 7}]
