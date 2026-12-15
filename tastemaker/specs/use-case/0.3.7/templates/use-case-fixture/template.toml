@@ -109,6 +109,8 @@ given.file = 'fixtures/contract.rs'
 given.params = { implements = [], part = 'names' }
 given.files.'fixtures/contract.rs' = '''
 use super::super::interface::NamesUseCase;
+use super::super::errors::NamesError;
+use super::super::types::{NamesReport, NamesRequest};
 use crate::cases::{Case, CaseName, Expect, Word};
 pub(crate) type Input = NamesRequest;
 pub(crate) type Value = NamesReport;

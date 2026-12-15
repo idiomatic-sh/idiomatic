@@ -67,10 +67,10 @@ Trims input before counting so surrounding spaces do not affect the result.
 ## Usage example
 
 ```rust
-use demo_flow::inbound::use_cases::read::{interface::ReadUseCase, types::{ReadInput, ReadReport}};
+use demo_flow::inbound::use_cases::read::{interface::ReadUseCase, types::{ReadRequest, ReadReport}};
 
 let reader = demo_flow::factory::new(instrumentation::Off);
-assert!(matches!(reader.read(ReadInput(" ok ".into())), Ok(ReadReport(2))));
+assert!(matches!(reader.read(ReadRequest(" ok ".into())), Ok(ReadReport(2))));
 ```
 '''
 files.'flow/src/lib.rs' = '''
@@ -211,7 +211,7 @@ pub(crate) mod fixtures;
 mod use_case_test;
 '''
 files.'flow/src/inbound/use_cases/read/types.rs' = '''
-pub struct ReadInput(pub String);
+pub struct ReadRequest(pub String);
 #[derive(Debug, PartialEq)]
 pub struct ReadReport(pub usize);
 '''
@@ -223,9 +223,9 @@ pub enum ReadError {
 }
 '''
 files.'flow/src/inbound/use_cases/read/interface.rs' = '''
-use super::{errors::ReadError, types::{ReadInput, ReadReport}};
+use super::{errors::ReadError, types::{ReadRequest, ReadReport}};
 pub trait ReadUseCase {
-    fn read(&self, input: ReadInput) -> Result<ReadReport, ReadError>;
+    fn read(&self, input: ReadRequest) -> Result<ReadReport, ReadError>;
 }
 '''
 files.'flow/src/inbound/use_cases/read/factory.rs' = '''
@@ -237,7 +237,7 @@ pub(crate) fn new(trim: impl TrimServicePort, count: impl CountServicePort, kit:
 }
 '''
 files.'flow/src/inbound/use_cases/read/use_case.rs' = '''
-use super::{errors::ReadError, interface::ReadUseCase, types::{ReadInput, ReadReport}};
+use super::{errors::ReadError, interface::ReadUseCase, types::{ReadRequest, ReadReport}};
 use crate::application::{trim::interface::TrimServicePort, count::interface::CountServicePort};
 use crate::domain::item::types::{Length, Text};
 use instrumentation::Instruments;
@@ -250,7 +250,7 @@ impl<T: TrimServicePort, C: CountServicePort, I: Instruments> ReadUseCaseImpl<T,
     pub(super) fn new(trim: T, count: C, kit: I) -> Self { Self { trim, count, kit } }
 }
 impl<T: TrimServicePort, C: CountServicePort, I: Instruments> ReadUseCase for ReadUseCaseImpl<T, C, I> {
-    fn read(&self, input: ReadInput) -> Result<ReadReport, ReadError> {
+    fn read(&self, input: ReadRequest) -> Result<ReadReport, ReadError> {
         self.kit.measure(instrumentation::point_literal(b"read"), || {
             let trimmed = self.trim.trim(Text(input.0));
             match self.count.count(trimmed) {
@@ -263,7 +263,7 @@ impl<T: TrimServicePort, C: CountServicePort, I: Instruments> ReadUseCase for Re
 '''
 files.'flow/src/inbound/use_cases/read/fixtures.rs' = 'pub(crate) mod contract;'
 files.'flow/src/inbound/use_cases/read/fixtures/contract.rs' = '''
-use super::super::{errors::ReadError, interface::ReadUseCase, types::{ReadInput as ReadRequest, ReadReport}};
+use super::super::{errors::ReadError, interface::ReadUseCase, types::{ReadRequest, ReadReport}};
 use crate::cases::{Case, CaseName, Expect, Word};
 pub(crate) const CASES: &[Case<ReadRequest, ReadReport, ReadError>] = &[
     Case { name: CaseName("trims_spaces"), word: Word::Succeeds,
@@ -277,10 +277,10 @@ pub(crate) fn check(subject: &impl ReadUseCase, request: ReadRequest) -> Result<
 '''
 files.'flow/src/inbound/use_cases/read/use_case_test.rs' = '''
 use super::errors::ReadError;
-use super::types::{ReadReport, ReadInput};
+use super::types::{ReadReport, ReadRequest};
 use super::fixtures::contract::{self, CASES};
 use crate::cases::{Word, run};
-fn subject(input: ReadInput) -> Result<ReadReport, ReadError> {
+fn subject(input: ReadRequest) -> Result<ReadReport, ReadError> {
     let reader = crate::factory::new(instrumentation::Off);
     contract::check(&reader, input)
 }
@@ -293,7 +293,7 @@ fn refuses() { run(CASES, Word::Refuses, subject); }
 files.'flow/benches/inbound/use_cases/read.rs' = '''
 struct ReadReplay<U>(U);
 impl<U: ReadUseCase> ReplayCase for ReadReplay<U> {
-    fn measure(&self) -> Result<ReadReport, ReadError> { self.0.read(ReadInput(" ok ".to_owned())) }
+    fn measure(&self) -> Result<ReadReport, ReadError> { self.0.read(ReadRequest(" ok ".to_owned())) }
 }
 '''
 files.'flow/benches/application/trim.rs' = '''
@@ -584,13 +584,13 @@ async fn main() -> ::std::result::Result<(), ::cargo_metadata::Error> {
 '''
 files.'flow/src/inbound/use_cases/read/acceptance.rs' = '''
 use super::Behavior;
-use demo_flow::{factory, inbound::use_cases::read::{interface::ReadUseCase, types::{ReadInput, ReadReport}}};
+use demo_flow::{factory, inbound::use_cases::read::{interface::ReadUseCase, types::{ReadRequest, ReadReport}}};
 use instrumentation::Off;
 
 #[cucumber::then("the trimmed length is two")]
 fn reads(world: &mut Behavior) {
     let reader = factory::new(Off);
-    assert_eq!(reader.read(ReadInput(" ok ".to_owned())), Ok(ReadReport(2)));
+    assert_eq!(reader.read(ReadRequest(" ok ".to_owned())), Ok(ReadReport(2)));
 }
 '''
 files.'flow/src/inbound/use_cases/read/acceptance.feature' = '''
@@ -769,7 +769,7 @@ pub struct ReadUseCaseImpl<F> {
     stores: F,
 }
 impl<F: ryo_table::StoreFactory> ReadUseCase for ReadUseCaseImpl<F> {
-    fn read(&self, input: ReadInput) -> Result<ReadReport, ReadError> { Ok(ReadReport(input.0.len())) }
+    fn read(&self, input: ReadRequest) -> Result<ReadReport, ReadError> { Ok(ReadReport(input.0.len())) }
 }
 '''
 then.only = ["idiomatic.arch/use-case/use-case-ports"]
