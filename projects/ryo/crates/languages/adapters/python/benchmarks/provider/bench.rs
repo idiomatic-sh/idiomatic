@@ -417,11 +417,27 @@ where
 /// Choose the worker dependencies and run one workload.
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
-    let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::factory::new(kit).files(),
-        context: ryo_language::factory::new(kit).context(),
-    };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
+    let trees = ryo_language::testing::trees::factory::new(kit);
+    let words = dictionaries.clone();
+    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
+    let project = kit;
+    let dependencies = ryo_language::factory::new(ryo_language::WalkSelection {
+        instruments: kit,
+        project: move || ryo_language::ProjectDependencies {
+            files: ryo_language::factory::new(project).files(),
+            context: ryo_language::factory::new(project).context(),
+        },
+        worker: move |observer| ryo_language::TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: ryo_language::CellsService,
+            source: (),
+            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+            relations: Settings::default(),
+        },
+    })
+    .registration();
     let mut registrar = BenchRegistration(
         Some(BenchInputs {
             workload,
@@ -431,15 +447,9 @@ fn link_provider(workload: Workload<'_, '_>) {
             sink: BenchSink::default(),
         }),
         SymbolTableService,
-        ryo_language::testing::trees::factory::new(kit),
+        trees,
     );
-    let linked = ryo_python::factory::new(
-        kit,
-        dependencies,
-        dictionaries,
-        &mut registrar,
-        Settings::default(),
-    );
+    let linked = ryo_python::factory::new(kit, dependencies, dictionaries, &mut registrar);
     assert!(
         matches!(linked, Ok(Some(()))),
         "register workload once: {linked:?}"

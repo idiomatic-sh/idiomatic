@@ -176,7 +176,7 @@ fn routed_deletion(source: &str) -> Option<u32> {
     let file = indexed.view(&mut fixture, FileId::from(0));
     let tree = file.tree;
     let mut model = SemanticModel::default();
-    let builder = crate::factory::model_builder(&crate::factory::model_lookups(
+    let builder = crate::domain::model_view::factory::new(&crate::factory::model_lookups(
         ModelLexicalService,
         QuietKit,
     ));

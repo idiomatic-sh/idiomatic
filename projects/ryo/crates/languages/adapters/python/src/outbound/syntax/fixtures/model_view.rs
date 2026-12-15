@@ -60,7 +60,7 @@ impl SemanticsAccess for FixtureView<'_> {
     fn semantics(&mut self, part: ModelPart) -> ModelRead<'_> {
         self.asked = Count::from(usize::from(self.asked).saturating_add(1_usize));
         Self::Builder::built(
-            &crate::factory::model_builder(&crate::factory::model_lookups(
+            &crate::domain::model_view::factory::new(&crate::factory::model_lookups(
                 ModelLexicalService,
                 crate::fixtures::contract::QuietKit,
             )),

@@ -55,20 +55,32 @@ where
     I: Instruments,
 {
     let settings = Settings::new(target);
-    let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::factory::new(instruments.clone()).files(),
-        context: ryo_language::factory::new(instruments.clone()).context(),
-    };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(instruments.clone());
+    let trees = ryo_language::testing::trees::factory::new(instruments.clone());
+    let words = dictionaries.clone();
+    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
+    let project = instruments.clone();
+    let dependencies = ryo_language::factory::new(ryo_language::WalkSelection {
+        instruments: instruments.clone(),
+        project: move || ryo_language::ProjectDependencies {
+            files: ryo_language::factory::new(project.clone()).files(),
+            context: ryo_language::factory::new(project.clone()).context(),
+        },
+        worker: move |observer| ryo_language::TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: ryo_language::CellsService,
+            source: (),
+            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+            relations: settings,
+        },
+    })
+    .registration();
     let language = crate::factory::new(
-        instruments.clone(),
+        instruments,
         dependencies,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(
-            ryo_language::SymbolTableService,
-            ryo_language::testing::trees::factory::new(instruments),
-        ),
-        settings,
+        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, trees),
     )
     .map_err(|error| format!("failed to link configured Python target: {error}"))?;
     Ok(ConfiguredFixture { language })

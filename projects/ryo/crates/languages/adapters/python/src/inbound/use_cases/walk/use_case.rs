@@ -7,8 +7,6 @@ use crate::domain::extras::types::Extra;
 use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
 use crate::domain::indent_region::constants::INDENT_REGION;
 use crate::domain::indent_region::interface::IndentRegionServicePort;
-use crate::domain::labels::interface::{Labels as _, OrderedFieldNames as _};
-use crate::domain::labels::service::LabelsService;
 use crate::domain::lexical_facts::constants::{BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
 use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
 use crate::domain::model::interface::Model as _;
@@ -34,7 +32,6 @@ use crate::domain::standard_library::service::StandardLibraryService;
 use crate::domain::standard_library::types::{
     ModulePath, StandardLibraryMembership, TargetVersion,
 };
-use crate::domain::syntax::service::kind_names;
 use crate::domain::syntax::types::{Kind, kind_of};
 use crate::domain::tokens::types::Token;
 use crate::inbound::use_cases::walk::readers::brace_format::composition::BraceFormatReader;
@@ -132,6 +129,7 @@ pub(crate) struct WalkPorts<
     T,
     U,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
 > {
     /// Worker projection for formats.
     pub(crate) formats: D,
@@ -144,7 +142,7 @@ pub(crate) struct WalkPorts<
     /// Worker interpolation projection.
     pub(crate) fstrings: <PythonSemantics as SemanticProvider<I>>::FStrings<Voc>,
     /// Readers shared by direct and lazy file views.
-    pub(crate) direct: PythonWalk<I, R, U, Voc>,
+    pub(crate) direct: PythonWalk<I, R, U, Voc, Y>,
     /// Lazy semantic stages selected by the provider.
     pub(crate) builder: <PythonSemantics as SemanticProvider<I>>::Builder,
     /// Whole-file expression types.
@@ -304,8 +302,9 @@ impl<
         + Sync
         + 'static,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
 > WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc>>
+    for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -498,11 +497,12 @@ impl<
     Tree: ryo_language::TreeRead,
     V,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
 > WalkUseCase
     for WalkUseCaseImpl<
         '_,
         Tree,
-        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc>>,
+        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y>>,
         V,
     >
 where
@@ -515,7 +515,7 @@ where
     F: FormatSyntaxOutboundPort,
     L: LiteralExpressionOutboundPort,
     V: ParsedVisitServicePort<
-        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc>>,
+        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y>>,
     >,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -882,18 +882,6 @@ fn spells_of(kind: KindBits) -> TextCarriage {
     }
 }
 
-/// Shared vocabulary declaration.
-fn vocabulary_of(
-    kinds: ryo_language::WalkKinds,
-    fields: ryo_language::FieldNames,
-) -> WalkVocabulary {
-    WalkVocabulary {
-        kinds,
-        fields,
-        fixed: fixed_names(),
-    }
-}
-
 /// Materialized file used by ordinary relation readers.
 pub(crate) struct DirectFile<'f, I: Instruments> {
     /// Indexed syntax for this visit.
@@ -911,7 +899,8 @@ impl<
     R: FillsServicePort<I>,
     U: IndentRegionServicePort + Send + Sync + 'static,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
-> PythonWalk<I, R, U, Voc>
+    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+> PythonWalk<I, R, U, Voc, Y>
 {
     /// Direct readers also serve already indexed views.
     const fn direct(&self) -> &Self {
@@ -933,10 +922,11 @@ impl<
     T,
     U,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
-> WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc>>
+    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+> WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y>>
 {
     /// Readers shared by lazy and direct views.
-    const fn direct(&self) -> &PythonWalk<I, R, U, Voc> {
+    const fn direct(&self) -> &PythonWalk<I, R, U, Voc, Y> {
         &self.ports.direct
     }
 }
@@ -946,7 +936,8 @@ impl<
     R: FillsServicePort<I>,
     U: IndentRegionServicePort + Send + Sync + 'static,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
-> ryo_language::SyntaxRenderer<PythonWalk<I, R, U, Voc>> for PythonWalk<I, R, U, Voc>
+    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+> ryo_language::SyntaxRenderer<PythonWalk<I, R, U, Voc, Y>> for PythonWalk<I, R, U, Voc, Y>
 {
     const RENDER: Option<ryo_language::SyntaxWriter<Self>> =
         Some(|worker, file, request, words| {
@@ -961,7 +952,8 @@ impl<
     R: FillsServicePort<I>,
     U: IndentRegionServicePort + Send + Sync + 'static,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
-> Fillers for PythonWalk<I, R, U, Voc>
+    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+> Fillers for PythonWalk<I, R, U, Voc, Y>
 {
     type Instruments = I;
     fn instruments(&self) -> &Self::Instruments {
@@ -1050,10 +1042,7 @@ impl<
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        vocabulary_of(
-            kind_names(&self.instruments),
-            LabelsService.vocabulary(&self.instruments).names(),
-        )
+        self.vocabulary.vocabulary()
     }
 }
 
@@ -1081,10 +1070,11 @@ impl<
         + Sync
         + 'static,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
 >
     ryo_language::SyntaxRenderer<
-        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc>>,
-    > for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc>>
+        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y>>,
+    > for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -1127,7 +1117,8 @@ impl<
         + Sync
         + 'static,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
-> Fillers for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc>>
+    Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+> Fillers for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -1361,9 +1352,6 @@ where
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        vocabulary_of(
-            kind_names(&self.ports.instruments),
-            LabelsService.vocabulary(&self.ports.instruments).names(),
-        )
+        self.ports.direct.vocabulary.vocabulary()
     }
 }

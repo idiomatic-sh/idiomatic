@@ -64,7 +64,7 @@ fn succeeds() {
         QuietKit,
     );
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
-    let readers = crate::factory::relation_readers(
+    let readers = crate::factory::build_readers(
         ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
             .clone(),
         crate::fixtures::contracts::spelling(),

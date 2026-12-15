@@ -217,7 +217,7 @@ fn subject(input: Input) -> Value {
         FileId::from(0),
         &mut |view| {
             for part in parts {
-                crate::factory::model_builder(&crate::factory::model_lookups(
+                crate::domain::model_view::factory::new(&crate::factory::model_lookups(
                     ModelLexicalService,
                     crate::fixtures::contract::QuietKit,
                 ))
@@ -321,7 +321,7 @@ fn with_schedule(
     let mut state = Built::default();
     let calls = std::cell::Cell::new(0);
     let probe = FlowProbe::default();
-    let bound = crate::factory::model_builder(&crate::factory::model_lookups(
+    let bound = crate::domain::model_view::factory::new(&crate::factory::model_lookups(
         ModelLexicalService,
         probe.clone(),
     ));
@@ -346,7 +346,7 @@ fn with_schedule(
         &mut |view| {
             let mut standard = SemanticModel::default();
             let mut original = Built::default();
-            crate::factory::model_builder(&crate::factory::model_lookups(
+            crate::domain::model_view::factory::new(&crate::factory::model_lookups(
                 ModelLexicalService,
                 QuietKit,
             ))
@@ -482,7 +482,7 @@ fn with_lookups() -> Value {
     let declarations = LexicalProbe::default();
     let definitions = LexicalProbe::default();
     let resolution = LexicalProbe::default();
-    let bound = crate::factory::model_builder(&crate::factory::model_lookups(
+    let bound = crate::domain::model_view::factory::new(&crate::factory::model_lookups(
         ModelLexicalService,
         QuietKit,
     ));
@@ -563,7 +563,7 @@ fn nested_lookups() -> Value {
     let probe = LexicalProbe::default();
     let point = ryo_replay::PointProbe::new(POINT);
     let lookups = crate::factory::model_lookups(probe.clone(), point.worker().at_point(POINT));
-    let builder = crate::factory::model_builder(&lookups);
+    let builder = crate::domain::model_view::factory::new(&lookups);
     let facts = crate::factory::lexical_facts(
         crate::fixtures::contracts::spelling(),
         crate::domain::node::factory::new(),

@@ -141,7 +141,7 @@ fn subject(ask: Input) -> Value {
                 let configured = super::factory::new(
                     Settings::new(target),
                     QuietKit,
-                    crate::factory::node_fields(QuietKit),
+                    crate::domain::node_fields::factory::new(QuietKit),
                     crate::domain::node::factory::new(),
                     annotations(QuietKit),
                 );
@@ -164,7 +164,7 @@ fn subject(ask: Input) -> Value {
             let measured = super::factory::new(
                 Settings::default(),
                 log.clone(),
-                crate::factory::node_fields(log.clone()),
+                crate::domain::node_fields::factory::new(log.clone()),
                 crate::domain::node::factory::new(),
                 annotations(log.clone()),
             );
@@ -303,7 +303,7 @@ fn annotations(
     let nodes = crate::domain::node::factory::new();
     let lookups = crate::factory::model_lookups(ModelLexicalService, kit.clone());
     crate::domain::string_annotations::factory::new(
-        crate::factory::model_builder(&lookups),
+        crate::domain::model_view::factory::new(&lookups),
         ModelLexicalService,
         crate::factory::lexical_facts(crate::fixtures::contracts::spelling(), nodes, &lookups),
         crate::domain::semantic_syntax::factory::new(
@@ -325,7 +325,7 @@ fn default_parser() -> impl crate::domain::model_view::interface::ParsedModuleSe
     super::factory::new(
         Settings::default(),
         QuietKit,
-        crate::factory::node_fields(QuietKit),
+        crate::domain::node_fields::factory::new(QuietKit),
         crate::domain::node::factory::new(),
         annotations(QuietKit),
     )
@@ -337,7 +337,7 @@ fn check_reader_lifetime() {
     let parser = super::factory::new(
         Settings::default(),
         log.clone(),
-        crate::factory::node_fields(log.clone()),
+        crate::domain::node_fields::factory::new(log.clone()),
         crate::domain::node::factory::new(),
         annotations(log.clone()),
     );

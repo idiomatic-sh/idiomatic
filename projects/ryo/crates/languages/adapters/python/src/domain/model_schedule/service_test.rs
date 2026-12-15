@@ -131,7 +131,7 @@ fn subject((source, timing): Input) -> Value {
         &mut |view| {
             let tree = view.tree;
             let model = view.semantics(ModelPart::Lexical).model;
-            crate::factory::model_builder(&crate::factory::model_lookups(
+            crate::domain::model_view::factory::new(&crate::factory::model_lookups(
                 ModelLexicalService,
                 crate::fixtures::contract::QuietKit,
             ))

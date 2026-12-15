@@ -50,7 +50,10 @@ pub(crate) struct PythonWalk<
     R,
     U,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Y,
 > {
+    /// Worker-selected grammar and field names.
+    pub(crate) vocabulary: Y,
     /// Renderer shared by ordinary and lazy file callbacks.
     pub(crate) renderer: crate::domain::rendering::service::RenderingService<I, Voc>,
     /// Named indentation reader shared by indexed and lazy views.
@@ -80,8 +83,16 @@ pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
         + 'static;
     /// Node access shared by the linked file readers.
     type Nodes: crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static;
+    /// Declaration lookup for a chosen lexical policy.
+    type Declarations<L: crate::domain::model_lexical::interface::ModelLexical>;
+    /// Definition lookup for a chosen lexical policy.
+    type Definitions<L: crate::domain::model_lexical::interface::ModelLexical>;
+    /// Lexical resolution for a chosen lexical policy.
+    type ModelResolution<L: crate::domain::model_lexical::interface::ModelLexical + Clone>: Clone;
+    /// Semantic projections for direct readers for a chosen lexical policy.
+    type Stages<L: crate::domain::model_lexical::interface::ModelLexical>;
     /// Builder stored on the walk and lent to file views.
-    type Builder: crate::domain::model_view::interface::BuildModel<Instruments = I>;
+    type Builder: crate::domain::model_view::interface::BuildModel<Instruments = I> + Clone;
 }
 
 /// Python provider's linked pass selection.
@@ -148,3 +159,22 @@ impl From<Settings> for ParseConfigurationIdentity<'static> {
 
 /// Dispatch manifest readers for the Python project model.
 pub(crate) struct PythonManifests;
+
+/// The composition root's shared model readers.
+pub(crate) struct ModelLookups<
+    I: ryo_language::Instruments,
+    L: crate::domain::model_lexical::interface::ModelLexical + Clone,
+> {
+    /// Read syntax and scope positions.
+    pub(crate) lexical: L,
+    /// Intern and classify names.
+    pub(crate) names: crate::domain::model_names::service::ModelNamesService,
+    /// Redirect global and nonlocal bindings.
+    pub(crate) declarations: <PythonSemantics as SemanticProvider<I>>::Declarations<L>,
+    /// Read and route indexed definitions.
+    pub(crate) definitions: <PythonSemantics as SemanticProvider<I>>::Definitions<L>,
+    /// Resolve individual reads and the whole-file model.
+    pub(crate) resolution: <PythonSemantics as SemanticProvider<I>>::ModelResolution<L>,
+    /// Recorder supplied by the worker.
+    pub(crate) instruments: I,
+}

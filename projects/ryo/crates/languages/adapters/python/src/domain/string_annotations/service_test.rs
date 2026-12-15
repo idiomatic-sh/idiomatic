@@ -76,7 +76,7 @@ fn subject(asked: Input) -> &'static str {
         let lookups =
             crate::factory::model_lookups(ModelLexicalService, crate::fixtures::contract::QuietKit);
         let annotations = super::factory::new(
-            crate::factory::model_builder(&lookups),
+            crate::domain::model_view::factory::new(&lookups),
             ModelLexicalService,
             crate::factory::lexical_facts(
                 crate::fixtures::contracts::spelling(),
@@ -173,7 +173,7 @@ fn succeeds() {
     use crate::fixtures::contract::QuietKit;
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     check(&super::factory::new(
-        crate::factory::model_builder(&lookups),
+        crate::domain::model_view::factory::new(&lookups),
         ModelLexicalService,
         crate::factory::lexical_facts(
             crate::fixtures::contracts::spelling(),

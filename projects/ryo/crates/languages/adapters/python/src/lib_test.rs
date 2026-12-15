@@ -89,37 +89,56 @@ where
     }
 }
 
+/// Link both registration policies through the caller's selected trees.
+fn register<R>(
+    settings: Settings,
+    registrar: &mut R,
+) -> Result<R::Registered, ryo_language::FixedNamesError>
+where
+    R: LanguageRegistration<QuietInstruments>,
+{
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietInstruments);
+    let words = dictionaries.clone();
+    let lookup = ryo_language::FileTrees::lookup(registrar.trees()).clone();
+    let project = QuietInstruments;
+    let dependencies = ryo_language::factory::new(ryo_language::WalkSelection {
+        instruments: QuietInstruments,
+        project: move || ryo_language::ProjectDependencies {
+            files: ryo_language::factory::new(project).files(),
+            context: ryo_language::factory::new(project).context(),
+        },
+        worker: move |observer| ryo_language::TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: ryo_language::CellsService,
+            source: (),
+            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+            relations: settings,
+        },
+    })
+    .registration();
+    crate::factory::new(QuietInstruments, dependencies, dictionaries, registrar)
+}
+
 #[test]
 fn ordinary_registration_accepts_default_and_custom_settings() {
-    let default_connection = crate::factory::new(
-        QuietInstruments,
-        ryo_language::ProjectDependencies {
-            files: ryo_language::factory::new(QuietInstruments).files(),
-            context: ryo_language::factory::new(QuietInstruments).context(),
-        },
-        ryo_language::testing::dictionaries::factory::new(QuietInstruments),
+    let default_connection = register(
+        Settings::default(),
         &mut ryo_language::OrdinaryRegistration(
             ryo_language::SymbolTableService,
             ryo_language::testing::trees::factory::new(QuietInstruments),
         ),
-        Settings::default(),
     )
     .expect("default factory::new must succeed");
     assert_eq!(default_connection.name().as_ref(), "python");
 
     let settings = Settings::new(PythonTargetVersion::Py312);
-    let custom_connection = crate::factory::new(
-        QuietInstruments,
-        ryo_language::ProjectDependencies {
-            files: ryo_language::factory::new(QuietInstruments).files(),
-            context: ryo_language::factory::new(QuietInstruments).context(),
-        },
-        ryo_language::testing::dictionaries::factory::new(QuietInstruments),
+    let custom_connection = register(
+        settings,
         &mut ryo_language::OrdinaryRegistration(
             ryo_language::SymbolTableService,
             ryo_language::testing::trees::factory::new(QuietInstruments),
         ),
-        settings,
     )
     .expect("factory::new with Py312 must succeed");
     assert_eq!(custom_connection.name().as_ref(), "python");
@@ -132,31 +151,13 @@ fn custom_registrar_receives_project_reads_for_both_settings() {
         names: Vec::new(),
         project_uses: Vec::new(),
     };
-    let default_name = crate::factory::new(
-        QuietInstruments,
-        ryo_language::ProjectDependencies {
-            files: ryo_language::factory::new(QuietInstruments).files(),
-            context: ryo_language::factory::new(QuietInstruments).context(),
-        },
-        ryo_language::testing::dictionaries::factory::new(QuietInstruments),
-        &mut registrar,
-        Settings::default(),
-    )
-    .expect("factory::new must succeed");
+    let default_name =
+        register(Settings::default(), &mut registrar).expect("factory::new must succeed");
     assert_eq!(default_name.as_ref(), "python");
 
     let settings = Settings::new(PythonTargetVersion::Py310);
-    let custom_name = crate::factory::new(
-        QuietInstruments,
-        ryo_language::ProjectDependencies {
-            files: ryo_language::factory::new(QuietInstruments).files(),
-            context: ryo_language::factory::new(QuietInstruments).context(),
-        },
-        ryo_language::testing::dictionaries::factory::new(QuietInstruments),
-        &mut registrar,
-        settings,
-    )
-    .expect("factory::new with Py310 must succeed");
+    let custom_name =
+        register(settings, &mut registrar).expect("factory::new with Py310 must succeed");
     assert_eq!(custom_name.as_ref(), "python");
 
     assert_eq!(registrar.names.len(), 2_usize);

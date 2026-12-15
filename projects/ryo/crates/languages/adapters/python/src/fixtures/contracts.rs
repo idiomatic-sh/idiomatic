@@ -24,26 +24,38 @@ pub(crate) fn linked<I>(
 where
     I: ryo_language::Instruments,
 {
-    let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::factory::new(worker.clone()).files(),
-        context: ryo_language::factory::new(worker.clone()).context(),
-    };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(storage.clone());
+    let trees = ryo_language::testing::trees::factory::new(storage);
+    let words = dictionaries.clone();
+    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
+    let project = worker.clone();
+    let dependencies = ryo_language::factory::new(ryo_language::WalkSelection {
+        instruments: worker.clone(),
+        project: move || ryo_language::ProjectDependencies {
+            files: ryo_language::factory::new(project.clone()).files(),
+            context: ryo_language::factory::new(project.clone()).context(),
+        },
+        worker: move |observer| ryo_language::TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: ryo_language::CellsService,
+            source: (),
+            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+            relations: Settings::default(),
+        },
+    })
+    .registration();
     crate::factory::new(
         worker,
         dependencies,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(
-            ryo_language::SymbolTableService,
-            ryo_language::testing::trees::factory::new(storage),
-        ),
-        Settings::default(),
+        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, trees),
     )
 }
 
 /// Keep the worker's selected ports visible to tests of indexed file views.
-type FixtureWalk<S, N, B, F, L, A, E, R, D, P, T, U, Voc> =
-    WalkProviderService<WalkPorts<S, N, QuietKit, B, F, L, A, E, R, D, P, T, U, Voc>>;
+type FixtureWalk<S, N, B, F, L, A, E, R, D, P, T, U, Voc, Y> =
+    WalkProviderService<WalkPorts<S, N, QuietKit, B, F, L, A, E, R, D, P, T, U, Voc, Y>>;
 
 /// Builds the concrete `WalkProviderServicePort` over Python's default parser settings and quiet instruments.
 #[must_use = "caller walks Python files through this use case"]
@@ -74,24 +86,65 @@ pub(crate) fn walk_with_nodes(
     impl LiteralExpressionParsingServicePort<Nodes = FixtureNodes> + Send + Sync + 'static,
     impl crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
     impl crate::domain::model_names::interface::NameBatchServicePort,
+    impl ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
 > {
-    WalkProviderService::new(crate::factory::worker_ports(
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
-            .clone(),
-        crate::domain::model_names::factory::new(
-            crate::domain::model_names::service::ModelNamesService,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            QuietKit,
-        ),
-        ryo_language::DiagnosticRowsService::new(
-            QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ),
-        crate::factory::model_lookups(ModelLexicalService, QuietKit),
-        crate::domain::language::factory::new(QuietKit),
-        nodes,
-        Settings::default(),
-    ))
+    crate::inbound::use_cases::walk::factory::new(
+        QuietKit,
+        ryo_language::WalkParts {
+            roles: ryo_language::TextRoles {
+                dictionaries: ryo_language::testing::dictionaries::factory::new(QuietKit),
+                lookup: ryo_language::FileTrees::lookup(
+                    &ryo_language::testing::trees::factory::new(QuietKit),
+                )
+                .clone(),
+                cells: ryo_language::CellsService,
+                source: (),
+                diagnostics: ryo_language::DiagnosticRowsService::new(
+                    QuietKit,
+                    ryo_language::testing::dictionaries::factory::new(QuietKit),
+                ),
+                relations: Settings::default(),
+            },
+            constructors: (
+                crate::outbound::syntax::adapters::ruff_python_parser::factory::new,
+                crate::domain::language::factory::new,
+                crate::domain::syntax::factory::new,
+                crate::inbound::use_cases::walk::readers::fills::factory::new,
+                crate::outbound::notes::adapters::postcard::factory::new,
+                crate::outbound::brace_format::adapters::ruff_literal_braceformat::factory::new,
+                crate::outbound::format_syntax::adapters::ruff_literal_cformat::factory::new,
+                crate::outbound::literal_expression::adapters::ruff_string_annotation::factory::new,
+                move || nodes,
+                crate::domain::labels::factory::new,
+                crate::domain::model_declarations::factory::new,
+                crate::domain::model_definitions::factory::new,
+                crate::domain::model_resolution::factory::new,
+                crate::domain::model_lexical::factory::new,
+                crate::domain::model_view::factory::new,
+                crate::domain::model_names::factory::new,
+                crate::domain::unresolved_names::factory::new,
+                crate::domain::qualification::factory::new,
+                crate::domain::lexical_facts::factory::new,
+                crate::domain::literal_facts::factory::new,
+                crate::domain::rendering::factory::new,
+                crate::domain::token_links::factory::new,
+                crate::domain::layout_facts::factory::new,
+                crate::domain::indent_region::factory::new,
+                crate::domain::format_syntax::factory::new,
+                crate::domain::raw_format::factory::new,
+                crate::domain::literal_expression_parsing::factory::new,
+                crate::domain::standard_format_spec::factory::new,
+                crate::domain::type_facts::factory::new,
+                crate::domain::node_fields::factory::new,
+                crate::domain::string_annotations::factory::new,
+                crate::domain::semantic_syntax::factory::new,
+                crate::domain::fact_notes::factory::new,
+                crate::domain::brace_grammar::factory::new,
+                crate::domain::percent_grammar::factory::new,
+                crate::factory::build_readers,
+            ),
+        },
+    )
 }
 
 /// Recognize only a caller-selected path.
@@ -109,23 +162,63 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 
 /// Keep the production worker graph while substituting its recognition policy.
 pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProviderServicePort {
-    crate::inbound::use_cases::walk::factory::new(crate::factory::worker_ports(
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
-            .clone(),
-        crate::domain::model_names::factory::new(
-            crate::domain::model_names::service::ModelNamesService,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            QuietKit,
-        ),
-        ryo_language::DiagnosticRowsService::new(
-            QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ),
-        crate::factory::model_lookups(ModelLexicalService, QuietKit),
-        SelectedFile,
-        crate::domain::node::factory::new(),
-        Settings::default(),
-    ))
+    crate::inbound::use_cases::walk::factory::new(
+        QuietKit,
+        ryo_language::WalkParts {
+            roles: ryo_language::TextRoles {
+                dictionaries: ryo_language::testing::dictionaries::factory::new(QuietKit),
+                lookup: ryo_language::FileTrees::lookup(
+                    &ryo_language::testing::trees::factory::new(QuietKit),
+                )
+                .clone(),
+                cells: ryo_language::CellsService,
+                source: (),
+                diagnostics: ryo_language::DiagnosticRowsService::new(
+                    QuietKit,
+                    ryo_language::testing::dictionaries::factory::new(QuietKit),
+                ),
+                relations: Settings::default(),
+            },
+            constructors: (
+                crate::outbound::syntax::adapters::ruff_python_parser::factory::new,
+                |_| SelectedFile,
+                crate::domain::syntax::factory::new,
+                crate::inbound::use_cases::walk::readers::fills::factory::new,
+                crate::outbound::notes::adapters::postcard::factory::new,
+                crate::outbound::brace_format::adapters::ruff_literal_braceformat::factory::new,
+                crate::outbound::format_syntax::adapters::ruff_literal_cformat::factory::new,
+                crate::outbound::literal_expression::adapters::ruff_string_annotation::factory::new,
+                crate::domain::node::factory::new,
+                crate::domain::labels::factory::new,
+                crate::domain::model_declarations::factory::new,
+                crate::domain::model_definitions::factory::new,
+                crate::domain::model_resolution::factory::new,
+                crate::domain::model_lexical::factory::new,
+                crate::domain::model_view::factory::new,
+                crate::domain::model_names::factory::new,
+                crate::domain::unresolved_names::factory::new,
+                crate::domain::qualification::factory::new,
+                crate::domain::lexical_facts::factory::new,
+                crate::domain::literal_facts::factory::new,
+                crate::domain::rendering::factory::new,
+                crate::domain::token_links::factory::new,
+                crate::domain::layout_facts::factory::new,
+                crate::domain::indent_region::factory::new,
+                crate::domain::format_syntax::factory::new,
+                crate::domain::raw_format::factory::new,
+                crate::domain::literal_expression_parsing::factory::new,
+                crate::domain::standard_format_spec::factory::new,
+                crate::domain::type_facts::factory::new,
+                crate::domain::node_fields::factory::new,
+                crate::domain::string_annotations::factory::new,
+                crate::domain::semantic_syntax::factory::new,
+                crate::domain::fact_notes::factory::new,
+                crate::domain::brace_grammar::factory::new,
+                crate::domain::percent_grammar::factory::new,
+                crate::factory::build_readers,
+            ),
+        },
+    )
 }
 
 /// Builds the concrete `ProjectUseCase` with all five Python manifest adapters.

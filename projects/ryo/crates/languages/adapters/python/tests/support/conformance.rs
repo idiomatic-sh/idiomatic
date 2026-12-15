@@ -1096,27 +1096,33 @@ fn check_public_api_and_settings() {
         trees: ryo_language::testing::trees::factory::new(QuietKit),
         names: Vec::new(),
     };
-    let reg1 = ryo_python::factory::new(
-        QuietKit,
-        ryo_language::ProjectDependencies {
-            files: ryo_language::factory::new(QuietKit).files(),
-            context: ryo_language::factory::new(QuietKit).context(),
-        },
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        &mut registrar,
-        Settings::default(),
-    );
+    let mut register = |settings| {
+        let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
+        let words = dictionaries.clone();
+        let lookup = ryo_language::FileTrees::lookup(&registrar.trees).clone();
+        let project = QuietKit;
+        let dependencies = ryo_language::factory::new(ryo_language::WalkSelection {
+            instruments: QuietKit,
+            project: move || ryo_language::ProjectDependencies {
+                files: ryo_language::factory::new(project).files(),
+                context: ryo_language::factory::new(project).context(),
+            },
+            worker: move |observer| ryo_language::TextRoles {
+                dictionaries: words.clone(),
+                lookup: lookup.clone(),
+                cells: ryo_language::CellsService,
+                source: (),
+                diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+                relations: settings,
+            },
+        })
+        .registration();
+
+        ryo_python::factory::new(QuietKit, dependencies, dictionaries, &mut registrar)
+    };
+    let reg1 = register(Settings::default());
     assert!(reg1.is_ok(), "register failed: {:?}", reg1.err());
-    let reg2 = ryo_python::factory::new(
-        QuietKit,
-        ryo_language::ProjectDependencies {
-            files: ryo_language::factory::new(QuietKit).files(),
-            context: ryo_language::factory::new(QuietKit).context(),
-        },
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        &mut registrar,
-        Settings::new(PythonTargetVersion::Py312),
-    );
+    let reg2 = register(Settings::new(PythonTargetVersion::Py312));
     assert!(
         reg2.is_ok(),
         "registration with Python 3.12 failed: {:?}",

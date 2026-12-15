@@ -195,6 +195,7 @@ fn class_fill<U, Voc>(
         impl crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort<QuietKit>,
         U,
         Voc,
+        impl ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
     >,
     file: &mut DirectFile<'_, QuietKit>,
     relation: Relation,

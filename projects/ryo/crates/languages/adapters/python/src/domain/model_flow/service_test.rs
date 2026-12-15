@@ -151,7 +151,7 @@ fn subject((source, visibility): Input) -> Value {
                 tree,
             };
             match visibility {
-                Visibility::Linked => crate::factory::model_builder(&lookups)
+                Visibility::Linked => crate::domain::model_view::factory::new(&lookups)
                     .flow
                     .build(&mut flow, input),
                 Visibility::Empty => {

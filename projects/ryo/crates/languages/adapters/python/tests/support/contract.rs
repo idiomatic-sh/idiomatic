@@ -144,20 +144,32 @@ pub(crate) fn configured_provider<I>(
 where
     I: Instruments,
 {
-    let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::factory::new(kit.clone()).files(),
-        context: ryo_language::factory::new(kit.clone()).context(),
-    };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
+    let trees = ryo_language::testing::trees::factory::new(kit.clone());
+    let words = dictionaries.clone();
+    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
+    let project = kit.clone();
+    let dependencies = ryo_language::factory::new(ryo_language::WalkSelection {
+        instruments: kit.clone(),
+        project: move || ryo_language::ProjectDependencies {
+            files: ryo_language::factory::new(project.clone()).files(),
+            context: ryo_language::factory::new(project.clone()).context(),
+        },
+        worker: move |observer| ryo_language::TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: CellsService,
+            source: (),
+            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+            relations: settings,
+        },
+    })
+    .registration();
     ryo_python::factory::new(
         kit.clone(),
         dependencies,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(
-            SymbolTableService,
-            ryo_language::testing::trees::factory::new(kit),
-        ),
-        settings,
+        &mut ryo_language::OrdinaryRegistration(SymbolTableService, trees),
     )
 }
 
