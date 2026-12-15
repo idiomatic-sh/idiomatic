@@ -1,6 +1,7 @@
 //! Bind caller-selected query services and the worker recorder for validation.
-
-use crate::inbound::use_cases::validate::{self, interface::ValidateUseCase};
+use crate::inbound::use_cases::validate;
+use crate::inbound::use_cases::validate::interface::ValidateUseCase;
+use core::fmt::Debug;
 use instrumentation::Instruments;
 use ryo_language::LanguagePort;
 use ryo_plan::lower::interface::LowerServicePort;
@@ -19,7 +20,7 @@ pub fn new<I>(
     lower: impl LowerServicePort,
     language: impl LanguagePort<Instruments = I>,
     kit: I,
-) -> impl ValidateUseCase + core::fmt::Debug
+) -> impl ValidateUseCase + Debug
 where
     I: Instruments,
 {

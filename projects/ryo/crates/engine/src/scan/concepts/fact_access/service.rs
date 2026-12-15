@@ -1,8 +1,9 @@
 //! Blanket [`FactAccess`] implementation for `ryo_language::FactSource` and [`NoFactSource`].
-
 use super::interface::FactAccess;
 use super::types::{NoFactSource, StepRenderer};
 use crate::scan::constants::NO_NUMBERED_FILE_RENDER;
+use crate::scan::types::ScanPoint;
+use instrumentation::Instruments;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, FactAnswer, FactSource, FileCompleteness, FileRows,
     FillCompleteness, NamedRequest, SyntaxCompleteness, WalkError,
@@ -11,8 +12,11 @@ use ryo_operators::{
     Demand, OperatorFault, RenderOutcome, RenderRefusal, RenderRequest, RenderRows,
 };
 use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::{table::types::Count, table_fill::interface::TableFillServicePort as TableFill};
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::table::types::Count;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_tree::tree_read::types::FileColumns;
 
 /// Calls `FactSource::named` with a slice of mutable filler references without naming `dyn TableFill`.
@@ -142,9 +146,7 @@ impl FactAccess for NoFactSource {
     }
 }
 
-impl<D: ryo_symbols::intern::interface::InternServicePort, F: FactAccess> RenderRows
-    for StepRenderer<'_, '_, F, D>
-{
+impl<D: InternServicePort, F: FactAccess> RenderRows for StepRenderer<'_, '_, F, D> {
     fn render<'a>(
         &mut self,
         requests: impl Iterator<Item = RenderRequest<'a>>,
@@ -167,8 +169,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort, F: FactAccess> Render
                 Ok(RenderOutcome::Rendered(file_id)) => {
                     let run_id = {
                         let file_words = file_words_cell.borrow();
-                        let spelling =
-                            ryo_symbols::lookup::types::TextBytes::from(&file_words[file_id]);
+                        let spelling = TextBytes::from(&file_words[file_id]);
                         self.dictionaries.intern(self.run_words, spelling)
                     };
                     RenderOutcome::Rendered(run_id)
@@ -206,7 +207,7 @@ impl<'a, F: ?Sized, I> BoundFacts<'a, F, I> {
 impl<F, I> FactAccess for BoundFacts<'_, F, I>
 where
     F: FactAccess + ?Sized,
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     fn completeness(&self) -> FileCompleteness {
         self.source.completeness()
@@ -222,10 +223,9 @@ where
     where
         W: TableFill,
     {
-        self.instruments
-            .measure(crate::scan::types::ScanPoint::FactFill.into(), || {
-                self.source.fill(relation, demand, words, out)
-            })
+        self.instruments.measure(ScanPoint::FactFill.into(), || {
+            self.source.fill(relation, demand, words, out)
+        })
     }
 
     fn fills_are_complete(&self) -> FillCompleteness {

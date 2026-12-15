@@ -1,5 +1,4 @@
 //! Enforce the caller's fixed limit with a fresh memory reading before each rule.
-
 use super::interface::BudgetServicePort;
 use super::types::{BudgetOutcome, BudgetPoint};
 use crate::outbound::memory::errors::MemoryError;
@@ -7,6 +6,7 @@ use crate::outbound::memory::interface::MemoryOutboundPort;
 use crate::outbound::memory::types::MemoryBytes;
 use instrumentation::{Instruments, OutcomeName, PointName};
 use ryo_engine::BudgetCheck;
+use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_language::ToolMessage;
 use ryo_operators::RuleOrdinal;
 
@@ -50,9 +50,7 @@ impl<M: MemoryOutboundPort, I: Instruments> BudgetServicePort for BudgetService<
     }
 }
 
-impl<M: MemoryOutboundPort, I: Instruments> ryo_engine::cross_file::interface::RuleBudgetServicePort
-    for BudgetService<M, I>
-{
+impl<M: MemoryOutboundPort, I: Instruments> RuleBudgetServicePort for BudgetService<M, I> {
     fn check(&self, _rule: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
         // The cap applies to the whole process, independent of rule identity.
         self.budget()

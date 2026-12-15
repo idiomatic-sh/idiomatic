@@ -1,14 +1,14 @@
 //! Typed `RowWriter` collector staging emitted rows and partials, digest types, and collection
 //! request descriptors.
-
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::types::{ProjectInputs, RequestFile};
 use crate::scan::errors::PartialCause;
-use ryo_language::{FileNote, ManifestFile, Refused};
-use ryo_relations::{catalog::types::Relation, cells::types::FileId, row_writer::types::Missing};
-use ryo_table::{
-    table::types::CellKind, worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_language::{FileNote, ManifestFile, ProjectAnswer, Refused};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::types::Missing;
+use ryo_table::table::types::CellKind;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Internal 128-bit digest accumulator for closed project input fingerprinting.
 pub(crate) struct DigestState(pub [u64; 2]);
@@ -135,7 +135,7 @@ pub(crate) struct InventoryInputs {
 /// The provider's answer and the rows staged after its observation receipt matched.
 pub(super) struct ValidatedProject {
     /// Provider metadata for the checked inventory.
-    pub answer: ryo_language::ProjectAnswer,
+    pub answer: ProjectAnswer,
     /// Rows and partial reports in their original emission order.
     pub collector: ProjectRowCollector,
 }

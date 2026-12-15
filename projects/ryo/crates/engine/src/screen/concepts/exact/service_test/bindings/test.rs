@@ -1,16 +1,18 @@
 //! Derive requirements twice and verify new entries are charged only once.
-use crate::screen::{
-    concepts::{clauses::types::ClauseBinding, exact::interface::BindingRequirementsServicePort},
-    types::{ScreenRequirements, ScreenTarget},
-};
+use crate::screen::concepts::clauses::types::ClauseBinding;
+use crate::screen::concepts::exact::interface::BindingRequirementsServicePort;
+use crate::screen::types::{ScreenRequirements, ScreenTarget};
+use instrumentation::Off;
 use ryo_operators::RuleOrdinal;
+use ryo_relations::CatalogService;
 use ryo_table::table::types::Count;
+
 #[test]
 fn derive_caches_one_requirement_per_admitted_rule() {
     check(&super::super::super::factory::new(
-        ryo_relations::CatalogService,
+        CatalogService,
         crate::scan::service_test::test_catalog(),
-        instrumentation::Off,
+        Off,
     ));
 }
 fn check(service: &impl BindingRequirementsServicePort) {

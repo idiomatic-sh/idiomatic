@@ -1,6 +1,6 @@
 //! Unit tests for `restrict_uncertain`, `covered_empty`, and `reachable_partials`.
-
-use super::service::{CompletenessService, EmptinessProof, covered_empty, reachable_partials};
+use super::service;
+use super::service::{CompletenessService, EmptinessProof, covered_empty};
 use super::types::{IncompleteRead, IncompleteScope};
 use crate::scan::service_test::fake_store::{Store, TestTable};
 use instrumentation::Off;
@@ -8,31 +8,30 @@ use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
-    AdmittedSubjects, AntijoinArguments, AsOfArguments, AsOfBound, CapturePath, Demand, FactRows,
-    FieldWords, FileBuffers, HeldRows, InputNumber, LogicalNode, NativeExtent, NodeTable,
-    OpenFileBytes, OperatorCall, OperatorFault, PlanInput, PlanInputList, PlanInputs, PlanNodeId,
-    Prepare as _, PrepareService, PreparedProgram, ProjectArguments, RelationInput, RenderOutcome,
-    RenderRequest, RenderRows, Resources, Run, RunPhase, StepScope, TextCarriage,
+    AdmittedSubjects, AntijoinArguments, AsOfArguments, AsOfBound, BoundObservationPlace,
+    CapturePath, Demand, FactRows, FieldWords, FileBuffers, FrontierPlace, HeldRows, HostedNumber,
+    InputNumber, LogicalNode, NativeExtent, NodeTable, OpenFileBytes, OperatorCall,
+    OperatorCatalogService, OperatorFault, OperatorItems, PlanInput, PlanInputList, PlanInputs,
+    PlanNodeId, Prepare as _, PrepareService, PreparedProgram, ProjectArguments, RelationInput,
+    RenderOutcome, RenderRequest, RenderRows, Resources, Run, RunPhase, StepScope, TextCarriage,
 };
 use ryo_relations::cells::types::FileId;
-use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextBytes;
-use ryo_symbols::lookup::types::TextId;
-use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
-    tables::types::WorkerShare,
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn,
 };
-use ryo_tree::trees::interface::TreesServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::FileColumns;
+use ryo_tree::trees::interface::TreesServicePort;
 use std::sync::Mutex;
 
 type TestStore = Store;
@@ -42,9 +41,7 @@ struct DummyInputs<T> {
     after_last_file: bool,
 }
 
-impl<T: ryo_tree::tree_read::interface::TreeReadServicePort> PlanInputs<TestStore>
-    for DummyInputs<T>
-{
+impl<T: TreeReadServicePort> PlanInputs<TestStore> for DummyInputs<T> {
     type TreeReader = T::Lookup;
     fn facts(&self, _relation: RelationInput) -> FactRows<TestTable> {
         FactRows::Refused(OperatorFault::MissingInput)
@@ -58,22 +55,22 @@ impl<T: ryo_tree::tree_read::interface::TreeReadServicePort> PlanInputs<TestStor
     ) -> Result<(), OperatorFault> {
         Err(OperatorFault::MissingInput)
     }
-    fn frontier(&self, _place: ryo_operators::FrontierPlace) -> HeldRows<TestTable> {
+    fn frontier(&self, _place: FrontierPlace) -> HeldRows<TestTable> {
         HeldRows::Withheld(0_u32.into())
     }
-    fn hosted(&self, _number: ryo_operators::HostedNumber) -> HeldRows<TestTable> {
+    fn hosted(&self, _number: HostedNumber) -> HeldRows<TestTable> {
         HeldRows::Withheld(0_u32.into())
     }
     fn supplied(&self, _number: InputNumber) -> HeldRows<TestTable> {
         HeldRows::Withheld(0_u32.into())
     }
-    fn observation(&self, _place: ryo_operators::BoundObservationPlace) -> HeldRows<TestTable> {
+    fn observation(&self, _place: BoundObservationPlace) -> HeldRows<TestTable> {
         HeldRows::Withheld(0_u32.into())
     }
     fn tree_reader(&self) -> &Self::TreeReader {
         self.tree.lookup()
     }
-    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+    fn tree(&self) -> &FileColumns {
         self.tree.as_ref()
     }
     fn phase(&self) -> RunPhase<'_> {
@@ -114,9 +111,7 @@ struct DummyResources<D> {
     absent: TextId,
 }
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Resources
-    for DummyResources<D>
-{
+impl<D: InternServicePort<Instruments = Off>> Resources for DummyResources<D> {
     type Render<'a> = DummyRender;
     fn path(&self, _file: CellWord) -> TextBytes<'_> {
         TextBytes::from(&b""[..])
@@ -136,7 +131,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Re
     fn words(&self) -> &Dictionary {
         &self.dict
     }
-    fn find_word(&self, text: TextBytes<'_>) -> ryo_symbols::lookup::types::TextLookup {
+    fn find_word(&self, text: TextBytes<'_>) -> TextLookup {
         self.dictionaries.find(&self.dict, text)
     }
     fn intern_word(&mut self, text: TextBytes<'_>) -> TextId {
@@ -300,12 +295,12 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
 
     // In per-file phase, antijoin is withheld completely (0 rows).
     let mut file_inputs = DummyInputs {
-        tree: ryo_tree::trees::interface::TreesServicePort::empty(&trees),
+        tree: TreesServicePort::empty(&trees),
         after_last_file: false,
     };
     let completeness = CompletenessService::new(
         runner,
-        ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        OperatorCatalogService::new(OperatorItems::all(), Off),
     );
     completeness
         .restrict_uncertain(
@@ -326,7 +321,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
 
     // In cross-file phase, only file 1 is withheld and file 2 survives.
     let mut cross_inputs = DummyInputs {
-        tree: ryo_tree::trees::interface::TreesServicePort::empty(&trees),
+        tree: TreesServicePort::empty(&trees),
         after_last_file: true,
     };
     completeness
@@ -366,7 +361,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
         covered_empty(&plan, anti, |node| to_proof(node == right)),
         EmptinessProof::NotProved
     );
-    let reached = reachable_partials(&plan, anti, |node| to_proof(node == left));
+    let reached = service::reachable_partials(&plan, anti, |node| to_proof(node == left));
     assert!(reached.is_empty());
     let _count = ryo_symbols::factory::new(Off).count(&resources.dict);
 }
@@ -394,7 +389,7 @@ fn restrict_uncertain_excludes_files_on_as_of() {
         run_rows: Vec::new(),
     };
     let mut inputs = DummyInputs {
-        tree: ryo_tree::trees::interface::TreesServicePort::empty(&trees),
+        tree: TreesServicePort::empty(&trees),
         after_last_file: true,
     };
     let mut resources = DummyResources {
@@ -408,7 +403,7 @@ fn restrict_uncertain_excludes_files_on_as_of() {
     }];
     let completeness = CompletenessService::new(
         runner,
-        ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        OperatorCatalogService::new(OperatorItems::all(), Off),
     );
     completeness
         .restrict_uncertain(

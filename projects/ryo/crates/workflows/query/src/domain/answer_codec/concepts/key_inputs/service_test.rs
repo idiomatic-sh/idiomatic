@@ -1,16 +1,14 @@
 //! Unit tests for `catalog_digest` memoization and scope/admission key stability.
-
-use super::service::{
-    build_scope_rules, build_scope_rules_with, catalog_digest, group_admission_key,
-    group_admission_key_from_rules,
-};
+use super::service;
+use super::service::ProjectHasher;
+use super::types::{ClosedInventoryKey, CorpusModeKey, ProjectKeyInputs, ProjectRepositoryKey};
 use crate::domain::admit::types::{AdmittedRuleSpec, QueryApplicability};
 use crate::domain::answer_codec::types::{ScopeLanguageSeed, SeedText};
+use instrumentation::Off;
+use ryo_language::{GivenProjectInventory, ProjectSearchScope};
 use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_ryoql::QueryView;
-use ryo_ryoql::ryo_ql_syntax::service::{
-    query_module_catalog_try_new, query_module_source_try_new, with_modules,
-};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -19,18 +17,22 @@ fn hundred_rules_sharing_one_catalog_hash_catalog_once_with_identical_keys() {
     let modules = (0_usize..16_usize).map(|idx| {
         let id = format!("frag/mod_{idx:02}.ryoql");
         let body = format!("fragment f_{idx:02}(x) {{ select * from \"syntax-tree\"; }}");
-        query_module_source_try_new(QueryView::from(id.as_str()), QueryView::from(body.as_str()))
-            .expect("valid module source")
+        ryo_ql_syntax::query_module_source_try_new(
+            QueryView::from(id.as_str()),
+            QueryView::from(body.as_str()),
+        )
+        .expect("valid module source")
     });
-    let shared_catalog = query_module_catalog_try_new(modules).expect("valid module catalog");
-    let expected_catalog_digest = catalog_digest(&shared_catalog);
+    let shared_catalog =
+        ryo_ql_syntax::query_module_catalog_try_new(modules).expect("valid module catalog");
+    let expected_catalog_digest = service::catalog_digest(&shared_catalog);
 
     let specs: Vec<AdmittedRuleSpec> = (0_usize..100_usize)
         .map(|idx| {
             let root_id = format!("rules/R{idx:03}.ryoql");
             let root_text =
                 format!("let r = select * from \"syntax-tree\" where kind == \"k_{idx}\"; emit r;");
-            let query = with_modules(
+            let query = ryo_ql_syntax::with_modules(
                 QueryView::from(root_id.as_str()),
                 QueryView::from(root_text.as_str()),
                 &shared_catalog,
@@ -59,9 +61,9 @@ fn hundred_rules_sharing_one_catalog_hash_catalog_once_with_identical_keys() {
     );
 
     let hash_calls = AtomicUsize::new(0_usize);
-    let memoized_rules = build_scope_rules_with(&specs, |catalog| {
+    let memoized_rules = service::build_scope_rules_with(&specs, |catalog| {
         let _prev = hash_calls.fetch_add(1_usize, Ordering::Relaxed);
-        catalog_digest(catalog)
+        service::catalog_digest(catalog)
     });
     assert_eq!(
         hash_calls.load(Ordering::Relaxed),
@@ -73,7 +75,7 @@ fn hundred_rules_sharing_one_catalog_hash_catalog_once_with_identical_keys() {
         assert_eq!(seed.module_digest, expected_catalog_digest);
     }
 
-    let direct_rules = build_scope_rules(&specs);
+    let direct_rules = service::build_scope_rules(&specs);
     assert_eq!(memoized_rules, direct_rules);
 
     let languages = [ScopeLanguageSeed {
@@ -81,8 +83,8 @@ fn hundred_rules_sharing_one_catalog_hash_catalog_once_with_identical_keys() {
         build: SeedText::from("1.0"),
         configuration: SeedText::from("default"),
     }];
-    let key_from_rules = group_admission_key_from_rules(&memoized_rules, &[], &languages);
-    let key_direct = group_admission_key(&specs, &[], &languages);
+    let key_from_rules = service::group_admission_key_from_rules(&memoized_rules, &[], &languages);
+    let key_direct = service::group_admission_key(&specs, &[], &languages);
     assert_eq!(
         key_from_rules, key_direct,
         "reused rule seeds must produce the exact same group admission key"
@@ -91,17 +93,15 @@ fn hundred_rules_sharing_one_catalog_hash_catalog_once_with_identical_keys() {
 
 #[test]
 fn project_digest_includes_inventory_authority_and_walk_mode() {
-    use super::service::ProjectHasher;
-    use super::types::{ClosedInventoryKey, CorpusModeKey, ProjectKeyInputs, ProjectRepositoryKey};
-    let inventory = ryo_language::GivenProjectInventory::default();
+    let inventory = GivenProjectInventory::default();
     let mut inputs = ProjectKeyInputs {
         repository: ProjectRepositoryKey::FromCorpus,
         inventory: ClosedInventoryKey::FromCorpus,
         given_project_inventory: &inventory,
-        project_search_scope: &ryo_language::ProjectSearchScope::Undeclared,
+        project_search_scope: &ProjectSearchScope::Undeclared,
         corpus_mode: CorpusModeKey::DiskWalked,
     };
-    let hasher = ProjectHasher::new(instrumentation::Off);
+    let hasher = ProjectHasher::new(Off);
     let walked = hasher.digest_project_inputs(&inputs);
     // SHA-256 of three zero discriminants, zero u64 entry count, undeclared scope, walked mode.
     assert_eq!(

@@ -1,9 +1,14 @@
 //! Observe the real declaration resolver's result at the checker boundary.
-use crate::inbound::use_cases::validate::{CorpusLanguage, lower_service, text};
-use crate::inbound::use_cases::validate::{check_service, load_inputs};
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::{Attribution, CheckError, QueryRequest, QuerySummary, QueryView};
-use ryo_ryoql::{CheckedQuery, NamedRelationSchema};
+use crate::inbound::use_cases::validate;
+use crate::inbound::use_cases::validate::CorpusLanguage;
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
+use ryo_ryoql::{
+    Attribution, Check, CheckError, CheckedQuery, NamedRelationSchema, ParsedModules, QueryRequest,
+    QuerySummary, QueryView,
+};
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
@@ -17,11 +22,11 @@ struct ObservedCheck<'a, C> {
     received: &'a OnceLock<Vec<NamedRelationSchema>>,
 }
 
-impl<C: ryo_ryoql::Check> ryo_ryoql::Check for ObservedCheck<'_, C> {
+impl<C: Check> Check for ObservedCheck<'_, C> {
     fn check_parsed(
         &self,
         request: QueryRequest,
-        modules: &ryo_ryoql::ParsedModules,
+        modules: &ParsedModules,
     ) -> Result<CheckedQuery, CheckError> {
         self.inner.check_parsed(request, modules)
     }
@@ -53,20 +58,16 @@ fn schema(relation: &str, column: &str, kind: CellKind) -> NamedRelationSchema {
 
 /// Verify explicit precedence, duplicates, and the order of linked declarations.
 pub(crate) struct ValidationLanguagesReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for ValidationLanguagesReplay {
+impl ReplayCase<RecordingKit> for ValidationLanguagesReplay {
     const OPERATION: OperationId = OperationId::new("validate.declarations");
-    type Prepared = Option<(
-        ValidateRequest,
-        CorpusLanguage<ryo_replay::ComponentKit>,
-        ryo_replay::ComponentKit,
-    )>;
+    type Prepared = Option<(ValidateRequest, CorpusLanguage<ComponentKit>, ComponentKit)>;
     type Expected = String;
     type Output<'a> = Option<Vec<NamedRelationSchema>>;
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = load_inputs(capture)?;
+        let inputs = validate::load_inputs(capture)?;
         let first = inputs
             .check_requests
             .into_iter()
@@ -89,7 +90,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for ValidationLanguagesReplay {
         };
         Ok(Preparation {
             prepared: Some((request, language, kit.at_point("validate.declarations"))),
-            expected: text(capture, "declarations.expected")?.to_owned(),
+            expected: validate::text(capture, "declarations.expected")?.to_owned(),
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -97,10 +98,10 @@ impl ReplayCase<ryo_replay::RecordingKit> for ValidationLanguagesReplay {
         let received = OnceLock::new();
         let _report = ryo_validate::factory::new(
             ObservedCheck {
-                inner: check_service(),
+                inner: validate::check_service(),
                 received: &received,
             },
-            lower_service(),
+            validate::lower_service(),
             language,
             kit,
         )

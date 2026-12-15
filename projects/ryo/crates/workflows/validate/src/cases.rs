@@ -1,6 +1,6 @@
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
-
 use std::fmt::Debug;
+use std::panic::AssertUnwindSafe;
 
 /// The case word of a row: the four a part's cases are named with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,8 +78,7 @@ where
             ));
             continue;
         }
-        let Ok(answer) =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| subject((case.input)())))
+        let Ok(answer) = std::panic::catch_unwind(AssertUnwindSafe(|| subject((case.input)())))
         else {
             failed.push(format!("{}: the subject panicked\n", case.name.0));
             continue;

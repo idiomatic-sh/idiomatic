@@ -1,7 +1,8 @@
 //! Tests for crossing domain-step extraction.
-
 use super::interface::RootsServicePort;
 use super::service::single_domain_step;
+use crate::screen::concepts::compile::types::{DOMAIN_ANY, NEED_EMPTY, RootCertificate, RootIndex};
+use instrumentation::Off;
 use ryo_operators::StepNumber;
 use ryo_plan::partition::types::{CrossingBound, NodeDemand};
 use ryo_relations::catalog::types::NodeExtent;
@@ -54,12 +55,9 @@ fn single_domain_step_extracts_unique_origin_and_ignores_ancestor_bound() {
 
 #[test]
 fn certificates_are_unique_and_ordered_by_root() {
-    check(&super::factory::new(instrumentation::Off));
+    check(&super::factory::new(Off));
 }
 fn check(service: &impl RootsServicePort) {
-    use crate::screen::concepts::compile::types::{
-        DOMAIN_ANY, NEED_EMPTY, RootCertificate, RootIndex,
-    };
     let certificate = |root| RootCertificate {
         root: RootIndex(root),
         nodes: DOMAIN_ANY,

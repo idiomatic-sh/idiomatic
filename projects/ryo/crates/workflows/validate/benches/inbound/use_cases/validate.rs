@@ -1,30 +1,32 @@
 //! Replay the `validate` inbound use case across all four corpora and measure paired N/4N growth.
-
 use instrumentation::{Instruments, Off};
 use ryo_language::{
     AbsenceCause, Bytes, Coverage, Expansions, FileColumn, FileId, FilePath, FileRelation,
     KindBits, LanguageBuild, LanguageConnection, LanguageError, LanguagePort, LinkedNames,
     ManifestName, ManifestReading, NameRef, NumberedFile, NumberedReader, ObservedEntries,
-    OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole, ProjectAnswer, ProjectEngine,
-    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectToRead, ProjectUse,
-    Recognition, Relation, Resolved, SkippedDirectory, SourcePath, SourceWords, Symbols,
-    TextCarriage, UnknownName, UnknownReasons, VisitRequest, WalkEngine, WalkError, WalkVocabulary,
+    OptionalCapability, ParseConfigurationIdentity, PerFileSupport, PrimaryFileRole, ProjectAnswer,
+    ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectToRead,
+    ProjectUse, Recognition, Relation, RenderSupport, Resolved, SkippedDirectory, SourcePath,
+    SourceWords, Symbols, TextCarriage, UnknownName, UnknownReasons, VisitRequest, WalkEngine,
+    WalkError, WalkVocabulary,
 };
-use ryo_operators::{CompareService, OperatorCatalogService};
+use ryo_operators::{CompareService, FunctionItems, OperatorCatalogService, OperatorItems};
+use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::LowerParts;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-use ryo_relations::{
-    CatalogService,
-    description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName},
+use ryo_plan::{
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    TextOpsService,
+};
+use ryo_relations::CatalogService;
+use ryo_relations::description::types::{
+    KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName,
 };
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError,
 };
-use ryo_ryoql::ryo_ql_syntax::service::{
-    query_module_catalog_try_new, query_module_source_try_new, with_modules,
-};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{
     CheckEnv, CheckService, ConditionSitesService, NamedRelationSchema, ObservationInputsService,
     ProgramIdentityService, ProgramLineService, ProgramTextService, QueryModuleCatalog,
@@ -34,8 +36,7 @@ use ryo_ryoql::{
 use ryo_table::table::types::{CellKind, Count, ShapeColumn};
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
-use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
-use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
+use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
 use std::marker::PhantomData;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -110,8 +111,8 @@ pub(crate) struct BenchLowerEnv {
     instruments: Off,
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for BenchLowerEnv {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl MergeSessionsServicePort for BenchLowerEnv {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -125,7 +126,7 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for BenchLowerEnv {
 
 /// Build an uninstrumented production [`CheckService`].
 pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
-    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
+    let operators = OperatorCatalogService::new(OperatorItems::all(), Off);
     let expressions = QuerySyntaxService::new(QueryTokensService::new(Off), Off);
     let lines = ProgramLineService::new(expressions, QueryTokensService::new(Off), Off);
     let documents = ProgramTextService::new(lines, ProgramIdentityService::new(Off), Off);
@@ -141,8 +142,8 @@ pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
 }
 
 /// Build an uninstrumented production lowerer.
-pub(crate) fn lower_service() -> impl ryo_plan::lower::interface::LowerServicePort {
-    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
+pub(crate) fn lower_service() -> impl LowerServicePort {
+    let operators = OperatorCatalogService::new(OperatorItems::all(), Off);
     ryo_plan::factory::new(LowerParts {
         sessions: BenchLowerEnv {
             catalog: CatalogService,
@@ -154,11 +155,11 @@ pub(crate) fn lower_service() -> impl ryo_plan::lower::interface::LowerServicePo
             let parsers = ParsersService::new(arguments.clone(), Off);
             let text = TextOpsService::new(arguments.clone(), parsers.clone(), Off);
             let calls = OperatorsService::new(arguments.clone(), parsers, text, Off);
-            ryo_plan::ExpansionService::new(CatalogService, operators, arguments, calls, Off)
+            ExpansionService::new(CatalogService, operators, arguments, calls, Off)
         },
-        kind_check: ryo_plan::KindCheckService::new(
+        kind_check: KindCheckService::new(
             CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             Off,
         ),
         typing: ryo_plan::factory::new((
@@ -232,8 +233,8 @@ impl WalkEngine for CorpusWalk {
         Recognition::Declines
     }
 
-    fn render_support(&self) -> ryo_language::RenderSupport {
-        ryo_language::RenderSupport::Unsupported
+    fn render_support(&self) -> RenderSupport {
+        RenderSupport::Unsupported
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
@@ -269,8 +270,8 @@ impl ProjectEngine for CorpusProject {
         Coverage::Absent(AbsenceCause::NoManifests)
     }
 
-    fn per_file_support(&self) -> ryo_language::PerFileSupport {
-        ryo_language::PerFileSupport::Unsupported
+    fn per_file_support(&self) -> PerFileSupport {
+        PerFileSupport::Unsupported
     }
 
     fn per_file_relations(&self) -> &'static [Relation] {
@@ -452,7 +453,7 @@ pub(crate) struct CorpusInputs {
 /// Load a module catalog from a tab-separated inventory file, or `-` for empty.
 fn catalog_from(capture: &Capture, list_path: &str) -> Result<QueryModuleCatalog, ReplayError> {
     if list_path == "-" {
-        return query_module_catalog_try_new([])
+        return ryo_ql_syntax::query_module_catalog_try_new([])
             .map_err(|error| ReplayError::new(error.to_string()));
     }
     let inventory = text(capture, list_path)?;
@@ -464,11 +465,12 @@ fn catalog_from(capture: &Capture, list_path: &str) -> Result<QueryModuleCatalog
                 .split_once('\t')
                 .ok_or_else(|| ReplayError::new("missing fragment identity or path"))?;
             let body = text(capture, path)?;
-            query_module_source_try_new(QueryView::from(id), QueryView::from(body))
+            ryo_ql_syntax::query_module_source_try_new(QueryView::from(id), QueryView::from(body))
                 .map_err(|error| ReplayError::new(error.to_string()))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    query_module_catalog_try_new(fragments).map_err(|error| ReplayError::new(error.to_string()))
+    ryo_ql_syntax::query_module_catalog_try_new(fragments)
+        .map_err(|error| ReplayError::new(error.to_string()))
 }
 
 /// Load optional declared named relation schemas dynamically from `named-schema.capture`.
@@ -559,8 +561,9 @@ pub(crate) fn load_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError
             .ok_or_else(|| ReplayError::new("missing root fragment list"))?;
         let catalog = catalog_from(capture, frags)?;
         let body = text(capture, file)?;
-        let query = with_modules(QueryView::from(file), QueryView::from(body), &catalog)
-            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let query =
+            ryo_ql_syntax::with_modules(QueryView::from(file), QueryView::from(body), &catalog)
+                .map_err(|error| ReplayError::new(error.to_string()))?;
         rule_ids.push(id.to_owned());
         check_requests.push(QueryRequest {
             text: query,
@@ -620,14 +623,14 @@ pub(crate) struct RuleAnswers {
     pub(crate) rule_ids: Vec<String>,
 }
 
-impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for RuleAnswers {
+impl<Owner: ?Sized> Counterexample<Owner> for RuleAnswers {
     fn change(&mut self) -> Result<(), ReplayError> {
-        ryo_replay::Counterexample::<Owner>::change(&mut self.rows)
+        Counterexample::<Owner>::change(&mut self.rows)
     }
 }
 
-impl<I: Instruments + 'static, L: ryo_plan::lower::interface::LowerServicePort + 'static>
-    ReplayCase<I, (I, L)> for ValidateReplay<I>
+impl<I: Instruments + 'static, L: LowerServicePort + 'static> ReplayCase<I, (I, L)>
+    for ValidateReplay<I>
 {
     const OPERATION: OperationId = OperationId::new("validate.validate");
     type Prepared = ValidateInput<I, L>;
@@ -728,8 +731,8 @@ impl<I: Instruments + 'static, L: ryo_plan::lower::interface::LowerServicePort +
 /// Isolate the first complete validation call, retaining the multi-query workflow separately.
 pub(crate) struct SingleValidationReplay;
 
-impl<L: ryo_plan::lower::interface::LowerServicePort + 'static>
-    ReplayCase<RecordingKit, (RecordingKit, L)> for SingleValidationReplay
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, (RecordingKit, L)>
+    for SingleValidationReplay
 {
     const OPERATION: OperationId = OperationId::new("validate.single");
     type Prepared = ValidateInput<ComponentKit, L>;

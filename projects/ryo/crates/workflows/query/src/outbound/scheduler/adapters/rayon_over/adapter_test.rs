@@ -1,23 +1,21 @@
 //! Contract, owner-thread, nested-spread, panic-abort, `WorkersAsked(0)`, and refusal tests for
 //! `SchedulerRayonOverAdapter`.
-
 use super::connection::OwnedPoolConnection;
 use crate::outbound::scheduler::errors::SchedulerError;
-use crate::outbound::scheduler::factory::{
-    SharedPoolConnection, rayon as rayon_factory, rayon_over as rayon_over_factory,
-};
-use crate::outbound::scheduler::fixtures::contract::check;
+use crate::outbound::scheduler::factory as scheduler_factory;
+use crate::outbound::scheduler::factory::SharedPoolConnection;
+use crate::outbound::scheduler::fixtures::contract;
 use crate::outbound::scheduler::fixtures::fake::NoopInstruments;
 use crate::outbound::scheduler::interface::SchedulerOutboundPort as _;
 use crate::outbound::scheduler::types::{SchedulerFailure, SchedulerPoint, WorkersAsked};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use rayon::{ThreadPool, ThreadPoolBuilder};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Condvar, Mutex, PoisonError};
-use std::thread;
 use std::time::Duration;
+use std::{panic, thread};
 
 /// Test [`Instruments`] wrapper that forwards to [`Recorder`] and notifies a condvar whenever
 /// `scheduler.job` leaves (after `AbortOnUnwind` has already set the abort flag on panic).
@@ -85,19 +83,19 @@ fn passes_contract_across_owned_shared_and_default_worker_pools() {
             .expect("build rayon pool"),
     );
     let adapter = super::factory::new(pool, NoopInstruments);
-    check(&adapter);
+    contract::check(&adapter);
 
-    let via_owned = rayon_factory(WorkersAsked::from(2_u32), NoopInstruments);
-    check(&via_owned);
+    let via_owned = scheduler_factory::rayon(WorkersAsked::from(2_u32), NoopInstruments);
+    contract::check(&via_owned);
 
     // WorkersAsked(0) must respect Rayon's default thread count (not clamp to 1 on multi-core).
     let shared_default = SharedPoolConnection::new(WorkersAsked::from(0_u32));
-    let via_default = rayon_over_factory(shared_default, NoopInstruments);
-    check(&via_default);
+    let via_default = scheduler_factory::rayon_over(shared_default, NoopInstruments);
+    contract::check(&via_default);
 
     let shared_two = SharedPoolConnection::new(WorkersAsked::from(2_u32));
-    let via_shared = rayon_over_factory(shared_two, NoopInstruments);
-    check(&via_shared);
+    let via_shared = scheduler_factory::rayon_over(shared_two, NoopInstruments);
+    contract::check(&via_shared);
 }
 
 #[test]
@@ -180,7 +178,7 @@ fn refused_pool_and_panicking_job_abort_remaining_work_and_keep_spans_balanced()
     let executed = AtomicUsize::new(0_usize);
     let start_barrier = Barrier::new(2_usize);
     let jobs: Vec<u32> = (0_u32..200_u32).collect();
-    let panicked = catch_unwind(AssertUnwindSafe(|| {
+    let panicked = panic::catch_unwind(AssertUnwindSafe(|| {
         drop(adapter.spread(jobs, |idx, _val| {
             let _prev = executed.fetch_add(1_usize, Ordering::AcqRel);
             let job_id = u32::from(idx);

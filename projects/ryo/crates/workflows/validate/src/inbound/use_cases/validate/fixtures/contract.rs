@@ -1,15 +1,12 @@
 //! Complete validation outcomes shared by implementations of the use case.
-
+use super::super::errors::ValidateError;
 use super::super::interface::ValidateUseCase;
-use super::super::{
-    errors::ValidateError,
-    types::{ValidateReport, ValidateRequest},
-};
+use super::super::types::{ValidateReport, ValidateRequest};
 use super::{
-    SAMPLE_ROOT, ScriptedInput, anonymous_source_str, input_admission_fault, input_check_refusal,
+    SAMPLE_ROOT, ScriptedInput, input_admission_fault, input_check_refusal,
     input_judge_typed_refusal, input_missing_emit, input_unknown_kind_anonymous_untraced,
     input_unknown_kind_named, input_unknown_kind_unlocated, input_unplanned, input_unplanned_pack,
-    input_valid_report, located_origin, plain_request, span, whole_sample_span,
+    input_valid_report,
 };
 use crate::cases::{Case, CaseName, Expect, Word};
 use ryo_operators::{OperatorName, StepCount};
@@ -21,12 +18,13 @@ fn unknown_reason() -> RefusalMessage {
 }
 
 fn admission_error() -> RefusedQuery {
-    let step_span = span(7, 12);
+    let step_span = super::span(7, 12);
     let mut admission_error = RefusedQuery::from(CheckError::Invalid {
         span: step_span,
         message: RefusalMessage::from(String::from("step 2: missing input")),
     });
-    admission_error.origin = Attribution::Located(located_origin("modules/step.ryoql", 7, 12));
+    admission_error.origin =
+        Attribution::Located(super::located_origin("modules/step.ryoql", 7, 12));
 
     admission_error
 }
@@ -36,7 +34,7 @@ pub(crate) const CASES: &[Case<ValidateRequest, ValidateReport, ValidateError>] 
     Case {
         name: CaseName("read syntax node IDs and kinds"),
         word: Word::Succeeds,
-        input: || plain_request(SAMPLE_ROOT),
+        input: || super::plain_request(SAMPLE_ROOT),
         expect: Expect::Value(|| ValidateReport {
             relations: vec![RelationName::from(String::from("syntax-tree"))],
             operators: vec![OperatorName::Select],
@@ -47,14 +45,16 @@ pub(crate) const CASES: &[Case<ValidateRequest, ValidateReport, ValidateError>] 
         name: CaseName("refuse a reference to an unlinked relation"),
         word: Word::Refuses,
         input: || {
-            plain_request("let nodes = select id from \"missing\";\nemit nodes subject id key(id);")
+            super::plain_request(
+                "let nodes = select id from \"missing\";\nemit nodes subject id key(id);",
+            )
         },
         expect: Expect::Error(|| {
             let mut error = RefusedQuery::from(CheckError::UnknownRelation {
                 name: RelationName::from(String::from("missing")),
-                span: span(27, 36),
+                span: super::span(27, 36),
             });
-            error.origin = Attribution::Located(located_origin("<query>", 0, 37));
+            error.origin = Attribution::Located(super::located_origin("<query>", 0, 37));
             ValidateError::Refused { error }
         }),
     },
@@ -81,7 +81,7 @@ pub(crate) const SCRIPTED_CASES: &[Case<ScriptedInput, ValidateReport, ValidateE
         input: input_check_refusal,
         expect: Expect::Error(|| ValidateError::Refused {
             error: RefusedQuery::from(CheckError::Invalid {
-                span: span(4, 9),
+                span: super::span(4, 9),
                 message: RefusalMessage::from(String::from("bad relation")),
             }),
         }),
@@ -92,7 +92,7 @@ pub(crate) const SCRIPTED_CASES: &[Case<ScriptedInput, ValidateReport, ValidateE
         input: input_judge_typed_refusal,
         expect: Expect::Error(|| ValidateError::Refused {
             error: RefusedQuery::from(CheckError::Invalid {
-                span: span(12, 18),
+                span: super::span(12, 18),
                 message: RefusalMessage::from(String::from("column mismatch")),
             }),
         }),
@@ -103,8 +103,8 @@ pub(crate) const SCRIPTED_CASES: &[Case<ScriptedInput, ValidateReport, ValidateE
         input: input_unknown_kind_named,
         expect: Expect::Error(|| ValidateError::UnknownKind {
             reason: unknown_reason(),
-            origin: Attribution::Located(located_origin("rules/check.ryoql", 15, 29)),
-            span: span(15, 29),
+            origin: Attribution::Located(super::located_origin("rules/check.ryoql", 15, 29)),
+            span: super::span(15, 29),
         }),
     },
     Case {
@@ -114,7 +114,7 @@ pub(crate) const SCRIPTED_CASES: &[Case<ScriptedInput, ValidateReport, ValidateE
         expect: Expect::Error(|| ValidateError::UnknownKind {
             reason: unknown_reason(),
             origin: Attribution::Unlocated,
-            span: whole_sample_span(),
+            span: super::whole_sample_span(),
         }),
     },
     Case {
@@ -123,8 +123,12 @@ pub(crate) const SCRIPTED_CASES: &[Case<ScriptedInput, ValidateReport, ValidateE
         input: input_unknown_kind_anonymous_untraced,
         expect: Expect::Error(|| ValidateError::UnknownKind {
             reason: unknown_reason(),
-            origin: Attribution::Located(located_origin(anonymous_source_str(), 5, 11)),
-            span: whole_sample_span(),
+            origin: Attribution::Located(super::located_origin(
+                super::anonymous_source_str(),
+                5,
+                11,
+            )),
+            span: super::whole_sample_span(),
         }),
     },
     Case {
@@ -133,7 +137,7 @@ pub(crate) const SCRIPTED_CASES: &[Case<ScriptedInput, ValidateReport, ValidateE
         input: input_unplanned,
         expect: Expect::Error(|| ValidateError::Uncompilable {
             error: RefusedQuery::from(CheckError::Invalid {
-                span: whole_sample_span(),
+                span: super::whole_sample_span(),
                 message: RefusalMessage::from(String::from(
                     "unplanned query computed column without a name",
                 )),
@@ -146,7 +150,7 @@ pub(crate) const SCRIPTED_CASES: &[Case<ScriptedInput, ValidateReport, ValidateE
         input: input_missing_emit,
         expect: Expect::Error(|| ValidateError::Uncompilable {
             error: RefusedQuery::from(CheckError::Invalid {
-                span: whole_sample_span(),
+                span: super::whole_sample_span(),
                 message: RefusalMessage::from(String::from("missing query emit")),
             }),
         }),
@@ -157,7 +161,7 @@ pub(crate) const SCRIPTED_CASES: &[Case<ScriptedInput, ValidateReport, ValidateE
         input: input_unplanned_pack,
         expect: Expect::Error(|| ValidateError::Uncompilable {
             error: RefusedQuery::from(CheckError::Invalid {
-                span: whole_sample_span(),
+                span: super::whole_sample_span(),
                 message: RefusalMessage::from(String::from(
                     "unplanned pack_a computed column without a name",
                 )),

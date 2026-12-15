@@ -1,45 +1,44 @@
 //! Unit tests for `FileVisitService`, `compute_file_demand`, `resolve_file_demand`, and `execute.close`.
-
-use super::types::{GroupKey, ScanScratch};
+use super::types::{GroupKey, ScanScratch, ScanScratchCore};
+use crate::HostValue;
 use crate::scan::concepts::answers::types::{AnswerText, AnswerWord, RowKeeping};
 use crate::scan::concepts::demand::interface::DemandServicePort as _;
-
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_visit::interface::FileVisitServicePort;
+use crate::scan::concepts::file_visit::types::FilePreparation;
 use crate::scan::concepts::outcomes::types::{BindingPlace, OpenCounters};
 use crate::scan::errors::FileRefusal;
 use crate::scan::interface::WorkerState as _;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
-    BindingLayout, EnabledRule, EnabledRules, FileLanguage, JobRules, RequestPlace, ScanBinding,
-    ScanInputs, ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
+    BindingLayout, EnabledRule, EnabledRules, FileLanguage, HostSource, JobRules, RequestPlace,
+    ScanBinding, ScanInputs, ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
 };
-use crate::screen::interface::ScreenServicePort as Screen;
+use crate::screen::interface::{ScreenFile, ScreenServicePort as Screen};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
+use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_language::LanguageNumber;
 use ryo_operators::{HostedNumber, OperatorFault, PreparedProgram, RuleOrdinal};
-use ryo_plan::lower::types::{BindingNumber, BindingSlice};
-use ryo_programs::{
-    BindEntry, BindRequest, BoundPrograms, Programs, RuleRefusal, bind::interface::BindServicePort,
-};
+use ryo_plan::lower::types::{BindingNumber, BindingSlice, StepNodes};
+use ryo_programs::bind::interface::BindServicePort;
+use ryo_programs::{BindEntry, BindRequest, BoundPrograms, Programs, RuleRefusal};
 use ryo_relations::{CatalogService, TermsService};
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, ColumnName, Count, RowNumber, ShapeColumn},
-    },
-    tables::types::WorkerShare,
-    worker_tables::interface::WorkerTablesServicePort as _,
-};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, RowNumber, ShapeColumn};
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use ryo_tree::locate::interface::LocateServicePort;
 use ryo_tree::tree_read::types::Presence;
 use ryo_tree::trees::interface::TreesServicePort as _;
 use std::collections::BTreeMap;
+use std::iter::Empty;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -51,11 +50,9 @@ impl HostTables for NoopHost {
     fn columns(
         &self,
         _: HostedNumber,
-    ) -> Result<
-        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
-        FileRefusal,
-    > {
-        Ok(std::iter::empty::<std::iter::Empty<crate::HostValue<'_>>>())
+    ) -> Result<impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'_>>>, FileRefusal>
+    {
+        Ok(std::iter::empty::<Empty<HostValue<'_>>>())
     }
 }
 
@@ -65,7 +62,7 @@ impl BindServicePort for RefusingBind {
         &self,
         _programs: &Programs,
         request: BindRequest<'_>,
-        _words: &mut ryo_symbols::intern::types::Dictionary,
+        _words: &mut Dictionary,
     ) -> BoundPrograms {
         let entries = request
             .bindings
@@ -78,7 +75,7 @@ impl BindServicePort for RefusingBind {
             .collect();
         ryo_programs::bound_programs(
             PreparedProgram::default(),
-            ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
+            StepNodes::from(BTreeMap::new()),
             Vec::new(),
             entries,
         )
@@ -94,7 +91,7 @@ impl Screen for EmptyScreen {
         _bound: &BoundPrograms,
         _admitted: &[RuleOrdinal],
         _target: ScreenTarget<'_>,
-        _words: &mut ryo_symbols::intern::types::Dictionary,
+        _words: &mut Dictionary,
     ) -> Screens {
         Screens::empty()
     }
@@ -106,7 +103,7 @@ impl Screen for EmptyScreen {
         _scratch: &mut ScreenScratch,
         _verdicts: &mut [Verdict],
     ) where
-        F: crate::screen::interface::ScreenFile,
+        F: ScreenFile,
     {
     }
     fn checks<F>(
@@ -117,7 +114,7 @@ impl Screen for EmptyScreen {
         _scratch: &mut ScreenScratch,
         _verdicts: &mut [Verdict],
     ) where
-        F: crate::screen::interface::ScreenFile,
+        F: ScreenFile,
     {
     }
 }
@@ -149,17 +146,17 @@ impl Instruments for RecordingInstruments {
 }
 
 fn assert_interned_demand_borrows_without_cloning<S, L, H>(
-    core: &super::types::ScanScratchCore<'_, S, L, H>,
+    core: &ScanScratchCore<'_, S, L, H>,
     enabled: &[EnabledRule],
 ) where
-    S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
+    S: WorkerTablesServicePort,
 {
     let common_rules = EnabledRules {
         selection: SelectionNumber::from(7_u32),
         rules: enabled,
     };
     let mut common_demands = FxHashMap::default();
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let resolver = crate::scan::concepts::demand::factory::new(kit.clone());
     let first_ptr = core::ptr::from_ref(resolver.resolve_file_demand(
         &mut common_demands,
@@ -244,7 +241,7 @@ fn prepare_open_common_vs_individual_demand_and_close_point() {
 
     let recorder = RecordingInstruments::default();
     let visit = super::factory::new(
-        crate::scan::concepts::file_visit::types::FilePreparation {
+        FilePreparation {
             stores: Store::default(),
             bind: RefusingBind,
             prepare_screens: EmptyScreen,
@@ -371,7 +368,7 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
     };
 
     let visit = super::factory::new(
-        crate::scan::concepts::file_visit::types::FilePreparation {
+        FilePreparation {
             stores: Store::default(),
             bind: RefusingBind,
             prepare_screens: EmptyScreen,
@@ -446,12 +443,10 @@ impl HostTables for CountingHost {
     fn columns(
         &self,
         _: HostedNumber,
-    ) -> Result<
-        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
-        FileRefusal,
-    > {
+    ) -> Result<impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'_>>>, FileRefusal>
+    {
         let _prev = self.fills.fetch_add(1_usize, Ordering::SeqCst);
-        Ok(std::iter::once(std::iter::once(crate::HostValue::Text(
+        Ok(std::iter::once(std::iter::once(HostValue::Text(
             TextBytes::from(&b"shared_host_token"[..]),
         ))))
     }
@@ -464,7 +459,7 @@ fn empty_test_programs() -> Programs {
     ryo_programs::programs(dict_service.freeze(dict), absent, Vec::new(), Vec::new())
 }
 
-fn hosted_test_binding(load: usize, host_src: crate::scan::types::HostSource) -> ScanBinding {
+fn hosted_test_binding(load: usize, host_src: HostSource) -> ScanBinding {
     ScanBinding {
         load: Count::from(load),
         rule: RuleOrdinal::from(0_u32),
@@ -475,10 +470,10 @@ fn hosted_test_binding(load: usize, host_src: crate::scan::types::HostSource) ->
     }
 }
 
-fn counting_host_visit_service()
--> impl FileVisitServicePort<Store, Locate = impl ryo_tree::locate::interface::LocateServicePort> {
+fn counting_host_visit_service() -> impl FileVisitServicePort<Store, Locate = impl LocateServicePort>
+{
     super::factory::new(
-        crate::scan::concepts::file_visit::types::FilePreparation {
+        FilePreparation {
             stores: Store::default(),
             bind: RefusingBind,
             prepare_screens: EmptyScreen,
@@ -519,7 +514,7 @@ fn share_with_hosts_materializes_host_tables_once_per_group_across_workers() {
             requirements: &req_b,
         },
     ];
-    let host_src = crate::scan::types::HostSource {
+    let host_src = HostSource {
         supplier: Count::from(0_usize),
         table: HostedNumber::from(0_u32),
     };
@@ -570,9 +565,7 @@ fn share_with_hosts_materializes_host_tables_once_per_group_across_workers() {
             let reader = core.reader_store.read(table);
             assert_eq!(usize::from(reader.rows()), 1_usize);
             let cell = reader.cell(RowNumber::from(0_u32), ColumnNumber::from(0_u32));
-            let text_id = ryo_symbols::lookup::types::TextId::from(
-                u32::try_from(u64::from(cell)).expect("u32 text id"),
-            );
+            let text_id = TextId::from(u32::try_from(u64::from(cell)).expect("u32 text id"));
             let wg = core.groups.get(&key).expect("worker group");
             assert_eq!(
                 ryo_symbols::factory::new(Off).text(&wg.dictionary, text_id),
@@ -595,7 +588,7 @@ fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
         programs: &prog,
         requirements: &req,
     }];
-    let host_src = crate::scan::types::HostSource {
+    let host_src = HostSource {
         supplier: Count::from(0_usize),
         table: HostedNumber::from(0_u32),
     };
@@ -610,7 +603,7 @@ fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
     ];
     let targets = [
         ScanTarget {
-            language: FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32)),
+            language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
             bindings: &claimed_places,
         },
         ScanTarget {
@@ -626,7 +619,7 @@ fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
         fills: AtomicUsize::new(0_usize),
     }];
     let visit = super::factory::new(
-        crate::scan::concepts::file_visit::types::FilePreparation {
+        FilePreparation {
             stores: Store::default(),
             bind: RefusingBind,
             prepare_screens: EmptyScreen,
@@ -657,7 +650,7 @@ fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
         core.host_refusals.is_empty(),
         "group without host references must never poison host_refusals for sibling language groups"
     );
-    let claimed_lang = FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32));
+    let claimed_lang = FileLanguage::Claimed(LanguageNumber::from(0_u32));
     visit.ensure_language_groups_opened(&mut core, claimed_lang);
     visit.ensure_language_groups_opened(&mut core, FileLanguage::Unclaimed);
     let claimed_key = GroupKey {
@@ -698,15 +691,15 @@ fn share_with_hosts_deduplicates_across_sibling_languages_and_opens_worker_group
         programs: &prog,
         requirements: &req,
     }];
-    let host_src = crate::scan::types::HostSource {
+    let host_src = HostSource {
         supplier: Count::from(0_usize),
         table: HostedNumber::from(0_u32),
     };
     let bindings = [hosted_test_binding(0_usize, host_src)];
     let places = [BindingPlace(Count::from(0_usize))];
-    let lang0 = FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32));
-    let lang1 = FileLanguage::Claimed(ryo_language::LanguageNumber::from(1_u32));
-    let lang2 = FileLanguage::Claimed(ryo_language::LanguageNumber::from(2_u32));
+    let lang0 = FileLanguage::Claimed(LanguageNumber::from(0_u32));
+    let lang1 = FileLanguage::Claimed(LanguageNumber::from(1_u32));
+    let lang2 = FileLanguage::Claimed(LanguageNumber::from(2_u32));
     let targets = [
         ScanTarget {
             language: lang0,
@@ -779,9 +772,9 @@ fn share_with_hosts_deduplicates_across_sibling_languages_and_opens_worker_group
 
 #[test]
 fn worker_preparation_defers_until_the_requested_language() {
-    let recorder = instrumentation::recording::Recorder::default();
+    let recorder = Recorder::default();
     let service = super::factory::new(
-        crate::scan::concepts::file_visit::types::FilePreparation {
+        FilePreparation {
             stores: Store::default(),
             bind: RefusingBind,
             prepare_screens: EmptyScreen,
@@ -869,7 +862,7 @@ fn check(service: &impl FileVisitServicePort<Store>) {
     assert_eq!(core.groups.len(), 0);
     service.ensure_language_groups_opened(
         &mut core,
-        FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32)),
+        FileLanguage::Claimed(LanguageNumber::from(0_u32)),
     );
     assert_eq!(core.groups.len(), 0);
     service.ensure_language_groups_opened(&mut core, FileLanguage::Unclaimed);

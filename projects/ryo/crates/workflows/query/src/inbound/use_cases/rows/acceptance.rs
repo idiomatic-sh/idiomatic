@@ -1,10 +1,9 @@
 //! Cucumber acceptance steps for the `rows` use case.
-
-use super::{Behavior, bdd_rows_run, line_count_query};
+use super::Behavior;
 use cucumber::{given, then, when};
+use ryo_query::outbound::memory::types::MemoryFailure;
 use ryo_query::{
     Heading, MemoryBytes, MemoryError, Message, Port, QueryHeadingsError, RowLimit, RowsError,
-    outbound::memory::types::MemoryFailure,
 };
 use ryo_table::table::types::RowCount;
 
@@ -15,7 +14,7 @@ fn within_budget(world: &mut Behavior) {
     world.rows_per_file = 3_usize;
     world.rows_budget = Some(Ok(MemoryBytes::from(1000_u64)));
     world.rows_resident = Some(Ok(MemoryBytes::from(200_u64)));
-    world.rows_queries = line_count_query().into_iter().collect();
+    world.rows_queries = super::line_count_query().into_iter().collect();
     world.rows_headings = vec![Ok(vec![Heading::from("line_count")])];
 }
 
@@ -26,7 +25,7 @@ fn over_budget(world: &mut Behavior) {
     world.rows_per_file = 1_usize;
     world.rows_budget = Some(Ok(MemoryBytes::from(500_u64)));
     world.rows_resident = Some(Ok(MemoryBytes::from(900_u64)));
-    world.rows_queries = line_count_query().into_iter().collect();
+    world.rows_queries = super::line_count_query().into_iter().collect();
     world.rows_headings = vec![Ok(vec![Heading::from("line_count")])];
 }
 
@@ -37,9 +36,9 @@ fn second_refused(world: &mut Behavior) {
     world.rows_per_file = 1_usize;
     world.rows_budget = Some(Ok(MemoryBytes::from(1000_u64)));
     world.rows_resident = Some(Ok(MemoryBytes::from(100_u64)));
-    world.rows_queries = line_count_query()
+    world.rows_queries = super::line_count_query()
         .into_iter()
-        .chain(line_count_query())
+        .chain(super::line_count_query())
         .collect();
     world.rows_headings = vec![
         Ok(vec![Heading::from("line_count")]),
@@ -56,7 +55,7 @@ fn zero_files(world: &mut Behavior) {
     world.rows_per_file = 0_usize;
     world.rows_budget = Some(Ok(MemoryBytes::from(1000_u64)));
     world.rows_resident = Some(Ok(MemoryBytes::from(100_u64)));
-    world.rows_queries = line_count_query().into_iter().collect();
+    world.rows_queries = super::line_count_query().into_iter().collect();
     world.rows_headings = vec![Ok(vec![Heading::from("line_count")])];
 }
 
@@ -69,7 +68,7 @@ fn unreadable_memory(world: &mut Behavior) {
         reason: MemoryFailure::from("mem probe failed".to_owned()),
     }));
     world.rows_resident = Some(Ok(MemoryBytes::from(0_u64)));
-    world.rows_queries = line_count_query().into_iter().collect();
+    world.rows_queries = super::line_count_query().into_iter().collect();
     world.rows_headings = vec![Ok(vec![Heading::from("line_count")])];
 }
 
@@ -77,7 +76,7 @@ fn unreadable_memory(world: &mut Behavior) {
 #[when(expr = "rows runs with limit {int}")]
 fn run_rows(world: &mut Behavior, limit: usize) {
     world.rows_limit = RowLimit::from(limit);
-    bdd_rows_run(world);
+    super::bdd_rows_run(world);
 }
 
 /// Verifies `total` and `shown` row counts on a successful report.

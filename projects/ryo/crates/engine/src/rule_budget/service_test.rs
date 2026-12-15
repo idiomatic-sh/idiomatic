@@ -1,11 +1,10 @@
 //! Tests for the unbounded budget and budget outcome instrumentation.
-
 use crate::cross_file::interface::RuleBudgetServicePort;
 use crate::cross_file::types::{BudgetCheck, CrossFileOutcome, CrossFilePoint};
 use crate::selection::interface::SelectionServicePort as _;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_operators::RuleOrdinal;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 type BudgetEvent = (&'static str, PointName, Option<OutcomeName>);
 
@@ -18,27 +17,18 @@ impl Instruments for RecordingKit {
     type Start = PointName;
 
     fn enter(&self, point: PointName) -> Self::Start {
-        let mut guard = self
-            .events
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = self.events.lock().unwrap_or_else(PoisonError::into_inner);
         guard.push(("enter", point, None));
         point
     }
 
     fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
-        let mut guard = self
-            .events
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = self.events.lock().unwrap_or_else(PoisonError::into_inner);
         guard.push(("leave", start, None));
     }
 
     fn outcome(&self, point: PointName, outcome: OutcomeName) {
-        let mut guard = self
-            .events
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = self.events.lock().unwrap_or_else(PoisonError::into_inner);
         guard.push(("outcome", point, Some(outcome)));
     }
 }
@@ -49,10 +39,7 @@ fn unbounded_budget_fits_every_rule_and_records_fits_outcome() {
     let budget = super::factory::new(kit.clone());
     check(&budget);
 
-    let events = kit
-        .events
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let events = kit.events.lock().unwrap_or_else(PoisonError::into_inner);
     assert_eq!(events.len(), 6_usize);
     assert_eq!(&events[..3], &events[3..]);
     assert_eq!(

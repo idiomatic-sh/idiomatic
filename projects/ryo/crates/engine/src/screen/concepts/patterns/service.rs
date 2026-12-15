@@ -1,5 +1,4 @@
 //! Pattern compilation, literal-gate extraction, and lock-free initialization.
-
 use super::constants::{
     CLASS_CLOSE, CLASS_NEGATIONS, CLASS_OPEN, EMPTY_LITERAL, GATE_ALTERNATION, GLOBSTAR_PREFIX,
     UNSUPPORTED_GLOB_CHARS, WILDCARD_DELIMITERS,
@@ -10,6 +9,8 @@ use super::types::{
     PatternMatch, PatternMemo, PatternValidity,
 };
 use crate::screen::concepts::compile::types::{PatternSlot, Polarity, WitnessProgram};
+use crate::screen::types::ScreenPoint;
+use instrumentation::Instruments;
 use regex::bytes::Regex;
 use ryo_operators::{CompareServicePort, Function, LiteralText, PredicateOutcome};
 use ryo_symbols::lookup::types::TextBytes;
@@ -28,7 +29,7 @@ pub(super) struct PatternsService<C, I> {
 
 impl<C, I> PatternsService<C, I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
     C: CompareServicePort,
 {
     /// Constructs a pattern compiler owning its `CompareServicePort` collaborator and empty memo.
@@ -181,13 +182,11 @@ pub(crate) fn match_bytes_direct(
     }
 }
 
-impl<C: CompareServicePort + Send + Sync, I: instrumentation::Instruments> PatternsServicePort
+impl<C: CompareServicePort + Send + Sync, I: Instruments> PatternsServicePort
     for PatternsService<C, I>
 {
     fn compile(&self, key: &PatternKey) -> CompiledPattern {
-        let start = self
-            .instruments
-            .enter(crate::screen::types::ScreenPoint::PreparePattern.into());
+        let start = self.instruments.enter(ScreenPoint::PreparePattern.into());
         let slot = match self.memo.entries.lock() {
             Ok(mut guard) => {
                 let entry = guard

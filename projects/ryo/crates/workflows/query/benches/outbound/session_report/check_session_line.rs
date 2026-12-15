@@ -1,10 +1,9 @@
 //! Replay the `session_report/check_session_line` outbound adapter across all four corpora.
-
-use crate::outbound::corpus::memory::{CorpusFixture, expected_lines, load_corpus, matches_rows};
+use crate::outbound::corpus::memory;
+use crate::outbound::corpus::memory::CorpusFixture;
 use instrumentation::Instruments;
-use ryo_query::outbound::session_report::factory::{
-    CheckSessionLineConnection, check_session_line,
-};
+use ryo_query::outbound::session_report::factory as session_report_factory;
+use ryo_query::outbound::session_report::factory::CheckSessionLineConnection;
 use ryo_query::outbound::session_report::interface::SessionReportOutboundPort as _;
 use ryo_query::outbound::session_report::types::RoundTally;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -38,8 +37,9 @@ where
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.session_report.check_session_line\t")?;
+        let fixture = memory::load_corpus(capture)?;
+        let expected =
+            memory::expected_lines(capture, "query.session_report.check_session_line\t")?;
         Ok(Preparation {
             prepared: CheckSessionLineState { fixture, kit },
             expected,
@@ -48,7 +48,7 @@ where
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let conn = CheckSessionLineConnection::new();
-        let adapter = check_session_line(conn.clone(), state.kit.clone());
+        let adapter = session_report_factory::check_session_line(conn.clone(), state.kit.clone());
         let tally = RoundTally {
             calls: Count::from(1_usize),
             requests: Count::from(state.fixture.rules.len()),
@@ -71,7 +71,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(
+            Ok(rows) => memory::matches_rows(
                 checks,
                 "query.session_report.check_session_line summary",
                 expected,

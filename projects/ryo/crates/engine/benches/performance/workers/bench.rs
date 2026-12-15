@@ -1,7 +1,11 @@
 //! Shared worker setup for captured and synthetic engine workloads.
-
 use crate::fake_store;
+use instrumentation::{Instruments, Off};
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::table::interface::TableServicePort;
+use ryo_tree::trees::interface::TreesServicePort;
 
 /// Services selected before the recording clock starts.
 #[derive(Clone)]
@@ -25,17 +29,15 @@ pub(crate) fn bind<I>(
     kit: I,
 ) -> Workers<
     I,
-    impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    impl ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
-    impl ryo_tree::trees::interface::TreesServicePort,
-    impl ryo_table::table::interface::TableServicePort + 'static,
+    impl InternServicePort<Instruments = I>,
+    impl InternServicePort<Instruments = Off>,
+    impl TreesServicePort,
+    impl TableServicePort + 'static,
     impl PrefixServicePort,
 >
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
-    use ryo_operators::worker::interface::WorkerServicePort as _;
-    use ryo_tree::trees::interface::TreesServicePort as _;
     let trees = fake_store::trees(kit.clone());
     let prefix = ryo_operators::factory::new(kit.clone(), trees.lookup().clone()).prefix();
     Workers {
@@ -43,7 +45,7 @@ where
         prefix,
         table: fake_store::table(kit.clone()),
         dictionaries: ryo_symbols::factory::new(kit.clone()),
-        unmeasured: ryo_symbols::factory::new(instrumentation::Off),
+        unmeasured: ryo_symbols::factory::new(Off),
         kit,
     }
 }

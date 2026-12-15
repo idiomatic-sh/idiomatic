@@ -1,26 +1,23 @@
 //! Deterministic length-prefixed hashing for rule parameters, observation bindings, module
 //! catalogs, host relations, and project-context scope inputs.
-
 use super::types::{ClosedInventoryKey, CorpusModeKey, ProjectKeyInputs, ProjectRepositoryKey};
 use crate::domain::admit::types::{
     AdmittedRuleSpec, FlagState, HostCell, HostRelation, ObservationBinding, ParameterCell,
     ParameterValue, ProducerSelection, QueryApplicability,
 };
 use crate::domain::answer_codec::constants::ADMISSION_KEY_DOMAIN;
-use crate::domain::answer_codec::service::{derive_scope_key, digest_bytes};
+use crate::domain::answer_codec::service as answer_codec;
 use crate::domain::answer_codec::types::{
-    ContentDigest, DigestKey, EncodedPayload, EncodedSlice, ScopeKeySeed, ScopeLanguageSeed,
-    ScopeRuleSeed, SeedText,
+    ContentDigest, DigestKey, EncodedPayload, EncodedSlice, KeyPoint, ScopeKeySeed,
+    ScopeLanguageSeed, ScopeRuleSeed, SeedText,
 };
+use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_language::{
     GivenProjectInventory, ObservedEntryState, ProjectInventoryCompleteness, ProjectSearchScope,
 };
 use ryo_relations::description::types::{HostKind, HostedRelation};
-use ryo_ryoql::ryo_ql_syntax::service::{
-    identity as catalog_identity, modules as query_modules, query_source_id_text,
-    root as query_root, root_id as query_root_id, sources as catalog_sources,
-};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{CatalogIdentity, QueryModuleCatalog};
 use ryo_table::table::types::Count;
 
@@ -168,15 +165,15 @@ fn push_observation_binding(buf: &mut EncodedPayload, binding: &ObservationBindi
 #[must_use = "embed the module catalog digest into a ScopeRuleSeed"]
 pub fn catalog_digest(catalog: &QueryModuleCatalog) -> ContentDigest {
     let mut buf = EncodedPayload::default();
-    let sources: Vec<_> = catalog_sources(catalog).collect();
+    let sources: Vec<_> = ryo_ql_syntax::sources(catalog).collect();
     push_count(&mut buf, Count::from(sources.len()));
     for source in sources {
-        let id_str: &str = query_source_id_text(source.id).into();
+        let id_str: &str = ryo_ql_syntax::query_source_id_text(source.id).into();
         let text_str: &str = source.text.into();
         push_slice(&mut buf, EncodedSlice(id_str.as_bytes()));
         push_slice(&mut buf, EncodedSlice(text_str.as_bytes()));
     }
-    digest_bytes(EncodedSlice(&buf.0))
+    answer_codec::digest_bytes(EncodedSlice(&buf.0))
 }
 
 /// Computes a deterministic length-prefixed digest over a rule's applicability, bound parameters,
@@ -204,7 +201,7 @@ fn rule_params_digest(spec: &AdmittedRuleSpec) -> ContentDigest {
     for pat in &spec.exclude_patterns {
         push_slice(&mut buf, EncodedSlice(pat.as_ref().as_bytes()));
     }
-    digest_bytes(EncodedSlice(&buf.0))
+    answer_codec::digest_bytes(EncodedSlice(&buf.0))
 }
 
 /// Computes a deterministic length-prefixed digest of one caller-supplied [`HostRelation`],
@@ -243,7 +240,7 @@ pub fn host_relation_digest(relation: &HostRelation) -> ContentDigest {
             }
         }
     }
-    digest_bytes(EncodedSlice(&buf.0))
+    answer_codec::digest_bytes(EncodedSlice(&buf.0))
 }
 
 /// Computes a deterministic length-prefixed digest of one schema-only [`HostedRelation`].
@@ -255,7 +252,7 @@ fn hosted_schema_digest(relation: &HostedRelation) -> ContentDigest {
         push_slice(&mut buf, EncodedSlice(col.name.as_ref().as_bytes()));
         push_host_kind(&mut buf, col.kind);
     }
-    digest_bytes(EncodedSlice(&buf.0))
+    answer_codec::digest_bytes(EncodedSlice(&buf.0))
 }
 
 /// Computes a deterministic length-prefixed digest over project authority, given project
@@ -322,13 +319,14 @@ pub fn digest_project_inputs(inputs: &ProjectKeyInputs<'_>) -> ContentDigest {
         CorpusModeKey::DiskListed => 2_u8,
     });
 
-    digest_bytes(EncodedSlice(&buf.0))
+    answer_codec::digest_bytes(EncodedSlice(&buf.0))
 }
 
 /// Builds one [`ScopeRuleSeed`] from `spec` and its precomputed module catalog digest.
 fn build_scope_rule(spec: &AdmittedRuleSpec, module_digest: ContentDigest) -> ScopeRuleSeed {
-    let root_id: &str = query_source_id_text(query_root_id(&spec.query)).into();
-    let root_text: &str = query_root(&spec.query).into();
+    let root_id: &str =
+        ryo_ql_syntax::query_source_id_text(ryo_ql_syntax::root_id(&spec.query)).into();
+    let root_text: &str = ryo_ql_syntax::root(&spec.query).into();
     ScopeRuleSeed {
         id: SeedText::from(spec.id.to_string()),
         root_id: SeedText::from(root_id),
@@ -349,8 +347,8 @@ where
     specs
         .iter()
         .map(|spec| {
-            let catalog = query_modules(&spec.query);
-            let id = catalog_identity(catalog);
+            let catalog = ryo_ql_syntax::modules(&spec.query);
+            let id = ryo_ql_syntax::identity(catalog);
             let module_digest = *seen.entry(id).or_insert_with(|| digest_of(catalog));
             build_scope_rule(spec, module_digest)
         })
@@ -376,10 +374,10 @@ pub fn group_admission_key_from_rules(
         languages: languages.to_vec(),
         hosted: hosted.iter().map(hosted_schema_digest).collect(),
         rules: rules.to_vec(),
-        project_digest: digest_bytes(EncodedSlice(ADMISSION_KEY_DOMAIN)),
+        project_digest: answer_codec::digest_bytes(EncodedSlice(ADMISSION_KEY_DOMAIN)),
         ..ScopeKeySeed::default()
     };
-    derive_scope_key(&seed)
+    answer_codec::derive_scope_key(&seed)
 }
 
 /// Computes a deterministic admission cache key for one compatible group's rule pack.
@@ -400,7 +398,7 @@ pub(crate) struct ProjectHasher<I> {
 }
 impl<I> ProjectHasher<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Bind the recorder at construction.
     pub(crate) const fn new(instruments: I) -> Self {
@@ -408,9 +406,9 @@ where
     }
     /// Hash project authority, inventory and search inputs for scope admission.
     pub(crate) fn digest_project_inputs(&self, inputs: &ProjectKeyInputs<'_>) -> ContentDigest {
-        self.instruments.measure(
-            crate::domain::answer_codec::types::KeyPoint::ProjectDigest.into(),
-            || digest_project_inputs(inputs),
-        )
+        self.instruments
+            .measure(KeyPoint::ProjectDigest.into(), || {
+                digest_project_inputs(inputs)
+            })
     }
 }

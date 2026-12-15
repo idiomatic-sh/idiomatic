@@ -8,7 +8,9 @@ use rustc_hash::FxHashMap;
 use ryo_operators::{BoundSource, InputNumber, TreeForm};
 use ryo_relations::CatalogService;
 use ryo_relations::catalog::types::Relation;
-use ryo_table::table::{schema::ColumnNumber, types::CellKind};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, Count};
+
 #[test]
 fn columns_follow_the_configured_catalog() {
     check(&super::super::super::factory::new(
@@ -21,7 +23,7 @@ fn check(service: &impl ColumnAnalysisServicePort) {
     let (plan, node, _, _, _) = super::super::build_b4_propagation_plan();
     let source = BoundSource::Tree {
         relation: Relation::SyntaxTree,
-        slot: ryo_table::table::types::Count::from(0_usize),
+        slot: Count::from(0_usize),
         form: TreeForm::Elements,
         columns: (0_u32..5).map(ColumnNumber::from).collect(),
     };

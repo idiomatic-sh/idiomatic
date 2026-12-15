@@ -1,23 +1,21 @@
 //! Types for cross-file carry streams, cut frontiers, project table reads, and crossing numbering.
-
 use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::FileLanguage;
-use core::fmt;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, SourcePath};
 use ryo_operators::PlanNodeId;
-use ryo_plan::{lower::types::BindingNumber, partition::types::KeyBytes};
-use ryo_relations::{
-    catalog::types::{NodeExtent, Relation},
-    cells::types::FileId,
-};
-use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
-use ryo_table::{
-    table::{schema::ColumnNumber, types::Count},
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::partition::types::KeyBytes;
+use ryo_relations::catalog::types::{NodeExtent, Relation};
+use ryo_relations::cells::types::FileId;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::TextId;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellWord, Count, Position, RowCount};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Whether a stored project part can decide a pre-screen witness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -57,8 +55,8 @@ pub struct FileTablesRequest<'a, O, W> {
     pub fills: &'a mut [W],
 }
 
-impl<O, W> fmt::Debug for FileTablesRequest<'_, O, W> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<O, W> Debug for FileTablesRequest<'_, O, W> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(FileTablesRequest))
             .field(stringify!(file), &self.file)
             .field(stringify!(path), &self.path)
@@ -84,8 +82,8 @@ pub struct CarrySource<'a> {
     pub language: FileLanguage,
 }
 
-impl fmt::Debug for CarrySource<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Debug for CarrySource<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(CarrySource))
             .field(stringify!(paths), &self.paths)
             .field(stringify!(reserved), &self.reserved)
@@ -208,7 +206,7 @@ pub(crate) struct KeyWordTest {
     /// Column ordinal tested.
     pub column: ColumnNumber,
     /// Expected dictionary word cell.
-    pub word: ryo_table::table::types::CellWord,
+    pub word: CellWord,
 }
 
 /// Optional sorted node-position filter applied to one column of a crossing table.
@@ -217,7 +215,7 @@ pub(crate) struct NodeKeyFilter<'a> {
     /// Crossing column carrying node positions.
     pub column: ColumnNumber,
     /// Sorted distinct allowed node positions.
-    pub allowed: &'a [ryo_table::table::types::Position],
+    pub allowed: &'a [Position],
 }
 
 /// Canonical literal equality filter key in a reusable crossing signature.
@@ -300,7 +298,7 @@ pub(crate) struct StageCarry<'a, T> {
     /// Materialized table handle.
     pub table: T,
     /// Row count of `table`.
-    pub row_count: ryo_table::table::types::RowCount,
+    pub row_count: RowCount,
     /// Retained column ordinals read across files.
     pub retained: &'a [ColumnNumber],
     /// Release ownership discipline for `table`.

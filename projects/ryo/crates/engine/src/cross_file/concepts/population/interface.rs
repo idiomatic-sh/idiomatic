@@ -1,7 +1,7 @@
 //! Construct per-file project tables from the selected rules and available language support.
-
 use crate::cross_file::types::ProjectInputs;
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
+use instrumentation::Instruments;
 use ryo_language::{FilePath, FileProject};
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
@@ -17,7 +17,7 @@ pub trait PopulationServicePort {
     /// Tables retained for the file visits of this run.
     type Population: ProjectTables<Self::Instruments>;
     /// Instruments used by the population and its dictionaries.
-    type Instruments: instrumentation::Instruments;
+    type Instruments: Instruments;
 
     /// Build tables for the selected rule ordinals.
     fn build_project_population<O>(

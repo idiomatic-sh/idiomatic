@@ -1,18 +1,20 @@
 //! Construct the component behind its contract.
-use super::types::FilePreparation;
-use super::types::GroupPreparation;
-use super::{interface::FileVisitServicePort, service::FileVisitService};
-use crate::scan::concepts::{
-    crossing_origins::service::CrossingRegistrar,
-    file_relations::service::{RelationWords, ScanCatalog},
-    upfront_fill::service::UpfrontIndexer,
-};
+use super::interface::FileVisitServicePort;
+use super::service::FileVisitService;
+use super::types::{FilePreparation, GroupPreparation};
+use crate::scan::concepts::crossing_origins::service::CrossingRegistrar;
+use crate::scan::concepts::file_relations::service::{RelationWords, ScanCatalog};
+use crate::scan::concepts::upfront_fill::service::UpfrontIndexer;
 use crate::screen::interface::ScreenServicePort as Screen;
 use instrumentation::Instruments;
 use ryo_programs::bind::interface::BindServicePort;
-use ryo_relations::{catalog::interface::Catalog, terms::interface::Terms};
+use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::terms::interface::Terms;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::table::interface::TableServicePort;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_tree::locate::interface::LocateServicePort as Locate;
+
 /// Bind preparation policies, the selected locator and worker resources.
 pub(crate) fn new<St, B, Sc, L, Cat, T, D, Tab, I>(
     preparation: FilePreparation<St, B, Sc>,
@@ -30,8 +32,8 @@ where
     L: Locate + Clone + Send + Sync,
     Cat: Catalog + Send + Sync,
     T: Terms + Send + Sync,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    Tab: ryo_table::table::interface::TableServicePort,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
     I: Instruments,
 {
     let groups = GroupPreparation {

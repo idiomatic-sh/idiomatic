@@ -2,7 +2,6 @@
 
 //! Closed project population key construction, caching, provider collection, row staging,
 //! symbol decoding, observation batching, and packed slice writing.
-
 use super::interface::ProjectCollectServicePort;
 use super::types::{
     ClosedCollectRequest, DigestState, DigestTag, InventoryInputs, ObservationFreshness,
@@ -32,35 +31,25 @@ use ryo_language::{
     ManifestFile, ObservedEntries, ProjectAnswer, ProjectEntries, ProjectFileRows, ProjectToRead,
     Refused, Repository, SymbolTable, SymbolText, Symbols,
 };
-use ryo_relations::{
-    catalog::{
-        interface::{Catalog, RelationsItem as _},
-        types::Relation,
-    },
-    cells::types::FileId,
-    row_writer::{
-        interface::Rows,
-        types::{Missing, ReportText},
-    },
-    terms::types::Symbol,
+use ryo_relations::catalog::interface::{Catalog, RelationsItem as _};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::form::interface::EncodedRows;
+use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::row_writer::types::{Missing, ReportScope, ReportText};
+use ryo_relations::terms::types::Symbol;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
+use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, ColumnName, Count, PackedColumn, RowCount, RowNumber, ShapeColumn,
 };
-use ryo_symbols::{
-    intern::types::Dictionary,
-    lookup::types::{FrozenDictionary, TextBytes, TextId},
-};
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as StoredRead,
-    table::{
-        errors::TableError,
-        schema::{ColumnNumber, Shape},
-        types::{
-            CellKind, CellWord, ColumnName, Count, PackedColumn, RowCount, RowNumber, ShapeColumn,
-        },
-    },
-    table_fill::interface::TableFillServicePort as TableFill,
-    table_write::interface::TableWriteServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -162,9 +151,6 @@ impl DigestState {
     }
 }
 
-use ryo_relations::form::interface::EncodedRows;
-use ryo_relations::row_writer::types::ReportScope;
-
 impl From<ProjectFileRows> for ProjectRowCollector {
     fn from(mut rows: ProjectFileRows) -> Self {
         let mut collector = Self::default();
@@ -237,7 +223,7 @@ pub(crate) struct SymbolInterner<Sym, D> {
     dictionaries: D,
 }
 
-impl<Sym, D: ryo_symbols::intern::interface::InternServicePort> SymbolInterner<Sym, D>
+impl<Sym, D: InternServicePort> SymbolInterner<Sym, D>
 where
     Sym: SymbolTable,
 {
@@ -528,8 +514,7 @@ pub(crate) struct ProjectWriterService<Cat, Sym, D> {
     interner: SymbolInterner<Sym, D>,
 }
 
-impl<Cat, Sym, D: ryo_symbols::intern::interface::InternServicePort>
-    ProjectWriterService<Cat, Sym, D>
+impl<Cat, Sym, D: InternServicePort> ProjectWriterService<Cat, Sym, D>
 where
     Cat: Catalog,
     Sym: SymbolTable,
@@ -753,7 +738,7 @@ where
     Cat: Catalog,
     Sym: SymbolTable,
     M: MissingContribution,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
     I: Instruments,
 {
     /// Constructs a closed project collection service owning its collaborators.
@@ -1015,7 +1000,7 @@ where
     Cat: Catalog + Send + Sync,
     Sym: SymbolTable + Send + Sync,
     M: MissingContribution,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
     I: Instruments,
 {
     fn ensure_closed_population<S, O>(

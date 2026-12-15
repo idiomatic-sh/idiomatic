@@ -1,13 +1,10 @@
 //! Per-file distinct fact-word caching for `ScreenNeed::FactColumnMatches`.
-
 use super::interface::FactWordsServicePort;
 use crate::screen::concepts::compile::types::{FactSlot, PatternSlot, Polarity, WitnessProgram};
-use crate::screen::concepts::patterns::service::match_bytes_direct;
+use crate::screen::concepts::patterns::service as patterns;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, PatternMatch};
-use crate::screen::concepts::probe::service::{
-    CachedFactReader, CompiledWordMatcher, LastWordHit, fact_reader, match_compiled_word_in_cache,
-    scan_column_cells,
-};
+use crate::screen::concepts::probe::service as probe;
+use crate::screen::concepts::probe::service::{CachedFactReader, CompiledWordMatcher, LastWordHit};
 use crate::screen::concepts::probe::types::PatternCheck;
 use crate::screen::concepts::tag_probe::interface::TagProbe as _;
 use crate::screen::concepts::witness_run::constants::{BITS_PER_WORD, MAX_FACT_WORD_BITSET_ID};
@@ -16,13 +13,14 @@ use crate::screen::concepts::witness_run::types::{
 };
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{ScreenCount, ScreenPoint, ScreenWord, WordMatch, WordScan};
-use instrumentation::{CountAmount, MeasurementCount};
+use core::ops::ControlFlow;
+use instrumentation::{CountAmount, Instruments, MeasurementCount};
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{schema::ColumnNumber, types::Count},
-    table_columns::interface::TableColumnsServicePort as _,
-};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::Count;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_tree::tree_read::types::Presence;
 
 /// Result of attempting to mark a `TextId` in the reusable distinct-word bitset.
@@ -84,7 +82,9 @@ where
     F: ScreenFile,
 {
     for &word in words {
-        if match_compiled_word_in_cache(matcher, word, file, tag_cache) != PatternMatch::Misses {
+        if probe::match_compiled_word_in_cache(matcher, word, file, tag_cache)
+            != PatternMatch::Misses
+        {
             return NeedMemoAnswer::MayHold;
         }
     }
@@ -95,7 +95,7 @@ where
 #[derive(Clone, Copy)]
 struct FactWordTarget {
     /// Fact relation probed.
-    relation: ryo_relations::catalog::types::Relation,
+    relation: Relation,
     /// Column within `relation`.
     column: ColumnNumber,
     /// Pattern slot within `WitnessProgram::patterns`.
@@ -122,7 +122,8 @@ where
             ScreenWord::Known(word_id) => match last {
                 Some(prev) if prev.word == word_id => prev.hit,
                 Some(_) | None => {
-                    let computed = match_compiled_word_in_cache(matcher, word_id, file, tag_cache);
+                    let computed =
+                        probe::match_compiled_word_in_cache(matcher, word_id, file, tag_cache);
                     last = Some(LastWordHit {
                         word: word_id,
                         hit: computed,
@@ -131,7 +132,7 @@ where
                 }
             },
             ScreenWord::Text(raw) => {
-                match_bytes_direct(program, target.pattern, raw, target.polarity)
+                patterns::match_bytes_direct(program, target.pattern, raw, target.polarity)
             }
         };
         match hit {
@@ -142,33 +143,35 @@ where
     match scan {
         WordScan::NoneMatched => NeedMemoAnswer::Empty,
         WordScan::Matched => NeedMemoAnswer::MayHold,
-        WordScan::Unknown => match fact_reader(file, target.relation) {
+        WordScan::Unknown => match probe::fact_reader(file, target.relation) {
             CachedFactReader::Empty => NeedMemoAnswer::Empty,
             CachedFactReader::Unknown => NeedMemoAnswer::MayHold,
             CachedFactReader::Rows(reader) => {
-                let hit = scan_column_cells(reader.column(target.column), reader.rows(), |cell| {
-                    let Ok(word_u32) = u32::try_from(u64::from(cell)) else {
-                        return core::ops::ControlFlow::Break(());
-                    };
-                    let word = TextId::from(word_u32);
-                    let res = match last {
-                        Some(prev) if prev.word == word => prev.hit,
-                        Some(_) | None => {
-                            let computed =
-                                match_compiled_word_in_cache(matcher, word, file, tag_cache);
-                            last = Some(LastWordHit {
-                                word,
-                                hit: computed,
-                            });
-                            computed
+                let hit =
+                    probe::scan_column_cells(reader.column(target.column), reader.rows(), |cell| {
+                        let Ok(word_u32) = u32::try_from(u64::from(cell)) else {
+                            return ControlFlow::Break(());
+                        };
+                        let word = TextId::from(word_u32);
+                        let res = match last {
+                            Some(prev) if prev.word == word => prev.hit,
+                            Some(_) | None => {
+                                let computed = probe::match_compiled_word_in_cache(
+                                    matcher, word, file, tag_cache,
+                                );
+                                last = Some(LastWordHit {
+                                    word,
+                                    hit: computed,
+                                });
+                                computed
+                            }
+                        };
+                        if matches!(res, PatternMatch::Matches | PatternMatch::Unknown) {
+                            ControlFlow::Break(())
+                        } else {
+                            ControlFlow::Continue(())
                         }
-                    };
-                    if matches!(res, PatternMatch::Matches | PatternMatch::Unknown) {
-                        core::ops::ControlFlow::Break(())
-                    } else {
-                        core::ops::ControlFlow::Continue(())
-                    }
-                });
+                    });
                 if hit.is_break() {
                     NeedMemoAnswer::MayHold
                 } else {
@@ -182,7 +185,7 @@ where
 /// Evaluates `ScreenNeed::FactColumnMatches` via the lent reader fallback, populating
 /// `eval.fact_words` with distinct `TextId`s on a full scan.
 fn eval_fact_column_need_from_reader<F>(
-    relation: ryo_relations::catalog::types::Relation,
+    relation: Relation,
     column: ColumnNumber,
     cache_key: FactColumnKey,
     collect_full: Presence,
@@ -193,7 +196,7 @@ fn eval_fact_column_need_from_reader<F>(
 where
     F: ScreenFile,
 {
-    match fact_reader(file, relation) {
+    match probe::fact_reader(file, relation) {
         CachedFactReader::Empty => {
             let _old = eval
                 .fact_words
@@ -207,10 +210,10 @@ where
             let mut uncacheable = Presence::Absent;
             let mut found = Presence::Absent;
             eval.fact_words.unique_scratch.clear();
-            let outcome = scan_column_cells(reader.column(column), reader.rows(), |cell| {
+            let outcome = probe::scan_column_cells(reader.column(column), reader.rows(), |cell| {
                 let Ok(word_u32) = u32::try_from(u64::from(cell)) else {
                     saw_non_u32 = Presence::Present;
-                    return core::ops::ControlFlow::Break(());
+                    return ControlFlow::Break(());
                 };
                 let word = TextId::from(word_u32);
                 let should_test = match mark_seen_word(
@@ -226,16 +229,20 @@ where
                     }
                 };
                 if should_test == Presence::Present && found == Presence::Absent {
-                    let res =
-                        match_compiled_word_in_cache(matcher, word, file, &mut eval.tag_cache);
+                    let res = probe::match_compiled_word_in_cache(
+                        matcher,
+                        word,
+                        file,
+                        &mut eval.tag_cache,
+                    );
                     if matches!(res, PatternMatch::Matches | PatternMatch::Unknown) {
                         found = Presence::Present;
                         if collect_full == Presence::Absent || uncacheable == Presence::Present {
-                            return core::ops::ControlFlow::Break(());
+                            return ControlFlow::Break(());
                         }
                     }
                 }
-                core::ops::ControlFlow::Continue(())
+                ControlFlow::Continue(())
             });
             clear_seen_words(&mut eval.fact_words.seen, &eval.fact_words.unique_scratch);
             if saw_non_u32 == Presence::Present {
@@ -295,7 +302,12 @@ where
                 }
             };
             if should_test == Presence::Present && found == Presence::Absent {
-                let hit = match_compiled_word_in_cache(matcher, word_id, file, &mut eval.tag_cache);
+                let hit = probe::match_compiled_word_in_cache(
+                    matcher,
+                    word_id,
+                    file,
+                    &mut eval.tag_cache,
+                );
                 if matches!(hit, PatternMatch::Matches | PatternMatch::Unknown) {
                     found = Presence::Present;
                     if collect_full == Presence::Absent || uncacheable == Presence::Present {
@@ -307,7 +319,7 @@ where
         }
         ScreenWord::Text(raw) => {
             uncacheable = Presence::Present;
-            let hit = match_bytes_direct(program, target.pattern, raw, target.polarity);
+            let hit = patterns::match_bytes_direct(program, target.pattern, raw, target.polarity);
             if matches!(hit, PatternMatch::Matches | PatternMatch::Unknown) {
                 found = Presence::Present;
                 WordMatch::Matches
@@ -433,7 +445,7 @@ pub(super) struct FactWordsService<I> {
     instruments: I,
 }
 
-impl<I: instrumentation::Instruments> FactWordsService<I> {
+impl<I: Instruments> FactWordsService<I> {
     /// Bind once for the lifetime of the evaluator.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
@@ -442,7 +454,7 @@ impl<I: instrumentation::Instruments> FactWordsService<I> {
 
 impl<I> FactWordsServicePort for FactWordsService<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Search one column, using distinct words cached from prior predicates when available.
     fn evaluate<F>(

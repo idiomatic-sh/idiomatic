@@ -2,7 +2,6 @@
 
 //! Nine-step query execution pipeline (`PipelineService<E>`) owning bounded `SessionCache`,
 //! disk-observation recording project bridges, and full scan/cross-file/cache orchestration.
-
 use super::constants::{
     CHANGED_WHILE_READING_MESSAGE, CROSS_FILE_FAILED_MESSAGE, DISK_OBSERVATION_LOG,
     GIANT_FILE_BYTES, MAX_CONCURRENT_GIANT_FILES, MAX_SCAN_SHARDS, MISSING_PROGRAMS_MESSAGE,
@@ -11,51 +10,41 @@ use super::constants::{
     UNCLAIMED_LANGUAGE_REASON,
 };
 use super::errors::PipelineError;
-use super::interface::PipelineDomain;
-use super::interface::PipelineEnv;
-use super::interface::PipelineInputs;
-use super::interface::PipelineServicePort;
-use super::types::CheckedBatchResult;
+use super::interface::{PipelineDomain, PipelineEnv, PipelineInputs, PipelineServicePort};
 use super::types::{
     AdmittedGiantFile, AdmittedSlot, BatchCounters, CachedAdmission, CachedCatalogDigest,
-    CachedProgramGroup, CaseSource, CompiledSlotGlobs, Corpus, CorpusQueryRequest, DigestRecording,
-    DiskAccess, DiskObservationLog, ExecutedSlotOutputs, ExecutedSlotReport, ExtractedInventory,
-    FinishedObservations, GiantFileGate, GiantFilePermit, GiantGateState, HeldBytes, HeldFile,
-    HeldReadFailure, HeldSource, ListedSlot, LoadedGroupState, ObservationCompleteness,
-    PendingAdmission, Port, PublishEligibility, QueryCount, QueryOutcome, QueryPoint, QueryReport,
-    ReadFailureKind, RuleGlobs, ScanShardOutputs, SessionCache, ShardWorkerResult, StampMatch,
-    UnclaimedPolicy, Unread, WorkerFileDigest, WorkerReadFailure, WorkerScanFailure,
+    CachedProgramGroup, CaseSource, CheckedBatchResult, CompiledSlotGlobs, Corpus,
+    CorpusQueryRequest, DigestRecording, DiskAccess, DiskObservationLog, ExecutedSlotOutputs,
+    ExecutedSlotReport, ExtractedInventory, FinishedObservations, GiantFileGate, GiantFilePermit,
+    GiantGateState, HeldBytes, HeldFile, HeldReadFailure, HeldSource, ListedSlot, LoadedGroupState,
+    ObservationCompleteness, PendingAdmission, Port, PublishEligibility, QueryCount, QueryOutcome,
+    QueryPoint, QueryReport, ReadFailureKind, RuleGlobs, ScanShardOutputs, SessionCache,
+    ShardWorkerResult, StampMatch, UnclaimedPolicy, Unread, WorkerFileDigest, WorkerReadFailure,
+    WorkerScanFailure,
 };
 use crate::domain::admit::errors::AdmitError;
-use crate::domain::admit::service::{
-    assign_rule_ordinals, classify_rule_refusal, resolve_observations, resolve_source_language,
-    validate_host_relations,
-};
+use crate::domain::admit::service as admit;
 use crate::domain::admit::types::{
     AdmittedRuleSpec, CompatibleGroup, PatternSpelling, RefusalDisposition, ResolvedSourceLanguage,
     SlotHosted, SlotIndex, SourceLanguage,
 };
-use crate::domain::answer_codec::concepts::key_inputs::service::{
-    build_scope_rules_with, catalog_digest, group_admission_key_from_rules, host_relation_digest,
-};
+use crate::domain::answer_codec::concepts::key_inputs::service as key_inputs;
+use crate::domain::answer_codec::concepts::key_inputs::service::host_relation_digest;
 use crate::domain::answer_codec::concepts::key_inputs::types::{
     ClosedInventoryKey, CorpusModeKey, ProjectKeyInputs, ProjectRepositoryKey,
 };
-use crate::domain::answer_codec::service::{decode_payload, digest_bytes, encode_payload};
+use crate::domain::answer_codec::service as answer_codec;
 use crate::domain::answer_codec::types::{
     ContentDigest, DigestKey, EncodedPayload, EncodedSlice, ExecutableFlagTag, FileKeySeed,
     FileModeBits, ReadStateTag, ScopeKeySeed, ScopeLanguageSeed, ScopePayload, ScopeRuleSeed,
     SeedText, UnreadRecord,
 };
 use crate::domain::decode::concepts::batch_decode::types::FileOutcomes;
-use crate::domain::route::concepts::engine_plan::service::{
-    RoutingPolicy, accumulate_scan_counters, build_rule_packs, build_scan_targets,
-    build_screen_languages, build_slot_plan_with_keeping, file_language_for, prepare_languages,
-    slice_candidate_ordinals,
-};
+use crate::domain::route::concepts::engine_plan::service as engine_plan;
+use crate::domain::route::concepts::engine_plan::service::RoutingPolicy;
 use crate::domain::route::concepts::engine_plan::types::{
-    NotesRequirement, OwnedRuleGroup, PreparedLanguage, RouteFileLength, SelectedRuleFiles,
-    SlotExecutionPlan,
+    NotesRequirement, OwnedRuleGroup, PreparedLanguage, RouteFileLength, RoutedShards,
+    SelectedRuleFiles, SlotExecutionPlan,
 };
 use crate::domain::route::types::{ByteLength, FileIndex, OverlayEntry, Shard, ShardBudget};
 use crate::outbound::cache::interface::CacheOutboundPort as _;
@@ -73,7 +62,7 @@ use crate::outbound::corpus::types::{
 use crate::outbound::load::interface::LoadOutboundPort as _;
 use crate::outbound::load::types::{LoadGroup, LoadGroups, LoadPack, LoadRule};
 use crate::outbound::path_globs::interface::PathGlobsOutboundPort;
-use crate::outbound::path_globs::types::{GlobPathOrdinal, SortedPaths};
+use crate::outbound::path_globs::types::{Glob, GlobPathOrdinal, SortedPaths};
 use crate::outbound::query_headings::types::Message;
 use crate::outbound::refusal::interface::RefusalOutboundPort as _;
 use crate::outbound::refusal::types::Refusal;
@@ -81,43 +70,43 @@ use crate::outbound::scheduler::interface::SchedulerOutboundPort as _;
 use crate::outbound::scheduler::types::JobCount;
 use crate::outbound::session_report::interface::SessionReportOutboundPort as _;
 use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
-
-use core::fmt;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{
     CountAmount, CountName, Instruments as _, MeasurementCount, OutcomeName, PointName,
 };
 use ryo_engine::{
-    AbsentWord, ClosedPopulations, CrossFileAnswer, CrossFileError, CrossFileRequest, CrossFileRun,
-    CrossFileServicePort, CrossFileSource, EnabledRule, EnabledRules,
+    AbsentWord, ClosedPopulations, ClosedRule, CrossFileAnswer, CrossFileError, CrossFileRequest,
+    CrossFileRun, CrossFileServicePort, CrossFileSource, EnabledRule, EnabledRules,
     ExecutablePermission as EngineExecutable, FileAnswers, FileBytes as EngineFileBytes,
     FileLanguage, FileRead, Handover, Handovers, InputReadFailure, JobRules, ManifestRole,
     ProjectAuthority, ProjectInputs, ProjectNotes, ProjectReach, ProjectRoot, ProjectSource,
     RequestFile, RequestPlace, RowKeeping, RuleAnswer, ScanBinding, ScanCounters, ScanFile,
-    ScanInputs, ScanLanguage, ScanLoad, ScanServicePort as _, ScanWorkers, ScreenRequirements,
-    SelectionNumber, TransferVocabulary, WorkerState as _,
+    ScanInputs, ScanLanguage, ScanLoad, ScanResult, ScanServicePort as _, ScanTarget, ScanWorkers,
+    ScreenRequirements, SelectionNumber, TransferVocabulary, WorkerState as _,
 };
 use ryo_language::{
     Bytes, Coverage, EntryObservation, FilePath, FileProject, GivenProjectInventory,
     LanguageConnection, LanguageNaming, LanguageNumber, LanguagePort as _, ManifestReading,
     ObservedEntries, ObservedEntryState, PrimaryFileRole, ProjectInventoryCompleteness,
-    ProjectSearchScope, RootPath, SourcePath, ToolMessage,
+    ProjectSearchScope, Refused, RootPath, SourcePath, ToolMessage,
 };
 use ryo_operators::RuleOrdinal;
 use ryo_plan::lower::types::RuleRole;
-use ryo_programs::{
-    LinkedLanguage, Programs, absent_word, bases as program_bases, symbols as program_symbols,
+use ryo_programs::{LinkedLanguage, LoadedRules, Programs, RefusedRule};
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::{
+    NameRef, Provenance, Relation, RelationLookup, RelationNotes, RowScope,
 };
-use ryo_relations::{
-    CatalogService, DescriptionService,
-    catalog::interface::Catalog as _,
-    catalog::types::{NameRef, Provenance, Relation, RelationLookup, RelationNotes, RowScope},
-    cells::types::FileId,
-    description::interface::Description as _,
-};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::interface::Description as _;
+use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::QueryModuleCatalog;
-use ryo_ryoql::ryo_ql_syntax::service::identity as catalog_identity;
-use ryo_table::{table::types::Count, tables::types::WorkerShare};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
+use ryo_table::table::types::Count;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -196,8 +185,8 @@ pub(super) struct PipelineService<E: PipelineEnv> {
     unclaimed_policy: UnclaimedPolicy,
 }
 
-impl<E: PipelineEnv> fmt::Debug for PipelineService<E> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<E: PipelineEnv> Debug for PipelineService<E> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(PipelineService))
             .finish_non_exhaustive()
     }
@@ -344,7 +333,7 @@ impl<C: CorpusOutboundPort> CrossFileSource for PhysicalProject<'_, C> {
                     .scanned_digests
                     .get(&file_key)
                     .is_some_and(|&expected| {
-                        digest_bytes(EncodedSlice(version.bytes.as_ref())) != expected
+                        answer_codec::digest_bytes(EncodedSlice(version.bytes.as_ref())) != expected
                     });
                 if stamp_changed || digest_changed {
                     let failure = HeldReadFailure {
@@ -382,7 +371,7 @@ pub(super) struct ClosedProjectNeeds {
 
 /// Computes which languages need per-file notes and which need manifests from `closed_rules`.
 pub(super) fn compute_closed_project_needs(
-    closed_rules: &[ryo_engine::ClosedRule],
+    closed_rules: &[ClosedRule],
     programs: &Programs,
     connections: &[LanguageConnection],
 ) -> ClosedProjectNeeds {
@@ -391,7 +380,7 @@ pub(super) fn compute_closed_project_needs(
     }
     let mut wanted_project_rels: BTreeSet<Relation> = BTreeSet::new();
     for closed in closed_rules {
-        for base in program_bases(programs, closed.rule) {
+        for base in ryo_programs::bases(programs, closed.rule) {
             if let RelationLookup::Found(rel) =
                 CatalogService.relation_named(NameRef::from(base.name.as_ref()))
                 && CatalogService.scope_of(rel) == RowScope::Project
@@ -430,7 +419,7 @@ fn wanted_manifest_role(
     let spelling = path.as_ref();
     let file_name = Path::new(spelling)
         .file_name()
-        .and_then(std::ffi::OsStr::to_str)
+        .and_then(OsStr::to_str)
         .unwrap_or(spelling);
     let basename = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
     let reads = manifest_languages.iter().any(|&lang_num| {
@@ -515,7 +504,7 @@ struct CrossFileGroup {
     /// Sorted indices into the admitted slot's effective file list.
     files: Vec<FileIndex>,
     /// Closed rules evaluated over `files`.
-    rules: Vec<ryo_engine::ClosedRule>,
+    rules: Vec<ClosedRule>,
     /// Assigned [`RequestPlace`] connecting scan handovers to this cross-file request.
     place: RequestPlace,
 }
@@ -551,7 +540,7 @@ struct CrossFileContext<'a, E: PipelineEnv> {
 }
 
 /// Mutable per-worker accumulator threaded across files scanned in one worker batch.
-struct WorkerBatchState<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> {
+struct WorkerBatchState<S: WorkerTablesServicePort> {
     /// Earliest failure seen by this worker in canonical file order.
     scan_failure: Option<WorkerScanFailure>,
     /// Reusable per-file answers scratch buffer.
@@ -568,15 +557,15 @@ struct WorkerBatchState<S: ryo_table::worker_tables::interface::WorkerTablesServ
     file_digests: Vec<WorkerFileDigest>,
 }
 
-impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> WorkerBatchState<S> {
+impl<S: WorkerTablesServicePort> WorkerBatchState<S> {
     /// Count all work, but retain answers only for files whose scans completed.
     fn finish_scan(
         &mut self,
         file_index: FileIndex,
         path: &FilePath,
-        scan_res: ryo_engine::ScanResult,
+        scan_res: ScanResult,
     ) -> FileOutcomes<S> {
-        accumulate_scan_counters(&mut self.counters, scan_res.counters);
+        engine_plan::accumulate_scan_counters(&mut self.counters, scan_res.counters);
         if let Err(error) = scan_res.status {
             if self
                 .scan_failure
@@ -650,7 +639,7 @@ pub(crate) fn session_catalog_digest(
     cache: &SessionCache,
     catalog: &QueryModuleCatalog,
 ) -> ContentDigest {
-    let identity = catalog_identity(catalog);
+    let identity = ryo_ql_syntax::identity(catalog);
     {
         let mut guard = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(pos) = guard
@@ -664,7 +653,7 @@ pub(crate) fn session_catalog_digest(
             return digest;
         }
     }
-    let digest = catalog_digest(catalog);
+    let digest = key_inputs::catalog_digest(catalog);
     let mut guard = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
     if !guard
         .catalog_digests
@@ -687,7 +676,7 @@ fn build_cached_scope_rules(
     session: &SessionCache,
     specs: &[AdmittedRuleSpec],
 ) -> Vec<ScopeRuleSeed> {
-    build_scope_rules_with(specs, |catalog| session_catalog_digest(session, catalog))
+    key_inputs::build_scope_rules_with(specs, |catalog| session_catalog_digest(session, catalog))
 }
 
 /// Returns the current number of entries held in [`SessionCache`].
@@ -755,7 +744,7 @@ fn classify_slot_languages(
     files
         .iter()
         .map(|held| {
-            file_language_for(
+            engine_plan::file_language_for(
                 SourcePath::from(held.path.as_ref()),
                 source_language,
                 connections,
@@ -941,7 +930,7 @@ fn push_kept_entry<G>(
     entries.push(KeptEntry {
         key: slot.scope_key,
         scope: KeptScope {
-            whole: KeptRecord::from(encode_payload(&payload).0),
+            whole: KeptRecord::from(answer_codec::encode_payload(&payload).0),
         },
     });
 }
@@ -1144,7 +1133,7 @@ fn digest_stamp(stamp: &Stamp) -> ContentDigest {
         FileExecutable::Unsupported => 3_u8,
     };
     push(EncodedSlice(&[exec_byte]));
-    digest_bytes(EncodedSlice(buf.get(..pos).unwrap_or(&buf)))
+    answer_codec::digest_bytes(EncodedSlice(buf.get(..pos).unwrap_or(&buf)))
 }
 
 /// Returns whether an observed post-read [`Stamp`] agrees with the admission-time entry stamp.
@@ -1247,7 +1236,7 @@ fn build_request_files<'a>(
                     | ReadFailureKind::Unstable
                     | ReadFailureKind::TooLarge => RequestFile::Unread {
                         file: file_id,
-                        refused: ryo_language::Refused {
+                        refused: Refused {
                             path: held.path.clone(),
                             reason: ToolMessage::from(String::from(failure.reason.clone())),
                         },
@@ -1547,7 +1536,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         G: FnOnce() -> Result<(), E2>,
     {
         let connections = self.parts.language.connections();
-        let prepared_languages = prepare_languages(connections);
+        let prepared_languages = engine_plan::prepare_languages(connections);
         let mut counters = BatchCounters::default();
         let mut answers = Vec::with_capacity(listed_slots.len());
         let mut admitted = Vec::with_capacity(listed_slots.len());
@@ -1674,7 +1663,9 @@ impl<E: PipelineEnv> PipelineService<E> {
                 pending.push(item);
                 continue;
             };
-            let Ok(payload) = decode_payload(EncodedSlice(entry.scope.whole.as_ref())) else {
+            let Ok(payload) =
+                answer_codec::decode_payload(EncodedSlice(entry.scope.whole.as_ref()))
+            else {
                 self.parts
                     .instruments
                     .outcome(kept_point, OutcomeName::from(QueryOutcome::Corrupt));
@@ -1740,7 +1731,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         let admit_point = PointName::from(QueryPoint::Admit);
         let admit_start = self.parts.instruments.enter(admit_point);
         let source_language =
-            match resolve_source_language(&listed.request.source_language, connections) {
+            match admit::resolve_source_language(&listed.request.source_language, connections) {
                 Ok(lang) => lang,
                 Err(err) => {
                     self.parts
@@ -1750,7 +1741,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                     return Err(admit_to_pipeline_error(err));
                 }
             };
-        let hosted = match validate_host_relations(&listed.request.hosted) {
+        let hosted = match admit::validate_host_relations(&listed.request.hosted) {
             Ok(rels) => rels,
             Err(err) => {
                 self.parts
@@ -1761,8 +1752,8 @@ impl<E: PipelineEnv> PipelineService<E> {
             }
         };
         let specs = build_admitted_specs(&listed.request);
-        let ordinals = assign_rule_ordinals(&specs);
-        let observations = match resolve_observations(&specs, &ordinals) {
+        let ordinals = admit::assign_rule_ordinals(&specs);
+        let observations = match admit::resolve_observations(&specs, &ordinals) {
             Ok(obs) => obs,
             Err(err) => {
                 self.parts
@@ -1840,7 +1831,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             .parts
             .instruments
             .enter(PointName::from(QueryPoint::Globs));
-        let compile_one = |globs: &[crate::outbound::path_globs::types::Glob]| {
+        let compile_one = |globs: &[Glob]| {
             self.parts
                 .path_globs
                 .compile(globs)
@@ -1883,14 +1874,14 @@ impl<E: PipelineEnv> PipelineService<E> {
                 executable: to_engine_executable(stamp.executable),
                 mode_bits: mode_bits_from_stamp(&stamp),
                 executable_tag: executable_tag(stamp.executable),
-                content: digest_bytes(EncodedSlice(&[])),
+                content: answer_codec::digest_bytes(EncodedSlice(&[])),
             };
         }
         if matches!(stamp.origin, FileOrigin::Given) {
             return match self.parts.corpus.read(CorpusEntry::Stamped(&stamped)) {
                 Ok(version) => {
                     let bytes = version.bytes.as_ref().to_vec();
-                    let content = digest_bytes(EncodedSlice(&bytes));
+                    let content = answer_codec::digest_bytes(EncodedSlice(&bytes));
                     HeldFile {
                         path: path.clone(),
                         source: HeldSource::Resident(HeldBytes(bytes)),
@@ -1908,7 +1899,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                     executable: EngineExecutable::NotExecutable,
                     mode_bits: FileModeBits(0_u32),
                     executable_tag: ExecutableFlagTag(2_u8),
-                    content: digest_bytes(EncodedSlice(&[])),
+                    content: answer_codec::digest_bytes(EncodedSlice(&[])),
                 },
             };
         }
@@ -1932,7 +1923,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     fn read_effective_file(&self, path: &FilePath, listed: &ListedSlot) -> HeldFile {
         if let Some(overlay) = listed.overlays.get(path) {
             let bytes = overlay.source.as_ref().as_bytes().to_vec();
-            let content = digest_bytes(EncodedSlice(&bytes));
+            let content = answer_codec::digest_bytes(EncodedSlice(&bytes));
             let exec_tag = match overlay.permission {
                 EngineExecutable::Executable => ExecutableFlagTag(1_u8),
                 EngineExecutable::NotExecutable => ExecutableFlagTag(0_u8),
@@ -1958,7 +1949,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 executable: EngineExecutable::NotExecutable,
                 mode_bits: FileModeBits(0_u32),
                 executable_tag: ExecutableFlagTag(2_u8),
-                content: digest_bytes(EncodedSlice(&[])),
+                content: answer_codec::digest_bytes(EncodedSlice(&[])),
             };
         }
         if let Some(OwnedCorpusEntry::Stamped(stamped)) = listed.walk_entries.get(path) {
@@ -1976,7 +1967,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 executable: EngineExecutable::NotExecutable,
                 mode_bits: FileModeBits(0_u32),
                 executable_tag: ExecutableFlagTag(2_u8),
-                content: digest_bytes(EncodedSlice(&[])),
+                content: answer_codec::digest_bytes(EncodedSlice(&[])),
             },
             Ok(FileStat::NotAFile(_)) => HeldFile {
                 path: path.clone(),
@@ -1988,7 +1979,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 executable: EngineExecutable::NotExecutable,
                 mode_bits: FileModeBits(0_u32),
                 executable_tag: ExecutableFlagTag(2_u8),
-                content: digest_bytes(EncodedSlice(&[])),
+                content: answer_codec::digest_bytes(EncodedSlice(&[])),
             },
             Err(err) => HeldFile {
                 path: path.clone(),
@@ -1997,7 +1988,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 executable: EngineExecutable::NotExecutable,
                 mode_bits: FileModeBits(0_u32),
                 executable_tag: ExecutableFlagTag(2_u8),
-                content: digest_bytes(EncodedSlice(&[])),
+                content: answer_codec::digest_bytes(EncodedSlice(&[])),
             },
         }
     }
@@ -2109,7 +2100,11 @@ impl<E: PipelineEnv> PipelineService<E> {
             if slot.specs.is_empty() {
                 continue;
             }
-            let key = group_admission_key_from_rules(&slot.rule_seeds, &slot.hosted, &lang_seeds);
+            let key = key_inputs::group_admission_key_from_rules(
+                &slot.rule_seeds,
+                &slot.hosted,
+                &lang_seeds,
+            );
             if let Some(cached) = session_cache_get(&self.session, key) {
                 if let Some(cell) = loaded_per_pending.get_mut(pending_idx) {
                     *cell = Some(LoadedGroupState {
@@ -2179,12 +2174,12 @@ impl<E: PipelineEnv> PipelineService<E> {
         pending: &[AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>],
         ordered_missing: &[PendingAdmission],
         linked_languages: &[LinkedLanguage],
-    ) -> Vec<ryo_programs::LoadedRules> {
+    ) -> Vec<LoadedRules> {
         let owned_groups: Vec<OwnedRuleGroup<'_>> = ordered_missing
             .iter()
             .filter_map(|admission| pending.get(usize::from(admission.pending_index)))
             .map(|slot| OwnedRuleGroup {
-                packs: build_rule_packs(&slot.specs, &slot.observations),
+                packs: engine_plan::build_rule_packs(&slot.specs, &slot.observations),
                 hosted: slot.hosted.as_slice(),
             })
             .collect();
@@ -2245,7 +2240,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     fn map_rule_refusal(
         &self,
         slot: &AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
-        refused: &ryo_programs::RefusedRule,
+        refused: &RefusedRule,
     ) -> PipelineError {
         let idx = usize::try_from(u32::from(refused.rule)).unwrap_or(usize::MAX);
         let Some(spec) = slot.specs.get(idx) else {
@@ -2253,7 +2248,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 reason: Message::from(refused.refusal.to_string()),
             };
         };
-        match classify_rule_refusal(&refused.refusal) {
+        match admit::classify_rule_refusal(&refused.refusal) {
             RefusalDisposition::MissingParameter => PipelineError::MissingParameter {
                 id: spec.id.clone(),
             },
@@ -2284,7 +2279,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         programs: &Programs,
         scan_bindings: &[ScanBinding],
         rule_requests: &[RequestPlace],
-    ) -> crate::domain::route::concepts::engine_plan::types::RoutedShards {
+    ) -> RoutedShards {
         let route_start = self
             .parts
             .instruments
@@ -2343,7 +2338,8 @@ impl<E: PipelineEnv> PipelineService<E> {
         root_check: ProjectRoot,
     ) -> PlannedSlot<E> {
         let rule_count = slot.specs.len();
-        let slice_candidates = slice_candidate_ordinals(Count::from(rule_count), &loaded.programs);
+        let slice_candidates =
+            engine_plan::slice_candidate_ordinals(Count::from(rule_count), &loaded.programs);
         let population = self.parts.cross_file.project_population(
             &loaded.programs,
             slice_candidates.as_slice(),
@@ -2362,7 +2358,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 population.per_file(RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX)))
             })
             .collect();
-        let plan = build_slot_plan_with_keeping(
+        let plan = engine_plan::build_slot_plan_with_keeping(
             slot.listed.paths.as_ref(),
             slot.listed.request.hosted.clone(),
             Count::from(rule_count),
@@ -2565,8 +2561,8 @@ impl<E: PipelineEnv> PipelineService<E> {
         let needs_language = self.unclaimed_policy == UnclaimedPolicy::Report
             && (0_usize..slot.specs.len()).any(|rule_idx| {
                 let ordinal = RuleOrdinal::from(u32::try_from(rule_idx).unwrap_or(u32::MAX));
-                program_bases(loaded_programs, ordinal).iter().any(|base| {
-                    match CatalogService.relation_named(NameRef::from(base.name.as_ref())) {
+                ryo_programs::bases(loaded_programs, ordinal).iter().any(
+                    |base| match CatalogService.relation_named(NameRef::from(base.name.as_ref())) {
                         RelationLookup::Found(relation) => matches!(
                             DescriptionService.provenance_of(relation),
                             Provenance::Trees | Provenance::Manifests
@@ -2578,8 +2574,8 @@ impl<E: PipelineEnv> PipelineService<E> {
                                 .iter()
                                 .any(|decl| <&str>::from(decl.name) == base.name.as_ref())
                         }),
-                    }
-                })
+                    },
+                )
             });
         let mut unread: Vec<Unread> = slot
             .files
@@ -2672,7 +2668,8 @@ impl<E: PipelineEnv> PipelineService<E> {
         counters: &mut BatchCounters,
     ) -> Result<ScanShardOutputs<<E::CrossFile as CrossFileServicePort>::Store>, PipelineError>
     {
-        let screen_langs = build_screen_languages(ctx.connections, ctx.prepared_languages);
+        let screen_langs =
+            engine_plan::build_screen_languages(ctx.connections, ctx.prepared_languages);
         let scan_languages: Vec<ScanLanguage<'_>> = ctx
             .connections
             .iter()
@@ -2691,15 +2688,15 @@ impl<E: PipelineEnv> PipelineService<E> {
         } else {
             NotesRequirement::Wanted
         };
-        let owned_targets = build_scan_targets(
+        let owned_targets = engine_plan::build_scan_targets(
             ctx.file_languages,
             ctx.selection_per_file,
             ctx.selections,
             notes_req,
         );
-        let targets: Vec<ryo_engine::ScanTarget<'_>> = owned_targets
+        let targets: Vec<ScanTarget<'_>> = owned_targets
             .iter()
-            .map(|target| ryo_engine::ScanTarget {
+            .map(|target| ScanTarget {
                 language: target.language,
                 bindings: target.bindings.as_slice(),
             })
@@ -2779,8 +2776,8 @@ impl<E: PipelineEnv> PipelineService<E> {
             scan_failure: None,
             file_answers: FileAnswers::default(),
             handover: self.parts.cross_file.handover(
-                program_symbols(&ctx.loaded.programs),
-                AbsentWord::Known(absent_word(&ctx.loaded.programs)),
+                ryo_programs::symbols(&ctx.loaded.programs),
+                AbsentWord::Known(ryo_programs::absent_word(&ctx.loaded.programs)),
                 transfer_vocab,
             ),
             counters: ScanCounters::default(),
@@ -3049,7 +3046,9 @@ impl<E: PipelineEnv> PipelineService<E> {
                     Ok(version) => match stamp_matches(entry, &version.stamp) {
                         StampMatch::Matched => {
                             if record_digest == DigestRecording::Record {
-                                let content = digest_bytes(EncodedSlice(version.bytes.as_ref()));
+                                let content = answer_codec::digest_bytes(EncodedSlice(
+                                    version.bytes.as_ref(),
+                                ));
                                 state.file_digests.push(WorkerFileDigest {
                                     file_index,
                                     content,
@@ -3157,7 +3156,7 @@ fn merge_worker_batch_outputs<S>(
     counters: &mut BatchCounters,
 ) -> Result<ScanShardOutputs<S>, PipelineError>
 where
-    S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
+    S: WorkerTablesServicePort,
 {
     if let Some(first) = worker_results.first() {
         counters.requirement_programs = Count::from(
@@ -3215,7 +3214,7 @@ where
 /// Groups cross-file `closed_rules` by their sorted selected file-index set, assigning each
 /// distinct non-empty file set a deterministic [`RequestPlace`].
 fn group_cross_file_requests(
-    closed_rules: &[ryo_engine::ClosedRule],
+    closed_rules: &[ClosedRule],
     selected_per_rule: &[SelectedRuleFiles],
     rule_count: Count,
 ) -> GroupedCrossFileRequests {

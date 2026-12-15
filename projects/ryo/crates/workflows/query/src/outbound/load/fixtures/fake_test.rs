@@ -1,14 +1,13 @@
 //! Contract and scripted-response proofs for [`LoadFake`].
-
 use super::super::super::interface::LoadOutboundPort as _;
 use super::super::super::types::{LoadGroup, LoadGroups};
-use super::super::contract::check;
+use super::super::contract;
 use super::{LoadFake, empty_loaded_rules};
 
 #[test]
 fn passes_contract_and_counts_loaded_groups() {
     let fake = LoadFake::new();
-    check(&fake);
+    contract::check(&fake);
     assert_eq!(fake.groups_loaded(), 2_usize);
 
     let scripted = LoadFake::scripted(vec![empty_loaded_rules()]);

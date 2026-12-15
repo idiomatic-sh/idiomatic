@@ -1,10 +1,10 @@
 //! Bind one validator to the caller's checker, judge, language resolver and recorder.
-
 use super::interface::ValidateUseCase;
 use super::use_case::ValidateUseCaseImpl;
 use crate::domain::validation_languages::interface::ValidationLanguagesServicePort;
 use crate::outbound::check::interface::CheckOutboundPort;
 use crate::outbound::judge::interface::JudgeOutboundPort;
+use core::fmt::Debug;
 use instrumentation::Instruments;
 
 /// Bind the direct collaborators of this use case.
@@ -14,7 +14,7 @@ pub(crate) const fn new<I>(
     judge: impl JudgeOutboundPort,
     language: impl ValidationLanguagesServicePort<Instruments = I>,
     instruments: I,
-) -> impl ValidateUseCase + core::fmt::Debug
+) -> impl ValidateUseCase + Debug
 where
     I: Instruments,
 {

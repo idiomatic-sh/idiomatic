@@ -1,22 +1,17 @@
 //! Replay the `decode` domain service across all four corpora.
-
 use crate::fake_store::TestTable as ReplayAnswers;
-use crate::outbound::corpus::memory::{CorpusFixture, expected_lines, load_corpus, matches_rows};
+use crate::outbound::corpus::memory;
+use crate::outbound::corpus::memory::CorpusFixture;
 use instrumentation::Instruments;
 use ryo_engine::AnswerWords;
 use ryo_language::FilePath;
 use ryo_operators::StepNumber;
 use ryo_plan::lower::types::{EmitSubject, PlanEmit, RuleId, WrittenText};
-use ryo_query::domain::decode::service::{
-    append_cross_file_extras, decode_empty_answer, decode_rows_answer, decode_syntax_rejected,
-    project_rows,
-};
+use ryo_query::domain::decode::service as decode;
 use ryo_query::domain::decode::types::{QueryPlurality, RowLimit};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, CellWord, ColumnName, ShapeColumn},
-};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, ShapeColumn};
 use std::marker::PhantomData;
 
 /// Prepared state for [`DecodeReplay`].
@@ -44,8 +39,8 @@ where
         capture: &Capture,
         _kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.decode\t")?;
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.decode\t")?;
         Ok(Preparation {
             prepared: DecodeState { fixture },
             expected,
@@ -82,15 +77,15 @@ where
                 index: Vec::new(),
             };
             let mut decoded =
-                decode_rows_answer(&rule, &path, &emit, &shape, &answers, &words, &[]);
-            append_cross_file_extras(&rule, &[], &[], &mut decoded);
+                decode::decode_rows_answer(&rule, &path, &emit, &shape, &answers, &words, &[]);
+            decode::append_cross_file_extras(&rule, &[], &[], &mut decoded);
             all_rows.extend(decoded.rows);
-            let empty = decode_empty_answer(&rule, &path, &[]);
+            let empty = decode::decode_empty_answer(&rule, &path, &[]);
             skipped_total += empty.skipped.len();
         }
-        let syntax = decode_syntax_rejected(&rule, &FilePath::from("bad.src".to_owned()));
+        let syntax = decode::decode_syntax_rejected(&rule, &FilePath::from("bad.src".to_owned()));
         skipped_total += syntax.skipped.len();
-        let projected = project_rows(
+        let projected = decode::project_rows(
             &[vec![ColumnName::from("lines".to_owned())]],
             &all_rows,
             RowLimit::from(2_usize),
@@ -109,7 +104,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "query.decode summary", expected, &rows),
+            Ok(rows) => memory::matches_rows(checks, "query.decode summary", expected, &rows),
             Err(err) => checks.check("query.decode summary", Err(err)),
         }
     }

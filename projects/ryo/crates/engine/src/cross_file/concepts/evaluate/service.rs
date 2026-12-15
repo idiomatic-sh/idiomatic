@@ -1,28 +1,24 @@
 //! Interleaved shard execution, per-request cross-file rule evaluation, repeat/node memo
 //! seeding, and `AnswerTable::publish` driver.
-
 use super::interface::EvaluateServicePort;
 use super::types::{
-    LocatedEmit, MemoAdmissionGate, PartialPresence, PublishRequest, ReadyEntryInput, RepeatSeeded,
-    SharedOperators,
+    EvaluationServices, LocatedEmit, MemoAdmissionGate, PartialPresence, PublishRequest,
+    ReadyEntryInput, RepeatSeeded, SharedOperators,
 };
 use crate::cross_file::concepts::framing::interface::FramingServicePort;
-use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
-use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
-use crate::cross_file::concepts::repeats::interface::RepeatsServicePort;
-
 use crate::cross_file::concepts::framing::types::{
     FrameEntryInput, FramedEval, GroupMemos, ShardData, ShardScratch, ShardTableCache, WorkEntry,
 };
 use crate::cross_file::concepts::joined::types::{PhaseInputs, PhaseResources, ShardPaths};
-
+use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
 use crate::cross_file::concepts::last_reader::types::RepeatEligibility;
 use crate::cross_file::concepts::population::types::{CollectedPopulation, ProjectPopulationSlot};
-
+use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
 use crate::cross_file::concepts::readiness::types::{
     CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict,
 };
-use crate::cross_file::concepts::repeats::service::{find_evaluated, reuse_get, reuse_remember};
+use crate::cross_file::concepts::repeats::interface::RepeatsServicePort;
+use crate::cross_file::concepts::repeats::service as repeats;
 use crate::cross_file::concepts::repeats::types::{
     EvaluatedMemo, MemoCandidate, NodeReuseCandidate, NodeReuseMemo, ReuseToggle,
 };
@@ -43,22 +39,26 @@ use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::outcomes::types::RuleAnswer;
 use crate::scan::constants::MSG_BINDING_OUT_OF_RANGE;
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
-use core::fmt;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::SourcePath;
-use ryo_operators::{FileBuffers, NodeTable, OperatorCatalog, Run};
+use ryo_operators::{
+    FileBuffers, NodeTable, OperatorCall, OperatorCatalog, OperatorFault, OperatorLookup,
+    OperatorName, OperatorWord, Run, StepInputs,
+};
 use ryo_plan::partition::types::RuleCut;
-use ryo_table::{
-    pack_tables::interface::PackTablesServicePort as PackTables,
-    stored_read::interface::StoredReadServicePort as _,
-    table::types::{CellWord, Count},
-    tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
-use ryo_tree::locate::{
-    interface::LocateServicePort as Locate,
-    types::{Line, LineColumn},
-};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellWord, Count};
+use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::locate::interface::LocateServicePort as Locate;
+use ryo_tree::locate::types::{Line, LineColumn};
+use ryo_tree::tree_read::types::FileColumns;
+use ryo_tree::trees::interface::TreesServicePort;
 use std::sync::Arc;
 
 /// Constructs a refused [`CrossFileAnswer`] for `entry`.
@@ -99,31 +99,27 @@ impl<Op> OperatorCatalog for SharedOperators<Op>
 where
     Op: OperatorCatalog,
 {
-    fn operators(&self) -> &'static [ryo_operators::OperatorName] {
+    fn operators(&self) -> &'static [OperatorName] {
         self.0.operators()
     }
 
-    fn name(&self, call: &ryo_operators::OperatorCall) -> ryo_operators::OperatorName {
+    fn name(&self, call: &OperatorCall) -> OperatorName {
         self.0.name(call)
     }
 
-    fn word(&self, name: ryo_operators::OperatorName) -> ryo_operators::OperatorWord<'static> {
+    fn word(&self, name: OperatorName) -> OperatorWord<'static> {
         self.0.word(name)
     }
 
-    fn shape(
-        &self,
-        call: &ryo_operators::OperatorCall,
-        inputs: &[&ryo_table::table::schema::Shape],
-    ) -> Result<ryo_table::table::schema::Shape, ryo_operators::OperatorFault> {
+    fn shape(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         self.0.shape(call, inputs)
     }
 
-    fn find(&self, word: ryo_operators::OperatorWord<'_>) -> ryo_operators::OperatorLookup {
+    fn find(&self, word: OperatorWord<'_>) -> OperatorLookup {
         self.0.find(word)
     }
 
-    fn inputs(&self, call: &ryo_operators::OperatorCall) -> ryo_operators::StepInputs {
+    fn inputs(&self, call: &OperatorCall) -> StepInputs {
         self.0.inputs(call)
     }
 }
@@ -155,10 +151,10 @@ pub(super) struct EvaluateService<F, Frame, Readers, Validation, Reuse, Op, R, L
     trees: T,
 }
 
-impl<F, Frame, Readers, Validation, Reuse, Op, R, L, B, I, T, D> fmt::Debug
+impl<F, Frame, Readers, Validation, Reuse, Op, R, L, B, I, T, D> Debug
     for EvaluateService<F, Frame, Readers, Validation, Reuse, Op, R, L, B, I, T, D>
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(EvaluateService))
             .finish_non_exhaustive()
     }
@@ -176,19 +172,19 @@ where
     R: Run<F::Store> + Send + Sync,
     L: Locate + Clone + Send + Sync,
     B: RuleBudgetServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    T: ryo_tree::trees::interface::TreesServicePort,
+    D: InternServicePort<Instruments = I>,
+    T: TreesServicePort,
     I: Instruments + Clone,
 {
     /// Constructs a shard evaluation service owning its collaborators and sub-services.
     pub(super) fn new(
-        super::types::EvaluationServices {
+        EvaluationServices {
             stores,
             framing,
             last_reader,
             readiness,
             repeats,
-        }: super::types::EvaluationServices<F, Frame, Readers, Validation, Reuse>,
+        }: EvaluationServices<F, Frame, Readers, Validation, Reuse>,
         completeness: CompletenessService<R, SharedOperators<Op>>,
         locate: L,
         budget: B,
@@ -425,7 +421,7 @@ where
         );
         let mut missed_nodes = Vec::new();
         for &candidate in &reuse_candidates {
-            if let Some(cached) = reuse_get(
+            if let Some(cached) = repeats::reuse_get(
                 &memos.reuse,
                 &scratch.buffers,
                 candidate.node,
@@ -463,7 +459,7 @@ where
     {
         if reusable == MemoAdmissionGate::Offer {
             let prior_start = self.instruments.enter(CrossFilePoint::RepeatsPrior.into());
-            let hit = find_evaluated(
+            let hit = repeats::find_evaluated(
                 &mut memos.evaluated,
                 &scratch.buffers,
                 input.entry.scope,
@@ -491,7 +487,7 @@ where
         let missed_nodes = self.seed_reusable_nodes(input, framed, reusable, scratch, memos);
 
         let frame_start = self.instruments.enter(CrossFilePoint::EvaluateFrame.into());
-        let empty_tree = ryo_tree::tree_read::types::FileColumns::default();
+        let empty_tree = FileColumns::default();
         let mut admitted_cells = Vec::with_capacity(framed.admitted_files.len());
         for &id in &framed.admitted_files {
             admitted_cells.push(CellWord::from(u64::from(u32::from(id))));
@@ -533,7 +529,7 @@ where
             )
             .map_err(FileRefusal::Operator)?;
 
-        reuse_remember(
+        repeats::reuse_remember(
             &mut memos.reuse,
             &mut scratch.buffers,
             &missed_nodes,
@@ -586,8 +582,8 @@ where
     R: Run<F::Store> + Send + Sync,
     L: Locate + Clone + Send + Sync,
     B: RuleBudgetServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    T: ryo_tree::trees::interface::TreesServicePort,
+    D: InternServicePort<Instruments = I>,
+    T: TreesServicePort,
     I: Instruments + Clone,
 {
     fn run_shard<H, O>(

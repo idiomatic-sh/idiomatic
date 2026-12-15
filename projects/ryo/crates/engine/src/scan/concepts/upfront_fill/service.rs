@@ -1,10 +1,9 @@
 //! Up-front relation collection and filling executed between `Screen::contents` and `Screen::checks`.
-
 use super::types::{GroupRuleEntry, UpfrontFillContext};
 use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::WitnessAvailability;
-use crate::scan::concepts::demand::service::{demand_covers, group_whole_demand};
+use crate::scan::concepts::demand::service as demand;
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_inputs::service::CatalogWords;
 use crate::scan::concepts::file_inputs::types::{
@@ -20,24 +19,24 @@ use crate::scan::concepts::file_visit::types::{
 };
 use crate::scan::concepts::screening_pass::types::LentWalk;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::{BindingLayout, ScanFile};
+use crate::scan::types::{BindingLayout, ScanFile, ScanPoint};
 use crate::screen::types::Verdict;
+use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_plan::lower::types::BindingNumber;
-use ryo_relations::{
-    catalog::types::{FactForm, Relation, RowScope},
-    description::types::RelationName,
-};
-use ryo_table::{
-    table::{
-        schema::Shape,
-        types::{Count, RowCount},
-    },
-    table_write::interface::TableWriteServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
-use ryo_tree::tree_read::types::Presence;
+use ryo_programs::BoundPrograms;
+use ryo_relations::catalog::types::{FactForm, Relation, RowScope};
+use ryo_relations::description::types::RelationName;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::fill_writer::interface::FillWriterServicePort;
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{Count, RowCount};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
+use ryo_tree::tree_read::types::{FileSummary, Presence};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -71,7 +70,7 @@ fn is_upfront_relation(
 pub(crate) fn build_upfront_relation_index(
     catalog: &CatalogSnapshot,
     walk: &LanguageWalkSnapshot,
-    bound: &ryo_programs::BoundPrograms,
+    bound: &BoundPrograms,
     binding_count: Count,
 ) -> UpfrontRelationIndex {
     let count = usize::from(binding_count);
@@ -219,7 +218,7 @@ fn fill_project_witness<S, P, O, I>(
     file: &ScanFile<'_, P, O>,
     worker_group: &mut GroupWorkerState<S>,
 ) where
-    I: instrumentation::Instruments,
+    I: Instruments,
     S: Tables,
     P: ProjectTables<I>,
 {
@@ -253,8 +252,7 @@ fn fill_project_witness<S, P, O, I>(
         return;
     }
     let ord = catalog.number_of(rel);
-    let slot_value = match ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler)
-    {
+    let slot_value = match FillWriterServicePort::filled(filler) {
         Ok(validated) => {
             let table = worker_group.buffers.as_ref().bound(&validated);
             RelationSlot::Table(table)
@@ -290,9 +288,9 @@ fn peer_slot_covers_target<H, T>(
         return Presence::Absent;
     };
     let catalog = &shared.state().catalog;
-    let needed = group_whole_demand(&target_group.bound, catalog, rel);
-    let filled = group_whole_demand(&peer_group.bound, catalog, rel);
-    demand_covers(&filled, &needed)
+    let needed = demand::group_whole_demand(&target_group.bound, catalog, rel);
+    let filled = demand::group_whole_demand(&peer_group.bound, catalog, rel);
+    demand::demand_covers(&filled, &needed)
 }
 
 /// Index the relations needed before group screening.
@@ -304,7 +302,7 @@ pub(crate) struct UpfrontIndexer<I> {
 
 impl<I> UpfrontIndexer<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Bind the recorder when the scan service is built.
     pub(crate) const fn new(instruments: I) -> Self {
@@ -316,11 +314,11 @@ where
         &self,
         catalog: &CatalogSnapshot,
         walk: &LanguageWalkSnapshot,
-        bound: &ryo_programs::BoundPrograms,
+        bound: &BoundPrograms,
         binding_count: Count,
     ) -> UpfrontRelationIndex {
         self.instruments
-            .measure(crate::scan::types::ScanPoint::ShareUpfront.into(), || {
+            .measure(ScanPoint::ShareUpfront.into(), || {
                 build_upfront_relation_index(catalog, walk, bound, binding_count)
             })
     }
@@ -332,11 +330,8 @@ pub(crate) struct UpfrontWords<D, Tab, Lookup> {
     /// Fill operator inputs.
     pub(crate) catalog: CatalogWords<D, Tab, Lookup>,
 }
-impl<
-    D: ryo_symbols::intern::interface::InternServicePort,
-    Tab: ryo_table::table::interface::TableServicePort,
-    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-> UpfrontWords<D, Tab, Lookup>
+impl<D: InternServicePort, Tab: TableServicePort, Lookup: TreeLookupServicePort>
+    UpfrontWords<D, Tab, Lookup>
 {
     /// Install the selected dictionary operations once.
     pub(crate) fn new(dictionaries: D, table: Tab, lookup: Lookup) -> Self {
@@ -504,7 +499,7 @@ impl<
         ctx: &UpfrontFillContext<'_, P, O>,
         worker_group: &mut GroupWorkerState<S>,
     ) where
-        I: instrumentation::Instruments,
+        I: Instruments,
         S: Tables,
         P: ProjectTables<I>,
     {
@@ -546,7 +541,7 @@ impl<
         lent_file: Option<&mut LentWalk<'_, '_, F>>,
         worker_group: &mut GroupWorkerState<S>,
     ) where
-        I: instrumentation::Instruments,
+        I: Instruments,
         S: Tables,
         P: ProjectTables<I>,
         F: FactAccess,
@@ -568,9 +563,7 @@ impl<
         {
             let bounds = ExtentBounds {
                 home: ctx.file.file,
-                elements: Count::from(usize::from(
-                    ryo_tree::tree_read::types::FileSummary::from(num_file.tree).elements,
-                )),
+                elements: Count::from(usize::from(FileSummary::from(num_file.tree).elements)),
                 bytes: ctx.source_bytes,
             };
             let facts_cell = RefCell::new(&mut *num_file.facts);
@@ -585,7 +578,7 @@ impl<
                 word_cache: &word_cache_cell,
             };
             for rel in provider_fills {
-                let demand = group_whole_demand(&ctx.group.bound, ctx.catalog, rel);
+                let demand = demand::group_whole_demand(&ctx.group.bound, ctx.catalog, rel);
                 let fill_req = CatalogFillRequest {
                     catalog: ctx.catalog,
                     relation: rel,

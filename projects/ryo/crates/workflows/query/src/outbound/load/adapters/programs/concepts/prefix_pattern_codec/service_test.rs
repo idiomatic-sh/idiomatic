@@ -4,13 +4,15 @@ use super::super::operator_codec::service::OperatorCodecService;
 use super::super::pack_wire::service::{PackWire as _, PackWireService};
 use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
 use super::service::{PrefixPatternCodec as _, PrefixPatternCodecService};
+use instrumentation::Off;
 use ryo_operators::{PrefixConditionSnapshot, SnapshotWord};
+use ryo_relations::CatalogService;
 
 #[test]
 fn writes_all_kinds_before_the_condition_tag() {
-    let kit = instrumentation::Off;
+    let kit = Off;
     let wire = PackWireService::new(kit);
-    let operators = OperatorCodecService::new(wire.clone(), ryo_relations::CatalogService, kit);
+    let operators = OperatorCodecService::new(wire.clone(), CatalogService, kit);
     let codec = PrefixPatternCodecService::new(
         CodecPrimitives {
             wire: wire.clone(),

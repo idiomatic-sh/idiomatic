@@ -1,5 +1,4 @@
 //! Unit tests for `Handover` and `FileHandover` silence and path interning.
-
 use super::interface::CarryServicePort as _;
 use super::types::{Handover, TransferVocabulary};
 use crate::scan::concepts::answers::types::AbsentWord;
@@ -9,27 +8,19 @@ use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::FileLanguage;
 use instrumentation::Off;
 use ryo_language::{LanguageNumber, SourcePath};
+use ryo_operators::FileBuffers;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_relations::{
-    cells::types::FileId,
-    terms::types::{ReasonName, UnknownName, UnknownReason},
-};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::terms::types::{ReasonName, UnknownName, UnknownReason};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextBytes;
-use ryo_symbols::lookup::types::TextLookup;
-
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextLookup};
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{
-    table::{
-        errors::TableError,
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
-    tables::types::WorkerShare,
-};
+use ryo_table::tables::types::WorkerShare;
 
 type TestStore = Store;
 
@@ -93,8 +84,7 @@ fn transfer_vocabulary_reserves_distinct_ids_for_equal_spellings_across_language
 #[test]
 fn finalized_handover_refuses_carry_and_reserved_length_mismatch_returns_error() {
     let factory = Store::default();
-    let mut buf =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buf = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let base_dict_service = ryo_symbols::factory::new(Off);
     let mut base_dict = base_dict_service.layer(&FrozenDictionary::default());
     let absent_id = base_dict_service.reserve(&mut base_dict, TextBytes::from(&b""[..]));

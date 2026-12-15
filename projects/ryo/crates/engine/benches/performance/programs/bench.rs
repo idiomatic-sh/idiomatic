@@ -1,37 +1,33 @@
 //! engine's programs workload.
-
-use crate::corpus::relation_shape;
-use crate::screening::build_lower;
+use crate::{corpus, screening};
 use instrumentation::Off;
 use ryo_operators::prepare::service as op_prep;
 use ryo_operators::{
     AliasName, ColumnSet, Comparator, CompareService, CountMark, ExpressionColumn, FrontierPlace,
-    Function, FunctionCall, InputNumber, KernelsService, LiteralText, LogicalNode, OperatorCall,
-    PlanConstant, PlanExpression, PlanInput, PlanInputList, PlanNodeId, Prepare as _,
-    PrepareService, ProbeMark, ProjectArguments, RelationInput, RowComparison, RowCondition,
-    RuleOrdinal, SelectArguments, SelectItem, SelectSource, SelectedColumns, SharedExpression,
-    SharedItems, SourceAlias, StepNumber, StepScope, SubjectScope,
+    Function, FunctionCall, FunctionItems, InputNumber, KernelsService, LiteralText, LogicalNode,
+    OperatorCall, OperatorCatalogService, OperatorItems, PlanConstant, PlanExpression, PlanInput,
+    PlanInputList, PlanNodeId, Prepare as _, PrepareService, ProbeMark, ProjectArguments,
+    RelationInput, RowComparison, RowCondition, RuleOrdinal, SelectArguments, SelectItem,
+    SelectSource, SelectedColumns, SharedExpression, SharedItems, SourceAlias, StepNumber,
+    StepScope, SubjectScope,
 };
-use ryo_plan::{
-    lower::types::{
-        BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
-        RelationSource, RuleEmit, WorkerRule,
-    },
-    partition::types::{Crossing, CrossingBound, Cut, RuleCut, RuleSlice},
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
+    RelationSource, RuleEmit, WorkerRule,
 };
+use ryo_plan::partition::types::{Crossing, CrossingBound, Cut, RuleCut, RuleSlice};
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
     ProgramBase, Programs, RuleCoverage,
 };
-use ryo_relations::{catalog::types::Relation, description::types::RelationName};
-use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::RelationName;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::table::{
-    schema::ColumnNumber,
-    types::{ColumnName, Count},
-};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{ColumnName, Count};
 
 /// Concrete operator prepare service alias used by program construction.
 type BenchPrepare<O> = PrepareService<KernelsService<CompareService<Off>, Off, O>, Off, O>;
@@ -133,9 +129,7 @@ fn split_join_call() -> OperatorCall {
 
 /// Builds the prepared [`LoadEntry`] for split Rule 2 over `token-link` frontier + `workspace-member`.
 fn build_split_entry(
-    prepare: &BenchPrepare<
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    >,
+    prepare: &BenchPrepare<impl InternServicePort<Instruments = Off>>,
     dict: &mut Dictionary,
     base_l: &OperatorCall,
     base_w: &OperatorCall,
@@ -151,8 +145,16 @@ fn build_split_entry(
         slot: Count::from(0),
     };
     let (front_arr, ws_arr, mut log) = ([front_in], [ws_in], op_prep::logical_program());
-    op_prep::input(&mut log, front_in, relation_shape(Relation::TokenLink));
-    op_prep::input(&mut log, ws_in, relation_shape(Relation::WorkspaceMember));
+    op_prep::input(
+        &mut log,
+        front_in,
+        corpus::relation_shape(Relation::TokenLink),
+    );
+    op_prep::input(
+        &mut log,
+        ws_in,
+        corpus::relation_shape(Relation::WorkspaceMember),
+    );
     let _n0 = op_prep::node(
         &mut log,
         LogicalNode {
@@ -205,9 +207,7 @@ fn build_split_entry(
 
 /// Builds split Rule 2 `(PlannedRule, LoadEntry)`.
 fn build_split_rule(
-    prepare: &BenchPrepare<
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    >,
+    prepare: &BenchPrepare<impl InternServicePort<Instruments = Off>>,
     dict: &mut Dictionary,
 ) -> (PlannedRule, LoadEntry) {
     let (base_l, base_w, join_call) = (
@@ -226,7 +226,7 @@ fn build_split_rule(
         keys: Vec::new(),
         bound: CrossingBound::All,
         subject: SubjectScope::AllRows,
-        shape: relation_shape(Relation::TokenLink),
+        shape: corpus::relation_shape(Relation::TokenLink),
     };
     let emit = PlanEmit {
         step: StepNumber::from(2),
@@ -252,10 +252,8 @@ fn build_split_rule(
 
 /// Lowers and admits one file-local rule from `plan`.
 fn admit_local_rule(
-    lower: &impl ryo_plan::lower::interface::LowerServicePort,
-    prepare: &BenchPrepare<
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    >,
+    lower: &impl LowerServicePort,
+    prepare: &BenchPrepare<impl InternServicePort<Instruments = Off>>,
     plan: &Plan,
     dict: &mut Dictionary,
     ord: u32,
@@ -317,14 +315,11 @@ pub(crate) fn build_folded_programs(present_word: &str) -> Programs {
 /// Bind the local projection, filtered projection and split join together.
 fn programs_with_filter(present_word: &str, filter_name: PlanExpression) -> Programs {
     let (lower, prepare) = (
-        build_lower(),
+        screening::build_lower(),
         PrepareService::new(
             KernelsService::new(
-                &ryo_operators::OperatorCatalogService::new(
-                    ryo_operators::OperatorItems::all(),
-                    Off,
-                ),
-                CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                &OperatorCatalogService::new(OperatorItems::all(), Off),
+                CompareService::new(FunctionItems::all(), Off),
                 ryo_symbols::factory::new(Off),
                 Off,
             ),
@@ -352,7 +347,7 @@ fn programs_with_filter(present_word: &str, filter_name: PlanExpression) -> Prog
     let mk_rel = |name: &str, rel: Relation| PlanRelation {
         name: RelationName::from(name.to_owned()),
         source: RelationSource::Catalog(rel),
-        shape: relation_shape(rel),
+        shape: corpus::relation_shape(rel),
     };
     let plan = Plan {
         relations: vec![

@@ -1,10 +1,9 @@
 //! Shared behavioral contract every `load` adapter and fake must pass.
-
 use super::super::interface::LoadOutboundPort;
 use super::super::types::{LoadGroup, LoadGroups, LoadPack, LoadRule};
 use ryo_operators::RuleOrdinal;
 use ryo_plan::lower::types::{RuleId, RuleRole, WrittenText};
-use ryo_ryoql::ryo_ql_syntax::service::modules;
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
 
 /// Verifies group-count preservation and empty-envelope handling for any `LoadOutboundPort`.
@@ -19,7 +18,7 @@ pub(crate) fn check(adapter: &impl LoadOutboundPort) {
         "let rows = select id from \"syntax-tree\";\nemit rows subject id key(id);",
     ))
     .expect("valid query");
-    let catalog = modules(&dummy_query);
+    let catalog = ryo_ql_syntax::modules(&dummy_query);
     let rule_id =
         RuleId::try_from(WrittenText::from(String::from("contract-rule"))).expect("valid rule id");
     let text = RuleText::Missing;

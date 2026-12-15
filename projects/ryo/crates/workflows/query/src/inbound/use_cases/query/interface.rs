@@ -1,16 +1,15 @@
 //! Contract for the `query` inbound use case.
-
-use super::super::rows::{
-    interface::RowsUseCase,
-    types::{RowsEnv, RowsPorts},
-};
+use super::super::rows::interface::RowsUseCase;
+use super::super::rows::types::{RowsEnv, RowsPorts};
 use super::errors::QueryError;
 use super::types::{PipelineEnv, PipelineParts};
-use crate::application::pipeline::types::{CorpusQueryRequest, QueryReport};
-use crate::application::pipeline::{interface::PipelineServicePort, types::UnclaimedPolicy};
-use crate::{MemoryOutboundPort, QueryHeadingsOutboundPort, SchedulerOutboundPort};
+use crate::application::pipeline::interface::PipelineServicePort;
+use crate::application::pipeline::types::{CorpusQueryRequest, QueryReport, UnclaimedPolicy};
+use crate::{MemoryBytes, MemoryOutboundPort, QueryHeadingsOutboundPort, SchedulerOutboundPort};
 use instrumentation::Instruments;
-use ryo_engine::RowKeeping;
+use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::{CrossFileSpread, RowKeeping};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// Executes a batch of query requests over repository corpora, answering one report or refusal per
 /// request in original request order.
@@ -68,11 +67,11 @@ pub trait QueryFactoryServicePort<Inputs>: Sized {
     /// use ryo_query::application::budget::service::BudgetService;
     /// ```
     #[must_use = "Supply this budget to the cross-file engine."]
-    fn budget<M, I>(self) -> impl ryo_engine::cross_file::interface::RuleBudgetServicePort
+    fn budget<M, I>(self) -> impl RuleBudgetServicePort
     where
         M: MemoryOutboundPort,
         I: Instruments,
-        Inputs: Into<(M, crate::MemoryBytes, I)>;
+        Inputs: Into<(M, MemoryBytes, I)>;
 
     /// Dispatch the engine's cross-file jobs through the selected scheduler and recorder.
     ///
@@ -82,9 +81,9 @@ pub trait QueryFactoryServicePort<Inputs>: Sized {
     /// use ryo_query::application::spread::service::SpreadService;
     /// ```
     #[must_use = "Supply this spread to the cross-file engine."]
-    fn spread<T, S, I>(self) -> impl ryo_engine::CrossFileSpread<T>
+    fn spread<T, S, I>(self) -> impl CrossFileSpread<T>
     where
-        T: ryo_table::worker_tables::interface::WorkerTablesServicePort,
+        T: WorkerTablesServicePort,
         S: SchedulerOutboundPort,
         I: Instruments,
         Inputs: Into<(S, I)>;

@@ -1,19 +1,18 @@
 //! Runs the shared `CorpusOutboundPort` contract and error-variant proofs against [`CorpusFake`].
-
 use super::super::super::errors::CorpusError;
 use super::super::super::interface::CorpusOutboundPort as _;
 use super::super::super::types::{
     ClosedInventory, FileObservation, FileSize, PathList, ProjectAuthorityInputs, ReadFailure,
     RepositorySource, RootState,
 };
-use super::super::contract::check;
+use super::super::contract;
 use super::CorpusFake;
 use ryo_language::{FilePath, ObservedEntryState};
 use std::path::PathBuf;
 
 #[test]
 fn passes_contract() {
-    check(&CorpusFake::contract_fixture());
+    contract::check(&CorpusFake::contract_fixture());
 }
 
 #[test]

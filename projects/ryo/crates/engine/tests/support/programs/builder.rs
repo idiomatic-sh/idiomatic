@@ -1,44 +1,40 @@
 //! Core `Programs`, `BoundPrograms`, `Plan`, and `BindServicePort` builders shared by contract and allocation suites.
-
 use instrumentation::{Instruments, Off};
 use ryo_operators::{
-    CompareService, CountMark, ExpressionColumn, Function, FunctionCall, KernelsService,
-    LiteralText, OperatorCall, OperatorCatalogService, PlanConstant, PlanExpression, PlanNodeId,
-    Prepare as _, PrepareService, ProbeMark, RelationInput, RowCondition, RuleOrdinal,
-    SelectArguments, SelectSource, SelectedColumns, SharedExpression, SourceAlias, StepNumber,
-    StepScope,
+    CompareService, CountMark, ExpressionColumn, Function, FunctionCall, FunctionItems,
+    KernelsService, LiteralText, OperatorCall, OperatorCatalogService, OperatorItems, PlanConstant,
+    PlanExpression, PlanNodeId, Prepare as _, PrepareService, PreparedProgram, ProbeMark,
+    RelationInput, RowCondition, RuleOrdinal, SelectArguments, SelectSource, SelectedColumns,
+    SharedExpression, SourceAlias, StepNumber, StepScope,
 };
-use ryo_plan::lower::types::LowerParts;
+use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, EmitSubject, LowerParts, Plan, PlanEmit, PlanRelation,
+    PlannedRule, RelationSource, RuleEmit, WorkerRule,
+};
+use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    lower::interface::LowerServicePort as _,
-    lower::types::{
-        BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
-        RelationSource, RuleEmit, WorkerRule,
-    },
-    partition::types::{RuleCut, RuleSlice},
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    TextOpsService,
 };
+use ryo_programs::bind::interface::BindServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
-
+use ryo_programs::selection::types::BindParts;
 use ryo_programs::{
     Admission, AdmittedRule, BindLanguage, BindRequest, BoundPrograms, HostFiles, HostSlicing,
     InventoryNeed, LayoutUse, LinkedLanguage, LoadEntry, ProgramBase, Programs, RelationSupply,
-    RuleCoverage, Supply, bind::interface::BindServicePort as _,
+    RuleCoverage, Supply,
 };
-use ryo_relations::{
-    CatalogService,
-    catalog::interface::Catalog as _,
-    catalog::types::{FactForm, Relation},
-    description::types::{KindVocabulary, KindWord, LanguageName, RelationName},
-};
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellWord, ColumnName, Count, ShapeColumn},
-};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::{FactForm, Relation};
+use ryo_relations::description::types::{KindVocabulary, KindWord, LanguageName, RelationName};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellWord, ColumnName, Count, ShapeColumn};
 use std::borrow::Cow;
 
 /// Shared merge session wired to `I` instrumentation.
@@ -51,11 +47,11 @@ pub(crate) struct BuilderEnv<I> {
     instruments: I,
 }
 
-impl<I> ryo_plan::lower::interface::MergeSessionsServicePort for BuilderEnv<I>
+impl<I> MergeSessionsServicePort for BuilderEnv<I>
 where
     I: Instruments + Clone,
 {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -68,14 +64,14 @@ where
 }
 
 /// Builds a real `LowerService` with `instruments`.
-pub(crate) fn lower_service<I>(instruments: I) -> impl ryo_plan::lower::interface::LowerServicePort
+pub(crate) fn lower_service<I>(instruments: I) -> impl LowerServicePort
 where
     I: Instruments + Clone,
 {
     ryo_plan::factory::new(LowerParts {
         sessions: BuilderEnv {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
             instruments: instruments.clone(),
         },
         expand: {
@@ -84,17 +80,17 @@ where
             let text = TextOpsService::new(arguments.clone(), parsers.clone(), instruments.clone());
             let calls =
                 OperatorsService::new(arguments.clone(), parsers, text, instruments.clone());
-            ryo_plan::ExpansionService::new(
+            ExpansionService::new(
                 CatalogService,
-                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+                OperatorCatalogService::new(OperatorItems::all(), Off),
                 arguments,
                 calls,
                 instruments.clone(),
             )
         },
-        kind_check: ryo_plan::KindCheckService::new(
+        kind_check: KindCheckService::new(
             CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             instruments.clone(),
         ),
         typing: ryo_plan::factory::new((
@@ -111,24 +107,20 @@ where
 
 /// Builds a real `PrepareService` with `Off` instrumentation.
 pub(crate) fn prepare_service() -> PrepareService<
-    KernelsService<
-        CompareService<Off>,
-        Off,
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    >,
+    KernelsService<CompareService<Off>, Off, impl InternServicePort<Instruments = Off>>,
     Off,
-    impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    impl InternServicePort<Instruments = Off>,
 > {
     prepare_with(ryo_symbols::factory::new(Off))
 }
 fn prepare_with<O>(words: O) -> PrepareService<KernelsService<CompareService<Off>, Off, O>, Off, O>
 where
-    O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    O: InternServicePort<Instruments = Off>,
 {
     PrepareService::new(
         KernelsService::new(
-            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            &OperatorCatalogService::new(OperatorItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             words.clone(),
             Off,
         ),
@@ -138,7 +130,7 @@ where
 }
 
 /// Builds a real `BindServicePort` backed by real `LowerService` and `PrepareService`.
-pub(crate) fn bind_service<I>(instruments: I) -> impl ryo_programs::bind::interface::BindServicePort
+pub(crate) fn bind_service<I>(instruments: I) -> impl BindServicePort
 where
     I: Instruments + Clone,
 {
@@ -149,17 +141,13 @@ where
     )
 }
 /// Bind with the scan fixture services.
-pub(crate) fn bind_with<I, D, O>(
-    instruments: I,
-    words: D,
-    kernels: O,
-) -> impl ryo_programs::bind::interface::BindServicePort
+pub(crate) fn bind_with<I, D, O>(instruments: I, words: D, kernels: O) -> impl BindServicePort
 where
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    D: InternServicePort<Instruments = I>,
+    O: InternServicePort<Instruments = Off>,
     I: Instruments + Clone,
 {
-    ryo_programs::factory::new(ryo_programs::selection::types::BindParts {
+    ryo_programs::factory::new(BindParts {
         lower: lower_service(instruments.clone()),
         prepare: prepare_with(kernels),
         catalog: CatalogService,
@@ -282,7 +270,7 @@ pub(crate) fn project_planned_rule(
 
 /// Interns `kind_names` into `dict` and returns a `Cow<'static, [CellWord]>` slice.
 pub(crate) fn intern_kind_words(
-    dict: &mut ryo_symbols::intern::types::Dictionary,
+    dict: &mut Dictionary,
     kind_names: &[&str],
 ) -> Cow<'static, [CellWord]> {
     let dictionaries = ryo_symbols::factory::new(Off);
@@ -301,7 +289,7 @@ pub(crate) fn intern_kind_words(
 /// Assembles a `LoadEntry` from an already-prepared `PreparedProgram`.
 pub(crate) fn make_load_entry(
     rule: RuleOrdinal,
-    prepared: ryo_operators::PreparedProgram,
+    prepared: PreparedProgram,
     relations: &[PlanRelation],
     emit_scope: StepScope,
 ) -> LoadEntry {
@@ -428,7 +416,7 @@ pub(crate) fn bind_programs(
     language: Option<&LinkedLanguage>,
     kind_names: &[&str],
     rules: &[(u32, usize)],
-) -> (BoundPrograms, ryo_symbols::intern::types::Dictionary) {
+) -> (BoundPrograms, Dictionary) {
     let mut dict = ryo_symbols::factory::new(Off).layer(ryo_programs::symbols(programs));
     let kind_words = intern_kind_words(&mut dict, kind_names);
     let workers: Vec<WorkerRule> = rules

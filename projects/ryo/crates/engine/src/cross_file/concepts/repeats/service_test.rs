@@ -1,7 +1,7 @@
 //! Unit tests for cell-budget saturation, entry/session/row caps, and `same_rows` matching.
-
 use super::interface::RepeatsServicePort;
-use super::service::{cell_charge, find_evaluated, reuse_get, reuse_remember};
+use super::service;
+use super::service::{cell_charge, reuse_get};
 use super::types::{
     CarriedMemoTable, EvaluatedMemo, HostedMemoTable, MemoAdmission, MemoCandidate,
     NodeReuseCandidate, NodeReuseMemo, ProjectMemoTable, ReuseDeps,
@@ -9,26 +9,31 @@ use super::types::{
 use crate::cross_file::concepts::last_reader::types::WorkScope;
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::service_test::fake_store::Store;
+use instrumentation::Off;
+use rustc_hash::FxHashSet;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{HostedNumber, InputNumber, PlanNodeId, RelationInput};
-use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{
-    table::{
-        schema::Shape,
-        types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
-    tables::types::WorkerShare,
+use ryo_operators::{
+    FileBuffers, HostedNumber, InputNumber, PlanNodeId, RelationInput, RuleOrdinal,
 };
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::{Catalog as _, RelationsItem as _};
+use ryo_relations::catalog::types::FilesystemFile;
+use ryo_table::pack_tables::interface::PackTablesServicePort;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use std::sync::Arc;
 
 type TestStore = Store;
 
 fn make_table(
-    buffers: &mut ryo_operators::FileBuffers<TestStore>,
+    buffers: &mut FileBuffers<TestStore>,
     width: usize,
     rows: usize,
     seed: u64,
-) -> <TestStore as ryo_table::pack_tables::interface::PackTablesServicePort>::Table {
+) -> <TestStore as PackTablesServicePort>::Table {
     let cols: Vec<ShapeColumn> = (0_usize..width)
         .map(|i| ShapeColumn {
             name: ColumnName::from(format!("c{i}")),
@@ -69,24 +74,15 @@ fn retention_charge_saturates() {
 
 #[test]
 fn evaluated_memo_enforces_entry_session_and_row_caps_and_matches_same_rows() {
-    let service = super::factory::new(
-        std::sync::Arc::new(ryo_relations::CatalogService),
-        instrumentation::Off,
-    );
+    let service = super::factory::new(Arc::new(CatalogService), Off);
     check(&service);
 }
 fn check(service: &impl RepeatsServicePort) {
-    use ryo_relations::{
-        catalog::interface::Catalog as _, catalog::interface::RelationsItem as _,
-        catalog::types::FilesystemFile,
-    };
     let (plan, input, root) = crate::cross_file::service_test::ordered_plan();
-    let file_name: &str = ryo_relations::CatalogService
-        .name(FilesystemFile::relation())
-        .into();
+    let file_name: &str = CatalogService.name(FilesystemFile::relation()).into();
     let programs = crate::cross_file::service_test::make_programs_with_bases(&[file_name]);
-    let rule = ryo_operators::RuleOrdinal::from(0_u32);
-    let mut restored = rustc_hash::FxHashSet::default();
+    let rule = RuleOrdinal::from(0_u32);
+    let mut restored = FxHashSet::default();
     assert_eq!(
         service.compute_reusable_nodes(&programs, rule, &plan, root, &restored),
         vec![NodeReuseCandidate {
@@ -100,8 +96,7 @@ fn check(service: &impl RepeatsServicePort) {
         Vec::<NodeReuseCandidate>::new()
     );
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let scope = first_scope();
     let mut memo = EvaluatedMemo::<TestStore>::default();
 
@@ -169,13 +164,9 @@ fn check(service: &impl RepeatsServicePort) {
 
 #[test]
 fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
-    let service = super::factory::new(
-        std::sync::Arc::new(ryo_relations::CatalogService),
-        instrumentation::Off,
-    );
+    let service = super::factory::new(Arc::new(CatalogService), Off);
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let scope = first_scope();
     let mut memo = EvaluatedMemo::<TestStore>::default();
     let cap_in = make_table(&mut buffers, 4_usize, 1_024_usize, 1_u64);
@@ -244,7 +235,7 @@ fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
     assert_eq!(memo.cells, Count::from(16_384_usize));
 
     let same_in = make_table(&mut buffers, 4_usize, 1_024_usize, 1_u64);
-    let hit = find_evaluated(
+    let hit = service::find_evaluated(
         &mut memo,
         &buffers,
         scope,
@@ -259,7 +250,7 @@ fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
     assert_eq!(memo.hits, Count::from(1_usize));
 
     let proj = make_table(&mut buffers, 1_usize, 1_usize, 5_u64);
-    let miss = find_evaluated(
+    let miss = service::find_evaluated(
         &mut memo,
         &buffers,
         scope,
@@ -276,8 +267,7 @@ fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
 #[test]
 fn node_reuse_memo_seeds_and_retrieves_small_tables() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let scope_a = WorkScope {
         binding: BindingPlace(Count::from(0_usize)),
         inventory: Count::from(1_usize),
@@ -293,7 +283,7 @@ fn node_reuse_memo_seeds_and_retrieves_small_tables() {
     ryo_operators::run::service::seed(&mut buffers, node, small);
 
     let mut reuse = NodeReuseMemo::<TestStore>::new(Count::from(2_usize));
-    reuse_remember(
+    service::reuse_remember(
         &mut reuse,
         &mut buffers,
         &[NodeReuseCandidate {
@@ -308,13 +298,9 @@ fn node_reuse_memo_seeds_and_retrieves_small_tables() {
 
 #[test]
 fn repeat_and_node_memos_distinguish_host_contents_and_charge_empty_entries() {
-    let service = super::factory::new(
-        std::sync::Arc::new(ryo_relations::CatalogService),
-        instrumentation::Off,
-    );
+    let service = super::factory::new(Arc::new(CatalogService), Off);
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let scope = first_scope();
     let host_a = [HostedMemoTable {
         number: HostedNumber::from(0_u32),
@@ -346,8 +332,8 @@ fn repeat_and_node_memos_distinguish_host_contents_and_charge_empty_entries() {
         ),
         MemoAdmission::Admitted
     );
-    assert!(find_evaluated(&mut memo, &buffers, scope, &[], &[], &host_b).is_none());
-    assert!(find_evaluated(&mut memo, &buffers, scope, &[], &[], &host_a_copy).is_some());
+    assert!(service::find_evaluated(&mut memo, &buffers, scope, &[], &[], &host_b).is_none());
+    assert!(service::find_evaluated(&mut memo, &buffers, scope, &[], &[], &host_a_copy).is_some());
 
     // Empty-input memo entries must charge at least 1 cell so they never accumulate for free.
     let mut empty_memo = EvaluatedMemo::<TestStore>::default();
@@ -372,7 +358,7 @@ fn repeat_and_node_memos_distinguish_host_contents_and_charge_empty_entries() {
     let node = PlanNodeId::from(1_u32);
     ryo_operators::run::service::seed(&mut buffers, node, out);
     let mut reuse = NodeReuseMemo::<TestStore>::new(Count::from(2_usize));
-    reuse_remember(
+    service::reuse_remember(
         &mut reuse,
         &mut buffers,
         &[NodeReuseCandidate {

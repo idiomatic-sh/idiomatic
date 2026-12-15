@@ -1,9 +1,9 @@
 //! Direct binary wire encoding and decoding for `OperatorCall` argument structs.
-
-use super::super::super::types::CallPool;
-use super::super::super::types::CodecPrimitives;
-use super::super::super::types::PackDecodeFault;
+use super::super::super::types::{CallPool, CodecPrimitives, PackDecodeFault};
+use super::super::operator_codec::service::OperatorCodec;
+use super::super::pack_wire::service::PackWire;
 use super::super::pack_wire::types::{WireBytes, WireOwnedBytes, WireStr, WireTag, WireU64};
+use instrumentation::Instruments;
 use ryo_operators::{
     AsOfArguments, AsOfBound, CapturedText, CountMark, CountedRows, GroupCountArguments,
     GroupDigestArguments, GroupOrderArguments, GroupOrdinalArguments, LiteralText, OperatorCall,
@@ -15,13 +15,10 @@ use ryo_operators::{
 };
 use ryo_table::table::types::ColumnName;
 
-use super::super::operator_codec::service::OperatorCodec;
-use super::super::pack_wire::service::PackWire;
-
 /// Checked codecs for the larger boxed [`ryo_operators::OperatorCall`] argument structs.
 pub(in crate::outbound::load) trait CallArgsCodec: Send + Sync {
     /// Recorder selected by the load factory.
-    type Instruments: instrumentation::Instruments;
+    type Instruments: Instruments;
     /// Write a slice of [`ColumnName`]s.
     fn enc_cols(&self, encoded: &mut WireOwnedBytes, cols: &[ColumnName]);
     /// Read a vector of [`ColumnName`]s.
@@ -95,11 +92,8 @@ pub(in crate::outbound::load) struct CallArgsCodecService<W, O, I> {
     instruments: I,
 }
 
-impl<
-    W: PackWire<Instruments = I>,
-    O: OperatorCodec<Instruments = I>,
-    I: instrumentation::Instruments,
-> CallArgsCodecService<W, O, I>
+impl<W: PackWire<Instruments = I>, O: OperatorCodec<Instruments = I>, I: Instruments>
+    CallArgsCodecService<W, O, I>
 {
     /// Bind the dependencies once for all groups.
     pub(in crate::outbound::load) const fn new(
@@ -221,11 +215,8 @@ impl<
     }
 }
 
-impl<
-    W: PackWire<Instruments = I>,
-    O: OperatorCodec<Instruments = I>,
-    I: instrumentation::Instruments,
-> CallArgsCodec for CallArgsCodecService<W, O, I>
+impl<W: PackWire<Instruments = I>, O: OperatorCodec<Instruments = I>, I: Instruments> CallArgsCodec
+    for CallArgsCodecService<W, O, I>
 {
     type Instruments = I;
 

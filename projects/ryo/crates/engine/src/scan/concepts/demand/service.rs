@@ -2,7 +2,6 @@
 //! Unioning, covering, and resolving whole-relation [`Demand`] values before filling shared
 //! per-file `FileFactCache` slots so partial-column optimizations work without under-filling
 //! shared tables or caching key-narrowed rows.
-
 use super::interface::DemandServicePort;
 use crate::scan::concepts::answers::types::AnswerText;
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
@@ -16,17 +15,20 @@ use crate::scan::constants::{
 use crate::scan::errors::{BindingRefusal, FileRefusal};
 use crate::scan::types::{EnabledRules, FileLanguage, HostSource, ScanOutcome, ScanPoint};
 use crate::screen::concepts::screen_plan::interface::ScreenPlan as _;
+use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_language::FileRelation;
 use ryo_operators::{ColumnSet, Demand};
-use ryo_plan::{lower::types::BindingNumber, partition::types::RuleCut};
-use ryo_programs::TreeNeed;
-use ryo_programs::{BoundPrograms, InputSource};
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::partition::types::RuleCut;
+use ryo_programs::{BoundPrograms, InputSource, TreeNeed};
 use ryo_relations::catalog::types::Relation;
-use ryo_table::table::{schema::ColumnNumber, types::Count};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::Presence;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, hash_map::Entry};
+use std::collections::BTreeMap;
+use std::collections::hash_map::Entry;
 
 /// Internal whole-relation demand summary for one `BoundPrograms` group before fallback widening.
 enum GroupDemand<'a> {
@@ -389,7 +391,7 @@ pub(super) struct DemandService<I> {
 
 impl<I> DemandService<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Bind the recorder when the scan service is constructed.
     pub(super) const fn new(instruments: I) -> Self {
@@ -399,7 +401,7 @@ where
 
 impl<I> DemandServicePort for DemandService<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     fn resolve_file_demand<'a, H>(
         &self,

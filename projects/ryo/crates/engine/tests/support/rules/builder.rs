@@ -1,30 +1,31 @@
 //! Contract-only expression, projection, and split cross-file rule builders.
-
-use crate::program_builder::{intern_kind_words, lower_service, make_load_entry, prepare_service};
+use crate::program_builder;
+use crate::program_builder::{base, col_glob_any, select_where};
 use instrumentation::Off;
 use ryo_operators::{
-    AntijoinArguments, ColumnSet, Comparator, ExpressionColumn, ExpressionPair, FrontierPlace,
-    Function, FunctionCall, InputNumber, LiteralText, LogicalNode, OperatorCall, PlanConstant,
-    PlanExpression, PlanInput, PlanInputList, PlanNodeId, Prepare as _, PreparedProgram,
-    ProjectArguments, RelationInput, RowComparison, RuleOrdinal, SourceAlias, StepNumber,
-    StepScope, SubjectScope,
+    AliasName, AntijoinArguments, ColumnSet, Comparator, CountMark, ExpressionColumn,
+    ExpressionPair, FrontierPlace, Function, FunctionCall, HostedNumber, InputNumber, LiteralText,
+    LogicalNode, LogicalProgram, OperatorCall, PlanConstant, PlanExpression, PlanInput,
+    PlanInputList, PlanNodeId, Prepare as _, PreparedProgram, ProbeMark, ProjectArguments,
+    RelationInput, RowComparison, RowCondition, RuleOrdinal, SelectArguments, SelectItem,
+    SelectSource, SelectedColumns, SharedItems, SourceAlias, StepNumber, StepScope, SubjectScope,
 };
-use ryo_plan::{
-    lower::interface::LowerServicePort as _,
-    lower::types::{
-        BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
-        RuleEmit, WorkerRule,
-    },
-    partition::types::{Crossing, CrossingBound, Cut, NodeDemand, RuleCut, RuleSlice},
+use ryo_plan::lower::interface::LowerServicePort as _;
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
+    RelationSource, RuleEmit, WorkerRule,
+};
+use ryo_plan::partition::types::{
+    Crossing, CrossingBound, CrossingKey, Cut, KeyBytes, NodeDemand, RuleCut, RuleSlice,
 };
 use ryo_programs::Programs;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::RelationName;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellWord, ColumnName, Count},
-};
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, ShapeColumn};
 
 /// Builds a `Project` operator call over `step` keeping `columns`.
 pub(crate) fn project_cols(step: usize, columns: &[&str]) -> OperatorCall {
@@ -164,12 +165,6 @@ pub(crate) fn split_planned_rule(
 /// then filtering the projected child `field = "name"` — verifying child-field filters never intersect
 /// with parent-node kind domains.
 pub(crate) fn build_parent_edge_child_field_rule() -> PlannedRule {
-    use crate::program_builder::{base, col_glob_any, select_where};
-    use ryo_operators::{
-        AliasName, CountMark, ProbeMark, RowCondition, SelectArguments, SelectItem, SelectSource,
-        SelectedColumns, SharedItems,
-    };
-
     let aliased = |alias: &str, name: &str| {
         PlanExpression::Column(ExpressionColumn {
             column: ColumnName::from(name.to_owned()),
@@ -242,12 +237,7 @@ pub(crate) fn build_parent_edge_child_field_rule() -> PlannedRule {
 /// Builds a split rule over `Relation::Function` whose crossing 0 projects columns in reversed order
 /// `["span", "file", "name", "id"]` with a `CrossingKey` on crossing output column 2 (`name`, raw col 1).
 pub(crate) fn build_reordered_fact_keyed_split_rule() -> PlannedRule {
-    use crate::program_builder::{base, catalog_shape};
-    use ryo_plan::partition::types::{CrossingKey, KeyBytes};
-    use ryo_relations::catalog::types::Relation;
-    use ryo_table::table::types::{CellKind, ShapeColumn};
-
-    let _raw_shape = catalog_shape(Relation::Function);
+    let _raw_shape = program_builder::catalog_shape(Relation::Function);
     let reversed_shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("span".to_owned()),
@@ -310,7 +300,7 @@ fn split_step_inputs<'p>(
     relations: &[PlanRelation],
     step_idx: usize,
     call: &OperatorCall,
-    logical: &mut ryo_operators::LogicalProgram<'p>,
+    logical: &mut LogicalProgram<'p>,
     declared_rels: &mut Vec<RelationInput>,
 ) -> Vec<PlanInput<'p>> {
     match call {
@@ -402,7 +392,7 @@ fn prepare_split_rule(
     cut: &Cut,
     relations: &[PlanRelation],
     kind_words: &[CellWord],
-    dict: &mut ryo_symbols::intern::types::Dictionary,
+    dict: &mut Dictionary,
 ) -> PreparedProgram {
     let mut logical = ryo_operators::prepare::service::logical_program();
     let mut declared_rels: Vec<RelationInput> = Vec::new();
@@ -455,7 +445,7 @@ fn prepare_split_rule(
             em.subject_column,
         );
     }
-    prepare_service()
+    program_builder::prepare_service()
         .prepare(&logical, kind_words, dict)
         .unwrap_or_else(|err| panic!("prepare split rule {:?} failed: {err}", planned.rule))
 }
@@ -469,7 +459,7 @@ pub(crate) fn build_mixed_programs(
     let dict_service = ryo_symbols::factory::new(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
     let absent = dict_service.reserve(&mut dict, TextBytes::from(&b""[..]));
-    let kind_words = intern_kind_words(&mut dict, kind_names);
+    let kind_words = program_builder::intern_kind_words(&mut dict, kind_names);
     let plan = Plan {
         indices: rules
             .iter()
@@ -480,8 +470,8 @@ pub(crate) fn build_mixed_programs(
         rules: rules.to_vec(),
         unplanned: Vec::new(),
     };
-    let lower = lower_service(Off);
-    let prepare = prepare_service();
+    let lower = program_builder::lower_service(Off);
+    let prepare = program_builder::prepare_service();
     let mut entries = Vec::with_capacity(rules.len());
     for planned in rules {
         let (emit_scope, prepared) = match &planned.cut {
@@ -511,7 +501,7 @@ pub(crate) fn build_mixed_programs(
                 (scope, prep)
             }
         };
-        entries.push(make_load_entry(
+        entries.push(program_builder::make_load_entry(
             planned.rule,
             prepared,
             relations,
@@ -524,16 +514,8 @@ pub(crate) fn build_mixed_programs(
 
 /// Builds a file-local program joining `SyntaxTree.text` against hosted relation 0 column `entry`.
 pub(crate) fn build_host_join_programs(host_shape: Shape, kind_names: &[&str]) -> Programs {
-    use crate::program_builder::{base, build_programs, catalog_plan_relation, local_planned_rule};
-    use ryo_operators::{
-        AliasName, CountMark, HostedNumber, ProbeMark, RowCondition, SelectArguments, SelectItem,
-        SelectSource, SelectedColumns, SharedItems,
-    };
-    use ryo_plan::lower::types::RelationSource;
-    use ryo_relations::{catalog::types::Relation, description::types::RelationName};
-
     let relations = [
-        catalog_plan_relation(Relation::SyntaxTree),
+        program_builder::catalog_plan_relation(Relation::SyntaxTree),
         PlanRelation {
             name: RelationName::from("host_entries".to_owned()),
             source: RelationSource::Hosted(HostedNumber::from(0_u32)),
@@ -591,7 +573,7 @@ pub(crate) fn build_host_join_programs(host_shape: Shape, kind_names: &[&str]) -
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     });
-    let rule = local_planned_rule(
+    let rule = program_builder::local_planned_rule(
         0_u32,
         vec![base(0_u32), base(1_u32), join_step],
         2_usize,
@@ -599,15 +581,12 @@ pub(crate) fn build_host_join_programs(host_shape: Shape, kind_names: &[&str]) -
         0_u32,
         &["span"],
     );
-    build_programs(&relations, &[rule], kind_names)
+    program_builder::build_programs(&relations, &[rule], kind_names)
 }
 
 /// Builds a split rule whose crossing 0 (`SyntaxTree`) is bounded by `KeyedBy` from step 1 (`text = "target_fn"`).
 pub(crate) fn build_bounded_split_rule() -> PlannedRule {
-    use crate::program_builder::{base, catalog_shape, col_glob_any, select_where};
-    use ryo_relations::catalog::types::Relation;
-
-    let tree_shape = catalog_shape(Relation::SyntaxTree);
+    let tree_shape = program_builder::catalog_shape(Relation::SyntaxTree);
     let width = Shape::as_ref(&tree_shape).len();
     let all_cols: Box<[ColumnNumber]> = (0..width)
         .map(|col_idx| ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX)))

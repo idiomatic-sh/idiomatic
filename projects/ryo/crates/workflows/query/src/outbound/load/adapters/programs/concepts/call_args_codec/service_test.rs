@@ -1,17 +1,18 @@
 //! Both logical and prepared pools retain the selection flags.
-use super::super::super::types::CallPool;
-use super::super::super::types::CodecPrimitives;
+use super::super::super::types::{CallPool, CodecPrimitives};
 use super::super::operator_codec::service::OperatorCodecService;
 use super::super::pack_wire::service::{PackWire as _, PackWireService};
 use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
 use super::service::{CallArgsCodec as _, CallArgsCodecService};
+use instrumentation::Off;
 use ryo_operators::{CountMark, ProbeMark, RowCondition, SelectArguments, SelectedColumns};
+use ryo_relations::CatalogService;
 
 #[test]
 fn writes_probe_ordinal_and_counted_mode_in_both_pools() {
-    let kit = instrumentation::Off;
+    let kit = Off;
     let wire = PackWireService::new(kit);
-    let operators = OperatorCodecService::new(wire.clone(), ryo_relations::CatalogService, kit);
+    let operators = OperatorCodecService::new(wire.clone(), CatalogService, kit);
     let codec = CallArgsCodecService::new(
         CodecPrimitives {
             wire: wire.clone(),

@@ -1,8 +1,8 @@
 //! Unit tests for `FileLendService::visit_with_reader` and `effective_notes`.
-
 use super::interface::FileLendServicePort;
 use super::service::effective_notes;
 use super::types::WorkerFile;
+use crate::HostValue;
 use crate::scan::concepts::answers::types::RowKeeping;
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::{
@@ -10,11 +10,11 @@ use crate::scan::concepts::crossing_origins::types::{
 };
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_visit::interface::FileVisitServicePort;
-
-use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
-use crate::scan::concepts::outcomes::types::{BindingPlace, FileAnswers, RuleAnswer, RuleOutcome};
+use crate::scan::concepts::file_visit::types::{FileDemand, FilePreparation, ScanScratch};
+use crate::scan::concepts::outcomes::types::{
+    BindingPlace, FileAnswers, RuleAnswer, RuleOutcome, ScanResult,
+};
 use crate::scan::concepts::rule_eval::service::RuleEvalService;
-
 use crate::scan::errors::{FileRefusal, ScanError};
 use crate::scan::service_test::RecordingSink;
 use crate::scan::service_test::fake_store::Store;
@@ -27,41 +27,43 @@ use crate::screen::interface::{ScreenFile, ScreenServicePort as Screen};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
 use crate::selection::interface::SelectionServicePort as _;
 use crate::selection::types::ScreeningPassInputs;
-use instrumentation::Off;
+use instrumentation::{Instruments, Off};
 use ryo_language::{
-    FilePath, FileProject, LanguageNaming, NoteRequest, NumberedConsumer, ObservedEntries,
-    ObservedEntryState, ProjectSearchScope, RootPath, SourcePath, SymbolTableService, Symbols,
+    ByteSlice, Bytes, FactAnswer, FactSource, FieldNames, FileCompleteness, FilePath, FileProject,
+    FileRows, FillCompleteness, FillExtent, LanguageNaming, NamedRequest, NoteRequest,
+    NumberedConsumer, NumberedFile, ObservedEntries, ObservedEntryState, ProjectSearchScope,
+    RootPath, SourcePath, SymbolTable, SymbolTableService, SymbolText, Symbols, SyntaxCompleteness,
     TypedReader, VisitRequest, WalkError,
 };
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    FileBuffers, HostedNumber, OperatorCatalogService, OperatorFault, PlanInputs, PlanNodeId,
-    PreparedProgram, Resources, RuleOrdinal, Run,
+    Demand, FileBuffers, HostedNumber, OperatorCatalogService, OperatorFault, OperatorItems,
+    PlanInputs, PlanNodeId, PreparedProgram, RenderOutcome, RenderRequest, Resources, RuleOrdinal,
+    Run,
 };
-use ryo_plan::{
-    lower::types::{BindingNumber, BindingSlice},
-    partition::types::RuleCut,
-};
+use ryo_plan::lower::types::{BindingNumber, BindingSlice, StepNodes};
+use ryo_plan::partition::types::RuleCut;
+use ryo_programs::bind::interface::BindServicePort;
 use ryo_programs::{
     BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, Programs, RuleReads,
-    bind::interface::BindServicePort,
 };
-use ryo_relations::{CatalogService, TermsService, catalog::types::Relation, cells::types::FileId};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::{CatalogService, TermsService};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::Count,
-    },
-    table_fill::interface::TableFillServicePort as TableFill,
-    tables::types::WorkerShare,
-};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellWord, Count, NameText};
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_table::tables::types::WorkerShare;
+use ryo_tree::locate::interface::LocateServicePort;
+use ryo_tree::tree_read::types::FileColumns;
 use ryo_tree::trees::interface::TreesServicePort as _;
 use std::collections::BTreeMap;
+use std::iter::Empty;
+use std::panic::AssertUnwindSafe;
 use std::path::Path;
 
 type TestStore = Store;
@@ -74,18 +76,16 @@ impl HostTables for EmptyHost {
     fn columns(
         &self,
         _: HostedNumber,
-    ) -> Result<
-        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
-        FileRefusal,
-    > {
-        Ok(std::iter::empty::<std::iter::Empty<crate::HostValue<'_>>>())
+    ) -> Result<impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'_>>>, FileRefusal>
+    {
+        Ok(std::iter::empty::<Empty<HostValue<'_>>>())
     }
 }
 
 struct StubProject {
     wants_notes: NoteRequest,
 }
-impl<K: instrumentation::Instruments> ProjectTables<K> for StubProject {
+impl<K: Instruments> ProjectTables<K> for StubProject {
     fn reads_in_visit(&self) -> NoteRequest {
         self.wants_notes
     }
@@ -160,7 +160,7 @@ impl BindServicePort for StubBind {
             .collect();
         ryo_programs::bound_programs(
             PreparedProgram::default(),
-            ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
+            StepNodes::from(BTreeMap::new()),
             Vec::new(),
             entries,
         )
@@ -225,7 +225,7 @@ impl<Prefix: PrefixServicePort> Run<TestStore> for StubRunner<Prefix> {
         &self,
         _program: &PreparedProgram,
         _node: PlanNodeId,
-        _excluded_files: &[ryo_table::table::types::CellWord],
+        _excluded_files: &[CellWord],
         _buffers: &mut FileBuffers<TestStore>,
         _inputs: &mut impl PlanInputs<TestStore>,
         _resources: &mut impl Resources,
@@ -283,7 +283,7 @@ fn make_test_lend_svc() -> impl FileLendServicePort<TestStore, Off> {
         pass,
         RuleEvalService::new(
             StubRunner(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            OperatorCatalogService::new(OperatorItems::all(), Off),
             ryo_symbols::factory::new(Off),
             crate::scan::service_test::fake_store::table(Off),
             trees.lookup().clone(),
@@ -299,10 +299,10 @@ fn make_test_lend_svc() -> impl FileLendServicePort<TestStore, Off> {
 
 fn make_test_visit_svc<L>(locate: L) -> impl FileVisitServicePort<Store, Locate = L>
 where
-    L: ryo_tree::locate::interface::LocateServicePort,
+    L: LocateServicePort,
 {
     crate::scan::concepts::file_visit::factory::new(
-        crate::scan::concepts::file_visit::types::FilePreparation {
+        FilePreparation {
             stores: Store::default(),
             bind: StubBind,
             prepare_screens: StubScreen,
@@ -324,7 +324,7 @@ fn with_visit<L>(
         &[ScanBinding],
     ),
 ) where
-    L: ryo_tree::locate::interface::LocateServicePort,
+    L: LocateServicePort,
 {
     let programs = empty_programs();
     let reqs = ScreenRequirements::for_programs(&programs);
@@ -389,9 +389,9 @@ fn unavailable_worker_refuses_visit_without_touching_loaned_symbols() {
             let mut sink = RecordingSink::default();
             // Refusing a visit without the core must not discard the retained symbol table.
             let core = scratch.core_mut().expect("worker core");
-            let empty = ryo_language::ByteSlice::from(&b""[..]);
-            let marker = ryo_table::table::types::NameText::from("retained");
-            let symbol = ryo_language::SymbolTable::intern_derived(
+            let empty = ByteSlice::from(&b""[..]);
+            let marker = NameText::from("retained");
+            let symbol = SymbolTable::intern_derived(
                 &SymbolTableService,
                 &mut core.visit_symbols,
                 empty,
@@ -411,13 +411,8 @@ fn unavailable_worker_refuses_visit_without_touching_loaned_symbols() {
             scratch.core = loan;
             let retained = scratch.core_mut().expect("worker core");
             assert_eq!(
-                ryo_language::SymbolTable::text_of(
-                    &SymbolTableService,
-                    &retained.visit_symbols,
-                    empty,
-                    symbol
-                ),
-                ryo_language::SymbolText::Text(marker),
+                SymbolTable::text_of(&SymbolTableService, &retained.visit_symbols, empty, symbol),
+                SymbolText::Text(marker),
             );
         },
     );
@@ -425,16 +420,13 @@ fn unavailable_worker_refuses_visit_without_touching_loaned_symbols() {
 
 #[test]
 fn reader_unwind_clears_and_reuses_the_worker_symbol_arena() {
-    use ryo_language::{SymbolTable as _, SymbolText};
-    use ryo_table::table::types::NameText;
-
     with_visit(
         crate::scan::service_test::fake_store::trees(Off).locate(),
         |file, scratch, _bindings| {
             let service = make_test_lend_svc();
             let mut findings = FileAnswers::default();
             let mut sink = RecordingSink::default();
-            let empty = ryo_language::ByteSlice::from(&b""[..]);
+            let empty = ByteSlice::from(&b""[..]);
             let table = SymbolTableService;
             let address = |symbols: &Symbols, symbol| match table.text_of(symbols, empty, symbol) {
                 SymbolText::Text(text) => Some(<&str>::from(text).as_ptr()),
@@ -446,7 +438,7 @@ fn reader_unwind_clears_and_reuses_the_worker_symbol_arena() {
             let spelling = "retained".repeat(64);
             let first = table.intern_derived(symbols, empty, NameText::from(spelling.as_str()));
             let retained = address(symbols, first).expect("stored spelling");
-            let aborted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let aborted = std::panic::catch_unwind(AssertUnwindSafe(|| {
                 visit_test_reader(
                     &service,
                     file,
@@ -499,7 +491,7 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
                 Err(ScanError::Walk(WalkError::Unsupported))
             ));
             assert!(findings.rules.is_empty());
-            let aborted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let aborted = std::panic::catch_unwind(AssertUnwindSafe(|| {
                 read(TestReader::Abort, &mut findings)
             }));
             let payload = aborted.expect_err("reader unwinds during the visit");
@@ -556,10 +548,10 @@ fn visit_test_reader<R, L>(
     findings: &mut FileAnswers<TestStore>,
     sink: &mut RecordingSink,
     reader: &mut R,
-) -> crate::scan::concepts::outcomes::types::ScanResult
+) -> ScanResult
 where
     R: TypedReader,
-    L: ryo_tree::locate::interface::LocateServicePort,
+    L: LocateServicePort,
 {
     let demand = FileDemand::default();
     lend_svc.visit_with_reader(
@@ -575,45 +567,39 @@ where
 }
 
 struct DummyFacts;
-impl ryo_language::FactSource for DummyFacts {
-    fn completeness(&self) -> ryo_language::FileCompleteness {
-        ryo_language::FileCompleteness {
-            syntax: ryo_language::SyntaxCompleteness::Complete,
-            lexical: ryo_language::SyntaxCompleteness::Complete,
+impl FactSource for DummyFacts {
+    fn completeness(&self) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
         }
     }
     fn fill(
         &mut self,
         _relation: Relation,
-        _demand: &ryo_operators::Demand,
+        _demand: &Demand,
         _words: &mut Dictionary,
         _out: &mut dyn TableFill,
-    ) -> ryo_language::FactAnswer {
-        ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Whole)
+    ) -> FactAnswer {
+        FactAnswer::Answered(FillExtent::Whole)
     }
-    fn fills_are_complete(&self) -> ryo_language::FillCompleteness {
-        ryo_language::FillCompleteness::Complete
+    fn fills_are_complete(&self) -> FillCompleteness {
+        FillCompleteness::Complete
     }
     fn named(
         &mut self,
-        _request: ryo_language::NamedRequest<'_, '_>,
+        _request: NamedRequest<'_, '_>,
         _out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<ryo_language::FileRows, WalkError>> {
+    ) -> Vec<Result<FileRows, WalkError>> {
         Vec::new()
     }
-    fn notes(
-        &mut self,
-        _tree: &ryo_tree::tree_read::types::FileColumns,
-        _source: ryo_language::ByteSlice<'_>,
-        _out: &mut ryo_language::Bytes,
-    ) {
-    }
+    fn notes(&mut self, _tree: &FileColumns, _source: ByteSlice<'_>, _out: &mut Bytes) {}
     fn render(
         &mut self,
-        _request: ryo_operators::RenderRequest<'_>,
+        _request: RenderRequest<'_>,
         _words: &mut Dictionary,
-    ) -> Result<ryo_operators::RenderOutcome, WalkError> {
-        Ok(ryo_operators::RenderOutcome::NotApplicable)
+    ) -> Result<RenderOutcome, WalkError> {
+        Ok(RenderOutcome::NotApplicable)
     }
 }
 
@@ -638,21 +624,21 @@ impl TypedReader for TestReader {
         };
         let mut fact_words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
         let mut named_words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-        let notes = ryo_language::Bytes::default();
-        let fields = ryo_language::FieldNames(Vec::new());
+        let notes = Bytes::default();
+        let fields = FieldNames(Vec::new());
         let mut facts = DummyFacts;
-        let tree = ryo_tree::tree_read::types::FileColumns::default();
+        let tree = FileColumns::default();
         for _ in 0_usize..deliveries {
             consume.consume(
-                ryo_language::NumberedFile {
+                NumberedFile {
                     tree: &tree,
                     words: &[],
                     fact_words: &mut fact_words,
                     named_words: &mut named_words,
                     fields: &fields,
-                    completeness: ryo_language::FileCompleteness {
-                        syntax: ryo_language::SyntaxCompleteness::Complete,
-                        lexical: ryo_language::SyntaxCompleteness::Complete,
+                    completeness: FileCompleteness {
+                        syntax: SyntaxCompleteness::Complete,
+                        lexical: SyntaxCompleteness::Complete,
                     },
                     notes: &notes,
                     facts: &mut facts,
@@ -683,7 +669,7 @@ fn selected_reader_controls_delivery_and_the_unclaimed_path_skips_it() {
         pass,
         RuleEvalService::new(
             StubRunner(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            OperatorCatalogService::new(OperatorItems::all(), Off),
             ryo_symbols::factory::new(Off),
             crate::scan::service_test::fake_store::table(Off),
             trees.lookup().clone(),

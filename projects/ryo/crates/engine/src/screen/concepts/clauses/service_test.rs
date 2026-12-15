@@ -1,61 +1,60 @@
 //! Tests for `ClausesService`, clause interning, B1 gate narrowing, B2 plain-glob provenance, and early skip.
-
 use super::interface::ClausesServicePort;
-use super::service::intern_shape_clause;
+use super::service;
+use super::service::ClauseBinder;
 use super::types::{
-    BindingClausePlan, ClauseSpelling, ClauseTable, CutStatus, EarlyRetireEligibility, RawClause,
-    UnsatisfiableFlag,
+    BindingClausePlan, BoundWordClause, ClauseId, ClauseList, ClauseSpelling, ClauseTable,
+    CutStatus, DerivedBindingRequirements, DerivedRequirements, EarlyRetireEligibility, RawClause,
+    RuleRequirements, UnsatisfiableFlag, WordClauseOrigin,
 };
 use crate::screen::concepts::clause_algebra::interface::ClauseAlgebra as _;
-use crate::screen::concepts::compile::types::WitnessProgram;
+use crate::screen::concepts::compile::types::{ClauseCollectionInput, WitnessProgram};
 use crate::screen::concepts::rule_clauses::interface::RuleClausesServicePort as _;
 use crate::screen::interface::ScreenFile;
+use crate::screen::service_test::RecordingKit;
 use crate::screen::types::{
-    Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
-    ScreenScratch, ScreenWord, Screens, Verdict, WordMatch, WordScan,
+    Completeness, DomainDemand, Facts, NonAsciiBareWord, ParseRecovery, PositionWords,
+    ProjectionCoverage, RowsKnown, ScreenScratch, ScreenTarget, ScreenWord, Screens, Verdict,
+    WordMatch, WordScan,
 };
 use bumpalo::Bump;
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{ByteSlice, SourcePath};
+use ryo_language::{ByteSlice, SourcePath, SourceWords};
 use ryo_operators::{
     AntijoinArguments, CountMark, ExpressionColumn, FrontierPlace, Function, FunctionCall,
-    LiteralText, LogicalNode, OperatorCall, PlanConstant, PlanExpression, PlanInput, PlanInputList,
-    PlanNodeId, PlanNumber, Prepare as _, PreparedProgram, ProbeMark, RelationInput, RowCondition,
-    SelectArguments, SelectItem, SelectSource, SelectedColumns, SetArguments, SourceAlias,
-    StepInputs, StepNumber, StepScope, TreeForm, TreeInput, WholeNumber, WorklistArguments,
+    HostedNumber, LiteralText, LogicalNode, OperatorCall, OperatorCatalogService, OperatorItems,
+    PlanConstant, PlanExpression, PlanInput, PlanInputList, PlanNodeId, PlanNumber, Prepare as _,
+    PreparedProgram, ProbeMark, RelationInput, RowCondition, RuleOrdinal, SelectArguments,
+    SelectItem, SelectSource, SelectedColumns, SetArguments, SourceAlias, StepInputs, StepNumber,
+    StepScope, TreeForm, TreeInput, WholeNumber, WorklistArguments,
 };
-use ryo_plan::lower::types::BindingNumber;
-use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
+use ryo_plan::lower::types::{BindingNumber, StepNodes};
+use ryo_plan::partition::types::RuleCut;
+use ryo_programs::{BindEntry, BoundEmit, BoundRule, FilledRead, RuleReads};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextBytes;
-use ryo_symbols::lookup::types::TextId;
-use ryo_symbols::lookup::types::TextLookup;
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    stored_read::interface::StoredReadServicePort as StoredRead,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{
-            CellKind, CellWord, ColumnName, Count, NameText, Offset, RowCount, RowNumber,
-            ShapeColumn,
-        },
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup};
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, ColumnName, Count, DirectSlice, NameText, Offset, RowCount, RowNumber,
+    ShapeColumn,
 };
-use ryo_tree::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::types::{FieldCode, KindBits, Presence},
-};
-use ryo_tree::{
-    tree_read::interface::TreeReadServicePort, trees::interface::TreesServicePort as _,
-};
-use std::collections::BTreeSet;
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::{FieldCode, FileColumns, KindBits, KindsPresent, Presence};
+use ryo_tree::trees::interface::TreesServicePort as _;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Copy)]
 struct DummyReader;
@@ -65,8 +64,8 @@ impl ColumnRead for DummyCursor {
     fn at(&self, _row: RowNumber) -> CellWord {
         CellWord::from(0_u64)
     }
-    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
-        ryo_table::table::types::DirectSlice::Translated
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
     }
 }
 impl StoredRead for DummyReader {
@@ -108,10 +107,10 @@ impl<T: TreeReadServicePort> ScreenFile for CountingFile<'_, T> {
     where
         Self: 'r;
 
-    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+    fn tree(&self) -> &FileColumns {
         self.tree.as_ref()
     }
-    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> Presence {
+    fn intersects(&self, kinds: &KindsPresent) -> Presence {
         self.tree.intersects(kinds)
     }
     fn source(&self) -> ByteSlice<'_> {
@@ -130,8 +129,8 @@ impl<T: TreeReadServicePort> ScreenFile for CountingFile<'_, T> {
     fn complete(&self) -> Completeness {
         self.complete
     }
-    fn read_in_part(&self) -> std::borrow::Cow<'_, [Relation]> {
-        std::borrow::Cow::Borrowed(&self.partials)
+    fn read_in_part(&self) -> Cow<'_, [Relation]> {
+        Cow::Borrowed(&self.partials)
     }
     fn rows_known(&self, _relation: Relation) -> RowsKnown {
         let _prev = self.rows_known_asked.fetch_add(1_usize, Ordering::SeqCst);
@@ -171,10 +170,7 @@ impl<T: TreeReadServicePort> ScreenFile for CountingFile<'_, T> {
 fn build_tree(kinds: &[u16], fields: &[u16]) -> impl TreeReadServicePort + use<> {
     let mut tree = ryo_tree::factory::new(
         Off,
-        ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
-            Off,
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        )),
+        TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
     )
     .empty();
     let writer = tree.writer(Count::from(16_usize));
@@ -318,16 +314,16 @@ fn clause_count(calls: &[(&OperatorCall, &[usize])]) -> usize {
     let (plan, root, dict) = prepare_chain(calls);
     let analyzer = crate::screen::concepts::exact::factory::new(
         CatalogService,
-        ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        OperatorCatalogService::new(OperatorItems::all(), Off),
         Off,
     );
     analyzer
         .collect_rule_clauses(
-            crate::screen::concepts::compile::types::ClauseCollectionInput {
+            ClauseCollectionInput {
                 plan: &plan,
                 symbols: &dict,
                 offers: &FxHashMap::default(),
-                source_words: ryo_language::SourceWords::Undeclared,
+                source_words: SourceWords::Undeclared,
             },
             root,
             &mut FxHashMap::default(),
@@ -346,8 +342,10 @@ fn shape_and_word_clauses_deduplicate_and_flag_unknown_terms() {
     let known = RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
         "k:alpha",
     ))])));
-    let id_first = intern_shape_clause(&known, &kinds, &fields, &mut shapes, &mut shape_dedup);
-    let id_second = intern_shape_clause(&known, &kinds, &fields, &mut shapes, &mut shape_dedup);
+    let id_first =
+        service::intern_shape_clause(&known, &kinds, &fields, &mut shapes, &mut shape_dedup);
+    let id_second =
+        service::intern_shape_clause(&known, &kinds, &fields, &mut shapes, &mut shape_dedup);
     assert_eq!(
         id_first, id_second,
         "identical shape clauses must share one deduplicated ClauseId"
@@ -355,7 +353,8 @@ fn shape_and_word_clauses_deduplicate_and_flag_unknown_terms() {
     let unknown = RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
         "k:missing",
     ))])));
-    let id_unknown = intern_shape_clause(&unknown, &kinds, &fields, &mut shapes, &mut shape_dedup);
+    let id_unknown =
+        service::intern_shape_clause(&unknown, &kinds, &fields, &mut shapes, &mut shape_dedup);
     assert_eq!(
         shapes.get(id_unknown.0).map(|clause| clause.has_unknown),
         Some(Presence::Present)
@@ -366,17 +365,17 @@ fn shape_and_word_clauses_deduplicate_and_flag_unknown_terms() {
     let raw_word = RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
         "token",
     ))])));
-    let binder = super::service::ClauseBinder::new(ryo_symbols::factory::new(Off));
+    let binder = ClauseBinder::new(ryo_symbols::factory::new(Off));
     let w1 = binder.intern_word_clause(
         &raw_word,
-        super::types::WordClauseOrigin::SourceText,
+        WordClauseOrigin::SourceText,
         &mut dict,
         &mut word_clauses,
         &mut word_dedup,
     );
     let w2 = binder.intern_word_clause(
         &raw_word,
-        super::types::WordClauseOrigin::SourceText,
+        WordClauseOrigin::SourceText,
         &mut dict,
         &mut word_clauses,
         &mut word_dedup,
@@ -554,7 +553,7 @@ fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
     let kinds_vocab = [NameText::from("alpha"), NameText::from("beta")];
     let fields_vocab = [NameText::from("body")];
 
-    let missing_shape = intern_shape_clause(
+    let missing_shape = service::intern_shape_clause(
         &RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
             "k:beta",
         ))]))),
@@ -563,16 +562,15 @@ fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
         &mut table.shape_clauses,
         &mut shape_dedup,
     );
-    let word_clause = super::service::ClauseBinder::new(ryo_symbols::factory::new(Off))
-        .intern_word_clause(
-            &RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
-                "target",
-            ))]))),
-            super::types::WordClauseOrigin::SourceText,
-            &mut dict,
-            &mut table.word_clauses,
-            &mut word_dedup,
-        );
+    let word_clause = ClauseBinder::new(ryo_symbols::factory::new(Off)).intern_word_clause(
+        &RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
+            "target",
+        ))]))),
+        WordClauseOrigin::SourceText,
+        &mut dict,
+        &mut table.word_clauses,
+        &mut word_dedup,
+    );
     let binding = BindingNumber(Count::from(0_usize));
     let _old = table.by_binding.insert(
         binding,
@@ -630,9 +628,7 @@ fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
 #[test]
 fn incomplete_alternatives_cannot_prove_absence_and_sparse_field_codes_work() {
     check(&super::factory::new(Off));
-    check(&super::factory::new(
-        crate::screen::service_test::RecordingKit::default(),
-    ));
+    check(&super::factory::new(RecordingKit::default()));
 }
 
 fn check(service: &impl ClausesServicePort) {
@@ -643,7 +639,7 @@ fn check(service: &impl ClausesServicePort) {
     if let Some(slot) = fields_vocab.get_mut(300_usize) {
         *slot = NameText::from("sparse_field");
     }
-    let alt_clause = intern_shape_clause(
+    let alt_clause = service::intern_shape_clause(
         &RawClause(Arc::new(BTreeSet::from([
             ClauseSpelling(Box::from("k:left")),
             ClauseSpelling(Box::from("f:sparse_field")),
@@ -787,14 +783,6 @@ fn cut_bindings_are_never_skipped_by_contents() {
 
 #[test]
 fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_on_recovered() {
-    use super::types::{
-        ClauseList, DerivedBindingRequirements, DerivedRequirements, RuleRequirements,
-    };
-    use crate::screen::types::ScreenTarget;
-    use ryo_operators::RuleOrdinal;
-    use ryo_plan::partition::types::RuleCut;
-    use ryo_programs::{BindEntry, BoundEmit, BoundRule, FilledRead, RuleReads};
-
     let binding = BindingNumber(Count::from(0_usize));
     let rel = *CatalogService
         .all()
@@ -802,7 +790,7 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
         .expect("catalog has at least one relation");
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::types::StepNodes::from(std::collections::BTreeMap::new()),
+        StepNodes::from(BTreeMap::new()),
         Vec::new(),
         vec![BindEntry {
             rule: RuleOrdinal::from(0_u32),
@@ -835,14 +823,18 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
                 unsatisfiable: UnsatisfiableFlag::Unsatisfiable,
                 shape: ClauseList::default(),
                 words: ClauseList::default(),
-                word_origin: super::types::WordClauseOrigin::SourceText,
+                word_origin: WordClauseOrigin::SourceText,
             }),
         }],
         insertions: Count::from(0_usize),
     };
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let prepared = super::service::ClauseBinder::new(ryo_symbols::factory::new(Off))
-        .bind_clause_atoms(&derived, &bound, ScreenTarget::Unclaimed, &mut dict);
+    let prepared = ClauseBinder::new(ryo_symbols::factory::new(Off)).bind_clause_atoms(
+        &derived,
+        &bound,
+        ScreenTarget::Unclaimed,
+        &mut dict,
+    );
     let plan = prepared
         .table
         .by_binding
@@ -889,19 +881,10 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
 
 #[test]
 fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
-    use super::types::{
-        ClauseList, DerivedBindingRequirements, DerivedRequirements, RuleRequirements,
-    };
-    use crate::screen::types::ScreenTarget;
-    use ryo_operators::{HostedNumber, PlanNodeId, PreparedProgram, RuleOrdinal};
-    use ryo_plan::partition::types::RuleCut;
-    use ryo_programs::{BindEntry, BoundEmit, BoundRule, RuleReads};
-    use ryo_table::table::schema::ColumnNumber;
-
     let binding = BindingNumber(Count::from(0_usize));
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::types::StepNodes::from(std::collections::BTreeMap::new()),
+        StepNodes::from(BTreeMap::new()),
         Vec::new(),
         vec![BindEntry {
             rule: RuleOrdinal::from(0_u32),
@@ -930,14 +913,18 @@ fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
                 unsatisfiable: UnsatisfiableFlag::Unsatisfiable,
                 shape: ClauseList::default(),
                 words: ClauseList::default(),
-                word_origin: super::types::WordClauseOrigin::SourceText,
+                word_origin: WordClauseOrigin::SourceText,
             }),
         }],
         insertions: Count::from(0_usize),
     };
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let prepared = super::service::ClauseBinder::new(ryo_symbols::factory::new(Off))
-        .bind_clause_atoms(&derived, &bound, ScreenTarget::Unclaimed, &mut dict);
+    let prepared = ClauseBinder::new(ryo_symbols::factory::new(Off)).bind_clause_atoms(
+        &derived,
+        &bound,
+        ScreenTarget::Unclaimed,
+        &mut dict,
+    );
     let plan = prepared
         .table
         .by_binding
@@ -989,8 +976,6 @@ fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
 
 #[test]
 fn either_preserves_shared_clauses_and_disjoins_differing_pair() {
-    use super::types::ClauseList;
-
     let make = |items: &[&str]| {
         let mut set = BTreeSet::new();
         for &item in items {
@@ -1025,13 +1010,10 @@ fn either_preserves_shared_clauses_and_disjoins_differing_pair() {
 
 #[test]
 fn fact_column_word_clause_bypasses_exclusion_on_non_ascii_bare_word_file() {
-    use super::types::{BoundWordClause, WordClauseOrigin};
-    use crate::screen::types::NonAsciiBareWord;
-
     let binding = BindingNumber(Count::from(0_usize));
     let mut table = ClauseTable::default();
     let word_id = TextId::from(7_u32);
-    let fact_clause_id = super::types::ClauseId(0);
+    let fact_clause_id = ClauseId(0);
     table.word_clauses.push(BoundWordClause {
         id: fact_clause_id,
         words: Box::new([word_id]),

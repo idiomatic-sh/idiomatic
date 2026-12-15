@@ -1,5 +1,4 @@
 //! Worker handover, file handover intake, transfer vocabulary, and packing helper types.
-
 use crate::cross_file::concepts::joined::types::{
     DispatchedRequest, LanguageNotes, OwnedCutFrontier,
 };
@@ -9,19 +8,14 @@ use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText};
-use ryo_relations::{cells::types::FileId, terms::types::UnknownName};
-use ryo_symbols::{
-    intern::types::Dictionary,
-    lookup::types::{FrozenDictionary, TextId},
-};
-use ryo_table::{
-    table::{
-        schema::ColumnNumber,
-        types::{CellWord, Count},
-    },
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
-use std::fmt;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::terms::types::UnknownName;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellWord, Count};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 
 /// A word slot index in a worker's transfer-world dictionary.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -172,11 +166,11 @@ where
     pub(crate) finalized: FinalizeState,
 }
 
-impl<S> fmt::Debug for Handover<S>
+impl<S> Debug for Handover<S>
 where
     S: Tables,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(Handover))
             .field(stringify!(records), &self.records.len())
             .field(stringify!(paths), &self.paths.len())
@@ -212,11 +206,11 @@ where
     pub(crate) last_dispatched_request: Option<RequestPlace>,
 }
 
-impl<S, I> fmt::Debug for FileHandover<'_, S, I>
+impl<S, I> Debug for FileHandover<'_, S, I>
 where
     S: Tables,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(FileHandover))
             .field(stringify!(file), &self.file)
             .field(stringify!(blocks), &self.blocks.len())

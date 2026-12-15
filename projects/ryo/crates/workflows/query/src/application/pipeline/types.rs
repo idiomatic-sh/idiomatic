@@ -1,6 +1,5 @@
 //! Plain data types, bounded session cache, and closed instrumentation vocabulary for the query
 //! execution pipeline.
-
 use super::constants::{
     COUNT_ROWS_IN, COUNT_ROWS_OUT, OUTCOME_CORRUPT, OUTCOME_EPOCH_COMPLETE, OUTCOME_FOUND,
     OUTCOME_MISSING, OUTCOME_REFUSED, POINT_QUERY, POINT_QUERY_ADMIT, POINT_QUERY_CROSS_FILE,
@@ -26,13 +25,11 @@ use crate::outbound::corpus::types::{
 use crate::outbound::path_globs::types::{Glob, SortedPaths};
 use crate::outbound::query_headings::types::Message;
 use crate::outbound::session_report::types::SessionFailureReason;
-use core::fmt;
-use instrumentation::{
-    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
-};
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_engine::{
-    ExecutablePermission as EngineExecutable, Handover, InputReadFailure, OpenCounters,
-    ScanCounters, ScreenRequirements,
+    CrossFileAnswer, ExecutablePermission as EngineExecutable, Handover, InputReadFailure,
+    OpenCounters, ScanCounters, ScreenRequirements,
 };
 use ryo_language::{
     EntryObservation, FilePath, GivenProjectInventory, ObservedEntryState, ProjectSearchScope,
@@ -44,6 +41,7 @@ use ryo_programs::Programs;
 use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::{CatalogIdentity, RyoQlQuery};
 use ryo_table::table::types::Count;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
@@ -64,8 +62,8 @@ pub enum Port {
     Store,
 }
 
-impl fmt::Display for Port {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for Port {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::Corpus => f.write_str(PORT_CORPUS),
             Self::Language => f.write_str(PORT_LANGUAGE),
@@ -266,17 +264,19 @@ pub enum QueryPoint {
 impl From<QueryPoint> for PointName {
     fn from(value: QueryPoint) -> Self {
         match value {
-            QueryPoint::Query => const { point_literal(POINT_QUERY) },
-            QueryPoint::Admit => const { point_literal(POINT_QUERY_ADMIT) },
-            QueryPoint::Globs => const { point_literal(POINT_QUERY_GLOBS) },
-            QueryPoint::Kept => const { point_literal(POINT_QUERY_KEPT) },
-            QueryPoint::Load => const { point_literal(POINT_QUERY_LOAD) },
-            QueryPoint::Route => const { point_literal(POINT_QUERY_ROUTE) },
-            QueryPoint::Job => const { point_literal(POINT_QUERY_JOB) },
-            QueryPoint::Read => const { point_literal(POINT_QUERY_READ) },
-            QueryPoint::CrossFile => const { point_literal(POINT_QUERY_CROSS_FILE) },
-            QueryPoint::Keep => const { point_literal(POINT_QUERY_KEEP) },
-            QueryPoint::Decode => const { point_literal(POINT_QUERY_DECODE) },
+            QueryPoint::Query => const { instrumentation::point_literal(POINT_QUERY) },
+            QueryPoint::Admit => const { instrumentation::point_literal(POINT_QUERY_ADMIT) },
+            QueryPoint::Globs => const { instrumentation::point_literal(POINT_QUERY_GLOBS) },
+            QueryPoint::Kept => const { instrumentation::point_literal(POINT_QUERY_KEPT) },
+            QueryPoint::Load => const { instrumentation::point_literal(POINT_QUERY_LOAD) },
+            QueryPoint::Route => const { instrumentation::point_literal(POINT_QUERY_ROUTE) },
+            QueryPoint::Job => const { instrumentation::point_literal(POINT_QUERY_JOB) },
+            QueryPoint::Read => const { instrumentation::point_literal(POINT_QUERY_READ) },
+            QueryPoint::CrossFile => {
+                const { instrumentation::point_literal(POINT_QUERY_CROSS_FILE) }
+            }
+            QueryPoint::Keep => const { instrumentation::point_literal(POINT_QUERY_KEEP) },
+            QueryPoint::Decode => const { instrumentation::point_literal(POINT_QUERY_DECODE) },
         }
     }
 }
@@ -293,8 +293,8 @@ pub enum QueryCount {
 impl From<QueryCount> for CountName {
     fn from(value: QueryCount) -> Self {
         match value {
-            QueryCount::RowsIn => const { count_literal(COUNT_ROWS_IN) },
-            QueryCount::RowsOut => const { count_literal(COUNT_ROWS_OUT) },
+            QueryCount::RowsIn => const { instrumentation::count_literal(COUNT_ROWS_IN) },
+            QueryCount::RowsOut => const { instrumentation::count_literal(COUNT_ROWS_OUT) },
         }
     }
 }
@@ -317,11 +317,13 @@ pub enum QueryOutcome {
 impl From<QueryOutcome> for OutcomeName {
     fn from(value: QueryOutcome) -> Self {
         match value {
-            QueryOutcome::EpochComplete => const { outcome_literal(OUTCOME_EPOCH_COMPLETE) },
-            QueryOutcome::Found => const { outcome_literal(OUTCOME_FOUND) },
-            QueryOutcome::Missing => const { outcome_literal(OUTCOME_MISSING) },
-            QueryOutcome::Corrupt => const { outcome_literal(OUTCOME_CORRUPT) },
-            QueryOutcome::Refused => const { outcome_literal(OUTCOME_REFUSED) },
+            QueryOutcome::EpochComplete => {
+                const { instrumentation::outcome_literal(OUTCOME_EPOCH_COMPLETE) }
+            }
+            QueryOutcome::Found => const { instrumentation::outcome_literal(OUTCOME_FOUND) },
+            QueryOutcome::Missing => const { instrumentation::outcome_literal(OUTCOME_MISSING) },
+            QueryOutcome::Corrupt => const { instrumentation::outcome_literal(OUTCOME_CORRUPT) },
+            QueryOutcome::Refused => const { instrumentation::outcome_literal(OUTCOME_REFUSED) },
         }
     }
 }
@@ -615,8 +617,7 @@ pub(super) struct ExtractedInventory {
 }
 
 /// Aggregated outcomes and worker handovers produced by parallel scan shards.
-pub(super) struct ScanShardOutputs<S: ryo_table::worker_tables::interface::WorkerTablesServicePort>
-{
+pub(super) struct ScanShardOutputs<S: WorkerTablesServicePort> {
     /// All per-file outcomes sorted by file index.
     pub(super) file_outcomes: Vec<FileOutcomes<S>>,
     /// Sealed worker handovers for cross-file evaluation.
@@ -628,14 +629,11 @@ pub(super) struct ScanShardOutputs<S: ryo_table::worker_tables::interface::Worke
 }
 
 /// Per-file and cross-file execution outputs decoded into a slot [`QueryReport`].
-pub(super) struct ExecutedSlotOutputs<
-    'a,
-    S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
-> {
+pub(super) struct ExecutedSlotOutputs<'a, S: WorkerTablesServicePort> {
     /// Ordered per-file outcomes from parallel scan shards.
     pub(super) file_outcomes: &'a [FileOutcomes<S>],
     /// Closed cross-file rule answers produced by the cross-file phase.
-    pub(super) closed_answers: &'a [ryo_engine::CrossFileAnswer<S>],
+    pub(super) closed_answers: &'a [CrossFileAnswer<S>],
     /// Worker-time read failures observed when reading deferred disk files.
     pub(super) worker_failures: &'a BTreeMap<FileIndex, HeldReadFailure>,
 }
@@ -649,8 +647,7 @@ pub(super) struct WorkerScanFailure {
 }
 
 /// Output of one worker batch: file outcomes, sealed handover, scan counters, and open counters.
-pub(super) struct ShardWorkerResult<S: ryo_table::worker_tables::interface::WorkerTablesServicePort>
-{
+pub(super) struct ShardWorkerResult<S: WorkerTablesServicePort> {
     /// Earliest failed scan in this worker batch. A failure invalidates the slot.
     pub(super) scan_failure: Option<WorkerScanFailure>,
     /// Per-file outcomes collected by this worker.

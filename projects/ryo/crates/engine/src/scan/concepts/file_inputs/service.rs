@@ -1,14 +1,11 @@
 //! Whole catalog relation filling (`fill_catalog_relation`), `FileFactCache` / `WordSlice`
 //! operations, and `ScreenFile`, `PlanInputs`, and `Resources` implementations over
 //! `FileInputs` and `FileResources`.
-
 use super::types::{
     CatalogFillRequest, FileFactCache, FileInputs, FileResources, FillTiming, LazyFillState,
     RelationCoverage, RelationSlot, RunWordsView, WordSlice,
 };
-use crate::scan::concepts::demand::service::{
-    full_columns, resolve_whole_demand, safe_whole_demand,
-};
+use crate::scan::concepts::demand::service as demand;
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::fact_access::types::StepRenderer;
 use crate::scan::concepts::file_relations::service::RelationWords;
@@ -16,7 +13,7 @@ use crate::scan::concepts::file_relations::types::{CatalogFillMeta, FillWordStat
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::constants::EMPTY_BYTES;
 use crate::scan::errors::{FileRefusal, PartialCause};
-use crate::scan::types::FileLanguage;
+use crate::scan::types::{FileLanguage, ScanPoint};
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, RowsKnown, ScreenWord,
@@ -33,28 +30,26 @@ use ryo_operators::{
 use ryo_plan::lower::types::BindingNumber;
 use ryo_plan::partition::types::{CrossingBound, RuleCut};
 use ryo_programs::InputSource;
-use ryo_relations::{
-    catalog::types::{Expansions, FactForm, NodeExtent, Relation, RowScope, TreeReading},
-    description::types::RelationName,
-    row_writer::types::Missing,
-    terms::types::AbsenceCause,
+use ryo_relations::catalog::types::{
+    Expansions, FactForm, NodeExtent, Relation, RowScope, TreeReading,
 };
-use ryo_symbols::{
-    intern::types::Dictionary,
-    lookup::types::{TextBytes, TextId, TextLookup},
-};
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, Count, DirectSlice, RowCount, RowNumber},
-    },
-    table_columns::interface::TableColumnsServicePort as _,
-    table_write::interface::TableWriteServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
-use ryo_tree::tree_read::types::FileColumns;
+use ryo_relations::description::types::RelationName;
+use ryo_relations::row_writer::types::Missing;
+use ryo_relations::terms::types::AbsenceCause;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::fill_writer::interface::FillWriterServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, Count, DirectSlice, RowCount, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
+use ryo_tree::tree_read::types::{FileColumns, KindsPresent, Presence};
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::Path;
@@ -162,15 +157,15 @@ impl<S: Tables> FileFactCache<S> {
         &self,
         relation: Relation,
         out: &mut Vec<PartialRead>,
-    ) -> ryo_tree::tree_read::types::Presence {
+    ) -> Presence {
         if self.coverage(relation) != RelationCoverage::Partial {
-            return ryo_tree::tree_read::types::Presence::Absent;
+            return Presence::Absent;
         }
-        let mut added = ryo_tree::tree_read::types::Presence::Absent;
+        let mut added = Presence::Absent;
         for item in self.partials.borrow().iter() {
             if item.catalog_relation() == Some(relation) && !out.contains(item) {
                 out.push(item.clone());
-                added = ryo_tree::tree_read::types::Presence::Present;
+                added = Presence::Present;
             }
         }
         added
@@ -223,9 +218,9 @@ impl<
     S: Tables,
     F: FactAccess,
     I: Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    Tab: ryo_table::table::interface::TableServicePort,
-    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
 > ScreenFile for FileInputs<'_, '_, S, F, CatalogWords<D, Tab, Lookup>>
 {
     type Reader<'a>
@@ -241,10 +236,7 @@ impl<
         ByteSlice::from(<&[u8]>::from(self.source))
     }
 
-    fn intersects(
-        &self,
-        kinds: &ryo_tree::tree_read::types::KindsPresent,
-    ) -> ryo_tree::tree_read::types::Presence {
+    fn intersects(&self, kinds: &KindsPresent) -> Presence {
         self.catalog_words.lookup.intersects(self.tree, kinds)
     }
 
@@ -305,7 +297,7 @@ impl<
             let req = CatalogFillRequest {
                 catalog: self.catalog,
                 relation,
-                demand: &full_columns(self.catalog, relation),
+                demand: &demand::full_columns(self.catalog, relation),
                 provider,
                 facts: self.cache,
                 timing: FillTiming::Lazy,
@@ -418,9 +410,9 @@ impl<
     S: Tables,
     F: FactAccess,
     I: Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    Tab: ryo_table::table::interface::TableServicePort,
-    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
 > FileInputs<'_, '_, S, F, CatalogWords<D, Tab, Lookup>>
 {
     /// Borrows the slot for `relation` when it is not recorded as partial.
@@ -456,9 +448,9 @@ impl<
     S: Tables,
     F: FactAccess,
     I: Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    Tab: ryo_table::table::interface::TableServicePort,
-    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
 > PlanInputs<S> for FileInputs<'_, '_, S, F, CatalogWords<D, Tab, Lookup>>
 {
     type TreeReader = Lookup;
@@ -554,7 +546,7 @@ impl<
         let req = CatalogFillRequest {
             catalog: self.catalog,
             relation: rel,
-            demand: &resolve_whole_demand(self.bound, self.catalog, rel, demand),
+            demand: &demand::resolve_whole_demand(self.bound, self.catalog, rel, demand),
             provider,
             facts: self.cache,
             timing: FillTiming::Lazy,
@@ -663,9 +655,7 @@ impl<
     }
 }
 
-impl<'f, D: ryo_symbols::intern::interface::InternServicePort, F: FactAccess> Resources
-    for FileResources<'_, 'f, F, D>
-{
+impl<'f, D: InternServicePort, F: FactAccess> Resources for FileResources<'_, 'f, F, D> {
     type Render<'a>
         = StepRenderer<'a, 'f, F, D>
     where
@@ -742,7 +732,7 @@ impl<I: Instruments> FactCacheReset<I> {
         S: Tables,
     {
         self.instruments
-            .measure(crate::scan::types::ScanPoint::ScanResetFacts.into(), || {
+            .measure(ScanPoint::ScanResetFacts.into(), || {
                 cache.release_all(buffers);
                 *cache = FileFactCache::new(catalog_len);
             });
@@ -757,11 +747,8 @@ pub(crate) struct CatalogWords<D, Tab, Lookup> {
     /// Syntax operations for this file.
     pub(crate) lookup: Lookup,
 }
-impl<
-    D: ryo_symbols::intern::interface::InternServicePort,
-    Tab: ryo_table::table::interface::TableServicePort,
-    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-> CatalogWords<D, Tab, Lookup>
+impl<D: InternServicePort, Tab: TableServicePort, Lookup: TreeLookupServicePort>
+    CatalogWords<D, Tab, Lookup>
 {
     /// Install the selected dictionary operations once.
     pub(crate) fn new(dictionaries: D, table: Tab, lookup: Lookup) -> Self {
@@ -791,16 +778,15 @@ impl<
             let _set = slot_cell.set(RelationSlot::Refused(refusal.clone()));
             Err(refusal)
         };
-        let validated =
-            match ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler) {
-                Ok(slot) => slot,
-                Err(error) => {
-                    return fail(FileRefusal::Fill {
-                        relation: rel_name,
-                        error,
-                    });
-                }
-            };
+        let validated = match FillWriterServicePort::filled(filler) {
+            Ok(slot) => slot,
+            Err(error) => {
+                return fail(FileRefusal::Fill {
+                    relation: rel_name,
+                    error,
+                });
+            }
+        };
         let file_words = req.provider.file_words.borrow();
         let mut word_cache = req.provider.word_cache.borrow_mut();
         let meta = CatalogFillMeta {
@@ -858,7 +844,7 @@ impl<
         let shape = req.catalog.shape(req.relation).unwrap_or(&empty_shape);
         let prepared = buffers.writes().prepare(shape);
         let mut filler = buffers.writes().write_filled(&prepared);
-        let safe = safe_whole_demand(req.catalog, req.relation, req.demand);
+        let safe = demand::safe_whole_demand(req.catalog, req.relation, req.demand);
         let answer = req.provider.facts.borrow_mut().fill(
             req.relation,
             &safe,

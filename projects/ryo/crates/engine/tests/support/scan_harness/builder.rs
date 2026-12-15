@@ -1,28 +1,45 @@
 //! Contract-only `ScanService` session runner eliminating repetitive share/open boilerplate.
-
 use crate::fake_store::Store;
-use crate::program_builder::linked_language;
 use crate::recorder::PointLog;
-use crate::scan_builder::{
-    DemoHost, DemoProjectTables, RecordingSink, make_scan_binding, make_scan_file,
-};
-use crate::screen_fixture::{available_offer, demo_fields, demo_kinds, screen_language};
+use crate::scan_builder::{DemoHost, DemoProjectTables, RecordingSink};
 use crate::subject::selection::interface::SelectionServicePort as _;
 use crate::subject::{
-    BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
-    FileLanguage, FileRead, InputReadFailure, JobRules, ProjectNotes, RequestPlace, RowKeeping,
-    ScanInputs, ScanLanguage, ScanLoad, ScanResult, ScanServicePort, ScanTarget,
-    ScreenRequirements, SelectionNumber, SyntaxGate, WorkerState as _,
+    BindingLayout, BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers,
+    FileBytes, FileLanguage, FileRead, FileRefusal, HostSource, HostTables, InputReadFailure,
+    JobRules, ProjectNotes, RequestPlace, RowKeeping, ScanBinding, ScanEnv, ScanInputs,
+    ScanLanguage, ScanLoad, ScanParts, ScanResult, ScanServicePort, ScanTarget, ScreenRequirements,
+    ScreenServicePort, ScreeningPassInputs, SelectionNumber, SyntaxGate, WholeFileOpeners,
+    WorkerState as _,
 };
-use crate::walk_fixture::{DemoFileProject, demo_connection};
-use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
+use crate::walk_fixture::{DemoFileProject, DemoWalkFactory};
+use crate::{program_builder, scan_builder, screen_fixture, walk_fixture};
+use instrumentation::Off;
+use ryo_engine::HostValue;
+use ryo_language::{
+    LanguageNumber, NumberedWalk, ProjectSearchScope, RootPath, SourcePath, SymbolTableService,
+    TypedWalkReader,
+};
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
+use ryo_operators::{
+    CompareService, FunctionItems, HostedNumber, KernelsService, OperatorCatalogService,
+    OperatorFault, OperatorItems, RuleOrdinal, RunService, StopsService,
+};
+use ryo_plan::lower::types::BindingSlice;
 use ryo_programs::Programs;
-use ryo_relations::{catalog::types::Relation, cells::types::FileId};
+use ryo_programs::bind::interface::BindServicePort;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::{CatalogService, TermsService};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::interface::TableServicePort;
-use ryo_table::{table::types::Count, tables::types::WorkerShare};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
+use ryo_table::tables::types::WorkerShare;
 use ryo_tree::trees::interface::TreesServicePort;
+use std::marker::PhantomData;
+use std::sync::Arc;
 
 type HarnessStore = Store;
 
@@ -109,7 +126,7 @@ impl<
         let projects: [DemoProjectTables; 0] = [];
         let mut answers = FileAnswers::default();
         let outcome = self.service.scan(
-            make_scan_file(
+            scan_builder::make_scan_file(
                 FileId::from(file_idx),
                 self.paths[usize::try_from(file_idx).unwrap_or(0_usize)],
                 language,
@@ -161,16 +178,16 @@ pub(crate) fn with_scan_worker<F, S>(
 {
     let (reqs, conn) = (
         ScreenRequirements::for_programs(spec.programs),
-        demo_connection("alpha", log.clone()),
+        walk_fixture::demo_connection("alpha", log.clone()),
     );
-    let linked = linked_language("alpha", &KIND_NAMES, spec.supplied_relations);
+    let linked = program_builder::linked_language("alpha", &KIND_NAMES, spec.supplied_relations);
     let offers: Vec<_> = spec
         .offered_relations
         .iter()
-        .map(|&rel| available_offer(rel))
+        .map(|&rel| screen_fixture::available_offer(rel))
         .collect();
-    let (kinds, fields) = (demo_kinds(), demo_fields());
-    let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
+    let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
+    let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let languages = [ScanLanguage {
         connection: &conn,
         linked: &linked,
@@ -181,7 +198,7 @@ pub(crate) fn with_scan_worker<F, S>(
         requirements: &reqs,
     }];
     let bindings: Vec<_> = (0..spec.rule_count)
-        .map(|idx| make_scan_binding(u32::try_from(idx).unwrap_or(0_u32)))
+        .map(|idx| scan_builder::make_scan_binding(u32::try_from(idx).unwrap_or(0_u32)))
         .collect();
     let places: Vec<BindingPlace> = (0..spec.rule_count)
         .map(|idx| BindingPlace(Count::from(idx)))
@@ -228,65 +245,41 @@ pub(crate) fn with_scan_worker<F, S>(
 
 /// Host-table double serving >300 interned `Symbol` entries for dictionary-alignment testing.
 pub(crate) struct LargeTextHost {
-    shapes: [ryo_table::table::schema::Shape; 1],
+    shapes: [Shape; 1],
     entries: Vec<String>,
 }
 
-impl crate::subject::HostTables for LargeTextHost {
-    fn shapes(&self) -> &[ryo_table::table::schema::Shape] {
+impl HostTables for LargeTextHost {
+    fn shapes(&self) -> &[Shape] {
         &self.shapes
     }
     fn columns(
         &self,
-        relation: ryo_operators::HostedNumber,
-    ) -> Result<
-        impl Iterator<Item = impl ExactSizeIterator<Item = ryo_engine::HostValue<'_>>>,
-        crate::subject::FileRefusal,
-    > {
-        if relation != ryo_operators::HostedNumber::from(0_u32) {
-            return Err(crate::subject::FileRefusal::Operator(
-                ryo_operators::OperatorFault::MissingInput,
-            ));
+        relation: HostedNumber,
+    ) -> Result<impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'_>>>, FileRefusal>
+    {
+        if relation != HostedNumber::from(0_u32) {
+            return Err(FileRefusal::Operator(OperatorFault::MissingInput));
         }
         Ok(std::iter::once(self.entries.iter().map(|entry| {
-            ryo_engine::HostValue::Text(ryo_symbols::lookup::types::TextBytes::from(
-                entry.as_bytes(),
-            ))
+            HostValue::Text(TextBytes::from(entry.as_bytes()))
         })))
     }
 }
 
 /// Numbered language reader used by the large-host fixture.
-type HostWalk<D, T> = ryo_language::NumberedWalk<
-    crate::walk_fixture::DemoWalkFactory<instrumentation::Off, D>,
-    instrumentation::Off,
-    D,
-    ryo_language::SymbolTableService,
-    T,
->;
+type HostWalk<D, T> = NumberedWalk<DemoWalkFactory<Off, D>, Off, D, SymbolTableService, T>;
 
 /// Opener for large text scans.
-pub(crate) struct HostOpeners<
-    T: TreesServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
-> {
-    walk: std::sync::Arc<HostWalk<D, T>>,
+pub(crate) struct HostOpeners<T: TreesServicePort, D: InternServicePort<Instruments = Off>> {
+    walk: Arc<HostWalk<D, T>>,
 }
 
-impl<
-    T: TreesServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
-> crate::subject::WholeFileOpeners for HostOpeners<T, D>
+impl<T: TreesServicePort, D: InternServicePort<Instruments = Off>> WholeFileOpeners
+    for HostOpeners<T, D>
 {
-    type Instruments = instrumentation::Off;
-    type Reader<'s> = ryo_language::TypedWalkReader<
-        's,
-        crate::walk_fixture::DemoWalkFactory<instrumentation::Off, D>,
-        instrumentation::Off,
-        D,
-        ryo_language::SymbolTableService,
-        T,
-    >;
+    type Instruments = Off;
+    type Reader<'s> = TypedWalkReader<'s, DemoWalkFactory<Off, D>, Off, D, SymbolTableService, T>;
 
     fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
         self.walk.open_typed()
@@ -294,48 +287,37 @@ impl<
 }
 
 /// `ScanEnv` wired to [`LargeTextHost`].
-struct HostScanEnv<S, Prefix, D, T, A, B>(std::marker::PhantomData<(S, Prefix, D, T, A, B)>);
+struct HostScanEnv<S, Prefix, D, T, A, B>(PhantomData<(S, Prefix, D, T, A, B)>);
 impl<
     T: TreesServicePort,
     A: TableServicePort + 'static,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
+    D: InternServicePort<Instruments = Off>,
     Prefix: PrefixServicePort,
-    B: ryo_programs::bind::interface::BindServicePort,
-    S: crate::subject::ScreenServicePort + 'static,
-> crate::subject::ScanEnv for HostScanEnv<S, Prefix, D, T, A, B>
+    B: BindServicePort,
+    S: ScreenServicePort + 'static,
+> ScanEnv for HostScanEnv<S, Prefix, D, T, A, B>
 {
     type Host = LargeTextHost;
     type Project = DemoProjectTables;
     type Stores = Store;
     type Locate = T::Locate;
     type Openers = HostOpeners<T, D>;
-    type Run = ryo_operators::RunService<
-        ryo_operators::KernelsService<
-            ryo_operators::CompareService<instrumentation::Off>,
-            instrumentation::Off,
-            D,
-        >,
-        ryo_operators::StopsService<instrumentation::Off, Prefix>,
-        instrumentation::Off,
-    >;
+    type Run =
+        RunService<KernelsService<CompareService<Off>, Off, D>, StopsService<Off, Prefix>, Off>;
     type Bind = B;
     type PrepareScreens = S;
-    type Catalog = ryo_relations::CatalogService;
-    type Terms = ryo_relations::TermsService;
-    type Operators = ryo_operators::OperatorCatalogService<instrumentation::Off>;
-    type Symbols = ryo_language::SymbolTableService;
-    type Instruments = instrumentation::Off;
+    type Catalog = CatalogService;
+    type Terms = TermsService;
+    type Operators = OperatorCatalogService<Off>;
+    type Symbols = SymbolTableService;
+    type Instruments = Off;
     type Trees = T;
     type Table = A;
     type Dictionaries = D;
 }
 
 /// Builds a 320-entry `LargeTextHost` and its 1-column `Symbol` shape.
-pub(crate) fn build_large_text_host() -> (ryo_table::table::schema::Shape, LargeTextHost) {
-    use ryo_table::table::{
-        schema::Shape,
-        types::{CellKind, ColumnName, ShapeColumn},
-    };
+pub(crate) fn build_large_text_host() -> (Shape, LargeTextHost) {
     let host_shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("entry".to_owned()),
         kind: CellKind::Symbol,
@@ -352,23 +334,11 @@ pub(crate) fn build_large_text_host() -> (ryo_table::table::schema::Shape, Large
 
 /// Builds a `ScanService<HostScanEnv>` wired to `DemoWalkFactory`.
 pub(crate) fn build_host_scan_service() -> impl ScanServicePort<
-    Instruments = instrumentation::Off,
+    Instruments = Off,
     Host = LargeTextHost,
     Project = DemoProjectTables,
     Store = Store,
 > {
-    use crate::program_builder::bind_with;
-    use crate::screen_fixture::screen_with;
-    use crate::subject::{ScanParts, ScreeningPassInputs};
-    use crate::walk_fixture::DemoWalkFactory;
-    use instrumentation::Off;
-    use ryo_language::{NumberedWalk, SymbolTableService};
-    use ryo_operators::{
-        CompareService, KernelsService, OperatorCatalogService, RunService, StopsService,
-    };
-    use ryo_relations::{CatalogService, TermsService};
-    use std::sync::Arc;
-
     let table = crate::fake_store::table(Off);
     let trees = ryo_tree::factory::new(Off, table.clone().row_lookup());
     crate::subject::factory::new(ScanParts::<HostScanEnv<_, _, _, _, _, _>, _> {
@@ -376,7 +346,7 @@ pub(crate) fn build_host_scan_service() -> impl ScanServicePort<
         table: table.clone(),
         dictionaries: ryo_symbols::factory::new(Off),
         pass: crate::subject::factory::new(ScreeningPassInputs {
-            screen: screen_with(Off, ryo_symbols::factory::new(Off)),
+            screen: screen_fixture::screen_with(Off, ryo_symbols::factory::new(Off)),
             symbols: SymbolTableService,
             dictionaries: ryo_symbols::factory::new(Off),
             table,
@@ -386,29 +356,29 @@ pub(crate) fn build_host_scan_service() -> impl ScanServicePort<
         .screening_pass(),
         run: RunService::new(
             KernelsService::new(
-                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-                CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                &OperatorCatalogService::new(OperatorItems::all(), Off),
+                CompareService::new(FunctionItems::all(), Off),
                 ryo_symbols::factory::new(Off),
                 Off,
             ),
             StopsService::new(
-                ryo_operators::FunctionItems::all(),
+                FunctionItems::all(),
                 ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
                 Off,
             ),
             Off,
         ),
         stores: Store::default(),
-        bind: bind_with(
+        bind: program_builder::bind_with(
             Off,
             ryo_symbols::factory::new(Off),
             ryo_symbols::factory::new(Off),
         ),
-        prepare_screens: screen_with(Off, ryo_symbols::factory::new(Off)),
+        prepare_screens: screen_fixture::screen_with(Off, ryo_symbols::factory::new(Off)),
         locate: trees.locate(),
         catalog: CatalogService,
         terms: TermsService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        operators: OperatorCatalogService::new(OperatorItems::all(), Off),
         symbols: SymbolTableService,
         openers: HostOpeners {
             walk: Arc::new(
@@ -428,18 +398,16 @@ pub(crate) fn build_host_scan_service() -> impl ScanServicePort<
 }
 
 /// Builds a `ScanBinding` referencing hosted supplier 0, table 0.
-pub(crate) fn make_hosted_scan_binding(load: usize, rule: u32) -> crate::subject::ScanBinding {
-    use ryo_operators::{HostedNumber, RuleOrdinal};
-    use ryo_plan::lower::types::BindingSlice;
-    crate::subject::ScanBinding {
+pub(crate) fn make_hosted_scan_binding(load: usize, rule: u32) -> ScanBinding {
+    ScanBinding {
         load: Count::from(load),
         rule: RuleOrdinal::from(rule),
         slice: BindingSlice::Ordinary,
-        hosted: Box::new([crate::subject::HostSource {
+        hosted: Box::new([HostSource {
             supplier: Count::from(0_usize),
             table: HostedNumber::from(0_u32),
         }]),
-        layout: crate::subject::BindingLayout::NoneNeeded,
+        layout: BindingLayout::NoneNeeded,
         given: Box::new([]),
     }
 }

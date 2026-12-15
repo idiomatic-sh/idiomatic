@@ -1,8 +1,8 @@
 //! Disk-backed `CorpusOutboundPort` adapter using `ignore::WalkBuilder` and single-`fstat` reads.
-
 use super::constants::{
     CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR, EXACT_SKIP_PREFIX, GIT_DIRECTORY,
-    NON_UTF8_PATH_MESSAGE, NOT_REGULAR_FILE_MESSAGE, PATH_ESCAPES_ROOT_MESSAGE,
+    NANOS_PER_SECOND, NON_UTF8_PATH_MESSAGE, NOT_REGULAR_FILE_MESSAGE, PATH_ESCAPES_ROOT_MESSAGE,
+    POSIX_EXEC_MASK,
 };
 use super::types::{
     DescentDecision, ObservedEntriesCache, ObservedEntriesState, ReadStability,
@@ -17,17 +17,19 @@ use crate::outbound::corpus::types::{
     CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
     CorpusOutcome, CorpusPoint, DeviceNumber, DiskMode, EntryIndex, FileExecutable, FileIdentity,
     FileOrigin, FileSize, FileStat, FileVersion, InodeNumber, Nanoseconds, ObservationStatus,
-    OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes, ReadFailure, ReadOutcome, RootState,
-    SkippedDirectories, Stamp, StampedEntry, StatOutcome,
+    OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes, PermissionBits, ReadFailure, ReadOutcome,
+    RootState, SkippedDirectories, Stamp, StampedEntry, StatOutcome,
 };
-use ignore::{WalkBuilder, WalkState};
+use ignore::{DirEntry, Error, WalkBuilder, WalkState};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::{FilePath, ObservedEntryState, RootPath};
 use std::borrow::Borrow;
 use std::fs::{File, Metadata};
-use std::io::{ErrorKind, Read as _};
+use std::io::{Error as IoError, ErrorKind, Read};
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Component, MAIN_SEPARATOR, Path, PathBuf};
+use std::sync::mpsc::Sender;
 use std::sync::{MutexGuard, PoisonError, mpsc};
 use std::time::UNIX_EPOCH;
 
@@ -131,33 +133,33 @@ fn diagnostic_path(path: &Path, root: &Path) -> FilePath {
 /// Extracts per-entry unreadable records from an [`ignore::Error`], flattening soft `Partial`
 /// ignore-file errors so one unreadable directory or malformed `.gitignore` never aborts the walk.
 fn collect_walk_errors(
-    error: &ignore::Error,
+    error: &Error,
     root: &Path,
     inherited_path: Option<&Path>,
     out: &mut Vec<UnreadableWalkEntry>,
 ) {
     match error {
-        ignore::Error::Partial(errors) => {
+        Error::Partial(errors) => {
             for inner in errors {
                 collect_walk_errors(inner, root, inherited_path, out);
             }
         }
-        ignore::Error::WithPath { path, err } => {
+        Error::WithPath { path, err } => {
             collect_walk_errors(err, root, Some(path.as_path()), out);
         }
-        ignore::Error::WithDepth { err, .. } | ignore::Error::WithLineNumber { err, .. } => {
+        Error::WithDepth { err, .. } | Error::WithLineNumber { err, .. } => {
             collect_walk_errors(err, root, inherited_path, out);
         }
-        ignore::Error::Loop { child, .. } => {
+        Error::Loop { child, .. } => {
             out.push(UnreadableWalkEntry {
                 path: diagnostic_path(child.as_path(), root),
                 reason: ReadFailure::from(error.to_string()),
             });
         }
-        ignore::Error::Io(_)
-        | ignore::Error::Glob { .. }
-        | ignore::Error::UnrecognizedFileType(_)
-        | ignore::Error::InvalidDefinition => {
+        Error::Io(_)
+        | Error::Glob { .. }
+        | Error::UnrecognizedFileType(_)
+        | Error::InvalidDefinition => {
             let entry_path = inherited_path.map_or_else(
                 || FilePath::from(root.to_str().unwrap_or_default().to_owned()),
                 |path| diagnostic_path(path, root),
@@ -194,9 +196,6 @@ fn modified_nanos(meta: &Metadata) -> Nanoseconds {
 /// Extracts POSIX executable permission state on Unix hosts.
 #[cfg(unix)]
 fn executable_permission(meta: &Metadata) -> FileExecutable {
-    use super::constants::POSIX_EXEC_MASK;
-    use std::os::unix::fs::PermissionsExt as _;
-
     if meta.permissions().mode() & POSIX_EXEC_MASK != 0_u32 {
         FileExecutable::PosixExecutable
     } else {
@@ -213,10 +212,6 @@ fn executable_permission(_meta: &Metadata) -> FileExecutable {
 /// Builds a disk [`Stamp`] from one filesystem [`Metadata`] snapshot on Unix hosts.
 #[cfg(unix)]
 fn disk_stamp(meta: &Metadata) -> Stamp {
-    use super::constants::NANOS_PER_SECOND;
-    use crate::outbound::corpus::types::PermissionBits;
-    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-
     let ctime_sec = u64::try_from(meta.ctime()).unwrap_or(0_u64);
     let ctime_ns = u64::try_from(meta.ctime_nsec()).unwrap_or(0_u64);
     let changed = Nanoseconds::from(
@@ -258,11 +253,7 @@ fn disk_stamp(meta: &Metadata) -> Stamp {
 }
 
 /// Returns whether `entry` is excluded by the `.git` rule or `skipped`.
-fn should_descend(
-    entry: &ignore::DirEntry,
-    base: &Path,
-    skipped: &SkippedDirectories,
-) -> DescentDecision {
+fn should_descend(entry: &DirEntry, base: &Path, skipped: &SkippedDirectories) -> DescentDecision {
     let name = entry.file_name();
     if name == GIT_DIRECTORY {
         return DescentDecision::Skip;
@@ -288,7 +279,7 @@ fn should_descend(
 }
 
 /// Sends every flattened per-entry error from `error` down `tx`.
-fn send_walk_errors(error: &ignore::Error, root: &Path, tx: &mpsc::Sender<WalkItem>) -> WalkState {
+fn send_walk_errors(error: &Error, root: &Path, tx: &Sender<WalkItem>) -> WalkState {
     let mut collected = Vec::new();
     collect_walk_errors(error, root, None, &mut collected);
     for entry in collected {
@@ -456,7 +447,7 @@ fn probe_disk_entry(root: &RootPath, path: &Path) -> ObservedEntryState {
 }
 
 /// Maps a filesystem `io::Error` on `path` into [`CorpusError::Missing`] or `Unreadable`.
-fn io_path_error(path: &FilePath, error: &std::io::Error) -> CorpusError {
+fn io_path_error(path: &FilePath, error: &IoError) -> CorpusError {
     let reason = ReadFailure::from(error.to_string());
     if error.kind() == ErrorKind::NotFound {
         CorpusError::Missing {
@@ -514,7 +505,7 @@ fn read_disk_file(
     let file = File::open(&full).map_err(|error| io_path_error(path, &error))?;
     let mut bytes = Vec::new();
     let cap = MAX_READ_FILE_BYTES.saturating_add(1_u64);
-    let _read_len: usize = std::io::Read::take(&file, cap)
+    let _read_len: usize = Read::take(&file, cap)
         .read_to_end(&mut bytes)
         .map_err(|error| unreadable_error(path, ReadFailure::from(error.to_string())))?;
     let observed_len = FileSize::from(u64::try_from(bytes.len()).unwrap_or(u64::MAX));

@@ -1,24 +1,21 @@
 //! Disk I/O, binary build identification, atomic `.ryopack` writes, and bounded mtime eviction.
-
 use super::constants::{
     MAX_CACHED_PACKS, MAX_PACK_FILE_BYTES, PACK_FILE_EXTENSION, PACK_TEMP_PREFIX, PACK_TEMP_SUFFIX,
-    PACKS_SUBDIR,
+    PACKS_SUBDIR, SHARED_PACK_FILE_MODE,
 };
 use super::types::{EncodedPack, PackFileName, PackFrameBytes, PackGroupKey};
 use crate::outbound::load::types::{PackBuild, PackBuildIdentity, PackCacheDirectory};
-use object::Object as _;
-use std::fs::{File, create_dir_all, read, read_dir, remove_file};
-use std::io::{Error, ErrorKind, Read as _, Write as _};
+use object::{File as ObjectFile, Object as _};
+use std::fs;
+use std::fs::{File, Permissions};
+use std::io::{Error, ErrorKind, Read as _, Result as IoResult, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use tempfile::Builder;
 
 /// Applies shared-readable POSIX file mode (`0o644`) to `builder` on Unix hosts.
 #[cfg(unix)]
 fn apply_shared_permissions(builder: &mut Builder<'_, '_>) {
-    use super::constants::SHARED_PACK_FILE_MODE;
-    use std::fs::Permissions;
-    use std::os::unix::fs::PermissionsExt as _;
-
     let _: &mut Builder<'_, '_> =
         builder.permissions(Permissions::from_mode(SHARED_PACK_FILE_MODE));
 }
@@ -55,11 +52,11 @@ fn running_pack_build() -> Option<PackBuildIdentity> {
         Ok(path) => path,
         Err(_err) => return None,
     };
-    let exe_bytes = match read(&exe_path) {
+    let exe_bytes = match fs::read(&exe_path) {
         Ok(bytes) => bytes,
         Err(_err) => return None,
     };
-    let digest = match object::File::parse(exe_bytes.as_slice()) {
+    let digest = match ObjectFile::parse(exe_bytes.as_slice()) {
         Ok(parsed) => match parsed.build_id() {
             Ok(Some(build_id)) => blake3::hash(build_id),
             Ok(None) | Err(_) => blake3::hash(&exe_bytes),
@@ -85,7 +82,7 @@ pub(super) fn pack_file_path(directory: &PackCacheDirectory, key: PackGroupKey) 
 pub(super) fn read_pack_bytes(
     directory: &PackCacheDirectory,
     key: PackGroupKey,
-) -> std::io::Result<EncodedPack> {
+) -> IoResult<EncodedPack> {
     let file = File::open(pack_file_path(directory, key))?;
     let meta = file.metadata()?;
     if meta.len() > MAX_PACK_FILE_BYTES {
@@ -104,7 +101,7 @@ pub(super) fn read_pack_bytes(
 
 /// Best-effort removal of a corrupt `.ryopack` file when recompilation cannot overwrite it.
 pub(super) fn remove_pack_file(directory: &PackCacheDirectory, key: PackGroupKey) {
-    drop(remove_file(pack_file_path(directory, key)));
+    drop(fs::remove_file(pack_file_path(directory, key)));
 }
 
 /// Atomically persists `frame` to `<cache_dir>/packs/<key_hex>.ryopack` and prunes old entries.
@@ -117,7 +114,7 @@ pub(super) fn write_pack_atomic(
     frame: PackFrameBytes<'_>,
 ) {
     let dir = packs_dir(directory);
-    if create_dir_all(&dir).is_err() {
+    if fs::create_dir_all(&dir).is_err() {
         return;
     }
 
@@ -144,7 +141,7 @@ pub(super) fn write_pack_atomic(
 
 /// Evicts the oldest `.ryopack` files in `dir` whenever count exceeds [`MAX_CACHED_PACKS`].
 fn prune_old_packs(dir: &Path, keep: &Path) {
-    let Ok(entries) = read_dir(dir) else {
+    let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     let mut packs = Vec::new();
@@ -178,6 +175,6 @@ fn prune_old_packs(dir: &Path, keep: &Path) {
             .then_with(|| right.1.cmp(&left.1))
     });
     for (_, stale_path) in packs.into_iter().skip(MAX_CACHED_PACKS) {
-        drop(remove_file(stale_path));
+        drop(fs::remove_file(stale_path));
     }
 }

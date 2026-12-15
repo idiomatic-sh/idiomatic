@@ -1,5 +1,4 @@
 //! Shared per-file fact cache, `WordSlice`, `FileInputs`, and `FileResources`.
-
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, NamedEntry, WordTranslationCache,
@@ -11,14 +10,13 @@ use crate::screen::types::{Completeness, ParseRecovery};
 use ryo_language::SourcePath;
 use ryo_operators::{Demand, FieldWords, FileBuffers, TextCarriage};
 use ryo_programs::BoundPrograms;
-use ryo_relations::{
-    catalog::types::Relation, cells::types::FileId, description::types::LanguageName,
-};
-use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
-use ryo_table::{
-    table::types::{CellWord, ReservedWords},
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::LanguageName;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_table::table::types::{CellWord, ReservedWords};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::FileColumns;
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
@@ -71,7 +69,7 @@ pub(crate) enum RunWordsView<'a> {
     /// Immutable borrow when lazy fills are disabled (contents pass / no-lend).
     Borrowed(&'a Dictionary),
     /// Frozen base read independently of the mutable run suffix.
-    Frozen(&'a ryo_symbols::lookup::types::FrozenDictionary),
+    Frozen(&'a FrozenDictionary),
     /// Interior-mutable borrow shared with lazy fills triggered during `ScreenFile::facts`.
     Lazy(&'a RefCell<&'a mut Dictionary>),
 }

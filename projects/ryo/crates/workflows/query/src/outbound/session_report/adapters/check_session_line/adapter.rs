@@ -1,6 +1,6 @@
 //! Bounded-history `CHECK_SESSION live` implementation of [`SessionReportOutboundPort`].
-
-use super::connection::{CheckSessionLineConnection, push_tally};
+use super::connection;
+use super::connection::CheckSessionLineConnection;
 use super::types::TallyBuffer;
 use crate::outbound::session_report::interface::SessionReportOutboundPort;
 use crate::outbound::session_report::types::{
@@ -33,7 +33,7 @@ impl<I> SessionReportCheckSessionLineAdapter<I> {
 impl<I: Instruments> SessionReportOutboundPort for SessionReportCheckSessionLineAdapter<I> {
     fn round(&self, tally: &RoundTally) {
         let start = self.instruments.enter(SessionReportPoint::Round.into());
-        push_tally(&self.buffer, tally);
+        connection::push_tally(&self.buffer, tally);
         self.instruments.outcome(
             SessionReportPoint::Round.into(),
             SessionReportOutcome::Recorded.into(),

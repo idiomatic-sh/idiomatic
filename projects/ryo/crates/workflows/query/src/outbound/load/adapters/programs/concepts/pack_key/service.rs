@@ -1,23 +1,23 @@
 //! Canonical `blake3` hashing of `(BuildIdentity, LoadGroup)` into a 32-byte [`PackGroupKey`].
-
 use super::super::super::constants::{V1_FRAME, V1_PAYLOAD, VERSIONED_KEY_PREFIX};
 use super::super::super::types::{PackGroupKey, PackVersion};
 use super::super::operator_codec::service::PackRelations;
 use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdentity};
+use blake3::{Hash, Hasher};
+use instrumentation::Instruments;
 use ryo_operators::{PlanConstant, PlanNumber};
 use ryo_plan::lower::types::{ContextObservation, ContextTable, RuleRole};
 use ryo_programs::{LinkedLanguage, Parameter, Supply};
+use ryo_relations::catalog::interface::Catalog;
 use ryo_relations::description::types::{HostKind, HostedRelation};
 use ryo_ryoql::RuleText;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, Count},
-};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, Count};
 
 /// Derive the address a persisted group must match on both reads and writes.
 pub(in crate::outbound::load) trait PackKey: Send + Sync {
     /// The same measurement kit type as the load adapter.
-    type Instruments: instrumentation::Instruments;
+    type Instruments: Instruments;
 
     /// Hash the build identity and every input affecting compilation of this group.
     #[must_use = "use the computed key to address and verify the pack"]
@@ -38,24 +38,24 @@ struct KeyTag(u8);
 struct KeyText<'a>(&'a str);
 
 /// Hash a [`Count`] length as an 8-byte little-endian integer.
-fn hash_len(hasher: &mut blake3::Hasher, len: Count) {
+fn hash_len(hasher: &mut Hasher, len: Count) {
     let encoded = u64::try_from(usize::from(len)).unwrap_or(u64::MAX);
     let _hasher = hasher.update(&encoded.to_le_bytes());
 }
 
 /// Hash a length-prefixed UTF-8 string slice.
-fn hash_str(hasher: &mut blake3::Hasher, text: KeyText<'_>) {
+fn hash_str(hasher: &mut Hasher, text: KeyText<'_>) {
     hash_len(hasher, Count::from(text.0.len()));
     let _hasher = hasher.update(text.0.as_bytes());
 }
 
 /// Hash a single-byte discriminator tag.
-fn hash_tag(hasher: &mut blake3::Hasher, tag: KeyTag) {
+fn hash_tag(hasher: &mut Hasher, tag: KeyTag) {
     let _hasher = hasher.update(&[tag.0]);
 }
 
 /// Hash a [`CellKind`] discriminator.
-fn hash_cell_kind(hasher: &mut blake3::Hasher, kind: CellKind) {
+fn hash_cell_kind(hasher: &mut Hasher, kind: CellKind) {
     let tag = match kind {
         CellKind::Node => 0_u8,
         CellKind::Symbol => 1_u8,
@@ -68,7 +68,7 @@ fn hash_cell_kind(hasher: &mut blake3::Hasher, kind: CellKind) {
 }
 
 /// Hash every column name and cell kind of `shape`.
-fn hash_shape(hasher: &mut blake3::Hasher, shape: &Shape) {
+fn hash_shape(hasher: &mut Hasher, shape: &Shape) {
     let cols = Shape::as_ref(shape);
     hash_len(hasher, Count::from(cols.len()));
     for col in cols {
@@ -78,7 +78,7 @@ fn hash_shape(hasher: &mut blake3::Hasher, shape: &Shape) {
 }
 
 /// Recursively hash a [`PlanConstant`] preserving exact numeric bits and map entry order.
-fn hash_constant(hasher: &mut blake3::Hasher, value: &PlanConstant) {
+fn hash_constant(hasher: &mut Hasher, value: &PlanConstant) {
     match value {
         PlanConstant::Text(lit) => {
             hash_tag(hasher, KeyTag(0_u8));
@@ -112,13 +112,13 @@ fn hash_constant(hasher: &mut blake3::Hasher, value: &PlanConstant) {
 }
 
 /// Hash one [`Parameter`].
-fn hash_parameter(hasher: &mut blake3::Hasher, param: &Parameter) {
+fn hash_parameter(hasher: &mut Hasher, param: &Parameter) {
     hash_str(hasher, KeyText(param.name.as_ref()));
     hash_constant(hasher, &param.value);
 }
 
 /// Hash one [`ContextObservation`].
-fn hash_observation(hasher: &mut blake3::Hasher, obs: &ContextObservation) {
+fn hash_observation(hasher: &mut Hasher, obs: &ContextObservation) {
     let obs_name: &str = ryo_ryoql::check::service::observation_name_text(&obs.name).into();
     hash_str(hasher, KeyText(obs_name));
     hash_len(hasher, Count::from(obs.columns.len()));
@@ -135,7 +135,7 @@ fn hash_observation(hasher: &mut blake3::Hasher, obs: &ContextObservation) {
 }
 
 /// Hash one [`ContextTable`].
-fn hash_table(hasher: &mut blake3::Hasher, table: &ContextTable) {
+fn hash_table(hasher: &mut Hasher, table: &ContextTable) {
     hash_str(hasher, KeyText(table.relation.as_ref()));
     hash_len(hasher, Count::from(table.columns.len()));
     for col in &table.columns {
@@ -151,7 +151,7 @@ fn hash_table(hasher: &mut blake3::Hasher, table: &ContextTable) {
 }
 
 /// Hash every field of one [`LoadRule`].
-fn hash_rule(hasher: &mut blake3::Hasher, rule: &LoadRule<'_>) {
+fn hash_rule(hasher: &mut Hasher, rule: &LoadRule<'_>) {
     let rule_name = rule.rule.to_string();
     hash_str(hasher, KeyText(rule_name.as_str()));
     let role_tag = match rule.role {
@@ -183,7 +183,7 @@ fn hash_rule(hasher: &mut blake3::Hasher, rule: &LoadRule<'_>) {
 }
 
 /// Hash every module document and rule in one [`LoadPack`].
-fn hash_pack(hasher: &mut blake3::Hasher, pack: &LoadPack<'_>) {
+fn hash_pack(hasher: &mut Hasher, pack: &LoadPack<'_>) {
     let sources: Vec<_> = ryo_ryoql::ryo_ql_syntax::service::sources(pack.modules).collect();
     hash_len(hasher, Count::from(sources.len()));
     for source in sources {
@@ -202,7 +202,7 @@ fn hash_pack(hasher: &mut blake3::Hasher, pack: &LoadPack<'_>) {
 }
 
 /// Hash one [`HostedRelation`].
-fn hash_hosted(hasher: &mut blake3::Hasher, rel: &HostedRelation) {
+fn hash_hosted(hasher: &mut Hasher, rel: &HostedRelation) {
     hash_str(hasher, KeyText(rel.name.as_ref()));
     hash_len(hasher, Count::from(rel.columns.len()));
     for col in &rel.columns {
@@ -224,24 +224,19 @@ pub(in crate::outbound::load) struct PackKeyService<C, V, I> {
     /// Closed catalog defining the original persistent identities.
     canonical: V,
     /// Only non-v1 catalogs require an additional address discriminator.
-    numbering: Option<blake3::Hash>,
+    numbering: Option<Hash>,
     /// Shared load instrumentation.
     instruments: I,
 }
 
-impl<
-    C: PackRelations,
-    V: ryo_relations::catalog::interface::Catalog,
-    I: instrumentation::Instruments,
-> PackKeyService<C, V, I>
-{
+impl<C: PackRelations, V: Catalog, I: Instruments> PackKeyService<C, V, I> {
     /// Bind the selected relation catalog and recorder when the cache is configured.
     /// The v1 order enumerates every variant of the closed `Relation` enum, even for
     /// groups with no supplies. Extra lookup slots can only alias existing variants.
     /// The decoder rejects aliases by checking the ordinal in both directions.
     #[must_use = "supply the keys to the cached programs adapter"]
     pub(in crate::outbound::load) fn new(catalog: C, canonical: V, instruments: I) -> Self {
-        let mut hash = blake3::Hasher::new();
+        let mut hash = Hasher::new();
         let mut original = true;
         for (index, relation) in canonical.all().iter().enumerate() {
             let ordinal = catalog.ordinal(*relation);
@@ -263,7 +258,7 @@ impl<
     }
 
     /// Hash one [`LinkedLanguage`] (vocabulary, relation supplies, and declared shapes).
-    fn hash_language(&self, hasher: &mut blake3::Hasher, lang: &LinkedLanguage) {
+    fn hash_language(&self, hasher: &mut Hasher, lang: &LinkedLanguage) {
         hash_str(hasher, KeyText(lang.vocabulary.language.as_ref()));
         hash_len(hasher, Count::from(lang.vocabulary.kinds.len()));
         for kind in &lang.vocabulary.kinds {
@@ -304,11 +299,8 @@ impl<
     }
 }
 
-impl<
-    C: PackRelations + Send + Sync,
-    V: ryo_relations::catalog::interface::Catalog + Send + Sync,
-    I: instrumentation::Instruments,
-> PackKey for PackKeyService<C, V, I>
+impl<C: PackRelations + Send + Sync, V: Catalog + Send + Sync, I: Instruments> PackKey
+    for PackKeyService<C, V, I>
 {
     type Instruments = I;
 
@@ -321,7 +313,7 @@ impl<
         self.instruments.measure(
             concat!(module_path!(), stringify!(::compute_group_key)).into(),
             || {
-                let mut hasher = blake3::Hasher::new();
+                let mut hasher = Hasher::new();
                 if version.frame.0 == V1_FRAME
                     && version.payload.0 == V1_PAYLOAD
                     && self.numbering.is_none()

@@ -1,6 +1,5 @@
 // ignore: idiomatic.arch/file-length - Cohesive exact-certificate derivation, column provenance tracing, and rule clause extraction service.
 //! Exact-certificate derivation and catalog-backed column provenance analysis.
-
 use super::interface::{
     BindingRequirementsServicePort, ColumnAnalysisServicePort, ExactRowsServicePort,
     ExactServicePort, ProjectExactServicePort, RelationFactsServicePort, SourceMetadataServicePort,
@@ -11,7 +10,7 @@ use super::types::{
 };
 use crate::screen::concepts::clause_algebra::interface::ClauseAlgebra as _;
 use crate::screen::concepts::clauses::constants::{FIELD_PREFIX, KIND_PREFIX};
-use crate::screen::concepts::clauses::service::{is_wildcard_free, language_offers};
+use crate::screen::concepts::clauses::service as clauses;
 use crate::screen::concepts::clauses::types::{
     CachedRequirementLookup, ClauseBinding, ClauseList, ClauseSpelling, DerivedBindingRequirements,
     DerivedRequirements, InsertionState, RawClause, RuleRequirements, UnsatisfiableFlag,
@@ -29,28 +28,25 @@ use crate::screen::concepts::rule_clauses::interface::{
     RuleClausesServicePort, WordClausesServicePort,
 };
 use crate::screen::types::{
-    ProgramRequirementSlot, ScreenCount, ScreenPoint, ScreenRequirements, ScreenTarget,
-    TargetCacheKey,
+    ExactInputs, ProgramRequirementSlot, ScreenCount, ScreenPoint, ScreenRequirements,
+    ScreenTarget, TargetCacheKey,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{SourceWords, Spelling, WordForm};
+use ryo_language::{SegmentSeparator, SourceWords, Spelling, WordForm};
 use ryo_operators::{
-    BoundSource, ColumnOrigin, Function, Gate, InputNumber, OperatorCatalog, OperatorName,
-    PlanNodeId, PreparedProgram, RowFailure, RuleOrdinal, TreeForm,
+    BoundSource, ColumnOrigin, Function, Gate, InputNumber, OperatorCall, OperatorCatalog,
+    OperatorName, PlanNodeId, PreparedProgram, RowFailure, RuleOrdinal, StepTest, TreeForm,
 };
 use ryo_programs::{BoundPrograms, Programs};
-use ryo_relations::{
-    catalog::interface::Catalog,
-    catalog::types::{
-        Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
-    },
+use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::catalog::types::{
+    Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
 };
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::table::{
-    schema::ColumnNumber,
-    types::{CellKind, ColumnName, Count, NameText},
-};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, ColumnName, Count, NameText};
+use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeSet;
 use std::sync::{Arc, PoisonError};
 
@@ -189,7 +185,7 @@ impl ExactColumnsBuf {
 #[derive(Debug)]
 pub(super) struct ExactService<Cat, Op, I> {
     /// Catalogs and recorder shared by every step of exact analysis.
-    inputs: crate::screen::types::ExactInputs<Cat, Op, I>,
+    inputs: ExactInputs<Cat, Op, I>,
 }
 
 impl<Cat, Op, I> ExactService<Cat, Op, I>
@@ -227,7 +223,7 @@ where
     #[must_use = "Pass the selected analyzer to the screen through ScreenParts."]
     pub(super) const fn new(catalog: Cat, operators: Op, instruments: I) -> Self {
         Self {
-            inputs: crate::screen::types::ExactInputs {
+            inputs: ExactInputs {
                 catalog,
                 operators,
                 instruments,
@@ -342,7 +338,7 @@ where
         let symbols = ryo_programs::symbols(programs);
         let emit = ryo_programs::program_emit(programs, rule);
         let root_node = PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(0_u32));
-        let offers = language_offers(language);
+        let offers = clauses::language_offers(language);
         let collected = self.collect_rule_clauses(
             ClauseCollectionInput {
                 plan,
@@ -397,7 +393,7 @@ where
         &self,
         ctx: ClauseCollectionInput<'_>,
         node: PlanNodeId,
-        tests: &[ryo_operators::StepTest],
+        tests: &[StepTest],
         out: &mut CollectedClauses,
     ) {
         for test in tests {
@@ -514,7 +510,7 @@ where
 
 /// Builds one wildcard-free prefixed shape clause (`k:<kind>` or `f:<field>`) from `literals`.
 fn plain_prefixed_clause(
-    literals: &[ryo_symbols::lookup::types::TextId],
+    literals: &[TextId],
     symbols: &FrozenDictionary,
     tag: ShapePrefix,
 ) -> Option<RawClause> {
@@ -524,14 +520,12 @@ fn plain_prefixed_clause(
     };
     let mut alts = BTreeSet::new();
     for &word_id in literals {
-        let text = ryo_symbols::lookup::types::TextBytes::from(&symbols[word_id]);
+        let text = TextBytes::from(&symbols[word_id]);
         let bytes: &[u8] = text.into();
         let Ok(spelling) = core::str::from_utf8(bytes) else {
             return None;
         };
-        if spelling.is_empty()
-            || is_wildcard_free(text) != ryo_tree::tree_read::types::Presence::Present
-        {
+        if spelling.is_empty() || clauses::is_wildcard_free(text) != Presence::Present {
             return None;
         }
         let mut tagged = String::with_capacity(prefix.len().saturating_add(spelling.len()));
@@ -562,7 +556,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> SourceMetadataServicePor
     for ExactService<Cat, Op, I>
 {
     /// Resolves the [`OperatorName`] of `call` via the owned `OperatorCatalog`.
-    fn operator_name(&self, call: &ryo_operators::OperatorCall) -> OperatorName {
+    fn operator_name(&self, call: &OperatorCall) -> OperatorName {
         self.inputs.operators.name(call)
     }
 
@@ -619,9 +613,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePor
         let expected = name.as_ref();
         let resolved = match source {
             BoundSource::Node(upstream) => {
-                let cols = ryo_table::table::schema::Shape::as_ref(
-                    ryo_operators::prepare::service::shape(plan, *upstream),
-                );
+                let cols = Shape::as_ref(ryo_operators::prepare::service::shape(plan, *upstream));
                 cols.iter().enumerate().find_map(|(idx, col)| {
                     if col.name.as_ref() == expected {
                         col_num_from_index(Count::from(idx)).map(|column| SourceColumnInfo {
@@ -697,9 +689,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePor
         };
         let resolved = match source {
             BoundSource::Node(upstream) => {
-                let cols = ryo_table::table::schema::Shape::as_ref(
-                    ryo_operators::prepare::service::shape(plan, *upstream),
-                );
+                let cols = Shape::as_ref(ryo_operators::prepare::service::shape(plan, *upstream));
                 cols.get(idx).map(|col| col.kind)
             }
             BoundSource::Catalog { relation, .. } => {
@@ -1162,9 +1152,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRowsServicePort
         let Some(&parent_row) = input_rows.get(usize::from(single_input)) else {
             return Proof::Unproven;
         };
-        let shape_cols = ryo_table::table::schema::Shape::as_ref(
-            ryo_operators::prepare::service::shape(plan, node),
-        );
+        let shape_cols = Shape::as_ref(ryo_operators::prepare::service::shape(plan, node));
         let mut cols = ExactColumnsBuf::default();
         let mut derivation = RowDerivation::Pure;
         for col_idx in 0_usize..shape_cols.len() {
@@ -1220,9 +1208,7 @@ impl<Cat, Op, I> ProjectExactServicePort for ExactService<Cat, Op, I> {
             require_node_id,
         } = spec;
         let summary = ryo_operators::prepare::service::summary(plan, node);
-        let shape_cols = ryo_table::table::schema::Shape::as_ref(
-            ryo_operators::prepare::service::shape(plan, node),
-        );
+        let shape_cols = Shape::as_ref(ryo_operators::prepare::service::shape(plan, node));
         let mut cols = ExactColumnsBuf::default();
         let mut derivation = RowDerivation::Pure;
         let mut has_depth0_node = false;
@@ -1265,7 +1251,7 @@ impl<Cat, Op, I> ProjectExactServicePort for ExactService<Cat, Op, I> {
             }
             cols.push(exact_col);
         }
-        if require_node_id == ryo_tree::tree_read::types::Presence::Present && !has_depth0_node {
+        if require_node_id == Presence::Present && !has_depth0_node {
             return Proof::Unproven;
         }
         Proof::Proven(ExactRowState {
@@ -1290,9 +1276,7 @@ impl<Cat, Op, I> ProjectExactServicePort for ExactService<Cat, Op, I> {
         extra_facts: Box<[FactSlot]>,
     ) -> Proof<ExactRowState> {
         let summary = ryo_operators::prepare::service::summary(plan, node);
-        let shape_cols = ryo_table::table::schema::Shape::as_ref(
-            ryo_operators::prepare::service::shape(plan, node),
-        );
+        let shape_cols = Shape::as_ref(ryo_operators::prepare::service::shape(plan, node));
         let mut cols = ExactColumnsBuf::default();
         let mut derivation = RowDerivation::Pure;
         let mut has_depth0_node = false;
@@ -1347,12 +1331,12 @@ impl<Cat, Op, I> WordClausesServicePort for ExactService<Cat, Op, I> {
     fn plain_spelled_clause(
         &self,
         symbols: &FrozenDictionary,
-        literals: &[ryo_symbols::lookup::types::TextId],
+        literals: &[TextId],
         spelling: Spelling,
     ) -> Option<RawClause> {
         let mut alts = BTreeSet::new();
         for &word_id in literals {
-            let text = ryo_symbols::lookup::types::TextBytes::from(&symbols[word_id]);
+            let text = TextBytes::from(&symbols[word_id]);
             let bytes: &[u8] = text.into();
             let Ok(raw) = core::str::from_utf8(bytes) else {
                 return None;
@@ -1362,20 +1346,19 @@ impl<Cat, Op, I> WordClausesServicePort for ExactService<Cat, Op, I> {
             }
             let word = match spelling {
                 Spelling::Whole => {
-                    if is_wildcard_free(text) != ryo_tree::tree_read::types::Presence::Present {
+                    if clauses::is_wildcard_free(text) != Presence::Present {
                         return None;
                     }
                     raw
                 }
                 Spelling::LastSegment(sep) => {
                     let sep_char = char::from(sep);
-                    if is_wildcard_free(text) == ryo_tree::tree_read::types::Presence::Present {
+                    if clauses::is_wildcard_free(text) == Presence::Present {
                         raw.rsplit(sep_char).next().unwrap_or(raw)
                     } else if let Some((prefix, last)) = raw.rsplit_once(sep_char)
                         && !last.is_empty()
-                        && is_wildcard_free(ryo_symbols::lookup::types::TextBytes::from(
-                            last.as_bytes(),
-                        )) == ryo_tree::tree_read::types::Presence::Present
+                        && clauses::is_wildcard_free(TextBytes::from(last.as_bytes()))
+                            == Presence::Present
                         && !prefix
                             .bytes()
                             .any(|byte| matches!(byte, b'{' | b'}' | b'[' | b']' | b'\\'))
@@ -1402,13 +1385,13 @@ impl<Cat, Op, I> WordClausesServicePort for ExactService<Cat, Op, I> {
     fn ends_with_last_segment_clause(
         &self,
         symbols: &FrozenDictionary,
-        literals: &[ryo_symbols::lookup::types::TextId],
-        sep: ryo_language::SegmentSeparator,
+        literals: &[TextId],
+        sep: SegmentSeparator,
     ) -> Option<RawClause> {
         let sep_char = char::from(sep);
         let mut alts = BTreeSet::new();
         for &word_id in literals {
-            let text = ryo_symbols::lookup::types::TextBytes::from(&symbols[word_id]);
+            let text = TextBytes::from(&symbols[word_id]);
             let bytes: &[u8] = text.into();
             let Ok(raw) = core::str::from_utf8(bytes) else {
                 return None;

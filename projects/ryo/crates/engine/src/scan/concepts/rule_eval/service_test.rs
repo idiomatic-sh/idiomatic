@@ -1,8 +1,8 @@
 //! Unit tests for `RuleEvalService`, `locate_answer_rows`, `build_incomplete_reads`, B6
 //! restriction, and typed error preservation.
-
 use super::interface::RuleEvalServicePort as _;
-use super::service::{RuleEvalService, locate_answer_rows};
+use super::service;
+use super::service::RuleEvalService;
 use super::types::{LentFile, NodeEvalContext};
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerPlace, AnswerWords};
 use crate::scan::concepts::completeness::types::IncompleteScope;
@@ -12,55 +12,57 @@ use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, NamedEntry, WordTranslationCache,
 };
-use crate::scan::concepts::file_visit::types::{GroupWorkerState, PreparedGroup};
+use crate::scan::concepts::file_visit::types::{
+    GroupWorkerState, PreparedGroup, ReleaseSchedule, UpfrontRelationIndex,
+};
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::{FileRefusal, PartialCause, ProviderFault};
 use crate::scan::service_test::fake_store::Store;
-use crate::scan::types::FileBytes;
+use crate::scan::types::{FileBytes, FileLanguage};
 use crate::screen::types::{ScreenScratch, Screens};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::SourcePath;
+use ryo_language::{LanguageNumber, SourcePath};
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
-    AntijoinArguments, LogicalNode, OperatorCall, PlanInput, PlanInputList, PlanNodeId,
-    Prepare as _, PrepareService, PreparedProgram, RelationInput, RunService, StepScope,
-    StopsService,
+    AntijoinArguments, FileBuffers, FunctionItems, LogicalNode, NodeTable, OperatorCall, PlanInput,
+    PlanInputList, PlanNodeId, Prepare as _, PrepareService, PreparedProgram, RelationInput,
+    RunService, StepScope, StopsService,
 };
-use ryo_programs::InputSource;
-use ryo_relations::{
-    CatalogService,
-    catalog::interface::Catalog as _,
-    cells::types::FileId,
-    description::types::{LanguageName, RelationName},
-    row_writer::types::Missing,
-};
+use ryo_plan::lower::types::StepNodes;
+use ryo_programs::{BoundPrograms, InputSource};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::{LanguageName, RelationName};
+use ryo_relations::row_writer::types::Missing;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{
+    ByteSpan, CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn,
+};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::Shape,
-        types::{ByteSpan, CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
-    tables::{interface::TablesServicePort as _, types::WorkerShare},
-};
+use ryo_tree::locate::interface::LocateServicePort;
+use ryo_tree::locate::types::{Line, LineColumn, Place, PlaceBytes};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
-use ryo_tree::trees::interface::TreesServicePort as _;
-use ryo_tree::{
-    locate::types::{Line, LineColumn, Place, PlaceBytes},
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::types::Presence,
-};
+use ryo_tree::tree_read::types::Presence;
+use ryo_tree::trees::interface::TreesServicePort;
 use std::collections::BTreeMap;
 
 type TestStore = Store;
 
 fn locate_test_span(
-    locator: &mut impl ryo_tree::locate::interface::LocateServicePort,
+    locator: &mut impl LocateServicePort,
     raw: &[u8],
     span: ByteSpan,
 ) -> AnswerPlace {
@@ -79,8 +81,7 @@ fn locate_test_span(
 #[test]
 fn locate_answer_rows_resolves_span_and_node_columns() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("span".to_owned()),
@@ -98,9 +99,7 @@ fn locate_answer_rows_resolves_span_and_node_columns() {
         CellWord::from(0_u64),
     ]);
     let table = writer.finish();
-    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(
-        &crate::scan::service_test::fake_store::trees(Off),
-    );
+    let mut tree = TreesServicePort::empty(&crate::scan::service_test::fake_store::trees(Off));
     {
         let sink = tree.writer(Count::from(4_usize));
         sink.enter_node(1_u16.into(), 0_u16.into(), 0_u32.into());
@@ -108,7 +107,7 @@ fn locate_answer_rows_resolves_span_and_node_columns() {
         let _fin = sink.finished();
     }
     let mut locator = crate::scan::service_test::fake_store::trees(Off).locate();
-    let places = locate_answer_rows(&mut buffers, &table, &shape, tree.as_ref(), |span| {
+    let places = service::locate_answer_rows(&mut buffers, &table, &shape, tree.as_ref(), |span| {
         locate_test_span(&mut locator, b"a\nbc", span)
     });
     assert_eq!(places.len(), 1_usize);
@@ -176,7 +175,7 @@ fn build_incomplete_reads_matches_exact_catalog_relation_and_syntax_tree() {
     );
     let kernels = crate::scan::service_test::test_kernels();
     let prepare = PrepareService::new(kernels, ryo_symbols::factory::new(Off), Off);
-    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+    let mut dict = InternServicePort::layer(
         &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
@@ -193,7 +192,7 @@ fn build_incomplete_reads_matches_exact_catalog_relation_and_syntax_tree() {
     let runner_svc = RunService::new(
         kernels_svc,
         StopsService::new(
-            ryo_operators::FunctionItems::all(),
+            FunctionItems::all(),
             ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
             Off,
         ),
@@ -272,7 +271,7 @@ fn prepare_antijoin_plan(right_input: PlanInput<'_>) -> (PreparedProgram, PlanNo
     );
     let kernels = crate::scan::service_test::test_kernels();
     let prepare = PrepareService::new(kernels, ryo_symbols::factory::new(Off), Off);
-    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+    let mut dict = InternServicePort::layer(
         &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
@@ -280,10 +279,7 @@ fn prepare_antijoin_plan(right_input: PlanInput<'_>) -> (PreparedProgram, PlanNo
     (plan, anti)
 }
 
-fn antijoin_group(
-    bound: ryo_programs::BoundPrograms,
-    walk: &LanguageWalkSnapshot,
-) -> PreparedGroup {
+fn antijoin_group(bound: BoundPrograms, walk: &LanguageWalkSnapshot) -> PreparedGroup {
     PreparedGroup {
         bound,
         screens: Screens::empty(),
@@ -300,8 +296,8 @@ fn antijoin_group(
         refusals: FxHashMap::default(),
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
-        upfront_index: crate::scan::concepts::file_visit::types::UpfrontRelationIndex::default(),
-        release_schedule: crate::scan::concepts::file_visit::types::ReleaseSchedule::default(),
+        upfront_index: UpfrontRelationIndex::default(),
+        release_schedule: ReleaseSchedule::default(),
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
     }
@@ -310,7 +306,7 @@ fn antijoin_group(
 fn with_antijoin(
     right_input: PlanInput<'_>,
     right_source: InputSource,
-    language: crate::scan::types::FileLanguage,
+    language: FileLanguage,
     check: impl FnOnce(NodeEvalContext<'_, TestStore>, &mut GroupWorkerState<TestStore>, PlanNodeId),
 ) {
     let snapshot = CatalogSnapshot::capture(&CatalogService);
@@ -320,7 +316,7 @@ fn with_antijoin(
     let right_name = RelationName::from("right_rel".to_owned());
     let bound = ryo_programs::bound_programs(
         plan,
-        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
+        StepNodes::from(BTreeMap::new()),
         vec![InputSource::Named(left_name.clone()), right_source],
         Vec::new(),
     );
@@ -328,10 +324,8 @@ fn with_antijoin(
     let factory = Store::default();
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut worker_group = GroupWorkerState::<TestStore> {
-        buffers: ryo_operators::FileBuffers::from(
-            factory.worker(WorkerShare(Count::from(1_usize))),
-        ),
-        dictionary: ryo_symbols::intern::interface::InternServicePort::layer(
+        buffers: FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize)))),
+        dictionary: InternServicePort::layer(
             &ryo_symbols::factory::new(Off),
             &FrozenDictionary::default(),
         ),
@@ -372,9 +366,7 @@ fn with_antijoin(
         },
     ];
     let hosted = BTreeMap::new();
-    let tree = ryo_tree::trees::interface::TreesServicePort::empty(
-        &crate::scan::service_test::fake_store::trees(Off),
-    );
+    let tree = TreesServicePort::empty(&crate::scan::service_test::fake_store::trees(Off));
     let lang = LanguageName::from("test".to_owned());
     let paths = [SourcePath::from("a.src")];
     let eval_ctx = NodeEvalContext {
@@ -407,7 +399,7 @@ fn with_antijoin(
 
 #[test]
 fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_complete_memo() {
-    let relation = ryo_relations::catalog::types::Relation::Function;
+    let relation = Relation::Function;
     with_antijoin(
         PlanInput::Catalog {
             input: RelationInput::from(1_u32),
@@ -415,13 +407,13 @@ fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_compl
             slot: CatalogService.number_of(relation),
         },
         InputSource::Filled(relation),
-        crate::scan::types::FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32)),
+        FileLanguage::Claimed(LanguageNumber::from(0_u32)),
         |ctx, worker, node| {
             let trees = crate::scan::service_test::fake_store::trees(Off);
             let runner = RunService::new(
                 crate::scan::service_test::test_kernels(),
                 StopsService::new(
-                    ryo_operators::FunctionItems::all(),
+                    FunctionItems::all(),
                     ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
                     Off,
                 ),
@@ -453,7 +445,7 @@ fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_compl
             assert_eq!(partials[0].catalog_relation(), Some(relation));
             assert!(matches!(
                 ryo_operators::run::service::table(&worker.buffers, node),
-                ryo_operators::NodeTable::Absent
+                NodeTable::Absent
             ));
         },
     );
@@ -464,7 +456,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
     with_antijoin(
         PlanInput::Relation(1_u32.into()),
         InputSource::Named(RelationName::from("right_rel".to_owned())),
-        crate::scan::types::FileLanguage::Unclaimed,
+        FileLanguage::Unclaimed,
         |eval_ctx, worker_group, anti_node| {
             let right_name = RelationName::from("right_rel".to_owned());
             let lang = eval_ctx.language_name;
@@ -473,7 +465,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
             let runner = RunService::new(
                 kernels,
                 StopsService::new(
-                    ryo_operators::FunctionItems::all(),
+                    FunctionItems::all(),
                     ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
                     Off,
                 ),
@@ -520,7 +512,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
 
             // The restricted result must never overwrite the complete memoized answer.
             let restored = ryo_operators::run::service::table(&worker_group.buffers, anti_node);
-            let ryo_operators::NodeTable::Materialized(original) = restored else {
+            let NodeTable::Materialized(original) = restored else {
                 panic!("complete antijoin table lost when leaving the restricted frame");
             };
             assert_eq!(
@@ -556,8 +548,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
 
 #[test]
 fn no_emit_table_records_its_outcome_without_starting_another_clock() {
-    use ryo_operators::NodeTable;
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let eval = RuleEvalService::new(
         (),
         crate::scan::service_test::test_catalog(),

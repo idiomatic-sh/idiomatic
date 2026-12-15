@@ -1,13 +1,11 @@
 //! Replay the `route` domain service across all four corpora.
-
-use crate::outbound::corpus::memory::{CorpusFixture, expected_lines, load_corpus, matches_rows};
+use crate::outbound::corpus::memory;
+use crate::outbound::corpus::memory::CorpusFixture;
 use instrumentation::Instruments;
 use ryo_engine::ExecutablePermission;
 use ryo_language::FilePath;
 use ryo_query::domain::admit::types::{HostCell, HostNumber, HostRelation, HostRow};
-use ryo_query::domain::route::service::{
-    build_request_hosts, file_weight, merge_overlays, pack_shards,
-};
+use ryo_query::domain::route::service as route;
 use ryo_query::domain::route::types::{
     BindingCount, ByteLength, FileIndex, OverlayEntry, RouteFile, ShardBudget, SourceText,
 };
@@ -41,8 +39,8 @@ where
         capture: &Capture,
         _kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.route\t")?;
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.route\t")?;
         Ok(Preparation {
             prepared: RouteState { fixture },
             expected,
@@ -61,7 +59,7 @@ where
             source: SourceText::from("extra\n".to_owned()),
             permission: ExecutablePermission::NotExecutable,
         }];
-        let merged = merge_overlays(&base_paths, &[], &beside);
+        let merged = route::merge_overlays(&base_paths, &[], &beside);
         let route_files: Vec<RouteFile> = state
             .fixture
             .files
@@ -75,9 +73,9 @@ where
             .collect();
         let total_weight: u64 = route_files
             .iter()
-            .map(|rf| file_weight(rf.length, rf.distinct_bindings).0)
+            .map(|rf| route::file_weight(rf.length, rf.distinct_bindings).0)
             .sum();
-        let shards = pack_shards(&route_files, ShardBudget::from(2_usize));
+        let shards = route::pack_shards(&route_files, ShardBudget::from(2_usize));
         let bins: Vec<String> = shards
             .iter()
             .map(|shard| {
@@ -85,7 +83,7 @@ where
                 format!("[{}]", ids.join(","))
             })
             .collect();
-        let hosts = build_request_hosts(
+        let hosts = route::build_request_hosts(
             vec![HostRelation {
                 name: HostRelationName::from("replay_meta".to_owned()),
                 columns: vec![HostedColumn {
@@ -114,7 +112,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "query.route summary", expected, &rows),
+            Ok(rows) => memory::matches_rows(checks, "query.route summary", expected, &rows),
             Err(err) => checks.check("query.route summary", Err(err)),
         }
     }

@@ -1,33 +1,28 @@
 //! Behavioral and table-driven proofs for the public validation workflow.
-
 use super::constants::ANONYMOUS_SOURCE;
 use super::errors::ValidateError;
 use super::interface::ValidateUseCase as _;
 use super::types::{ValidateReport, ValidateRequest};
-pub(crate) mod contract;
-use crate::outbound::check::fixtures::fake::{
-    CallLog, CallStep, CheckFake, NoopInstruments, real_check_service,
-};
+use crate::outbound::check::fixtures::fake;
+use crate::outbound::check::fixtures::fake::{CallLog, CallStep, CheckFake, NoopInstruments};
 use crate::outbound::judge::fixtures::fake::JudgeFake;
 use ryo_language::{
     FilePath, LanguageConnection, LanguageError, LanguagePort, LinkedNames, ManifestReading,
-    ProjectAnswer, ProjectEntries, ProjectToRead, Symbols, UnknownReasons,
+    ProjectAnswer, ProjectEntries, ProjectFileRows, ProjectToRead, Symbols, UnknownReasons,
 };
 use ryo_operators::{OperatorFault, OperatorName, StepCount, StepNumber};
-use ryo_plan::{
-    lower::errors::PlanError,
-    lower::types::{
-        JudgedQuery, PackAlias, PlanLoweringError, UnknownKind, UnplannedLine, UnplannedPack,
-    },
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::types::{
+    JudgedQuery, PackAlias, PlanLoweringError, UnknownKind, UnplannedLine, UnplannedPack,
 };
 use ryo_relations::description::types::{KindVocabularies, KindWord, LanguageName, RelationName};
-use ryo_ryoql::ryo_ql_syntax::service::{
-    query_module_catalog_try_new, query_module_source_try_new, with_modules,
-};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{
     Attribution, ByteOffset, Check as _, CheckError, CheckedQuery, QueryOrigin, QueryRequest,
     QuerySourceId, QuerySpan, QuerySummary, QueryTrace, QueryView, RefusalMessage, RyoQlQuery,
 };
+
+pub(crate) mod contract;
 
 pub(super) fn span(start: usize, end: usize) -> QuerySpan {
     QuerySpan {
@@ -85,7 +80,7 @@ impl LanguagePort for ScriptedLanguage {
         &self,
         _: &ProjectToRead<'_>,
         _: &mut Symbols,
-        _: &mut ryo_language::ProjectFileRows,
+        _: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer {
             refused: Vec::new(),
@@ -133,7 +128,7 @@ pub(super) fn plain_request(source: &str) -> ValidateRequest {
 
 /// Builds a real `CheckedQuery` for a simple valid query.
 pub(super) fn checked_sample(source: &str) -> CheckedQuery {
-    real_check_service()
+    fake::real_check_service()
         .check(QueryRequest {
             text: query_from(source),
             hosted: Vec::new(),
@@ -153,23 +148,24 @@ pub(super) fn whole_sample_span() -> QuerySpan {
 
 /// Builds a non-empty `QueryTrace` by locating a kind comparison inside an imported module.
 pub(super) fn traced_origin() -> QueryOrigin {
-    let module = query_module_source_try_new(
+    let module = ryo_ql_syntax::query_module_source_try_new(
         QueryView::from("helpers/kind"),
         QueryView::from(
             "output relation<id: node, kind: symbol>;\nlet n = select id, kind from \"syntax-tree\" where kind = \"bogus_kind\";\nreturn n;",
         ),
     )
     .expect("fragment module builds");
-    let catalog = query_module_catalog_try_new([module]).expect("module catalog builds");
+    let catalog =
+        ryo_ql_syntax::query_module_catalog_try_new([module]).expect("module catalog builds");
     let root_text =
         "import find from \"helpers/kind\";\nlet out = find();\nemit out subject id key(id);";
-    let bundle = with_modules(
+    let bundle = ryo_ql_syntax::with_modules(
         QueryView::from(anonymous_source_str()),
         QueryView::from(root_text),
         &catalog,
     )
     .expect("bundled query builds");
-    let service = real_check_service();
+    let service = fake::real_check_service();
     let checked = service
         .check(QueryRequest {
             text: bundle,

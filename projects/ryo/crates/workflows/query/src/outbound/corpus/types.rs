@@ -1,5 +1,4 @@
 //! Plain data types and closed instrumentation vocabularies for the `corpus` outbound port.
-
 use super::constants::{
     COUNT_ENTRIES_OUT, OUTCOME_DIRECTORY, OUTCOME_ERROR, OUTCOME_FILE, OUTCOME_FOUND,
     OUTCOME_MISSING, OUTCOME_NOT_A_DIRECTORY, OUTCOME_NOT_A_FILE, OUTCOME_OK, OUTCOME_OPEN_ERROR,
@@ -9,10 +8,8 @@ use super::constants::{
     POINT_CORPUS_OBSERVE_ENTRY, POINT_CORPUS_OBSERVED, POINT_CORPUS_READ, POINT_CORPUS_ROOT,
     POINT_CORPUS_STAT,
 };
-use core::fmt;
-use instrumentation::{
-    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
-};
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_engine::InputReadFailure;
 use ryo_language::{Bytes, FilePath, ObservedEntryState, RootPath};
 use std::path::PathBuf;
@@ -57,8 +54,8 @@ impl AsRef<str> for ReadFailure {
     }
 }
 
-impl fmt::Display for ReadFailure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for ReadFailure {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_str())
     }
 }
@@ -81,8 +78,8 @@ impl From<FileSize> for u64 {
     }
 }
 
-impl fmt::Display for FileSize {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for FileSize {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         write!(f, "{}", self.0)
     }
 }
@@ -123,8 +120,8 @@ impl From<ListedNumber> for u32 {
     }
 }
 
-impl fmt::Display for ListedNumber {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for ListedNumber {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         write!(f, "{}", self.0)
     }
 }
@@ -561,16 +558,26 @@ pub(crate) enum CorpusPoint {
 impl From<CorpusPoint> for PointName {
     fn from(value: CorpusPoint) -> Self {
         match value {
-            CorpusPoint::Inventory => const { point_literal(POINT_CORPUS_INVENTORY) },
-            CorpusPoint::InventoryWalk => const { point_literal(POINT_CORPUS_INVENTORY_WALK) },
-            CorpusPoint::Read => const { point_literal(POINT_CORPUS_READ) },
-            CorpusPoint::Root => const { point_literal(POINT_CORPUS_ROOT) },
-            CorpusPoint::Stat => const { point_literal(POINT_CORPUS_STAT) },
-            CorpusPoint::Executable => const { point_literal(POINT_CORPUS_EXECUTABLE) },
-            CorpusPoint::ObserveEntry => const { point_literal(POINT_CORPUS_OBSERVE_ENTRY) },
-            CorpusPoint::Observed => const { point_literal(POINT_CORPUS_OBSERVED) },
+            CorpusPoint::Inventory => {
+                const { instrumentation::point_literal(POINT_CORPUS_INVENTORY) }
+            }
+            CorpusPoint::InventoryWalk => {
+                const { instrumentation::point_literal(POINT_CORPUS_INVENTORY_WALK) }
+            }
+            CorpusPoint::Read => const { instrumentation::point_literal(POINT_CORPUS_READ) },
+            CorpusPoint::Root => const { instrumentation::point_literal(POINT_CORPUS_ROOT) },
+            CorpusPoint::Stat => const { instrumentation::point_literal(POINT_CORPUS_STAT) },
+            CorpusPoint::Executable => {
+                const { instrumentation::point_literal(POINT_CORPUS_EXECUTABLE) }
+            }
+            CorpusPoint::ObserveEntry => {
+                const { instrumentation::point_literal(POINT_CORPUS_OBSERVE_ENTRY) }
+            }
+            CorpusPoint::Observed => {
+                const { instrumentation::point_literal(POINT_CORPUS_OBSERVED) }
+            }
             CorpusPoint::MissingContribution => {
-                const { point_literal(POINT_CORPUS_MISSING_CONTRIBUTION) }
+                const { instrumentation::point_literal(POINT_CORPUS_MISSING_CONTRIBUTION) }
             }
         }
     }
@@ -586,7 +593,7 @@ pub(crate) enum CorpusCount {
 impl From<CorpusCount> for CountName {
     fn from(value: CorpusCount) -> Self {
         match value {
-            CorpusCount::EntriesOut => const { count_literal(COUNT_ENTRIES_OUT) },
+            CorpusCount::EntriesOut => const { instrumentation::count_literal(COUNT_ENTRIES_OUT) },
         }
     }
 }
@@ -607,10 +614,12 @@ pub enum ReadOutcome {
 impl From<ReadOutcome> for OutcomeName {
     fn from(value: ReadOutcome) -> Self {
         match value {
-            ReadOutcome::Read => const { outcome_literal(OUTCOME_READ) },
-            ReadOutcome::Missing => const { outcome_literal(OUTCOME_MISSING) },
-            ReadOutcome::Unreadable => const { outcome_literal(OUTCOME_UNREADABLE) },
-            ReadOutcome::Unstable => const { outcome_literal(OUTCOME_UNSTABLE) },
+            ReadOutcome::Read => const { instrumentation::outcome_literal(OUTCOME_READ) },
+            ReadOutcome::Missing => const { instrumentation::outcome_literal(OUTCOME_MISSING) },
+            ReadOutcome::Unreadable => {
+                const { instrumentation::outcome_literal(OUTCOME_UNREADABLE) }
+            }
+            ReadOutcome::Unstable => const { instrumentation::outcome_literal(OUTCOME_UNSTABLE) },
         }
     }
 }
@@ -631,10 +640,10 @@ pub enum StatOutcome {
 impl From<StatOutcome> for OutcomeName {
     fn from(value: StatOutcome) -> Self {
         match value {
-            StatOutcome::Found => const { outcome_literal(OUTCOME_FOUND) },
-            StatOutcome::Missing => const { outcome_literal(OUTCOME_MISSING) },
-            StatOutcome::NotAFile => const { outcome_literal(OUTCOME_NOT_A_FILE) },
-            StatOutcome::Error => const { outcome_literal(OUTCOME_ERROR) },
+            StatOutcome::Found => const { instrumentation::outcome_literal(OUTCOME_FOUND) },
+            StatOutcome::Missing => const { instrumentation::outcome_literal(OUTCOME_MISSING) },
+            StatOutcome::NotAFile => const { instrumentation::outcome_literal(OUTCOME_NOT_A_FILE) },
+            StatOutcome::Error => const { instrumentation::outcome_literal(OUTCOME_ERROR) },
         }
     }
 }
@@ -671,18 +680,26 @@ pub(crate) enum CorpusOutcome {
 impl From<CorpusOutcome> for OutcomeName {
     fn from(value: CorpusOutcome) -> Self {
         match value {
-            CorpusOutcome::Ok => const { outcome_literal(OUTCOME_OK) },
-            CorpusOutcome::Error => const { outcome_literal(OUTCOME_ERROR) },
-            CorpusOutcome::Usable => const { outcome_literal(OUTCOME_USABLE) },
-            CorpusOutcome::NotADirectory => const { outcome_literal(OUTCOME_NOT_A_DIRECTORY) },
-            CorpusOutcome::Unavailable => const { outcome_literal(OUTCOME_UNAVAILABLE) },
-            CorpusOutcome::RegularFile => const { outcome_literal(OUTCOME_FILE) },
-            CorpusOutcome::Directory => const { outcome_literal(OUTCOME_DIRECTORY) },
-            CorpusOutcome::Other => const { outcome_literal(OUTCOME_OTHER) },
-            CorpusOutcome::Missing => const { outcome_literal(OUTCOME_MISSING) },
-            CorpusOutcome::Unknown => const { outcome_literal(OUTCOME_UNKNOWN) },
-            CorpusOutcome::Opened => const { outcome_literal(OUTCOME_OPENED) },
-            CorpusOutcome::OpenError => const { outcome_literal(OUTCOME_OPEN_ERROR) },
+            CorpusOutcome::Ok => const { instrumentation::outcome_literal(OUTCOME_OK) },
+            CorpusOutcome::Error => const { instrumentation::outcome_literal(OUTCOME_ERROR) },
+            CorpusOutcome::Usable => const { instrumentation::outcome_literal(OUTCOME_USABLE) },
+            CorpusOutcome::NotADirectory => {
+                const { instrumentation::outcome_literal(OUTCOME_NOT_A_DIRECTORY) }
+            }
+            CorpusOutcome::Unavailable => {
+                const { instrumentation::outcome_literal(OUTCOME_UNAVAILABLE) }
+            }
+            CorpusOutcome::RegularFile => const { instrumentation::outcome_literal(OUTCOME_FILE) },
+            CorpusOutcome::Directory => {
+                const { instrumentation::outcome_literal(OUTCOME_DIRECTORY) }
+            }
+            CorpusOutcome::Other => const { instrumentation::outcome_literal(OUTCOME_OTHER) },
+            CorpusOutcome::Missing => const { instrumentation::outcome_literal(OUTCOME_MISSING) },
+            CorpusOutcome::Unknown => const { instrumentation::outcome_literal(OUTCOME_UNKNOWN) },
+            CorpusOutcome::Opened => const { instrumentation::outcome_literal(OUTCOME_OPENED) },
+            CorpusOutcome::OpenError => {
+                const { instrumentation::outcome_literal(OUTCOME_OPEN_ERROR) }
+            }
         }
     }
 }

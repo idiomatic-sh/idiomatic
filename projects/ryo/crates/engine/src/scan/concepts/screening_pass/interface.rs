@@ -1,21 +1,23 @@
 //! Per-file `ScreeningPassServicePort` contract called inside the language lend.
-
-use super::types::{FileLend, ScreenedFile};
-use super::types::{GroupViewInputs, LazyScreenHandles, WordProjectionMode};
+use super::types::{
+    FileLend, GroupViewInputs, LazyScreenHandles, ScreenedFile, WordProjectionMode,
+};
+use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, FileInputs, RunWordsView};
 use crate::scan::concepts::file_visit::types::ScanScratch;
-use crate::scan::types::FileBytes;
-use crate::scan::types::ScanFile;
+use crate::scan::types::{FileBytes, ScanFile};
 use crate::screen::types::NonAsciiBareWord;
+use instrumentation::Instruments;
 use ryo_language::FileProject;
-use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::locate::interface::LocateServicePort as Locate;
 use ryo_tree::tree_read::types::FileColumns;
 
 /// Screens enabled bindings once per file using the lent file and worker scratch.
-pub trait ScreeningPassServicePort<I: instrumentation::Instruments>: Send + Sync {
+pub trait ScreeningPassServicePort<I: Instruments>: Send + Sync {
     /// Drives pre-fill contents screening, up-front filling, and post-fill witness checks.
     fn pass<S, L, H, P, O, F>(
         &self,
@@ -26,7 +28,7 @@ pub trait ScreeningPassServicePort<I: instrumentation::Instruments>: Send + Sync
     where
         S: Tables,
         L: Locate,
-        P: crate::scan::concepts::crossing_origins::interface::ProjectTables<I>,
+        P: ProjectTables<I>,
         O: FileProject,
         F: FactAccess;
 }

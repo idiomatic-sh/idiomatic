@@ -1,5 +1,4 @@
 //! Unit tests for per-file distinct fact-word caching in `eval_fact_column_need`.
-
 use super::interface::FactWordsServicePort;
 use crate::screen::concepts::compile::types::{
     ExactEligibility, FactAvailability, FactSlot, PatternSlot, Polarity, ScopeTag, WitnessFact,
@@ -15,26 +14,29 @@ use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
     ScreenWord, WordMatch, WordScan,
 };
-use instrumentation::Off;
+use instrumentation::{CountAmount, Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_language::{ByteSlice, SourcePath};
-use ryo_operators::{CompareService, CompareServicePort as _, FrontierPlace, Function};
+use ryo_operators::{
+    CompareService, CompareServicePort as _, FrontierPlace, Function, FunctionItems,
+};
 use ryo_plan::lower::types::BindingNumber;
-use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    stored_read::interface::StoredReadServicePort as StoredRead,
-    table::{
-        schema::ColumnNumber,
-        types::{CellKind, CellWord, Count, DirectSlice, RowCount, RowNumber},
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
-};
-use ryo_tree::tree_read::types::Presence;
-use ryo_tree::{
-    tree_read::interface::TreeReadServicePort, trees::interface::TreesServicePort as _,
-};
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, CellWord, Count, DirectSlice, RowCount, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::{FileColumns, KindsPresent, Presence};
+use ryo_tree::trees::interface::TreesServicePort as _;
+use std::borrow::Cow;
 use std::cell::Cell;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy)]
 struct EmptyReader;
@@ -85,10 +87,10 @@ struct CountingWordFile<T> {
 impl<T: TreeReadServicePort> ScreenFile for CountingWordFile<T> {
     type Reader<'r> = EmptyReader;
 
-    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+    fn tree(&self) -> &FileColumns {
         self.tree.as_ref()
     }
-    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> Presence {
+    fn intersects(&self, kinds: &KindsPresent) -> Presence {
         self.tree.intersects(kinds)
     }
     fn source(&self) -> ByteSlice<'_> {
@@ -110,8 +112,8 @@ impl<T: TreeReadServicePort> ScreenFile for CountingWordFile<T> {
             words: ProjectionCoverage::Complete,
         }
     }
-    fn read_in_part(&self) -> std::borrow::Cow<'_, [Relation]> {
-        std::borrow::Cow::Borrowed(&[])
+    fn read_in_part(&self) -> Cow<'_, [Relation]> {
+        Cow::Borrowed(&[])
     }
     fn rows_known(&self, _relation: Relation) -> RowsKnown {
         RowsKnown::Rows
@@ -167,11 +169,11 @@ impl<T: TreeReadServicePort> ScreenFile for CountingWordFile<T> {
 }
 
 fn compiled_regex_pattern(pattern: &str) -> CompiledPattern {
-    let bound = CompareService::new(ryo_operators::FunctionItems::all(), Off)
+    let bound = CompareService::new(FunctionItems::all(), Off)
         .bind(Function::Matches, TextBytes::from(pattern.as_bytes()))
         .expect("valid regex");
     CompiledPattern {
-        outcome: CompiledOutcome::Ready(std::sync::Arc::new(CompiledMatcher::Regex(bound))),
+        outcome: CompiledOutcome::Ready(Arc::new(CompiledMatcher::Regex(bound))),
     }
 }
 
@@ -216,10 +218,7 @@ fn check(service: &impl FactWordsServicePort) {
     let file = CountingWordFile {
         tree: ryo_tree::factory::new(
             Off,
-            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
-                Off,
-                ryo_table::row_lookup::types::IndexSpare::default(),
-            )),
+            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
         )
         .empty(),
         words,
@@ -275,10 +274,7 @@ fn check(service: &impl FactWordsServicePort) {
     let next_file = CountingWordFile {
         tree: ryo_tree::factory::new(
             Off,
-            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
-                Off,
-                ryo_table::row_lookup::types::IndexSpare::default(),
-            )),
+            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
         )
         .empty(),
         words: vec![2_u32],
@@ -315,10 +311,7 @@ fn check_promotion(service: &impl FactWordsServicePort) {
     let file = CountingWordFile {
         tree: ryo_tree::factory::new(
             Off,
-            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
-                Off,
-                ryo_table::row_lookup::types::IndexSpare::default(),
-            )),
+            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
         )
         .empty(),
         words: vec![0_u32, 0_u32, 1_u32],
@@ -374,10 +367,7 @@ fn check_promotion(service: &impl FactWordsServicePort) {
     let raw_file = CountingWordFile {
         tree: ryo_tree::factory::new(
             Off,
-            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
-                Off,
-                ryo_table::row_lookup::types::IndexSpare::default(),
-            )),
+            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
         )
         .empty(),
         words: vec![0_u32, 1_u32],
@@ -416,10 +406,10 @@ fn check_promotion(service: &impl FactWordsServicePort) {
 }
 
 #[derive(Clone, Default)]
-struct PredicateResults(std::sync::Arc<std::sync::Mutex<Vec<instrumentation::CountAmount>>>);
+struct PredicateResults(Arc<Mutex<Vec<CountAmount>>>);
 
-impl instrumentation::Instruments for PredicateResults {
-    type Start = instrumentation::PointName;
+impl Instruments for PredicateResults {
+    type Start = PointName;
     fn enter(&self, point: Self::Start) -> Self::Start {
         assert_eq!(
             point,
@@ -427,7 +417,7 @@ impl instrumentation::Instruments for PredicateResults {
         );
         point
     }
-    fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
         assert_eq!(
             start,
             crate::screen::types::ScreenPoint::ChecksFactWords.into()
@@ -442,7 +432,7 @@ impl instrumentation::Instruments for PredicateResults {
             .expect("predicate results")
             .push(counts[0].value);
     }
-    fn outcome(&self, _: Self::Start, _: instrumentation::OutcomeName) {}
+    fn outcome(&self, _: Self::Start, _: OutcomeName) {}
 }
 
 #[test]
@@ -451,10 +441,7 @@ fn predicate_result_precedes_independent_domain_rejection() {
     let file = CountingWordFile {
         tree: ryo_tree::factory::new(
             Off,
-            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
-                Off,
-                ryo_table::row_lookup::types::IndexSpare::default(),
-            )),
+            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
         )
         .empty(),
         words: vec![0_u32],
@@ -491,6 +478,6 @@ fn predicate_result_precedes_independent_domain_rejection() {
     assert_eq!(file.any_word_calls.get(), 1);
     assert_eq!(
         *results.0.lock().expect("predicate results"),
-        [0_u64, 1].map(instrumentation::CountAmount::from)
+        [0_u64, 1].map(CountAmount::from)
     );
 }

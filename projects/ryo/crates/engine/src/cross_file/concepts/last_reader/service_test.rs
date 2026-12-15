@@ -1,5 +1,4 @@
 //! Unit tests proving carried tables live until their last reader and release immediately after.
-
 use super::interface::LastReaderServicePort;
 use super::types::{ReaderItem, RepeatEligibility};
 use crate::cross_file::concepts::joined::types::{
@@ -14,24 +13,21 @@ use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
-
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{
-    pack_tables::interface::PackTablesServicePort as _,
-    table::{
-        schema::Shape,
-        types::{CellKind, CellWord, ColumnName, Count, PackedColumn, RowCount, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
-    tables::{interface::TablesServicePort as _, types::WorkerShare},
-    worker_tables::interface::WorkerTablesServicePort as _,
+use ryo_table::pack_tables::interface::PackTablesServicePort;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{
+    CellKind, CellWord, ColumnName, Count, PackedColumn, RowCount, ShapeColumn,
 };
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::sync::RwLock;
 
 type TestStore = Store;
 
-fn dummy_packed() -> <TestStore as ryo_table::pack_tables::interface::PackTablesServicePort>::Packed
-{
+fn dummy_packed() -> <TestStore as PackTablesServicePort>::Packed {
     let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("file".to_owned()),

@@ -1,13 +1,11 @@
 //! Pipeline construction inputs and instrumentation vocabulary for the `query` use case boundary.
-
 use super::constants::{OUTCOME_COMPLETED, POINT_QUERY_CALL};
 use crate::{
     CacheOutboundPort, CorpusOutboundPort, LoadOutboundPort, PathGlobsOutboundPort,
     RefusalOutboundPort, RequestHosts, SchedulerOutboundPort, SessionReportOutboundPort,
 };
-use core::fmt;
-use instrumentation::Instruments;
-use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+use instrumentation::{Instruments, OutcomeName, PointName};
 use ryo_engine::{CrossFileServicePort, ProjectPopulation, ScanServicePort};
 use ryo_language::LanguagePort;
 
@@ -21,7 +19,7 @@ pub(crate) enum QueryUseCasePoint {
 impl From<QueryUseCasePoint> for PointName {
     fn from(value: QueryUseCasePoint) -> Self {
         match value {
-            QueryUseCasePoint::Call => const { point_literal(POINT_QUERY_CALL) },
+            QueryUseCasePoint::Call => const { instrumentation::point_literal(POINT_QUERY_CALL) },
         }
     }
 }
@@ -36,7 +34,9 @@ pub(crate) enum QueryUseCaseOutcome {
 impl From<QueryUseCaseOutcome> for OutcomeName {
     fn from(value: QueryUseCaseOutcome) -> Self {
         match value {
-            QueryUseCaseOutcome::Completed => const { outcome_literal(OUTCOME_COMPLETED) },
+            QueryUseCaseOutcome::Completed => {
+                const { instrumentation::outcome_literal(OUTCOME_COMPLETED) }
+            }
         }
     }
 }
@@ -105,8 +105,8 @@ pub struct PipelineParts<E: PipelineEnv> {
     pub instruments: E::Instruments,
 }
 
-impl<E: PipelineEnv> fmt::Debug for PipelineParts<E> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<E: PipelineEnv> Debug for PipelineParts<E> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(PipelineParts))
             .finish_non_exhaustive()
     }

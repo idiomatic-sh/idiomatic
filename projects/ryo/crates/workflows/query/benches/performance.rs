@@ -5,6 +5,41 @@
     clippy::expect_used,
     reason = "hex-replays and variants-benched place bench modules under benches/{inbound,application,domain,outbound,performance}"
 )]
+use application::budget::{BudgetCheckReplay, BudgetReadErrorReplay, BudgetReplay};
+use application::pipeline::{PipelineReplay, ScopeReplay, bind_pipeline, bind_scope};
+use application::spread::SpreadReplay;
+use divan::Bencher;
+use domain::admit::AdmitReplay;
+use domain::answer_codec::AnswerCodecReplay;
+use domain::decode::DecodeReplay;
+use domain::route::RouteReplay;
+use inbound::use_cases::query::{BASE_INPUTS, QueryReplay, bind_query};
+use inbound::use_cases::rows::{RowsReplay, bind_rows};
+use inbound::use_cases::{query as UseCasesquery, rows as UseCasesrows};
+use outbound::cache::discard::DiscardReplay;
+use outbound::cache::file::FileReplay;
+use outbound::cache::memory::MemoryCacheReplay;
+use outbound::corpus::ignore::IgnoreReplay;
+use outbound::corpus::memory;
+use outbound::corpus::memory::MemoryCorpusReplay;
+use outbound::load::LoadReplay;
+use outbound::memory::{ExactBudgetReplay, MemoryReplay};
+use outbound::path_globs::PathGlobsReplay;
+use outbound::query_headings::QueryHeadingsReplay;
+use outbound::refusal::RefusalReplay;
+use outbound::scheduler::rayon_over::RayonOverReplay;
+use outbound::scheduler::sequential::SequentialReplay;
+use outbound::session_report::check_session_line::CheckSessionLineReplay;
+use outbound::session_report::node_counters_event::NodeCountersEventReplay;
+use outbound::session_report::off::OffReplay;
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError, Suite,
+};
+use std::io;
+use std::io::{Error, Result as IoResult, Write as _};
+use std::path::Path;
+use std::process::{Command, Stdio};
 
 /// Strict selection of the query fixture and its callers.
 #[path = "../tests/support/query/fixtures.rs"]
@@ -104,39 +139,6 @@ mod scheduler;
 #[path = "performance/session_report/bench.rs"]
 mod session_report;
 
-use application::budget::{BudgetCheckReplay, BudgetReadErrorReplay, BudgetReplay};
-use application::pipeline::{PipelineReplay, ScopeReplay, bind_pipeline, bind_scope};
-use application::spread::SpreadReplay;
-use domain::admit::AdmitReplay;
-use domain::answer_codec::AnswerCodecReplay;
-use domain::decode::DecodeReplay;
-use domain::route::RouteReplay;
-use inbound::use_cases::query::{BASE_INPUTS, QueryReplay, bind_query, query_growth};
-use inbound::use_cases::rows::{RowsReplay, bind_rows, rows_growth};
-use outbound::cache::discard::DiscardReplay;
-use outbound::cache::file::FileReplay;
-use outbound::cache::memory::MemoryCacheReplay;
-use outbound::corpus::ignore::IgnoreReplay;
-use outbound::corpus::memory::MemoryCorpusReplay;
-use outbound::corpus::memory::subject_dir;
-use outbound::load::LoadReplay;
-use outbound::memory::{ExactBudgetReplay, MemoryReplay};
-use outbound::path_globs::PathGlobsReplay;
-use outbound::query_headings::QueryHeadingsReplay;
-use outbound::refusal::RefusalReplay;
-use outbound::scheduler::rayon_over::RayonOverReplay;
-use outbound::scheduler::sequential::SequentialReplay;
-use outbound::session_report::check_session_line::CheckSessionLineReplay;
-use outbound::session_report::node_counters_event::NodeCountersEventReplay;
-use outbound::session_report::off::OffReplay;
-use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
-};
-use std::io::{self, Write as _};
-use std::path::Path;
-use std::process::{Command, Stdio};
-
 /// Lend the recorder to one nested owner, then verify the full captured report.
 macro_rules! domain_replay {
     ($case:ident, $batch:ident, $op:literal) => {
@@ -202,22 +204,22 @@ const SUBJECTS: &[&str] = &["query", "rows"];
 
 /// Measure `QueryUseCase::query` at `BASE_INPUTS` and `4 * BASE_INPUTS`.
 #[divan::bench(args = [BASE_INPUTS, 4_u16 * BASE_INPUTS])]
-fn query(bencher: divan::Bencher<'_, '_>, size: u16) {
-    let measured = query_growth(bencher, size);
+fn query(bencher: Bencher<'_, '_>, size: u16) {
+    let measured = UseCasesquery::query_growth(bencher, size);
     assert!(measured.is_ok(), "could not measure query at {size} inputs");
 }
 
 /// Measure `RowsUseCase::rows` at `BASE_INPUTS` and `4 * BASE_INPUTS`.
 #[divan::bench(args = [BASE_INPUTS, 4_u16 * BASE_INPUTS])]
-fn rows(bencher: divan::Bencher<'_, '_>, size: u16) {
-    let measured = rows_growth(bencher, size);
+fn rows(bencher: Bencher<'_, '_>, size: u16) {
+    let measured = UseCasesrows::rows_growth(bencher, size);
     assert!(measured.is_ok(), "could not measure rows at {size} inputs");
 }
 
 /// Run the component replay cases across the standard four-corpus matrix.
 fn replay() -> Result<(), ReplayError> {
-    let dir = subject_dir();
-    let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
+    let dir = memory::subject_dir();
+    let mut suite = Suite::from_env(io::stdout())?;
     let rows_component = |kit| (kit, bind_rows::<ComponentKit>);
     let pipeline_component = |kit| (kit, bind_pipeline::<ComponentKit>);
     suite.run_corpus_matrix_with::<QueryReplay, _>(&dir, |kit| (kit, bind_query))?;
@@ -271,24 +273,24 @@ fn replay() -> Result<(), ReplayError> {
 }
 
 /// Run the Divan growth kernel in a child process and return its formatted table.
-fn divan_report(program: &Path, samples: u32) -> io::Result<String> {
+fn divan_report(program: &Path, samples: u32) -> IoResult<String> {
     let child = Command::new(program)
         .arg("--divan-samples")
         .arg(samples.to_string())
         .stderr(Stdio::inherit())
         .output()?;
     if !child.status.success() {
-        return Err(io::Error::other(format!(
+        return Err(Error::other(format!(
             "{} failed: {}",
             program.display(),
             child.status
         )));
     }
-    String::from_utf8(child.stdout).map_err(io::Error::other)
+    String::from_utf8(child.stdout).map_err(Error::other)
 }
 
 /// Print both the Divan table and its normalized per-input growth report.
-fn growth(samples: u32) -> io::Result<()> {
+fn growth(samples: u32) -> IoResult<()> {
     let table = divan_report(&std::env::current_exe()?, samples)?;
     let mut output = io::stdout().lock();
     output.write_all(table.as_bytes())?;
@@ -300,7 +302,7 @@ fn growth(samples: u32) -> io::Result<()> {
     Ok(())
 }
 
-fn main() -> io::Result<()> {
+fn main() -> IoResult<()> {
     let args: Vec<String> = std::env::args()
         .skip(1)
         .filter(|arg| arg != "--bench")
@@ -308,7 +310,7 @@ fn main() -> io::Result<()> {
     match args.as_slice() {
         [flag, count] if flag == "--divan-samples" => {
             ryo_replay::benches::worker::paired_benches()
-                .sample_count(count.parse::<u32>().map_err(io::Error::other)?)
+                .sample_count(count.parse::<u32>().map_err(Error::other)?)
                 .run_benches();
         }
         [flag] if flag == "--stock-worker" => {
@@ -320,14 +322,14 @@ fn main() -> io::Result<()> {
             )?;
         }
         [flag, count] if flag == "--growth" || flag == "--sample-count" => {
-            growth(count.parse::<u32>().map_err(io::Error::other)?)?;
+            growth(count.parse::<u32>().map_err(Error::other)?)?;
         }
         [] => {
-            let cases = replay().map_err(io::Error::other);
+            let cases = replay().map_err(Error::other);
             let measurements = growth(3_u32);
             cases.and(measurements)?;
         }
-        _ => replay().map_err(io::Error::other)?,
+        _ => replay().map_err(Error::other)?,
     }
     Ok(())
 }

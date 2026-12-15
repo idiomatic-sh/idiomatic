@@ -1,36 +1,40 @@
 //! What the schemas of this adapter accept and refuse, one row of `CASES` for each input.
-
 use super::super::concepts::frame_codec::service::{FrameCodec as _, FrameCodecService};
 use super::super::constants::PACK_FILE_HEADER;
-use super::super::types::PackFrameFault;
-use super::super::types::{EncodedPack, PackGroupKey};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::super::types::{EncodedPack, PackFrameFault, PackGroupKey};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::outbound::load::adapters::programs::types::PostcardEnvelope;
 use crate::outbound::load::factory::PackFormat;
 use crate::outbound::load::types::PackBuildIdentity;
 use instrumentation::Off;
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
+    CompareService, FunctionItems, KernelsService, OperatorCatalogService, OperatorItems,
+    PrepareService, RuleOrdinal,
 };
+use ryo_plan::lower::interface::{MergeServicePort, MergeSessionsServicePort};
+use ryo_plan::lower::types::{LowerParts, RuleId, RuleRole, WrittenText};
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    ExpansionService, KindCheckService,
-    lower::types::LowerParts,
-    lower::types::{RuleId, RuleRole, WrittenText},
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    TextOpsService,
 };
+use ryo_programs::load::interface::LoadServicePort as _;
 use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort as _;
 use ryo_programs::selection::interface::SelectionServicePort as _;
+use ryo_programs::selection::types::{LoadParts, SnapshotParts};
 use ryo_programs::{
     LinkedLanguage, LoadRequest, PackSource, Programs, RelationSupply, RuleSource, Supply,
-    load::interface::LoadServicePort as _,
 };
-use ryo_relations::{
-    CatalogService, TermsService,
-    catalog::types::Relation,
-    description::types::{KindVocabulary, KindWord, LanguageName},
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::{KindVocabulary, KindWord, LanguageName};
+use ryo_relations::{CatalogService, TermsService};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
+use ryo_ryoql::{
+    ProgramIdentityService, ProgramLineService, ProgramTextService, QuerySyntaxService, QueryText,
+    QueryTokensService, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService,
 };
-use ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new;
-use ryo_ryoql::{QueryText, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService};
+use ryo_symbols::lookup::types::TextCount;
 
 /// Concrete test `RyoQlSyntaxEnv` and merge session for schema round-trip proofs.
 struct SchemaTestEnv {
@@ -43,23 +47,20 @@ struct SchemaTestEnv {
 }
 
 impl RyoQlSyntaxEnv for SchemaTestEnv {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
+            QueryTokensService<Self::Instruments>,
             Self::Instruments,
         >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
     type Instruments = Off;
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for SchemaTestEnv {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl MergeSessionsServicePort for SchemaTestEnv {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -102,20 +103,20 @@ type Failure = PackFrameFault;
 /// Compiles one valid rule into a real [`Programs`] value.
 fn sample_programs() -> Programs {
     let syntax = RyoQlSyntaxService::<SchemaTestEnv>::new(
-        ryo_ryoql::ProgramTextService::new(
-            ryo_ryoql::ProgramLineService::new(
-                ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),
-                ryo_ryoql::QueryTokensService::new(Off),
+        ProgramTextService::new(
+            ProgramLineService::new(
+                QuerySyntaxService::new(QueryTokensService::new(Off), Off),
+                QueryTokensService::new(Off),
                 Off,
             ),
-            ryo_ryoql::ProgramIdentityService::new(Off),
+            ProgramIdentityService::new(Off),
             Off,
         ),
         Off,
     );
     let parse = ryo_ryoql::factory::new(syntax, Off);
-    let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
-    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
+    let compare = CompareService::new(FunctionItems::all(), Off);
+    let operators = OperatorCatalogService::new(OperatorItems::all(), Off);
     let lower = ryo_plan::factory::new(LowerParts {
         sessions: SchemaTestEnv {
             catalog: CatalogService,
@@ -142,7 +143,7 @@ fn sample_programs() -> Programs {
     .lower();
     let prepare = PrepareService::new(
         KernelsService::new(
-            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            &OperatorCatalogService::new(OperatorItems::all(), Off),
             compare,
             ryo_symbols::factory::new(Off),
             Off,
@@ -150,7 +151,7 @@ fn sample_programs() -> Programs {
         ryo_symbols::factory::new(Off),
         Off,
     );
-    let loader = ryo_programs::factory::new(ryo_programs::selection::types::LoadParts {
+    let loader = ryo_programs::factory::new(LoadParts {
         parse,
         lower,
         prepare,
@@ -161,7 +162,7 @@ fn sample_programs() -> Programs {
     })
     .loader();
 
-    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
+    let catalog = ryo_ql_syntax::query_module_catalog_try_new(Vec::new()).expect("empty catalog");
     let rule_id = RuleId::try_from(WrittenText::from(String::from("r0"))).expect("rule id");
     let text = RuleText::Written(QueryText::from(String::from(
         "let items = select id, kind, text, file, span from \"syntax-tree\" where kind = \"entry\";\nemit items subject \"file\" key(\"span\");",
@@ -212,16 +213,15 @@ fn frame_body(body: &[u8]) -> Vec<u8> {
 fn valid_frame(build: &PackBuildIdentity, key: PackGroupKey) -> Vec<u8> {
     let programs = sample_programs();
     FrameCodecService::new(
-        crate::outbound::load::adapters::programs::types::PostcardEnvelope,
+        PostcardEnvelope,
         PackFormat::new(CatalogService, Off).program_codec(),
         {
-            let snapshots =
-                ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
-                    plan_codec: crate::outbound::load::fixtures::fake::plan_snapshots(Off),
-                    dictionaries: ryo_symbols::factory::new(Off),
-                    instruments: Off,
-                })
-                .snapshots();
+            let snapshots = ryo_programs::factory::new(SnapshotParts {
+                plan_codec: crate::outbound::load::fixtures::fake::plan_snapshots(Off),
+                dictionaries: ryo_symbols::factory::new(Off),
+                instruments: Off,
+            })
+            .snapshots();
             move |snapshot| snapshots.restore_programs(snapshot)
         },
         Off,
@@ -381,35 +381,32 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(input: Input) -> Result<Value, Failure> {
     let SchemaCaseInput { bytes, build, key } = input;
     let programs = FrameCodecService::new(
-        crate::outbound::load::adapters::programs::types::PostcardEnvelope,
+        PostcardEnvelope,
         PackFormat::new(CatalogService, Off).program_codec(),
         {
-            let snapshots =
-                ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
-                    plan_codec: crate::outbound::load::fixtures::fake::plan_snapshots(Off),
-                    dictionaries: ryo_symbols::factory::new(Off),
-                    instruments: Off,
-                })
-                .snapshots();
+            let snapshots = ryo_programs::factory::new(SnapshotParts {
+                plan_codec: crate::outbound::load::fixtures::fake::plan_snapshots(Off),
+                dictionaries: ryo_symbols::factory::new(Off),
+                instruments: Off,
+            })
+            .snapshots();
             move |snapshot| snapshots.restore_programs(snapshot)
         },
         Off,
     )
     .decode_pack(EncodedPack(bytes), &build, key)?;
     Ok(DecodedPackSummary {
-        symbol_count: u64::from(ryo_symbols::lookup::types::TextCount::from(
-            ryo_programs::symbols(&programs),
-        )),
+        symbol_count: u64::from(TextCount::from(ryo_programs::symbols(&programs))),
         absent_raw: u32::from(ryo_programs::absent_word(&programs)),
     })
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

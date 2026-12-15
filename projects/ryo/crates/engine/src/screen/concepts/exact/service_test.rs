@@ -1,31 +1,37 @@
 //! Tests for exact-certificate derivation.
-
-use super::interface::{ExactRowsServicePort as _, ExactServicePort};
-use super::types::{ExactColumn, ExactField, LocationColumn, Proof, RowDerivation, TreeDepth};
+use super::interface::{
+    ExactRowsServicePort as _, ExactServicePort, RelationFactsServicePort as _,
+    SourceMetadataServicePort as _,
+};
+use super::types::{
+    ExactColumn, ExactField, FactKeyColumn, LocationColumn, Proof, RowDerivation, TreeDepth,
+};
 use crate::screen::concepts::column_mapping::interface::{
     ClassifyFieldServicePort as _, ColumnMappingServicePort,
 };
 use crate::screen::concepts::compile::types::{
-    DOMAIN_ANY, DomainId, ExactRowState, NEED_EMPTY, RootIndex, ScreenDomain, WitnessProgram,
+    ClauseCollectionInput, DOMAIN_ANY, DomainId, ExactRowState, NEED_EMPTY, RootCertificate,
+    RootIndex, ScreenDomain, WitnessProgram,
 };
 use crate::screen::concepts::rule_clauses::interface::{
     RuleClausesServicePort, WordClausesServicePort as _,
 };
 use instrumentation::Off;
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_language::{SegmentSeparator, SourceWords, Spelling};
 use ryo_operators::{
-    AntijoinArguments, CountMark, ExpressionColumn, Function, FunctionCall, LiteralText,
-    LogicalNode, OperatorCall, PlanConstant, PlanExpression, PlanInput, PlanInputList,
-    Prepare as _, ProbeMark, ProjectArguments, RelationInput, RowCondition, SelectArguments,
-    SelectSource, SelectedColumns, SetArguments, SourceAlias, StepInputs, StepNumber, StepScope,
-    TreeForm, TreeInput,
+    AntijoinArguments, CountMark, ExpressionColumn, ExpressionPair, Function, FunctionCall,
+    LiteralText, LogicalNode, OperatorCall, PlanConstant, PlanExpression, PlanInput, PlanInputList,
+    PlanNodeId, Prepare as _, PreparedProgram, ProbeMark, ProjectArguments, RelationInput,
+    RowCondition, SelectArguments, SelectSource, SelectedColumns, SetArguments, SourceAlias,
+    StepInputs, StepNumber, StepScope, TreeForm, TreeInput,
 };
-use ryo_relations::{CatalogService, catalog::types::Relation};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, ColumnName, Count, ShapeColumn},
-};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 use ryo_tree::tree_read::types::KindBits;
 
 /// Bind the test catalogs for exact-analysis cases.
@@ -123,7 +129,7 @@ fn check(analyzer: &impl ExactServicePort) {
         .into(),
         derivation: RowDerivation::Pure,
     };
-    let expected = Proof::Proven(crate::screen::concepts::compile::types::RootCertificate {
+    let expected = Proof::Proven(RootCertificate {
         root: RootIndex(0_usize),
         nodes: kind_dom,
         guard: NEED_EMPTY,
@@ -172,11 +178,11 @@ fn b4_tree_shape() -> Shape {
 }
 
 fn build_b4_propagation_plan() -> (
-    ryo_operators::PreparedProgram,
-    ryo_operators::PlanNodeId,
-    ryo_operators::PlanNodeId,
-    ryo_operators::PlanNodeId,
-    ryo_operators::PlanNodeId,
+    PreparedProgram,
+    PlanNodeId,
+    PlanNodeId,
+    PlanNodeId,
+    PlanNodeId,
 ) {
     let cols: Vec<ColumnNumber> = (0_u32..5_u32).map(ColumnNumber::from).collect();
     let tree_in = PlanInput::Tree(TreeInput {
@@ -392,14 +398,7 @@ fn glob_single_expr(column: &str, lit: &str) -> PlanExpression {
     })
 }
 
-fn build_clause_extraction_plan() -> (
-    ryo_operators::PreparedProgram,
-    FrozenDictionary,
-    ryo_operators::PlanNodeId,
-    ryo_operators::PlanNodeId,
-) {
-    use ryo_symbols::intern::interface::InternServicePort as _;
-
+fn build_clause_extraction_plan() -> (PreparedProgram, FrozenDictionary, PlanNodeId, PlanNodeId) {
     let cols: Vec<ColumnNumber> = (0_u32..5_u32).map(ColumnNumber::from).collect();
     let tree_in = PlanInput::Tree(TreeInput {
         relation: RelationInput::from(0_u32),
@@ -422,7 +421,7 @@ fn build_clause_extraction_plan() -> (
         }],
         columns: SelectedColumns::All,
         condition: RowCondition::Tested(
-            PlanExpression::And(ryo_operators::ExpressionPair {
+            PlanExpression::And(ExpressionPair {
                 left: Box::new(glob_single_expr("kind", "function_definition")),
                 right: Box::new(glob_single_expr("text", "eval")),
             })
@@ -485,23 +484,17 @@ fn build_clause_extraction_plan() -> (
     let prepare = crate::scan::service_test::test_prepare();
     let dict_service = ryo_symbols::factory::new(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
-    let _absent = dict_service.reserve(
-        &mut dict,
-        ryo_symbols::lookup::types::TextBytes::from(b"".as_slice()),
-    );
+    let _absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     (plan, dict_service.freeze(dict), n_kt, n_field)
 }
 
 #[test]
 fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
-    use rustc_hash::{FxHashMap, FxHashSet};
-    use ryo_language::SourceWords;
-
     let (plan, frozen, n_kt, n_field) = build_clause_extraction_plan();
     let analyzer = exact_service();
     let offers = FxHashMap::default();
-    let ctx = crate::screen::concepts::compile::types::ClauseCollectionInput {
+    let ctx = ClauseCollectionInput {
         plan: &plan,
         symbols: &frozen,
         offers: &offers,
@@ -545,40 +538,16 @@ fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
 
 #[test]
 fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
-    use ryo_language::{SegmentSeparator, Spelling};
-    use ryo_symbols::intern::interface::InternServicePort as _;
-
     let analyzer = exact_service();
     let dict_service = ryo_symbols::factory::new(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
-    let _absent = dict_service.reserve(
-        &mut dict,
-        ryo_symbols::lookup::types::TextBytes::from(b"".as_slice()),
-    );
-    let pat_star_dot = dict_service.reserve(
-        &mut dict,
-        ryo_symbols::lookup::types::TextBytes::from(b"*.system".as_slice()),
-    );
-    let pat_star_colon = dict_service.reserve(
-        &mut dict,
-        ryo_symbols::lookup::types::TextBytes::from(b"*::unwrap".as_slice()),
-    );
-    let pat_ends_dot = dict_service.reserve(
-        &mut dict,
-        ryo_symbols::lookup::types::TextBytes::from(b".popen".as_slice()),
-    );
-    let pat_ends_colon = dict_service.reserve(
-        &mut dict,
-        ryo_symbols::lookup::types::TextBytes::from(b"::expect".as_slice()),
-    );
-    let pat_wildcard_last = dict_service.reserve(
-        &mut dict,
-        ryo_symbols::lookup::types::TextBytes::from(b"os.*".as_slice()),
-    );
-    let pat_braces = dict_service.reserve(
-        &mut dict,
-        ryo_symbols::lookup::types::TextBytes::from(b"{a.b,c}".as_slice()),
-    );
+    let _absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
+    let pat_star_dot = dict_service.reserve(&mut dict, TextBytes::from(b"*.system".as_slice()));
+    let pat_star_colon = dict_service.reserve(&mut dict, TextBytes::from(b"*::unwrap".as_slice()));
+    let pat_ends_dot = dict_service.reserve(&mut dict, TextBytes::from(b".popen".as_slice()));
+    let pat_ends_colon = dict_service.reserve(&mut dict, TextBytes::from(b"::expect".as_slice()));
+    let pat_wildcard_last = dict_service.reserve(&mut dict, TextBytes::from(b"os.*".as_slice()));
+    let pat_braces = dict_service.reserve(&mut dict, TextBytes::from(b"{a.b,c}".as_slice()));
     let frozen = dict_service.freeze(dict);
 
     let dot = SegmentSeparator::DOT;
@@ -648,9 +617,6 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
 
 #[test]
 fn fact_key_resolves_physical_column_only_for_indexed_relations() {
-    use super::interface::{RelationFactsServicePort as _, SourceMetadataServicePort as _};
-    use super::types::FactKeyColumn;
-
     let analyzer = exact_service();
     let key = |relation| analyzer.key_column_for(relation, analyzer.fact_form(relation));
     assert_eq!(

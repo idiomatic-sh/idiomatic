@@ -1,5 +1,4 @@
 //! Screen contract and per-file lending handle trait.
-
 use super::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, RowsKnown, ScreenRequirements,
     ScreenScratch, ScreenTarget, ScreenWord, Screens, Verdict, WordMatch, WordScan,
@@ -9,11 +8,13 @@ use ryo_operators::{FrontierPlace, RuleOrdinal};
 use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::{BoundPrograms, Programs};
 use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
-use ryo_table::{
-    table::{schema::ColumnNumber, types::CellWord},
-    table_columns::interface::TableColumnsServicePort as TableColumns,
-};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::CellWord;
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_tree::tree_read::types::{FileColumns, KindsPresent, Presence};
+use std::borrow::Cow;
 
 /// Prepares shared screens on the call owner and screens each file in two passes.
 pub trait ScreenServicePort: Send + Sync {
@@ -25,7 +26,7 @@ pub trait ScreenServicePort: Send + Sync {
         bound: &BoundPrograms,
         admitted: &[RuleOrdinal],
         target: ScreenTarget<'_>,
-        words: &mut ryo_symbols::intern::types::Dictionary,
+        words: &mut Dictionary,
     ) -> Screens;
 
     /// First per-file pass before fact filling: reads only tree kinds, fields, and words.
@@ -59,13 +60,10 @@ pub trait ScreenFile {
         Self: 'r;
 
     /// The file's syntax tree.
-    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns;
+    fn tree(&self) -> &FileColumns;
 
     /// Ask the file worker whether a requested grammar kind occurs.
-    fn intersects(
-        &self,
-        kinds: &ryo_tree::tree_read::types::KindsPresent,
-    ) -> ryo_tree::tree_read::types::Presence;
+    fn intersects(&self, kinds: &KindsPresent) -> Presence;
 
     /// The file's bytes, for text tests.
     fn source(&self) -> ByteSlice<'_>;
@@ -83,7 +81,7 @@ pub trait ScreenFile {
     fn complete(&self) -> Completeness;
 
     /// The relations read only in part in this file, whatever the cause; never fills.
-    fn read_in_part(&self) -> std::borrow::Cow<'_, [Relation]>;
+    fn read_in_part(&self) -> Cow<'_, [Relation]>;
 
     /// Whether a relation has rows, without filling it.
     fn rows_known(&self, relation: Relation) -> RowsKnown;

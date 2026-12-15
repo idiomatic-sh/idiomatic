@@ -1,11 +1,12 @@
 //! Direct binary wire encoding and fail-closed decoding for primitive operator, table, and
 //! relation types.
-
 use super::super::super::types::{PackDecodeFault, PackFrameFault};
+use super::super::pack_wire::service::PackWire;
 use super::super::pack_wire::types::{
     WireBytes, WireDepth, WireI64, WireOwnedBytes, WireStr, WireTag, WireU8, WireU16, WireU32,
     WireU64,
 };
+use instrumentation::Instruments;
 use ryo_operators::{
     AliasName, Comparator, ConstantEntry, ConstantEntryKey, ExistsMark, ExpressionColumn,
     ExpressionPair, FillMessage, FractionNumber, Function, FunctionCall, InvalidPatternFault,
@@ -13,14 +14,11 @@ use ryo_operators::{
     PlanNumber, RegexReason, RenderContext, RenderReason, RenderRefusal, RowComparison,
     SourceAlias, StepNumber, UnsupportedRenderFault, WholeNumber, WithheldInput,
 };
-use ryo_relations::{catalog::interface::Catalog, catalog::types::Relation};
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, ColumnName, Count, ShapeColumn},
-};
+use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::catalog::types::Relation;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
-
-use super::super::pack_wire::service::PackWire;
 
 /// Relation numbering shared by cache keys and persisted programs.
 /// Each ordinal must fit in the pack format's 16-bit field and resolve back to its relation.
@@ -44,7 +42,7 @@ impl<C: Catalog> PackRelations for C {
 /// Binary wire codec for primitive operator, table, and relation types.
 pub(in crate::outbound::load) trait OperatorCodec: Send + Sync {
     /// Recorder selected by the load factory.
-    type Instruments: instrumentation::Instruments;
+    type Instruments: Instruments;
     /// Write a [`StepNumber`].
     fn enc_step(&self, encoded: &mut WireOwnedBytes, step: StepNumber);
     /// Read a [`StepNumber`].
@@ -123,7 +121,7 @@ pub(in crate::outbound::load) struct OperatorCodecService<W, C, I> {
     instruments: I,
 }
 
-impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: instrumentation::Instruments>
+impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: Instruments>
     OperatorCodecService<W, C, I>
 {
     /// Bind the dependencies once for all groups.
@@ -225,8 +223,8 @@ impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: instrument
     }
 }
 
-impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: instrumentation::Instruments>
-    OperatorCodec for OperatorCodecService<W, C, I>
+impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: Instruments> OperatorCodec
+    for OperatorCodecService<W, C, I>
 {
     type Instruments = I;
 

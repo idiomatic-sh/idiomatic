@@ -1,14 +1,15 @@
 //! Unit proofs for [`super::service`] wire encoding, bounds checking, and fail-closed decoding.
 use super::service::{PackWire as _, PackWireService};
-
 use super::types::{
     WireBytes, WireI64, WireI128, WireOwnedBytes, WireStr, WireU16, WireU32, WireU64,
 };
 use crate::outbound::load::adapters::programs::types::PackDecodeFault;
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
 
 #[test]
 fn wire_primitives_round_trip_and_reject_truncation_overflow_and_trailing_bytes() {
-    let wire = PackWireService::new(instrumentation::Off);
+    let wire = PackWireService::new(Off);
     let mut encoded = WireOwnedBytes::default();
     wire.write_u16(&mut encoded, WireU16(0xBEEF_u16));
     wire.write_u32(&mut encoded, WireU32(0x1234_5678_u32));
@@ -110,7 +111,7 @@ fn wire_primitives_round_trip_and_reject_truncation_overflow_and_trailing_bytes(
 
 #[test]
 fn starts_a_payload_with_the_complete_length_prefixed_pool() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let codec = PackWireService::new(kit.clone());
     let pool = [0xA5_u8; 128];
     let encoded = codec.writer_with_bytes(WireBytes(&pool));
@@ -122,7 +123,7 @@ fn starts_a_payload_with_the_complete_length_prefixed_pool() {
 
 #[test]
 fn fixed_fields_consume_exactly_their_width_or_leave_truncated_bytes_intact() {
-    let wire = PackWireService::new(instrumentation::Off);
+    let wire = PackWireService::new(Off);
     let mut unread = WireBytes(&[1, 2, 3, 4, 5, 6, 7, 8, 0xab, 0xcd]);
     assert_eq!(
         wire.read_u64_fixed(&mut unread),
@@ -138,7 +139,7 @@ fn fixed_fields_consume_exactly_their_width_or_leave_truncated_bytes_intact() {
 
 #[test]
 fn truncated_string_consumes_only_its_length_prefix() {
-    let wire = PackWireService::new(instrumentation::Off);
+    let wire = PackWireService::new(Off);
     let mut unread = WireBytes(&[0x80, 0x01, b'a', b'b']);
     assert_eq!(
         wire.read_string(&mut unread),

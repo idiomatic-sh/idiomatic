@@ -1,11 +1,12 @@
 //! Borrowed `WorkerFile` handle for `TypedReader::visit` delivery.
-
 use crate::scan::concepts::evaluation::service::EvaluationService;
 use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{FileAnswers, ScanResult};
 use crate::scan::types::ScanFile;
-use core::fmt;
-use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+use instrumentation::Instruments;
+use ryo_table::table::types::Count;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Borrows one file delivery's arguments and worker state until the language visit returns.
 pub(crate) struct WorkerFile<'a, 's, S, L, H, P, O, I, X>
@@ -24,12 +25,12 @@ where
     pub(crate) sink: &'a mut X,
 }
 
-impl<S, L, H, P, O, I, X> fmt::Debug for WorkerFile<'_, '_, S, L, H, P, O, I, X>
+impl<S, L, H, P, O, I, X> Debug for WorkerFile<'_, '_, S, L, H, P, O, I, X>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
     S: Tables,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(WorkerFile))
             .field(stringify!(file), &self.file)
             .finish_non_exhaustive()

@@ -1,14 +1,12 @@
 // ignore: idiomatic.arch/file-length - Cohesive witness compiler combining WitnessProgram operations, algebra simplification, node compilation, and root preparation under one CompileService impl.
 //! Step-level witness compiler, inherent `WitnessProgram` operations, and root compilation.
-
 use super::interface::CompileServicePort;
-use super::types::ExactProjectionSpec;
 use super::types::{
     BindingWitnessPlan, CompileInput, CompileState, CompileTarget, CrossingDomainRoot, DOMAIN_ANY,
-    DOMAIN_EMPTY, DomainId, EdgeColumns, ExactEligibility, ExactRowState, FactAvailability,
-    FactColumnFilter, FactScalarTest, FactSlot, FlagTarget, GateWitness, GuardWitness, NEED_ANY,
-    NEED_EMPTY, NeedId, NodeWitness, PatternSlot, Polarity, RootIndex, ScopeTag, ScreenDomain,
-    ScreenNeed, SyntaxOnlyFlag, TargetOffer, WitnessFact, WitnessProgram,
+    DOMAIN_EMPTY, DomainId, EdgeColumns, ExactEligibility, ExactProjectionSpec, ExactRowState,
+    FactAvailability, FactColumnFilter, FactScalarTest, FactSlot, FlagTarget, GateWitness,
+    GuardWitness, NEED_ANY, NEED_EMPTY, NeedId, NodeWitness, PatternSlot, Polarity, RootIndex,
+    ScopeTag, ScreenDomain, ScreenNeed, SyntaxOnlyFlag, TargetOffer, WitnessFact, WitnessProgram,
 };
 use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
 use crate::screen::concepts::cost::types::WitnessFamily;
@@ -18,34 +16,30 @@ use crate::screen::concepts::exact::types::{
     RowDerivation, TreeDepth,
 };
 use crate::screen::concepts::patterns::interface::PatternsServicePort;
-
 use crate::screen::concepts::patterns::types::{PatternKey, PatternText, PatternValidity};
-use crate::screen::concepts::roots::service::{AdmittedBinding, single_domain_step};
+use crate::screen::concepts::roots::service as roots;
+use crate::screen::concepts::roots::service::AdmittedBinding;
 use crate::screen::constants::{FLAG_FALSE_BYTES, FLAG_TRUE_BYTES};
 use crate::screen::types::{ScreenPoint, ScreenRequirements, ScreenTarget};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::prepare::service::select_arguments;
+use ryo_operators::prepare::service as prepare;
 use ryo_operators::prepare::types::SelectCall;
 use ryo_operators::{
-    BoundSource, ColumnOrigin, Comparator, ExpressionColumn, Function, Gate, InputNumber,
-    LiteralText, OperatorName, PlanConstant, PlanExpression, PlanNodeId, PlanNumber, ProbeMark,
-    RowCondition, RowFailure, SelectArguments, SelectedColumns, SourceAlias, StepScope,
-    StepSummary, StepTest, TreeForm, WholeNumber,
+    BoundSource, ColumnOrigin, Comparator, ExpressionColumn, ExpressionPair, Function, Gate,
+    InputNumber, LiteralText, OperatorName, PlanConstant, PlanExpression, PlanNodeId, PlanNumber,
+    PreparedProgram, ProbeMark, RowComparison, RowCondition, RowFailure, SelectArguments,
+    SelectedColumns, SourceAlias, StepScope, StepSummary, StepTest, TreeForm, WholeNumber,
 };
 use ryo_plan::partition::types::{CrossingBound, Cut, RuleCut};
-use ryo_programs::{BoundPrograms, Programs};
-use ryo_relations::{
-    catalog::types::{
-        Class, Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
-    },
-    description::interface::Description,
+use ryo_programs::{BoundKey, BoundPrograms, Programs};
+use ryo_relations::catalog::types::{
+    Class, Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
 };
+use ryo_relations::description::interface::Description;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::table::{
-    schema::ColumnNumber,
-    types::{CellKind, Count},
-};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, Count};
 use ryo_tree::tree_read::types::{FieldCode, Presence};
 use std::collections::BTreeSet;
 
@@ -780,7 +774,7 @@ where
         state: &mut CompileState,
         input: CompileInput<'_>,
         tree: TreeSourceRef<'_>,
-        _shape: &ryo_table::table::schema::Shape,
+        _shape: &Shape,
     ) -> NodeWitness {
         let expands = input
             .target
@@ -854,7 +848,7 @@ where
         state: &mut CompileState,
         input: CompileInput<'_>,
         source: &BoundSource,
-        shape: &ryo_table::table::schema::Shape,
+        shape: &Shape,
     ) -> NodeWitness {
         match source {
             BoundSource::Node(upstream) => self.compile_node(state, input, *upstream),
@@ -1033,7 +1027,7 @@ where
     /// Resolves one `ExpressionColumn` inside `select` against `sources`, returning `None` if ambiguous.
     fn resolve_select_col(
         &self,
-        plan: &ryo_operators::PreparedProgram,
+        plan: &PreparedProgram,
         select: &SelectArguments,
         sources: &[BoundSource],
         col_ref: &ExpressionColumn,
@@ -1137,7 +1131,7 @@ where
         state: &mut CompileState,
         input: CompileInput<'_>,
         cx: SelectCompileCtx<'_>,
-        cmp: &ryo_operators::RowComparison,
+        cmp: &RowComparison,
         join_state: &mut JoinPropagateState<'_>,
     ) -> CompareCapture {
         if let Some(num_cmp) = extract_number_comparison(cmp.comparator, &cmp.left, &cmp.right)
@@ -1204,7 +1198,7 @@ where
         state: &mut CompileState,
         input: CompileInput<'_>,
         cx: SelectCompileCtx<'_>,
-        pair: &ryo_operators::ExpressionPair,
+        pair: &ExpressionPair,
         join_state: &mut JoinPropagateState<'_>,
     ) {
         let PlanExpression::Column(col_ref) = pair.left.as_ref() else {
@@ -1739,7 +1733,7 @@ where
     /// Classifies fault-safety of a deferred RHS sibling source without mutating `WitnessProgram`.
     fn classify_subgraph_safety(
         &self,
-        plan: &ryo_operators::PreparedProgram,
+        plan: &PreparedProgram,
         source: &BoundSource,
     ) -> SubgraphSafety {
         let mut stack = Vec::new();
@@ -2109,7 +2103,7 @@ where
         let call = ryo_operators::prepare::service::call(input.plan, node);
         let op_name = self.exact.operator_name(call);
 
-        if let SelectCall::Select(select) = select_arguments(input.plan, node)
+        if let SelectCall::Select(select) = prepare::select_arguments(input.plan, node)
             && sources.len() == 2_usize
         {
             return matches!(summary.fails, RowFailure::Never)
@@ -2195,7 +2189,7 @@ where
         state: &mut CompileState,
         input: CompileInput<'_>,
         node: PlanNodeId,
-        shape: &ryo_table::table::schema::Shape,
+        shape: &Shape,
         sources: &[BoundSource],
         summary: &StepSummary,
     ) -> NodeWitness {
@@ -2355,11 +2349,11 @@ where
         input: CompileInput<'_>,
         cross_node: PlanNodeId,
         fact_slot: FactSlot,
-        keys: &[ryo_programs::BoundKey],
+        keys: &[BoundKey],
     ) -> Option<NeedId> {
         let cross_summary = ryo_operators::prepare::service::summary(input.plan, cross_node);
         let cross_shape = ryo_operators::prepare::service::shape(input.plan, cross_node);
-        let cross_cols = ryo_table::table::schema::Shape::as_ref(cross_shape);
+        let cross_cols = Shape::as_ref(cross_shape);
         let mut resolved_filters = Vec::with_capacity(keys.len());
         for key in keys {
             let Ok(col_idx) = usize::try_from(u32::from(key.column)) else {
@@ -2455,7 +2449,7 @@ where
             let root_idx = RootIndex(state.program.roots.len());
             state.program.roots.push(witness.need);
             roots.push(root_idx);
-            let domain_step = single_domain_step(&crossing.bound).or(match crossing.bound {
+            let domain_step = roots::single_domain_step(&crossing.bound).or(match crossing.bound {
                 CrossingBound::BelowAncestorDomain(step) => Some(step),
                 CrossingBound::All
                 | CrossingBound::KeyedBy { .. }
@@ -3660,34 +3654,34 @@ where
         let mut dom_state =
             initial_node_domain(summary, &compiled_inputs, &input_domains, gate.domain);
         let mut need = gate.need;
-        let select_capture = if let SelectCall::Select(select) = select_arguments(input.plan, node)
-        {
-            let cx = SelectCompileCtx {
-                node,
-                select,
-                sources,
-                compiled_inputs: &compiled_inputs,
-                summary_columns: &summary.columns,
-                step_tests: &summary.tests,
-                exact_valid,
-                all_of: if matches!(summary.gate, Gate::AllOf(_)) {
-                    Presence::Present
-                } else {
-                    Presence::Absent
-                },
+        let select_capture =
+            if let SelectCall::Select(select) = prepare::select_arguments(input.plan, node) {
+                let cx = SelectCompileCtx {
+                    node,
+                    select,
+                    sources,
+                    compiled_inputs: &compiled_inputs,
+                    summary_columns: &summary.columns,
+                    step_tests: &summary.tests,
+                    exact_valid,
+                    all_of: if matches!(summary.gate, Gate::AllOf(_)) {
+                        Presence::Present
+                    } else {
+                        Presence::Absent
+                    },
+                };
+                let cond_res = self.apply_select_overlay(
+                    state,
+                    input,
+                    cx,
+                    &mut input_domains,
+                    &mut dom_state,
+                    &mut need,
+                );
+                Some((cx, cond_res))
+            } else {
+                None
             };
-            let cond_res = self.apply_select_overlay(
-                state,
-                input,
-                cx,
-                &mut input_domains,
-                &mut dom_state,
-                &mut need,
-            );
-            Some((cx, cond_res))
-        } else {
-            None
-        };
         if dom_state.domain != DOMAIN_ANY {
             let some_dom = add_need_inst(&mut state.program, ScreenNeed::Some(dom_state.domain));
             let both = ScreenNeed::Both {

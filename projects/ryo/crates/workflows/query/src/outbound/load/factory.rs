@@ -6,27 +6,28 @@
 //! or how they are interpreted, use a distinct build identity or frame version.
 //! The frame-read measurement covers validation, payload decoding and domain
 //! restoration, excluding disk I/O.
-
-use super::adapters::programs::concepts::operator_codec::service::PackRelations;
-use super::adapters::programs::concepts::pack_key::service::{PackKey, PackKeyService};
-use super::adapters::programs::concepts::{
-    call_args_codec::service::CallArgsCodecService,
-    call_codec::service::CallCodecService,
-    frame_codec::service::{FrameCodec, FrameCodecService},
-    operator_codec::service::OperatorCodecService,
-    pack_wire::service::PackWireService,
-    prefix_codec::service::PrefixCodecService,
-    prefix_pattern_codec::service::PrefixPatternCodecService,
-    prepared_codec::service::PreparedCodecService,
-    program_codec::service::{ProgramCodec, ProgramCodecService},
-    step_codec::service::StepCodecService,
+use super::adapters::programs::concepts::call_args_codec::service::CallArgsCodecService;
+use super::adapters::programs::concepts::call_codec::service::CallCodecService;
+use super::adapters::programs::concepts::frame_codec::service::{FrameCodec, FrameCodecService};
+use super::adapters::programs::concepts::operator_codec::service::{
+    OperatorCodecService, PackRelations,
 };
-use super::adapters::programs::types::{CodecPrimitives, PackCacheState};
+use super::adapters::programs::concepts::pack_key::service::{PackKey, PackKeyService};
+use super::adapters::programs::concepts::pack_wire::service::PackWireService;
+use super::adapters::programs::concepts::prefix_codec::service::PrefixCodecService;
+use super::adapters::programs::concepts::prefix_pattern_codec::service::PrefixPatternCodecService;
+use super::adapters::programs::concepts::prepared_codec::service::PreparedCodecService;
+use super::adapters::programs::concepts::program_codec::service::{
+    ProgramCodec, ProgramCodecService,
+};
+use super::adapters::programs::concepts::step_codec::service::StepCodecService;
+use super::adapters::programs::types::{CodecPrimitives, PackCacheState, PostcardEnvelope};
 use super::interface::LoadOutboundPort;
 use super::types::PackCachePolicy;
 use instrumentation::Instruments;
 use ryo_programs::load::interface::LoadServicePort;
-
+use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
+use ryo_relations::CatalogService;
 use ryo_relations::catalog::interface::Catalog;
 
 /// Wraps a `ryo_programs::load::interface::LoadServicePort` service as the `load` port without on-disk pack caching.
@@ -51,10 +52,7 @@ pub fn programs_with_blake3_cache<L, C, X, I>(
 where
     L: LoadServicePort + 'static,
     C: Catalog + Clone + Send + Sync,
-    X: ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort<Instruments = I>
-        + Clone
-        + Send
-        + Sync,
+    X: ProgramSnapshotServicePort<Instruments = I> + Clone + Send + Sync,
     I: Instruments,
 {
     let cache = PackFormat::new(catalog, kit.clone()).cache(snapshots, cache);
@@ -86,21 +84,14 @@ where
         cache: PackCachePolicy,
     ) -> Option<PackCacheState<impl PackKey<Instruments = I>, impl FrameCodec<Instruments = I>>>
     where
-        X: ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort<Instruments = I>
-            + Clone
-            + Send
-            + Sync,
+        X: ProgramSnapshotServicePort<Instruments = I> + Clone + Send + Sync,
     {
         let kit = self.kit.clone();
         PackCacheState::resolve(
             cache,
-            PackKeyService::new(
-                self.catalog.clone(),
-                ryo_relations::CatalogService,
-                kit.clone(),
-            ),
+            PackKeyService::new(self.catalog.clone(), CatalogService, kit.clone()),
             FrameCodecService::new(
-                super::adapters::programs::types::PostcardEnvelope,
+                PostcardEnvelope,
                 self.codec_with(snapshots.clone()),
                 move |snapshot| snapshots.restore_programs(snapshot),
                 kit,
@@ -117,9 +108,7 @@ where
     /// Use the same plan format as the frame restorer.
     fn codec_with<X>(self, snapshots: X) -> impl ProgramCodec<Instruments = I>
     where
-        X: ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort<Instruments = I>
-            + Send
-            + Sync,
+        X: ProgramSnapshotServicePort<Instruments = I> + Send + Sync,
     {
         let Self { catalog, kit } = self;
         let wire = PackWireService::new(kit.clone());

@@ -1,33 +1,31 @@
 //! Propagates uncertainty from incomplete inputs, withholds uncertain negative/group outputs,
 //! excludes affected right partitions before `as-of` ranking, and detects covered-empty emits.
-
 use super::types::{IncompleteRead, IncompleteScope};
-use crate::scan::concepts::file_visit::types::GroupKey;
+use crate::scan::concepts::file_visit::types::{GroupKey, PreparedGroup};
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::concepts::rule_dispatch::types::{GroupLayoutKey, RuleLoopContext};
 use crate::scan::constants::NULL_WORD;
-use crate::scan::types::BindingLayout;
+use crate::scan::types::{BindingLayout, ScanPoint};
+use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-#[cfg(test)]
-use ryo_operators::Gate;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
-    FileBuffers, NodeTable, OperatorCatalog, OperatorFault, OperatorName, PlanInputs, PlanNodeId,
-    PreparedProgram, Resources, Run, RunPhase,
+    BoundSource, FileBuffers, NodeTable, OperatorCatalog, OperatorFault, OperatorName, PlanInputs,
+    PlanNodeId, PreparedProgram, Resources, Run, RunPhase,
 };
+use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::cells::types::FileId;
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, Count, RowCount, RowNumber},
-    },
-    table_columns::interface::TableColumnsServicePort as _,
-    table_write::interface::TableWriteServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::collections::BTreeSet;
+
+#[cfg(test)]
+use ryo_operators::Gate;
 
 /// Whether a plan node is proved empty from independently complete empty bases.
 #[cfg(test)]
@@ -175,7 +173,7 @@ where
                     let src_scopes = match ryo_operators::prepare::service::sources(plan, node)
                         .get(usize::from(src_idx))
                     {
-                        Some(ryo_operators::BoundSource::Node(src)) => affected.get(src),
+                        Some(BoundSource::Node(src)) => affected.get(src),
                         Some(_) => direct.get(&node),
                         None => node_inputs
                             .get(usize::from(src_idx))
@@ -213,7 +211,7 @@ where
                     let src_scopes = match ryo_operators::prepare::service::sources(plan, node)
                         .get(usize::from(src_idx))
                     {
-                        Some(ryo_operators::BoundSource::Node(src)) => affected.get(src),
+                        Some(BoundSource::Node(src)) => affected.get(src),
                         Some(_) => direct.get(&node),
                         None => node_inputs
                             .get(usize::from(src_idx))
@@ -433,7 +431,7 @@ pub(crate) struct CoverageService<I> {
     instruments: I,
 }
 
-impl<I: instrumentation::Instruments> CoverageService<I> {
+impl<I: Instruments> CoverageService<I> {
     /// Bind the recorder once for all files.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
@@ -448,16 +446,14 @@ impl<I: instrumentation::Instruments> CoverageService<I> {
         &self,
         key: GroupKey,
         layout: BindingLayout,
-        group: &crate::scan::concepts::file_visit::types::PreparedGroup,
-        binding_num: ryo_plan::lower::types::BindingNumber,
+        group: &PreparedGroup,
+        binding_num: BindingNumber,
         loop_ctx: &RuleLoopContext<'_, S, P, O>,
     ) -> Vec<PartialRead>
     where
         S: Tables,
     {
-        let start = self
-            .instruments
-            .enter(crate::scan::types::ScanPoint::RuleCoverage.into());
+        let start = self.instruments.enter(ScanPoint::RuleCoverage.into());
         let mut partials = Vec::new();
         if let BindingLayout::Selected(layout_idx) = layout
             && let Some(extra) = loop_ctx.populated.partials.get(&GroupLayoutKey {

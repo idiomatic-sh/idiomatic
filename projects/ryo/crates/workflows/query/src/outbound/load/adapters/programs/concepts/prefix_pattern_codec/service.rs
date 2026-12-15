@@ -1,11 +1,12 @@
 //! Direct binary wire encoding and decoding for [`TreePatternSnapshot`] and nested prefix
 //! condition/check types.
-
-use super::super::super::types::CodecPrimitives;
-use super::super::super::types::PackDecodeFault;
+use super::super::super::types::{CodecPrimitives, PackDecodeFault};
+use super::super::operator_codec::service::OperatorCodec;
+use super::super::pack_wire::service::PackWire;
 use super::super::pack_wire::types::{
     WireBytes, WireDepth, WireI64, WireOwnedBytes, WireTag, WireU8, WireU32, WireU64,
 };
+use instrumentation::Instruments;
 use ryo_operators::{
     AnchorPlanSnapshot, AxisIndex, AxisPatternDirSnapshot, BranchWeight, CheckPolaritySnapshot,
     ChildCountIndex, ChildCountSpecSnapshot, ChildOrdinalGuardSnapshot, ExistentialCheckSnapshot,
@@ -16,15 +17,12 @@ use ryo_operators::{
     TreePatternSnapshot,
 };
 
-use super::super::operator_codec::service::OperatorCodec;
-use super::super::pack_wire::service::PackWire;
-
 /// Binary wire codec for [`ryo_operators::TreePatternSnapshot`] and nested prefix conditions.
 pub(in crate::outbound::load) trait PrefixPatternCodec:
     Send + Sync
 {
     /// Recorder selected by the load factory.
-    type Instruments: instrumentation::Instruments;
+    type Instruments: Instruments;
     /// Write a slice of [`SnapshotWord`]s.
     fn enc_words(&self, encoded: &mut WireOwnedBytes, words: &[SnapshotWord]);
     /// Read a vector of [`SnapshotWord`]s.
@@ -59,11 +57,8 @@ pub(in crate::outbound::load) struct PrefixPatternCodecService<W, O, I> {
     instruments: I,
 }
 
-impl<
-    W: PackWire<Instruments = I>,
-    O: OperatorCodec<Instruments = I>,
-    I: instrumentation::Instruments,
-> PrefixPatternCodecService<W, O, I>
+impl<W: PackWire<Instruments = I>, O: OperatorCodec<Instruments = I>, I: Instruments>
+    PrefixPatternCodecService<W, O, I>
 {
     /// Bind the dependencies once for all groups.
     pub(in crate::outbound::load) const fn new(
@@ -429,11 +424,8 @@ impl<
     }
 }
 
-impl<
-    W: PackWire<Instruments = I>,
-    O: OperatorCodec<Instruments = I>,
-    I: instrumentation::Instruments,
-> PrefixPatternCodec for PrefixPatternCodecService<W, O, I>
+impl<W: PackWire<Instruments = I>, O: OperatorCodec<Instruments = I>, I: Instruments>
+    PrefixPatternCodec for PrefixPatternCodecService<W, O, I>
 {
     type Instruments = I;
 

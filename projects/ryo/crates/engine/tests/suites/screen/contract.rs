@@ -1,46 +1,38 @@
 //! Public contract tests for `ScreenService`: verdicts, exact certification, soundness, tag cache, and points.
-
-use crate::program_builder::{
-    base, bind_programs, build_programs, catalog_plan_relation, catalog_shape, col_glob_any,
-    linked_language, local_planned_rule, select_where,
-};
+use crate::program_builder::{base, col_glob_any, select_where};
 use crate::recorder::PointLog;
-use crate::rule_builder::{
-    build_mixed_programs, build_parent_edge_child_field_rule,
-    build_reordered_fact_keyed_split_rule, col_eq_text, col_matches, col_ne_text, expr_and,
-    project_cols, split_planned_rule,
-};
-use crate::screen_fixture::{
-    FakeScreenFile, available_offer, build_tree, demo_fields, demo_kinds, project_words,
-    screen_language, screen_service,
-};
+use crate::rule_builder::{col_eq_text, col_matches, col_ne_text, expr_and, project_cols};
+use crate::screen_fixture::FakeScreenFile;
 use crate::store_recorder::Crossings;
-use crate::subject::ProvedNodes as _;
-use crate::subject::ScreenPlan as _;
-use crate::subject::ScreenResults as _;
 use crate::subject::{
-    LocationColumn, Occupancy, ParseRecovery, Presence, ScreenRequirements, ScreenScratch,
-    ScreenServicePort as _, ScreenTarget, Screens, Verdict,
+    LocationColumn, Occupancy, ParseRecovery, Presence, ProvedNodes as _, ScreenPlan as _,
+    ScreenRequirements, ScreenResults as _, ScreenScratch, ScreenServicePort, ScreenTarget,
+    Screens, Verdict,
 };
 use crate::walk_fixture::{FIELD_NAME, KIND_CALL, KIND_FUNC, KIND_ROOT};
+use crate::{program_builder, rule_builder, screen_fixture};
 use instrumentation::Off;
 use ryo_operators::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::Programs;
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::intern::interface::InternServicePort as _;
-
-use ryo_table::table::types::{CellWord, Count, Position};
-use ryo_tree::{
-    tree_read::interface::TreeReadServicePort, trees::interface::TreesServicePort as _,
-};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::{TextBytes, TextLookup};
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::types::{CellWord, Count, Offset, Position};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::{FieldCode, KindBits};
+use ryo_tree::trees::interface::TreesServicePort as _;
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 
 fn prepare_verdict_screens(log: &PointLog) -> (Programs, Screens) {
-    let service = screen_service(log.clone());
+    let service = screen_fixture::screen_service(log.clone());
     // Rule 0 (B4 Option A): pure identity-preserving Project over exact-eligible Function certifies ExactCandidate.
-    let rule0 = local_planned_rule(
+    let rule0 = program_builder::local_planned_rule(
         0_u32,
         vec![base(1_u32), project_cols(0_usize, &["file", "span", "id"])],
         1_usize,
@@ -50,7 +42,7 @@ fn prepare_verdict_screens(log: &PointLog) -> (Programs, Screens) {
     );
     // Rule 1: filtering Select with residual `text != "keep_out"` + Project returns Run (never ExactCandidate),
     // while still skipping empty files in contents via the `target_fn` text witness.
-    let rule1 = local_planned_rule(
+    let rule1 = program_builder::local_planned_rule(
         1_u32,
         vec![
             base(0_u32),
@@ -68,8 +60,8 @@ fn prepare_verdict_screens(log: &PointLog) -> (Programs, Screens) {
         0_u32,
         &["span"],
     );
-    let tree_shape = catalog_shape(Relation::SyntaxTree);
-    let rule2 = split_planned_rule(
+    let tree_shape = program_builder::catalog_shape(Relation::SyntaxTree);
+    let rule2 = rule_builder::split_planned_rule(
         2_u32,
         vec![
             base(0_u32),
@@ -85,31 +77,31 @@ fn prepare_verdict_screens(log: &PointLog) -> (Programs, Screens) {
         0_u32,
         &[],
     );
-    let programs = build_mixed_programs(
+    let programs = rule_builder::build_mixed_programs(
         &[
-            catalog_plan_relation(Relation::SyntaxTree),
-            catalog_plan_relation(Relation::Function),
+            program_builder::catalog_plan_relation(Relation::SyntaxTree),
+            program_builder::catalog_plan_relation(Relation::Function),
         ],
         &[rule0, rule1, rule2],
         &KIND_NAMES,
     );
-    let lang = linked_language(
+    let lang = program_builder::linked_language(
         "alpha",
         &KIND_NAMES,
         &[Relation::SyntaxTree, Relation::Function],
     );
-    let (bound, mut owner_dict) = bind_programs(
+    let (bound, mut owner_dict) = program_builder::bind_programs(
         &programs,
         Some(&lang),
         &KIND_NAMES,
         &[(0, 0), (1, 1), (2, 2)],
     );
     let offers = [
-        available_offer(Relation::SyntaxTree),
-        available_offer(Relation::Function),
+        screen_fixture::available_offer(Relation::SyntaxTree),
+        screen_fixture::available_offer(Relation::Function),
     ];
-    let (kinds, fields) = (demo_kinds(), demo_fields());
-    let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
+    let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
+    let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let reqs = ScreenRequirements::for_programs(&programs);
     let screens = service.prepare_screens(
         &programs,
@@ -132,15 +124,12 @@ fn make_projected_file(
     path: &str,
     src: &[u8],
     tokens: &[(u16, Option<u16>, u32, u32)],
-) -> FakeScreenFile<
-    impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    impl TreeReadServicePort,
-> {
+) -> FakeScreenFile<impl InternServicePort<Instruments = Off>, impl TreeReadServicePort> {
     let mut dict = ryo_symbols::factory::new(Off).layer(ryo_programs::symbols(programs));
-    let words = project_words(&mut dict, src, tokens);
+    let words = screen_fixture::project_words(&mut dict, src, tokens);
     FakeScreenFile::new(
         ryo_symbols::factory::new(Off),
-        build_tree(KIND_ROOT, u32::try_from(src.len()).unwrap_or(0_u32), tokens),
+        screen_fixture::build_tree(KIND_ROOT, u32::try_from(src.len()).unwrap_or(0_u32), tokens),
         src,
         path,
         dict,
@@ -177,7 +166,7 @@ fn assert_screen_points(log: &PointLog) {
 fn screen_verdicts_cover_skip_exact_candidate_run_absent_deferred_empty_and_balanced_points() {
     let log = PointLog::default();
     let (programs, screens) = prepare_verdict_screens(&log);
-    let service = screen_service(log.clone());
+    let service = screen_fixture::screen_service(log.clone());
     let bindings = [
         BindingNumber(Count::from(0_usize)),
         BindingNumber(Count::from(1_usize)),
@@ -283,18 +272,26 @@ fn screen_verdicts_cover_skip_exact_candidate_run_absent_deferred_empty_and_bala
 #[test]
 fn screen_soundness_never_falsely_skips_under_recovered_parse_or_read_in_part() {
     let log = PointLog::default();
-    let service = screen_service(log.clone());
-    let rule_func = local_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "file", 2_u32, &["span"]);
-    let programs = build_programs(
-        &[catalog_plan_relation(Relation::Function)],
+    let service = screen_fixture::screen_service(log.clone());
+    let rule_func = program_builder::local_planned_rule(
+        0_u32,
+        vec![base(0_u32)],
+        0_usize,
+        "file",
+        2_u32,
+        &["span"],
+    );
+    let programs = program_builder::build_programs(
+        &[program_builder::catalog_plan_relation(Relation::Function)],
         &[rule_func],
         &KIND_NAMES,
     );
-    let lang = linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
-    let (bound, mut owner_dict) = bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
-    let offers = [available_offer(Relation::Function)];
-    let (kinds, fields) = (demo_kinds(), demo_fields());
-    let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
+    let lang = program_builder::linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
+    let (bound, mut owner_dict) =
+        program_builder::bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
+    let offers = [screen_fixture::available_offer(Relation::Function)];
+    let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
+    let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let reqs = ScreenRequirements::for_programs(&programs);
     let screens = service.prepare_screens(
         &programs,
@@ -374,8 +371,8 @@ fn screen_soundness_never_falsely_skips_under_recovered_parse_or_read_in_part() 
 #[test]
 fn screen_scratch_tag_slot_cache_reuses_entries_without_stale_cross_file_leakage() {
     let log = PointLog::default();
-    let service = screen_service(log.clone());
-    let rule_pat = local_planned_rule(
+    let service = screen_fixture::screen_service(log.clone());
+    let rule_pat = program_builder::local_planned_rule(
         0_u32,
         vec![
             base(0_u32),
@@ -392,16 +389,17 @@ fn screen_scratch_tag_slot_cache_reuses_entries_without_stale_cross_file_leakage
         0_u32,
         &[],
     );
-    let programs = build_programs(
-        &[catalog_plan_relation(Relation::SyntaxTree)],
+    let programs = program_builder::build_programs(
+        &[program_builder::catalog_plan_relation(Relation::SyntaxTree)],
         &[rule_pat],
         &KIND_NAMES,
     );
-    let lang = linked_language("alpha", &KIND_NAMES, &[Relation::SyntaxTree]);
-    let (bound, mut owner_dict) = bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
-    let offers = [available_offer(Relation::SyntaxTree)];
-    let (kinds, fields) = (demo_kinds(), demo_fields());
-    let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
+    let lang = program_builder::linked_language("alpha", &KIND_NAMES, &[Relation::SyntaxTree]);
+    let (bound, mut owner_dict) =
+        program_builder::bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
+    let offers = [screen_fixture::available_offer(Relation::SyntaxTree)];
+    let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
+    let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let reqs = ScreenRequirements::for_programs(&programs);
     let screens = service.prepare_screens(
         &programs,
@@ -418,14 +416,14 @@ fn screen_scratch_tag_slot_cache_reuses_entries_without_stale_cross_file_leakage
     let mut shared_dict = shared_dict_service.layer(ryo_programs::symbols(&programs));
     let hit_tokens = [(KIND_FUNC, Some(FIELD_NAME), 0_u32, 5_u32)];
     let miss_tokens = [(KIND_FUNC, Some(FIELD_NAME), 0_u32, 6_u32)];
-    let hit_words = project_words(&mut shared_dict, b"hit_7", &hit_tokens);
-    let miss_words = project_words(&mut shared_dict, b"miss_7", &miss_tokens);
+    let hit_words = screen_fixture::project_words(&mut shared_dict, b"hit_7", &hit_tokens);
+    let miss_words = screen_fixture::project_words(&mut shared_dict, b"miss_7", &miss_tokens);
     let frozen = shared_dict_service.freeze(shared_dict);
 
     let mk = |path: &str, src: &[u8], toks: &[(u16, Option<u16>, u32, u32)], words: Vec<_>| {
         FakeScreenFile::new(
             ryo_symbols::factory::new(Off),
-            build_tree(KIND_ROOT, u32::try_from(src.len()).unwrap_or(0_u32), toks),
+            screen_fixture::build_tree(KIND_ROOT, u32::try_from(src.len()).unwrap_or(0_u32), toks),
             src,
             path,
             ryo_symbols::factory::new(Off).layer(&frozen),
@@ -457,8 +455,8 @@ fn screen_scratch_tag_slot_cache_reuses_entries_without_stale_cross_file_leakage
 
 #[test]
 fn screen_crossings_equal_the_cells_read() {
-    let service = screen_service(Off);
-    let rule_exact = local_planned_rule(
+    let service = screen_fixture::screen_service(Off);
+    let rule_exact = program_builder::local_planned_rule(
         0_u32,
         vec![base(0_u32), project_cols(0_usize, &["file", "span", "id"])],
         1_usize,
@@ -466,16 +464,17 @@ fn screen_crossings_equal_the_cells_read() {
         0_u32,
         &["span"],
     );
-    let programs = build_programs(
-        &[catalog_plan_relation(Relation::Function)],
+    let programs = program_builder::build_programs(
+        &[program_builder::catalog_plan_relation(Relation::Function)],
         &[rule_exact],
         &KIND_NAMES,
     );
-    let lang = linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
-    let (bound, mut owner_dict) = bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
-    let offers = [available_offer(Relation::Function)];
-    let (kinds, fields) = (demo_kinds(), demo_fields());
-    let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
+    let lang = program_builder::linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
+    let (bound, mut owner_dict) =
+        program_builder::bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
+    let offers = [screen_fixture::available_offer(Relation::Function)];
+    let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
+    let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let reqs = ScreenRequirements::for_programs(&programs);
     let screens = service.prepare_screens(
         &programs,
@@ -512,10 +511,10 @@ fn screen_crossings_equal_the_cells_read() {
             ]);
         }
         let mut dict = ryo_symbols::factory::new(Off).layer(ryo_programs::symbols(&programs));
-        let words = project_words(&mut dict, &src, &tokens);
+        let words = screen_fixture::project_words(&mut dict, &src, &tokens);
         let mut file = FakeScreenFile::with_counter(
             ryo_symbols::factory::new(Off),
-            build_tree(
+            screen_fixture::build_tree(
                 KIND_ROOT,
                 u32::try_from(src.len()).expect("len fits u32"),
                 &tokens,
@@ -561,19 +560,33 @@ fn screen_crossings_equal_the_cells_read() {
 #[test]
 fn screen_unclaimed_skips_language_filled_relation_and_runs_engine_relation() {
     let log = PointLog::default();
-    let service = screen_service(log.clone());
-    let rule_func = local_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "file", 2_u32, &["span"]);
-    let rule_lines =
-        local_planned_rule(1_u32, vec![base(1_u32)], 0_usize, "file", 0_u32, &["span"]);
-    let programs = build_programs(
+    let service = screen_fixture::screen_service(log.clone());
+    let rule_func = program_builder::local_planned_rule(
+        0_u32,
+        vec![base(0_u32)],
+        0_usize,
+        "file",
+        2_u32,
+        &["span"],
+    );
+    let rule_lines = program_builder::local_planned_rule(
+        1_u32,
+        vec![base(1_u32)],
+        0_usize,
+        "file",
+        0_u32,
+        &["span"],
+    );
+    let programs = program_builder::build_programs(
         &[
-            catalog_plan_relation(Relation::Function),
-            catalog_plan_relation(Relation::FilesystemLine),
+            program_builder::catalog_plan_relation(Relation::Function),
+            program_builder::catalog_plan_relation(Relation::FilesystemLine),
         ],
         &[rule_func, rule_lines],
         &KIND_NAMES,
     );
-    let (bound, mut owner_dict) = bind_programs(&programs, None, &KIND_NAMES, &[(0, 0), (1, 1)]);
+    let (bound, mut owner_dict) =
+        program_builder::bind_programs(&programs, None, &KIND_NAMES, &[(0, 0), (1, 1)]);
     let reqs = ScreenRequirements::for_programs(&programs);
     let screens = service.prepare_screens(
         &programs,
@@ -649,18 +662,9 @@ fn build_parent_child_tree(
     child_kind: u16,
     child_field: u16,
 ) -> impl TreeReadServicePort {
-    use ryo_table::table::types::Offset;
-    use ryo_tree::{
-        tree_events::interface::TreeEventsServicePort as _,
-        tree_read::types::{FieldCode, KindBits},
-    };
-
     let mut tree = ryo_tree::factory::new(
         Off,
-        ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
-            Off,
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        )),
+        TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
     )
     .empty();
     let writer = tree.writer(Count::from(8_usize));
@@ -684,14 +688,11 @@ fn check_single_binding<S>(
     service: &S,
     screens: &Screens,
     binding: BindingNumber,
-    file: &FakeScreenFile<
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-        impl TreeReadServicePort,
-    >,
+    file: &FakeScreenFile<impl InternServicePort<Instruments = Off>, impl TreeReadServicePort>,
     scratch: &mut ScreenScratch,
 ) -> Verdict
 where
-    S: crate::subject::ScreenServicePort,
+    S: ScreenServicePort,
 {
     let mut verdicts = [Verdict::Run];
     service.contents(screens, &[binding], file, scratch, &mut verdicts);
@@ -702,28 +703,29 @@ where
 #[test]
 fn child_field_filter_after_parent_edge_join_never_intersects_child_field_with_parent_kind() {
     let log = PointLog::default();
-    let service = screen_service(log.clone());
-    let rule = build_parent_edge_child_field_rule();
-    let programs = build_mixed_programs(
+    let service = screen_fixture::screen_service(log.clone());
+    let rule = rule_builder::build_parent_edge_child_field_rule();
+    let programs = rule_builder::build_mixed_programs(
         &[
-            catalog_plan_relation(Relation::SyntaxTree),
-            catalog_plan_relation(Relation::SyntaxChild),
+            program_builder::catalog_plan_relation(Relation::SyntaxTree),
+            program_builder::catalog_plan_relation(Relation::SyntaxChild),
         ],
         &[rule],
         &KIND_NAMES,
     );
-    let lang = linked_language(
+    let lang = program_builder::linked_language(
         "alpha",
         &KIND_NAMES,
         &[Relation::SyntaxTree, Relation::SyntaxChild],
     );
-    let (bound, mut owner_dict) = bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
+    let (bound, mut owner_dict) =
+        program_builder::bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
     let offers = [
-        available_offer(Relation::SyntaxTree),
-        available_offer(Relation::SyntaxChild),
+        screen_fixture::available_offer(Relation::SyntaxTree),
+        screen_fixture::available_offer(Relation::SyntaxChild),
     ];
-    let (kinds, fields) = (demo_kinds(), demo_fields());
-    let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
+    let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
+    let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let reqs = ScreenRequirements::for_programs(&programs);
     let screens = service.prepare_screens(
         &programs,
@@ -775,27 +777,20 @@ fn child_field_filter_after_parent_edge_join_never_intersects_child_field_with_p
 
 #[test]
 fn split_crossing_bound_key_on_reordered_fact_projection_filters_raw_catalog_column() {
-    use ryo_symbols::{
-        intern::interface::InternServicePort as _,
-        lookup::{
-            interface::LookupServicePort as _,
-            types::{TextBytes, TextLookup},
-        },
-    };
-
     let log = PointLog::default();
-    let service = screen_service(log.clone());
-    let rule = build_reordered_fact_keyed_split_rule();
-    let programs = build_mixed_programs(
-        &[catalog_plan_relation(Relation::Function)],
+    let service = screen_fixture::screen_service(log.clone());
+    let rule = rule_builder::build_reordered_fact_keyed_split_rule();
+    let programs = rule_builder::build_mixed_programs(
+        &[program_builder::catalog_plan_relation(Relation::Function)],
         &[rule],
         &KIND_NAMES,
     );
-    let lang = linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
-    let (bound, mut owner_dict) = bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
-    let offers = [available_offer(Relation::Function)];
-    let (kinds, fields) = (demo_kinds(), demo_fields());
-    let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
+    let lang = program_builder::linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
+    let (bound, mut owner_dict) =
+        program_builder::bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
+    let offers = [screen_fixture::available_offer(Relation::Function)];
+    let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
+    let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let reqs = ScreenRequirements::for_programs(&programs);
     let screens = service.prepare_screens(
         &programs,
@@ -819,7 +814,7 @@ fn split_crossing_bound_key_on_reordered_fact_projection_filters_raw_catalog_col
     // Matching file: raw Function row [id=0, name=target_word, file=0, span=0].
     let mut matching_file = FakeScreenFile::new(
         ryo_symbols::factory::new(Off),
-        build_tree(KIND_ROOT, 9_u32, &[(KIND_FUNC, None, 0, 9)]),
+        screen_fixture::build_tree(KIND_ROOT, 9_u32, &[(KIND_FUNC, None, 0, 9)]),
         b"target_fn",
         "src/match.ext",
         ryo_symbols::factory::new(Off).layer(&frozen_owner),
@@ -843,7 +838,7 @@ fn split_crossing_bound_key_on_reordered_fact_projection_filters_raw_catalog_col
     // Non-matching file: raw col 1 (`name`) = other_word, while raw col 2 (`file`) holds target_word.
     let mut non_matching_file = FakeScreenFile::new(
         ryo_symbols::factory::new(Off),
-        build_tree(KIND_ROOT, 8_u32, &[(KIND_FUNC, None, 0, 8)]),
+        screen_fixture::build_tree(KIND_ROOT, 8_u32, &[(KIND_FUNC, None, 0, 8)]),
         b"other_fn",
         "src/miss.ext",
         ryo_symbols::factory::new(Off).layer(&frozen_owner),

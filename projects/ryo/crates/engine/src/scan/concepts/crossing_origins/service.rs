@@ -1,5 +1,4 @@
 //! Crossing projection deduplication registry and per-file carried block batching.
-
 use super::types::{
     BatchPopulation, BoundSignature, CarriedBlock, CarriedInput, CarryBatch, CarryRestriction,
     CarryTable, CarryTableOwnership, CrossingKeySignature, CrossingOutput, CrossingRegistry,
@@ -7,24 +6,22 @@ use super::types::{
     StageCarry, StagedCarry,
 };
 use crate::scan::constants::{NODE_COL_CHILD_BYTES, NODE_COL_ID_BYTES};
+use crate::scan::types::ScanPoint;
+use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
+use ryo_operators::FileBuffers;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_plan::{
-    lower::types::BindingNumber,
-    partition::types::{Crossing, CrossingBound, CrossingKey, NodeDemand, RuleCut},
-};
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::partition::types::{Crossing, CrossingBound, CrossingKey, NodeDemand, RuleCut};
 use ryo_programs::{BoundKey, BoundPrograms};
 use ryo_relations::catalog::types::NodeExtent;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, Count, Position, RowCount, RowNumber},
-    },
-    table_write::interface::TableWriteServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
-use ryo_tree::tree_read::types::FileColumns;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, Count, Position, RowCount, RowNumber};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_read::types::{Element, FileColumns, FileSummary};
 
 /// Canonicalizes a slice of crossing literal keys for structural deduplication.
 fn canonicalize_keys(keys: &[CrossingKey]) -> Box<[KeySignature]> {
@@ -181,7 +178,7 @@ where
     }
 
     /// Releases every newly materialized (`Owned`) carried table back to `buffers`.
-    pub(crate) fn release_owned(self, buffers: &mut ryo_operators::FileBuffers<S>) {
+    pub(crate) fn release_owned(self, buffers: &mut FileBuffers<S>) {
         for item in self.staged {
             if item.ownership == CarryTableOwnership::Owned {
                 buffers.writes().release(item.table);
@@ -214,10 +211,7 @@ where
 
 /// Checks a table handle's row count by consulting the store reader.
 #[must_use = "Pass row_count to CarryBatch::stage."]
-pub(crate) fn table_row_count<S>(
-    buffers: &mut ryo_operators::FileBuffers<S>,
-    table: &S::Table,
-) -> RowCount
+pub(crate) fn table_row_count<S>(buffers: &mut FileBuffers<S>, table: &S::Table) -> RowCount
 where
     S: Tables,
 {
@@ -226,10 +220,10 @@ where
 }
 
 /// Column header bytes for a [`NodeColumnRole`].
-fn node_column_role_bytes(role: NodeColumnRole) -> ryo_symbols::lookup::types::TextBytes<'static> {
+fn node_column_role_bytes(role: NodeColumnRole) -> TextBytes<'static> {
     match role {
-        NodeColumnRole::Id => ryo_symbols::lookup::types::TextBytes::from(NODE_COL_ID_BYTES),
-        NodeColumnRole::Child => ryo_symbols::lookup::types::TextBytes::from(NODE_COL_CHILD_BYTES),
+        NodeColumnRole::Id => TextBytes::from(NODE_COL_ID_BYTES),
+        NodeColumnRole::Child => TextBytes::from(NODE_COL_CHILD_BYTES),
     }
 }
 
@@ -259,12 +253,9 @@ pub(crate) fn find_node_column(shape: &Shape, role: NodeColumnRole) -> Option<Co
 #[must_use = "Use the returned upper bound to filter tree traversal positions."]
 pub(crate) fn extent_limit(tree: &FileColumns, extent: NodeExtent) -> Position {
     match extent {
-        NodeExtent::Own => ryo_tree::tree_read::types::FileSummary::from(tree).own_end,
+        NodeExtent::Own => FileSummary::from(tree).own_end,
         NodeExtent::Embedded => Position::from(
-            u32::try_from(usize::from(
-                ryo_tree::tree_read::types::FileSummary::from(tree).elements,
-            ))
-            .unwrap_or(u32::MAX),
+            u32::try_from(usize::from(FileSummary::from(tree).elements)).unwrap_or(u32::MAX),
         ),
     }
 }
@@ -284,7 +275,7 @@ pub(crate) fn ancestors_of(
         .filter(|&pos| u32::from(pos) < limit_raw)
         .collect();
     while let Some(pos) = pending.pop() {
-        let parent = ryo_tree::tree_read::types::Element::from((tree, pos)).parent;
+        let parent = Element::from((tree, pos)).parent;
         if parent != pos && u32::from(parent) < limit_raw && seen.insert(parent) {
             pending.push(parent);
         }
@@ -344,7 +335,7 @@ pub(crate) struct FilteredCrossing<T> {
 #[must_use = "Stage the returned FilteredCrossing into CarryBatch."]
 pub(crate) fn filter_crossing_table<S>(
     reader_store: &S,
-    buffers: &mut ryo_operators::FileBuffers<S>,
+    buffers: &mut FileBuffers<S>,
     shape: &Shape,
     table: S::Table,
     total_rows: RowCount,
@@ -426,7 +417,7 @@ pub(crate) struct CrossingRegistrar<I> {
 
 impl<I> CrossingRegistrar<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Bind the recorder when the scan service is built.
     pub(crate) const fn new(instruments: I) -> Self {
@@ -441,7 +432,7 @@ where
         binding: BindingNumber,
     ) {
         self.instruments
-            .measure(crate::scan::types::ScanPoint::ShareCrossings.into(), || {
+            .measure(ScanPoint::ShareCrossings.into(), || {
                 registry.register_binding(bound, binding);
             });
     }

@@ -1,8 +1,8 @@
 //! Replay the `cache/memory` outbound adapter across all four corpora.
-
-use crate::outbound::corpus::memory::{CorpusFixture, expected_lines, load_corpus, matches_rows};
+use crate::outbound::corpus::memory;
+use crate::outbound::corpus::memory::CorpusFixture;
 use instrumentation::Instruments;
-use ryo_query::outbound::cache::factory::memory as memory_cache;
+use ryo_query::outbound::cache::factory as cache_factory;
 use ryo_query::outbound::cache::interface::CacheOutboundPort as _;
 use ryo_query::outbound::cache::types::{Kept, KeptEntry, KeptKey, KeptRecord, KeptScope};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -35,8 +35,8 @@ where
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.cache.memory\t")?;
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.cache.memory\t")?;
         Ok(Preparation {
             prepared: MemoryCacheState { fixture, kit },
             expected,
@@ -44,7 +44,7 @@ where
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let adapter = memory_cache(state.kit.clone());
+        let adapter = cache_factory::memory(state.kit.clone());
         let scopes: Vec<KeptEntry> = state
             .fixture
             .files
@@ -86,7 +86,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "query.cache.memory summary", expected, &rows),
+            Ok(rows) => memory::matches_rows(checks, "query.cache.memory summary", expected, &rows),
             Err(err) => checks.check("query.cache.memory summary", Err(err)),
         }
     }

@@ -1,19 +1,25 @@
 //! Unit tests for `EvaluateService` (`run_shard`, `publish_emit_answer`, budget checks, and
 //! early last-reader table release).
-
 use super::interface::EvaluateServicePort;
-use super::types::{MemoAdmissionGate, PublishRequest};
+use super::types::{EvaluationServices, MemoAdmissionGate, PublishRequest, SharedOperators};
+use crate::HostValue;
+use crate::cross_file::concepts::framing::interface::FramingServicePort;
 use crate::cross_file::concepts::framing::types::{RequestIndex, ShardData, WorkEntry};
 use crate::cross_file::concepts::joined::types::{
     BlockKey, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier, ShardPaths,
 };
-use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort as _;
+use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
 use crate::cross_file::concepts::last_reader::types::{
     ReaderItem, ReaderTracker, RepeatEligibility, WorkScope,
 };
 use crate::cross_file::concepts::population::types::ProjectPopulationSlot;
+use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
 use crate::cross_file::concepts::readiness::types::LocateCache;
+use crate::cross_file::concepts::repeats::interface::RepeatsServicePort;
 use crate::cross_file::concepts::repeats::types::EvaluatedMemo;
+use crate::cross_file::concepts::source_read::interface::CrossFileSource;
+use crate::cross_file::concepts::source_read::types::ProjectSource;
+use crate::cross_file::concepts::{framing, joined, last_reader, readiness, repeats};
 use crate::cross_file::errors::CrossFileError;
 use crate::cross_file::interface::RuleBudgetServicePort;
 use crate::cross_file::types::{
@@ -21,6 +27,7 @@ use crate::cross_file::types::{
     ShardCount, ShardOrdinal,
 };
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords, RowKeeping};
+use crate::scan::concepts::completeness::service::CompletenessService;
 use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput};
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::outcomes::types::{BindingPlace, RuleAnswer};
@@ -31,7 +38,7 @@ use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, ObservedEntries, ObservedEntryState,
-    ProjectSearchScope, RootPath, ToolMessage,
+    ProjectSearchScope, RootPath, SourcePath, ToolMessage,
 };
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
@@ -41,22 +48,21 @@ use ryo_operators::{
     Resources, RuleOrdinal, Run, StepScope,
 };
 use ryo_programs::BoundEmit;
-use ryo_relations::{CatalogService, cells::types::FileId};
+use ryo_relations::CatalogService;
+use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextId;
-use ryo_tree::trees::interface::TreesServicePort as _;
-
-use ryo_table::{
-    pack_tables::interface::PackTablesServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, ColumnName, Count, PackedColumn, RowCount, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
-    tables::{interface::TablesServicePort as _, types::WorkerShare},
-    worker_tables::interface::WorkerTablesServicePort as _,
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_table::pack_tables::interface::PackTablesServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, ColumnName, Count, PackedColumn, RowCount, ShapeColumn,
 };
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
+use std::iter::Empty;
 use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -70,11 +76,9 @@ impl HostTables for NoHost {
     fn columns(
         &self,
         _: HostedNumber,
-    ) -> Result<
-        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
-        FileRefusal,
-    > {
-        Ok(std::iter::empty::<std::iter::Empty<crate::HostValue<'_>>>())
+    ) -> Result<impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'_>>>, FileRefusal>
+    {
+        Ok(std::iter::empty::<Empty<HostValue<'_>>>())
     }
 }
 
@@ -120,12 +124,9 @@ impl FileProject for StubObs {
     }
 }
 
-impl crate::cross_file::concepts::source_read::interface::CrossFileSource for StubObs {
-    fn read_bytes(
-        &self,
-        _path: ryo_language::SourcePath<'_>,
-    ) -> crate::cross_file::concepts::source_read::types::ProjectSource {
-        crate::cross_file::concepts::source_read::types::ProjectSource::Unavailable
+impl CrossFileSource for StubObs {
+    fn read_bytes(&self, _path: SourcePath<'_>) -> ProjectSource {
+        ProjectSource::Unavailable
     }
 }
 
@@ -142,9 +143,9 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
     let trees = crate::scan::service_test::fake_store::trees(Off);
     let svc = super::factory::new(
         services(Arc::clone(&factory)),
-        crate::scan::concepts::completeness::service::CompletenessService::new(
+        CompletenessService::new(
             NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            super::types::SharedOperators(Arc::new(crate::scan::service_test::test_catalog())),
+            SharedOperators(Arc::new(crate::scan::service_test::test_catalog())),
         ),
         trees.locate(),
         ConstBudget(Ok(BudgetCheck::Fits)),
@@ -296,9 +297,9 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
     let trees = crate::scan::service_test::fake_store::trees(Off);
     let svc_exceeds = super::factory::new(
         services(Arc::clone(&stores)),
-        crate::scan::concepts::completeness::service::CompletenessService::new(
+        CompletenessService::new(
             NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            super::types::SharedOperators(Arc::new(crate::scan::service_test::test_catalog())),
+            SharedOperators(Arc::new(crate::scan::service_test::test_catalog())),
         ),
         trees.locate(),
         ConstBudget(Ok(BudgetCheck::Exceeds)),
@@ -310,9 +311,9 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
     // Budget Err -> CrossFileError::MemoryRead(original message)
     let svc_err = super::factory::new(
         services(stores),
-        crate::scan::concepts::completeness::service::CompletenessService::new(
+        CompletenessService::new(
             NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            super::types::SharedOperators(Arc::new(crate::scan::service_test::test_catalog())),
+            SharedOperators(Arc::new(crate::scan::service_test::test_catalog())),
         ),
         trees.locate(),
         ConstBudget(Err(ToolMessage::from("procfs unreadable".to_owned()))),
@@ -442,7 +443,7 @@ fn build_release_tracker(inv: &[FilePath], joined: &JoinedHandovers<TestStore>) 
             frontier_files: &[],
         },
     ];
-    crate::cross_file::concepts::last_reader::factory::new(Off).count_readers(&items, joined)
+    last_reader::factory::new(Off).count_readers(&items, joined)
 }
 
 #[test]
@@ -499,9 +500,9 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
     let trees = crate::scan::service_test::fake_store::trees(Off);
     let svc = super::factory::new(
         services(stores),
-        crate::scan::concepts::completeness::service::CompletenessService::new(
+        CompletenessService::new(
             NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            super::types::SharedOperators(Arc::new(crate::scan::service_test::test_catalog())),
+            SharedOperators(Arc::new(crate::scan::service_test::test_catalog())),
         ),
         trees.locate(),
         budget,
@@ -542,14 +543,13 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
 
 fn services(
     stores: Arc<Store>,
-) -> super::types::EvaluationServices<
+) -> EvaluationServices<
     Store,
-    impl crate::cross_file::concepts::framing::interface::FramingServicePort<Off>,
-    impl crate::cross_file::concepts::last_reader::interface::LastReaderServicePort,
-    impl crate::cross_file::concepts::readiness::interface::ReadinessServicePort,
-    impl crate::cross_file::concepts::repeats::interface::RepeatsServicePort,
+    impl FramingServicePort<Off>,
+    impl LastReaderServicePort,
+    impl ReadinessServicePort,
+    impl RepeatsServicePort,
 > {
-    use crate::cross_file::concepts::{framing, joined, last_reader, readiness, repeats};
     let catalog = Arc::new(CatalogService);
     let dictionaries = ryo_symbols::factory::new(Off);
     let operators = Arc::new(crate::scan::service_test::test_catalog());
@@ -561,7 +561,7 @@ fn services(
         dictionaries,
         Off,
     );
-    super::types::EvaluationServices {
+    EvaluationServices {
         stores,
         framing,
         last_reader: last_reader::factory::new(Off),

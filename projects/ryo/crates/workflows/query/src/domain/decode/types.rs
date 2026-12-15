@@ -1,8 +1,8 @@
 //! Plain data types for decoded answer rows, skips, unknowns, and tabular projections.
-
 use super::constants::DEFAULT_ROW_LIMIT;
 use crate::domain::admit::types::FlagState;
-use core::fmt;
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use instrumentation::PointName;
 use ryo_language::FilePath;
 use ryo_plan::lower::types::RuleId;
 use ryo_relations::cells::types::NodeId;
@@ -34,8 +34,8 @@ impl AsRef<str> for CellSymbol {
     }
 }
 
-impl fmt::Display for CellSymbol {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for CellSymbol {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_ref())
     }
 }
@@ -58,8 +58,8 @@ impl From<CellNumber> for i64 {
     }
 }
 
-impl fmt::Display for CellNumber {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for CellNumber {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         write!(f, "{}", self.0)
     }
 }
@@ -89,8 +89,8 @@ impl AsRef<str> for SkipDetail {
     }
 }
 
-impl fmt::Display for SkipDetail {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for SkipDetail {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_ref())
     }
 }
@@ -120,8 +120,8 @@ impl AsRef<str> for UnknownExplanation {
     }
 }
 
-impl fmt::Display for UnknownExplanation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for UnknownExplanation {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_ref())
     }
 }
@@ -161,8 +161,8 @@ pub enum Cell {
     Flag(FlagState),
 }
 
-impl fmt::Display for Cell {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for Cell {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::File(path) => f.write_str(path.as_ref()),
             Self::Node(node) => write!(f, "{}", u64::from(node.id)),
@@ -321,7 +321,7 @@ pub(super) enum DecodePoint {
     Project,
 }
 
-impl From<DecodePoint> for instrumentation::PointName {
+impl From<DecodePoint> for PointName {
     fn from(value: DecodePoint) -> Self {
         match value {
             DecodePoint::Decode => {

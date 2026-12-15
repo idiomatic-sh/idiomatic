@@ -1,5 +1,4 @@
 //! Pure decoding of engine answers into emitted rows and tabular `rows` projections.
-
 use super::constants::{COLUMN_HEADING, LINE_HEADING, NULL_CELL_WORD, RULE_HEADING};
 use super::types::{
     Cell, CellNode, CellNumber, CellSymbol, DecodedAnswer, EmittedColumn, EmittedRow, NodeFile,
@@ -7,22 +6,20 @@ use super::types::{
     Unknown, UnknownExplanation,
 };
 use crate::domain::admit::types::FlagState;
+use crate::domain::decode::types::DecodePoint;
+use instrumentation::Instruments;
 use ryo_engine::{
     AnswerWord, AnswerWords, AnswerWordsRead, CrossFilePartial, PartialPlace, PartialRead,
     PartialRelation,
 };
 use ryo_language::FilePath;
 use ryo_plan::lower::types::{PlanEmit, RuleId};
-use ryo_relations::{
-    cells::types::{FileId, NodeId},
-    terms::types::Symbol,
-};
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as StoredRead,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{ByteSpan, CellKind, CellWord, ColumnName, Offset, RowCount, RowNumber},
-    },
+use ryo_relations::cells::types::{FileId, NodeId};
+use ryo_relations::terms::types::Symbol;
+use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    ByteSpan, CellKind, CellWord, ColumnName, Offset, RowCount, RowNumber,
 };
 use ryo_tree::locate::types::{Line, LineColumn, Place};
 use std::collections::{BTreeMap, BTreeSet};
@@ -373,7 +370,7 @@ pub(crate) struct RowProjector<I> {
 
 impl<I> RowProjector<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Bind this owner to the caller's measurement adapter.
     pub(crate) const fn new(instruments: I) -> Self {
@@ -388,9 +385,8 @@ where
         limit: RowLimit,
         plurality: QueryPlurality,
     ) -> ProjectedRows {
-        self.instruments.measure(
-            crate::domain::decode::types::DecodePoint::Project.into(),
-            || project_rows(query_headings, emitted, limit, plurality),
-        )
+        self.instruments.measure(DecodePoint::Project.into(), || {
+            project_rows(query_headings, emitted, limit, plurality)
+        })
     }
 }

@@ -1,11 +1,12 @@
 //! Plain data types for request admission, host relations, parameters, and observation bindings.
-
 use super::constants::{FLAG_LOWERED_TEXT, FLAG_RAISED_TEXT};
-use core::fmt;
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use instrumentation::PointName;
+use ryo_language::{FilePath, LanguageNumber};
 use ryo_operators::{ParameterName, RuleOrdinal};
 use ryo_plan::lower::types::RuleId;
 use ryo_relations::description::types::{
-    HostRelationName, HostedColumn, HostedRelation, LanguageName,
+    HostKind, HostRelationName, HostedColumn, HostedRelation, LanguageName,
 };
 use ryo_ryoql::{ObservationName, RyoQlQuery};
 use ryo_table::table::types::ColumnName;
@@ -43,8 +44,8 @@ impl AsRef<str> for HostText {
     }
 }
 
-impl fmt::Display for HostText {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for HostText {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_str())
     }
 }
@@ -67,8 +68,8 @@ impl From<HostNumber> for i64 {
     }
 }
 
-impl fmt::Display for HostNumber {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for HostNumber {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         write!(f, "{}", self.0)
     }
 }
@@ -91,8 +92,8 @@ impl From<HostRowNumber> for usize {
     }
 }
 
-impl fmt::Display for HostRowNumber {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for HostRowNumber {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         write!(f, "{}", self.0)
     }
 }
@@ -106,8 +107,8 @@ pub enum FlagState {
     Lowered,
 }
 
-impl fmt::Display for FlagState {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for FlagState {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::Raised => f.write_str(FLAG_RAISED_TEXT),
             Self::Lowered => f.write_str(FLAG_LOWERED_TEXT),
@@ -119,7 +120,7 @@ impl fmt::Display for FlagState {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum HostCell {
     /// Repository-relative file path cell.
-    File(ryo_language::FilePath),
+    File(FilePath),
     /// Signed 64-bit integer cell.
     Number(HostNumber),
     /// Text symbol cell.
@@ -196,8 +197,8 @@ impl AsRef<str> for ParameterText {
     }
 }
 
-impl fmt::Display for ParameterText {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for ParameterText {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_str())
     }
 }
@@ -220,8 +221,8 @@ impl From<ParameterNumber> for i64 {
     }
 }
 
-impl fmt::Display for ParameterNumber {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for ParameterNumber {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         write!(f, "{}", self.0)
     }
 }
@@ -357,8 +358,8 @@ impl AsRef<str> for DiagnosticText {
     }
 }
 
-impl fmt::Display for DiagnosticText {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for DiagnosticText {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_ref())
     }
 }
@@ -369,7 +370,7 @@ pub struct ColumnSchemaEntry {
     /// Column name.
     pub name: HostText,
     /// Declared host cell kind.
-    pub kind: ryo_relations::description::types::HostKind,
+    pub kind: HostKind,
 }
 
 /// One relation's canonical schema entry inside [`HostSchemaKey`].
@@ -442,7 +443,7 @@ pub enum ResolvedSourceLanguage {
     /// Recognize each file's language per file.
     Recognized,
     /// Fixed linked language ordinal.
-    Fixed(ryo_language::LanguageNumber),
+    Fixed(LanguageNumber),
 }
 
 /// Classification of a load-time [`ryo_programs::RuleRefusal`] for error mapping.
@@ -478,7 +479,7 @@ pub(super) enum AdmitPoint {
     Partition,
 }
 
-impl From<AdmitPoint> for instrumentation::PointName {
+impl From<AdmitPoint> for PointName {
     fn from(value: AdmitPoint) -> Self {
         match value {
             AdmitPoint::Partition => {

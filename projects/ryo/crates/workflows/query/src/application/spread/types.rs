@@ -1,11 +1,8 @@
 //! Closed instrumentation vocabulary for the `spread` application service.
-
 use super::constants::{
     COUNT_SHARDS_IN, OUTCOME_COMPLETED, OUTCOME_EMPTY, OUTCOME_FAILED, POINT_SPREAD_CROSS_FILE,
 };
-use instrumentation::{
-    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
-};
+use instrumentation::{CountName, OutcomeName, PointName};
 
 /// Measuring points recorded by the spread service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -17,7 +14,9 @@ pub(crate) enum SpreadPoint {
 impl From<SpreadPoint> for PointName {
     fn from(value: SpreadPoint) -> Self {
         match value {
-            SpreadPoint::CrossFile => const { point_literal(POINT_SPREAD_CROSS_FILE) },
+            SpreadPoint::CrossFile => {
+                const { instrumentation::point_literal(POINT_SPREAD_CROSS_FILE) }
+            }
         }
     }
 }
@@ -32,7 +31,7 @@ pub(crate) enum SpreadCount {
 impl From<SpreadCount> for CountName {
     fn from(value: SpreadCount) -> Self {
         match value {
-            SpreadCount::ShardsIn => const { count_literal(COUNT_SHARDS_IN) },
+            SpreadCount::ShardsIn => const { instrumentation::count_literal(COUNT_SHARDS_IN) },
         }
     }
 }
@@ -51,9 +50,11 @@ pub(crate) enum SpreadOutcome {
 impl From<SpreadOutcome> for OutcomeName {
     fn from(value: SpreadOutcome) -> Self {
         match value {
-            SpreadOutcome::Completed => const { outcome_literal(OUTCOME_COMPLETED) },
-            SpreadOutcome::Empty => const { outcome_literal(OUTCOME_EMPTY) },
-            SpreadOutcome::Failed => const { outcome_literal(OUTCOME_FAILED) },
+            SpreadOutcome::Completed => {
+                const { instrumentation::outcome_literal(OUTCOME_COMPLETED) }
+            }
+            SpreadOutcome::Empty => const { instrumentation::outcome_literal(OUTCOME_EMPTY) },
+            SpreadOutcome::Failed => const { instrumentation::outcome_literal(OUTCOME_FAILED) },
         }
     }
 }

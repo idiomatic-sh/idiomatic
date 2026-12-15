@@ -1,43 +1,41 @@
 //! Replay the `rows` inbound use case across all four corpora and measure paired N/4N growth.
-
-use crate::application::pipeline::{ReplayProgramsLoad, ReplayScan, replay_cross_file};
-use crate::outbound::corpus::memory::{
-    CorpusFixture, InnerOff, expected_lines, load_corpus, make_query, matches_rows,
-    materialize_corpus,
-};
+use crate::application::pipeline;
+use crate::application::pipeline::{ReplayProgramsLoad, ReplayProjector, ReplayScan};
+use crate::fake_store::Store;
+use crate::outbound::corpus::memory;
+use crate::outbound::corpus::memory::{CorpusFixture, InnerOff};
+use divan::Bencher;
 use instrumentation::Instruments;
+use ryo_engine::CrossFileServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
-use ryo_language::RootPath;
-use ryo_query::RunRequest;
+use ryo_language::{Dictionaries, LanguagePortService, Languages, RootPath, SymbolTableService};
 use ryo_query::domain::decode::types::RowLimit;
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
-use ryo_query::inbound::use_cases::rows::types::RowsEnv;
-use ryo_query::inbound::use_cases::rows::types::RowsPorts;
-use ryo_query::outbound::cache::factory::{discard as discard_cache, file as file_cache};
+use ryo_query::inbound::use_cases::rows::types::{RowsEnv, RowsPorts};
+use ryo_query::outbound::cache::factory as cache_factory;
 use ryo_query::outbound::cache::interface::CacheOutboundPort;
 use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheDirectory, CacheLocation};
-use ryo_query::outbound::corpus::factory::ignore as ignore_corpus;
+use ryo_query::outbound::corpus::factory as corpus_factory;
 use ryo_query::outbound::corpus::interface::CorpusOutboundPort;
 use ryo_query::outbound::corpus::types::SkippedDirectories;
-use ryo_query::outbound::load::factory::programs as programs_load;
+use ryo_query::outbound::load::factory as load_factory;
 use ryo_query::outbound::load::interface::LoadOutboundPort;
-use ryo_query::outbound::memory::factory::sysinfo as sysinfo_memory;
+use ryo_query::outbound::memory::factory as memory_factory;
 use ryo_query::outbound::memory::interface::MemoryOutboundPort;
 use ryo_query::outbound::memory::types::{BudgetBasisPoints, MemoryBudget};
-use ryo_query::outbound::path_globs::factory::globset as globset_globs;
+use ryo_query::outbound::path_globs::factory as path_globs_factory;
 use ryo_query::outbound::path_globs::interface::PathGlobsOutboundPort;
-use ryo_query::outbound::query_headings::factory::empty as empty_headings;
+use ryo_query::outbound::query_headings::factory as query_headings_factory;
 use ryo_query::outbound::query_headings::interface::QueryHeadingsOutboundPort;
-use ryo_query::outbound::refusal::factory::unspanned as unspanned_refusal;
+use ryo_query::outbound::refusal::factory as refusal_factory;
 use ryo_query::outbound::refusal::interface::RefusalOutboundPort;
-use ryo_query::outbound::scheduler::factory::sequential as sequential_scheduler;
+use ryo_query::outbound::scheduler::factory as scheduler_factory;
 use ryo_query::outbound::scheduler::interface::SchedulerOutboundPort;
-use ryo_query::outbound::session_report::factory::{
-    CheckSessionLineConnection, check_session_line,
-};
+use ryo_query::outbound::session_report::factory as session_report_factory;
+use ryo_query::outbound::session_report::factory::CheckSessionLineConnection;
 use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
-
+use ryo_query::{RequestHosts, RunRequest};
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
@@ -56,16 +54,16 @@ struct ReplayRowsEnv<Coordinator, D, L, C, G, K, R, F, S, M, H, I>(
 );
 
 impl<
-    Coordinator: ryo_engine::CrossFileServicePort<
+    Coordinator: CrossFileServicePort<
             Instruments = I,
-            Stores = crate::fake_store::Store,
-            Store = crate::fake_store::Store,
+            Stores = Store,
+            Store = Store,
             Dictionaries = D,
-            Host = ryo_query::RequestHosts,
-            Symbols = ryo_language::SymbolTableService,
-            Projector = crate::application::pipeline::ReplayProjector<I>,
+            Host = RequestHosts,
+            Symbols = SymbolTableService,
+            Projector = ReplayProjector<I>,
         >,
-    D: ryo_language::Dictionaries<Instruments = I>,
+    D: Dictionaries<Instruments = I>,
     L,
     C,
     G,
@@ -91,7 +89,7 @@ where
 {
     type Scan = ReplayScan<I, D>;
     type CrossFile = Coordinator;
-    type Language = ryo_language::LanguagePortService<I>;
+    type Language = LanguagePortService<I>;
     type Load = L;
     type Corpus = C;
     type PathGlobs = G;
@@ -114,39 +112,36 @@ where
     ryo_query::factory::new((
         RowsPorts::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: ReplayScan::default(),
-            cross_file: replay_cross_file(
+            cross_file: pipeline::replay_cross_file(
                 ryo_engine::factory::new(kit.clone()).budget(),
                 kit.clone(),
                 ryo_symbols::factory::new(kit.clone()),
                 ryo_language::testing::trees::factory::new(kit.clone()),
             ),
-            language: ryo_language::LanguagePortService::new(
-                ryo_language::Languages::default(),
-                kit.clone(),
-            ),
-            load: programs_load(ReplayProgramsLoad, kit.clone()),
-            corpus: ignore_corpus(
+            language: LanguagePortService::new(Languages::default(), kit.clone()),
+            load: load_factory::programs(ReplayProgramsLoad, kit.clone()),
+            corpus: corpus_factory::ignore(
                 RootPath::from(root_str),
                 Vec::new(),
                 SkippedDirectories::default(),
                 kit.clone(),
             ),
-            path_globs: globset_globs(kit.clone()),
-            cache: file_cache(
+            path_globs: path_globs_factory::globset(kit.clone()),
+            cache: cache_factory::file(
                 CacheLocation {
                     directory: CacheDirectory::from(cache_dir.to_path_buf()),
                     build: CacheBuild::Explicit(BuildIdentity::from("replay-rows")),
                 },
                 kit.clone(),
             ),
-            session_report: check_session_line(conn, kit.clone()),
-            refusal: unspanned_refusal(kit.clone()),
-            scheduler: sequential_scheduler(kit.clone()),
-            memory: sysinfo_memory(
+            session_report: session_report_factory::check_session_line(conn, kit.clone()),
+            refusal: refusal_factory::unspanned(kit.clone()),
+            scheduler: scheduler_factory::sequential(kit.clone()),
+            memory: memory_factory::sysinfo(
                 MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(9999_u16)),
                 kit.clone(),
             ),
-            headings: empty_headings(kit.clone()),
+            headings: query_headings_factory::empty(kit.clone()),
         },
         kit,
     ))
@@ -186,9 +181,9 @@ where
         capture: &Capture,
         (kit, bind): (I, Bind),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.rows\t")?;
-        let repo_dir = materialize_corpus(&fixture)?;
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.rows\t")?;
+        let repo_dir = memory::materialize_corpus(&fixture)?;
         let cache_dir = TempDir::new().map_err(|err| ReplayError::new(err.to_string()))?;
         let service = bind(repo_dir.path(), cache_dir.path(), kit);
         Ok(Preparation {
@@ -208,7 +203,7 @@ where
             .rules
             .iter()
             .filter(|spec| !spec.query.contains("???"))
-            .map(|spec| make_query(&spec.query))
+            .map(|spec| memory::make_query(&spec.query))
             .collect();
         let report = state
             .service
@@ -242,7 +237,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "query.rows summary", expected, &rows),
+            Ok(rows) => memory::matches_rows(checks, "query.rows summary", expected, &rows),
             Err(err) => checks.check("query.rows summary", Err(err)),
         }
     }
@@ -250,7 +245,7 @@ where
 
 /// Measure `RowsUseCase::rows` cold execution growth at `size` files on disk (using `discard_cache`
 /// so every benchmark iteration executes the full pipeline rather than hitting a warm cache).
-pub(crate) fn rows_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
+pub(crate) fn rows_growth(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let dir = TempDir::new().map_err(|err| ReplayError::new(err.to_string()))?;
     for ix in 0..usize::from(size) {
         let path = dir.path().join(format!("mod_{ix:04}.txt"));
@@ -262,40 +257,37 @@ pub(crate) fn rows_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<
     let uc = ryo_query::factory::new((
         RowsPorts::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: ReplayScan::default(),
-            cross_file: replay_cross_file(
+            cross_file: pipeline::replay_cross_file(
                 ryo_engine::factory::new(InnerOff).budget(),
                 InnerOff,
                 ryo_symbols::factory::new(InnerOff),
                 ryo_language::testing::trees::factory::new(InnerOff),
             ),
-            language: ryo_language::LanguagePortService::new(
-                ryo_language::Languages::default(),
-                InnerOff,
-            ),
-            load: programs_load(ReplayProgramsLoad, InnerOff),
-            corpus: ignore_corpus(
+            language: LanguagePortService::new(Languages::default(), InnerOff),
+            load: load_factory::programs(ReplayProgramsLoad, InnerOff),
+            corpus: corpus_factory::ignore(
                 RootPath::from(root_str),
                 Vec::new(),
                 SkippedDirectories::default(),
                 InnerOff,
             ),
-            path_globs: globset_globs(InnerOff),
-            cache: discard_cache(InnerOff),
-            session_report: check_session_line(conn, InnerOff),
-            refusal: unspanned_refusal(InnerOff),
-            scheduler: sequential_scheduler(InnerOff),
-            memory: sysinfo_memory(
+            path_globs: path_globs_factory::globset(InnerOff),
+            cache: cache_factory::discard(InnerOff),
+            session_report: session_report_factory::check_session_line(conn, InnerOff),
+            refusal: refusal_factory::unspanned(InnerOff),
+            scheduler: scheduler_factory::sequential(InnerOff),
+            memory: memory_factory::sysinfo(
                 MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(9999_u16)),
                 InnerOff,
             ),
-            headings: empty_headings(InnerOff),
+            headings: query_headings_factory::empty(InnerOff),
         },
         InnerOff,
     ))
     .bind_rows();
     let request = RunRequest {
         root: dir.path().to_path_buf(),
-        queries: vec![make_query("filesystem.line-count")],
+        queries: vec![memory::make_query("filesystem.line-count")],
         limit: RowLimit::from(usize::from(size)),
     };
     bencher

@@ -1,9 +1,8 @@
 //! Contract, policy-calculation, and live-host tests for `MemorySysinfoAdapter`.
-
-use super::adapter::resolve_budget;
+use super::adapter;
 use crate::outbound::memory::errors::MemoryError;
-use crate::outbound::memory::factory::sysinfo as sysinfo_factory;
-use crate::outbound::memory::fixtures::contract::check;
+use crate::outbound::memory::factory as memory_factory;
+use crate::outbound::memory::fixtures::contract;
 use crate::outbound::memory::fixtures::fake::NoopInstruments;
 use crate::outbound::memory::interface::MemoryOutboundPort as _;
 use crate::outbound::memory::types::{BudgetBasisPoints, MemoryBudget, MemoryBytes};
@@ -12,10 +11,10 @@ use instrumentation::recording::Recorder;
 #[test]
 fn passes_contract() {
     let adapter = super::factory::new(MemoryBudget::Machine, NoopInstruments);
-    check(&adapter);
+    contract::check(&adapter);
 
-    let via_factory = sysinfo_factory(MemoryBudget::Unbounded, NoopInstruments);
-    check(&via_factory);
+    let via_factory = memory_factory::sysinfo(MemoryBudget::Unbounded, NoopInstruments);
+    contract::check(&via_factory);
 }
 
 #[test]
@@ -41,21 +40,21 @@ fn budget_policies_and_error_cases() {
         "recorder must capture memory.budget"
     );
 
-    let unbounded = resolve_budget(
+    let unbounded = adapter::resolve_budget(
         MemoryBudget::Unbounded,
         MemoryBytes::from(0_u64),
         MemoryBytes::from(0_u64),
     );
     assert_eq!(unbounded, Ok(MemoryBytes::from(u64::MAX)));
 
-    let none_machine = resolve_budget(
+    let none_machine = adapter::resolve_budget(
         MemoryBudget::Machine,
         MemoryBytes::from(0_u64),
         MemoryBytes::from(1024_u64),
     );
     assert_eq!(none_machine, Err(MemoryError::NoneAvailable));
 
-    let too_much = resolve_budget(
+    let too_much = adapter::resolve_budget(
         MemoryBudget::Bytes(MemoryBytes::from(2048_u64)),
         MemoryBytes::from(1024_u64),
         MemoryBytes::from(4096_u64),
@@ -68,7 +67,7 @@ fn budget_policies_and_error_cases() {
         })
     );
 
-    let clamped_half = resolve_budget(
+    let clamped_half = adapter::resolve_budget(
         MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(5_000_u16)),
         MemoryBytes::from(1024_u64),
         MemoryBytes::from(8_000_u64),
@@ -79,7 +78,7 @@ fn budget_policies_and_error_cases() {
         "FractionOfTotal clamps to available memory when fraction exceeds available"
     );
 
-    let unclamped_half = resolve_budget(
+    let unclamped_half = adapter::resolve_budget(
         MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(5_000_u16)),
         MemoryBytes::from(6_000_u64),
         MemoryBytes::from(8_000_u64),
@@ -90,7 +89,7 @@ fn budget_policies_and_error_cases() {
         "FractionOfTotal returns requested fraction when within available memory"
     );
 
-    let zero_available_fraction = resolve_budget(
+    let zero_available_fraction = adapter::resolve_budget(
         MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(5_000_u16)),
         MemoryBytes::from(0_u64),
         MemoryBytes::from(8_000_u64),
@@ -101,7 +100,7 @@ fn budget_policies_and_error_cases() {
         "FractionOfTotal rejects zero available memory"
     );
 
-    let over_fraction = resolve_budget(
+    let over_fraction = adapter::resolve_budget(
         MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(15_000_u16)),
         MemoryBytes::from(1024_u64),
         MemoryBytes::from(8_000_u64),
@@ -122,7 +121,7 @@ fn factory_preserves_explicit_and_unbounded_limits() {
         (MemoryBudget::Bytes(bytes), bytes),
         (MemoryBudget::Unbounded, MemoryBytes::from(u64::MAX)),
     ] {
-        let adapter = sysinfo_factory(policy, NoopInstruments);
+        let adapter = memory_factory::sysinfo(policy, NoopInstruments);
         assert_eq!(adapter.budget(), Ok(expected));
     }
 }

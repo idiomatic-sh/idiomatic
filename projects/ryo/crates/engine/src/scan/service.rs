@@ -1,42 +1,40 @@
 //! Primary per-file scanning service (`ScanService`) and its `ScanEnv`.
-
+use super::concepts::crossing_origins::interface::ProjectTables;
 use super::concepts::crossing_origins::types::CutFrontier;
 use super::concepts::demand::interface::DemandServicePort;
-use super::concepts::file_lend::interface::FileLendServicePort;
-use super::concepts::file_lend::interface::WholeFileOpeners;
+use super::concepts::file_lend::interface::{FileLendServicePort, WholeFileOpeners};
 use super::concepts::file_lend::types::WorkerFile;
+use super::concepts::file_relations::interface::HostTables;
 use super::concepts::file_visit::interface::FileVisitServicePort;
 use super::concepts::file_visit::types::{ScanScratch, ScanScratchCore, SharedScan};
-use super::concepts::outcomes::service::inc_rule;
+use super::concepts::outcomes::service as outcomes;
 use super::concepts::outcomes::types::{
     FileAnswers, OpenCounters, RuleAnswer, RuleOutcome, ScanCounters, ScanResult,
 };
-
 use super::interface::{CrossFileSink, ScanServicePort, ScanWorkers, WorkerState};
 use super::types::{
     FileLanguage, FileRead, JobRules, ProjectNotes, ScanCount, ScanFile, ScanInputs, ScanOutcome,
     ScanPoint,
 };
-use instrumentation::{CountAmount, Instruments, MeasurementCount};
-use ryo_language::{FileProject, LanguageNumber};
-use ryo_table::{
-    pack_tables::interface::PackTablesServicePort as PackTables,
-    table::types::Count,
-    tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
-use ryo_tree::tree_read::types::Presence;
-
 use crate::screen::interface::ScreenServicePort as Screen;
-
-use ryo_language::SymbolTable;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+use instrumentation::{CountAmount, Instruments, MeasurementCount};
+use ryo_language::{FileProject, LanguageNumber, SymbolTable};
 use ryo_operators::{OperatorCatalog, Run};
 use ryo_programs::bind::interface::BindServicePort;
-use ryo_relations::{catalog::interface::Catalog, terms::interface::Terms};
-
-use super::concepts::crossing_origins::interface::ProjectTables;
-use super::concepts::file_relations::interface::HostTables;
+use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::terms::interface::Terms;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::types::Count;
+use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::locate::interface::LocateServicePort as Locate;
+use ryo_tree::tree_read::types::Presence;
+use ryo_tree::trees::interface::TreesServicePort;
+
 /// Collaborator environment injected into the scan service.
 pub trait ScanEnv: Sized + Send + Sync {
     /// Host table provider fixed by the composing edge.
@@ -66,11 +64,11 @@ pub trait ScanEnv: Sized + Send + Sync {
     /// Measuring adapter for `execute.*` points and outcomes.
     type Instruments: Instruments;
     /// Table mappings selected for the worker.
-    type Table: ryo_table::table::interface::TableServicePort;
+    type Table: TableServicePort;
     /// Create writable dictionaries for worker groups.
-    type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
+    type Dictionaries: InternServicePort<Instruments = Self::Instruments>;
     /// Open worker-local file trees.
-    type Trees: ryo_tree::trees::interface::TreesServicePort;
+    type Trees: TreesServicePort;
 }
 
 /// Concrete [`ScanServicePort`] service holding its constructed sub-services and openers.
@@ -93,14 +91,14 @@ where
     instruments: E::Instruments,
 }
 
-impl<E, Demand, Visit, Lend> core::fmt::Debug for ScanService<E, Demand, Visit, Lend>
+impl<E, Demand, Visit, Lend> Debug for ScanService<E, Demand, Visit, Lend>
 where
     E: ScanEnv,
     Demand: DemandServicePort,
     Visit: FileVisitServicePort<E::Stores, Locate = E::Locate>,
     Lend: FileLendServicePort<<E::Stores as StoreFactory>::Store, E::Instruments>,
 {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ScanService))
             .finish_non_exhaustive()
     }
@@ -286,7 +284,7 @@ where
         if demand.has_plan == Presence::Absent && file.project == ProjectNotes::Unwanted {
             let mut counters = ScanCounters::default();
             for item in &demand.initial_refusals {
-                inc_rule(&mut counters.refused);
+                outcomes::inc_rule(&mut counters.refused);
                 self.instruments
                     .outcome(ScanPoint::RuleEvaluate.into(), ScanOutcome::Refused.into());
                 if item.is_cut == Presence::Present

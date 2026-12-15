@@ -1,24 +1,22 @@
 //! Owned project population types (`ProjectPopulation`, `ClosedPopulations`) and internal keys.
-
 use crate::cross_file::concepts::project_collect::types::ProjectRowCollector;
 use crate::cross_file::types::{
     PartialPlace, ProjectAuthority, ProjectRoot, RequestDependencies, RequestUnread,
 };
 use crate::scan::errors::{FileRefusal, PartialCause};
 use crate::scan::types::FileLanguage;
-use core::fmt;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use rustc_hash::FxHashMap;
 use ryo_language::{
     Bytes, EntryObservation, FilePath, GivenProjectInventory, LanguageConnection,
     ProjectDependency, ProjectSearchScope, Refused, Repository, RootPath, SourcePath, Symbols,
 };
 use ryo_operators::RuleOrdinal;
-use ryo_relations::{
-    catalog::types::{NameRef, Relation},
-    cells::types::FileId,
-    row_writer::types::Missing,
-};
-use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
+use ryo_relations::catalog::types::{NameRef, Relation};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::types::Missing;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::types::{CellKind, Count};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -121,11 +119,11 @@ where
     pub observed: Vec<EntryObservation>,
 }
 
-impl<K> fmt::Debug for CollectedPopulation<K>
+impl<K> Debug for CollectedPopulation<K>
 where
     K: Send + Sync + 'static,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(CollectedPopulation))
             .field(stringify!(tables), &self.tables.len())
             .field(stringify!(paths), &self.paths.len())
@@ -163,11 +161,11 @@ where
     pub(crate) entries: Vec<CachedPopulation<K>>,
 }
 
-impl<K> fmt::Debug for ClosedPopulations<K>
+impl<K> Debug for ClosedPopulations<K>
 where
     K: Send + Sync + 'static,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ClosedPopulations))
             .field(stringify!(entries), &self.entries.len())
             .finish()

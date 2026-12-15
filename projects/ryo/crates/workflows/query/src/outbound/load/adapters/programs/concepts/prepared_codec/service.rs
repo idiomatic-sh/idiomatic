@@ -1,10 +1,14 @@
 //! Direct binary wire encoding and decoding for [`PreparedSnapshot`].
-
-use super::super::super::types::CallPool;
-use super::super::super::types::{PackDecodeFault, PackFrameFault};
+use super::super::super::types::{CallPool, PackDecodeFault, PackFrameFault};
+use super::super::call_codec::service::CallCodec;
+use super::super::operator_codec::service::OperatorCodec;
+use super::super::pack_wire::service::PackWire;
 use super::super::pack_wire::types::{
     WireBytes, WireLen, WireOwnedBytes, WireStr, WireTag, WireU8, WireU32, WireU64,
 };
+use super::super::prefix_codec::service::PrefixCodec;
+use super::super::step_codec::service::StepCodec;
+use instrumentation::Instruments;
 use ryo_operators::{
     BoundNodeSnapshot, BoundObservationPlace, BoundSource, CallPoolId, ColumnOrigin, ColumnSet,
     ConsumersSnapshot, Demand, EmissionModeSnapshot, FrontierPlace, Gate, GlobByteOffset,
@@ -16,18 +20,13 @@ use ryo_operators::{
     WordList,
 };
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::table::{schema::ColumnNumber, types::CellWord};
-
-use super::super::call_codec::service::CallCodec;
-use super::super::operator_codec::service::OperatorCodec;
-use super::super::pack_wire::service::PackWire;
-use super::super::prefix_codec::service::PrefixCodec;
-use super::super::step_codec::service::StepCodec;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::CellWord;
 
 /// Binary wire codec for [`ryo_operators::PreparedSnapshot`].
 pub(in crate::outbound::load) trait PreparedCodec: Send + Sync {
     /// Recorder selected by the load factory.
-    type Instruments: instrumentation::Instruments;
+    type Instruments: Instruments;
     /// Write [`StepScope`].
     fn enc_scope(&self, encoded: &mut WireOwnedBytes, scope: StepScope);
     /// Read [`StepScope`].
@@ -70,7 +69,7 @@ impl<
     L: CallCodec<Instruments = I>,
     S: StepCodec<Instruments = I>,
     P: PrefixCodec<Instruments = I>,
-    I: instrumentation::Instruments,
+    I: Instruments,
 > PreparedCodecService<W, O, L, S, P, I>
 {
     /// Bind the dependencies once for all groups.
@@ -533,7 +532,7 @@ impl<
     L: CallCodec<Instruments = I>,
     S: StepCodec<Instruments = I>,
     P: PrefixCodec<Instruments = I>,
-    I: instrumentation::Instruments,
+    I: Instruments,
 > PreparedCodec for PreparedCodecService<W, O, L, S, P, I>
 {
     type Instruments = I;

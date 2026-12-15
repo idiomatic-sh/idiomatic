@@ -1,23 +1,22 @@
 //! Contract and error-variant proofs for [`QueryHeadingsFake`].
-
 use super::super::super::errors::QueryHeadingsError;
 use super::super::super::interface::QueryHeadingsOutboundPort as _;
 use super::super::super::types::{Heading, Message};
-use super::super::contract::check;
+use super::super::contract;
 use super::QueryHeadingsFake;
 use ryo_ryoql::{QueryView, RyoQlQuery};
 
 #[test]
 fn passes_contract_and_matches_all_heading_error_variants() {
     let empty = QueryHeadingsFake::empty();
-    check(&empty);
+    contract::check(&empty);
     assert_eq!(empty.calls(), 2_usize);
 
     let with_cols = QueryHeadingsFake::answering(Ok(vec![
         Heading::from("id"),
         Heading::from(String::from("kind")),
     ]));
-    check(&with_cols);
+    contract::check(&with_cols);
 
     let query = RyoQlQuery::try_from(QueryView::from(
         "let nodes = select id from \"syntax-tree\";\nemit nodes subject id key(id);",

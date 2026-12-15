@@ -1,61 +1,65 @@
 //! Replay the `spread` application service across all four corpora with two real closed groups.
-
 use crate::application::pipeline::ReplayMissing;
 use crate::fake_store::Store as ReplayStore;
-use crate::outbound::corpus::memory::{InnerOff, expected_lines, load_corpus, matches_rows};
+use crate::outbound::corpus::memory;
+use crate::outbound::corpus::memory::InnerOff;
 use instrumentation::Instruments;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    AbsentWord, BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFileEnv,
-    CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileServicePort as _, FileBytes,
-    Handovers, ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile, RequestPlace, RowKeeping,
-    ScanBinding,
+    AbsentWord, BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFileAnswers,
+    CrossFileEnv, CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileServicePort as _,
+    CrossFileSource, CrossFileSpread, FileBytes, Handovers, PopulationParts, ProjectAuthority,
+    ProjectInputs, ProjectRoot, ProjectSource, ProjectSourceParts, RequestFile, RequestPlace,
+    RowKeeping, ScanBinding,
 };
-use ryo_language::FileTrees;
 use ryo_language::{
-    FilePath, FileProject, GivenProjectInventory, ObservedEntries, ObservedEntryState,
-    ProjectSearchScope, RootPath, SourcePath, SymbolTableService,
+    Dictionaries, FilePath, FileProject, FileTrees, GivenProjectInventory, LanguagePortService,
+    Languages, ObservedEntries, ObservedEntryState, ProjectSearchScope, RootPath, SourcePath,
+    SymbolTableService,
 };
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
-    PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+    CompareService, FunctionItems, KernelsService, OperatorCall, OperatorCatalogService,
+    OperatorItems, PlanNodeId, Prepare as _, PrepareService, RelationInput, RuleOrdinal,
+    RunService, StepNumber, StepScope, StopsService,
 };
-use ryo_operators::{
-    prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
+use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, EmitSubject, LowerParts, Plan, PlanEmit, PlanRelation,
+    PlannedRule, RelationSource, RuleEmit, WorkerRule,
 };
-use ryo_plan::lower::types::LowerParts;
+use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    lower::interface::LowerServicePort as _,
-    lower::types::{
-        BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
-        RelationSource, RuleEmit, WorkerRule,
-    },
-    partition::types::{RuleCut, RuleSlice},
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    TextOpsService,
 };
 use ryo_programs::{
-    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry, Programs,
-    RuleCoverage, programs,
+    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
+    ProgramBase, Programs, RuleCoverage,
 };
+use ryo_query::SortedPaths;
 use ryo_query::domain::route::types::RequestHosts;
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
-use ryo_query::outbound::scheduler::factory::rayon as rayon_scheduler;
+use ryo_query::outbound::scheduler::factory as scheduler_factory;
 use ryo_query::outbound::scheduler::types::WorkersAsked;
-use ryo_relations::{
-    CatalogService, DescriptionService, catalog::interface::Catalog as _, catalog::types::Relation,
-    cells::types::FileId, description::types::RelationName,
-};
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::service::RowEncoder;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::RelationName;
+use ryo_relations::form::service::FormService;
+use ryo_relations::row_writer::service::RowWriterService;
+use ryo_relations::{CatalogService, DescriptionService};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{ColumnName, Count, ShapeColumn},
-};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{ColumnName, Count, ShapeColumn};
 use std::marker::PhantomData;
 use std::path::Path;
+use std::sync::Arc;
 
 /// Lowering environment for `SpreadReplay`.
 struct SpreadLowerEnv {
@@ -67,8 +71,8 @@ struct SpreadLowerEnv {
     instruments: InnerOff,
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for SpreadLowerEnv {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl MergeSessionsServicePort for SpreadLowerEnv {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -83,12 +87,12 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for SpreadLowerEnv {
 /// Use the replay's chosen scalar and operator collections for each worker.
 fn build_spread_kernels<D>(dictionaries: D) -> KernelsService<CompareService<InnerOff>, InnerOff, D>
 where
-    D: ryo_language::Dictionaries<Instruments = InnerOff>,
+    D: Dictionaries<Instruments = InnerOff>,
 {
-    let functions = ryo_operators::FunctionItems::all();
+    let functions = FunctionItems::all();
     let compare = CompareService::new(functions.clone(), InnerOff);
     KernelsService::new(
-        &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
+        &OperatorCatalogService::new(OperatorItems::all(), InnerOff),
         compare,
         dictionaries,
         InnerOff,
@@ -96,11 +100,11 @@ where
 }
 
 /// Builds the concrete lowerer used to construct the spread replay fixtures.
-fn build_spread_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
+fn build_spread_lower() -> impl LowerServicePort {
     ryo_plan::factory::new(LowerParts {
         sessions: SpreadLowerEnv {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
+            operators: OperatorCatalogService::new(OperatorItems::all(), InnerOff),
             instruments: InnerOff,
         },
         expand: {
@@ -108,17 +112,17 @@ fn build_spread_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
             let parsers = ParsersService::new(arguments.clone(), InnerOff);
             let text = TextOpsService::new(arguments.clone(), parsers.clone(), InnerOff);
             let calls = OperatorsService::new(arguments.clone(), parsers, text, InnerOff);
-            ryo_plan::ExpansionService::new(
+            ExpansionService::new(
                 CatalogService,
-                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
+                OperatorCatalogService::new(OperatorItems::all(), InnerOff),
                 arguments,
                 calls,
                 InnerOff,
             )
         },
-        kind_check: ryo_plan::KindCheckService::new(
+        kind_check: KindCheckService::new(
             CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
+            CompareService::new(FunctionItems::all(), InnerOff),
             InnerOff,
         ),
         typing: ryo_plan::factory::new((
@@ -205,10 +209,10 @@ fn build_replay_spread_programs() -> Programs {
             rule: planned.rule,
             result: Ok(AdmittedRule {
                 plan: prepared,
-                bases: Box::from([ryo_programs::ProgramBase {
+                bases: Box::from([ProgramBase {
                     name: file_package_name(),
                     input: RelationInput::from(0_u32),
-                    node: ryo_operators::PlanNodeId::from(0_u32),
+                    node: PlanNodeId::from(0_u32),
                 }]),
                 hosted: Box::new([]),
                 admission: Admission {
@@ -231,7 +235,7 @@ fn build_replay_spread_programs() -> Programs {
         });
     }
     let frozen = dict_service.freeze(dict);
-    programs(frozen, absent, vec![plan], entries)
+    ryo_programs::programs(frozen, absent, vec![plan], entries)
 }
 
 /// Minimal `FileProject` double for `SpreadReplay`.
@@ -249,9 +253,9 @@ impl FileProject for ReplayEmptyProject {
     }
 }
 
-impl ryo_engine::CrossFileSource for ReplayEmptyProject {
-    fn read_bytes(&self, _path: SourcePath<'_>) -> ryo_engine::ProjectSource {
-        ryo_engine::ProjectSource::Unavailable
+impl CrossFileSource for ReplayEmptyProject {
+    fn read_bytes(&self, _path: SourcePath<'_>) -> ProjectSource {
+        ProjectSource::Unavailable
     }
 }
 
@@ -263,22 +267,22 @@ impl<
     B: RuleBudgetServicePort + 'static,
     S,
     Trees: FileTrees,
-    D: ryo_language::Dictionaries<Instruments = InnerOff>,
+    D: Dictionaries<Instruments = InnerOff>,
 > CrossFileEnv for ReplaySpreadEnv<Prefix, B, S, D, Trees>
 where
-    S: ryo_engine::CrossFileSpread<ReplayStore> + 'static,
+    S: CrossFileSpread<ReplayStore> + 'static,
 {
     type Trees = Trees;
     type Dictionaries = D;
-    type Language = ryo_language::LanguagePortService<InnerOff>;
+    type Language = LanguagePortService<InnerOff>;
     type Stores = ReplayStore;
     type Host = RequestHosts;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<InnerOff>;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
+    type Projector = FormService<
+        RowEncoder<Self::Instruments>,
+        RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
     type Run = RunService<
@@ -296,7 +300,7 @@ where
 /// Prepared state for [`SpreadReplay`].
 pub(crate) struct SpreadState<I> {
     /// Corpus file paths.
-    file_paths: ryo_query::SortedPaths,
+    file_paths: SortedPaths,
     /// Pre-built two-group closed `Programs`.
     programs: Programs,
     /// Recording measurement kit.
@@ -343,7 +347,7 @@ fn replay_request_files(paths: &[FilePath]) -> Vec<RequestFile<'_>> {
 
 /// Check the shard evidence before reporting ordered rule results.
 fn spread_summary(
-    answers: &ryo_engine::CrossFileAnswers<ReplayStore>,
+    answers: &CrossFileAnswers<ReplayStore>,
     file_count: usize,
 ) -> Result<Vec<String>, ReplayError> {
     verify_spread(answers)?;
@@ -361,7 +365,7 @@ fn spread_summary(
 }
 
 /// Verify evidence and the answer of every scheduled shard, including empty results.
-fn verify_spread(answers: &ryo_engine::CrossFileAnswers<ReplayStore>) -> Result<(), ReplayError> {
+fn verify_spread(answers: &CrossFileAnswers<ReplayStore>) -> Result<(), ReplayError> {
     if !answers.unread.is_empty()
         || answers.dependencies.len() != answers.rules.len()
         || answers
@@ -405,15 +409,15 @@ where
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.spread\t")?;
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.spread\t")?;
         let file_paths: Vec<FilePath> = fixture
             .files
             .iter()
             .map(|file| FilePath::from(file.path.clone()))
             .collect();
         // ProjectInputs numbers its inventory in path order before assigning file IDs.
-        let file_paths = ryo_query::SortedPaths::from(file_paths);
+        let file_paths = SortedPaths::from(file_paths);
         Ok(Preparation {
             prepared: SpreadState {
                 file_paths,
@@ -428,37 +432,34 @@ where
         // This replay owns the scheduler spread, not its engine caller. The enclosing engine
         // starts receive before spread and finishes cross_file after it. Keep both outside
         // the component clock. The workflow points test covers the shared recorder path.
-        let sched = rayon_scheduler(WorkersAsked::from(2_u32), state.kit.clone());
+        let sched = scheduler_factory::rayon(WorkersAsked::from(2_u32), state.kit.clone());
         let trees = ryo_language::testing::trees::factory::new(InnerOff);
         let prefix = ryo_operators::factory::new(InnerOff, trees.lookup().clone()).prefix();
-        let sources = ryo_engine::ProjectSourceParts {
-            language: std::sync::Arc::new(ryo_language::LanguagePortService::new(
-                ryo_language::Languages::default(),
-                InnerOff,
-            )),
-            stores: std::sync::Arc::new(ReplayStore),
-            catalog: std::sync::Arc::new(CatalogService),
-            symbols: std::sync::Arc::new(SymbolTableService),
+        let sources = ProjectSourceParts {
+            language: Arc::new(LanguagePortService::new(Languages::default(), InnerOff)),
+            stores: Arc::new(ReplayStore),
+            catalog: Arc::new(CatalogService),
+            symbols: Arc::new(SymbolTableService),
             dictionaries: ryo_symbols::factory::new(InnerOff),
             instruments: InnerOff,
         };
         let coordinator = CrossFileParts::<ReplaySpreadEnv<_, _, _, _, _>, _> {
             trees: trees.clone(),
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
+            operators: OperatorCatalogService::new(OperatorItems::all(), InnerOff),
             run: RunService::new(
                 build_spread_kernels(ryo_symbols::factory::new(InnerOff)),
-                StopsService::new(ryo_operators::FunctionItems::all(), prefix, InnerOff),
+                StopsService::new(FunctionItems::all(), prefix, InnerOff),
                 InnerOff,
             ),
             locate: trees.locate(),
             spread: ryo_query::factory::new((sched, state.kit.clone())).spread(),
             budget: ryo_engine::factory::new(InnerOff).budget(),
             missing: ReplayMissing,
-            population: ryo_engine::factory::new(ryo_engine::PopulationParts {
+            population: ryo_engine::factory::new(PopulationParts {
                 description: DescriptionService,
-                projector: ryo_relations::form::service::FormService::new(
-                    ryo_relations::cells::service::RowEncoder::new(InnerOff),
-                    ryo_relations::row_writer::service::RowWriterService::new(InnerOff),
+                projector: FormService::new(
+                    RowEncoder::new(InnerOff),
+                    RowWriterService::new(InnerOff),
                     InnerOff,
                 ),
                 sources,
@@ -529,7 +530,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "query.spread summary", expected, &rows),
+            Ok(rows) => memory::matches_rows(checks, "query.spread summary", expected, &rows),
             Err(err) => checks.check("query.spread summary", Err(err)),
         }
     }

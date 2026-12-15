@@ -1,10 +1,11 @@
 //! Unit tests for lend completeness, field vocabulary refresh, and bare non-ASCII word classification.
-
-use super::service::{is_normalizable_bare_word, lend_completeness};
+use super::service;
+use super::service::{FieldWords, is_normalizable_bare_word};
 use crate::scan::concepts::fact_access::types::NoFactSource;
 use crate::scan::concepts::file_inputs::types::WordSlice;
 use crate::scan::concepts::screening_pass::types::{FieldVocabulary, FileLend};
 use crate::screen::types::{NonAsciiBareWord, ParseRecovery, ProjectionCoverage};
+use instrumentation::Off;
 use ryo_language::NameText;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -12,15 +13,18 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 #[test]
 fn not_lent_produces_complete_lend_state_and_empty_field_projections() {
     let lend = FileLend::<NoFactSource>::NotLent;
-    let state = lend_completeness(&lend);
+    let state = service::lend_completeness(&lend);
     assert_eq!(state.parse, ParseRecovery::Whole);
     assert_eq!(state.completeness.kinds, ProjectionCoverage::Complete);
 
-    let mut dict =
-        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let mut fields = WordSlice::default();
-    super::service::FieldWords::new(ryo_symbols::factory::new(instrumentation::Off))
-        .refresh_file_fields(&lend, FieldVocabulary::PerFile, &mut dict, &mut fields);
+    FieldWords::new(ryo_symbols::factory::new(Off)).refresh_file_fields(
+        &lend,
+        FieldVocabulary::PerFile,
+        &mut dict,
+        &mut fields,
+    );
     assert_eq!(fields.as_slice(), []);
 }
 

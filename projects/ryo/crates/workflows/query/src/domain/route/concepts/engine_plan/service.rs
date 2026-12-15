@@ -1,16 +1,18 @@
 //! Pure domain helpers building language metadata, rule packs, slot plans, and weighted shards.
-
 use super::types::{
     NotesRequirement, OwnedLanguageConfig, OwnedRulePack, OwnedScanTarget, PreparedLanguage,
     RouteFileLength, RoutedShards, SelectedRuleFiles, SlotExecutionPlan,
 };
-use crate::domain::admit::service::parameter_value_to_constant;
+use crate::domain::admit::service as admit;
 use crate::domain::admit::types::{
     AdmittedRuleSpec, HostRelation, QueryApplicability, ResolvedSourceLanguage,
 };
-use crate::domain::route::service::{build_request_hosts, file_weight, pack_shards};
-use crate::domain::route::types::{BindingCount, FileIndex, RouteFile, Shard, ShardBudget};
-use rustc_hash::FxHashMap;
+use crate::domain::route::service as route;
+use crate::domain::route::types::{
+    BindingCount, FileIndex, RouteFile, RoutePoint, Shard, ShardBudget,
+};
+use instrumentation::Instruments;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_engine::{
     Availability, BindingLayout, BindingPlace, ClosedRule, EnabledRule, FileLanguage, HostSource,
     Numbering, Offered, ProjectReach, RelationOffer, RequestPlace, RowKeeping, ScanBinding,
@@ -20,29 +22,23 @@ use ryo_language::{
     Coverage, FilePath, LanguageConnection, LanguageNumber, Recognition, SourcePath,
 };
 use ryo_operators::{RuleOrdinal, StepScope};
-use ryo_plan::{
-    lower::types::{BindingSlice, ContextObservation, DeclaredShape},
-    partition::types::RuleCut,
-};
+use ryo_plan::lower::types::{BindingSlice, ContextObservation, DeclaredShape};
+use ryo_plan::partition::types::RuleCut;
 use ryo_programs::{
-    LayoutUse, LinkedLanguage, Parameter, Programs, RelationSupply, Supply,
-    admission as program_admission, coverage as program_coverage, hosted as program_hosted,
-    program_cut,
+    LayoutUse, LinkedLanguage, Parameter, Programs, RelationSupply, Supply, program_cut,
 };
-use ryo_relations::{
-    CatalogService, DescriptionService,
-    catalog::interface::Catalog as _,
-    catalog::types::Class,
-    cells::types::FileId,
-    description::interface::Description as _,
-    description::types::{FieldWord, FixedName, KindVocabulary, KindWord, RelationName},
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::Class;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::interface::Description as _;
+use ryo_relations::description::types::{
+    FieldWord, FixedName, KindVocabulary, KindWord, RelationName,
 };
-use ryo_ryoql::ryo_ql_syntax::service::{modules as query_modules, root as query_root};
+use ryo_relations::{CatalogService, DescriptionService};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{QueryText, RuleText};
-use ryo_table::table::{
-    schema::Shape,
-    types::{ColumnName, Count},
-};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{ColumnName, Count, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -122,7 +118,7 @@ pub fn prepare_languages(connections: &[LanguageConnection]) -> Vec<PreparedLang
                 shape: Shape::from(
                     decl.columns
                         .iter()
-                        .map(|col| ryo_table::table::types::ShapeColumn {
+                        .map(|col| ShapeColumn {
                             name: ColumnName::from(<&str>::from(col.name).to_owned()),
                             kind: col.kind,
                         })
@@ -177,15 +173,15 @@ pub fn build_rule_packs(
 ) -> Vec<OwnedRulePack> {
     let mut packs: Vec<OwnedRulePack> = Vec::new();
     for (rule_idx, spec) in specs.iter().enumerate() {
-        let catalog = query_modules(&spec.query).clone();
-        let root_text: &str = query_root(&spec.query).into();
+        let catalog = ryo_ql_syntax::modules(&spec.query).clone();
+        let root_text: &str = ryo_ql_syntax::root(&spec.query).into();
         let rule_text = RuleText::Written(QueryText::from(root_text.to_owned()));
         let params: Vec<Parameter> = spec
             .parameters
             .iter()
             .map(|(name, value)| Parameter {
                 name: name.clone(),
-                value: parameter_value_to_constant(value),
+                value: admit::parameter_value_to_constant(value),
             })
             .collect();
         let obs = observations.get(rule_idx).cloned().unwrap_or_default();
@@ -222,12 +218,12 @@ pub fn slice_candidate_ordinals(rule_count: Count, programs: &Programs) -> Vec<R
     let mut candidates = Vec::new();
     for idx in 0_usize..rules_len {
         let ordinal = RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX));
-        let ordinary_cov = program_coverage(programs, ordinal, BindingSlice::Ordinary);
+        let ordinary_cov = ryo_programs::coverage(programs, ordinal, BindingSlice::Ordinary);
         let needs_cross_file = ordinary_cov.emit == StepScope::CrossFile
             || !matches!(program_cut(programs, ordinal), RuleCut::FileLocal);
         if needs_cross_file
-            && program_admission(programs, ordinal).layout == LayoutUse::Proved
-            && program_coverage(programs, ordinal, BindingSlice::FileSlice).emit
+            && ryo_programs::admission(programs, ordinal).layout == LayoutUse::Proved
+            && ryo_programs::coverage(programs, ordinal, BindingSlice::FileSlice).emit
                 == StepScope::PerFile
         {
             candidates.push(ordinal);
@@ -273,7 +269,7 @@ pub(crate) fn build_slot_plan_with_keeping(
         let id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
         let _prev = path_index.insert(path.clone(), id);
     }
-    let hosts = [build_request_hosts(hosted, path_index)];
+    let hosts = [route::build_request_hosts(hosted, path_index)];
 
     let mut scan_bindings = Vec::with_capacity(rules_len);
     let mut all_places = Vec::with_capacity(rules_len);
@@ -285,14 +281,14 @@ pub(crate) fn build_slot_plan_with_keeping(
         rule_ordinals.push(ordinal);
         let place = BindingPlace(Count::from(idx));
         all_places.push(place);
-        let hosted_refs: Box<[HostSource]> = program_hosted(programs, ordinal)
+        let hosted_refs: Box<[HostSource]> = ryo_programs::hosted(programs, ordinal)
             .iter()
             .map(|&table| HostSource {
                 supplier: Count::from(0_usize),
                 table,
             })
             .collect();
-        let ordinary_cov = program_coverage(programs, ordinal, BindingSlice::Ordinary);
+        let ordinary_cov = ryo_programs::coverage(programs, ordinal, BindingSlice::Ordinary);
         let needs_cross_file = ordinary_cov.emit == StepScope::CrossFile
             || !matches!(program_cut(programs, ordinal), RuleCut::FileLocal);
         let reach = project_reach
@@ -301,8 +297,8 @@ pub(crate) fn build_slot_plan_with_keeping(
             .unwrap_or(ProjectReach::WholeProject);
         let use_file_slice = needs_cross_file
             && reach == ProjectReach::PerFile
-            && program_admission(programs, ordinal).layout == LayoutUse::Proved
-            && program_coverage(programs, ordinal, BindingSlice::FileSlice).emit
+            && ryo_programs::admission(programs, ordinal).layout == LayoutUse::Proved
+            && ryo_programs::coverage(programs, ordinal, BindingSlice::FileSlice).emit
                 == StepScope::PerFile;
         let (slice, layout) = if use_file_slice {
             (
@@ -437,7 +433,7 @@ pub(crate) fn build_routed_shards_with_keeping(
         selection_per_file.push(sel_num);
     }
 
-    let mut shards = pack_shards(&route_files, policy.shard_budget);
+    let mut shards = route::pack_shards(&route_files, policy.shard_budget);
     stagger_shards(&mut shards, &route_files);
     RoutedShards {
         selections,
@@ -480,9 +476,9 @@ fn stagger_shards(shards: &mut Vec<Shard>, route_files: &[RouteFile]) {
             if prefix_files >= max_prefix_files {
                 break;
             }
-            let w = route_files
-                .get(usize::from(file_idx))
-                .map_or(1_u64, |rf| file_weight(rf.length, rf.distinct_bindings).0);
+            let w = route_files.get(usize::from(file_idx)).map_or(1_u64, |rf| {
+                route::file_weight(rf.length, rf.distinct_bindings).0
+            });
             let next_weight = acc_weight.saturating_add(u128::from(w));
             if next_weight > target_weight {
                 break;
@@ -556,7 +552,7 @@ pub fn build_scan_targets(
         selection_per_file.len(),
         "present_languages and selection_per_file must align 1-to-1 per file"
     );
-    let mut seen: rustc_hash::FxHashSet<LanguageSelection> = rustc_hash::FxHashSet::default();
+    let mut seen: FxHashSet<LanguageSelection> = FxHashSet::default();
     let mut by_lang: BTreeMap<FileLanguage, BTreeSet<BindingPlace>> = BTreeMap::new();
     for (&language, &selection) in present_languages.iter().zip(selection_per_file.iter()) {
         if notes == NotesRequirement::Wanted {
@@ -628,7 +624,7 @@ pub(crate) struct ShardPlanner<I> {
 
 impl<I> ShardPlanner<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Bind this owner to the caller's measurement adapter.
     pub(crate) const fn new(instruments: I) -> Self {
@@ -645,16 +641,15 @@ where
         scan_bindings: &[ScanBinding],
         policy: &RoutingPolicy<'_>,
     ) -> RoutedShards {
-        self.instruments
-            .measure(crate::domain::route::types::RoutePoint::Plan.into(), || {
-                build_routed_shards_with_keeping(
-                    file_lengths,
-                    specs,
-                    selected_per_rule,
-                    programs,
-                    scan_bindings,
-                    policy,
-                )
-            })
+        self.instruments.measure(RoutePoint::Plan.into(), || {
+            build_routed_shards_with_keeping(
+                file_lengths,
+                specs,
+                selected_per_rule,
+                programs,
+                scan_bindings,
+                policy,
+            )
+        })
     }
 }

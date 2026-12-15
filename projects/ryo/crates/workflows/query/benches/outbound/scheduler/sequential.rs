@@ -1,8 +1,8 @@
 //! Replay the `scheduler/sequential` outbound adapter across all four corpora.
-
-use crate::outbound::corpus::memory::{CorpusFixture, expected_lines, load_corpus, matches_rows};
+use crate::outbound::corpus::memory;
+use crate::outbound::corpus::memory::CorpusFixture;
 use instrumentation::Instruments;
-use ryo_query::outbound::scheduler::factory::sequential as sequential_scheduler;
+use ryo_query::outbound::scheduler::factory as scheduler_factory;
 use ryo_query::outbound::scheduler::interface::SchedulerOutboundPort as _;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::marker::PhantomData;
@@ -34,8 +34,8 @@ where
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.scheduler.sequential\t")?;
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.scheduler.sequential\t")?;
         Ok(Preparation {
             prepared: SequentialState { fixture, kit },
             expected,
@@ -43,7 +43,7 @@ where
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let adapter = sequential_scheduler(state.kit.clone());
+        let adapter = scheduler_factory::sequential(state.kit.clone());
         let jobs: Vec<usize> = state
             .fixture
             .files
@@ -69,7 +69,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(
+            Ok(rows) => memory::matches_rows(
                 checks,
                 "query.scheduler.sequential summary",
                 expected,

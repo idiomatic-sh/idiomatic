@@ -1,7 +1,7 @@
 //! Plain data types for file overlays, shard routing, and pure host table fills.
-
 use crate::domain::admit::types::HostRelation;
-use core::fmt;
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use instrumentation::PointName;
 use ryo_engine::ExecutablePermission;
 use ryo_language::FilePath;
 use ryo_relations::cells::types::FileId;
@@ -40,8 +40,8 @@ impl AsRef<str> for SourceText {
     }
 }
 
-impl fmt::Display for SourceText {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for SourceText {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_str())
     }
 }
@@ -196,7 +196,7 @@ pub(super) enum RoutePoint {
     Plan,
 }
 
-impl From<RoutePoint> for instrumentation::PointName {
+impl From<RoutePoint> for PointName {
     fn from(value: RoutePoint) -> Self {
         match value {
             RoutePoint::Merge => {

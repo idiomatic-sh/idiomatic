@@ -5,84 +5,83 @@
     clippy::expect_used,
     reason = "integration allocation test fails fast when query setup or execution fails"
 )]
-
+use core::marker::PhantomData;
+use dhat::{Alloc, HeapStats, Profiler};
+use fake_store::{Store as AllocStore, TestTable as AllocAnswers};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    AnswerWords, ClosedPopulations, CrossFileAnswers, CrossFileEnv, CrossFileError, CrossFileParts,
-    CrossFileRun, CrossFileServicePort, CrossFileSink, FileAnswers, FileRead, Handover, Handovers,
-    JobRules, MissingContribution, OpenCounters, ProjectInputs, ProjectPopulation, RuleAnswer,
-    RuleOutcome, ScanCounters, ScanFile, ScanInputs, ScanResult, ScanServicePort, ScanWorkers,
-    SerialSpread, WorkerState,
+    AbsentWord, AnswerWords, ClosedPopulations, CrossFileAnswers, CrossFileEnv, CrossFileError,
+    CrossFileParts, CrossFileRun, CrossFileServicePort, CrossFileSink, CrossFileSource,
+    FileAnswers, FileRead, Handover, Handovers, JobRules, MissingContribution, OpenCounters,
+    PopulationParts, ProjectInputs, ProjectPopulation, ProjectSourceParts, RuleAnswer, RuleOutcome,
+    ScanCounters, ScanFile, ScanInputs, ScanResult, ScanServicePort, ScanWorkers, SerialSpread,
+    TransferVocabulary, WorkerState,
 };
 use ryo_language::{
-    FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError, LanguagePort,
-    LinkedNames, ManifestReading, ProjectAnswer, ProjectEntries, ProjectSearchScope, ProjectToRead,
-    RootPath, SymbolTableService, ToolMessage, UnknownReasons,
+    FilePath, FileProject, FileTrees, GivenProjectInventory, LanguageConnection, LanguageError,
+    LanguagePort, LinkedNames, ManifestReading, ProjectAnswer, ProjectEntries, ProjectFileRows,
+    ProjectSearchScope, ProjectToRead, RootPath, SymbolTableService, Symbols, ToolMessage,
+    UnknownReasons,
 };
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
-    PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+    CompareService, FunctionItems, KernelsService, OperatorCall, OperatorCatalogService,
+    OperatorItems, Prepare as _, PrepareService, RelationInput, RuleOrdinal, RunService,
+    StepNumber, StepScope, StopsService,
 };
-use ryo_operators::{
-    prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
+use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, EmitSubject, LowerParts, Plan, PlanEmit, PlanRelation,
+    PlannedRule, RelationSource, RuleEmit, RuleId, WorkerRule, WrittenText,
 };
-use ryo_plan::PassesService;
-use ryo_plan::lower::types::LowerParts;
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
+use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_plan::{
-    lower::interface::LowerServicePort as _,
-    lower::types::{
-        BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
-        RelationSource, RuleEmit, RuleId, WorkerRule, WrittenText,
-    },
-    partition::types::{RuleCut, RuleSlice},
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    PassesService, TextOpsService,
 };
+use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
-    LoadRequest, LoadedRules, RuleCoverage, load::interface::LoadServicePort, programs,
+    LoadRequest, LoadedRules, Programs, RuleCoverage,
 };
-use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
-use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-use ryo_query::inbound::use_cases::query::types::PipelineEnv;
-use ryo_query::inbound::use_cases::query::types::PipelineParts;
-use ryo_query::outbound::cache::factory::discard as discard_cache;
-use ryo_query::outbound::corpus::factory::memory as memory_corpus;
+use ryo_query::inbound::use_cases::query::interface::{QueryFactoryServicePort as _, QueryUseCase};
+use ryo_query::inbound::use_cases::query::types::{PipelineEnv, PipelineParts};
+use ryo_query::outbound::cache::factory as cache_factory;
+use ryo_query::outbound::corpus::factory as corpus_factory;
 use ryo_query::outbound::corpus::types::{
     ClosedInventory, ProjectAuthorityInputs, RepositorySource,
 };
-use ryo_query::outbound::load::factory::programs as programs_load;
-use ryo_query::outbound::path_globs::factory::globset as globset_globs;
-use ryo_query::outbound::refusal::factory::unspanned as unspanned_refusal;
-use ryo_query::outbound::scheduler::factory::sequential as sequential_scheduler;
-use ryo_query::outbound::session_report::factory::off as off_session_report;
+use ryo_query::outbound::load::factory as load_factory;
+use ryo_query::outbound::path_globs::factory as path_globs_factory;
+use ryo_query::outbound::refusal::factory as refusal_factory;
+use ryo_query::outbound::scheduler::factory as scheduler_factory;
+use ryo_query::outbound::session_report::factory as session_report_factory;
 use ryo_query::{
-    CaseSource, Corpus, ExecutablePermission, NamedQuery, QueryApplicability, QueryRequest,
-    RequestHosts, SourceLanguage, SourceText,
+    CacheOutboundPort, CaseSource, Corpus, CorpusOutboundPort, ExecutablePermission,
+    LoadOutboundPort, NamedQuery, PathGlobsOutboundPort, QueryApplicability, QueryRequest,
+    RefusalOutboundPort, RequestHosts, SchedulerOutboundPort, SessionReportOutboundPort,
+    SourceLanguage, SourceText,
 };
-use ryo_symbols::intern::interface::InternServicePort as _;
-
-use ryo_language::FileTrees;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::{KindVocabularies, RelationName};
 use ryo_relations::{
-    CatalogService, DescriptionService,
-    catalog::types::Relation,
-    description::types::{KindVocabularies, RelationName},
+    CatalogService, DescriptionService, FormService, RowEncoder, RowWriterService,
 };
 use ryo_ryoql::{QueryView, RyoQlQuery};
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
-use ryo_table::{
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, ColumnName, Count, ShapeColumn},
-    },
-    tables::types::WorkerShare,
-};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, ShapeColumn};
+use ryo_table::tables::types::WorkerShare;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[global_allocator]
-static ALLOCATOR: dhat::Alloc = dhat::Alloc;
+static ALLOCATOR: Alloc = Alloc;
 
 /// Zero-cost measurement kit for DHAT allocation proofs.
 #[derive(Clone, Copy, Default)]
@@ -98,8 +97,6 @@ impl Instruments for AllocOff {
 #[path = "../support/tables/fake.rs"]
 mod fake_store;
 
-use fake_store::{Store as AllocStore, TestTable as AllocAnswers};
-
 /// Worker scratch handle.
 struct AllocScratch;
 
@@ -112,15 +109,12 @@ impl WorkerState for AllocScratch {
 
 /// Deterministic `Scan` emitting one numeric row per scanned file.
 #[derive(Clone, Copy, Default)]
-struct AllocScan<D>(core::marker::PhantomData<fn() -> D>);
+struct AllocScan<D>(PhantomData<fn() -> D>);
 
 /// Relation projector shared by scan and cross-file workers.
-type FixtureProjector<I> =
-    ryo_relations::FormService<ryo_relations::RowEncoder<I>, ryo_relations::RowWriterService<I>, I>;
+type FixtureProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = AllocOff>> ScanWorkers
-    for AllocScan<D>
-{
+impl<D: InternServicePort<Instruments = AllocOff>> ScanWorkers for AllocScan<D> {
     type Instruments = AllocOff;
     type Store = AllocStore;
     type Host = RequestHosts;
@@ -152,9 +146,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = AllocOff
     }
 }
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = AllocOff>> ScanServicePort
-    for AllocScan<D>
-{
+impl<D: InternServicePort<Instruments = AllocOff>> ScanServicePort for AllocScan<D> {
     fn scan<'s, X, O>(
         &'s self,
         file: ScanFile<'_, Self::Project, O>,
@@ -222,8 +214,8 @@ impl LanguagePort for AllocLanguage {
     fn project(
         &self,
         _project: &ProjectToRead<'_>,
-        _symbols: &mut ryo_language::Symbols,
-        _rows: &mut ryo_language::ProjectFileRows,
+        _symbols: &mut Symbols,
+        _rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer::default())
     }
@@ -242,12 +234,12 @@ impl LanguagePort for AllocLanguage {
 struct AllocCrossFile<Backend>(Backend);
 
 /// Worker types for the real population and handover services.
-struct CfEnv<Prefix, B, Trees, D>(std::marker::PhantomData<(Prefix, B, Trees, D)>);
+struct CfEnv<Prefix, B, Trees, D>(PhantomData<(Prefix, B, Trees, D)>);
 impl<
     Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = AllocOff>,
+    D: InternServicePort<Instruments = AllocOff>,
 > CrossFileEnv for CfEnv<Prefix, B, Trees, D>
 {
     type Dictionaries = D;
@@ -289,32 +281,29 @@ fn alloc_cross_file<B, Trees, D>(
 where
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = AllocOff>,
+    D: InternServicePort<Instruments = AllocOff>,
 {
     AllocCrossFile(
         ryo_engine::factory::new({
-            let sources = ryo_engine::ProjectSourceParts {
-                language: std::sync::Arc::new(AllocLanguage),
-                stores: std::sync::Arc::new(AllocStore),
-                catalog: std::sync::Arc::new(CatalogService),
-                symbols: std::sync::Arc::new(SymbolTableService),
+            let sources = ProjectSourceParts {
+                language: Arc::new(AllocLanguage),
+                stores: Arc::new(AllocStore),
+                catalog: Arc::new(CatalogService),
+                symbols: Arc::new(SymbolTableService),
                 dictionaries,
                 instruments: AllocOff,
             };
             CrossFileParts::<CfEnv<_, _, _, _>, _> {
-                operators: OperatorCatalogService::new(
-                    ryo_operators::OperatorItems::all(),
-                    AllocOff,
-                ),
+                operators: OperatorCatalogService::new(OperatorItems::all(), AllocOff),
                 run: RunService::new(
                     KernelsService::new(
-                        &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
-                        CompareService::new(ryo_operators::FunctionItems::all(), AllocOff),
+                        &OperatorCatalogService::new(OperatorItems::all(), AllocOff),
+                        CompareService::new(FunctionItems::all(), AllocOff),
                         sources.dictionaries.clone(),
                         AllocOff,
                     ),
                     StopsService::new(
-                        ryo_operators::FunctionItems::all(),
+                        FunctionItems::all(),
                         ryo_operators::factory::new(AllocOff, trees.lookup().clone()).prefix(),
                         AllocOff,
                     ),
@@ -325,11 +314,11 @@ where
                 budget,
                 missing: AllocMissing,
                 trees,
-                population: ryo_engine::factory::new(ryo_engine::PopulationParts {
+                population: ryo_engine::factory::new(PopulationParts {
                     description: DescriptionService,
-                    projector: ryo_relations::FormService::new(
-                        ryo_relations::RowEncoder::new(AllocOff),
-                        ryo_relations::RowWriterService::new(AllocOff),
+                    projector: FormService::new(
+                        RowEncoder::new(AllocOff),
+                        RowWriterService::new(AllocOff),
                         AllocOff,
                     ),
                     sources,
@@ -343,7 +332,7 @@ where
 
 impl<D, Backend> CrossFileServicePort for AllocCrossFile<Backend>
 where
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = AllocOff>,
+    D: InternServicePort<Instruments = AllocOff>,
     Backend: CrossFileServicePort<
             Instruments = AllocOff,
             Stores = AllocStore,
@@ -364,7 +353,7 @@ where
 
     fn project_population<O>(
         &self,
-        _programs: &ryo_programs::Programs,
+        _programs: &Programs,
         _selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
     ) -> ProjectPopulation<
@@ -378,7 +367,7 @@ where
         O: FileProject,
     {
         let service = &self.0;
-        let empty = programs(
+        let empty = ryo_programs::programs(
             FrozenDictionary::default(),
             TextId::from(0_u32),
             Vec::new(),
@@ -390,8 +379,8 @@ where
     fn handover(
         &self,
         prefix: &FrozenDictionary,
-        absent: ryo_engine::AbsentWord,
-        vocabularies: &[ryo_engine::TransferVocabulary<'_>],
+        absent: AbsentWord,
+        vocabularies: &[TransferVocabulary<'_>],
     ) -> Handover<Self::Store> {
         self.0.handover(prefix, absent, vocabularies)
     }
@@ -412,7 +401,7 @@ where
         _retained: &mut ClosedPopulations<AllocAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
-        O: FileProject + ryo_engine::CrossFileSource,
+        O: FileProject + CrossFileSource,
     {
         Ok(CrossFileAnswers {
             rules: Vec::new(),
@@ -432,8 +421,8 @@ struct AllocLowerEnv {
     instruments: AllocOff,
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for AllocLowerEnv {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl MergeSessionsServicePort for AllocLowerEnv {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -445,11 +434,11 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for AllocLowerEnv {
     }
 }
 
-fn build_alloc_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
+fn build_alloc_lower() -> impl LowerServicePort {
     ryo_plan::factory::new(LowerParts {
         sessions: AllocLowerEnv {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
+            operators: OperatorCatalogService::new(OperatorItems::all(), AllocOff),
             instruments: AllocOff,
         },
         expand: {
@@ -457,17 +446,17 @@ fn build_alloc_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
             let parsers = ParsersService::new(arguments.clone(), AllocOff);
             let text = TextOpsService::new(arguments.clone(), parsers.clone(), AllocOff);
             let calls = OperatorsService::new(arguments.clone(), parsers, text, AllocOff);
-            ryo_plan::ExpansionService::new(
+            ExpansionService::new(
                 CatalogService,
-                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
+                OperatorCatalogService::new(OperatorItems::all(), AllocOff),
                 arguments,
                 calls,
                 AllocOff,
             )
         },
-        kind_check: ryo_plan::KindCheckService::new(
+        kind_check: KindCheckService::new(
             CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), AllocOff),
+            CompareService::new(FunctionItems::all(), AllocOff),
             AllocOff,
         ),
         typing: ryo_plan::factory::new((
@@ -491,8 +480,8 @@ impl LoadServicePort for AllocProgramsLoad {
         let lower = build_alloc_lower();
         let prepare = PrepareService::new(
             KernelsService::new(
-                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
-                CompareService::new(ryo_operators::FunctionItems::all(), AllocOff),
+                &OperatorCatalogService::new(OperatorItems::all(), AllocOff),
+                CompareService::new(FunctionItems::all(), AllocOff),
                 ryo_symbols::factory::new(AllocOff),
                 AllocOff,
             ),
@@ -578,7 +567,7 @@ impl LoadServicePort for AllocProgramsLoad {
         }
         let frozen = dictionary_service.freeze(dictionary);
         LoadedRules {
-            programs: programs(frozen, absent, vec![plan], entries),
+            programs: ryo_programs::programs(frozen, absent, vec![plan], entries),
             refused: Vec::new(),
         }
     }
@@ -586,9 +575,9 @@ impl LoadServicePort for AllocProgramsLoad {
 
 /// Generic `PipelineEnv` for DHAT allocation tests.
 struct AllocQueryEnv<Coordinator, D, Ca, Co, L, P, R, Sc, Sr> {
-    dictionaries: core::marker::PhantomData<(Coordinator, D)>,
+    dictionaries: PhantomData<(Coordinator, D)>,
     /// Phantom marker.
-    _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
+    _marker: PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
 }
 
 impl<
@@ -601,7 +590,7 @@ impl<
             Symbols = SymbolTableService,
             Projector = FixtureProjector<AllocOff>,
         >,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = AllocOff>,
+    D: InternServicePort<Instruments = AllocOff>,
     Ca,
     Co,
     L,
@@ -611,13 +600,13 @@ impl<
     Sr,
 > PipelineEnv for AllocQueryEnv<Coordinator, D, Ca, Co, L, P, R, Sc, Sr>
 where
-    Ca: ryo_query::CacheOutboundPort,
-    Co: ryo_query::CorpusOutboundPort,
-    L: ryo_query::LoadOutboundPort,
-    P: ryo_query::PathGlobsOutboundPort,
-    R: ryo_query::RefusalOutboundPort,
-    Sc: ryo_query::SchedulerOutboundPort,
-    Sr: ryo_query::SessionReportOutboundPort,
+    Ca: CacheOutboundPort,
+    Co: CorpusOutboundPort,
+    L: LoadOutboundPort,
+    P: PathGlobsOutboundPort,
+    R: RefusalOutboundPort,
+    Sc: SchedulerOutboundPort,
+    Sr: SessionReportOutboundPort,
 {
     type CrossFile = Coordinator;
     type Scan = AllocScan<D>;
@@ -702,7 +691,7 @@ fn measure_owned_request(
     request: QueryRequest,
     expected_rows: usize,
 ) -> BatchDelta {
-    let before = dhat::HeapStats::get();
+    let before = HeapStats::get();
     let mut results = use_case.query(vec![request]);
     let report = results
         .pop()
@@ -715,7 +704,7 @@ fn measure_owned_request(
     );
     drop(report);
     drop(results);
-    let after = dhat::HeapStats::get();
+    let after = HeapStats::get();
     BatchDelta {
         bytes: after.total_bytes.saturating_sub(before.total_bytes),
         blocks: after.total_blocks.saturating_sub(before.total_blocks),
@@ -732,7 +721,7 @@ fn measure_retained_delta(
     use_case: &impl QueryUseCase,
     make_requests: impl FnOnce() -> Vec<QueryRequest>,
 ) -> BatchDelta {
-    let before = dhat::HeapStats::get();
+    let before = HeapStats::get();
     for request in make_requests() {
         let mut results = use_case.query(vec![request]);
         let report = results
@@ -746,7 +735,7 @@ fn measure_retained_delta(
         drop(report);
         drop(results);
     }
-    let after = dhat::HeapStats::get();
+    let after = HeapStats::get();
     BatchDelta {
         bytes: after.total_bytes.saturating_sub(before.total_bytes),
         blocks: after.total_blocks.saturating_sub(before.total_blocks),
@@ -807,24 +796,24 @@ where
 
 #[test]
 fn query_allocations_scale_linearly_n_vs_4n_and_session_cache_stays_bounded() {
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let _profiler = Profiler::builder().testing().build();
 
     let use_case =
         ryo_query::factory::new(PipelineParts::<AllocQueryEnv<_, _, _, _, _, _, _, _, _>> {
-            scan: AllocScan(core::marker::PhantomData),
+            scan: AllocScan(PhantomData),
             cross_file: alloc_cross_file(
                 ryo_engine::factory::new(AllocOff).budget(),
                 ryo_symbols::factory::new(AllocOff),
                 ryo_language::testing::trees::factory::new(AllocOff),
             ),
             language: AllocLanguage,
-            load: programs_load(AllocProgramsLoad, AllocOff),
-            corpus: memory_corpus(Vec::new(), GivenProjectInventory::default(), AllocOff),
-            path_globs: globset_globs(AllocOff),
-            cache: discard_cache(AllocOff),
-            session_report: off_session_report(AllocOff),
-            refusal: unspanned_refusal(AllocOff),
-            scheduler: sequential_scheduler(AllocOff),
+            load: load_factory::programs(AllocProgramsLoad, AllocOff),
+            corpus: corpus_factory::memory(Vec::new(), GivenProjectInventory::default(), AllocOff),
+            path_globs: path_globs_factory::globset(AllocOff),
+            cache: cache_factory::discard(AllocOff),
+            session_report: session_report_factory::off(AllocOff),
+            refusal: refusal_factory::unspanned(AllocOff),
+            scheduler: scheduler_factory::sequential(AllocOff),
             instruments: AllocOff,
         })
         .bind_findings();

@@ -1,9 +1,12 @@
 //! Direct binary wire encoding and decoding for [`SyntaxPrefixSnapshot`].
-
 use super::super::super::types::PackDecodeFault;
+use super::super::operator_codec::service::OperatorCodec;
+use super::super::pack_wire::service::PackWire;
 use super::super::pack_wire::types::{
     WireBytes, WireLen, WireOwnedBytes, WireTag, WireU8, WireU32, WireU64,
 };
+use super::super::prefix_pattern_codec::service::PrefixPatternCodec;
+use instrumentation::Instruments;
 use ryo_operators::{
     BytePredicateSnapshot, ChildCountIndex, GlobPoolId, MatcherIndex, MatcherPlanSnapshot,
     OptionalEdges, OptionalMatcherIndex, OptionalNodeBinding, PatternRegIndex, PrefixDedupSnapshot,
@@ -13,14 +16,10 @@ use ryo_operators::{
 };
 use ryo_table::table::types::CellWord;
 
-use super::super::operator_codec::service::OperatorCodec;
-use super::super::pack_wire::service::PackWire;
-use super::super::prefix_pattern_codec::service::PrefixPatternCodec;
-
 /// Binary wire codec for [`ryo_operators::SyntaxPrefixSnapshot`].
 pub(in crate::outbound::load) trait PrefixCodec: Send + Sync {
     /// Recorder selected by the load factory.
-    type Instruments: instrumentation::Instruments;
+    type Instruments: Instruments;
     /// Write [`SyntaxPrefixSnapshot`].
     fn enc_prefix(&self, encoded: &mut WireOwnedBytes, prefix: &SyntaxPrefixSnapshot);
     /// Read [`SyntaxPrefixSnapshot`].
@@ -47,7 +46,7 @@ impl<
     W: PackWire<Instruments = I>,
     O: OperatorCodec<Instruments = I>,
     F: PrefixPatternCodec<Instruments = I>,
-    I: instrumentation::Instruments,
+    I: Instruments,
 > PrefixCodecService<W, O, F, I>
 {
     /// Bind the dependencies once for all groups.
@@ -240,7 +239,7 @@ impl<
     W: PackWire<Instruments = I>,
     O: OperatorCodec<Instruments = I>,
     F: PrefixPatternCodec<Instruments = I>,
-    I: instrumentation::Instruments,
+    I: Instruments,
 > PrefixCodec for PrefixCodecService<W, O, F, I>
 {
     type Instruments = I;

@@ -1,6 +1,6 @@
 //! The runner must compare complete answers, including error payloads.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 
 type Input = u8;
 type Value = u8;
@@ -35,7 +35,7 @@ fn subject(status: Input) -> Result<Value, Failure> {
 }
 
 fn check_mismatch(word: Word, answer: Result<Value, Failure>, label: &str) {
-    let failure = std::panic::catch_unwind(|| run(CASES, word, |_| answer))
+    let failure = std::panic::catch_unwind(|| cases::run(CASES, word, |_| answer))
         .expect_err("a wrong value or code must fail the case");
     let message = failure
         .downcast_ref::<String>()
@@ -51,7 +51,7 @@ fn succeeds() {
         Ok(1),
         "a successful call returns the completed count",
     );
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn fails() {
         Err(0),
         "a collaborator fails with a specific code",
     );
-    run(CASES, Word::Fails, subject);
+    cases::run(CASES, Word::Fails, subject);
 }
 
 #[test]
@@ -71,5 +71,5 @@ fn rejects() {
         Err(0),
         "a weaker implementation loses the rejection code",
     );
-    run(CASES, Word::Rejects, subject);
+    cases::run(CASES, Word::Rejects, subject);
 }

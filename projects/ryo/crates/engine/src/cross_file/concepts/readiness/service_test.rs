@@ -1,5 +1,4 @@
 //! Unit tests for `ReadinessService`, path admission checks, and Decision 22 span placement.
-
 use super::interface::ReadinessServicePort;
 use super::types::{CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict};
 use crate::cross_file::concepts::framing::types::FileSource;
@@ -10,37 +9,34 @@ use crate::cross_file::concepts::source_read::interface::CrossFileSource;
 use crate::cross_file::concepts::source_read::types::ProjectSource;
 use crate::cross_file::constants::{MSG_ABSENT_FILE, MSG_WITHHELD_SKIPPED};
 use crate::cross_file::types::{CrossFileCount, CrossFilePoint, PartialPlace, RequestFile};
+use crate::scan::concepts::completeness::types::{IncompleteRead, IncompleteScope};
 use crate::scan::concepts::outcomes::types::BindingPlace;
-use crate::scan::errors::FileRefusal;
+use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{FileBytes, RequestPlace};
 use instrumentation::{CountAmount, Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{Bytes, FilePath, SourcePath};
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{PlanNodeId, PreparedProgram, RuleOrdinal, StepScope};
+use ryo_operators::{FileBuffers, PlanNodeId, PreparedProgram, RuleOrdinal, StepScope};
 use ryo_programs::{
     Admission, AdmittedRule, BoundEmit, HostFiles, HostSlicing, InventoryNeed, LayoutUse,
-    LoadEntry, RuleCoverage,
+    LoadEntry, Programs, RuleCoverage,
 };
-use ryo_relations::{
-    CatalogService, catalog::interface::Catalog as _, catalog::interface::RelationsItem as _,
-    catalog::types::FilesystemFile, cells::types::FileId, description::types::RelationName,
-};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::{Catalog as _, RelationsItem as _};
+use ryo_relations::catalog::types::FilesystemFile;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::RelationName;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_tree::trees::interface::TreesServicePort as _;
-
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
-    tables::types::WorkerShare,
-};
+use ryo_table::tables::types::WorkerShare;
 use ryo_tree::locate::types::{Line, LineColumn};
+use ryo_tree::trees::interface::TreesServicePort as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
@@ -107,8 +103,7 @@ mod admission;
 #[test]
 fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("file".to_owned()),
@@ -214,7 +209,7 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
     assert_eq!(observer.reads.load(Ordering::SeqCst), 1_usize);
 }
 
-fn dummy_programs(rule: RuleOrdinal) -> ryo_programs::Programs {
+fn dummy_programs(rule: RuleOrdinal) -> Programs {
     let entry = LoadEntry {
         rule,
         result: Ok(AdmittedRule {
@@ -260,10 +255,8 @@ fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
     check(&svc);
 }
 fn check(svc: &impl ReadinessServicePort) {
-    use crate::scan::concepts::completeness::types::{IncompleteRead, IncompleteScope};
-    use crate::scan::errors::ProjectRefusal;
     let (plan, input, root) = crate::cross_file::service_test::ordered_plan();
-    let mut carried = rustc_hash::FxHashSet::default();
+    let mut carried = FxHashSet::default();
     let missing = [IncompleteRead {
         input,
         scope: IncompleteScope::Repository,
@@ -367,8 +360,7 @@ fn check(svc: &impl ReadinessServicePort) {
 #[test]
 fn locate_cache_negatively_caches_unavailable_and_evicts_over_byte_budget() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("file".to_owned()),

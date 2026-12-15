@@ -1,19 +1,16 @@
 //! Unit tests for `WordSlice` and `FileFactCache`.
-
 use super::types::{FileFactCache, LazyFillState, RelationSlot, WordSlice};
 use crate::scan::service_test::fake_store::Store;
+use ryo_operators::FileBuffers;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_relations::{CatalogService, catalog::interface::Catalog as _};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::Catalog as _;
 use ryo_symbols::lookup::types::TextId;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellWord, Count, RowCount};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{
-    table::{
-        schema::Shape,
-        types::{CellWord, Count, RowCount},
-    },
-    table_write::interface::TableWriteServicePort as _,
-    tables::types::WorkerShare,
-};
+use ryo_table::tables::types::WorkerShare;
 
 #[test]
 fn word_slice_and_fact_cache_lifecycle() {
@@ -25,8 +22,7 @@ fn word_slice_and_fact_cache_lifecycle() {
     );
 
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut cache = FileFactCache::<TestStore>::new(Count::from(CatalogService.all().len()));
     assert_eq!(cache.lazy_state(), LazyFillState::Clean);
     let prepared = buffers.writes().prepare(&Shape::from(Vec::new()));

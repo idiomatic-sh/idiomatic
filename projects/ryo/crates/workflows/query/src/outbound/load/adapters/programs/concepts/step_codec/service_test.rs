@@ -1,22 +1,23 @@
 //! Selection payload and scope encoding.
 use super::super::super::types::CodecPrimitives;
 use super::super::operator_codec::service::OperatorCodecService;
-use super::super::pack_wire::service::PackWire as _;
-use super::super::pack_wire::service::PackWireService;
+use super::super::pack_wire::service::{PackWire as _, PackWireService};
 use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
 use super::service::{StepCodec as _, StepCodecService};
+use instrumentation::Off;
 use ryo_operators::{
     BoundOperationSnapshot, CandidatesSnapshot, MultiplicitySnapshot, OperatorName,
     OptionalAdmission, PreparedStepSnapshot, RecipeScopeSnapshot, ScalarSnapshot,
     SelectionSnapshot,
 };
+use ryo_relations::CatalogService;
 use ryo_table::table::types::CellKind;
 
 #[test]
 fn writes_literal_probe_predicate_and_scope_in_wire_order() {
-    let kit = instrumentation::Off;
+    let kit = Off;
     let wire = PackWireService::new(kit);
-    let operators = OperatorCodecService::new(wire.clone(), ryo_relations::CatalogService, kit);
+    let operators = OperatorCodecService::new(wire.clone(), CatalogService, kit);
     let codec = StepCodecService::new(
         CodecPrimitives {
             wire: wire.clone(),

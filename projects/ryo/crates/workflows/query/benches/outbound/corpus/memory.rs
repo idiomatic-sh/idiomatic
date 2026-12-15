@@ -1,6 +1,6 @@
 //! Replay the `corpus/memory` outbound adapter across all four corpora and provide shared corpus fixture helpers.
-
-use crate::corpus_walk::{ExpectedFile, ExpectedWalk, Source, Walk, verify_walk, walk};
+use crate::corpus_walk;
+use crate::corpus_walk::{ExpectedFile, ExpectedWalk, Source, Walk};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_language::{FilePath, GivenProjectInventory, ProjectSearchScope, RootPath};
 use ryo_plan::lower::types::{RuleId, WrittenText};
@@ -8,7 +8,7 @@ use ryo_query::application::pipeline::types::{
     Corpus, CorpusQueryRequest, NamedQuery, QueryReport,
 };
 use ryo_query::domain::admit::types::{QueryApplicability, SourceLanguage};
-use ryo_query::outbound::corpus::factory::memory as memory_corpus;
+use ryo_query::outbound::corpus::factory as corpus_factory;
 use ryo_query::outbound::corpus::types::{
     ClosedInventory, CorpusFile, CorpusListing, FileExecutable, OwnedFileBytes,
     ProjectAuthorityInputs, RepositorySource,
@@ -348,18 +348,18 @@ where
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let adapter = memory_corpus(
+        let adapter = corpus_factory::memory(
             std::mem::take(&mut state.files),
             GivenProjectInventory::default(),
             state.kit.clone(),
         );
-        walk(&adapter, RootPath::from("memory".to_owned()))
+        corpus_walk::walk(&adapter, RootPath::from("memory".to_owned()))
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        verify_walk(expected, actual, Source::Memory, checks);
+        corpus_walk::verify_walk(expected, actual, Source::Memory, checks);
     }
 }

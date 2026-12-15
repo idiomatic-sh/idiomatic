@@ -1,6 +1,5 @@
 //! Typed measurement vocabulary for the judge port.
-
-use instrumentation::{PointName, point_literal};
+use instrumentation::PointName;
 
 /// Production dispatch through the plan adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,7 +11,7 @@ pub(crate) enum JudgePoint {
 impl From<JudgePoint> for PointName {
     fn from(point: JudgePoint) -> Self {
         match point {
-            JudgePoint::Plan => const { point_literal(super::constants::PLAN) },
+            JudgePoint::Plan => const { instrumentation::point_literal(super::constants::PLAN) },
         }
     }
 }

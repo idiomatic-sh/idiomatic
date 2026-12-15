@@ -1,17 +1,17 @@
 //! Construction and inspection helpers for [`super::types::PartialRelation`],
 //! [`super::types::PartialRead`], and [`super::types::FileAnswers`].
-
-use super::types::{FileAnswers, PartialRead, PartialRelation};
-use super::types::{RuleAnswer, RuleCount};
+use super::types::{FileAnswers, PartialRead, PartialRelation, RuleAnswer, RuleCount};
 use crate::scan::concepts::crossing_origins::types::CarriedInput;
+use crate::scan::concepts::file_visit::types::GroupKey;
 use crate::scan::concepts::rule_dispatch::types::{
     QueuedFrontier, QueuedFrontierKind, RuleOutputs,
 };
 use crate::scan::errors::{FileRefusal, PartialCause};
-use crate::scan::types::EnabledRule;
-use ryo_relations::{
-    catalog::types::Relation, description::types::RelationName, row_writer::types::Missing,
-};
+use crate::scan::types::{EnabledRule, ScanPoint};
+use instrumentation::Instruments;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::RelationName;
+use ryo_relations::row_writer::types::Missing;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 impl PartialRelation {
@@ -85,7 +85,7 @@ pub(crate) struct FrontierPublisher<I> {
     instruments: I,
 }
 
-impl<I: instrumentation::Instruments> FrontierPublisher<I> {
+impl<I: Instruments> FrontierPublisher<I> {
     /// Bind the recorder once for all files.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
@@ -95,7 +95,7 @@ impl<I: instrumentation::Instruments> FrontierPublisher<I> {
     pub(crate) fn finish_cut_rule_frontier<S>(
         &self,
         enabled: &EnabledRule,
-        group: crate::scan::concepts::file_visit::types::GroupKey,
+        group: GroupKey,
         carry_error: Option<FileRefusal>,
         inputs_carried: Option<Vec<CarriedInput>>,
         partials: Vec<PartialRead>,
@@ -104,9 +104,7 @@ impl<I: instrumentation::Instruments> FrontierPublisher<I> {
     where
         S: Tables,
     {
-        let start = self
-            .instruments
-            .enter(crate::scan::types::ScanPoint::RuleFrontier.into());
+        let start = self.instruments.enter(ScanPoint::RuleFrontier.into());
         let (frontier_kind, answer) = if let Some(refusal) = carry_error {
             inc_rule(&mut outputs.counters.refused);
             (

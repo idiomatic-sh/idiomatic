@@ -1,7 +1,7 @@
 //! `query`'s `cache` provider variant benchmark comparing `discard`, `file`, and `memory`.
-
 use crate::outbound::corpus::memory::InnerOff;
-use ryo_query::outbound::cache::factory::{discard, file, memory};
+use divan::Bencher;
+use ryo_query::outbound::cache::factory as cache_factory;
 use ryo_query::outbound::cache::interface::CacheOutboundPort as _;
 use ryo_query::outbound::cache::types::{
     BuildIdentity, CacheBuild, CacheDirectory, CacheLocation, Kept, KeptEntry, KeptKey, KeptRecord,
@@ -49,11 +49,11 @@ fn sample_kept(iteration: u64) -> Kept {
 /// Runs a fresh `keep` (real write, not an `Unchanged` no-op) followed by `read`
 /// on each `cache` adapter variant.
 #[divan::bench(args = Variant::ALL)]
-fn keep_and_read(bencher: divan::Bencher<'_, '_>, variant: Variant) {
+fn keep_and_read(bencher: Bencher<'_, '_>, variant: Variant) {
     let counter = AtomicU64::new(1);
     match variant {
         Variant::Discard => {
-            let adapter = discard(InnerOff);
+            let adapter = cache_factory::discard(InnerOff);
             bencher
                 .with_inputs(|| sample_kept(counter.fetch_add(1, Ordering::Relaxed)))
                 .bench_local_values(|kept| {
@@ -69,7 +69,7 @@ fn keep_and_read(bencher: divan::Bencher<'_, '_>, variant: Variant) {
                     (dir, kept)
                 })
                 .bench_local_values(|(dir, kept)| {
-                    let adapter = file(
+                    let adapter = cache_factory::file(
                         CacheLocation {
                             directory: CacheDirectory::from(dir.path().to_path_buf()),
                             build: CacheBuild::Explicit(BuildIdentity::from("bench-cache-file")),
@@ -83,7 +83,7 @@ fn keep_and_read(bencher: divan::Bencher<'_, '_>, variant: Variant) {
         Variant::Memory => {
             bencher
                 .with_inputs(|| {
-                    let adapter = memory(InnerOff);
+                    let adapter = cache_factory::memory(InnerOff);
                     let kept = sample_kept(counter.fetch_add(1, Ordering::Relaxed));
                     (adapter, kept)
                 })

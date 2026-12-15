@@ -1,17 +1,17 @@
 //! Component replays for this layer.
+use crate::inbound::use_cases::validate;
+use crate::inbound::use_cases::validate::{
+    CorpusLanguage, RuleAnswers, ValidateInput, ValidateReplay,
+};
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_replay::{Capture, ComponentKit, OperationId, Preparation, ReplayCase as _, ReplayError};
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
+use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
 
 pub(crate) mod check;
 pub(crate) mod judge;
 
-use crate::inbound::use_cases::validate::{
-    CorpusLanguage, RuleAnswers, ValidateInput, ValidateReplay, expected_lines, load_inputs,
-};
-use ryo_relations::description::types::KindVocabularies;
-use ryo_replay::{Capture, ComponentKit, OperationId, Preparation, ReplayCase as _, ReplayError};
-use ryo_validate::inbound::use_cases::validate::{
-    errors::ValidateError,
-    types::{ValidateReport, ValidateRequest},
-};
 /// Stage whose output is checked against the corpus.
 #[derive(Clone, Copy)]
 pub(crate) enum Adapter {
@@ -32,7 +32,7 @@ pub(crate) struct AdapterInput<L> {
     pub(crate) kinds: KindVocabularies,
 }
 
-impl<L: ryo_plan::lower::interface::LowerServicePort + 'static> AdapterInput<L> {
+impl<L: LowerServicePort + 'static> AdapterInput<L> {
     /// Load the requested stage and select the recorded rules.
     pub(crate) fn prepare(
         capture: &Capture,
@@ -42,14 +42,14 @@ impl<L: ryo_plan::lower::interface::LowerServicePort + 'static> AdapterInput<L> 
         kit: ComponentKit,
         lower: L,
     ) -> Result<Preparation<Self, RuleAnswers>, ReplayError> {
-        let mut inputs = load_inputs(capture)?;
+        let mut inputs = validate::load_inputs(capture)?;
         // The unknown-kind control is a valid front check. Link kinds only when
         // measuring judgment, so validation can summarize every checked query.
         let (prefix, kinds) = match stage {
             Adapter::Check => ("CHECK\t", KindVocabularies(Vec::new())),
             Adapter::Judge => ("JUDGE\t", inputs.kinds.clone()),
         };
-        let mut rows = expected_lines(capture, prefix)?;
+        let mut rows = validate::expected_lines(capture, prefix)?;
         if inputs.check_requests.len() != inputs.rule_ids.len()
             || rows.len() != inputs.rule_ids.len()
         {

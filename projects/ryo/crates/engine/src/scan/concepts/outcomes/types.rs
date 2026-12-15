@@ -1,13 +1,13 @@
 //! Per-file answer outcomes, partial-read records, and scan/open counter structs.
-
 use crate::scan::concepts::answers::types::AnswerWords;
 use crate::scan::errors::{FileRefusal, PartialCause, ScanError};
-use core::fmt;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use ryo_operators::StepCount;
-use ryo_relations::{
-    catalog::types::Relation, description::types::RelationName, row_writer::types::Missing,
-};
-use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::RelationName;
+use ryo_relations::row_writer::types::Missing;
+use ryo_table::table::types::Count;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Canonical binding ordinal in `ScanInputs.bindings`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -74,11 +74,11 @@ where
     pub rules: Vec<RuleOutcome<S>>,
 }
 
-impl<S> fmt::Debug for FileAnswers<S>
+impl<S> Debug for FileAnswers<S>
 where
     S: Tables,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(FileAnswers))
             .field(stringify!(rules), &self.rules.len())
             .finish()
@@ -105,11 +105,11 @@ where
     pub answer: RuleAnswer<S>,
 }
 
-impl<S> fmt::Debug for RuleOutcome<S>
+impl<S> Debug for RuleOutcome<S>
 where
     S: Tables,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(RuleOutcome))
             .field(stringify!(binding), &self.binding)
             .field(stringify!(answer), &self.answer)
@@ -142,11 +142,11 @@ where
     SyntaxRejected,
 }
 
-impl<S> fmt::Debug for RuleAnswer<S>
+impl<S> Debug for RuleAnswer<S>
 where
     S: Tables,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::Empty { partial } => f
                 .debug_struct(stringify!(Empty))

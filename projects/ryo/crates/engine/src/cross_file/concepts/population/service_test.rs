@@ -1,51 +1,55 @@
 //! Unit tests for `PopulationService`, `ProjectTables`, and `read_visit_tables`.
-
 use super::interface::PopulationServicePort;
-use super::service::PopulationParts;
-use super::service::ProjectPopulation;
+use super::service::{PopulationParts, ProjectPopulation};
 use super::types::{PopulationCatalog, VisitContext, VisitReadRequest};
+use crate::ProjectSourceParts;
+use crate::cross_file::concepts::project_collect::service::SymbolInterner;
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot};
-use crate::scan::concepts::crossing_origins::interface::ProjectTables as _;
+use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::{ProjectFileRead, WitnessAvailability};
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::FileLanguage;
-use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, Off};
 use rustc_hash::FxHashMap;
 use ryo_language::{
-    AbsenceCause, Bytes, Coverage, FilePath, FileProject, GivenProjectInventory, LanguageBuild,
-    LanguageConnection, LanguageError, LanguageName, LanguageNumber, LanguagePort, LinkedNames,
-    ManifestName, ManifestReading, NoteRequest, ObservedEntries, ObservedEntryState,
+    AbsenceCause, Bytes, Coverage, FieldNames, FilePath, FileProject, FileRelation, FixedNames,
+    GivenProjectInventory, KindBits, LanguageBuild, LanguageConnection, LanguageError,
+    LanguageName, LanguageNumber, LanguagePort, LinkedNames, ManifestName, ManifestReading,
+    NoteRequest, NumberedReader, ObservedEntries, ObservedEntryState, ParseConfigurationIdentity,
     PerFileSupport, PrimaryFileRole, ProjectAnswer, ProjectEngine, ProjectEntries, ProjectError,
-    ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectToRead, Repository, Resolved,
-    RootPath, SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
+    ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectToRead, ProjectUse, Recognition,
+    RenderSupport, Repository, Resolved, RootPath, SkippedDirectory, SourcePath, SourceWords,
+    SymbolTableService, Symbols, ToolMessage, UnknownReasons, WalkEngine, WalkKinds,
+    WalkVocabulary,
 };
-use ryo_operators::RuleOrdinal;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_programs::programs;
-use ryo_relations::{
-    CatalogService, DescriptionService,
-    catalog::interface::Catalog,
-    catalog::types::{
-        Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, NameRef, NodeExtent, Relation,
-        RelationLookup, RowScope, TreeCoverage, TreeReading,
-    },
-    cells::types::FileId,
-    description::types::{HostKind, KindVocabularies},
+use ryo_operators::{FileBuffers, RuleOrdinal, TextCarriage};
+use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::catalog::types::{
+    Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, NameRef, NodeExtent,
+    OptionalCapability, ProjectNamespaceMembershipRow, Relation, RelationLookup, RowScope,
+    TreeCoverage, TreeReading,
 };
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-
+use ryo_relations::cells::service::RowEncoder;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::{HostKind, KindVocabularies};
+use ryo_relations::form::service::FormService;
+use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::row_writer::service::RowWriterService;
+use ryo_relations::row_writer::types::Missing;
+use ryo_relations::terms::types::UnknownName;
+use ryo_relations::{CatalogService, DescriptionService};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_table::fill_writer::interface::FillWriterServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::Shape,
-        types::{CellKind, ColumnName, Count, ShapeColumn},
-    },
-    tables::types::WorkerShare,
-};
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -121,7 +125,7 @@ impl FileProject for EmptyObs {
 /// Unavailable roots and empty inventory must never start in-visit reads.
 fn refused_population<P>(svc: &impl PopulationServicePort<Instruments = Off, Population = P>) -> P
 where
-    P: crate::scan::concepts::crossing_origins::interface::ProjectTables<Off>,
+    P: ProjectTables<Off>,
 {
     assert_eq!(
         svc.supports_in_visit(&[], &[Relation::ProjectNamespaceMembership]),
@@ -131,9 +135,9 @@ where
         svc.supports_in_visit(&[FilePath::from("a.py".to_owned())], &[]),
         ryo_tree::tree_read::types::Presence::Absent
     );
-    let progs = programs(
+    let progs = ryo_programs::programs(
         FrozenDictionary::default(),
-        ryo_symbols::lookup::types::TextId::from(0_u32),
+        TextId::from(0_u32),
         Vec::new(),
         Vec::new(),
     );
@@ -158,7 +162,7 @@ where
 #[test]
 fn refused_project_root_answers_whole_project_and_unwanted_notes() {
     let factory = Arc::new(Store::default());
-    let selected = crate::ProjectSourceParts {
+    let selected = ProjectSourceParts {
         symbols: Arc::new(SymbolTableService),
         language: Arc::new(EmptyLang),
         stores: Arc::clone(&factory),
@@ -169,11 +173,7 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
     let svc = super::factory::new(PopulationParts {
         sources: selected.clone(),
         description: DescriptionService,
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(Off),
-            ryo_relations::row_writer::service::RowWriterService::new(Off),
-            Off,
-        ),
+        projector: FormService::new(RowEncoder::new(Off), RowWriterService::new(Off), Off),
     });
     let shared = svc.sources();
     assert!(Arc::ptr_eq(&shared.language, &selected.language));
@@ -185,8 +185,7 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
         pop.per_file(RuleOrdinal::from(0_u32)),
         ProjectReach::WholeProject
     );
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = catalog_shape(&CatalogService, Relation::PackageDependency);
     let prep = buffers.writes().prepare(&shape);
     let mut fill = buffers.writes().write_filled(&prep);
@@ -215,11 +214,7 @@ fn sample_visit(files: Vec<FilePath>) -> VisitContext {
     }
 }
 
-type TestProjector<I> = ryo_relations::form::service::FormService<
-    ryo_relations::cells::service::RowEncoder<I>,
-    ryo_relations::row_writer::service::RowWriterService<I>,
-    I,
->;
+type TestProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
 
 fn empty_population<I>(
     kit: I,
@@ -229,10 +224,10 @@ fn empty_population<I>(
     I,
     SymbolTableService,
     TestProjector<I>,
-    impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    impl InternServicePort<Instruments = I>,
 >
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     ProjectPopulation {
         stores: Arc::new(Store::default()),
@@ -241,13 +236,13 @@ where
         words: FrozenDictionary::default(),
         visit: None,
         catalog,
-        interner: crate::cross_file::concepts::project_collect::service::SymbolInterner::new(
+        interner: SymbolInterner::new(
             Arc::new(SymbolTableService),
             ryo_symbols::factory::new(kit.clone()),
         ),
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(kit.clone()),
-            ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
+        projector: FormService::new(
+            RowEncoder::new(kit.clone()),
+            RowWriterService::new(kit.clone()),
             kit.clone(),
         ),
         instruments: kit,
@@ -257,8 +252,7 @@ where
 #[test]
 fn missing_inventory_path_returns_exact_inventory_refusal() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
     let prep = buffers.writes().prepare(&shape);
     let visit = sample_visit(vec![FilePath::from("a.txt".to_owned())]);
@@ -290,8 +284,7 @@ fn missing_inventory_path_returns_exact_inventory_refusal() {
 #[test]
 fn unclaimed_file_counts_one_successful_in_visit_read() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
     let prep = buffers.writes().prepare(&shape);
     let visit = sample_visit(vec![
@@ -321,8 +314,7 @@ fn unclaimed_file_counts_one_successful_in_visit_read() {
     assert_eq!(rows, Count::from(0_usize));
     assert_eq!(res.visit_projects, Count::from(1_usize));
     let [filler] = fills;
-    let validated = ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler)
-        .expect("empty valid");
+    let validated = FillWriterServicePort::filled(filler).expect("empty valid");
     let tbl = buffers.as_ref().bound(&validated);
     assert_eq!(usize::from(buffers.as_ref().read(&tbl).rows()), 0_usize);
 }
@@ -389,8 +381,7 @@ impl Catalog for SingleColCatalog {
 #[test]
 fn read_visit_tables_uses_injected_catalog_kinds_not_hardcoded_service() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let custom_shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("file".to_owned()),
         kind: CellKind::File,
@@ -421,8 +412,8 @@ fn read_visit_tables_uses_injected_catalog_kinds_not_hardcoded_service() {
     // SingleColCatalog has 1 column vs CatalogService's multi-column SourceDependency;
     // validating against the 1-column shape succeeds only when the injected catalog was used.
     let [filler] = fills;
-    let validated = ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler)
-        .expect("matches 1-column injected catalog shape");
+    let validated =
+        FillWriterServicePort::filled(filler).expect("matches 1-column injected catalog shape");
     let tbl = buffers.as_ref().bound(&validated);
     assert_eq!(buffers.as_ref().read(&tbl).width(), Count::from(1_usize));
 }
@@ -486,13 +477,13 @@ impl ProjectEngine for PanicOnPerFileProjectEngine {
 
 struct DummyWalkEngine;
 
-impl ryo_language::WalkEngine for DummyWalkEngine {
-    fn capabilities(&self) -> Vec<ryo_relations::catalog::types::OptionalCapability> {
+impl WalkEngine for DummyWalkEngine {
+    fn capabilities(&self) -> Vec<OptionalCapability> {
         Vec::new()
     }
 
-    fn configuration_identity(&self) -> ryo_language::ParseConfigurationIdentity<'_> {
-        ryo_language::ParseConfigurationIdentity::from("")
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::from("")
     }
 
     fn coverage(&self, _relation: Relation) -> Coverage {
@@ -507,11 +498,11 @@ impl ryo_language::WalkEngine for DummyWalkEngine {
         Count::from(0_usize)
     }
 
-    fn named_declarations(&self) -> &'static [ryo_language::FileRelation] {
+    fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
 
-    fn open(&self) -> Box<dyn ryo_language::NumberedReader + '_> {
+    fn open(&self) -> Box<dyn NumberedReader + '_> {
         panic!("open unused in per-file support test");
     }
 
@@ -519,39 +510,39 @@ impl ryo_language::WalkEngine for DummyWalkEngine {
         &[]
     }
 
-    fn recognizes(&self, _path: SourcePath<'_>) -> ryo_language::Recognition {
-        ryo_language::Recognition::Declines
+    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
+        Recognition::Declines
     }
 
-    fn render_support(&self) -> ryo_language::RenderSupport {
-        ryo_language::RenderSupport::Unsupported
+    fn render_support(&self) -> RenderSupport {
+        RenderSupport::Unsupported
     }
 
-    fn skips(&self) -> &'static [ryo_language::SkippedDirectory] {
+    fn skips(&self) -> &'static [SkippedDirectory] {
         &[]
     }
 
-    fn source_words(&self) -> ryo_language::SourceWords {
-        ryo_language::SourceWords::Undeclared
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
     }
 
-    fn spells(&self, _kind: ryo_language::KindBits) -> ryo_operators::TextCarriage {
-        ryo_operators::TextCarriage::Omitted
+    fn spells(&self, _kind: KindBits) -> TextCarriage {
+        TextCarriage::Omitted
     }
 
-    fn unknown_reasons(&self) -> &'static [ryo_relations::terms::types::UnknownName] {
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
         &[]
     }
 
-    fn uses_project(&self) -> ryo_language::ProjectUse {
-        ryo_language::ProjectUse::Ignores
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Ignores
     }
 
-    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
-        ryo_language::WalkVocabulary {
-            kinds: ryo_language::WalkKinds(Vec::new()),
-            fields: ryo_language::FieldNames(Vec::new()),
-            fixed: ryo_language::FixedNames(Vec::new()),
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary {
+            kinds: WalkKinds(Vec::new()),
+            fields: FieldNames(Vec::new()),
+            fixed: FixedNames(Vec::new()),
         }
     }
 }
@@ -569,8 +560,7 @@ pub(crate) fn test_connection() -> LanguageConnection {
 fn unsupported_per_file_language_skips_file_entries_and_file_rows_without_counting_visit_projects()
 {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
     let prep = buffers.writes().prepare(&shape);
     let conn = test_connection();
@@ -603,8 +593,7 @@ fn unsupported_per_file_language_skips_file_entries_and_file_rows_without_counti
         "unsupported per-file language must not increment visit_projects"
     );
     let [filler] = fills;
-    let validated = ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler)
-        .expect("empty valid");
+    let validated = FillWriterServicePort::filled(filler).expect("empty valid");
     let tbl = buffers.as_ref().bound(&validated);
     assert_eq!(usize::from(buffers.as_ref().read(&tbl).rows()), 0_usize);
 }
@@ -649,12 +638,11 @@ impl ProjectEngine for PerFileNamespaceAndWholeAnalyzedProject {
         _symbols: &mut Symbols,
         rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
-        use ryo_relations::catalog::types::ProjectNamespaceMembershipRow;
-        ryo_relations::row_writer::interface::Rows::<ProjectNamespaceMembershipRow>::partial_at(
+        Rows::<ProjectNamespaceMembershipRow>::partial_at(
             rows,
             file,
             "incomplete namespace".into(),
-            ryo_relations::row_writer::types::Missing::Any,
+            Missing::Any,
         );
         Ok(Resolved::default())
     }
@@ -727,7 +715,7 @@ fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() 
     );
     let factory = Arc::new(Store::default());
     let svc = super::factory::new(PopulationParts {
-        sources: crate::ProjectSourceParts {
+        sources: ProjectSourceParts {
             symbols: Arc::new(SymbolTableService),
             language: Arc::new(SingleConnLang(vec![conn])),
             stores: factory,
@@ -736,11 +724,7 @@ fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() 
             dictionaries: ryo_symbols::factory::new(Off),
         },
         description: DescriptionService,
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(Off),
-            ryo_relations::row_writer::service::RowWriterService::new(Off),
-            Off,
-        ),
+        projector: FormService::new(RowEncoder::new(Off), RowWriterService::new(Off), Off),
     });
     let refused = refused_population(&svc);
     assert_eq!(
@@ -777,7 +761,7 @@ fn check(svc: &impl PopulationServicePort<Instruments = Off>) {
 
 #[test]
 fn visit_delivers_partial_through_the_selected_projector_and_writer() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let pop = empty_population(
         kit.clone(),
         PopulationCatalog::from_catalog(&CatalogService),
@@ -791,9 +775,7 @@ fn visit_delivers_partial_through_the_selected_projector_and_writer() {
         DummyWalkEngine,
         PerFileNamespaceAndWholeAnalyzedProject,
     ));
-    let mut buffers = ryo_operators::FileBuffers::from(
-        Store::default().worker(WorkerShare(Count::from(1_usize))),
-    );
+    let mut buffers = FileBuffers::from(Store::default().worker(WorkerShare(Count::from(1_usize))));
     let prep = buffers
         .writes()
         .prepare(&catalog_shape(&CatalogService, relation));

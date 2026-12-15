@@ -1,6 +1,5 @@
 // ignore: idiomatic.arch/file-length - Cohesive per-file witness evaluator combining domain/need evaluation, bitset/cache primitives, and WitnessRunService after schema-shape and types-shape consolidation.
 //! Per-file witness evaluator, bitset/cache primitives, and `WitnessRunService`.
-
 use super::constants::{
     BITS_PER_WORD, LITERAL_LIST_END, PREDICATE_HASH_MUL, SCOPE_HASH_MUL, TAG_CACHE_MASK,
     TAG_CACHE_SLOTS, UNSUPPORTED_SCOPE,
@@ -15,7 +14,7 @@ use crate::ProbeServicePort;
 use crate::screen::concepts::combine_precision::interface::CombinePrecision;
 use crate::screen::concepts::compile::types::{
     BindingWitnessPlan, ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId, NEED_ANY, NEED_EMPTY,
-    NeedId, ReachMode, ScopeTag, ScreenDomain, ScreenNeed, StepDirection, SyntaxOnlyFlag,
+    NeedId, ReachMode, ScopeTag, ScreenDomain, ScreenNeed as Need, StepDirection, SyntaxOnlyFlag,
     WitnessEdge, WitnessProgram,
 };
 use crate::screen::concepts::distinct_words::interface::DistinctWords;
@@ -23,13 +22,11 @@ use crate::screen::concepts::evaluate_need::interface::EvaluateNeed;
 use crate::screen::concepts::fact_words::interface::FactWordsServicePort;
 use crate::screen::concepts::file_cache::interface::FileCache;
 use crate::screen::concepts::literal_positions::interface::LiteralPositions;
-use crate::screen::concepts::patterns::service::match_bytes_direct;
+use crate::screen::concepts::patterns::service as patterns;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, PatternMatch};
 use crate::screen::concepts::position_set::interface::PositionSet;
-use crate::screen::concepts::probe::service::{
-    CompiledWordMatcher, eval_fact_column_scalar, eval_fact_domain, eval_syntax_matches,
-    for_each_position, match_compiled_word_in_cache, probe_fact_exists,
-};
+use crate::screen::concepts::probe::service as probe;
+use crate::screen::concepts::probe::service::CompiledWordMatcher;
 use crate::screen::concepts::probe::types::PatternCheck;
 use crate::screen::concepts::tag_probe::interface::TagProbe;
 use crate::screen::concepts::witness_scratch::interface::WitnessScratch;
@@ -38,12 +35,13 @@ use crate::screen::types::{
     DomainDemand, PositionWords, ProjectionCoverage, ScreenCount, ScreenOutcome, ScreenPoint,
     ScreenScratch, Screens, Verdict,
 };
+use DomainMemoAnswer as Ans;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_operators::FrontierPlace;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::table::types::{Count, Position};
-use ryo_tree::tree_read::types::Presence;
+use ryo_tree::tree_read::types::{Element, FileColumns, FileSummary, Presence};
 
 impl WitnessBitMask {
     /// Pre-allocates zeroed bitset words up to `max_pos` inclusive.
@@ -446,21 +444,19 @@ impl TagProbe for TagSlotTable {
 
 /// Filters `candidates` by direct neighbor membership against `targets` using cardinality-guided direction.
 fn filter_edge_candidates(
-    tree: &ryo_tree::tree_read::types::FileColumns,
+    tree: &FileColumns,
     edge: WitnessEdge,
     candidates: &WitnessBitMask,
     targets: &DomainMemoAnswer,
 ) -> WitnessBitMask {
-    use DomainMemoAnswer as Ans;
     let mut out = WitnessBitMask::default();
     match (edge.direction, edge.reach, targets) {
         (StepDirection::ToChild, ReachMode::Direct, Ans::Nodes { mask: set, .. }) => {
             if usize::from(set.popcount())
                 <= usize::from(candidates.popcount()).saturating_mul(2_usize)
             {
-                for_each_position(set, |target_pos| {
-                    let parent =
-                        ryo_tree::tree_read::types::Element::from((tree, target_pos)).parent;
+                probe::for_each_position(set, |target_pos| {
+                    let parent = Element::from((tree, target_pos)).parent;
                     if parent != target_pos
                         && candidates.contains_position(parent) == BitHit::Present
                     {
@@ -468,8 +464,8 @@ fn filter_edge_candidates(
                     }
                 });
             } else {
-                for_each_position(candidates, |pos| {
-                    if ryo_tree::tree_read::types::Element::from((tree, pos))
+                probe::for_each_position(candidates, |pos| {
+                    if Element::from((tree, pos))
                         .children
                         .iter()
                         .copied()
@@ -484,10 +480,8 @@ fn filter_edge_candidates(
             if usize::from(set.popcount()).saturating_mul(4_usize)
                 < usize::from(candidates.popcount())
             {
-                for_each_position(set, |target_pos| {
-                    for &child in
-                        ryo_tree::tree_read::types::Element::from((tree, target_pos)).children
-                    {
+                probe::for_each_position(set, |target_pos| {
+                    for &child in Element::from((tree, target_pos)).children {
                         if child != target_pos
                             && candidates.contains_position(child) == BitHit::Present
                         {
@@ -496,8 +490,8 @@ fn filter_edge_candidates(
                     }
                 });
             } else {
-                for_each_position(candidates, |pos| {
-                    let parent = ryo_tree::tree_read::types::Element::from((tree, pos)).parent;
+                probe::for_each_position(candidates, |pos| {
+                    let parent = Element::from((tree, pos)).parent;
                     if parent != pos && set.contains_position(parent) == BitHit::Present {
                         out.insert_position(pos);
                     }
@@ -505,18 +499,15 @@ fn filter_edge_candidates(
             }
         }
         (StepDirection::ToChild, ReachMode::Direct, Ans::Unconstrained | Ans::Pending) => {
-            for_each_position(candidates, |pos| {
-                if !ryo_tree::tree_read::types::Element::from((tree, pos))
-                    .children
-                    .is_empty()
-                {
+            probe::for_each_position(candidates, |pos| {
+                if !Element::from((tree, pos)).children.is_empty() {
                     out.insert_position(pos);
                 }
             });
         }
         (StepDirection::ToParent, ReachMode::Direct, Ans::Unconstrained | Ans::Pending) => {
-            for_each_position(candidates, |pos| {
-                let parent = ryo_tree::tree_read::types::Element::from((tree, pos)).parent;
+            probe::for_each_position(candidates, |pos| {
+                let parent = Element::from((tree, pos)).parent;
                 if parent != pos {
                     out.insert_position(pos);
                 }
@@ -536,7 +527,6 @@ fn eval_lazy_edge<F>(
 where
     F: ScreenFile,
 {
-    use DomainMemoAnswer as Ans;
     let cand_reads_facts =
         program.syntax_only.get(edge.candidates.0).copied() == Some(SyntaxOnlyFlag::ReadsFacts);
     let target_syntax_only =
@@ -674,14 +664,14 @@ where
     let tree = file.tree();
     let mut out = WitnessBitMask::default();
     match direction {
-        StepDirection::ToParent => for_each_position(mask, |pos| {
-            let parent = ryo_tree::tree_read::types::Element::from((tree, pos)).parent;
+        StepDirection::ToParent => probe::for_each_position(mask, |pos| {
+            let parent = Element::from((tree, pos)).parent;
             if parent != pos {
                 out.insert_position(parent);
             }
         }),
-        StepDirection::ToChild => for_each_position(mask, |pos| {
-            for &child in ryo_tree::tree_read::types::Element::from((tree, pos)).children {
+        StepDirection::ToChild => probe::for_each_position(mask, |pos| {
+            for &child in Element::from((tree, pos)).children {
                 out.insert_position(child);
             }
         }),
@@ -733,7 +723,7 @@ where
     let mut last: Option<LastFilteredWord> = None;
     let mut mask = WitnessBitMask::default();
     let mut saw_unknown = Presence::Absent;
-    for_each_position(lhs_mask, |pos| {
+    probe::for_each_position(lhs_mask, |pos| {
         if saw_unknown == Presence::Present {
             return;
         }
@@ -744,7 +734,7 @@ where
         let hit = match last {
             Some(prev) if prev.word == word => prev.hit,
             Some(_) | None => {
-                let computed = match_compiled_word_in_cache(matcher, word, file, tag_cache);
+                let computed = probe::match_compiled_word_in_cache(matcher, word, file, tag_cache);
                 last = Some(LastFilteredWord {
                     word,
                     hit: computed,
@@ -798,7 +788,8 @@ where
         pattern,
     };
     let zero_word = TextId::from(0_u32);
-    let zero_match = match_compiled_word_in_cache(matcher, zero_word, file, &mut eval.tag_cache);
+    let zero_match =
+        probe::match_compiled_word_in_cache(matcher, zero_word, file, &mut eval.tag_cache);
     if zero_match == PatternMatch::Unknown {
         return DomainMemoAnswer::Unconstrained;
     }
@@ -813,7 +804,8 @@ where
         } else if word == last.word {
             last.hit
         } else {
-            let computed = match_compiled_word_in_cache(matcher, word, file, &mut eval.tag_cache);
+            let computed =
+                probe::match_compiled_word_in_cache(matcher, word, file, &mut eval.tag_cache);
             last = LastFilteredWord {
                 word,
                 hit: computed,
@@ -986,8 +978,8 @@ where
     let mut out = WitnessBitMask::default();
     match edge.direction {
         StepDirection::ToChild => {
-            for_each_position(candidates, |pos| {
-                if ryo_tree::tree_read::types::Element::from((tree, pos))
+            probe::for_each_position(candidates, |pos| {
+                if Element::from((tree, pos))
                     .children
                     .iter()
                     .copied()
@@ -1003,8 +995,8 @@ where
             });
         }
         StepDirection::ToParent => {
-            for_each_position(candidates, |pos| {
-                let parent = ryo_tree::tree_read::types::Element::from((tree, pos)).parent;
+            probe::for_each_position(candidates, |pos| {
+                let parent = Element::from((tree, pos)).parent;
                 if parent != pos {
                     let idx = usize::try_from(u32::from(parent)).unwrap_or(usize::MAX);
                     if words
@@ -1051,14 +1043,14 @@ where
     }
     let mut mask = WitnessBitMask::default();
     if let Some(single_id) = targets.single() {
-        for_each_position(lhs_mask, |pos| {
+        probe::for_each_position(lhs_mask, |pos| {
             let idx = usize::try_from(u32::from(pos)).unwrap_or(usize::MAX);
             if words.get(idx).copied() == Some(single_id) {
                 mask.insert_position(pos);
             }
         });
     } else {
-        for_each_position(lhs_mask, |pos| {
+        probe::for_each_position(lhs_mask, |pos| {
             let idx = usize::try_from(u32::from(pos)).unwrap_or(usize::MAX);
             if words
                 .get(idx)
@@ -1085,7 +1077,6 @@ fn eval_both_domain<F>(
 where
     F: ScreenFile,
 {
-    use DomainMemoAnswer as Ans;
     let left_reads_facts =
         program.syntax_only.get(left.0).copied() == Some(SyntaxOnlyFlag::ReadsFacts);
     let right_syntax_only =
@@ -1173,7 +1164,6 @@ fn eval_either_domain<F>(
 where
     F: ScreenFile,
 {
-    use DomainMemoAnswer as Ans;
     ensure_domain(program, left, file, eval);
     ensure_domain(program, right, file, eval);
     match (
@@ -1214,8 +1204,7 @@ where
         ScreenDomain::Any => DomainMemoAnswer::Unconstrained,
         ScreenDomain::Empty => DomainMemoAnswer::exact(WitnessBitMask::default()),
         ScreenDomain::HasParent => {
-            let elem_count =
-                usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements);
+            let elem_count = usize::from(FileSummary::from(tree).elements);
             let mut mask = if elem_count == 0_usize {
                 WitnessBitMask::default()
             } else {
@@ -1226,7 +1215,7 @@ where
             for raw in 0_usize..elem_count {
                 if let Ok(pos_u32) = u32::try_from(raw) {
                     let pos = Position::from(pos_u32);
-                    if ryo_tree::tree_read::types::Element::from((tree, pos)).parent != pos {
+                    if Element::from((tree, pos)).parent != pos {
                         mask.insert_position(pos);
                     }
                 }
@@ -1288,7 +1277,7 @@ where
         ),
         ScreenDomain::Fact { .. }
         | ScreenDomain::FactMatching { .. }
-        | ScreenDomain::FactScalar { .. } => eval_fact_domain(program, domain, file, eval),
+        | ScreenDomain::FactScalar { .. } => probe::eval_fact_domain(program, domain, file, eval),
         ScreenDomain::Both { left, right } => eval_both_domain(program, *left, *right, file, eval),
         ScreenDomain::Either { left, right } => {
             eval_either_domain(program, *left, *right, file, eval)
@@ -1356,7 +1345,7 @@ pub(super) struct WitnessEvaluator<M> {
 }
 
 impl<M: FactWordsServicePort> EvaluateNeed for WitnessEvaluator<M> {
-    /// Evaluates one [`ScreenNeed`] with per-file memoization and short-circuiting.
+    /// Evaluates one [`Need`] with per-file memoization and short-circuiting.
     fn eval_need<F>(
         &self,
         program: &WitnessProgram,
@@ -1382,9 +1371,9 @@ impl<M: FactWordsServicePort> EvaluateNeed for WitnessEvaluator<M> {
             return NeedMemoAnswer::MayHold;
         };
         let answer = match need {
-            ScreenNeed::Any | ScreenNeed::InvalidPattern(_) => NeedMemoAnswer::MayHold,
-            ScreenNeed::Empty => NeedMemoAnswer::Empty,
-            ScreenNeed::Some(domain) => {
+            Need::Any | Need::InvalidPattern(_) => NeedMemoAnswer::MayHold,
+            Need::Empty => NeedMemoAnswer::Empty,
+            Need::Some(domain) => {
                 ensure_domain(program, *domain, file, eval);
                 if matches!(eval.domain_answers.get(domain.0), Some(DomainMemoAnswer::Nodes { mask, .. }) if mask.has_any()==BitHit::Absent)
                 {
@@ -1393,21 +1382,21 @@ impl<M: FactWordsServicePort> EvaluateNeed for WitnessEvaluator<M> {
                     NeedMemoAnswer::MayHold
                 }
             }
-            ScreenNeed::Both { left, right } => {
+            Need::Both { left, right } => {
                 if self.eval_need(program, *left, file, eval) == NeedMemoAnswer::Empty {
                     NeedMemoAnswer::Empty
                 } else {
                     self.eval_need(program, *right, file, eval)
                 }
             }
-            ScreenNeed::Either { left, right } => {
+            Need::Either { left, right } => {
                 if self.eval_need(program, *left, file, eval) == NeedMemoAnswer::MayHold {
                     NeedMemoAnswer::MayHold
                 } else {
                     self.eval_need(program, *right, file, eval)
                 }
             }
-            ScreenNeed::Terms { kind, terms } => {
+            Need::Terms { kind, terms } => {
                 let (short, default_ans) = match kind {
                     ConjunctionKind::All => (NeedMemoAnswer::Empty, NeedMemoAnswer::MayHold),
                     ConjunctionKind::Any => (NeedMemoAnswer::MayHold, NeedMemoAnswer::Empty),
@@ -1421,9 +1410,9 @@ impl<M: FactWordsServicePort> EvaluateNeed for WitnessEvaluator<M> {
                 }
                 result
             }
-            ScreenNeed::PathMatches { pattern, polarity } => {
+            Need::PathMatches { pattern, polarity } => {
                 let path: &str = file.path().into();
-                match match_bytes_direct(
+                match patterns::match_bytes_direct(
                     program,
                     *pattern,
                     TextBytes::from(path.as_bytes()),
@@ -1433,16 +1422,16 @@ impl<M: FactWordsServicePort> EvaluateNeed for WitnessEvaluator<M> {
                     PatternMatch::Misses => NeedMemoAnswer::Empty,
                 }
             }
-            ScreenNeed::SyntaxMatches { pattern, polarity } => {
-                eval_syntax_matches(program, *pattern, *polarity, file, eval)
+            Need::SyntaxMatches { pattern, polarity } => {
+                probe::eval_syntax_matches(program, *pattern, *polarity, file, eval)
             }
-            ScreenNeed::RowExists(slot) => match probe_fact_exists(program, *slot, file, eval) {
+            Need::RowExists(slot) => match probe::probe_fact_exists(program, *slot, file, eval) {
                 FactSlotStatus::Empty => NeedMemoAnswer::Empty,
                 FactSlotStatus::Occupied | FactSlotStatus::Unknown | FactSlotStatus::Unread => {
                     NeedMemoAnswer::MayHold
                 }
             },
-            ScreenNeed::FactColumnMatches {
+            Need::FactColumnMatches {
                 slot,
                 column,
                 pattern,
@@ -1458,8 +1447,8 @@ impl<M: FactWordsServicePort> EvaluateNeed for WitnessEvaluator<M> {
                 file,
                 eval,
             ),
-            ScreenNeed::FactColumnScalar { slot, column, test } => {
-                eval_fact_column_scalar(program, *slot, *column, *test, file)
+            Need::FactColumnScalar { slot, column, test } => {
+                probe::eval_fact_column_scalar(program, *slot, *column, *test, file)
             }
         };
         if let Some(entry) = eval.need_answers.get_mut(id.0) {
@@ -1573,7 +1562,7 @@ impl<M> WitnessEvaluator<M> {
                     .facts
                     .get(slot.0)
                     .is_some_and(|fact| !file.read_in_part().contains(&fact.relation))
-                    && probe_fact_exists(program, slot, file, &mut scratch.eval)
+                    && probe::probe_fact_exists(program, slot, file, &mut scratch.eval)
                         != FactSlotStatus::Unknown
             });
             if !all_facts_known {

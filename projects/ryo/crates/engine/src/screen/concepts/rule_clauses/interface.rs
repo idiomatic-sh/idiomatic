@@ -4,10 +4,11 @@ use crate::screen::concepts::compile::types::ClauseCollectionInput;
 use crate::screen::concepts::exact::types::CollectedClauses;
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::Spelling;
+use ryo_language::{SegmentSeparator, Spelling};
 use ryo_operators::{PlanNodeId, RuleOrdinal};
 use ryo_programs::Programs;
-use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+
 /// Rule-level clause collection and caching.
 pub(crate) trait RuleClausesServicePort: WordClausesServicePort {
     /// Looks up or computes file requirements for `rule` under `target` using a per-program lock.
@@ -35,7 +36,7 @@ pub(crate) trait WordClausesServicePort {
     fn plain_spelled_clause(
         &self,
         symbols: &FrozenDictionary,
-        literals: &[ryo_symbols::lookup::types::TextId],
+        literals: &[TextId],
         spelling: Spelling,
     ) -> Option<RawClause>;
     /// Builds one word clause from `EndsWith` `literals` for a `Spelling::LastSegment(sep)` column
@@ -43,7 +44,7 @@ pub(crate) trait WordClausesServicePort {
     fn ends_with_last_segment_clause(
         &self,
         symbols: &FrozenDictionary,
-        literals: &[ryo_symbols::lookup::types::TextId],
-        sep: ryo_language::SegmentSeparator,
+        literals: &[TextId],
+        sep: SegmentSeparator,
     ) -> Option<RawClause>;
 }

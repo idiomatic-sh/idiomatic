@@ -1,7 +1,7 @@
 //! Disk I/O, advisory file locking, atomic persistence, and build identification for the file cache.
-
 use super::constants::{
-    FINDINGS_FILE, LOCK_FILE, NOT_A_DIRECTORY_MESSAGE, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX,
+    FINDINGS_FILE, LOCK_FILE, NOT_A_DIRECTORY_MESSAGE, SHARED_CACHE_FILE_MODE, TEMP_FILE_PREFIX,
+    TEMP_FILE_SUFFIX,
 };
 use super::types::RawReadOutcome;
 use crate::outbound::cache::constants::MAX_KEPT_SCOPES;
@@ -9,19 +9,17 @@ use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::types::{
     BuildIdentity, CacheBuild, CacheDirectory, CacheFailure, Kept, KeptRecord, RecordBytes,
 };
-use object::Object as _;
-use std::fs::{File, OpenOptions, create_dir_all, metadata, read};
+use object::{File as ObjectFile, Object as _};
+use std::fs;
+use std::fs::{File, OpenOptions, Permissions};
 use std::io::{ErrorKind, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use tempfile::Builder;
 
 /// Applies shared-readable POSIX file mode (`0o644`) to `builder` on Unix hosts.
 #[cfg(unix)]
 fn apply_shared_permissions(builder: &mut Builder<'_, '_>) {
-    use super::constants::SHARED_CACHE_FILE_MODE;
-    use std::fs::Permissions;
-    use std::os::unix::fs::PermissionsExt as _;
-
     let _: &mut Builder<'_, '_> =
         builder.permissions(Permissions::from_mode(SHARED_CACHE_FILE_MODE));
 }
@@ -74,10 +72,10 @@ pub(super) fn running_build() -> Result<BuildIdentity, CacheError> {
     let exe_path = std::env::current_exe().map_err(|err| CacheError::Unidentified {
         reason: CacheFailure::from(err.to_string()),
     })?;
-    let exe_bytes = read(&exe_path).map_err(|err| CacheError::Unidentified {
+    let exe_bytes = fs::read(&exe_path).map_err(|err| CacheError::Unidentified {
         reason: CacheFailure::from(err.to_string()),
     })?;
-    let digest = match object::File::parse(exe_bytes.as_slice()) {
+    let digest = match ObjectFile::parse(exe_bytes.as_slice()) {
         Ok(parsed) => match parsed.build_id() {
             Ok(Some(build_id)) => blake3::hash(build_id),
             Ok(None) | Err(_) => blake3::hash(&exe_bytes),
@@ -91,7 +89,7 @@ pub(super) fn running_build() -> Result<BuildIdentity, CacheError> {
 /// callers can degrade unreadable files to an empty cache snapshot with distinct telemetry.
 pub(super) fn read_raw_file(directory: &CacheDirectory) -> RawReadOutcome {
     let findings_path = findings_file_path(directory);
-    match read(&findings_path) {
+    match fs::read(&findings_path) {
         Ok(bytes) => RawReadOutcome::Found(KeptRecord::from(bytes)),
         Err(err) if err.kind() == ErrorKind::NotFound => RawReadOutcome::Missing,
         Err(_) => RawReadOutcome::Unreadable,
@@ -107,7 +105,7 @@ pub(super) fn read_raw_file(directory: &CacheDirectory) -> RawReadOutcome {
 pub(super) fn read_existing_bytes(
     directory: &CacheDirectory,
 ) -> Result<Option<KeptRecord>, CacheError> {
-    match read(findings_file_path(directory)) {
+    match fs::read(findings_file_path(directory)) {
         Ok(bytes) => Ok(Some(KeptRecord::from(bytes))),
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
         Err(err) => Err(CacheError::Unwritable {
@@ -123,7 +121,7 @@ pub(super) fn read_existing_bytes(
 ///
 /// Returns [`CacheError::Unwritable`] when creating the directory fails.
 pub(super) fn ensure_cache_dir(directory: &CacheDirectory) -> Result<(), CacheError> {
-    create_dir_all(&directory.0).map_err(|err| CacheError::Unwritable {
+    fs::create_dir_all(&directory.0).map_err(|err| CacheError::Unwritable {
         directory: directory.clone(),
         reason: CacheFailure::from(err.to_string()),
     })
@@ -172,7 +170,7 @@ pub(super) fn merge_kept(target: &mut Kept, updates: &Kept) {
 ///
 /// Returns [`CacheError::Unreadable`] when `directory` exists as a non-directory or metadata fails.
 pub(super) fn validate_directory_readable(directory: &CacheDirectory) -> Result<(), CacheError> {
-    match metadata(&directory.0) {
+    match fs::metadata(&directory.0) {
         Ok(meta) if !meta.is_dir() => Err(CacheError::Unreadable {
             directory: directory.clone(),
             reason: CacheFailure::from(NOT_A_DIRECTORY_MESSAGE),

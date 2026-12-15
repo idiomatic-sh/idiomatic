@@ -1,12 +1,12 @@
 //! Fixed-price witness ordering service, family classification, and recursive cost scheduling.
-
 use super::interface::CostServicePort;
 use super::types::{FamilyMask, TestPrice, WitnessFamily};
 use crate::screen::concepts::compact::interface::CompactServicePort;
 use crate::screen::concepts::compile::types::{
     DomainId, NeedId, ScreenDomain, ScreenNeed, WitnessFact, WitnessProgram,
 };
-use crate::screen::types::ScreenPoint;
+use crate::screen::types::{CostInputs, ScreenPoint};
+use core::ops::BitOr;
 use instrumentation::Instruments;
 use ryo_table::table::types::Count;
 
@@ -242,7 +242,7 @@ fn schedule_program(
 #[derive(Debug)]
 pub(super) struct CostService<C, P, I> {
     /// Caller-selected schedule, compaction pass and recorder.
-    inputs: crate::screen::types::CostInputs<C, P, I>,
+    inputs: CostInputs<C, P, I>,
 }
 
 impl<C, P, I> CostService<C, P, I>
@@ -252,7 +252,7 @@ where
     /// Bind both ordering choices before a program is prepared.
     pub(super) const fn new(compactor: C, price: P, instruments: I) -> Self {
         Self {
-            inputs: crate::screen::types::CostInputs {
+            inputs: CostInputs {
                 compactor,
                 price,
                 instruments,
@@ -277,7 +277,7 @@ where
     }
 }
 
-impl core::ops::BitOr for TestPrice {
+impl BitOr for TestPrice {
     type Output = Self;
     fn bitor(self, rhs: Self) -> Self {
         let left_cost = usize::from(self.cost);

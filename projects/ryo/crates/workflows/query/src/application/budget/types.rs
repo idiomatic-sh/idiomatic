@@ -1,7 +1,6 @@
 //! Closed instrumentation vocabulary for the `budget` application service.
-
 use super::constants::{OUTCOME_EXCEEDS, OUTCOME_FITS, OUTCOME_READ_ERROR, POINT_BUDGET_CHECK};
-use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
+use instrumentation::{OutcomeName, PointName};
 
 /// Measuring points recorded by [`super::service::BudgetService`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -13,7 +12,7 @@ pub(crate) enum BudgetPoint {
 impl From<BudgetPoint> for PointName {
     fn from(value: BudgetPoint) -> Self {
         match value {
-            BudgetPoint::Check => const { point_literal(POINT_BUDGET_CHECK) },
+            BudgetPoint::Check => const { instrumentation::point_literal(POINT_BUDGET_CHECK) },
         }
     }
 }
@@ -32,9 +31,11 @@ pub(crate) enum BudgetOutcome {
 impl From<BudgetOutcome> for OutcomeName {
     fn from(value: BudgetOutcome) -> Self {
         match value {
-            BudgetOutcome::Fits => const { outcome_literal(OUTCOME_FITS) },
-            BudgetOutcome::Exceeds => const { outcome_literal(OUTCOME_EXCEEDS) },
-            BudgetOutcome::ReadError => const { outcome_literal(OUTCOME_READ_ERROR) },
+            BudgetOutcome::Fits => const { instrumentation::outcome_literal(OUTCOME_FITS) },
+            BudgetOutcome::Exceeds => const { instrumentation::outcome_literal(OUTCOME_EXCEEDS) },
+            BudgetOutcome::ReadError => {
+                const { instrumentation::outcome_literal(OUTCOME_READ_ERROR) }
+            }
         }
     }
 }

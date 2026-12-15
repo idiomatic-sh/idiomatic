@@ -1,18 +1,18 @@
 //! Clause extraction and cache reuse on repeated requests.
-use crate::screen::concepts::rule_clauses::interface::RuleClausesServicePort;
-use crate::screen::{
-    concepts::{
-        clauses::types::{ClauseList, ClauseSpelling, InsertionState, RawClause},
-        compile::types::ClauseCollectionInput,
-    },
-    types::{ScreenRequirements, ScreenTarget},
+use crate::screen::concepts::clauses::types::{
+    ClauseList, ClauseSpelling, InsertionState, RawClause,
 };
+use crate::screen::concepts::compile::types::ClauseCollectionInput;
+use crate::screen::concepts::rule_clauses::interface::RuleClausesServicePort;
+use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_language::SourceWords;
 use ryo_operators::RuleOrdinal;
 use ryo_relations::CatalogService;
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
-use std::{collections::BTreeSet, sync::Arc};
 #[test]
 fn requirements_follow_the_configured_catalog() {
     check(&super::super::super::factory::new(
@@ -28,7 +28,7 @@ fn check(service: &impl RuleClausesServicePort) {
         plan: &plan,
         symbols: &symbols,
         offers: &offers,
-        source_words: ryo_language::SourceWords::Undeclared,
+        source_words: SourceWords::Undeclared,
     };
     let expected = ClauseList {
         items: vec![RawClause(Arc::new(BTreeSet::from([ClauseSpelling(

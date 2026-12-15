@@ -1,41 +1,47 @@
 //! Replay the `query` inbound use case across all four corpora and measure paired N/4N growth.
-
+use crate::application::pipeline;
+use crate::application::pipeline::{ReplayProgramsLoad, ReplayProjector, ReplayScan};
+use crate::fake_store::Store;
+use crate::outbound::corpus::memory;
+use crate::outbound::corpus::memory::{CorpusFixture, InnerOff};
 use crate::query_fixture::QueryScenario;
+use divan::Bencher;
 use instrumentation::Instruments;
+use ryo_engine::CrossFileServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
-use ryo_language::{FilePath, GivenProjectInventory, ProjectSearchScope, RootPath};
+use ryo_language::{
+    Dictionaries, FilePath, GivenProjectInventory, LanguagePortService, Languages,
+    ProjectSearchScope, RootPath, SymbolTableService,
+};
 use ryo_plan::lower::types::{RuleId, WrittenText};
+use ryo_query::RequestHosts;
 use ryo_query::application::pipeline::types::{
     CaseSource, Corpus, CorpusQueryRequest, QueryReport,
 };
 use ryo_query::domain::admit::types::SourceLanguage;
 use ryo_query::domain::route::types::SourceText;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
-use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
-use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-use ryo_query::inbound::use_cases::query::types::PipelineEnv;
-use ryo_query::inbound::use_cases::query::types::PipelineParts;
-use ryo_query::outbound::cache::factory::{discard as discard_cache, file as file_cache};
+use ryo_query::inbound::use_cases::query::interface::{QueryFactoryServicePort as _, QueryUseCase};
+use ryo_query::inbound::use_cases::query::types::{PipelineEnv, PipelineParts};
+use ryo_query::outbound::cache::factory as cache_factory;
 use ryo_query::outbound::cache::interface::CacheOutboundPort;
 use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheDirectory, CacheLocation};
-use ryo_query::outbound::corpus::factory::{ignore as ignore_corpus, memory as memory_corpus};
+use ryo_query::outbound::corpus::factory as corpus_factory;
 use ryo_query::outbound::corpus::interface::CorpusOutboundPort;
 use ryo_query::outbound::corpus::types::{
     ClosedInventory, FileExecutable, ProjectAuthorityInputs, RepositorySource, SkippedDirectories,
 };
-use ryo_query::outbound::load::factory::programs as programs_load;
+use ryo_query::outbound::load::factory as load_factory;
 use ryo_query::outbound::load::interface::LoadOutboundPort;
-use ryo_query::outbound::path_globs::factory::globset as globset_globs;
+use ryo_query::outbound::path_globs::factory as path_globs_factory;
 use ryo_query::outbound::path_globs::interface::PathGlobsOutboundPort;
-use ryo_query::outbound::refusal::factory::unspanned as unspanned_refusal;
+use ryo_query::outbound::refusal::factory as refusal_factory;
 use ryo_query::outbound::refusal::interface::RefusalOutboundPort;
-use ryo_query::outbound::scheduler::factory::sequential as sequential_scheduler;
+use ryo_query::outbound::scheduler::factory as scheduler_factory;
 use ryo_query::outbound::scheduler::interface::SchedulerOutboundPort;
-use ryo_query::outbound::session_report::factory::{
-    CheckSessionLineConnection, check_session_line, off as off_report,
-};
+use ryo_query::outbound::session_report::factory as session_report_factory;
+use ryo_query::outbound::session_report::factory::CheckSessionLineConnection;
 use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
-
 use ryo_relations::description::types::LanguageName;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
@@ -43,20 +49,12 @@ use ryo_replay::{
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
 
 /// Base input count for paired Divan growth benchmarks; large size is `4 * BASE_INPUTS`.
 pub(crate) const BASE_INPUTS: u16 = 64;
-
-use crate::application::pipeline::{ReplayProgramsLoad, ReplayScan, replay_cross_file};
-use crate::outbound::corpus::memory::{
-    CorpusFixture, InnerOff, build_request, expected_lines, format_report, load_corpus,
-    make_named_query, matches_rows, materialize_corpus,
-};
 
 /// Grouped phantom marker for [`ReplayQueryEnv`].
 type QueryEnvMarker<L, C, G, K, R, F, S, I> =
@@ -69,16 +67,16 @@ pub(crate) struct ReplayQueryEnv<Coordinator, D, L, C, G, K, R, F, S, I>(
 );
 
 impl<
-    Coordinator: ryo_engine::CrossFileServicePort<
+    Coordinator: CrossFileServicePort<
             Instruments = I,
-            Stores = crate::fake_store::Store,
-            Store = crate::fake_store::Store,
+            Stores = Store,
+            Store = Store,
             Dictionaries = D,
-            Host = ryo_query::RequestHosts,
-            Symbols = ryo_language::SymbolTableService,
-            Projector = crate::application::pipeline::ReplayProjector<I>,
+            Host = RequestHosts,
+            Symbols = SymbolTableService,
+            Projector = ReplayProjector<I>,
         >,
-    D: ryo_language::Dictionaries<Instruments = I>,
+    D: Dictionaries<Instruments = I>,
     L,
     C,
     G,
@@ -100,7 +98,7 @@ where
 {
     type Scan = ReplayScan<I, D>;
     type CrossFile = Coordinator;
-    type Language = ryo_language::LanguagePortService<I>;
+    type Language = LanguagePortService<I>;
     type Load = L;
     type Corpus = C;
     type PathGlobs = G;
@@ -159,34 +157,31 @@ pub(crate) fn bind_query(
         ReplayQueryEnv<_, _, _, _, _, _, _, _, _, _>,
     > {
         scan,
-        cross_file: replay_cross_file(
+        cross_file: pipeline::replay_cross_file(
             ryo_engine::factory::new(kit.clone()).budget(),
             kit.clone(),
             dictionaries,
             trees,
         ),
-        language: ryo_language::LanguagePortService::new(
-            ryo_language::Languages::default(),
-            kit.clone(),
-        ),
-        load: programs_load(ReplayProgramsLoad, kit.clone()),
-        corpus: ignore_corpus(
+        language: LanguagePortService::new(Languages::default(), kit.clone()),
+        load: load_factory::programs(ReplayProgramsLoad, kit.clone()),
+        corpus: corpus_factory::ignore(
             RootPath::from(root_str),
             Vec::new(),
             SkippedDirectories::default(),
             kit.clone(),
         ),
-        path_globs: globset_globs(kit.clone()),
-        cache: file_cache(
+        path_globs: path_globs_factory::globset(kit.clone()),
+        cache: cache_factory::file(
             CacheLocation {
                 directory: CacheDirectory::from(cache_dir.path().to_path_buf()),
                 build: CacheBuild::Explicit(BuildIdentity::from(build_id)),
             },
             kit.clone(),
         ),
-        session_report: check_session_line(conn, kit.clone()),
-        refusal: unspanned_refusal(kit.clone()),
-        scheduler: sequential_scheduler(kit.clone()),
+        session_report: session_report_factory::check_session_line(conn, kit.clone()),
+        refusal: refusal_factory::unspanned(kit.clone()),
+        scheduler: scheduler_factory::sequential(kit.clone()),
         instruments: kit,
     })
     .bind_findings();
@@ -207,16 +202,16 @@ impl<U: QueryUseCase> QueryPair<U> {
     fn warm_cache(&self, fixture: &CorpusFixture, root: &Path) -> Result<Vec<String>, ReplayError> {
         let mut out = Vec::new();
 
-        let req = build_request(fixture, root, SourceLanguage::Recognized)?;
+        let req = memory::build_request(fixture, root, SourceLanguage::Recognized)?;
         let cold_report = single_report(self.first.service.query(vec![req.clone()]))?;
-        out.push(format_report("query.query", "cold", &cold_report)?);
+        out.push(memory::format_report("query.query", "cold", &cold_report)?);
         out.push(format!(
             "query.query\tcold_scans={}",
             self.first.calls.load(Ordering::Relaxed)
         ));
 
         let warm_report = single_report(self.second.service.query(vec![req]))?;
-        out.push(format_report("query.query", "warm", &warm_report)?);
+        out.push(memory::format_report("query.query", "warm", &warm_report)?);
         out.push(format!(
             "query.query\twarm_scans={}",
             self.second.calls.load(Ordering::Relaxed)
@@ -232,9 +227,13 @@ impl<U: QueryUseCase> QueryPair<U> {
     ) -> Result<Vec<String>, ReplayError> {
         let mut out = Vec::new();
 
-        let req = build_request(fixture, root, SourceLanguage::Recognized)?;
+        let req = memory::build_request(fixture, root, SourceLanguage::Recognized)?;
         let cold_report = single_report(self.first.service.query(vec![req.clone()]))?;
-        out.push(format_report("query.query", "before_edit", &cold_report)?);
+        out.push(memory::format_report(
+            "query.query",
+            "before_edit",
+            &cold_report,
+        )?);
         out.push(format!(
             "query.query\tbefore_scans={}",
             self.first.calls.load(Ordering::Relaxed)
@@ -247,7 +246,11 @@ impl<U: QueryUseCase> QueryPair<U> {
         }
 
         let after_report = single_report(self.second.service.query(vec![req]))?;
-        out.push(format_report("query.query", "after_edit", &after_report)?);
+        out.push(memory::format_report(
+            "query.query",
+            "after_edit",
+            &after_report,
+        )?);
         out.push(format!(
             "query.query\tafter_scans={}",
             self.second.calls.load(Ordering::Relaxed)
@@ -261,8 +264,8 @@ impl<U: QueryUseCase> QueryPass<U> {
     fn refusal(&self, fixture: &CorpusFixture, root: &Path) -> Result<Vec<String>, ReplayError> {
         let mut out = Vec::new();
 
-        let req_broken = build_request(fixture, root, SourceLanguage::Recognized)?;
-        let req_unknown = build_request(
+        let req_broken = memory::build_request(fixture, root, SourceLanguage::Recognized)?;
+        let req_unknown = memory::build_request(
             fixture,
             root,
             SourceLanguage::Named(LanguageName::from("unknown_lang".to_owned())),
@@ -275,7 +278,11 @@ impl<U: QueryUseCase> QueryPass<U> {
         {
             match res {
                 Ok(report) => {
-                    out.push(format_report("query.query", &format!("slot{ix}"), &report)?);
+                    out.push(memory::format_report(
+                        "query.query",
+                        &format!("slot{ix}"),
+                        &report,
+                    )?);
                 }
                 Err(QueryError::Unrunnable { id, reason }) => {
                     out.push(format!(
@@ -300,10 +307,10 @@ impl<U: QueryUseCase> QueryPass<U> {
         fixture: &CorpusFixture,
         root: &Path,
     ) -> Result<Vec<String>, ReplayError> {
-        let req = build_request(fixture, root, SourceLanguage::Recognized)?;
+        let req = memory::build_request(fixture, root, SourceLanguage::Recognized)?;
         let report = single_report(self.service.query(vec![req]))?;
         Ok(vec![
-            format_report("query.query", "run", &report)?,
+            memory::format_report("query.query", "run", &report)?,
             format!("query.query\tscans={}", self.calls.load(Ordering::Relaxed)),
         ])
     }
@@ -326,9 +333,9 @@ where
         capture: &Capture,
         (kit, bind): (RecordingKit, Bind),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.query\t")?;
-        let repo_dir = materialize_corpus(&fixture)?;
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.query\t")?;
+        let repo_dir = memory::materialize_corpus(&fixture)?;
         let cache_dir = TempDir::new().map_err(|err| ReplayError::new(err.to_string()))?;
         let pass = |build| bind(&repo_dir, &cache_dir, kit.clone(), build);
         // Both callers read the corpus and cache only at query time, so the
@@ -365,14 +372,14 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "query.query rows", expected, &rows),
+            Ok(rows) => memory::matches_rows(checks, "query.query rows", expected, &rows),
             Err(err) => checks.check("query.query rows", Err(err)),
         }
     }
 }
 
 /// Measure `QueryUseCase::query` cold execution growth at `size` in-memory corpus files.
-pub(crate) fn query_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
+pub(crate) fn query_growth(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let given: Vec<CaseSource> = (0..usize::from(size))
         .map(|ix| CaseSource {
             executable: FileExecutable::PosixNotExecutable,
@@ -383,7 +390,7 @@ pub(crate) fn query_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result
     let mut rules = BTreeMap::new();
     let id = RuleId::try_from(WrittenText::from("growth_rule".to_owned()))
         .map_err(|err| ReplayError::new(format!("{err:?}")))?;
-    let _prev = rules.insert(id, make_named_query("filesystem.line-count"));
+    let _prev = rules.insert(id, memory::make_named_query("filesystem.line-count"));
     let request = CorpusQueryRequest {
         project_inputs: ProjectAuthorityInputs {
             repository: RepositorySource::FromCorpus,
@@ -402,23 +409,20 @@ pub(crate) fn query_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result
     let uc = ryo_query::factory::new(
         PipelineParts::<ReplayQueryEnv<_, _, _, _, _, _, _, _, _, _>> {
             scan: ReplayScan::default(),
-            cross_file: replay_cross_file(
+            cross_file: pipeline::replay_cross_file(
                 ryo_engine::factory::new(InnerOff).budget(),
                 InnerOff,
                 ryo_symbols::factory::new(InnerOff),
                 ryo_language::testing::trees::factory::new(InnerOff),
             ),
-            language: ryo_language::LanguagePortService::new(
-                ryo_language::Languages::default(),
-                InnerOff,
-            ),
-            load: programs_load(ReplayProgramsLoad, InnerOff),
-            corpus: memory_corpus(Vec::new(), GivenProjectInventory::default(), InnerOff),
-            path_globs: globset_globs(InnerOff),
-            cache: discard_cache(InnerOff),
-            session_report: off_report(InnerOff),
-            refusal: unspanned_refusal(InnerOff),
-            scheduler: sequential_scheduler(InnerOff),
+            language: LanguagePortService::new(Languages::default(), InnerOff),
+            load: load_factory::programs(ReplayProgramsLoad, InnerOff),
+            corpus: corpus_factory::memory(Vec::new(), GivenProjectInventory::default(), InnerOff),
+            path_globs: path_globs_factory::globset(InnerOff),
+            cache: cache_factory::discard(InnerOff),
+            session_report: session_report_factory::off(InnerOff),
+            refusal: refusal_factory::unspanned(InnerOff),
+            scheduler: scheduler_factory::sequential(InnerOff),
             instruments: InnerOff,
         },
     )

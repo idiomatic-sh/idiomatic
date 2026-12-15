@@ -1,5 +1,4 @@
 //! Shared handle enabling edges to format buffered `CHECK_SESSION live` lines into any writer.
-
 use super::constants::{
     PREFIX_ADMISSION_EPOCH, PREFIX_CHECK_SESSION_LIVE, PREFIX_TM_ROUND_COUNTS, PREFIX_UNANSWERED,
     TALLY_BUFFER, ZERO_TIME,
@@ -7,7 +6,7 @@ use super::constants::{
 use super::types::{CumulativeSessionTotals, MultiCallEpoch, TallyBuffer};
 use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
 use ryo_table::table::types::Count;
-use std::io::{self, Write};
+use std::io::{Result as IoResult, Write};
 use std::sync::{Arc, PoisonError};
 
 /// Shared handle to a bounded `TallyBuffer` passed to
@@ -72,7 +71,7 @@ pub(super) fn push_tally(buffer: &TallyBuffer, tally: &RoundTally) {
 }
 
 /// Formats cumulative totals and the latest tally in `buffer` into `writer` with zero legacy timings.
-pub(super) fn write_buffer<W>(buffer: &TallyBuffer, writer: &mut W) -> io::Result<()>
+pub(super) fn write_buffer<W>(buffer: &TallyBuffer, writer: &mut W) -> IoResult<()>
 where
     W: Write,
 {
@@ -154,7 +153,7 @@ impl CheckSessionLineConnection {
     /// # Errors
     ///
     /// Returns any I/O error raised by `writer`.
-    pub fn write<W>(&self, writer: &mut W) -> io::Result<()>
+    pub fn write<W>(&self, writer: &mut W) -> IoResult<()>
     where
         W: Write,
     {

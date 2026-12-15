@@ -4,6 +4,22 @@
     clippy::inline_modules,
     reason = "hex-replays places bench case modules directly under benches/inbound/use_cases"
 )]
+use divan::{Bencher, Divan};
+use domain::validation_languages::ValidationLanguagesReplay;
+use inbound::use_cases::validate as UseCasesvalidate;
+use inbound::use_cases::validate::{CorpusLanguage, SingleValidationReplay, ValidateReplay};
+use instrumentation::Off;
+use outbound::check::CheckReplay;
+use outbound::judge::JudgeReplay;
+use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
+use ryo_replay::{RecordingKit, ReplayError, Suite};
+use ryo_ryoql::{QueryView, RyoQlQuery};
+use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
+use std::io::{Error, Result as IoResult, Write as _};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::{hint, io};
 
 mod domain;
 mod inbound {
@@ -15,23 +31,6 @@ mod inbound {
 }
 
 mod outbound;
-use domain::validation_languages::ValidationLanguagesReplay;
-use inbound::use_cases::validate::{
-    CorpusLanguage, SingleValidationReplay, ValidateReplay, check_service, lower_service,
-};
-use outbound::check::CheckReplay;
-use outbound::judge::JudgeReplay;
-use std::io::{self, Write as _};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-
-use instrumentation::Off;
-use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
-use ryo_replay::ReplayError;
-use ryo_ryoql::{QueryView, RyoQlQuery};
-use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
-use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
-use std::hint::black_box;
 
 /// Distinct syntax kinds populated for paired N/4N growth benchmarks.
 const GROWTH_KINDS: &[&str] = &[
@@ -46,7 +45,7 @@ const GROWTH_KINDS: &[&str] = &[
 ];
 
 /// Measure `ValidateUseCase::validate` across `size` distinct queries for paired N/4N growth.
-fn validate_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
+fn validate_growth(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let mut template_requests = Vec::with_capacity(usize::from(size));
     for index in 0..usize::from(size) {
         let kind = GROWTH_KINDS
@@ -75,8 +74,8 @@ fn validate_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), Rep
         fixed: Vec::new(),
     }]);
     let validator = ryo_validate::factory::new(
-        check_service(),
-        lower_service(),
+        UseCasesvalidate::check_service(),
+        UseCasesvalidate::lower_service(),
         CorpusLanguage::new(kinds, &[]),
         Off,
     );
@@ -84,8 +83,8 @@ fn validate_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), Rep
         .with_inputs(|| template_requests.clone())
         .bench_local_values(|requests| {
             for request in requests {
-                let verdict = validator.validate(black_box(request));
-                drop(black_box(verdict));
+                let verdict = validator.validate(hint::black_box(request));
+                drop(hint::black_box(verdict));
             }
         });
     Ok(())
@@ -104,7 +103,7 @@ const SUBJECTS: &[&str] = &["validate"];
 
 /// Measure `ValidateUseCase::validate` at `BASE_INPUTS` and `4 * BASE_INPUTS`.
 #[divan::bench(args = [BASE_INPUTS, 4_u16 * BASE_INPUTS])]
-fn validate(bencher: divan::Bencher<'_, '_>, size: u16) {
+fn validate(bencher: Bencher<'_, '_>, size: u16) {
     let measured = validate_growth(bencher, size);
     assert!(
         measured.is_ok(),
@@ -115,54 +114,63 @@ fn validate(bencher: divan::Bencher<'_, '_>, size: u16) {
 /// Run all validate replay cases across the standard four-corpus matrix.
 fn replay() -> Result<(), ReplayError> {
     let dir = subject_dir();
-    let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
+    let mut suite = Suite::from_env(io::stdout())?;
     suite.run_corpus_matrix::<ValidationLanguagesReplay>(&dir)?;
-    suite
-        .run_corpus_matrix_with::<SingleValidationReplay, _>(&dir, |kit| (kit, lower_service()))?;
-    suite.run_corpus_matrix_with::<ValidateReplay<ryo_replay::RecordingKit>, _>(&dir, |kit| {
-        (kit, lower_service())
+    suite.run_corpus_matrix_with::<SingleValidationReplay, _>(&dir, |kit| {
+        (kit, UseCasesvalidate::lower_service())
     })?;
-    suite.run_corpus_matrix_with::<CheckReplay, _>(&dir, |kit| (kit, lower_service()))?;
-    suite.run_corpus_matrix_with::<CheckReplay<true>, _>(&dir, |kit| (kit, lower_service()))?;
-    suite.run_corpus_matrix_with::<JudgeReplay, _>(&dir, |kit| (kit, lower_service()))?;
-    suite.run_corpus_matrix_with::<JudgeReplay<true>, _>(&dir, |kit| (kit, lower_service()))?;
+    suite.run_corpus_matrix_with::<ValidateReplay<RecordingKit>, _>(&dir, |kit| {
+        (kit, UseCasesvalidate::lower_service())
+    })?;
+    suite.run_corpus_matrix_with::<CheckReplay, _>(&dir, |kit| {
+        (kit, UseCasesvalidate::lower_service())
+    })?;
+    suite.run_corpus_matrix_with::<CheckReplay<true>, _>(&dir, |kit| {
+        (kit, UseCasesvalidate::lower_service())
+    })?;
+    suite.run_corpus_matrix_with::<JudgeReplay, _>(&dir, |kit| {
+        (kit, UseCasesvalidate::lower_service())
+    })?;
+    suite.run_corpus_matrix_with::<JudgeReplay<true>, _>(&dir, |kit| {
+        (kit, UseCasesvalidate::lower_service())
+    })?;
     suite.finish()
 }
 
 /// Run the Divan growth kernel in a child process and return its formatted table.
-fn divan_report(program: &Path, samples: u32) -> io::Result<String> {
+fn divan_report(program: &Path, samples: u32) -> IoResult<String> {
     let child = Command::new(program)
         .arg("--divan-samples")
         .arg(samples.to_string())
         .stderr(Stdio::inherit())
         .output()?;
     if !child.status.success() {
-        return Err(io::Error::other(format!(
+        return Err(Error::other(format!(
             "{} failed: {}",
             program.display(),
             child.status
         )));
     }
-    String::from_utf8(child.stdout).map_err(io::Error::other)
+    String::from_utf8(child.stdout).map_err(Error::other)
 }
 
 /// Print both the Divan table and its normalized per-input growth report.
-fn growth(samples: u32) -> io::Result<()> {
+fn growth(samples: u32) -> IoResult<()> {
     let table = divan_report(&std::env::current_exe()?, samples)?;
     let mut output = io::stdout().lock();
     output.write_all(table.as_bytes())?;
     ryo_replay::report::write(SUBJECTS, &table, u32::from(BASE_INPUTS), &mut output)
 }
 
-fn main() -> io::Result<()> {
+fn main() -> IoResult<()> {
     let args: Vec<String> = std::env::args()
         .skip(1)
         .filter(|arg| arg != "--bench")
         .collect();
     match args.as_slice() {
         [flag, count] if flag == "--divan-samples" => {
-            divan::Divan::default()
-                .sample_count(count.parse::<u32>().map_err(io::Error::other)?)
+            Divan::default()
+                .sample_count(count.parse::<u32>().map_err(Error::other)?)
                 .run_benches();
         }
         [flag] if flag == "--stock-worker" => {
@@ -174,14 +182,14 @@ fn main() -> io::Result<()> {
             )?;
         }
         [flag, count] if flag == "--growth" || flag == "--sample-count" => {
-            growth(count.parse::<u32>().map_err(io::Error::other)?)?;
+            growth(count.parse::<u32>().map_err(Error::other)?)?;
         }
         [] => {
-            let cases = replay().map_err(io::Error::other);
+            let cases = replay().map_err(Error::other);
             let measurements = growth(3_u32);
             cases.and(measurements)?;
         }
-        _ => replay().map_err(io::Error::other)?,
+        _ => replay().map_err(Error::other)?,
     }
     Ok(())
 }

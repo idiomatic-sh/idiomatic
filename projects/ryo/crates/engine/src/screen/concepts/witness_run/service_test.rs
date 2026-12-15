@@ -1,8 +1,15 @@
 //! Tests for `WitnessRunService`, witness domain/need evaluation, lazy fact index, and exact certificates.
-
+use super::constants::{
+    SOFT_CAP_ACTIVE_BINDINGS, SOFT_CAP_DISTINCT_SEEN_WORDS, SOFT_CAP_DISTINCT_UNIQUE,
+    SOFT_CAP_LITERAL_HEADS, SOFT_CAP_LITERAL_PREVIOUS,
+};
 use super::interface::WitnessRunServicePort;
-use super::service::{WitnessEvaluator, eval_domain};
-use super::types::{BitHit, DomainMemoAnswer, DomainPrecision, NeedMemoAnswer, WitnessEvalState};
+use super::service;
+use super::service::WitnessEvaluator;
+use super::types::{
+    BitHit, DomainMemoAnswer, DomainPrecision, NeedMemoAnswer, WitnessBitMask, WitnessEvalState,
+};
+use crate::ProbeServicePort;
 use crate::screen::concepts::clauses::types::ClauseTable;
 use crate::screen::concepts::compact::interface::CompactServicePort as _;
 use crate::screen::concepts::compile::types::{
@@ -28,28 +35,28 @@ use crate::screen::types::{
     RowsKnown, ScreenScratch, ScreenWord, Screens, Verdict, WordMatch, WordScan,
 };
 use instrumentation::Off;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{ByteSlice, SourcePath};
 use ryo_operators::{FrontierPlace, InputNumber, RuleOrdinal};
 use ryo_plan::lower::types::BindingNumber;
-use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    stored_read::interface::StoredReadServicePort as StoredRead,
-    table::{
-        schema::ColumnNumber,
-        types::{CellKind, CellWord, Count, Offset, Position, RowCount, RowNumber},
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{
+    CellKind, CellWord, Count, DirectSlice, Offset, Position, RowCount, RowNumber,
 };
-use ryo_tree::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::types::{FieldCode, KindBits, Presence},
-};
-use ryo_tree::{
-    tree_read::interface::TreeReadServicePort, trees::interface::TreesServicePort as _,
-};
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::{FieldCode, FileColumns, KindBits, KindsPresent, Presence};
+use ryo_tree::trees::interface::TreesServicePort as _;
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Copy)]
@@ -60,8 +67,8 @@ impl ColumnRead for EmptyCursor {
     fn at(&self, _row: RowNumber) -> CellWord {
         CellWord::from(0_u64)
     }
-    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
-        ryo_table::table::types::DirectSlice::Translated
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
     }
 }
 impl StoredRead for EmptyReader {
@@ -97,10 +104,10 @@ struct MockWitnessFile<T> {
 impl<T: TreeReadServicePort> ScreenFile for MockWitnessFile<T> {
     type Reader<'r> = EmptyReader;
 
-    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+    fn tree(&self) -> &FileColumns {
         self.tree.as_ref()
     }
-    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> Presence {
+    fn intersects(&self, kinds: &KindsPresent) -> Presence {
         self.tree.intersects(kinds)
     }
     fn source(&self) -> ByteSlice<'_> {
@@ -125,8 +132,8 @@ impl<T: TreeReadServicePort> ScreenFile for MockWitnessFile<T> {
             words: ProjectionCoverage::Complete,
         }
     }
-    fn read_in_part(&self) -> std::borrow::Cow<'_, [Relation]> {
-        std::borrow::Cow::Borrowed(&self.partials)
+    fn read_in_part(&self) -> Cow<'_, [Relation]> {
+        Cow::Borrowed(&self.partials)
     }
     fn rows_known(&self, _relation: Relation) -> RowsKnown {
         if self.fact_rows_unknown {
@@ -182,8 +189,8 @@ impl ColumnRead for SliceCursor<'_> {
         let idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
         CellWord::from(self.0.get(idx).copied().unwrap_or(0_u64))
     }
-    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
-        ryo_table::table::types::DirectSlice::Translated
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
     }
 }
 
@@ -234,10 +241,10 @@ struct FactFile<T> {
 impl<T: TreeReadServicePort> ScreenFile for FactFile<T> {
     type Reader<'r> = PairReader<'r>;
 
-    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+    fn tree(&self) -> &FileColumns {
         self.tree.as_ref()
     }
-    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> Presence {
+    fn intersects(&self, kinds: &KindsPresent) -> Presence {
         self.tree.intersects(kinds)
     }
     fn source(&self) -> ByteSlice<'_> {
@@ -258,8 +265,8 @@ impl<T: TreeReadServicePort> ScreenFile for FactFile<T> {
     fn complete(&self) -> Completeness {
         self.complete
     }
-    fn read_in_part(&self) -> std::borrow::Cow<'_, [Relation]> {
-        std::borrow::Cow::Borrowed(&[])
+    fn read_in_part(&self) -> Cow<'_, [Relation]> {
+        Cow::Borrowed(&[])
     }
     fn rows_known(&self, _relation: Relation) -> RowsKnown {
         if self.unknown_facts {
@@ -309,10 +316,7 @@ impl<T: TreeReadServicePort> ScreenFile for FactFile<T> {
 fn tree_with_kind(kind: u16) -> impl TreeReadServicePort {
     let mut tree = ryo_tree::factory::new(
         Off,
-        ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
-            Off,
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        )),
+        TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
     )
     .empty();
     let writer = tree.writer(Count::from(8_usize));
@@ -387,7 +391,7 @@ fn fixture_screens() -> Screens {
         clauses: ClauseTable::default(),
         asked_first: Box::new([]),
         tree_needs: FxHashMap::default(),
-        word_intern_bindings: rustc_hash::FxHashSet::default(),
+        word_intern_bindings: FxHashSet::default(),
         requirement_programs: Count::from(0_usize),
     }
 }
@@ -553,7 +557,7 @@ fn cut_binding_respects_projection_domain_demand_for_absent_verdict() {
         clauses: ClauseTable::default(),
         asked_first: Box::new([]),
         tree_needs: FxHashMap::default(),
-        word_intern_bindings: rustc_hash::FxHashSet::default(),
+        word_intern_bindings: FxHashSet::default(),
         requirement_programs: Count::from(0_usize),
     };
     let service = super::factory::new(probe::factory::new(Off), fact_words::factory::new(Off), Off);
@@ -562,10 +566,7 @@ fn cut_binding_respects_projection_domain_demand_for_absent_verdict() {
     let unneeded = MockWitnessFile {
         tree: ryo_tree::factory::new(
             Off,
-            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
-                Off,
-                ryo_table::row_lookup::types::IndexSpare::default(),
-            )),
+            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
         )
         .empty(),
         parse: ParseRecovery::Whole,
@@ -585,10 +586,7 @@ fn cut_binding_respects_projection_domain_demand_for_absent_verdict() {
     let needed = MockWitnessFile {
         tree: ryo_tree::factory::new(
             Off,
-            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
-                Off,
-                ryo_table::row_lookup::types::IndexSpare::default(),
-            )),
+            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
         )
         .empty(),
         parse: ParseRecovery::Whole,
@@ -646,10 +644,7 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
     let file = FactFile {
         tree: ryo_tree::factory::new(
             Off,
-            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
-                Off,
-                ryo_table::row_lookup::types::IndexSpare::default(),
-            )),
+            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
         )
         .empty(),
         keys: vec![4_u64, 9_u64],
@@ -670,7 +665,7 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
         Count::from(program.facts.len()),
     );
 
-    let first = eval_domain(&program, filter_a, &file, &mut eval);
+    let first = service::eval_domain(&program, filter_a, &file, &mut eval);
     let located_four = match &first {
         DomainMemoAnswer::Nodes { mask, .. } => {
             mask.contains_position(Position::from(4_u32)) == BitHit::Present
@@ -696,7 +691,7 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
         Count::from(program.domains.len()),
         Count::from(program.facts.len()),
     );
-    let _after_reset = eval_domain(&program, filter_a, &file, &mut eval);
+    let _after_reset = service::eval_domain(&program, filter_a, &file, &mut eval);
     assert_eq!(
         file.fact_calls.load(Ordering::SeqCst),
         2_usize,
@@ -746,10 +741,7 @@ fn partial_projection_coverage_returns_unconstrained_and_may_hold() {
     let partial_words_file = FactFile {
         tree: ryo_tree::factory::new(
             Off,
-            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
-                Off,
-                ryo_table::row_lookup::types::IndexSpare::default(),
-            )),
+            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
         )
         .empty(),
         keys: Vec::new(),
@@ -771,14 +763,14 @@ fn partial_projection_coverage_returns_unconstrained_and_may_hold() {
     );
     assert!(
         matches!(
-            eval_domain(&program, text_dom, &partial_words_file, &mut eval),
+            service::eval_domain(&program, text_dom, &partial_words_file, &mut eval),
             DomainMemoAnswer::Unconstrained
         ),
         "partial word coverage must yield Unconstrained"
     );
     assert!(
         matches!(
-            eval_domain(&program, kind_dom, &partial_words_file, &mut eval),
+            service::eval_domain(&program, kind_dom, &partial_words_file, &mut eval),
             DomainMemoAnswer::Unconstrained
         ),
         "partial kind coverage must yield Unconstrained"
@@ -800,10 +792,7 @@ fn unknown_fact_downgrades_both_precision_to_approximate() {
     let (program, _, _, both_dom, _) = build_coverage_and_unknown_program();
     let mut tree = ryo_tree::factory::new(
         Off,
-        ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
-            Off,
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        )),
+        TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
     )
     .empty();
     {
@@ -837,7 +826,7 @@ fn unknown_fact_downgrades_both_precision_to_approximate() {
     );
     assert!(
         matches!(
-            eval_domain(&program, both_dom, &unknown_fact_file, &mut eval),
+            service::eval_domain(&program, both_dom, &unknown_fact_file, &mut eval),
             DomainMemoAnswer::Nodes {
                 precision: DomainPrecision::Approximate,
                 ..
@@ -876,10 +865,7 @@ fn both_domain_evaluates_syntax_before_facts_and_skips_fill_when_empty() {
     assert_eq!(program.syntax_only.len(), program.domains.len());
     let mut tree = ryo_tree::factory::new(
         Off,
-        ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
-            Off,
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        )),
+        TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
     )
     .empty();
     let writer = tree.writer(Count::from(4_usize));
@@ -909,7 +895,7 @@ fn both_domain_evaluates_syntax_before_facts_and_skips_fill_when_empty() {
         Count::from(program.domains.len()),
         Count::from(program.facts.len()),
     );
-    let answer = eval_domain(&program, *compacted_domain, &file, &mut eval);
+    let answer = service::eval_domain(&program, *compacted_domain, &file, &mut eval);
     assert!(
         matches!(answer, DomainMemoAnswer::Nodes { mask, .. } if mask.has_any() == BitHit::Absent)
     );
@@ -918,12 +904,6 @@ fn both_domain_evaluates_syntax_before_facts_and_skips_fill_when_empty() {
 
 #[test]
 fn end_file_and_shrink_releases_oversized_witness_buffers() {
-    use super::constants::{
-        SOFT_CAP_ACTIVE_BINDINGS, SOFT_CAP_DISTINCT_SEEN_WORDS, SOFT_CAP_DISTINCT_UNIQUE,
-        SOFT_CAP_LITERAL_HEADS, SOFT_CAP_LITERAL_PREVIOUS,
-    };
-    use super::types::WitnessBitMask;
-
     let mut eval = WitnessEvalState::default();
     let words: Vec<TextId> = (0_u32..20_000_u32).map(TextId::from).collect();
     let _mask = eval
@@ -988,7 +968,7 @@ struct ExcludingGuard<G> {
     rest: G,
 }
 
-impl<G: crate::ProbeServicePort> crate::ProbeServicePort for ExcludingGuard<G> {
+impl<G: ProbeServicePort> ProbeServicePort for ExcludingGuard<G> {
     fn resolve<F>(
         &self,
         screens: &Screens,

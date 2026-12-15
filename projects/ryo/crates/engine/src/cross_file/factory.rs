@@ -1,13 +1,14 @@
 //! Construct the component behind its contract.
+use super::concepts::carry::interface::CarryServicePort;
+use super::concepts::evaluate::interface::EvaluateServicePort;
+use super::concepts::framing::interface::FramingServicePort;
+use super::concepts::last_reader::interface::LastReaderServicePort;
+use super::concepts::population::interface::PopulationServicePort;
 use super::concepts::population::service::ProjectPopulation;
-use super::concepts::{
-    carry::interface::CarryServicePort, evaluate::interface::EvaluateServicePort,
-    framing::interface::FramingServicePort, last_reader::interface::LastReaderServicePort,
-    population::interface::PopulationServicePort,
-    project_collect::interface::ProjectCollectServicePort,
-};
+use super::concepts::project_collect::interface::ProjectCollectServicePort;
 use super::interface::CrossFileServicePort;
 use super::service::{CrossFileEnv, CrossFileService};
+use super::types::CrossFileWorkers;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use std::sync::Arc;
 
@@ -15,7 +16,7 @@ use std::sync::Arc;
 pub(crate) fn new<E, Population, Transfer, Collect, Frame, Shard, Readers>(
     stores: Arc<E::Stores>,
     population: Population,
-    workers: super::types::CrossFileWorkers<Transfer, Collect, Frame, Shard, Readers>,
+    workers: CrossFileWorkers<Transfer, Collect, Frame, Shard, Readers>,
     dictionaries: E::Dictionaries,
     spread: E::Spread,
     instruments: E::Instruments,

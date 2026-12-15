@@ -1,15 +1,6 @@
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
-pub mod application;
-pub mod domain;
-pub mod factory;
-pub mod inbound;
-pub mod outbound;
-
-#[cfg(test)]
-pub(crate) mod cases;
-
 pub use crate::outbound::path_globs::types::{
     Glob, GlobPathOrdinal, GlobRefusal, GlobSchema, SortedPaths,
 };
@@ -60,3 +51,12 @@ pub use outbound::scheduler::types::{
 pub use outbound::session_report::interface::SessionReportOutboundPort;
 pub use outbound::session_report::types::{RoundTally, SessionFailureReason};
 pub use ryo_tree::locate::types::{Line, LineColumn, Place};
+
+pub mod application;
+pub mod domain;
+pub mod factory;
+pub mod inbound;
+pub mod outbound;
+
+#[cfg(test)]
+pub(crate) mod cases;

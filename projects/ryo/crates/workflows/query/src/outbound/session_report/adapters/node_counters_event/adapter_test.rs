@@ -1,7 +1,7 @@
 //! Contract and instrumentation proofs for `SessionReportNodeCountersEventAdapter`.
-
-use crate::outbound::session_report::factory::node_counters_event as node_counters_event_factory;
-use crate::outbound::session_report::fixtures::contract::check;
+use crate::outbound::session_report::factory as session_report_factory;
+use crate::outbound::session_report::fixtures::contract;
+use crate::outbound::session_report::fixtures::events::Events;
 use crate::outbound::session_report::fixtures::fake::NoopInstruments;
 use instrumentation::recording::Recorder;
 
@@ -9,8 +9,8 @@ use instrumentation::recording::Recorder;
 fn passes_contract() {
     let recorder = Recorder::default();
     let adapter = super::factory::new(recorder.clone());
-    let events = crate::outbound::session_report::fixtures::events::Events::default();
-    events.observe(|| check(&adapter));
+    let events = Events::default();
+    events.observe(|| contract::check(&adapter));
     assert_eq!(
         events.take(),
         [
@@ -28,6 +28,6 @@ fn passes_contract() {
         "recorder must capture session_report.round"
     );
 
-    let via_factory = node_counters_event_factory(NoopInstruments);
-    check(&via_factory);
+    let via_factory = session_report_factory::node_counters_event(NoopInstruments);
+    contract::check(&via_factory);
 }

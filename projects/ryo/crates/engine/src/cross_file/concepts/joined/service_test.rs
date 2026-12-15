@@ -1,33 +1,40 @@
 //! Unit tests for `PlanInputs`, `Resources`, `RenderRows`, and inventory table synthesis.
-
-use super::service::{build_inventory_table, checked_file_id, map_collected_cell};
-use super::types::{InventoryPresence, PhaseInputs, PhaseRender, PhaseResources};
+use super::interface::JoinedServicePort;
+use super::service;
+use super::service::{checked_file_id, map_collected_cell};
+use super::types::{InventoryPresence, PhaseInputs, PhaseRender, PhaseResources, ShardPaths};
+use crate::cross_file::concepts::population::types::CollectedPopulation;
 use crate::cross_file::constants::NULL_WORD;
 use crate::scan::service_test::fake_store::Store;
+use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
-    OperatorFault, PlanInputs as _, RenderContext, RenderOutcome, RenderRequest, RenderRows as _,
-    Resources as _, RunPhase,
+    FileBuffers, OperatorFault, PlanInputs as _, RenderContext, RenderOutcome, RenderRequest,
+    RenderRows as _, Resources as _, RunPhase,
 };
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextId;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-
-use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        errors::TableError,
-        types::{CellKind, CellWord, Count, Half, RowNumber},
-    },
-    tables::types::WorkerShare,
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_table::pack_tables::interface::PackTablesServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, ColumnName, Count, Half, PackedColumn, Position, RowCount, RowNumber,
+    ShapeColumn,
 };
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::trees::interface::TreesServicePort as _;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 type TestStore = Store;
 
@@ -36,10 +43,10 @@ fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
     let facts = FxHashMap::default();
     let hosted = FxHashMap::default();
     let frontiers = FxHashMap::default();
-    let empty_tree = crate::scan::service_test::fake_store::trees(instrumentation::Off).empty();
+    let empty_tree = crate::scan::service_test::fake_store::trees(Off).empty();
     let admitted = [CellWord::from(0_u64)];
     let inputs = PhaseInputs::<TestStore, _> {
-        reader: ryo_tree::tree_read::interface::TreeReadServicePort::lookup(&empty_tree),
+        reader: TreeReadServicePort::lookup(&empty_tree),
         admitted: &admitted,
         facts: &facts,
         hosted: &hosted,
@@ -50,14 +57,13 @@ fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
         matches!(inputs.phase(), RunPhase::AfterLastFile(subjects) if subjects.0.len() == 1_usize)
     );
 
-    let mut dict =
-        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let paths = [
         FilePath::from(String::new()),
         FilePath::from("a.txt".to_owned()),
     ];
     let mut resources = PhaseResources {
-        dictionaries: &ryo_symbols::factory::new(instrumentation::Off),
+        dictionaries: &ryo_symbols::factory::new(Off),
         symbols: &mut dict,
         base_paths: &paths,
         extra_paths: &[],
@@ -77,11 +83,11 @@ fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
     let ctx = RenderContext::from("expr".to_owned());
     let reqs = [
         RenderRequest {
-            node: ryo_table::table::types::Position::from(0_u32),
+            node: Position::from(0_u32),
             context: &ctx,
         },
         RenderRequest {
-            node: ryo_table::table::types::Position::from(1_u32),
+            node: Position::from(1_u32),
             context: &ctx,
         },
     ];
@@ -100,8 +106,7 @@ fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
 #[test]
 fn build_inventory_table_excludes_absent_and_refuses_all_excluded() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut missing = BTreeSet::new();
     let _ins = missing.insert(FileId::from(1_u32));
 
@@ -110,7 +115,7 @@ fn build_inventory_table_excludes_absent_and_refuses_all_excluded() {
         FileId::from(1_u32),
         FileId::from(2_u32),
     ];
-    let table = build_inventory_table(
+    let table = service::build_inventory_table(
         &admitted,
         &missing,
         InventoryPresence::NonEmpty,
@@ -121,23 +126,17 @@ fn build_inventory_table_excludes_absent_and_refuses_all_excluded() {
         let reader = buffers.as_ref().read(&table);
         assert_eq!(usize::from(reader.rows()), 2_usize);
         assert_eq!(
-            reader.cell(
-                RowNumber::from(0_u32),
-                ryo_table::table::schema::ColumnNumber::from(0_u32)
-            ),
+            reader.cell(RowNumber::from(0_u32), ColumnNumber::from(0_u32)),
             CellWord::from(0_u64)
         );
         assert_eq!(
-            reader.cell(
-                RowNumber::from(1_u32),
-                ryo_table::table::schema::ColumnNumber::from(0_u32)
-            ),
+            reader.cell(RowNumber::from(1_u32), ColumnNumber::from(0_u32)),
             CellWord::from(2_u64)
         );
     }
     buffers.writes().release(table);
 
-    let err = build_inventory_table(
+    let err = service::build_inventory_table(
         &[],
         &BTreeSet::new(),
         InventoryPresence::NonEmpty,
@@ -194,24 +193,14 @@ fn out_of_range_cells_map_to_null_and_file_count_overflow_is_refused() {
 #[test]
 fn materialization_maps_inventory_paths_to_the_workers_file_numbers() {
     let service = super::factory::new(
-        std::sync::Arc::new(ryo_relations::CatalogService),
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
+        Arc::new(CatalogService),
+        ryo_symbols::factory::new(Off),
+        Off,
     );
     check(&service);
 }
 
-fn check(service: &impl super::interface::JoinedServicePort) {
-    use crate::cross_file::concepts::population::types::CollectedPopulation;
-    use ryo_relations::catalog::types::Relation;
-    use ryo_table::{
-        pack_tables::interface::PackTablesServicePort as _,
-        table::{
-            schema::{ColumnNumber, Shape},
-            types::{ColumnName, PackedColumn, RowCount, ShapeColumn},
-        },
-        table_write::interface::TableWriteServicePort as _,
-    };
+fn check(service: &impl JoinedServicePort) {
     let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("path".to_owned()),
@@ -227,11 +216,11 @@ fn check(service: &impl super::interface::JoinedServicePort) {
         .pack(&table, CellWord::from(0_u64), [PackedColumn::Original])
         .expect("pack inventory");
     store.release(table);
-    let mut buffers = ryo_operators::FileBuffers::from(store);
+    let mut buffers = FileBuffers::from(store);
     let existing = FilePath::from("existing".to_owned());
     let extra = FilePath::from("additional".to_owned());
     let collected = CollectedPopulation {
-        tables: std::collections::BTreeMap::new(),
+        tables: BTreeMap::new(),
         paths: vec![extra.clone(), existing.clone()],
         words: FrozenDictionary::default(),
         partials: Vec::new(),
@@ -242,9 +231,8 @@ fn check(service: &impl super::interface::JoinedServicePort) {
     let mut inverse = FxHashMap::default();
     let _previous = inverse.insert(existing.clone(), FileId::from(0_u32));
     let base = [existing];
-    let mut paths = super::types::ShardPaths::borrowing(&base, &inverse);
-    let mut words =
-        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let mut paths = ShardPaths::borrowing(&base, &inverse);
+    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let result = service
         .materialize_project_table(
             Relation::FilesystemFile,

@@ -1,29 +1,25 @@
 //! Shared fake `Tables` / `StoreFactory` / `TableFill` double for unit tests, integration tests, and replays.
 //!
 //! Paired with `tests/support/tables/builder.rs` under `test-table-stores`.
+use rustc_hash::FxHashMap;
+use ryo_table::answer_write::interface::AnswerWriteServicePort as AnswerWrite;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
+use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{
+    AnswerLocation, CellKind, CellWord, Count, DirectSlice, MatchedRows, PackedColumn, RowCount,
+    RowNumber,
+};
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
+use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+use ryo_table::tables::types::WorkerShare;
 
 mod builder;
-
-use rustc_hash::FxHashMap;
-use ryo_table::{
-    answer_write::interface::AnswerWriteServicePort as AnswerWrite,
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    pack_tables::interface::PackTablesServicePort as PackTables,
-    stored_read::interface::StoredReadServicePort as StoredRead,
-    table::{
-        errors::TableError,
-        schema::ColumnNumber,
-        types::{
-            AnswerLocation, CellKind, CellWord, Count, MatchedRows, PackedColumn, RowCount,
-            RowNumber,
-        },
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
-    table_fill::interface::TableFillServicePort as TableFill,
-    table_read::interface::TableReadServicePort as TableRead,
-    table_write::interface::TableWriteServicePort as TableWrite,
-    tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
-};
 
 /// Real in-memory stored rows backing test `Scan` and `CrossFileServicePort` tables.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -101,8 +97,8 @@ impl ColumnRead for TestCursor<'_> {
     fn at(&self, row: RowNumber) -> CellWord {
         self.table.cell(row, self.column)
     }
-    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
-        ryo_table::table::types::DirectSlice::Translated
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
     }
 }
 

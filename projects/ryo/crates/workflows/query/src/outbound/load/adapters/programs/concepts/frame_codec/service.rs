@@ -1,5 +1,13 @@
 //! Bound program payload codec and checksummed frame conversion.
+use super::super::super::types::{
+    EncodedPack, PackDecodeFault, PackFrameFault, PackGroupKey, PackVersion, VersionLabel,
+};
 use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
+use super::super::program_codec::service::ProgramCodec;
+use crate::outbound::load::types::PackBuildIdentity;
+use instrumentation::Instruments;
+use ryo_programs::{Programs, ProgramsRestoreFault, ProgramsSnapshot};
+
 /// Envelope validation is paired with its cache identity.
 pub(in crate::outbound::load) trait FrameEnvelope: Send + Sync {
     /// Marker used by both the on-disk header and the cache key.
@@ -19,12 +27,6 @@ pub(in crate::outbound::load) trait FrameEnvelope: Send + Sync {
         expected_key: PackGroupKey,
     ) -> Result<WireBytes<'a>, PackFrameFault>;
 }
-use super::super::super::types::{
-    EncodedPack, PackDecodeFault, PackFrameFault, PackGroupKey, PackVersion, VersionLabel,
-};
-use super::super::program_codec::service::ProgramCodec;
-use crate::outbound::load::types::PackBuildIdentity;
-use ryo_programs::{Programs, ProgramsRestoreFault, ProgramsSnapshot};
 
 /// Maps a binary payload decode fault into [`PackFrameFault`].
 const fn map_decode_fault(fault: PackDecodeFault) -> PackFrameFault {
@@ -53,7 +55,7 @@ where
 /// Store and retrieve whole compiled groups in the selected disk format.
 pub(in crate::outbound::load) trait FrameCodec: Send + Sync {
     /// Recorder shared with the programs adapter.
-    type Instruments: instrumentation::Instruments;
+    type Instruments: Instruments;
     /// Changes whenever the frame or payload is incompatible.
     const VERSION: PackVersion;
     /// Encode a refusal-free group for atomic persistence.
@@ -91,12 +93,8 @@ pub(in crate::outbound::load) struct FrameCodecService<E, P, R, I> {
     instruments: I,
 }
 
-impl<
-    E: FrameEnvelope,
-    P: ProgramCodec<Instruments = I>,
-    R: RestorePrograms,
-    I: instrumentation::Instruments,
-> FrameCodecService<E, P, R, I>
+impl<E: FrameEnvelope, P: ProgramCodec<Instruments = I>, R: RestorePrograms, I: Instruments>
+    FrameCodecService<E, P, R, I>
 {
     /// Bind the payload format once for the cache lifetime.
     pub(in crate::outbound::load) const fn new(
@@ -114,12 +112,8 @@ impl<
     }
 }
 
-impl<
-    E: FrameEnvelope,
-    P: ProgramCodec<Instruments = I>,
-    R: RestorePrograms,
-    I: instrumentation::Instruments,
-> FrameCodec for FrameCodecService<E, P, R, I>
+impl<E: FrameEnvelope, P: ProgramCodec<Instruments = I>, R: RestorePrograms, I: Instruments>
+    FrameCodec for FrameCodecService<E, P, R, I>
 {
     type Instruments = I;
     const VERSION: PackVersion = PackVersion {

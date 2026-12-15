@@ -1,13 +1,10 @@
 //! Plain data types and closed instrumentation vocabularies for the `path_globs` plugin port.
-
 use super::constants::{
     COUNT_GLOBS_IN, COUNT_PATHS_IN, COUNT_SELECTED_OUT, OUTCOME_BAD_GLOB, OUTCOME_OK,
     POINT_PATH_GLOBS_COMPILE, POINT_PATH_GLOBS_PARSE, POINT_PATH_GLOBS_SELECT,
 };
-use core::fmt;
-use instrumentation::{
-    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
-};
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_language::FilePath;
 
 /// Strictly sorted, deduplicated repository-relative paths required by
@@ -94,8 +91,8 @@ impl AsRef<str> for GlobSchema {
     }
 }
 
-impl fmt::Display for GlobSchema {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for GlobSchema {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_str())
     }
 }
@@ -126,8 +123,8 @@ impl From<Glob> for String {
     }
 }
 
-impl fmt::Display for Glob {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for Glob {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_str())
     }
 }
@@ -157,8 +154,8 @@ impl AsRef<str> for GlobRefusal {
     }
 }
 
-impl fmt::Display for GlobRefusal {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for GlobRefusal {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_str())
     }
 }
@@ -185,9 +182,15 @@ pub(crate) enum PathGlobsPoint {
 impl From<PathGlobsPoint> for PointName {
     fn from(value: PathGlobsPoint) -> Self {
         match value {
-            PathGlobsPoint::Compile => const { point_literal(POINT_PATH_GLOBS_COMPILE) },
-            PathGlobsPoint::Parse => const { point_literal(POINT_PATH_GLOBS_PARSE) },
-            PathGlobsPoint::Select => const { point_literal(POINT_PATH_GLOBS_SELECT) },
+            PathGlobsPoint::Compile => {
+                const { instrumentation::point_literal(POINT_PATH_GLOBS_COMPILE) }
+            }
+            PathGlobsPoint::Parse => {
+                const { instrumentation::point_literal(POINT_PATH_GLOBS_PARSE) }
+            }
+            PathGlobsPoint::Select => {
+                const { instrumentation::point_literal(POINT_PATH_GLOBS_SELECT) }
+            }
         }
     }
 }
@@ -206,9 +209,11 @@ pub(crate) enum PathGlobsCount {
 impl From<PathGlobsCount> for CountName {
     fn from(value: PathGlobsCount) -> Self {
         match value {
-            PathGlobsCount::GlobsIn => const { count_literal(COUNT_GLOBS_IN) },
-            PathGlobsCount::PathsIn => const { count_literal(COUNT_PATHS_IN) },
-            PathGlobsCount::SelectedOut => const { count_literal(COUNT_SELECTED_OUT) },
+            PathGlobsCount::GlobsIn => const { instrumentation::count_literal(COUNT_GLOBS_IN) },
+            PathGlobsCount::PathsIn => const { instrumentation::count_literal(COUNT_PATHS_IN) },
+            PathGlobsCount::SelectedOut => {
+                const { instrumentation::count_literal(COUNT_SELECTED_OUT) }
+            }
         }
     }
 }
@@ -225,8 +230,10 @@ pub(crate) enum PathGlobsOutcome {
 impl From<PathGlobsOutcome> for OutcomeName {
     fn from(value: PathGlobsOutcome) -> Self {
         match value {
-            PathGlobsOutcome::Ok => const { outcome_literal(OUTCOME_OK) },
-            PathGlobsOutcome::BadGlob => const { outcome_literal(OUTCOME_BAD_GLOB) },
+            PathGlobsOutcome::Ok => const { instrumentation::outcome_literal(OUTCOME_OK) },
+            PathGlobsOutcome::BadGlob => {
+                const { instrumentation::outcome_literal(OUTCOME_BAD_GLOB) }
+            }
         }
     }
 }

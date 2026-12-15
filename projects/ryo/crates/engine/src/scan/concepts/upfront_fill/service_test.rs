@@ -1,12 +1,11 @@
 //! Unit tests for `upfront_fill::service`.
-
-use super::service::collect_upfront_relations;
+use super::service;
+use super::service::UpfrontWords;
 use super::types::{GroupRuleEntry, UpfrontFillContext};
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
-use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::crossing_origins::types::{
-    FileTablesRequest, ProjectFileRead, WitnessAvailability,
+    CrossingRegistry, FileTablesRequest, ProjectFileRead, WitnessAvailability,
 };
 use crate::scan::concepts::fact_access::types::NoFactSource;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, RelationSlot, WordSlice};
@@ -14,7 +13,7 @@ use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, LanguageWalkSnapshot, WordTranslationCache,
 };
 use crate::scan::concepts::file_visit::types::{
-    GroupWorkerState, PreparedGroup, UpfrontRelationIndex,
+    GroupWorkerState, PreparedGroup, ReleaseSchedule, UpfrontRelationIndex,
 };
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
@@ -23,47 +22,46 @@ use crate::scan::types::{
     ProjectNotes, ScanFile, SelectionNumber,
 };
 use crate::screen::types::{ScreenScratch, Screens, Verdict};
+use instrumentation::{Instruments, Off};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{
     FilePath, FileProject, LanguageNaming, NoteRequest, ObservedEntries, ObservedEntryState,
     ProjectSearchScope, RootPath, SourcePath,
 };
-use ryo_operators::{PlanNodeId, PreparedProgram, RuleOrdinal};
-use ryo_plan::{lower::types::BindingNumber, partition::types::RuleCut};
-use ryo_programs::{BindEntry, BoundEmit, BoundRule, FilledRead, RuleReads};
-use ryo_relations::{
-    CatalogService, DescriptionService,
-    catalog::interface::Catalog as _,
-    catalog::types::{FactForm, Provenance, Relation, RowScope},
-    cells::types::FileId,
-    description::interface::Description as _,
-    description::types::LanguageName,
-};
+use ryo_operators::{Demand, FileBuffers, PlanNodeId, PreparedProgram, RuleOrdinal};
+use ryo_plan::lower::types::{BindingNumber, StepNodes};
+use ryo_plan::partition::types::RuleCut;
+use ryo_programs::{BindEntry, BoundEmit, BoundPrograms, BoundRule, FilledRead, RuleReads};
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::{FactForm, Provenance, Relation, RowScope};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::interface::Description as _;
+use ryo_relations::description::types::LanguageName;
+use ryo_relations::{CatalogService, DescriptionService};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellWord, Count};
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{
-    table::{
-        schema::ColumnNumber,
-        types::{CellWord, Count},
-    },
-    table_fill::interface::TableFillServicePort as TableFill,
-    tables::types::WorkerShare,
-};
+use ryo_table::tables::types::WorkerShare;
+use ryo_tree::tree_read::types::Presence;
+use ryo_tree::trees::interface::TreesServicePort;
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-fn make_group(bound: ryo_programs::BoundPrograms, walk: LanguageWalkSnapshot) -> PreparedGroup {
+fn make_group(bound: BoundPrograms, walk: LanguageWalkSnapshot) -> PreparedGroup {
     PreparedGroup {
         bound,
         screens: Screens::empty(),
         dictionary: FrozenDictionary::default(),
         absent: AbsentWord::Missing,
         reserved_ids: Box::new([]),
-        reserved: crate::scan::service_test::fake_store::table(instrumentation::Off)
+        reserved: crate::scan::service_test::fake_store::table(Off)
             .reserved_words(CellWord::from(0_u64)),
         kind_words: WordSlice::default(),
         fixed_field_words: WordSlice::default(),
@@ -74,7 +72,7 @@ fn make_group(bound: ryo_programs::BoundPrograms, walk: LanguageWalkSnapshot) ->
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
         upfront_index: UpfrontRelationIndex::default(),
-        release_schedule: crate::scan::concepts::file_visit::types::ReleaseSchedule::default(),
+        release_schedule: ReleaseSchedule::default(),
         requirement_bindings: Count::from(1_usize),
         requirement_programs: Count::from(0_usize),
     }
@@ -92,12 +90,12 @@ fn collect_upfront_relations_skips_excluded_bindings_and_builds_entry() {
 
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
+        StepNodes::from(BTreeMap::new()),
         Vec::new(),
         Vec::new(),
     );
     let group = make_group(bound, LanguageWalkSnapshot::default());
-    let rels = collect_upfront_relations(
+    let rels = service::collect_upfront_relations(
         &snapshot,
         &group,
         &[BindingNumber(Count::from(0_usize))],
@@ -131,7 +129,7 @@ fn collect_upfront_relations_keeps_covered_filled_semantic_relations_lazy() {
     let binding_num = BindingNumber(Count::from(0_usize));
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
+        StepNodes::from(BTreeMap::new()),
         Vec::new(),
         vec![BindEntry {
             rule: RuleOrdinal::from(0_u32),
@@ -147,15 +145,15 @@ fn collect_upfront_relations_keeps_covered_filled_semantic_relations_lazy() {
                     filled: Box::new([
                         FilledRead {
                             relation: node_rel,
-                            demand: ryo_operators::Demand::Exists,
+                            demand: Demand::Exists,
                         },
                         FilledRead {
                             relation: covered_lazy_rel,
-                            demand: ryo_operators::Demand::Exists,
+                            demand: Demand::Exists,
                         },
                         FilledRead {
                             relation: absent_rel,
-                            demand: ryo_operators::Demand::Exists,
+                            demand: Demand::Exists,
                         },
                     ]),
                     declared: Box::new([]),
@@ -170,7 +168,8 @@ fn collect_upfront_relations_keeps_covered_filled_semantic_relations_lazy() {
     let _inserted = walk.absent_coverage.insert(absent_rel);
     let group = make_group(bound, walk);
 
-    let upfront = collect_upfront_relations(&snapshot, &group, &[binding_num], &[Verdict::Run]);
+    let upfront =
+        service::collect_upfront_relations(&snapshot, &group, &[binding_num], &[Verdict::Run]);
     assert!(upfront.contains(&node_rel), "node tables filled up front");
     assert!(upfront.contains(&absent_rel), "absent rel filled up front");
     assert!(
@@ -180,7 +179,7 @@ fn collect_upfront_relations_keeps_covered_filled_semantic_relations_lazy() {
 }
 
 struct MalformedWitnessProject;
-impl<K: instrumentation::Instruments> ProjectTables<K> for MalformedWitnessProject {
+impl<K: Instruments> ProjectTables<K> for MalformedWitnessProject {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
@@ -247,7 +246,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
     let binding_num = BindingNumber(Count::from(0_usize));
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
+        StepNodes::from(BTreeMap::new()),
         Vec::new(),
         vec![BindEntry {
             rule: RuleOrdinal::from(0_u32),
@@ -262,7 +261,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
                 reads: RuleReads {
                     filled: Box::new([FilledRead {
                         relation: project_rel,
-                        demand: ryo_operators::Demand::Exists,
+                        demand: Demand::Exists,
                     }]),
                     declared: Box::new([]),
                     tree: Box::new([]),
@@ -275,17 +274,16 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
     let group = make_group(bound, LanguageWalkSnapshot::default());
     let stores = Store::default();
     let mut worker_group = GroupWorkerState {
-        buffers: ryo_operators::FileBuffers::from(stores.worker(WorkerShare(Count::from(1_usize)))),
-        dictionary: ryo_symbols::factory::new(instrumentation::Off)
-            .layer(&FrozenDictionary::default()),
+        buffers: FileBuffers::from(stores.worker(WorkerShare(Count::from(1_usize)))),
+        dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
-        reserved: crate::scan::service_test::fake_store::table(instrumentation::Off)
+        reserved: crate::scan::service_test::fake_store::table(Off)
             .reserved_words(CellWord::from(0_u64)),
         answer_words: AnswerWords::new(),
         screen_scratch: ScreenScratch::default(),
-        lines_interned: ryo_tree::tree_read::types::Presence::Absent,
+        lines_interned: Presence::Absent,
     };
     let entries = [GroupRuleEntry {
         rule_index: Count::from(0_usize),
@@ -325,24 +323,17 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
         source_bytes: Count::from(0_usize),
         file: &file,
     };
-    super::service::UpfrontWords::new(
-        ryo_symbols::factory::new(instrumentation::Off),
-        crate::scan::service_test::fake_store::table(instrumentation::Off),
-        ryo_tree::trees::interface::TreesServicePort::lookup(
-            &crate::scan::service_test::fake_store::trees(instrumentation::Off),
-        )
-        .clone(),
+    UpfrontWords::new(
+        ryo_symbols::factory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
+        TreesServicePort::lookup(&crate::scan::service_test::fake_store::trees(Off)).clone(),
     )
-    .fill_group_upfront::<_, _, _, NoFactSource, instrumentation::Off>(
-        &fill_ctx,
-        None,
-        &mut worker_group,
-    );
+    .fill_group_upfront::<_, _, _, NoFactSource, Off>(&fill_ctx, None, &mut worker_group);
     let ord = Count::from(usize::from(CatalogService.number_of(project_rel)));
     let slot = worker_group
         .fact_cache
         .slot(ord)
-        .and_then(std::cell::OnceCell::get)
+        .and_then(OnceCell::get)
         .expect("witness refusal stored in slot");
     assert!(matches!(
         slot,
@@ -355,24 +346,23 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
 
 fn make_worker_group(stores: &Store) -> GroupWorkerState<Store> {
     GroupWorkerState {
-        buffers: ryo_operators::FileBuffers::from(stores.worker(WorkerShare(Count::from(1_usize)))),
-        dictionary: ryo_symbols::factory::new(instrumentation::Off)
-            .layer(&FrozenDictionary::default()),
+        buffers: FileBuffers::from(stores.worker(WorkerShare(Count::from(1_usize)))),
+        dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
-        reserved: crate::scan::service_test::fake_store::table(instrumentation::Off)
+        reserved: crate::scan::service_test::fake_store::table(Off)
             .reserved_words(CellWord::from(0_u64)),
         answer_words: AnswerWords::new(),
         screen_scratch: ScreenScratch::default(),
-        lines_interned: ryo_tree::tree_read::types::Presence::Absent,
+        lines_interned: Presence::Absent,
     }
 }
 
 fn make_single_read_group(binding_num: BindingNumber, rel: Relation) -> PreparedGroup {
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
+        StepNodes::from(BTreeMap::new()),
         Vec::new(),
         vec![BindEntry {
             rule: RuleOrdinal::from(0_u32),
@@ -387,7 +377,7 @@ fn make_single_read_group(binding_num: BindingNumber, rel: Relation) -> Prepared
                 reads: RuleReads {
                     filled: Box::new([FilledRead {
                         relation: rel,
-                        demand: ryo_operators::Demand::Exists,
+                        demand: Demand::Exists,
                     }]),
                     declared: Box::new([]),
                     tree: Box::new([]),
@@ -451,22 +441,18 @@ fn filesystem_line_does_zero_work_when_undemanded_or_skipped() {
             source_bytes: Count::from(sample_bytes.len()),
             file: &file,
         };
-        super::service::UpfrontWords::new(
-            ryo_symbols::factory::new(instrumentation::Off),
-            crate::scan::service_test::fake_store::table(instrumentation::Off),
-            ryo_tree::trees::interface::TreesServicePort::lookup(
-                &crate::scan::service_test::fake_store::trees(instrumentation::Off),
-            )
-            .clone(),
+        UpfrontWords::new(
+            ryo_symbols::factory::new(Off),
+            crate::scan::service_test::fake_store::table(Off),
+            TreesServicePort::lookup(&crate::scan::service_test::fake_store::trees(Off)).clone(),
         )
-        .fill_group_upfront::<_, _, _, NoFactSource, instrumentation::Off>(&ctx, None, &mut wg);
+        .fill_group_upfront::<_, _, _, NoFactSource, Off>(&ctx, None, &mut wg);
         let populated = wg
             .fact_cache
             .slot(line_ord)
-            .and_then(std::cell::OnceCell::get)
+            .and_then(OnceCell::get)
             .is_some();
-        let interned =
-            u64::from(ryo_symbols::factory::new(instrumentation::Off).count(&wg.dictionary));
+        let interned = u64::from(ryo_symbols::factory::new(Off).count(&wg.dictionary));
         wg.fact_cache.release_all(&mut wg.buffers);
         (populated, interned)
     };
@@ -490,8 +476,6 @@ fn filesystem_line_does_zero_work_when_undemanded_or_skipped() {
 
 #[test]
 fn collect_upfront_relations_defers_asked_first_semantic_fills_and_indexes_upfront_only() {
-    use super::service::build_upfront_relation_index;
-
     let snapshot = CatalogSnapshot::capture(&CatalogService);
     let filled_rels: Vec<Relation> = CatalogService
         .all()
@@ -527,7 +511,7 @@ fn collect_upfront_relations_defers_asked_first_semantic_fills_and_indexes_upfro
                     .copied()
                     .map(|relation| FilledRead {
                         relation,
-                        demand: ryo_operators::Demand::Exists,
+                        demand: Demand::Exists,
                     })
                     .collect(),
                 declared: Box::new([]),
@@ -539,7 +523,7 @@ fn collect_upfront_relations_defers_asked_first_semantic_fills_and_indexes_upfro
     };
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
+        StepNodes::from(BTreeMap::new()),
         Vec::new(),
         vec![
             make_entry(b0, &[rel_a, Relation::FilesystemLine]),
@@ -548,20 +532,25 @@ fn collect_upfront_relations_defers_asked_first_semantic_fills_and_indexes_upfro
     );
     let walk = LanguageWalkSnapshot::default();
     let asked_first: Box<[Relation]> = vec![rel_a, rel_b].into_boxed_slice();
-    let index = build_upfront_relation_index(&snapshot, &walk, &bound, Count::from(2_usize));
+    let index =
+        service::build_upfront_relation_index(&snapshot, &walk, &bound, Count::from(2_usize));
     let mut group = make_group(bound, walk);
     group.screens.asked_first = asked_first;
     group.upfront_index = index;
 
-    let rels =
-        collect_upfront_relations(&snapshot, &group, &[b0, b1], &[Verdict::Skip, Verdict::Run]);
+    let rels = service::collect_upfront_relations(
+        &snapshot,
+        &group,
+        &[b0, b1],
+        &[Verdict::Skip, Verdict::Run],
+    );
     assert_eq!(
         rels,
         vec![Relation::FilesystemFile],
         "covered asked_first semantic relations must stay lazy; only upfront-eligible relations of non-Skip bindings are collected"
     );
 
-    let all_skipped = collect_upfront_relations(
+    let all_skipped = service::collect_upfront_relations(
         &snapshot,
         &group,
         &[b0, b1],

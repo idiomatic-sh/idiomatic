@@ -1,18 +1,14 @@
 //! Unit tests for whole-relation demand unioning, coverage, and choke-point widening.
-
 use super::interface::DemandServicePort;
-use super::service::{
-    demand_covers, full_columns, group_whole_demand, resolve_whole_demand, safe_whole_demand,
-};
+use super::service;
+use super::service::demand_covers;
+use crate::scan::concepts::answers::types::RowKeeping;
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
-use crate::scan::{
-    concepts::{
-        answers::types::RowKeeping,
-        file_visit::types::FrozenScan,
-        outcomes::types::{BindingPlace, OpenCounters},
-    },
-    errors::FileRefusal,
-    types::{EnabledRule, EnabledRules, FileLanguage, RequestPlace, SelectionNumber, SyntaxGate},
+use crate::scan::concepts::file_visit::types::FrozenScan;
+use crate::scan::concepts::outcomes::types::{BindingPlace, OpenCounters};
+use crate::scan::errors::FileRefusal;
+use crate::scan::types::{
+    EnabledRule, EnabledRules, FileLanguage, RequestPlace, SelectionNumber, SyntaxGate,
 };
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -20,14 +16,15 @@ use ryo_operators::{
     ColumnSet, Demand, LogicalNode, OperatorCall, PlanInput, PlanInputList, Prepare as _,
     PreparedProgram, RelationInput, RuleOrdinal, StepScope, TreeForm, TreeInput,
 };
+use ryo_plan::lower::types::StepNodes;
 use ryo_programs::{BoundPrograms, InputSource};
-use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::table::types::Count;
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellWord, ColumnName, ShapeColumn},
-};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellWord, ColumnName, Count, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -87,25 +84,20 @@ fn bound_with_tree_column_subsets(subsets: &[&[u32]]) -> BoundPrograms {
         );
         sources.push(InputSource::Filled(Relation::Function));
     }
-    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+    let mut dict = InternServicePort::layer(
         &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     let prepare = crate::scan::service_test::test_prepare();
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
-    ryo_programs::bound_programs(
-        plan,
-        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
-        sources,
-        Vec::new(),
-    )
+    ryo_programs::bound_programs(plan, StepNodes::from(BTreeMap::new()), sources, Vec::new())
 }
 
 #[test]
 fn group_whole_demand_borrows_single_column_set_without_allocating() {
     let catalog = CatalogSnapshot::capture(&CatalogService);
     let bound = bound_with_tree_column_subsets(&[&[0, 2]]);
-    let resolved = group_whole_demand(&bound, &catalog, Relation::Function);
+    let resolved = service::group_whole_demand(&bound, &catalog, Relation::Function);
     assert!(
         matches!(resolved, Cow::Borrowed(Demand::Columns(_))),
         "single matching Demand::Columns must borrow directly without allocating"
@@ -123,7 +115,7 @@ fn group_whole_demand_borrows_single_column_set_without_allocating() {
 fn group_whole_demand_unions_disjoint_rule_column_subsets() {
     let catalog = CatalogSnapshot::capture(&CatalogService);
     let bound = bound_with_tree_column_subsets(&[&[0, 1], &[1, 3]]);
-    let resolved = group_whole_demand(&bound, &catalog, Relation::Function);
+    let resolved = service::group_whole_demand(&bound, &catalog, Relation::Function);
     let Demand::Columns(cols) = resolved.as_ref() else {
         panic!("expected unioned Demand::Columns");
     };
@@ -148,8 +140,8 @@ fn demand_columns(demand: &Demand) -> &[ColumnNumber] {
 fn group_whole_demand_widens_unknown_relation_to_full_columns() {
     let catalog = CatalogSnapshot::capture(&CatalogService);
     let bound = bound_with_tree_column_subsets(&[&[0, 1]]);
-    let resolved = group_whole_demand(&bound, &catalog, Relation::Scope);
-    let expected = full_columns(&catalog, Relation::Scope);
+    let resolved = service::group_whole_demand(&bound, &catalog, Relation::Scope);
+    let expected = service::full_columns(&catalog, Relation::Scope);
     assert_eq!(
         demand_columns(&resolved),
         demand_columns(&expected),
@@ -165,8 +157,8 @@ fn resolve_whole_demand_widens_key_to_all_columns() {
         column: ColumnNumber::from(2_u32),
         key: CellWord::from(7_u64),
     };
-    let resolved = resolve_whole_demand(&bound, &catalog, Relation::Function, &keyed);
-    let expected = full_columns(&catalog, Relation::Function);
+    let resolved = service::resolve_whole_demand(&bound, &catalog, Relation::Function, &keyed);
+    let expected = service::full_columns(&catalog, Relation::Function);
     assert_eq!(
         demand_columns(&resolved),
         demand_columns(&expected),
@@ -182,7 +174,7 @@ fn resolve_whole_demand_merges_owned_group_columns_with_incoming() {
         ColumnNumber::from(2_u32),
         ColumnNumber::from(3_u32),
     ])));
-    let resolved = resolve_whole_demand(&bound, &catalog, Relation::Function, &incoming);
+    let resolved = service::resolve_whole_demand(&bound, &catalog, Relation::Function, &incoming);
     let Demand::Columns(cols) = resolved.as_ref() else {
         panic!("expected Demand::Columns");
     };
@@ -202,7 +194,7 @@ fn resolve_whole_demand_forwards_incoming_columns_when_plan_has_no_demands() {
     let catalog = CatalogSnapshot::capture(&CatalogService);
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
+        StepNodes::from(BTreeMap::new()),
         vec![InputSource::Filled(Relation::Function)],
         Vec::new(),
     );
@@ -210,7 +202,7 @@ fn resolve_whole_demand_forwards_incoming_columns_when_plan_has_no_demands() {
         ColumnNumber::from(0_u32),
         ColumnNumber::from(2_u32),
     ])));
-    let resolved = resolve_whole_demand(&bound, &catalog, Relation::Function, &incoming);
+    let resolved = service::resolve_whole_demand(&bound, &catalog, Relation::Function, &incoming);
     assert!(
         matches!(resolved, Cow::Borrowed(Demand::Columns(_))),
         "incoming Demand::Columns must be forwarded directly when plan has no extra demands"
@@ -252,8 +244,8 @@ fn safe_whole_demand_widens_key_at_choke_point() {
         column: ColumnNumber::from(0_u32),
         key: CellWord::from(1_u64),
     };
-    let resolved = safe_whole_demand(&catalog, Relation::Function, &keyed);
-    let expected = full_columns(&catalog, Relation::Function);
+    let resolved = service::safe_whole_demand(&catalog, Relation::Function, &keyed);
+    let expected = service::full_columns(&catalog, Relation::Function);
     assert_eq!(
         demand_columns(&resolved),
         demand_columns(&expected),

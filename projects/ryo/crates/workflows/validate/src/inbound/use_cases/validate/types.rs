@@ -1,10 +1,9 @@
 //! Plain data types and closed instrumentation vocabularies for `validate`.
-
 use super::constants::{
     OUTCOME_REFUSED, OUTCOME_UNCOMPILABLE, OUTCOME_UNKNOWN_KIND, OUTCOME_VALID, POINT_CHECK,
     POINT_JUDGE, POINT_KINDS, POINT_LOCATE, POINT_SUMMARY, POINT_VALIDATE,
 };
-use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
+use instrumentation::{OutcomeName, PointName};
 use ryo_operators::{OperatorName, StepCount};
 use ryo_relations::description::types::{HostedRelation, RelationName};
 use ryo_ryoql::{
@@ -63,12 +62,12 @@ pub(super) enum ValidatePoint {
 impl From<ValidatePoint> for PointName {
     fn from(point: ValidatePoint) -> Self {
         match point {
-            ValidatePoint::Validate => const { point_literal(POINT_VALIDATE) },
-            ValidatePoint::Kinds => const { point_literal(POINT_KINDS) },
-            ValidatePoint::Check => const { point_literal(POINT_CHECK) },
-            ValidatePoint::Judge => const { point_literal(POINT_JUDGE) },
-            ValidatePoint::Locate => const { point_literal(POINT_LOCATE) },
-            ValidatePoint::Summary => const { point_literal(POINT_SUMMARY) },
+            ValidatePoint::Validate => const { instrumentation::point_literal(POINT_VALIDATE) },
+            ValidatePoint::Kinds => const { instrumentation::point_literal(POINT_KINDS) },
+            ValidatePoint::Check => const { instrumentation::point_literal(POINT_CHECK) },
+            ValidatePoint::Judge => const { instrumentation::point_literal(POINT_JUDGE) },
+            ValidatePoint::Locate => const { instrumentation::point_literal(POINT_LOCATE) },
+            ValidatePoint::Summary => const { instrumentation::point_literal(POINT_SUMMARY) },
         }
     }
 }
@@ -89,10 +88,14 @@ pub(super) enum ValidateOutcome {
 impl From<ValidateOutcome> for OutcomeName {
     fn from(outcome: ValidateOutcome) -> Self {
         match outcome {
-            ValidateOutcome::Valid => const { outcome_literal(OUTCOME_VALID) },
-            ValidateOutcome::Refused => const { outcome_literal(OUTCOME_REFUSED) },
-            ValidateOutcome::Uncompilable => const { outcome_literal(OUTCOME_UNCOMPILABLE) },
-            ValidateOutcome::UnknownKind => const { outcome_literal(OUTCOME_UNKNOWN_KIND) },
+            ValidateOutcome::Valid => const { instrumentation::outcome_literal(OUTCOME_VALID) },
+            ValidateOutcome::Refused => const { instrumentation::outcome_literal(OUTCOME_REFUSED) },
+            ValidateOutcome::Uncompilable => {
+                const { instrumentation::outcome_literal(OUTCOME_UNCOMPILABLE) }
+            }
+            ValidateOutcome::UnknownKind => {
+                const { instrumentation::outcome_literal(OUTCOME_UNKNOWN_KIND) }
+            }
         }
     }
 }

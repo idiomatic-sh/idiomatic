@@ -1,16 +1,18 @@
 //! Replay the `budget` application service across all four corpora.
-
-use crate::outbound::corpus::memory::{expected_lines, load_corpus, matches_rows};
+use crate::outbound::corpus::memory;
 use instrumentation::Instruments;
 use ryo_engine::BudgetCheck;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort as _;
+use ryo_language::ToolMessage;
 use ryo_operators::RuleOrdinal;
 use ryo_query::factory;
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use ryo_query::outbound::memory::errors::MemoryError;
 use ryo_query::outbound::memory::interface::MemoryOutboundPort;
 use ryo_query::outbound::memory::types::{MemoryBytes, MemoryFailure};
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_replay::{
+    Capture, Counterexample, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError,
+};
 use std::marker::PhantomData;
 
 /// Deterministic memory adapter reporting corpus total byte count.
@@ -54,7 +56,7 @@ where
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let total_bytes = resident_bytes(capture)?;
-        let expected = expected_lines(capture, "query.budget\t")?;
+        let expected = memory::expected_lines(capture, "query.budget\t")?;
         Ok(Preparation {
             prepared: BudgetState { total_bytes, kit },
             expected,
@@ -93,7 +95,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "query.budget summary", expected, &rows),
+            Ok(rows) => memory::matches_rows(checks, "query.budget summary", expected, &rows),
             Err(err) => checks.check("query.budget summary", Err(err)),
         }
     }
@@ -101,7 +103,7 @@ where
 
 /// Reconstruct the same resident size as the historical two-check workload.
 fn resident_bytes(capture: &Capture) -> Result<u64, ReplayError> {
-    let fixture = load_corpus(capture)?;
+    let fixture = memory::load_corpus(capture)?;
     Ok(fixture
         .files
         .iter()
@@ -112,9 +114,7 @@ fn resident_bytes(capture: &Capture) -> Result<u64, ReplayError> {
 /// Independently runnable replay for either observed return path of the budget guard.
 pub(crate) struct BudgetCheckReplay<const OVER_LIMIT: bool>;
 
-impl<const OVER_LIMIT: bool> ryo_replay::Counterexample<BudgetCheckReplay<OVER_LIMIT>>
-    for BudgetCheck
-{
+impl<const OVER_LIMIT: bool> Counterexample<BudgetCheckReplay<OVER_LIMIT>> for BudgetCheck {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = match *self {
             Self::Fits => Self::Exceeds,
@@ -136,7 +136,7 @@ where
     type Prepared = Option<(CorpusMemory, MemoryBytes, I)>;
     type Expected = BudgetCheck;
     type Output<'a>
-        = Result<BudgetCheck, ryo_language::ToolMessage>
+        = Result<BudgetCheck, ToolMessage>
     where
         Self::Prepared: 'a;
 
@@ -145,7 +145,7 @@ where
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let bytes = resident_bytes(capture)?;
-        let summary = expected_lines(capture, "query.budget\t")?;
+        let summary = memory::expected_lines(capture, "query.budget\t")?;
         let [line] = summary.as_slice() else {
             return Err(ReplayError::new("expected one historical budget answer"));
         };
@@ -217,7 +217,7 @@ where
     type Prepared = Option<(FailedMemory, MemoryBytes, I)>;
     type Expected = String;
     type Output<'a>
-        = Result<BudgetCheck, ryo_language::ToolMessage>
+        = Result<BudgetCheck, ToolMessage>
     where
         Self::Prepared: 'a;
 
@@ -225,9 +225,8 @@ where
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let reason =
-            crate::outbound::corpus::memory::text(capture, "reason.txt")?.trim_end_matches('\n');
-        let expected = crate::outbound::corpus::memory::text(capture, "expected.txt")?
+        let reason = memory::text(capture, "reason.txt")?.trim_end_matches('\n');
+        let expected = memory::text(capture, "expected.txt")?
             .trim_end_matches('\n')
             .to_owned();
         let port = FailedMemory(MemoryError::Unreadable {

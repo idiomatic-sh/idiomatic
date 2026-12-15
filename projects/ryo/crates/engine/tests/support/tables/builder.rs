@@ -1,24 +1,19 @@
 //! `PackTables` and `Tables` implementations for the worker-local pooled test [`Store`].
-
 use super::{
     Contents, ContentsKind, CrossingCounter, DistinctKeys, FakeAnswers, FakePacked, FakePieces,
-    LocalTable, NULL, PackedBlock, Store, TestReader, TestTable, TestWriter, mapped_half,
-    remap_word, slot_index,
+    LocalTable, NULL, PackedBlock, Store, TestReader, TestTable, TestWriter,
 };
-use ryo_table::{
-    pack_tables::interface::PackTablesServicePort as PackTables,
-    stored_read::interface::StoredReadServicePort as StoredRead,
-    table::{
-        errors::TableError,
-        schema::{ColumnNumber, Shape},
-        types::{
-            CellKind, CellWord, Count, FileRenumbering, KeyReach, PackedColumn, PopulationEquality,
-            RowCount, WordBinding, WordMap, WordRenumbering,
-        },
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
+use ryo_table::fill_writer::interface::FillWriterServicePort;
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
+use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, Count, FileRenumbering, KeyReach, PackedColumn, PopulationEquality,
+    RowCount, WordBinding, WordMap, WordRenumbering,
 };
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
@@ -64,9 +59,7 @@ where
     }
 }
 
-impl<C: CrossingCounter> ryo_table::fill_writer::interface::FillWriterServicePort
-    for TestWriter<C>
-{
+impl<C: CrossingCounter> FillWriterServicePort for TestWriter<C> {
     type Validated = TestTable<C>;
     fn filled(self) -> Result<Self::Validated, TableError> {
         self.validate()
@@ -220,7 +213,7 @@ where
     }
 
     fn each_key(&self, table: &Self::Table, column: ColumnNumber) -> Self::DistinctKeys {
-        let col_idx = slot_index(u32::from(column));
+        let col_idx = super::slot_index(u32::from(column));
         let reader = self.read(table);
         let words = table.inner().columns.get(col_idx).map_or_else(
             || Rc::from(Vec::new()),
@@ -321,13 +314,13 @@ where
             }
             *data = match &data.kind {
                 ContentsKind::PackedConstant(word) => {
-                    Contents::packed_constant(remap_word(col_decl.kind, *word, files, words))
+                    Contents::packed_constant(super::remap_word(col_decl.kind, *word, files, words))
                 }
                 ContentsKind::PackedSequence(_)
                 | ContentsKind::PackedOffsets(..)
                 | ContentsKind::PackedWords => Store::packed_owned(
                     (0_usize..block.rows)
-                        .map(|row| remap_word(col_decl.kind, data.at(row), files, words))
+                        .map(|row| super::remap_word(col_decl.kind, data.at(row), files, words))
                         .collect(),
                 ),
                 ContentsKind::Written
@@ -340,7 +333,7 @@ where
         block.home = if block.rows == 0_usize {
             0_u64.into()
         } else {
-            mapped_half(files.0, u64::from(block.home)).into()
+            super::mapped_half(files.0, u64::from(block.home)).into()
         };
         block.indexes = block
             .shape
@@ -402,7 +395,7 @@ where
     where
         Self: 't,
     {
-        let col_idx = slot_index(u32::from(column));
+        let col_idx = super::slot_index(u32::from(column));
         let col_kind = table
             .shape()
             .as_ref()
@@ -425,7 +418,7 @@ where
             return KeyReach::EveryPiece;
         }
         let pieces = &table.inner().data.population;
-        let col_idx = slot_index(u32::from(column));
+        let col_idx = super::slot_index(u32::from(column));
         let Some(decl) = table.shape().as_ref().get(col_idx) else {
             return KeyReach::EveryPiece;
         };

@@ -1,8 +1,8 @@
 //! Opaque shard job batch (`CrossFileJobs`) and tagged answer accumulator (`JobAnswers`).
-
 use crate::cross_file::types::CrossFileAnswer;
-use core::fmt;
-use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+use ryo_table::table::types::Count;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Tagged cross-file answer preserving its original coordinator request/rule order across shards.
 pub(crate) struct TaggedAnswer<S>
@@ -25,8 +25,8 @@ pub struct CrossFileJobs<R> {
     pub(crate) runner: R,
 }
 
-impl<R> fmt::Debug for CrossFileJobs<R> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<R> Debug for CrossFileJobs<R> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(CrossFileJobs))
             .field(stringify!(group_count), &self.group_count)
             .field(stringify!(registered_work), &self.registered_work)
@@ -44,11 +44,11 @@ where
     pub(crate) entries: Vec<TaggedAnswer<S>>,
 }
 
-impl<S> fmt::Debug for JobAnswers<S>
+impl<S> Debug for JobAnswers<S>
 where
     S: Tables,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(JobAnswers))
             .field(stringify!(entries), &self.entries.len())
             .finish()

@@ -1,9 +1,9 @@
 //! Replay the `path_globs` outbound port adapter across all four corpora.
-
-use crate::outbound::corpus::memory::{CorpusFixture, expected_lines, load_corpus, matches_rows};
+use crate::outbound::corpus::memory;
+use crate::outbound::corpus::memory::CorpusFixture;
 use instrumentation::Instruments;
 use ryo_language::FilePath;
-use ryo_query::outbound::path_globs::factory::globset as globset_globs;
+use ryo_query::outbound::path_globs::factory as path_globs_factory;
 use ryo_query::outbound::path_globs::interface::PathGlobsOutboundPort as _;
 use ryo_query::outbound::path_globs::types::SortedPaths;
 use ryo_query::{Glob, GlobSchema};
@@ -37,8 +37,8 @@ where
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.path_globs\t")?;
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.path_globs\t")?;
         Ok(Preparation {
             prepared: PathGlobsState { fixture, kit },
             expected,
@@ -46,7 +46,7 @@ where
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let adapter = globset_globs(state.kit.clone());
+        let adapter = path_globs_factory::globset(state.kit.clone());
         let mut globs = Vec::new();
         for pattern in &state.fixture.globs {
             let glob = Glob::try_from(GlobSchema::from(pattern.clone()))
@@ -102,7 +102,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "query.path_globs summary", expected, &rows),
+            Ok(rows) => memory::matches_rows(checks, "query.path_globs summary", expected, &rows),
             Err(err) => checks.check("query.path_globs summary", Err(err)),
         }
     }

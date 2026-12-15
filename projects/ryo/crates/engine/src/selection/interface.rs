@@ -24,35 +24,31 @@
 //! engine state. Their contracts are selectable inside the engine at its composition
 //! root. Callers supply comparison, exact analysis and description policies through
 //! `ScreenParts`. Use `.exact()` with `ExactInputs` for catalog-backed analysis.
-
-use crate::ProbeServicePort;
-use crate::cross_file::interface::RuleBudgetServicePort;
-use crate::cross_file::{
-    interface::CrossFileServicePort,
-    service::{CrossFileEnv, CrossFileParts},
-};
+use crate::cross_file::interface::{CrossFileServicePort, RuleBudgetServicePort};
+use crate::cross_file::service::{CrossFileEnv, CrossFileParts};
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::interface::ScanServicePort;
 use crate::scan::service::ScanEnv;
 use crate::screen::concepts::compact::interface::CompactServicePort;
 use crate::screen::concepts::cost::interface::CostServicePort;
 use crate::screen::interface::ScreenServicePort;
-use crate::screen::types::CostInputs;
-use crate::screen::types::ExactInputs;
-use crate::screen::types::ScreenParts;
-use crate::selection::types::ScanParts;
-use crate::selection::types::ScreeningPassInputs;
-use crate::selection::types::WitnessRunInputs;
-use crate::{ClausesServicePort, ExactServicePort, WitnessFamily, WitnessRunServicePort};
-use crate::{PopulationParts, PopulationServicePort, ProjectPopulation, ProjectSourceParts};
+use crate::screen::types::{CostInputs, ExactInputs, ScreenParts};
+use crate::selection::types::{ScanParts, ScreeningPassInputs, WitnessRunInputs};
+use crate::{
+    ClausesServicePort, ExactServicePort, PopulationParts, PopulationServicePort, ProbeServicePort,
+    ProjectPopulation, ProjectSourceParts, WitnessFamily, WitnessRunServicePort,
+};
 use instrumentation::Instruments;
 use ryo_language::{LanguagePort, SymbolTable};
-use ryo_operators::CompareServicePort;
-use ryo_operators::OperatorCatalog;
+use ryo_operators::{CompareServicePort, OperatorCatalog};
 use ryo_relations::catalog::interface::Catalog;
 use ryo_relations::description::interface::Description;
+use ryo_relations::form::interface::ProjectRows;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::types::Count;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 
 /// A typed, single-use engine construction. Only products matching these inputs can be selected.
 pub trait SelectionServicePort {
@@ -73,8 +69,8 @@ pub trait SelectionServicePort {
         Cat: Catalog + Send + Sync,
         Desc: Description + Send + Sync,
         Sym: SymbolTable + Send + Sync,
-        P: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone,
-        D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+        P: ProjectRows + Send + Sync + Clone,
+        D: InternServicePort<Instruments = I>,
         I: Instruments + Clone,
         Self::Inputs: Into<PopulationParts<L, F, Cat, Desc, Sym, I, P, D>>;
     /// Bind the prepared population service and selected cross-file policies.
@@ -116,9 +112,9 @@ pub trait SelectionServicePort {
     where
         Sc: ScreenServicePort,
         Sym: SymbolTable + Send + Sync,
-        D: ryo_symbols::intern::interface::InternServicePort<Instruments = Kit>,
-        Tab: ryo_table::table::interface::TableServicePort,
-        Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+        D: InternServicePort<Instruments = Kit>,
+        Tab: TableServicePort,
+        Lookup: TreeLookupServicePort,
         Kit: Instruments,
         Self::Inputs: Into<ScreeningPassInputs<Sc, Sym, D, Tab, Lookup, Kit>>;
     /// Bind language readers, the selected screening pass and execution contracts once per request.
@@ -159,7 +155,7 @@ pub trait SelectionServicePort {
     where
         Self::Inputs: Into<ScreenParts<P, D, C, W, M, A, R, I>>,
         P: CostServicePort,
-        D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+        D: InternServicePort<Instruments = I>,
         C: ClausesServicePort,
         W: WitnessRunServicePort,
         M: CompareServicePort + Send + Sync + 'static,

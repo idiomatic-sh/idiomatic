@@ -1,49 +1,48 @@
 //! Direct binary wire encoding and decoding for [`ProgramsSnapshot`].
-
-use super::super::super::types::CallPool;
-use super::super::super::types::{PackDecodeFault, PackFrameFault};
-use super::super::pack_wire::types::{
-    WireBytes, WireDepth, WireLen, WireOwnedBytes, WireStr, WireTag, WireU32,
-};
-use super::types::AdmissionTags;
-use ryo_operators::{
-    ColumnSet, HostedNumber, ObservationBindingId, PlanNodeId, RelationInput, RuleOrdinal,
-};
-use ryo_plan::partition::service::bytes as key_bytes;
-use ryo_plan::{
-    lower::types::{BindingNumber, EmitSubject, PlanEmit, PlanRelation, RelationSource, RuleEmit},
-    partition::types::{
-        Crossing, CrossingBound, CrossingKey, Cut, FileSlice, KeyBytes, NodeDemand, RuleCut,
-        RuleSlice,
-    },
-};
-use ryo_programs::{
-    AdmittedRecordSnapshot, BindingNodesEntry, CompactCatalogSnapshot, CompactPlannedRuleSnapshot,
-    LoadedRuleBindingSnapshot, OptionalRuleCut, OptionalSharedPlan, PlanLocationSnapshot,
-    PlanPoolId, ProgramBase, ProgramsSnapshot, RuleCoverage, RuleIndexEntry,
-    SharedLoadedPlanSnapshot, SnapshotStepIndex,
-};
-use ryo_relations::{catalog::types::NodeExtent, description::types::RelationName};
-use ryo_symbols::intern::types::{DictionaryBytes, DictionarySnapshot, SlotEndOffset};
-use ryo_symbols::lookup::types::{TextBytes, TextId};
-use ryo_table::table::{schema::ColumnNumber, types::ColumnName};
-
+use super::super::super::types::{CallPool, PackDecodeFault, PackFrameFault};
 use super::super::call_codec::service::CallCodec;
 use super::super::operator_codec::service::OperatorCodec;
 use super::super::pack_wire::service::PackWire;
+use super::super::pack_wire::types::{
+    WireBytes, WireDepth, WireLen, WireOwnedBytes, WireStr, WireTag, WireU32,
+};
 use super::super::prepared_codec::service::PreparedCodec;
-
+use super::types::AdmissionTags;
+use instrumentation::Instruments;
+use ryo_operators::{
+    ColumnSet, HostedNumber, ObservationBindingId, PlanNodeId, RelationInput, RuleOrdinal,
+};
+use ryo_plan::lower::types::{
+    BindingNumber, EmitSubject, PlanEmit, PlanRelation, RelationSource, RuleEmit,
+};
+use ryo_plan::partition::service as partition;
+use ryo_plan::partition::types::{
+    Crossing, CrossingBound, CrossingKey, Cut, FileSlice, KeyBytes, NodeDemand, RuleCut, RuleSlice,
+};
 use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort as SnapshotPrograms;
+use ryo_programs::{
+    AdmittedRecordSnapshot, BindingNodesEntry, CompactCatalogSnapshot, CompactPlannedRuleSnapshot,
+    LoadedRuleBindingSnapshot, OptionalRuleCut, OptionalSharedPlan, PlanLocationSnapshot,
+    PlanPoolId, ProgramBase, Programs, ProgramsSnapshot, RuleCoverage, RuleIndexEntry,
+    SharedLoadedPlanSnapshot, SnapshotStepIndex,
+};
+use ryo_relations::catalog::types::NodeExtent;
+use ryo_relations::description::types::RelationName;
+use ryo_symbols::intern::types::{DictionaryBytes, DictionarySnapshot, SlotEndOffset};
+use ryo_symbols::lookup::types::{TextBytes, TextId};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::ColumnName;
+
 /// Binary wire codec for [`ryo_programs::ProgramsSnapshot`].
 pub(in crate::outbound::load) trait ProgramCodec: Send + Sync {
     /// Recorder selected by the load factory.
-    type Instruments: instrumentation::Instruments;
+    type Instruments: Instruments;
     /// Stable identifier for this binary payload layout.
     const PAYLOAD_VERSION: [u8; super::super::super::constants::VERSION_BYTES];
     /// Encode a refusal-free group and release the snapshot before framing.
     fn encode_programs_payload(
         &self,
-        programs: &ryo_programs::Programs,
+        programs: &Programs,
     ) -> Result<WireOwnedBytes, PackFrameFault>;
     /// Decode a compact binary payload buffer directly into [`ProgramsSnapshot`], verifying exact
     /// consumption of every byte.
@@ -76,7 +75,7 @@ impl<
     L: CallCodec<Instruments = I>,
     D: PreparedCodec<Instruments = I>,
     X: SnapshotPrograms<Instruments = I> + Send + Sync,
-    I: instrumentation::Instruments,
+    I: Instruments,
 > ProgramCodecService<W, O, L, D, X, I>
 {
     /// Bind the dependencies once for all groups.
@@ -119,7 +118,7 @@ impl<
     /// Write [`CrossingKey`].
     fn enc_crossing_key(&self, encoded: &mut WireOwnedBytes, key: &CrossingKey) {
         self.wire.write_u32(encoded, WireU32(u32::from(key.column)));
-        let raw: &[u8] = key_bytes(&key.text).into();
+        let raw: &[u8] = partition::bytes(&key.text).into();
         self.wire.write_bytes(encoded, WireBytes(raw));
     }
 
@@ -607,7 +606,7 @@ impl<
     L: CallCodec<Instruments = I>,
     D: PreparedCodec<Instruments = I>,
     X: SnapshotPrograms<Instruments = I> + Send + Sync,
-    I: instrumentation::Instruments,
+    I: Instruments,
 > ProgramCodec for ProgramCodecService<W, O, L, D, X, I>
 {
     type Instruments = I;
@@ -616,7 +615,7 @@ impl<
 
     fn encode_programs_payload(
         &self,
-        programs: &ryo_programs::Programs,
+        programs: &Programs,
     ) -> Result<WireOwnedBytes, PackFrameFault> {
         // Snapshot extraction owns its own outcome. Only count wire encoding
         // after a persistable snapshot exists, including any ordinal failures.

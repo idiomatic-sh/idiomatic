@@ -1,9 +1,8 @@
 //! Project query rows subject to the caller's memory budget.
-
 use super::constants::EMPTY_PIPELINE_RESULT_MESSAGE;
 use super::errors::RowsError;
 use super::interface::RowsUseCase;
-use super::service::{finish_report, plurality_of, prepare_request};
+use super::service;
 use super::types::{RowsCount, RowsOutcome, RowsPoint, RowsProjection, RunReport, RunRequest};
 use crate::application::pipeline::interface::PipelineServicePort;
 use crate::application::pipeline::types::Port;
@@ -57,8 +56,8 @@ impl<P: PipelineServicePort, M: MemoryOutboundPort, H: QueryHeadingsOutboundPort
             return Err(RowsError::PathNotText { path: request.root });
         }
 
-        let plurality = plurality_of(&request.queries);
-        let planned = prepare_request(&self.projection, &request, plurality)?;
+        let plurality = service::plurality_of(&request.queries);
+        let planned = service::prepare_request(&self.projection, &request, plurality)?;
 
         let mem_point = PointName::from(RowsPoint::Memory);
         let mem_start = self.projection.instruments.enter(mem_point);
@@ -85,7 +84,7 @@ impl<P: PipelineServicePort, M: MemoryOutboundPort, H: QueryHeadingsOutboundPort
         let report = first.map_err(|err| RowsError::from_pipeline(err, plurality))?;
         checked.publish_gate?;
 
-        Ok(finish_report(
+        Ok(service::finish_report(
             &self.projection,
             &planned.heading_names,
             report,

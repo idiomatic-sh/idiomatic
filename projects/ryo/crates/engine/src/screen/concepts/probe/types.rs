@@ -1,7 +1,7 @@
 //! Pattern inputs and decisions for witness probes.
-
 use crate::screen::concepts::compile::types::{PatternSlot, Polarity};
 use crate::screen::types::{ParseRecovery, Verdict};
+use ryo_relations::catalog::types::Relation;
 
 /// Outcome of pre-witness row-guard checks for a single binding.
 pub(crate) enum GuardDecision {
@@ -14,7 +14,7 @@ pub(crate) enum GuardDecision {
 /// Pre-fetched file guard snapshot hoisted once per checks pass.
 pub(crate) struct GuardContext<'a> {
     /// Relations currently recorded as partial in this file.
-    pub(crate) partials: &'a [ryo_relations::catalog::types::Relation],
+    pub(crate) partials: &'a [Relation],
     /// Parse recovery state of this file.
     pub(crate) parse: ParseRecovery,
 }

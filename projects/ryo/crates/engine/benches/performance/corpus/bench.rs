@@ -1,12 +1,13 @@
 //! engine's corpus workload.
-
-use ryo_language::{KindBits, NameText, Offset};
-use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
-use ryo_replay::{Capture, OperationId, OracleChecks, ReplayError};
-use ryo_table::table::{
-    schema::Shape,
-    types::{ColumnName, ShapeColumn},
-};
+use core::fmt::Display;
+use core::str::{FromStr, Split};
+use ryo_language::{FieldCode, KindBits, NameText, Offset, TreeRead};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::Relation;
+use ryo_replay::{Capture, Counterexample, OperationId, OracleChecks, ReplayError};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{ColumnName, ShapeColumn};
 use ryo_tree::tree_read::types::{DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, TreeImpact};
 
 /// One preorder tree event `(tag, kind, start, end, text)` decoded from `RYOENG01`.
@@ -58,10 +59,10 @@ fn decode_hex(hex: &str) -> Result<Vec<u8>, ReplayError> {
 }
 
 /// Parses one integer field from `parts`.
-fn next_int<T>(parts: &mut core::str::Split<'_, char>) -> Result<T, ReplayError>
+fn next_int<T>(parts: &mut Split<'_, char>) -> Result<T, ReplayError>
 where
-    T: core::str::FromStr,
-    T::Err: core::fmt::Display,
+    T: FromStr,
+    T::Err: Display,
 {
     parts
         .next()
@@ -157,7 +158,7 @@ pub(crate) fn check_all(checks: &mut OracleChecks, names: &[&str], exp: &[u64], 
 }
 
 /// Writes one corpus file's preorder events into `writer`.
-pub(crate) fn write_file_tree(writer: &mut impl ryo_language::TreeRead, events: &[TreeEvent]) {
+pub(crate) fn write_file_tree(writer: &mut impl TreeRead, events: &[TreeEvent]) {
     let meta = DiagnosticMetadata {
         phase: DiagnosticPhase::Parse,
         impact: TreeImpact::Incomplete,
@@ -170,11 +171,11 @@ pub(crate) fn write_file_tree(writer: &mut impl ryo_language::TreeRead, events: 
             Offset::from(*end),
         );
         match *tag {
-            0 => writer.enter_node(kb, ryo_language::FieldCode::NO_FIELD, st),
-            1 => writer.token(kb, ryo_language::FieldCode::NO_FIELD, st, en),
+            0 => writer.enter_node(kb, FieldCode::NO_FIELD, st),
+            1 => writer.token(kb, FieldCode::NO_FIELD, st, en),
             2 => writer.decoded_token(
                 kb,
-                ryo_language::FieldCode::NO_FIELD,
+                FieldCode::NO_FIELD,
                 st,
                 en,
                 NameText::from(text.as_str()),
@@ -238,12 +239,10 @@ pub(crate) struct ProjectionAnswers<T, const N: usize> {
     pub(crate) rows: Vec<(String, T)>,
 }
 
-impl<Owner: ?Sized, T, const N: usize> ryo_replay::Counterexample<Owner>
-    for ProjectionAnswers<T, N>
-{
+impl<Owner: ?Sized, T, const N: usize> Counterexample<Owner> for ProjectionAnswers<T, N> {
     fn change(&mut self) -> Result<(), ReplayError> {
         // Change a path without touching its cells, the row count or any totals.
-        ryo_replay::Counterexample::<Owner>::change(&mut self.rows)
+        Counterexample::<Owner>::change(&mut self.rows)
     }
 }
 

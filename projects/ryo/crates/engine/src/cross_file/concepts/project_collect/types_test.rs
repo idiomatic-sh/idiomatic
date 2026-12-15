@@ -1,13 +1,16 @@
 //! Unit tests for `ProjectRowCollector` staging rows and partials.
-
 use super::types::{ProjectRowCollector, RawWord, RowWidth};
-use ryo_relations::{
-    catalog::types::FilesystemFileRow,
-    catalog::types::Relation,
-    cells::types::FileId,
-    row_writer::interface::Rows as _,
-    row_writer::types::{Missing, ReportText},
-};
+use instrumentation::recording::Recorder;
+use ryo_language::ProjectFileRows;
+use ryo_relations::catalog::types::{FilesystemFileRow, Relation, SourceDependencyRow};
+use ryo_relations::cells::service::RowEncoder;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::form::interface::ProjectRows as _;
+use ryo_relations::form::service::FormService;
+use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::row_writer::service::RowWriterService;
+use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_table::table::types::ByteSpan;
 
 #[test]
 fn project_row_collector_stages_rows_and_partials() {
@@ -15,12 +18,12 @@ fn project_row_collector_stages_rows_and_partials() {
     collector.write(FilesystemFileRow {
         path: FileId::from(3_u32),
     });
-    <ProjectRowCollector as ryo_relations::row_writer::interface::Rows<FilesystemFileRow>>::partial(
+    <ProjectRowCollector as Rows<FilesystemFileRow>>::partial(
         &mut collector,
         ReportText::from("incomplete"),
         Missing::Any,
     );
-    <ProjectRowCollector as ryo_relations::row_writer::interface::Rows<FilesystemFileRow>>::partial_at(
+    <ProjectRowCollector as Rows<FilesystemFileRow>>::partial_at(
         &mut collector,
         FileId::from(1_u32),
         ReportText::from("file partial"),
@@ -38,28 +41,23 @@ fn project_row_collector_stages_rows_and_partials() {
 
 #[test]
 fn draining_typed_project_rows_preserves_words_and_partial_scope() {
-    use ryo_language::ProjectFileRows;
-    use ryo_relations::catalog::types::SourceDependencyRow;
-    use ryo_relations::cells::service::RowEncoder;
-    use ryo_relations::form::interface::ProjectRows as _;
-    use ryo_relations::form::service::FormService;
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let projector = FormService::new(
         RowEncoder::new(kit.clone()),
-        ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
+        RowWriterService::new(kit.clone()),
         kit.clone(),
     );
     let mut staged = ProjectFileRows::new();
     staged.write(SourceDependencyRow {
         source: 3_u32.into(),
         target: 7_u32.into(),
-        span: ryo_table::table::types::ByteSpan {
+        span: ByteSpan {
             start: 2_u32.into(),
             end: 11_u32.into(),
         },
         written: 97_u32.into(),
     });
-    <ProjectFileRows as ryo_relations::row_writer::interface::Rows<SourceDependencyRow>>::partial_at(
+    <ProjectFileRows as Rows<SourceDependencyRow>>::partial_at(
         &mut staged,
         FileId::from(3),
         "short".into(),

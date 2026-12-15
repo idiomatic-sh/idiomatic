@@ -1,12 +1,13 @@
 //! Replay the `memory` outbound port adapter across all four corpora.
-
-use crate::outbound::corpus::memory::{expected_lines, load_corpus, matches_rows};
+use crate::outbound::corpus::memory;
 use instrumentation::Instruments;
 use ryo_query::outbound::memory::errors::MemoryError;
-use ryo_query::outbound::memory::factory::sysinfo as sysinfo_memory;
+use ryo_query::outbound::memory::factory as memory_factory;
 use ryo_query::outbound::memory::interface::MemoryOutboundPort as _;
 use ryo_query::outbound::memory::types::{BudgetBasisPoints, MemoryBudget, MemoryBytes};
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_replay::{
+    Capture, Counterexample, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError,
+};
 use std::marker::PhantomData;
 
 /// Prepared state for [`MemoryReplay`].
@@ -36,10 +37,10 @@ where
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
+        let fixture = memory::load_corpus(capture)?;
         let bps = u16::try_from(5000_usize.saturating_add(fixture.files.len().saturating_mul(100)))
             .map_err(|err| ReplayError::new(err.to_string()))?;
-        let expected = expected_lines(capture, "query.memory\t")?;
+        let expected = memory::expected_lines(capture, "query.memory\t")?;
         Ok(Preparation {
             prepared: MemoryState {
                 policy: MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(bps)),
@@ -50,7 +51,7 @@ where
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let adapter = sysinfo_memory(state.policy, state.kit.clone());
+        let adapter = memory_factory::sysinfo(state.policy, state.kit.clone());
         let budget = adapter
             .budget()
             .map_err(|err| ReplayError::new(err.to_string()))?;
@@ -74,7 +75,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "query.memory summary", expected, &rows),
+            Ok(rows) => memory::matches_rows(checks, "query.memory summary", expected, &rows),
             Err(err) => checks.check("query.memory summary", Err(err)),
         }
     }
@@ -83,9 +84,7 @@ where
 /// One budget request without the separate process probe.
 pub(crate) struct ExactBudgetReplay<const UNBOUNDED: bool>;
 
-impl<const UNBOUNDED: bool> ryo_replay::Counterexample<ExactBudgetReplay<UNBOUNDED>>
-    for MemoryBytes
-{
+impl<const UNBOUNDED: bool> Counterexample<ExactBudgetReplay<UNBOUNDED>> for MemoryBytes {
     fn change(&mut self) -> Result<(), ReplayError> {
         self.0 ^= 1;
         Ok(())
@@ -110,7 +109,7 @@ impl<I: Instruments, const UNBOUNDED: bool> ReplayCase<I> for ExactBudgetReplay<
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         // The independent reference already records the exact aggregate byte count.
-        let rows = expected_lines(capture, "query.budget\t")?;
+        let rows = memory::expected_lines(capture, "query.budget\t")?;
         let [row] = rows.as_slice() else {
             return Err(ReplayError::new("expected one captured budget"));
         };
@@ -119,7 +118,7 @@ impl<I: Instruments, const UNBOUNDED: bool> ReplayCase<I> for ExactBudgetReplay<
             .find_map(|part| part.strip_prefix("bytes="))
             .and_then(|bytes| bytes.parse::<u64>().ok())
             .ok_or_else(|| ReplayError::new("missing budget byte count"))?;
-        let fixture = load_corpus(capture)?;
+        let fixture = memory::load_corpus(capture)?;
         let bytes: usize = fixture.files.iter().map(|file| file.bytes().len()).sum();
         Ok(Preparation {
             prepared: MemoryState {
@@ -137,7 +136,7 @@ impl<I: Instruments, const UNBOUNDED: bool> ReplayCase<I> for ExactBudgetReplay<
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        sysinfo_memory(state.policy, state.kit.clone()).budget()
+        memory_factory::sysinfo(state.policy, state.kit.clone()).budget()
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

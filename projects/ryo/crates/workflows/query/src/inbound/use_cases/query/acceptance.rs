@@ -1,14 +1,8 @@
 //! Cucumber acceptance steps for the `query` use case.
-
-use super::{
-    BddScanMode, Behavior, bdd_query_run, broken_query, given_request, line_count_query,
-    single_rule_map,
-};
+use super::{BddScanMode, Behavior};
 use cucumber::{given, then, when};
-use ryo_query::{
-    CacheError, Cell, QueryError, Refusal, Slot, SourceLanguage,
-    outbound::cache::types::{CacheDirectory, CacheFailure},
-};
+use ryo_query::outbound::cache::types::{CacheDirectory, CacheFailure};
+use ryo_query::{CacheError, Cell, EmittedRow, QueryError, Refusal, Slot, SourceLanguage};
 use ryo_relations::description::types::LanguageName;
 use ryo_ryoql::{Attribution, ByteOffset, QuerySpan, RefusalMessage, RefusedKind, RefusedQuery};
 use std::path::PathBuf;
@@ -16,8 +10,8 @@ use std::path::PathBuf;
 /// Sets up a query harness with two in-memory files.
 #[given(expr = "a query harness with two in-memory files")]
 fn two_files(world: &mut Behavior) {
-    let rules = single_rule_map("r1", line_count_query());
-    world.query_requests = vec![given_request(
+    let rules = super::single_rule_map("r1", super::line_count_query());
+    world.query_requests = vec![super::given_request(
         rules,
         vec![("a.txt", "hello"), ("b.txt", "world!")],
     )];
@@ -26,9 +20,9 @@ fn two_files(world: &mut Behavior) {
 /// Sets up a mixed batch with one valid request and one unknown source language request.
 #[given(expr = "a batch with one valid request and one unknown source language request")]
 fn mixed_batch(world: &mut Behavior) {
-    let rules = single_rule_map("r1", line_count_query());
-    let good = given_request(rules.clone(), vec![("a.txt", "hello")]);
-    let mut bad = given_request(rules, vec![("b.txt", "world")]);
+    let rules = super::single_rule_map("r1", super::line_count_query());
+    let good = super::given_request(rules.clone(), vec![("a.txt", "hello")]);
+    let mut bad = super::given_request(rules, vec![("b.txt", "world")]);
     bad.source_language = SourceLanguage::Named(LanguageName::from("missing".to_owned()));
     world.query_requests = vec![good, bad];
 }
@@ -36,8 +30,8 @@ fn mixed_batch(world: &mut Behavior) {
 /// Sets up a query harness with a broken rule and a spanned `RefusalOutboundPort`.
 #[given(expr = "a query harness with a broken rule and a spanned RefusalOutboundPort")]
 fn broken_rule_spanned(world: &mut Behavior) {
-    let rules = single_rule_map("bad", broken_query());
-    world.query_requests = vec![given_request(rules, vec![("a.txt", "abc")])];
+    let rules = super::single_rule_map("bad", super::broken_query());
+    world.query_requests = vec![super::given_request(rules, vec![("a.txt", "abc")])];
     world.spanned_refusal = Some(Refusal::Spanned(RefusedQuery {
         kind: RefusedKind::Syntax,
         message: RefusalMessage::from("syntax error".to_owned()),
@@ -52,12 +46,12 @@ fn broken_rule_spanned(world: &mut Behavior) {
 /// Primes a query harness with one completed cold run.
 #[given(expr = "a query harness primed with one completed cold run")]
 fn primed_cold_run(world: &mut Behavior) {
-    let rules = single_rule_map("r1", line_count_query());
-    world.query_requests = vec![given_request(
+    let rules = super::single_rule_map("r1", super::line_count_query());
+    world.query_requests = vec![super::given_request(
         rules,
         vec![("a.txt", "abc"), ("b.txt", "defgh")],
     )];
-    bdd_query_run(world);
+    super::bdd_query_run(world);
     assert!(
         matches!(world.query_results.first(), Some(Ok(_))),
         "cold priming run must succeed, got {:?}",
@@ -72,15 +66,15 @@ fn primed_cold_run(world: &mut Behavior) {
 /// Sets up a query harness with an empty given corpus.
 #[given(expr = "a query harness with an empty given corpus")]
 fn empty_given_corpus(world: &mut Behavior) {
-    let rules = single_rule_map("r1", line_count_query());
-    world.query_requests = vec![given_request(rules, Vec::new())];
+    let rules = super::single_rule_map("r1", super::line_count_query());
+    world.query_requests = vec![super::given_request(rules, Vec::new())];
 }
 
 /// Sets up a query harness configured to report syntax skips and partial unknowns.
 #[given(expr = "a query harness configured to report syntax skips and partial unknowns")]
 fn syntax_skips_harness(world: &mut Behavior) {
-    let rules = single_rule_map("r1", line_count_query());
-    world.query_requests = vec![given_request(
+    let rules = super::single_rule_map("r1", super::line_count_query());
+    world.query_requests = vec![super::given_request(
         rules,
         vec![("a.txt", "bad"), ("b.txt", "ok")],
     )];
@@ -90,8 +84,8 @@ fn syntax_skips_harness(world: &mut Behavior) {
 /// Sets up a query harness backed by an unreadable cache store.
 #[given(expr = "a query harness backed by an unreadable cache store")]
 fn unreadable_cache(world: &mut Behavior) {
-    let rules = single_rule_map("r1", line_count_query());
-    world.query_requests = vec![given_request(rules, vec![("a.txt", "abc")])];
+    let rules = super::single_rule_map("r1", super::line_count_query());
+    world.query_requests = vec![super::given_request(rules, vec![("a.txt", "abc")])];
     world.lookup_error = Some(CacheError::Unreadable {
         directory: CacheDirectory::from(PathBuf::from("/broken")),
         reason: CacheFailure::from("cache unreadable"),
@@ -101,13 +95,13 @@ fn unreadable_cache(world: &mut Behavior) {
 /// Sets up a query harness backed by an unavailable scheduler.
 #[given(expr = "a query harness backed by an unavailable scheduler")]
 fn unavailable_scheduler(world: &mut Behavior) {
-    let rules = single_rule_map("r1", line_count_query());
-    world.query_requests = vec![given_request(rules, vec![("a.txt", "abc")])];
+    let rules = super::single_rule_map("r1", super::line_count_query());
+    world.query_requests = vec![super::given_request(rules, vec![("a.txt", "abc")])];
     world.fail_scheduler = true;
 }
 
 /// Extracts numeric subject values from emitted rows in emitted order.
-fn emitted_numbers(rows: &[ryo_query::EmittedRow]) -> Vec<i64> {
+fn emitted_numbers(rows: &[EmittedRow]) -> Vec<i64> {
     rows.iter()
         .filter_map(|row| match row.subject {
             Slot::Value(Cell::Number(num)) => Some(i64::from(num)),
@@ -119,24 +113,24 @@ fn emitted_numbers(rows: &[ryo_query::EmittedRow]) -> Vec<i64> {
 /// Executes the staged batch through `QueryUseCase`.
 #[when(expr = "query runs the batch")]
 fn run_batch(world: &mut Behavior) {
-    bdd_query_run(world);
+    super::bdd_query_run(world);
 }
 
 /// Reruns the unchanged request on a fresh use case sharing the cache.
 #[when(expr = "query reruns the unchanged request on a fresh use case sharing the cache")]
 fn rerun_unchanged(world: &mut Behavior) {
-    bdd_query_run(world);
+    super::bdd_query_run(world);
 }
 
 /// Reruns the request after editing one file.
 #[when(expr = "query reruns after editing one file")]
 fn rerun_edited(world: &mut Behavior) {
-    let rules = single_rule_map("r1", line_count_query());
-    world.query_requests = vec![given_request(
+    let rules = super::single_rule_map("r1", super::line_count_query());
+    world.query_requests = vec![super::given_request(
         rules,
         vec![("a.txt", "abc"), ("b.txt", "defgh12345")],
     )];
-    bdd_query_run(world);
+    super::bdd_query_run(world);
 }
 
 /// Verifies the emitted row count and exact cell values of the first report.

@@ -1,15 +1,32 @@
 //! Benchmark inputs shared by the load and reporting replays.
-
 use crate::outbound::corpus::memory::InnerOff;
-use ryo_operators::{CompareService, KernelsService, OperatorCatalogService, PrepareService};
+use instrumentation::Instruments;
+use ryo_operators::worker::interface::WorkerServicePort as _;
+use ryo_operators::{
+    CompareService, FunctionItems, KernelsService, OperatorCatalogService, OperatorItems,
+    PrepareService, SnapshotServicePort,
+};
+use ryo_plan::lower::interface::{MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::LowerParts;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
+use ryo_plan::{
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    TextOpsService,
+};
+use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
+use ryo_programs::selection::types::LoadParts;
 use ryo_query::outbound::session_report::types::RoundTally;
 use ryo_relations::{CatalogService, TermsService};
 use ryo_replay::{Capture, ReplayError};
 use ryo_ryoql::ryo_ql_syntax::service::{RyoQlSyntaxEnv, RyoQlSyntaxService};
+use ryo_ryoql::{
+    ProgramIdentityService, ProgramLineService, ProgramTextService, QuerySyntaxService,
+    QueryTokensService,
+};
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
 use serde::Deserialize;
 
 /// The two counter fields captured before the historical reporter consumed the tally.
@@ -36,16 +53,13 @@ pub(crate) fn captured_round(capture: &Capture) -> Result<RoundTally, ReplayErro
 /// Real `RyoQlSyntaxEnv` for the captured program loader.
 struct ReplaySyntaxEnv;
 impl RyoQlSyntaxEnv for ReplaySyntaxEnv {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
+            QueryTokensService<Self::Instruments>,
             Self::Instruments,
         >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
     type Instruments = InnerOff;
@@ -61,8 +75,8 @@ struct ReplayLoadLowerEnv {
     instruments: InnerOff,
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for ReplayLoadLowerEnv {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl MergeSessionsServicePort for ReplayLoadLowerEnv {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -75,20 +89,17 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for ReplayLoadLowerEnv
 }
 
 /// Real loader shared by cache misses and the uncached corpus matrix.
-pub(crate) fn real_loader() -> impl ryo_programs::load::interface::LoadServicePort {
-    ryo_programs::factory::new(ryo_programs::selection::types::LoadParts {
+pub(crate) fn real_loader() -> impl LoadServicePort {
+    ryo_programs::factory::new(LoadParts {
         parse: ryo_ryoql::factory::new(
             RyoQlSyntaxService::<ReplaySyntaxEnv>::new(
-                ryo_ryoql::ProgramTextService::new(
-                    ryo_ryoql::ProgramLineService::new(
-                        ryo_ryoql::QuerySyntaxService::new(
-                            ryo_ryoql::QueryTokensService::new(InnerOff),
-                            InnerOff,
-                        ),
-                        ryo_ryoql::QueryTokensService::new(InnerOff),
+                ProgramTextService::new(
+                    ProgramLineService::new(
+                        QuerySyntaxService::new(QueryTokensService::new(InnerOff), InnerOff),
+                        QueryTokensService::new(InnerOff),
                         InnerOff,
                     ),
-                    ryo_ryoql::ProgramIdentityService::new(InnerOff),
+                    ProgramIdentityService::new(InnerOff),
                     InnerOff,
                 ),
                 InnerOff,
@@ -98,10 +109,7 @@ pub(crate) fn real_loader() -> impl ryo_programs::load::interface::LoadServicePo
         lower: ryo_plan::factory::new(LowerParts {
             sessions: ReplayLoadLowerEnv {
                 catalog: CatalogService,
-                operators: OperatorCatalogService::new(
-                    ryo_operators::OperatorItems::all(),
-                    InnerOff,
-                ),
+                operators: OperatorCatalogService::new(OperatorItems::all(), InnerOff),
                 instruments: InnerOff,
             },
             expand: {
@@ -109,17 +117,17 @@ pub(crate) fn real_loader() -> impl ryo_programs::load::interface::LoadServicePo
                 let parsers = ParsersService::new(arguments.clone(), InnerOff);
                 let text = TextOpsService::new(arguments.clone(), parsers.clone(), InnerOff);
                 let calls = OperatorsService::new(arguments.clone(), parsers, text, InnerOff);
-                ryo_plan::ExpansionService::new(
+                ExpansionService::new(
                     CatalogService,
-                    OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
+                    OperatorCatalogService::new(OperatorItems::all(), InnerOff),
                     arguments,
                     calls,
                     InnerOff,
                 )
             },
-            kind_check: ryo_plan::KindCheckService::new(
+            kind_check: KindCheckService::new(
                 CatalogService,
-                CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
+                CompareService::new(FunctionItems::all(), InnerOff),
                 InnerOff,
             ),
             typing: ryo_plan::factory::new((
@@ -134,8 +142,8 @@ pub(crate) fn real_loader() -> impl ryo_programs::load::interface::LoadServicePo
         .lower(),
         prepare: PrepareService::new(
             KernelsService::new(
-                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
-                CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
+                &OperatorCatalogService::new(OperatorItems::all(), InnerOff),
+                CompareService::new(FunctionItems::all(), InnerOff),
                 ryo_symbols::factory::new(InnerOff),
                 InnerOff,
             ),
@@ -152,15 +160,9 @@ pub(crate) fn real_loader() -> impl ryo_programs::load::interface::LoadServicePo
 
 /// Use the same worker configuration for the graph and both codec directions.
 pub(crate) fn plan_snapshots(
-    kit: impl instrumentation::Instruments,
-) -> impl ryo_operators::SnapshotServicePort + Clone + Send + Sync {
-    use ryo_operators::worker::interface::WorkerServicePort as _;
-    use ryo_table::table::interface::TableServicePort as _;
-    use ryo_tree::trees::interface::TreesServicePort as _;
-    let tables = ryo_table::factory::new(
-        kit.clone(),
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    );
+    kit: impl Instruments,
+) -> impl SnapshotServicePort + Clone + Send + Sync {
+    let tables = ryo_table::factory::new(kit.clone(), IndexSpare::default());
     let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
     ryo_operators::factory::new(kit, trees.lookup().clone()).snapshots()
 }

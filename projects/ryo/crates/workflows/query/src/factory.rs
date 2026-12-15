@@ -1,31 +1,26 @@
 //! Construct query sessions from the caller's dependencies.
-
-use crate::application::pipeline::{
-    self,
-    interface::{PipelineDomain, PipelineServicePort},
-    types::UnclaimedPolicy,
+use crate::application::pipeline;
+use crate::application::pipeline::interface::{
+    PipelineDomain, PipelineEnv as ExecutionEnv, PipelineInputs, PipelineServicePort,
 };
+use crate::application::pipeline::types::UnclaimedPolicy;
 use crate::domain::admit::service::AdmissionGroups;
-use crate::domain::answer_codec::{
-    concepts::key_inputs::service::ProjectHasher, service::ScopeHasher,
-};
-use crate::domain::decode::{concepts::batch_decode::service::SlotDecoder, service::RowProjector};
-use crate::domain::route::{concepts::engine_plan::service::ShardPlanner, service::OverlayMerger};
-use crate::inbound::use_cases::{
-    query::{
-        self,
-        interface::{QueryFactoryServicePort, QueryUseCase},
-        types::{PipelineEnv, PipelineParts},
-    },
-    rows::{
-        self,
-        interface::RowsUseCase,
-        types::{RowsEnv, RowsPorts},
-    },
-};
-use crate::{MemoryOutboundPort, QueryHeadingsOutboundPort, SchedulerOutboundPort};
+use crate::domain::answer_codec::concepts::key_inputs::service::ProjectHasher;
+use crate::domain::answer_codec::service::ScopeHasher;
+use crate::domain::decode::concepts::batch_decode::service::SlotDecoder;
+use crate::domain::decode::service::RowProjector;
+use crate::domain::route::concepts::engine_plan::service::ShardPlanner;
+use crate::domain::route::service::OverlayMerger;
+use crate::inbound::use_cases::query::interface::{QueryFactoryServicePort, QueryUseCase};
+use crate::inbound::use_cases::query::types::{PipelineEnv, PipelineParts};
+use crate::inbound::use_cases::rows::interface::RowsUseCase;
+use crate::inbound::use_cases::rows::types::{RowsEnv, RowsPorts};
+use crate::inbound::use_cases::{query, rows};
+use crate::{MemoryBytes, MemoryOutboundPort, QueryHeadingsOutboundPort, SchedulerOutboundPort};
 use instrumentation::Instruments;
-use ryo_engine::RowKeeping;
+use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::{CrossFileSpread, RowKeeping};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// Supply the dependencies for one workflow or pipeline.
 ///
@@ -65,7 +60,7 @@ impl<Inputs> QueryFactoryServicePort<Inputs> for Query<Inputs> {
             projects: ProjectHasher::new(parts.instruments.clone()),
             scopes: ScopeHasher::new(parts.instruments.clone()),
         };
-        let inputs = pipeline::interface::PipelineInputs::<PipelineParts<E>> {
+        let inputs = PipelineInputs::<PipelineParts<E>> {
             scan: parts.scan,
             cross_file: parts.cross_file,
             language: parts.language,
@@ -144,19 +139,19 @@ impl<Inputs> QueryFactoryServicePort<Inputs> for Query<Inputs> {
         rows::factory::new(pipeline, memory, headings, projector, instruments)
     }
 
-    fn budget<M, I>(self) -> impl ryo_engine::cross_file::interface::RuleBudgetServicePort
+    fn budget<M, I>(self) -> impl RuleBudgetServicePort
     where
         M: MemoryOutboundPort,
         I: Instruments,
-        Inputs: Into<(M, crate::MemoryBytes, I)>,
+        Inputs: Into<(M, MemoryBytes, I)>,
     {
         let (memory, limit, kit) = self.inputs.into();
         crate::application::budget::factory::new(memory, limit, kit)
     }
 
-    fn spread<T, S, I>(self) -> impl ryo_engine::CrossFileSpread<T>
+    fn spread<T, S, I>(self) -> impl CrossFileSpread<T>
     where
-        T: ryo_table::worker_tables::interface::WorkerTablesServicePort,
+        T: WorkerTablesServicePort,
         S: SchedulerOutboundPort,
         I: Instruments,
         Inputs: Into<(S, I)>,
@@ -180,7 +175,7 @@ impl<E: RowsEnv> PipelineEnv for RowsPorts<E> {
     type Instruments = E::Instruments;
 }
 
-impl<E: PipelineEnv> pipeline::interface::PipelineEnv for PipelineParts<E> {
+impl<E: PipelineEnv> ExecutionEnv for PipelineParts<E> {
     type CrossFile = E::CrossFile;
     type Scan = E::Scan;
     type Language = E::Language;

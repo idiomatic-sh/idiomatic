@@ -1,6 +1,6 @@
 //! Public answer word dictionary, row-keeping policy, emit descriptor, placement, and absent-word types.
-
-use core::fmt;
+use core::borrow::Borrow;
+use core::fmt::{Debug, Display, Formatter, Result as FmtResult};
 use core::marker::PhantomData;
 use rustc_hash::FxHashMap;
 use ryo_language::SourcePath;
@@ -8,10 +8,8 @@ use ryo_operators::{FileBuffers, PreparedProgram};
 use ryo_programs::BoundEmit;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::{
-    table::types::{ByteSpan, RowNumber},
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_table::table::types::{ByteSpan, RowNumber};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::locate::types::{Line, LineColumn};
 use std::sync::{Arc, RwLock, RwLockReadGuard};
 
@@ -58,8 +56,8 @@ impl AsRef<str> for AnswerText {
     }
 }
 
-impl fmt::Display for AnswerText {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for AnswerText {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.0)
     }
 }
@@ -84,7 +82,7 @@ impl From<&str> for StoredText {
     }
 }
 
-impl core::borrow::Borrow<str> for StoredText {
+impl Borrow<str> for StoredText {
     #[inline]
     fn borrow(&self) -> &str {
         self.0.as_ref()
@@ -197,11 +195,11 @@ where
     pub paths: &'a [SourcePath<'a>],
 }
 
-impl<S, L> fmt::Debug for PublishAnswers<'_, S, L>
+impl<S, L> Debug for PublishAnswers<'_, S, L>
 where
     S: Tables,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(PublishAnswers))
             .field(stringify!(emit), &self.emit)
             .field(stringify!(absent), &self.absent)

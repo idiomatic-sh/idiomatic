@@ -1,39 +1,39 @@
 //! Unit tests for `RuleDispatchService` and `flush_buffer_counts`.
-
 use super::interface::RuleDispatchServicePort as _;
-use super::service::{RuleDispatchService, flush_buffer_counts};
-use super::types::{PopulatedLayouts, QueuedFrontierKind, RuleDispatchState, RuleLoopContext};
-use crate::scan::concepts::answers::types::RowKeeping;
-use crate::scan::concepts::answers::types::{AbsentWord, AnswerPlace};
-use crate::scan::concepts::crossing_origins::types::CarriedBlock;
+use super::service;
+use super::service::{RuleDispatchService, carry_outcome};
+use super::types::{
+    PopulatedLayouts, QueuedFrontier, QueuedFrontierKind, RuleDispatchState, RuleLoopContext,
+};
+use crate::HostValue;
+use crate::scan::concepts::answers::types::{AbsentWord, AnswerPlace, RowKeeping};
+use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CrossingRegistry};
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::fact_access::types::NoFactSource;
 use crate::scan::concepts::file_inputs::types::WordSlice;
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_relations::types::{CatalogSnapshot, LanguageWalkSnapshot};
 use crate::scan::concepts::file_visit::interface::FileVisitServicePort;
-
-use crate::scan::concepts::file_visit::types::FrozenScan;
-use crate::scan::concepts::file_visit::types::{GroupKey, GroupWorkerState, PreparedGroup};
 use crate::scan::concepts::file_visit::types::{
-    ReleaseSchedule, ScanScratchCore, UpfrontRelationIndex,
+    FilePreparation, FrozenScan, GroupKey, GroupWorkerState, PreparedGroup, ReleaseSchedule,
+    ScanScratchCore, UpfrontRelationIndex,
 };
-use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::concepts::outcomes::types::{
-    BindingPlace, FileAnswers, OpenCounters, RuleAnswer, ScanCounters,
+    BindingPlace, FileAnswers, OpenCounters, PartialRead, RuleAnswer, ScanCounters,
 };
 use crate::scan::concepts::rule_eval::interface::{
     NodeFactoryServicePort, NodeWorkerServicePort, RuleEvalServicePort,
 };
 use crate::scan::concepts::rule_eval::service::RuleEvalService;
-use crate::scan::concepts::rule_eval::types::LentFile;
-use crate::scan::concepts::rule_eval::types::{LocalEmitRequest, MaterializedCut, NodeEvalContext};
-use crate::scan::errors::{BindingRefusal, FileRefusal};
+use crate::scan::concepts::rule_eval::types::{
+    LentFile, LocalEmitRequest, MaterializedCut, NodeEvalContext,
+};
+use crate::scan::errors::{BindingRefusal, FileRefusal, PartialCause};
 use crate::scan::service_test::fake_store::Store;
-use crate::scan::types::{BindingLayout, ScanBinding};
 use crate::scan::types::{
-    EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage, FileRead, JobRules,
-    ProjectNotes, RequestPlace, ScanFile, ScanInputs, SelectionNumber, SyntaxGate,
+    BindingLayout, EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage,
+    FileRead, JobRules, ProjectNotes, RequestPlace, ScanBinding, ScanFile, ScanInputs, ScanOutcome,
+    SelectionNumber, SyntaxGate,
 };
 use crate::screen::concepts::compile::types::{
     BindingWitnessPlan, DOMAIN_EMPTY, NEED_EMPTY, RootCertificate, RootIndex,
@@ -51,39 +51,40 @@ use ryo_language::{
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    ColumnSet, LogicalNode, OperatorCall, PlanInput, PlanInputList, Prepare as _, PrepareService,
-    StepNumber, StepScope, SubjectScope,
+    ColumnSet, FileBuffers, HostedNumber, LogicalNode, OperatorCall, OperatorFault, PlanInput,
+    PlanInputList, PlanInputs, PlanNodeId, Prepare as _, PrepareService, PreparedProgram,
+    Resources, RuleOrdinal, Run, StepCount, StepNumber, StepScope, SubjectScope,
 };
-use ryo_operators::{
-    FileBuffers, HostedNumber, OperatorFault, PlanInputs, PlanNodeId, PreparedProgram, Resources,
-    RuleOrdinal, Run, StepCount,
+use ryo_plan::lower::types::{BindingNumber, BindingSlice, StepNodes};
+use ryo_plan::partition::types::{Crossing, CrossingBound, Cut, RuleCut};
+use ryo_programs::bind::interface::BindServicePort;
+use ryo_programs::{
+    BindEntry, BindRequest, BoundCrossing, BoundEmit, BoundPrograms, BoundRule, Programs, RuleReads,
 };
-use ryo_plan::lower::types::BindingNumber;
-use ryo_plan::{
-    lower::types::BindingSlice,
-    partition::types::{Crossing, CrossingBound, Cut, RuleCut},
-};
-use ryo_programs::{BindEntry, BoundCrossing, BoundEmit, BoundRule, RuleReads};
-use ryo_programs::{BindRequest, BoundPrograms, Programs, bind::interface::BindServicePort};
-use ryo_relations::{
-    CatalogService, TermsService, cells::types::FileId, description::types::LanguageName,
-};
-use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::LanguageName;
+use ryo_relations::row_writer::types::Missing;
+use ryo_relations::{CatalogService, TermsService};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextLookup};
+use ryo_table::pack_tables::interface::PackTablesServicePort;
 use ryo_table::table::interface::TableServicePort as _;
-use ryo_tree::trees::interface::TreesServicePort as _;
-
-use ryo_table::table::{
-    schema::ColumnNumber,
-    types::{ByteSpan, CellKind, CellWord, ColumnName, ShapeColumn},
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    ByteSpan, CellKind, CellWord, ColumnName, Count, Position, ShapeColumn,
 };
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{
-    table::{schema::Shape, types::Count},
-    tables::types::WorkerShare,
-};
-use ryo_tree::tree_read::types::Presence;
+use ryo_table::tables::types::WorkerShare;
+use ryo_tree::locate::interface::LocateServicePort;
+use ryo_tree::tree_read::types::{FileColumns, Presence};
+use ryo_tree::trees::interface::TreesServicePort as _;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::iter::Empty;
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 type TestStore = Store;
 
@@ -95,11 +96,9 @@ impl HostTables for EmptyHost {
     fn columns(
         &self,
         _: HostedNumber,
-    ) -> Result<
-        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
-        FileRefusal,
-    > {
-        Ok(std::iter::empty::<std::iter::Empty<crate::HostValue<'_>>>())
+    ) -> Result<impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'_>>>, FileRefusal>
+    {
+        Ok(std::iter::empty::<Empty<HostValue<'_>>>())
     }
 }
 
@@ -109,11 +108,11 @@ impl BindServicePort for EmptyBind {
         &self,
         _programs: &Programs,
         _request: BindRequest<'_>,
-        _words: &mut ryo_symbols::intern::types::Dictionary,
+        _words: &mut Dictionary,
     ) -> BoundPrograms {
         ryo_programs::bound_programs(
             PreparedProgram::default(),
-            ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
+            StepNodes::from(BTreeMap::new()),
             Vec::new(),
             Vec::new(),
         )
@@ -129,7 +128,7 @@ impl Screen for EmptyScreen {
         _bound: &BoundPrograms,
         _admitted: &[RuleOrdinal],
         _target: ScreenTarget<'_>,
-        _words: &mut ryo_symbols::intern::types::Dictionary,
+        _words: &mut Dictionary,
     ) -> Screens {
         Screens::empty()
     }
@@ -157,7 +156,7 @@ impl Screen for EmptyScreen {
     }
 }
 
-struct InterruptRunner<'a, Prefix>(&'a std::sync::atomic::AtomicU32, Prefix);
+struct InterruptRunner<'a, Prefix>(&'a AtomicU32, Prefix);
 impl<Prefix: PrefixServicePort> Run<TestStore> for InterruptRunner<'_, Prefix> {
     type Prefix = Prefix;
     fn prefix(&self) -> &Self::Prefix {
@@ -171,7 +170,7 @@ impl<Prefix: PrefixServicePort> Run<TestStore> for InterruptRunner<'_, Prefix> {
         _inputs: &mut impl PlanInputs<TestStore>,
         _resources: &mut impl Resources,
     ) -> Result<(), OperatorFault> {
-        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let _previous = self.0.fetch_add(1, Ordering::Relaxed);
         Err(OperatorFault::Interrupted)
     }
     fn as_of_excluding(
@@ -236,15 +235,14 @@ fn flush_buffer_counts_accumulates_without_overwriting_prior_totals() {
         nodes_made: StepCount::from(3_u64),
         ..ScanCounters::default()
     };
-    flush_buffer_counts(&buffers, &mut counters);
+    service::flush_buffer_counts(&buffers, &mut counters);
     assert_eq!(counters.step_runs, StepCount::from(5_u64));
     assert_eq!(counters.nodes_made, StepCount::from(3_u64));
 }
 
-fn dispatch_visit()
--> impl FileVisitServicePort<Store, Locate = impl ryo_tree::locate::interface::LocateServicePort> {
+fn dispatch_visit() -> impl FileVisitServicePort<Store, Locate = impl LocateServicePort> {
     crate::scan::concepts::file_visit::factory::new(
-        crate::scan::concepts::file_visit::types::FilePreparation {
+        FilePreparation {
             stores: Store::default(),
             bind: EmptyBind,
             prepare_screens: EmptyScreen,
@@ -323,7 +321,7 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
         populated: &populated,
         group_named: &group_named,
     };
-    let calls = std::sync::atomic::AtomicU32::new(0);
+    let calls = AtomicU32::new(0);
     let trees = crate::scan::service_test::fake_store::trees(Off);
     let nodes = RuleEvalService::new(
         InterruptRunner(
@@ -337,7 +335,7 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
         Off,
     );
     let (findings, counters, frontiers) = run_turns(nodes, &loop_ctx, &mut core);
-    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
     assert_eq!(findings.rules.len(), 3_usize);
     assert_eq!(findings.rules[0].binding, init_place);
     assert_eq!(findings.rules[1].binding, cut_place);
@@ -359,12 +357,10 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
 
 #[test]
 fn carry_outcome_for_complete_partial_and_refused_frontiers() {
-    use super::service::carry_outcome;
-    use crate::scan::types::ScanOutcome;
     let partials = [PartialRead::catalog(
-        ryo_relations::catalog::types::Relation::Function,
-        crate::scan::errors::PartialCause::from("missing".to_owned()),
-        ryo_relations::row_writer::types::Missing::Any,
+        Relation::Function,
+        PartialCause::from("missing".to_owned()),
+        Missing::Any,
     )];
     assert_eq!(carry_outcome(None, &[]), ScanOutcome::Complete);
     assert_eq!(carry_outcome(None, &partials), ScanOutcome::Partial);
@@ -375,13 +371,11 @@ fn carry_outcome_for_complete_partial_and_refused_frontiers() {
 }
 
 /// A second node factory that records the requested operation without running an operator.
-struct RefusingNodes<'a, D, Prefix>(&'a std::cell::RefCell<Vec<&'static str>>, D, Prefix);
-struct RefusingWorker<'a>(&'a std::cell::RefCell<Vec<&'static str>>);
+struct RefusingNodes<'a, D, Prefix>(&'a RefCell<Vec<&'static str>>, D, Prefix);
+struct RefusingWorker<'a>(&'a RefCell<Vec<&'static str>>);
 
-impl<
-    Prefix: PrefixServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-> NodeFactoryServicePort<TestStore, Off> for RefusingNodes<'_, D, Prefix>
+impl<Prefix: PrefixServicePort, D: InternServicePort<Instruments = Off>>
+    NodeFactoryServicePort<TestStore, Off> for RefusingNodes<'_, D, Prefix>
 {
     type Prefix = Prefix;
     fn prefix(&self) -> &Self::Prefix {
@@ -389,17 +383,13 @@ impl<
     }
     fn child_rows<'a>(
         &self,
-        _: &'a ryo_tree::tree_read::types::FileColumns,
-        _: ryo_table::table::types::Position,
-    ) -> impl Iterator<Item = ryo_table::table::types::Position> + 'a {
+        _: &'a FileColumns,
+        _: Position,
+    ) -> impl Iterator<Item = Position> + 'a {
         self.0.borrow_mut().push("child_rows");
         std::iter::empty()
     }
-    fn find_word(
-        &self,
-        words: &ryo_symbols::intern::types::Dictionary,
-        key: ryo_symbols::lookup::types::TextBytes<'_>,
-    ) -> ryo_symbols::lookup::types::TextLookup {
+    fn find_word(&self, words: &Dictionary, key: TextBytes<'_>) -> TextLookup {
         self.1.find(words, key)
     }
     type Worker<'a, 'f, F, Loc>
@@ -411,14 +401,8 @@ impl<
         'f: 'a;
 }
 
-impl<
-    'a,
-    'f,
-    F: FactAccess,
-    Loc,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    Prefix: PrefixServicePort,
-> NodeWorkerServicePort<'a, 'f, RefusingNodes<'_, D, Prefix>, TestStore, F, Loc, Off>
+impl<'a, 'f, F: FactAccess, Loc, D: InternServicePort<Instruments = Off>, Prefix: PrefixServicePort>
+    NodeWorkerServicePort<'a, 'f, RefusingNodes<'_, D, Prefix>, TestStore, F, Loc, Off>
     for RefusingWorker<'a>
 {
     fn new(
@@ -439,14 +423,8 @@ impl RuleEvalServicePort<TestStore> for RefusingWorker<'_> {
         self,
         node: PlanNodeId,
         partials: &mut Vec<PartialRead>,
-    ) -> Result<
-        Option<
-            MaterializedCut<
-                <TestStore as ryo_table::pack_tables::interface::PackTablesServicePort>::Table,
-            >,
-        >,
-        FileRefusal,
-    > {
+    ) -> Result<Option<MaterializedCut<<TestStore as PackTablesServicePort>::Table>>, FileRefusal>
+    {
         assert_eq!(node, PlanNodeId::from(0_u32));
         assert_eq!(partials.len(), 0);
         self.0.borrow_mut().push("cut");
@@ -486,8 +464,7 @@ fn dispatch_program(local: BindingNumber, split: BindingNumber) -> BoundPrograms
         ryo_symbols::factory::new(Off),
         Off,
     );
-    let mut dict = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let plan = prepare
         .prepare(&logical, &[], &mut dict)
         .expect("base operator");
@@ -524,10 +501,7 @@ fn dispatch_program(local: BindingNumber, split: BindingNumber) -> BoundPrograms
     };
     ryo_programs::bound_programs(
         plan,
-        ryo_plan::lower::types::StepNodes::from(BTreeMap::from([
-            (local, vec![node]),
-            (split, vec![node]),
-        ])),
+        StepNodes::from(BTreeMap::from([(local, vec![node]), (split, vec![node])])),
         vec![ryo_programs::InputSource::Named(
             ryo_relations::description::types::RelationName::from("input".to_owned()),
         )],
@@ -547,7 +521,7 @@ fn dispatch_group() -> PreparedGroup {
     let local = BindingNumber(Count::from(0_usize));
     let split = BindingNumber(Count::from(1_usize));
     let bound = dispatch_program(local, split);
-    let mut crossings = crate::scan::concepts::crossing_origins::types::CrossingRegistry::default();
+    let mut crossings = CrossingRegistry::default();
     crossings.register_binding(&bound, split);
     let mut screens = Screens::empty();
     screens.program.roots.push(NEED_EMPTY);
@@ -572,7 +546,7 @@ fn dispatch_group() -> PreparedGroup {
     PreparedGroup {
         bound,
         screens,
-        dictionary: ryo_symbols::lookup::types::FrozenDictionary::default(),
+        dictionary: FrozenDictionary::default(),
         absent: AbsentWord::Missing,
         reserved_ids: Box::new([]),
         reserved: crate::scan::service_test::fake_store::table(Off)
@@ -599,11 +573,7 @@ fn dispatch_group() -> PreparedGroup {
 
 fn dispatch_turns(
     nodes: impl NodeFactoryServicePort<TestStore, Off>,
-) -> (
-    FileAnswers<TestStore>,
-    ScanCounters,
-    Vec<super::types::QueuedFrontier>,
-) {
+) -> (FileAnswers<TestStore>, ScanCounters, Vec<QueuedFrontier>) {
     let visit = dispatch_visit();
     let bindings = [0_u32, 1].map(|n| ScanBinding {
         load: Count::from(0_usize),
@@ -677,17 +647,8 @@ fn dispatch_turns(
 fn run_turns(
     nodes: impl NodeFactoryServicePort<TestStore, Off>,
     loop_ctx: &RuleLoopContext<'_, TestStore, (), DummyObserve>,
-    core: &mut ScanScratchCore<
-        '_,
-        TestStore,
-        impl ryo_tree::locate::interface::LocateServicePort,
-        EmptyHost,
-    >,
-) -> (
-    FileAnswers<TestStore>,
-    ScanCounters,
-    Vec<super::types::QueuedFrontier>,
-) {
+    core: &mut ScanScratchCore<'_, TestStore, impl LocateServicePort, EmptyHost>,
+) -> (FileAnswers<TestStore>, ScanCounters, Vec<QueuedFrontier>) {
     let dispatch = RuleDispatchService::new(nodes, Off);
     let mut lent: Option<LentFile<'_, NoFactSource>> = None;
     let mut frontiers = Vec::new();
@@ -749,7 +710,7 @@ fn check_dispatch(nodes: impl NodeFactoryServicePort<TestStore, Off>) {
 
 #[test]
 fn screened_rules_bypass_both_node_factories_and_each_outcome_is_counted_once() {
-    let calls = std::sync::atomic::AtomicU32::new(0);
+    let calls = AtomicU32::new(0);
     let trees = crate::scan::service_test::fake_store::trees(Off);
     check_dispatch(RuleEvalService::new(
         InterruptRunner(
@@ -762,8 +723,8 @@ fn screened_rules_bypass_both_node_factories_and_each_outcome_is_counted_once() 
         trees.lookup().clone(),
         Off,
     ));
-    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
-    let recorded = std::cell::RefCell::default();
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    let recorded = RefCell::default();
     check_dispatch(RefusingNodes(
         &recorded,
         ryo_symbols::factory::new(Off),

@@ -1,27 +1,20 @@
 //! Replay the production adapter through validation with only its own clock selected.
 use super::{Adapter, AdapterInput};
-use crate::inbound::use_cases::validate::{
-    CorpusLanguage, RuleAnswers, check_service, lower_service, matches_rows,
-};
+use crate::inbound::use_cases::validate;
+use crate::inbound::use_cases::validate::{CorpusLanguage, RuleAnswers};
 use instrumentation::Off;
 use ryo_operators::LogicalProgram;
-use ryo_plan::lower::{
-    errors::PlanError,
-    interface::LowerServicePort,
-    types::{JudgedQuery, LowerRequest, Plan, StepNodes, WorkerRule},
-};
-use ryo_relations::description::types::KindVocabularies;
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::{JudgedQuery, LowerRequest, Plan, StepNodes, UnknownKind, WorkerRule};
+use ryo_relations::description::types::{KindVocabularies, KindWord};
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
-use ryo_ryoql::CheckedQuery;
-use ryo_validate::inbound::use_cases::validate::{
-    errors::ValidateError, interface::ValidateUseCase as _, types::ValidateReport,
-};
-
-use ryo_plan::lower::types::UnknownKind;
-use ryo_relations::description::types::KindWord;
-use ryo_ryoql::Attribution;
+use ryo_ryoql::{Attribution, CheckedQuery};
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
+use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
+use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
 
 /// Force the production locate branch in the untimed attribution probe.
 struct LocateProbe<L> {
@@ -102,9 +95,9 @@ impl<const SINGLE: bool, L: LowerServicePort + 'static> ReplayCase<RecordingKit,
             .cloned()
             .unwrap_or_else(|| KindWord::from(String::from("missing_kind")));
         let probe = ryo_validate::factory::new(
-            check_service(),
+            validate::check_service(),
             LocateProbe {
-                inner: lower_service(),
+                inner: validate::lower_service(),
                 word,
             },
             CorpusLanguage::new(inputs.kinds.clone(), &[]),
@@ -159,6 +152,6 @@ impl<const SINGLE: bool, L: LowerServicePort + 'static> ReplayCase<RecordingKit,
                 "CHECK\t{rule_id}\trelations={relations}\toperators={operators}\tlocated={located}"
             ));
         }
-        matches_rows(checks, "check-summary-and-locate", &expected.rows, &found);
+        validate::matches_rows(checks, "check-summary-and-locate", &expected.rows, &found);
     }
 }

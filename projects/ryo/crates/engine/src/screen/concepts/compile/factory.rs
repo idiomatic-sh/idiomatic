@@ -1,9 +1,11 @@
 //! Construct the component behind its contract.
 use super::interface::CompileServicePort;
+use super::service::CompileService;
 use crate::screen::concepts::exact::interface::RelationFactsServicePort;
 use crate::screen::concepts::patterns::interface::PatternsServicePort;
 use instrumentation::Instruments;
 use ryo_relations::description::interface::Description;
+
 /// Bind the supplied collaborators to the screening scope.
 pub(crate) fn new<C, A, Desc, I>(
     patterns: C,
@@ -17,5 +19,5 @@ where
     Desc: Description + Send + Sync,
     I: Instruments,
 {
-    super::service::CompileService::new(patterns, exact, description, instruments)
+    CompileService::new(patterns, exact, description, instruments)
 }

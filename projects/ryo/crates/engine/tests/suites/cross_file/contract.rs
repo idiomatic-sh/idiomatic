@@ -1,43 +1,45 @@
 //! Public contract tests for `CrossFileService`: scan handovers, deterministic renumbering, populations, budgets, memo, and points.
-
-use crate::cross_file_fixture::{SelectiveBudget, TwoShardSpread, scan_file_into_handover};
-use crate::program_builder::{
-    base, build_programs, catalog_plan_relation, catalog_shape, project_planned_rule,
-};
-use crate::project_fixture::{DemoLanguagePort, cross_file_service};
+use crate::cross_file_fixture::{SelectiveBudget, TwoShardSpread};
+use crate::fake_store::Store;
+use crate::program_builder::base;
+use crate::project_fixture::DemoLanguagePort;
 use crate::recorder::PointLog;
-use crate::rule_builder::{build_mixed_programs, project_cols, split_planned_rule};
-use crate::scan_builder::{DemoHost, assert_rows, make_scan_binding};
+use crate::rule_builder::project_cols;
+use crate::scan_builder::DemoHost;
 use crate::subject::{
     AnswerWord, BindingPlace, ClosedPopulations, ClosedRule, CrossFileAnswers, CrossFileError,
-    CrossFileRequest, CrossFileRun, CrossFileServicePort as _, FileBytes, FileRefusal, Handovers,
+    CrossFileRequest, CrossFileRun, CrossFileServicePort, FileBytes, FileRefusal, Handovers,
     ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot, RequestFile, RequestPlace,
-    RowKeeping, RuleAnswer, SerialSpread,
+    RowKeeping, RuleAnswer, ScanBinding, SerialSpread,
 };
 use crate::walk_fixture::DemoFileProject;
+use crate::{
+    cross_file_fixture as cross, program_builder as plan, project_fixture as project,
+    rule_builder as rule, scan_builder as file,
+};
+use core::fmt::Debug;
 use instrumentation::Off;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_language::{
-    FilePath, GivenProjectInventory, ProjectSearchScope, RootPath, SourcePath, ToolMessage,
+    FilePath, GivenProjectInventory, ProjectSearchScope, RootPath, SourcePath,
+    ToolMessage as Message,
 };
 use ryo_operators::RuleOrdinal;
-use ryo_relations::{catalog::types::Relation, cells::types::FileId};
-use ryo_table::{
-    pack_tables::interface::PackTablesServicePort as PackTables,
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::ColumnNumber,
-        types::{Count, RowCount, RowNumber},
-    },
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_programs::Programs;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{Count, RowCount, RowNumber};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 
 fn extract_file_name_pairs<S>(ans: &CrossFileAnswers<S>) -> Vec<(AnswerWord, AnswerWord)>
 where
     S: Tables,
-    S::Packed: core::fmt::Debug,
+    S::Packed: Debug,
 {
     let RuleAnswer::Rows { rows, words, .. } = &ans.rules[0].answer else {
         panic!("expected 2 cross-file rows, got {:?}", ans.rules[0].answer);
@@ -74,9 +76,9 @@ fn assert_cross_file_points(log: &PointLog) {
     }
 }
 
-fn build_split_programs() -> ryo_programs::Programs {
-    let fn_shape = catalog_shape(Relation::Function);
-    let split_rule = split_planned_rule(
+fn build_split_programs() -> Programs {
+    let fn_shape = plan::catalog_shape(Relation::Function);
+    let split_rule = rule::split_planned_rule(
         0_u32,
         vec![
             base(0_u32),
@@ -90,8 +92,8 @@ fn build_split_programs() -> ryo_programs::Programs {
         0_u32,
         &["span"],
     );
-    build_mixed_programs(
-        &[catalog_plan_relation(Relation::Function)],
+    rule::build_mixed_programs(
+        &[plan::catalog_plan_relation(Relation::Function)],
         &[split_rule],
         &KIND_NAMES,
     )
@@ -100,7 +102,7 @@ fn build_split_programs() -> ryo_programs::Programs {
 #[test]
 fn one_recorder_observes_the_scan_tree_dictionary_and_handover() {
     let log = PointLog::default();
-    let service = cross_file_service(
+    let service = project::cross_file_service(
         DemoLanguagePort::healthy(),
         SerialSpread::new(log.clone()),
         ryo_engine::factory::new(log.clone()).budget(),
@@ -108,8 +110,14 @@ fn one_recorder_observes_the_scan_tree_dictionary_and_handover() {
     );
     let programs = build_split_programs();
     let paths = [SourcePath::from("src/alpha.ext")];
-    let mut handover =
-        scan_file_into_handover(log.clone(), &service, &programs, &paths, 0_u32, b"fn_alpha");
+    let mut handover = cross::scan_file_into_handover(
+        log.clone(),
+        &service,
+        &programs,
+        &paths,
+        0_u32,
+        b"fn_alpha",
+    );
     service.receive(&mut handover);
     log.assert_all_balanced();
     for point in [
@@ -126,7 +134,7 @@ fn one_recorder_observes_the_scan_tree_dictionary_and_handover() {
 #[test]
 fn cross_file_scan_handover_worker_transfer_deterministic_order_and_points() {
     let log = PointLog::default();
-    let svc = cross_file_service(
+    let svc = project::cross_file_service(
         DemoLanguagePort::healthy(),
         SerialSpread::new(log.clone()),
         ryo_engine::factory::new(log.clone()).budget(),
@@ -140,7 +148,7 @@ fn cross_file_scan_handover_worker_transfer_deterministic_order_and_points() {
 
     let scan_log = PointLog::default();
     let scan = |index, bytes: &[u8]| {
-        scan_file_into_handover(scan_log.clone(), &svc, &programs, &paths, index, bytes)
+        cross::scan_file_into_handover(scan_log.clone(), &svc, &programs, &paths, index, bytes)
     };
     let mut hand_beta_rev = scan(1_u32, b"fn_beta");
     let mut hand_alpha_rev = scan(0_u32, b"fn_alpha");
@@ -175,7 +183,7 @@ fn cross_file_scan_handover_worker_transfer_deterministic_order_and_points() {
             bytes: FileBytes::from(&b"fn_beta"[..]),
         },
     ];
-    let bindings = [make_scan_binding(0_u32)];
+    let bindings = [file::make_scan_binding(0_u32)];
     let closed_rules = [ClosedRule {
         binding: BindingPlace(Count::from(0_usize)),
         rule: RuleOrdinal::from(0_u32),
@@ -231,17 +239,17 @@ fn cross_file_scan_handover_worker_transfer_deterministic_order_and_points() {
     assert_cross_file_points(&log);
 }
 
-type DemoPacked = <crate::fake_store::Store as PackTables>::Packed;
+type DemoPacked = <Store as PackTables>::Packed;
 
 fn check_receipt_budget_and_sharding(
     port: DemoLanguagePort,
     req: &CrossFileRequest<'_, DemoHost, DemoFileProject>,
-    bindings: &[crate::subject::ScanBinding],
+    bindings: &[ScanBinding],
     retained: &mut ClosedPopulations<DemoPacked>,
 ) {
     let mut bad_port = DemoLanguagePort::healthy();
     bad_port.corrupt_receipt = true;
-    let bad_svc = cross_file_service(
+    let bad_svc = project::cross_file_service(
         bad_port,
         SerialSpread::new(Off),
         ryo_engine::factory::new(Off).budget(),
@@ -261,7 +269,7 @@ fn check_receipt_budget_and_sharding(
         .expect("corrupt receipt reports rule refusal");
     assert!(matches!(bad_ans.rules[0].answer, RuleAnswer::Refused(_)));
 
-    let budgeted = cross_file_service(
+    let budgeted = project::cross_file_service(
         port.clone(),
         TwoShardSpread,
         SelectiveBudget {
@@ -287,14 +295,14 @@ fn check_receipt_budget_and_sharding(
         b_ans.rules[0].answer,
         RuleAnswer::Refused(FileRefusal::OverBudget)
     ));
-    assert_rows(&b_ans.rules[1].answer, 2_usize, "rule 1 fits budget");
+    file::assert_rows(&b_ans.rules[1].answer, 2_usize, "rule 1 fits budget");
 
-    let mem_err = cross_file_service(
+    let mem_err = project::cross_file_service(
         port,
         SerialSpread::new(Off),
         SelectiveBudget {
             exceed_rule: None,
-            read_error: Some(ToolMessage::from("rss unreadable".to_owned())),
+            read_error: Some(Message::from("rss unreadable".to_owned())),
         },
         Off,
     );
@@ -311,18 +319,18 @@ fn check_receipt_budget_and_sharding(
         .err();
     assert_eq!(
         err,
-        Some(CrossFileError::MemoryRead(ToolMessage::from(
+        Some(CrossFileError::MemoryRead(Message::from(
             "rss unreadable".to_owned()
         )))
     );
 }
 
-fn build_project_pair_programs() -> ryo_programs::Programs {
-    build_programs(
-        &[catalog_plan_relation(Relation::FilePackage)],
+fn build_project_pair_programs() -> Programs {
+    plan::build_programs(
+        &[plan::catalog_plan_relation(Relation::FilePackage)],
         &[
-            project_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "path", 0_u32, &[]),
-            project_planned_rule(1_u32, vec![base(0_u32)], 0_usize, "path", 0_u32, &[]),
+            plan::project_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "path", 0_u32, &[]),
+            plan::project_planned_rule(1_u32, vec![base(0_u32)], 0_usize, "path", 0_u32, &[]),
         ],
         &KIND_NAMES,
     )
@@ -332,7 +340,7 @@ fn build_project_pair_programs() -> ryo_programs::Programs {
 fn cross_file_closed_populations_receipt_budget_sharding_and_repeat_memo() {
     let log = PointLog::default();
     let port = DemoLanguagePort::healthy();
-    let svc = cross_file_service(
+    let svc = project::cross_file_service(
         port.clone(),
         SerialSpread::new(log.clone()),
         ryo_engine::factory::new(log.clone()).budget(),
@@ -360,9 +368,7 @@ fn cross_file_closed_populations_receipt_budget_sharding_and_repeat_memo() {
     let refused_pop = svc.project_population(
         &programs,
         &[RuleOrdinal::from(0_u32)],
-        mk_inputs(ProjectRoot::Refused(ToolMessage::from(
-            "no root".to_owned(),
-        ))),
+        mk_inputs(ProjectRoot::Refused(Message::from("no root".to_owned()))),
     );
     assert_eq!(
         refused_pop.per_file(RuleOrdinal::from(0_u32)),
@@ -381,7 +387,10 @@ fn cross_file_closed_populations_receipt_budget_sharding_and_repeat_memo() {
             bytes: FileBytes::from(&b"b"[..]),
         },
     ];
-    let bindings = [make_scan_binding(0_u32), make_scan_binding(1_u32)];
+    let bindings = [
+        file::make_scan_binding(0_u32),
+        file::make_scan_binding(1_u32),
+    ];
     let closed_pair = [
         ClosedRule {
             binding: BindingPlace(Count::from(0_usize)),
@@ -420,7 +429,7 @@ fn cross_file_closed_populations_receipt_budget_sharding_and_repeat_memo() {
     assert_eq!(port.call_count(), 1_usize);
     assert_eq!(ans.dependencies.len(), 2_usize);
     for entry in &ans.rules {
-        assert_rows(&entry.answer, 2_usize, "FilePackage row count");
+        file::assert_rows(&entry.answer, 2_usize, "FilePackage row count");
     }
     let (prior_enters, prior_leaves) = log.pair("cross_file.repeats.prior");
     assert!(prior_enters > 0_usize && prior_enters == prior_leaves);
@@ -436,11 +445,11 @@ fn cross_file_closed_populations_receipt_budget_sharding_and_repeat_memo() {
 fn run_single_project_request<C>(
     svc: &C,
     req: &CrossFileRequest<'_, DemoHost, DemoFileProject>,
-    bindings: &[crate::subject::ScanBinding],
+    bindings: &[ScanBinding],
     retained: &mut ClosedPopulations<<C::Store as PackTables>::Packed>,
 ) where
-    C: crate::subject::CrossFileServicePort<Host = DemoHost>,
-    <C::Store as PackTables>::Packed: core::fmt::Debug,
+    C: CrossFileServicePort<Host = DemoHost>,
+    <C::Store as PackTables>::Packed: Debug,
 {
     let reqs = [CrossFileRequest {
         programs: req.programs,
@@ -475,15 +484,15 @@ fn run_single_project_request<C>(
 #[test]
 fn cross_file_seventy_distinct_populations_in_one_call_succeed_and_promote_lru() {
     let port = DemoLanguagePort::healthy();
-    let svc = cross_file_service(
+    let svc = project::cross_file_service(
         port.clone(),
         SerialSpread::new(Off),
         ryo_engine::factory::new(Off).budget(),
         Off,
     );
-    let rule = project_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "path", 0_u32, &[]);
-    let programs = build_programs(
-        &[catalog_plan_relation(Relation::FilePackage)],
+    let rule = plan::project_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "path", 0_u32, &[]);
+    let programs = plan::build_programs(
+        &[plan::catalog_plan_relation(Relation::FilePackage)],
         &[rule],
         &KIND_NAMES,
     );
@@ -492,7 +501,7 @@ fn cross_file_seventy_distinct_populations_in_one_call_succeed_and_promote_lru()
         GivenProjectInventory::default(),
     );
     let obs = DemoFileProject(scope.clone());
-    let bindings = [make_scan_binding(0_u32)];
+    let bindings = [file::make_scan_binding(0_u32)];
     let closed_rules = [ClosedRule {
         binding: BindingPlace(Count::from(0_usize)),
         rule: RuleOrdinal::from(0_u32),
@@ -547,7 +556,7 @@ fn cross_file_seventy_distinct_populations_in_one_call_succeed_and_promote_lru()
     assert_eq!(ans.rules.len(), 70_usize);
     assert_eq!(port.call_count(), 70_usize);
     for (idx, entry) in ans.rules.iter().enumerate() {
-        assert_rows(
+        file::assert_rows(
             &entry.answer,
             1_usize,
             &format!("request {idx} must not suffer missing population refusal"),
@@ -621,15 +630,15 @@ where
 #[test]
 fn cross_file_empty_handovers_decodes_project_symbol_text_without_null_collision() {
     let port = DemoLanguagePort::healthy();
-    let svc = cross_file_service(
+    let svc = project::cross_file_service(
         port,
         SerialSpread::new(Off),
         ryo_engine::factory::new(Off).budget(),
         Off,
     );
-    let rule = project_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "file", 0_u32, &[]);
-    let programs = build_programs(
-        &[catalog_plan_relation(Relation::ModuleIdentity)],
+    let rule = plan::project_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "file", 0_u32, &[]);
+    let programs = plan::build_programs(
+        &[plan::catalog_plan_relation(Relation::ModuleIdentity)],
         &[rule],
         &KIND_NAMES,
     );
@@ -655,7 +664,7 @@ fn cross_file_empty_handovers_decodes_project_symbol_text_without_null_collision
             bytes: FileBytes::from(&b"b"[..]),
         },
     ];
-    let bindings = [make_scan_binding(0_u32)];
+    let bindings = [file::make_scan_binding(0_u32)];
     let closed_rules = [ClosedRule {
         binding: BindingPlace(Count::from(0_usize)),
         rule: RuleOrdinal::from(0_u32),

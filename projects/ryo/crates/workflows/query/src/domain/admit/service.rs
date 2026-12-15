@@ -1,6 +1,5 @@
 //! Pure admission operations: host validation, compatible-group partitioning, observation
 //! resolution, parameter conversion, source-language resolution, and refusal classification.
-
 use super::constants::MISSING_PARAMETER_SUBSTR;
 use super::errors::AdmitError;
 use super::types::{
@@ -9,18 +8,18 @@ use super::types::{
     ProducerCompatibility, ProducerSelection, QueryApplicability, RefusalDisposition,
     RelationSchemaEntry, ResolvedSourceLanguage, RuleOrdinalMap, SlotHosted, SourceLanguage,
 };
+use crate::domain::admit::types::AdmitPoint;
+use instrumentation::Instruments;
 use ryo_language::{LanguageConnection, LanguageNumber};
 use ryo_operators::{
     ConstantEntry, ConstantEntryKey, LiteralText, PlanConstant, PlanNumber, RuleOrdinal,
     WholeNumber,
 };
-use ryo_plan::{
-    lower::errors::PlanError,
-    lower::types::{ContextObservation, ObservationProducer, RuleId},
-};
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::types::{ContextObservation, ObservationProducer, RuleId};
 use ryo_programs::RuleRefusal;
 use ryo_relations::description::types::{HostKind, HostedRelation};
-use ryo_ryoql::ryo_ql_syntax::service::modules;
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -174,7 +173,8 @@ fn producer_is_compatible(
         && consumer.exclude_patterns == producer.exclude_patterns;
     let producer_self_contained =
         producer.parameters.is_empty() && producer.observations.is_empty();
-    let modules_match = modules(&consumer.query) == modules(&producer.query);
+    let modules_match =
+        ryo_ql_syntax::modules(&consumer.query) == ryo_ql_syntax::modules(&producer.query);
     let applicability_compatible = producer.applicability == QueryApplicability::Always
         || producer.applicability == consumer.applicability;
     if globs_match && producer_self_contained && modules_match && applicability_compatible {
@@ -380,7 +380,7 @@ pub(crate) struct AdmissionGroups<I> {
 
 impl<I> AdmissionGroups<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Bind this owner to the caller's measurement adapter.
     pub(crate) const fn new(instruments: I) -> Self {
@@ -392,9 +392,8 @@ where
         &self,
         slot_hosted: &[SlotHosted],
     ) -> Vec<CompatibleGroup> {
-        self.instruments.measure(
-            crate::domain::admit::types::AdmitPoint::Partition.into(),
-            || partition_compatible_groups(slot_hosted),
-        )
+        self.instruments.measure(AdmitPoint::Partition.into(), || {
+            partition_compatible_groups(slot_hosted)
+        })
     }
 }

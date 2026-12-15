@@ -1,7 +1,6 @@
 //! Plain pure-domain types for prepared languages, rule packs, routed shards, and slot plans.
-
 use crate::domain::route::types::{ByteLength, FileIndex, RequestHosts, Shard};
-use core::fmt;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use ryo_engine::{
     BindingPlace, ClosedRule, EnabledRule, FileLanguage, RelationOffer, ScanBinding,
     SelectionNumber,
@@ -37,8 +36,8 @@ pub struct PreparedLanguage {
     pub offers: Vec<RelationOffer>,
 }
 
-impl fmt::Debug for PreparedLanguage {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Debug for PreparedLanguage {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(PreparedLanguage))
             .finish_non_exhaustive()
     }
@@ -87,8 +86,8 @@ pub struct RoutedShards {
     pub shards: Vec<Shard>,
 }
 
-impl fmt::Debug for RoutedShards {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Debug for RoutedShards {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(RoutedShards))
             .finish_non_exhaustive()
     }
@@ -108,8 +107,8 @@ pub struct SlotExecutionPlan {
     pub rule_ordinals: Vec<RuleOrdinal>,
 }
 
-impl fmt::Debug for SlotExecutionPlan {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Debug for SlotExecutionPlan {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(SlotExecutionPlan))
             .finish_non_exhaustive()
     }

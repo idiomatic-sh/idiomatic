@@ -1,70 +1,85 @@
 //! Pipeline lifecycle, multi-worker determinism, cache invalidation matrix, and behavioral proofs
 //! for `QueryUseCase`.
-
 use super::errors::QueryError;
+use super::fixtures;
 use super::fixtures::{
-    CountingKernelLoad, FakeLanguage, FakeScratch, ScanBehavior, broken_query, build_use_case,
-    fake_cross_file, given_request, line_count_query, named_query, rule_id,
+    CountingKernelLoad, FakeLanguage, FakeScratch, FixtureProjector, RefusingPipeline, ScanBehavior,
 };
 use super::interface::QueryUseCase as _;
 use crate::application::pipeline::errors::PipelineError;
-use crate::application::pipeline::types::{CaseSource, CorpusQueryRequest, Port, QueryReport};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::application::pipeline::types::{
+    CaseSource, Corpus, CorpusQueryRequest, Port, QueryReport,
+};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::admit::types::{HostRowNumber, SourceLanguage};
 use crate::domain::decode::types::{Cell, Slot};
+use crate::domain::route::concepts::engine_plan::service_test as full_stack;
 use crate::domain::route::concepts::engine_plan::service_test::{
-    FullProjectPopulation, FullProjector,
+    ExtLanguagePort, FullProgramsLoad, FullProjectPopulation, FullProjector,
 };
 use crate::domain::route::service_test::fake_store::{
     Store as FakeStore, TestTable as FakeAnswers,
 };
 use crate::domain::route::types::{RequestHosts, SourceText};
 use crate::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
-use crate::inbound::use_cases::query::types::PipelineEnv;
-use crate::inbound::use_cases::query::types::PipelineParts;
+use crate::inbound::use_cases::query::types::{PipelineEnv, PipelineParts};
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::fixtures::fake::CacheFake;
+use crate::outbound::cache::interface::CacheOutboundPort;
 use crate::outbound::cache::types::{CacheDirectory, CacheFailure};
+use crate::outbound::corpus::factory as corpus_factory;
 use crate::outbound::corpus::fixtures::fake::CorpusFake;
 use crate::outbound::corpus::interface::CorpusOutboundPort;
-use crate::outbound::corpus::types::{FileExecutable, FileSize, ReadFailure};
+use crate::outbound::corpus::types::{
+    ClosedInventory, CorpusListing, FileExecutable, FileSize, ProjectAuthorityInputs, ReadFailure,
+    RepositorySource, SkippedDirectories,
+};
+use crate::outbound::load::factory as load_factory;
+use crate::outbound::load::interface::LoadOutboundPort;
 use crate::outbound::memory::types::MemoryBytes;
-use crate::outbound::path_globs::factory::globset as globset_globs;
+use crate::outbound::path_globs::factory as path_globs_factory;
 use crate::outbound::path_globs::fixtures::fake::PathGlobsFake;
 use crate::outbound::path_globs::interface::PathGlobsOutboundPort;
 use crate::outbound::query_headings::types::Message;
 use crate::outbound::refusal::fixtures::fake::RefusalFake;
+use crate::outbound::refusal::interface::RefusalOutboundPort;
 use crate::outbound::refusal::types::Refusal;
-use crate::outbound::scheduler::factory::rayon as rayon_scheduler;
-use crate::outbound::scheduler::fixtures::fake::FailingSchedulerFake;
+use crate::outbound::scheduler::factory as scheduler_factory;
+use crate::outbound::scheduler::fixtures::fake::{FailingSchedulerFake, SchedulerFake};
 use crate::outbound::scheduler::interface::SchedulerOutboundPort;
 use crate::outbound::scheduler::types::{WorkerCount, WorkersAsked};
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
 use crate::outbound::session_report::interface::SessionReportOutboundPort;
-use ryo_engine::selection::interface::SelectionServicePort as _;
-
+use core::marker::PhantomData;
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    AnswerWords, CrossFileSink, FileAnswers, FileRead, JobRules, PartialCause, PartialRead,
-    PartialRelation, ProjectPopulation, ProviderFault, RuleAnswer, RuleOutcome, ScanCounters,
-    ScanFile, ScanInputs, ScanResult, ScanServicePort, ScanWorkers,
+    AnswerWords, CrossFileServicePort, CrossFileSink, FileAnswers, FileRead, JobRules,
+    PartialCause, PartialRead, PartialRelation, ProjectPopulation, ProviderFault, RuleAnswer,
+    RuleOutcome, ScanCounters, ScanFile, ScanInputs, ScanResult, ScanServicePort, ScanWorkers,
 };
-use ryo_language::{FilePath, FileProject, SymbolTableService};
+use ryo_language::{
+    Dictionaries, FilePath, FileProject, GivenProjectInventory, ProjectSearchScope, RootPath,
+    SymbolTableService,
+};
 use ryo_plan::lower::types::WrittenText;
-use ryo_relations::{
-    catalog::types::Relation,
-    description::types::{HostColumnName, HostKind, HostRelationName, LanguageName},
-    row_writer::types::Missing,
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::{HostColumnName, HostKind, HostRelationName, LanguageName};
+use ryo_relations::row_writer::types::Missing;
+use ryo_relations::{FormService, RowEncoder, RowWriterService};
+use ryo_ryoql::{
+    Attribution, ByteOffset, QuerySpan, QueryView, RefusalMessage, RefusedKind, RefusedQuery,
+    RyoQlQuery,
 };
-use ryo_ryoql::{Attribution, ByteOffset, QuerySpan, RefusalMessage, RefusedKind, RefusedQuery};
-use ryo_table::{
-    table::types::{CellKind, CellWord, Count},
-    tables::types::WorkerShare,
-};
+use ryo_table::table::types::{CellKind, CellWord, Count};
+use ryo_table::tables::types::WorkerShare;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use tempfile::TempDir;
 
 /// Distinct lifecycle scenario executed by [`subject`].
 #[derive(Clone, Copy, Debug)]
@@ -108,20 +123,20 @@ struct OutcomeSummary {
 /// Deterministic scan emitting rows, syntax skips, and partial unknowns.
 #[derive(Clone, Debug)]
 struct RichScan<D> {
-    dictionaries: core::marker::PhantomData<fn() -> D>,
+    dictionaries: PhantomData<fn() -> D>,
     scans: Arc<AtomicUsize>,
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = Recorder>> RichScan<D> {
+impl<D: Dictionaries<Instruments = Recorder>> RichScan<D> {
     fn new() -> Self {
         Self {
-            dictionaries: core::marker::PhantomData,
+            dictionaries: PhantomData,
             scans: Arc::new(AtomicUsize::new(0_usize)),
         }
     }
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = Recorder>> ScanWorkers for RichScan<D> {
+impl<D: Dictionaries<Instruments = Recorder>> ScanWorkers for RichScan<D> {
     type Instruments = Recorder;
     type Store = FakeStore;
     type Host = RequestHosts;
@@ -129,11 +144,7 @@ impl<D: ryo_language::Dictionaries<Instruments = Recorder>> ScanWorkers for Rich
         FakeStore,
         Recorder,
         SymbolTableService,
-        ryo_relations::FormService<
-            ryo_relations::RowEncoder<Recorder>,
-            ryo_relations::RowWriterService<Recorder>,
-            Recorder,
-        >,
+        FormService<RowEncoder<Recorder>, RowWriterService<Recorder>, Recorder>,
         D,
     >;
     type Shared<'p>
@@ -163,7 +174,7 @@ impl<D: ryo_language::Dictionaries<Instruments = Recorder>> ScanWorkers for Rich
     }
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = Recorder>> ScanServicePort for RichScan<D> {
+impl<D: Dictionaries<Instruments = Recorder>> ScanServicePort for RichScan<D> {
     fn scan<'s, X, O>(
         &'s self,
         file: ScanFile<'_, Self::Project, O>,
@@ -217,21 +228,21 @@ impl<D: ryo_language::Dictionaries<Instruments = Recorder>> ScanServicePort for 
 
 /// Generic `PipelineEnv` wiring `RichScan` with real adapters or test doubles.
 struct RealEnv<Coordinator, D, C, G, S, R = SessionReportFake>(
-    core::marker::PhantomData<Coordinator>,
-    core::marker::PhantomData<(D, C, G, S, R)>,
+    PhantomData<Coordinator>,
+    PhantomData<(D, C, G, S, R)>,
 );
 
 impl<
-    Coordinator: ryo_engine::CrossFileServicePort<
+    Coordinator: CrossFileServicePort<
             Instruments = Recorder,
             Stores = FakeStore,
             Store = FakeStore,
             Dictionaries = D,
             Host = RequestHosts,
             Symbols = SymbolTableService,
-            Projector = super::fixtures::FixtureProjector<Recorder>,
+            Projector = FixtureProjector<Recorder>,
         >,
-    D: ryo_language::Dictionaries<Instruments = Recorder>,
+    D: Dictionaries<Instruments = Recorder>,
     C,
     G,
     S,
@@ -260,8 +271,8 @@ where
 fn single_rule_request(sources: Vec<(&str, &str)>) -> CorpusQueryRequest {
     let mut rules = BTreeMap::new();
     let _prev = rules.insert(
-        rule_id(WrittenText::from("r1".to_owned())),
-        named_query(line_count_query()),
+        fixtures::rule_id(WrittenText::from("r1".to_owned())),
+        fixtures::named_query(fixtures::line_count_query()),
     );
     let case_sources = sources
         .into_iter()
@@ -271,7 +282,7 @@ fn single_rule_request(sources: Vec<(&str, &str)>) -> CorpusQueryRequest {
             executable: FileExecutable::PosixNotExecutable,
         })
         .collect();
-    given_request(rules, case_sources)
+    fixtures::given_request(rules, case_sources)
 }
 
 /// Extracts sorted integer subjects from a `QueryReport`.
@@ -347,11 +358,11 @@ fn subject(scenario: Scenario) -> Result<OutcomeSummary, QueryError> {
             Err(QueryError::from(PipelineError::MemoryBudgetExceeded {
                 used: MemoryBytes::from(900_u64),
                 budget: MemoryBytes::from(500_u64),
-                plans: vec![rule_id(WrittenText::from("r1".to_owned()))],
+                plans: vec![fixtures::rule_id(WrittenText::from("r1".to_owned()))],
             }))
         }
         Scenario::MapMissingParameter => Err(QueryError::from(PipelineError::MissingParameter {
-            id: rule_id(WrittenText::from("r1".to_owned())),
+            id: fixtures::rule_id(WrittenText::from("r1".to_owned())),
         })),
         Scenario::MapObservationBindings => {
             Err(QueryError::from(PipelineError::ObservationBindings {
@@ -376,7 +387,7 @@ fn subject(scenario: Scenario) -> Result<OutcomeSummary, QueryError> {
             budget: FileSize::from(50_u64),
         })),
         Scenario::MapUnrunnable => Err(QueryError::from(PipelineError::Unrunnable {
-            id: rule_id(WrittenText::from("r1".to_owned())),
+            id: fixtures::rule_id(WrittenText::from("r1".to_owned())),
             reason: Message::from("unrunnable"),
         })),
     }
@@ -384,7 +395,7 @@ fn subject(scenario: Scenario) -> Result<OutcomeSummary, QueryError> {
 
 /// Cold run executes load and scan once and returns sorted numeric answers.
 fn run_cold_scenario() -> Result<OutcomeSummary, QueryError> {
-    let harness = build_use_case(
+    let harness = fixtures::build_use_case(
         WorkerCount::from(1_u32),
         CacheFake::new(),
         RefusalFake::unspanned(),
@@ -403,7 +414,7 @@ fn run_cold_scenario() -> Result<OutcomeSummary, QueryError> {
 fn run_warm_replay_scenario() -> Result<OutcomeSummary, QueryError> {
     let cache = CacheFake::new();
     let req = single_rule_request(vec![("a.txt", "abc"), ("b.txt", "defgh")]);
-    let first = build_use_case(
+    let first = fixtures::build_use_case(
         WorkerCount::from(1_u32),
         cache.clone(),
         RefusalFake::unspanned(),
@@ -411,7 +422,7 @@ fn run_warm_replay_scenario() -> Result<OutcomeSummary, QueryError> {
     );
     let _cold = first.use_case.query(vec![req.clone()]).remove(0_usize)?;
 
-    let warm = build_use_case(
+    let warm = fixtures::build_use_case(
         WorkerCount::from(1_u32),
         cache,
         RefusalFake::unspanned(),
@@ -428,7 +439,7 @@ fn run_warm_replay_scenario() -> Result<OutcomeSummary, QueryError> {
 /// Editing one file invalidates the scope key and recomputes the updated answer.
 fn run_single_file_edit_scenario() -> Result<OutcomeSummary, QueryError> {
     let cache = CacheFake::new();
-    let first = build_use_case(
+    let first = fixtures::build_use_case(
         WorkerCount::from(1_u32),
         cache.clone(),
         RefusalFake::unspanned(),
@@ -442,7 +453,7 @@ fn run_single_file_edit_scenario() -> Result<OutcomeSummary, QueryError> {
         ])])
         .remove(0_usize)?;
 
-    let second = build_use_case(
+    let second = fixtures::build_use_case(
         WorkerCount::from(1_u32),
         cache,
         RefusalFake::unspanned(),
@@ -468,7 +479,7 @@ fn run_failed_publish_scenario() -> Result<OutcomeSummary, QueryError> {
         directory: CacheDirectory::from(PathBuf::from("/readonly")),
         reason: CacheFailure::from("disk full"),
     });
-    let harness = build_use_case(
+    let harness = fixtures::build_use_case(
         WorkerCount::from(1_u32),
         failing_keep,
         RefusalFake::unspanned(),
@@ -510,7 +521,7 @@ fn run_rayon_determinism_scenario() -> Result<OutcomeSummary, QueryError> {
         let scans = Arc::clone(&scan.scans);
         let uc = crate::factory::new(PipelineParts::<RealEnv<_, _, CorpusFake, _, _>> {
             scan,
-            cross_file: fake_cross_file(
+            cross_file: fixtures::fake_cross_file(
                 ryo_engine::factory::new(rec.clone()).budget(),
                 rec.clone(),
                 ryo_symbols::factory::new(rec.clone()),
@@ -519,11 +530,11 @@ fn run_rayon_determinism_scenario() -> Result<OutcomeSummary, QueryError> {
             language: FakeLanguage,
             load: CountingKernelLoad::new(),
             corpus: CorpusFake::from_files(Vec::new()),
-            path_globs: globset_globs(rec.clone()),
+            path_globs: path_globs_factory::globset(rec.clone()),
             cache: CacheFake::new(),
             session_report: SessionReportFake::default(),
             refusal: RefusalFake::unspanned(),
-            scheduler: rayon_scheduler(WorkersAsked::from(workers), rec.clone()),
+            scheduler: scheduler_factory::rayon(WorkersAsked::from(workers), rec.clone()),
             instruments: rec,
         })
         .bind_findings();
@@ -568,7 +579,7 @@ fn run_rayon_determinism_scenario() -> Result<OutcomeSummary, QueryError> {
 
 /// Unknown named source language refuses only the bad slot in a mixed batch.
 fn run_unknown_language_scenario() -> Result<OutcomeSummary, QueryError> {
-    let harness = build_use_case(
+    let harness = fixtures::build_use_case(
         WorkerCount::from(1_u32),
         CacheFake::new(),
         RefusalFake::unspanned(),
@@ -589,7 +600,7 @@ fn run_unknown_language_scenario() -> Result<OutcomeSummary, QueryError> {
 
 /// Broken rule delegates to `RefusalOutboundPort` and surfaces `QueryError::Rule`.
 fn run_spanned_refusal_scenario() -> Result<OutcomeSummary, QueryError> {
-    let harness = build_use_case(
+    let harness = fixtures::build_use_case(
         WorkerCount::from(1_u32),
         CacheFake::new(),
         RefusalFake::answering(Refusal::Spanned(spanned_refusal())),
@@ -597,10 +608,10 @@ fn run_spanned_refusal_scenario() -> Result<OutcomeSummary, QueryError> {
     );
     let mut rules = BTreeMap::new();
     let _prev = rules.insert(
-        rule_id(WrittenText::from("bad_rule".to_owned())),
-        named_query(broken_query()),
+        fixtures::rule_id(WrittenText::from("bad_rule".to_owned())),
+        fixtures::named_query(fixtures::broken_query()),
     );
-    let req = given_request(
+    let req = fixtures::given_request(
         rules,
         vec![CaseSource {
             path: FilePath::from("a.txt".to_owned()),
@@ -622,7 +633,7 @@ fn run_cache_lookup_degraded_scenario() -> Result<OutcomeSummary, QueryError> {
         directory: CacheDirectory::from(PathBuf::from("/broken")),
         reason: CacheFailure::from("cache store unreadable"),
     });
-    let harness = build_use_case(
+    let harness = fixtures::build_use_case(
         WorkerCount::from(1_u32),
         failing,
         RefusalFake::unspanned(),
@@ -644,7 +655,7 @@ fn run_scheduler_failure_scenario() -> Result<OutcomeSummary, QueryError> {
         RealEnv<_, _, CorpusFake, PathGlobsFake, FailingSchedulerFake>,
     > {
         scan: RichScan::new(),
-        cross_file: fake_cross_file(
+        cross_file: fixtures::fake_cross_file(
             ryo_engine::factory::new(rec.clone()).budget(),
             rec.clone(),
             ryo_symbols::factory::new(rec.clone()),
@@ -757,7 +768,7 @@ fn cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
             word: Word::Refuses,
             input: || Scenario::SpannedRuleRefusal,
             expect: Expect::Error(QueryError::Rule {
-                id: rule_id(WrittenText::from("bad_rule".to_owned())),
+                id: fixtures::rule_id(WrittenText::from("bad_rule".to_owned())),
                 error: spanned_refusal(),
             }),
         },
@@ -860,7 +871,7 @@ fn error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
             expect: Expect::Error(QueryError::MemoryBudgetExceeded {
                 used: MemoryBytes::from(900_u64),
                 budget: MemoryBytes::from(500_u64),
-                plans: vec![rule_id(WrittenText::from("r1".to_owned()))],
+                plans: vec![fixtures::rule_id(WrittenText::from("r1".to_owned()))],
             }),
         },
         Case {
@@ -868,7 +879,7 @@ fn error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
             word: Word::Refuses,
             input: || Scenario::MapMissingParameter,
             expect: Expect::Error(QueryError::MissingParameter {
-                id: rule_id(WrittenText::from("r1".to_owned())),
+                id: fixtures::rule_id(WrittenText::from("r1".to_owned())),
             }),
         },
     ]
@@ -935,7 +946,7 @@ fn runtime_error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryErro
             word: Word::Refuses,
             input: || Scenario::MapUnrunnable,
             expect: Expect::Error(QueryError::Unrunnable {
-                id: rule_id(WrittenText::from("r1".to_owned())),
+                id: fixtures::rule_id(WrittenText::from("r1".to_owned())),
                 reason: Message::from("unrunnable"),
             }),
         },
@@ -944,40 +955,30 @@ fn runtime_error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryErro
 
 #[test]
 fn succeeds() {
-    run(&cases(), Word::Succeeds, subject);
+    cases::run(&cases(), Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(&cases(), Word::Refuses, subject);
+    cases::run(&cases(), Word::Refuses, subject);
 }
 
 #[test]
 fn fails() {
-    run(&cases(), Word::Fails, subject);
+    cases::run(&cases(), Word::Fails, subject);
 }
 
 struct FullQueryEnv<Scanner, Coordinator, D, Ca, Co, L, P, R, Sc, Sr> {
-    scan: core::marker::PhantomData<Scanner>,
-    dictionaries: core::marker::PhantomData<(Coordinator, D)>,
-    _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
+    scan: PhantomData<Scanner>,
+    dictionaries: PhantomData<(Coordinator, D)>,
+    _marker: PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
 }
 
-impl<
-    Coordinator,
-    Scanner,
-    D: ryo_language::Dictionaries<Instruments = instrumentation::Off>,
-    Ca,
-    Co,
-    L,
-    P,
-    R,
-    Sc,
-    Sr,
-> PipelineEnv for FullQueryEnv<Scanner, Coordinator, D, Ca, Co, L, P, R, Sc, Sr>
+impl<Coordinator, Scanner, D: Dictionaries<Instruments = Off>, Ca, Co, L, P, R, Sc, Sr> PipelineEnv
+    for FullQueryEnv<Scanner, Coordinator, D, Ca, Co, L, P, R, Sc, Sr>
 where
-    Coordinator: ryo_engine::CrossFileServicePort<
-            Instruments = instrumentation::Off,
+    Coordinator: CrossFileServicePort<
+            Instruments = Off,
             Stores = FakeStore,
             Store = FakeStore,
             Dictionaries = D,
@@ -986,22 +987,22 @@ where
             Projector = FullProjector,
         >,
     Scanner: ScanServicePort<
-            Instruments = instrumentation::Off,
+            Instruments = Off,
             Store = FakeStore,
             Host = RequestHosts,
             Project = FullProjectPopulation<D>,
         >,
-    Ca: crate::outbound::cache::interface::CacheOutboundPort,
+    Ca: CacheOutboundPort,
     Co: CorpusOutboundPort,
-    L: crate::outbound::load::interface::LoadOutboundPort,
+    L: LoadOutboundPort,
     P: PathGlobsOutboundPort,
-    R: crate::outbound::refusal::interface::RefusalOutboundPort,
+    R: RefusalOutboundPort,
     Sc: SchedulerOutboundPort,
     Sr: SessionReportOutboundPort,
 {
     type CrossFile = Coordinator;
     type Scan = Scanner;
-    type Language = crate::domain::route::concepts::engine_plan::service_test::ExtLanguagePort;
+    type Language = ExtLanguagePort;
     type Load = L;
     type Corpus = Co;
     type PathGlobs = P;
@@ -1009,44 +1010,33 @@ where
     type SessionReport = Sr;
     type Refusal = R;
     type Scheduler = Sc;
-    type Instruments = instrumentation::Off;
+    type Instruments = Off;
 }
 
-fn full_disk_query_request(
-    repo: &std::path::Path,
-    rule_name: &str,
-    query: ryo_ryoql::RyoQlQuery,
-) -> CorpusQueryRequest {
+fn full_disk_query_request(repo: &Path, rule_name: &str, query: RyoQlQuery) -> CorpusQueryRequest {
     let mut rules = BTreeMap::new();
     let _prev = rules.insert(
-        rule_id(WrittenText::from(rule_name.to_owned())),
-        named_query(query),
+        fixtures::rule_id(WrittenText::from(rule_name.to_owned())),
+        fixtures::named_query(query),
     );
     CorpusQueryRequest {
-        project_inputs: crate::outbound::corpus::types::ProjectAuthorityInputs {
-            repository: crate::outbound::corpus::types::RepositorySource::FromCorpus,
-            inventory: crate::outbound::corpus::types::ClosedInventory::FromCorpus,
+        project_inputs: ProjectAuthorityInputs {
+            repository: RepositorySource::FromCorpus,
+            inventory: ClosedInventory::FromCorpus,
         },
-        given_project_inventory: ryo_language::GivenProjectInventory::default(),
+        given_project_inventory: GivenProjectInventory::default(),
         source_language: SourceLanguage::Recognized,
         root: repo.to_path_buf(),
-        project_search_scope: ryo_language::ProjectSearchScope::Undeclared,
+        project_search_scope: ProjectSearchScope::Undeclared,
         rules,
         files: Vec::new(),
         hosted: Vec::new(),
-        corpus: crate::application::pipeline::types::Corpus::Disk(
-            crate::outbound::corpus::types::CorpusListing::Walked,
-        ),
+        corpus: Corpus::Disk(CorpusListing::Walked),
         beside: Vec::new(),
     }
 }
 
 fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
-    use crate::outbound::corpus::factory::ignore as ignore_corpus;
-    use crate::outbound::corpus::types::SkippedDirectories;
-    use crate::outbound::scheduler::fixtures::fake::SchedulerFake;
-    use ryo_language::RootPath;
-
     let directory = tempfile::tempdir().expect("repository");
     let root = directory.path();
     std::fs::write(root.join("source.txt"), "unused").expect("write source");
@@ -1055,7 +1045,7 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
     let scans = Arc::clone(&scan.scans);
     let uc = crate::factory::new(PipelineParts::<RealEnv<_, _, _, _, _>> {
         scan,
-        cross_file: fake_cross_file(
+        cross_file: fixtures::fake_cross_file(
             ryo_engine::factory::new(kit.clone()).budget(),
             kit.clone(),
             ryo_symbols::factory::new(kit.clone()),
@@ -1063,13 +1053,13 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
         ),
         language: FakeLanguage,
         load: CountingKernelLoad::new(),
-        corpus: ignore_corpus(
+        corpus: corpus_factory::ignore(
             RootPath::from(root.to_string_lossy().into_owned()),
             Vec::new(),
             SkippedDirectories::default(),
             kit.clone(),
         ),
-        path_globs: globset_globs(kit.clone()),
+        path_globs: path_globs_factory::globset(kit.clone()),
         cache: CacheFake::new(),
         session_report: SessionReportFake::default(),
         refusal: RefusalFake::unspanned(),
@@ -1077,8 +1067,8 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
         instruments: kit.clone(),
     })
     .bind_findings();
-    let broken = full_disk_query_request(root, "broken", broken_query());
-    let mut unknown = full_disk_query_request(root, "unknown", line_count_query());
+    let broken = full_disk_query_request(root, "broken", fixtures::broken_query());
+    let mut unknown = full_disk_query_request(root, "unknown", fixtures::line_count_query());
     unknown.source_language = SourceLanguage::Named(LanguageName::from("unknown".to_owned()));
     let answers = uc.query(vec![broken, unknown]);
     assert!(
@@ -1118,14 +1108,6 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
 }
 
 fn run_project_only_filesystem_file_scenario() -> Result<OutcomeSummary, QueryError> {
-    use crate::domain::route::concepts::engine_plan::service_test as full_stack;
-    use crate::outbound::corpus::factory::ignore as ignore_corpus;
-    use crate::outbound::corpus::types::SkippedDirectories;
-    use crate::outbound::load::factory::programs as programs_load;
-    use ryo_language::RootPath;
-    use ryo_ryoql::{QueryView, RyoQlQuery};
-    use tempfile::TempDir;
-
     let repo_dir = TempDir::new().expect("repo dir");
     std::fs::create_dir_all(repo_dir.path().join("src")).expect("create src");
     std::fs::write(repo_dir.path().join("README.md"), "# readme\n").expect("write README.md");
@@ -1139,24 +1121,22 @@ fn run_project_only_filesystem_file_scenario() -> Result<OutcomeSummary, QueryEr
 
     let uc = crate::factory::new(
         PipelineParts::<FullQueryEnv<_, _, _, _, _, _, _, _, _, _>> {
-            scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
-            cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
-                instrumentation::Off,
-            )),
-            language: full_stack::ExtLanguagePort::new(),
-            load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
-            corpus: ignore_corpus(
+            scan: full_stack::build_scan_service(ryo_symbols::factory::new(Off)),
+            cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(Off)),
+            language: ExtLanguagePort::new(),
+            load: load_factory::programs(FullProgramsLoad, Off),
+            corpus: corpus_factory::ignore(
                 RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
                 Vec::new(),
                 SkippedDirectories::default(),
-                instrumentation::Off,
+                Off,
             ),
-            path_globs: globset_globs(instrumentation::Off),
+            path_globs: path_globs_factory::globset(Off),
             cache: CacheFake::new(),
             session_report: SessionReportFake::default(),
             refusal: RefusalFake::unspanned(),
-            scheduler: rayon_scheduler(WorkersAsked::from(2_u32), instrumentation::Off),
-            instruments: instrumentation::Off,
+            scheduler: scheduler_factory::rayon(WorkersAsked::from(2_u32), Off),
+            instruments: Off,
         },
     )
     .bind_findings();
@@ -1196,14 +1176,6 @@ fn run_project_only_filesystem_file_scenario() -> Result<OutcomeSummary, QueryEr
 }
 
 fn run_mixed_claimed_and_unclaimed_scenario() -> Result<OutcomeSummary, QueryError> {
-    use crate::domain::route::concepts::engine_plan::service_test as full_stack;
-    use crate::outbound::corpus::factory::ignore as ignore_corpus;
-    use crate::outbound::corpus::types::SkippedDirectories;
-    use crate::outbound::load::factory::programs as programs_load;
-    use ryo_language::RootPath;
-    use ryo_ryoql::{QueryView, RyoQlQuery};
-    use tempfile::TempDir;
-
     let repo_dir = TempDir::new().expect("repo dir");
     std::fs::create_dir_all(repo_dir.path().join("src")).expect("create src");
     std::fs::write(repo_dir.path().join("README.md"), "# docs\nnot ext\n").expect("write README");
@@ -1216,24 +1188,22 @@ fn run_mixed_claimed_and_unclaimed_scenario() -> Result<OutcomeSummary, QueryErr
 
     let uc = crate::factory::new(
         PipelineParts::<FullQueryEnv<_, _, _, _, _, _, _, _, _, _>> {
-            scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
-            cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
-                instrumentation::Off,
-            )),
-            language: full_stack::ExtLanguagePort::new(),
-            load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
-            corpus: ignore_corpus(
+            scan: full_stack::build_scan_service(ryo_symbols::factory::new(Off)),
+            cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(Off)),
+            language: ExtLanguagePort::new(),
+            load: load_factory::programs(FullProgramsLoad, Off),
+            corpus: corpus_factory::ignore(
                 RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
                 Vec::new(),
                 SkippedDirectories::default(),
-                instrumentation::Off,
+                Off,
             ),
-            path_globs: globset_globs(instrumentation::Off),
+            path_globs: path_globs_factory::globset(Off),
             cache: CacheFake::new(),
             session_report: SessionReportFake::default(),
             refusal: RefusalFake::unspanned(),
-            scheduler: rayon_scheduler(WorkersAsked::from(2_u32), instrumentation::Off),
-            instruments: instrumentation::Off,
+            scheduler: scheduler_factory::rayon(WorkersAsked::from(2_u32), Off),
+            instruments: Off,
         },
     )
     .bind_findings();
@@ -1280,8 +1250,7 @@ fn run_mixed_claimed_and_unclaimed_scenario() -> Result<OutcomeSummary, QueryErr
 fn run_injected_refusal() -> Result<OutcomeSummary, QueryError> {
     let calls = AtomicUsize::new(0);
     let recorder = Recorder::default();
-    let operation =
-        crate::factory::new((super::fixtures::RefusingPipeline(&calls), recorder.clone())).query();
+    let operation = crate::factory::new((RefusingPipeline(&calls), recorder.clone())).query();
     let mut first = single_rule_request(vec![("a.txt", "hi")]);
     first.root = PathBuf::from("/bad");
     let mut second = single_rule_request(vec![("b.txt", "there")]);

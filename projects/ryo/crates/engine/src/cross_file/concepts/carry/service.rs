@@ -1,14 +1,12 @@
 //! Worker-to-destination handover transfer (`Handover`, `FileHandover`, `WorkerTransfer`),
 //! `CrossFileSink`, shard `receive` finalization, and deterministic file-order handover joining.
-
-use super::interface::CarryNumbers;
-use super::interface::CarryServicePort;
+use super::interface::{CarryNumbers, CarryServicePort};
 use super::types::{
     CarriedEntry, CarryBlock, FileHandover, FileHandoverRecord, FinalizeState, FrontierRecord,
     Handover, IntakeState, PackedSuffix, SourceNumbers, SuffixEnd, TransferVocabulary, WordSlot,
     WorkerTransfer,
 };
-use crate::cross_file::concepts::joined::service::checked_file_id;
+use crate::cross_file::concepts::joined::service as joined;
 use crate::cross_file::concepts::joined::types::{
     BlockCount, BlockKey, DispatchedRequest, FrontierSlotKey, JoinedHandovers, LanguageNotes,
     OwnedCutFrontier,
@@ -23,26 +21,22 @@ use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText, SourcePath};
 use ryo_operators::FileBuffers;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_relations::cells::types::FileId;
-use ryo_symbols::{
-    intern::types::Dictionary,
-    lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup},
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount, TextId, TextLookup};
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{
+    CellKind, CellWord, Count, FileRenumbering, Half, PackedColumn, RowNumber, WordRenumbering,
 };
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
-    pack_tables::interface::PackTablesServicePort as PackTables,
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        errors::TableError,
-        schema::ColumnNumber,
-        types::{
-            CellKind, CellWord, Count, FileRenumbering, Half, PackedColumn, RowNumber,
-            WordRenumbering,
-        },
-    },
-    table_columns::interface::TableColumnsServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::sync::Arc;
 
 impl<S: Tables> Handover<S> {
     /// Opens one worker's hand-over seeded with declared words and reserved unknown reasons.
@@ -51,7 +45,7 @@ impl<S: Tables> Handover<S> {
         prefix: &FrozenDictionary,
         absent: AbsentWord,
         vocabularies: &[TransferVocabulary<'_>],
-        dictionaries: &impl ryo_symbols::intern::interface::InternServicePort,
+        dictionaries: &impl InternServicePort,
     ) -> Self {
         let mut words = dictionaries.seeded(prefix);
         let mut reserved_reasons: FxHashMap<LanguageNumber, Vec<TextId>> = FxHashMap::default();
@@ -63,9 +57,7 @@ impl<S: Tables> Handover<S> {
             }
             let _prev = reserved_reasons.insert(vocab.language, ids);
         }
-        let prefix_count = WordSlot(u64::from(ryo_symbols::lookup::types::TextCount::from(
-            &words,
-        )));
+        let prefix_count = WordSlot(u64::from(TextCount::from(&words)));
         Self {
             prefix: prefix.clone(),
             words,
@@ -88,7 +80,7 @@ impl<S: Tables> Handover<S> {
         if let Some(&existing) = self.path_ids.get(&owned) {
             return Ok(existing);
         }
-        let id = checked_file_id(Count::from(self.paths.len()))?;
+        let id = joined::checked_file_id(Count::from(self.paths.len()))?;
         self.paths.push(owned.clone());
         let _prev = self.path_ids.insert(owned, id);
         Ok(id)
@@ -128,7 +120,7 @@ impl<S: Tables, I> Drop for FileHandover<'_, S, I> {
 
 impl<'a, S, N> WorkerTransfer<'a, S, N>
 where
-    S: ryo_operators::worker_write::interface::WorkerWriteServicePort,
+    S: WorkerWriteServicePort,
     N: CarryNumbers,
 {
     /// Bind the worker resources once for the tables produced by this source.
@@ -272,9 +264,7 @@ where
     })
 }
 
-impl<S: Tables, I: ryo_symbols::intern::interface::InternServicePort> CarryNumbers
-    for SourceNumbers<'_, S, I>
-{
+impl<S: Tables, I: InternServicePort> CarryNumbers for SourceNumbers<'_, S, I> {
     fn file(&mut self, file: CellWord) -> Result<CellWord, TableError> {
         let raw =
             u32::try_from(u64::from(file)).map_err(|_err| TableError::UnboundFile { file })?;
@@ -307,11 +297,7 @@ impl<S: Tables, I: ryo_symbols::intern::interface::InternServicePort> CarryNumbe
         if let Some(&cached) = self.words.get(&src_id) {
             return Ok(cached);
         }
-        if u64::from(raw)
-            >= u64::from(ryo_symbols::lookup::types::TextCount::from(
-                self.source.symbols,
-            ))
-        {
+        if u64::from(raw) >= u64::from(TextCount::from(self.source.symbols)) {
             return Err(TableError::UnboundWord { word });
         }
         let spelling = TextBytes::from(&self.source.symbols[src_id]);
@@ -322,11 +308,8 @@ impl<S: Tables, I: ryo_symbols::intern::interface::InternServicePort> CarryNumbe
     }
 }
 
-impl<
-    S: Tables,
-    I: Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-> CrossFileSink<S, I> for FileHandover<'_, S, D>
+impl<S: Tables, I: Instruments, D: InternServicePort<Instruments = I>> CrossFileSink<S, I>
+    for FileHandover<'_, S, D>
 {
     fn carry<'t>(
         &mut self,
@@ -479,9 +462,7 @@ pub(super) struct CarryService<I, D> {
     instruments: I,
 }
 
-impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
-    CarryService<I, D>
-{
+impl<I: Instruments, D: InternServicePort<Instruments = I>> CarryService<I, D> {
     /// Constructs a carry service instrumented with `instruments`.
     pub(super) const fn new(instruments: I, dictionaries: D) -> Self {
         Self {
@@ -582,7 +563,7 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instru
     where
         S: Tables,
     {
-        let shared_rejected = std::sync::Arc::new(OwnedCutFrontier::SyntaxRejected);
+        let shared_rejected = Arc::new(OwnedCutFrontier::SyntaxRejected);
         let (mut total_blocks, mut total_frontiers, mut total_dispatched) =
             (0_usize, 0_usize, 0_usize);
         for handover in &handed.0 {
@@ -656,8 +637,7 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instru
                     match frontier.part {
                         OwnedCutFrontier::Empty { partial } if partial.is_empty() => {}
                         OwnedCutFrontier::SyntaxRejected => {
-                            joined
-                                .insert_frontier_arc(key, std::sync::Arc::clone(&shared_rejected));
+                            joined.insert_frontier_arc(key, Arc::clone(&shared_rejected));
                         }
                         other @ (OwnedCutFrontier::Rows { .. }
                         | OwnedCutFrontier::Empty { .. }
@@ -711,12 +691,8 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instru
         if handover.finalized == FinalizeState::Finalized {
             return;
         }
-        let frozen_count = WordSlot(u64::from(ryo_symbols::lookup::types::TextCount::from(
-            &handover.prefix,
-        )));
-        let total_words = WordSlot(u64::from(ryo_symbols::lookup::types::TextCount::from(
-            &handover.words,
-        )));
+        let frozen_count = WordSlot(u64::from(TextCount::from(&handover.prefix)));
+        let total_words = WordSlot(u64::from(TextCount::from(&handover.words)));
         handover.reserved_prefix =
             PackedSuffix::capture_range(&handover.words, frozen_count, handover.prefix_count);
         handover.finalized_suffix =
@@ -742,8 +718,8 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instru
     }
 }
 
-impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
-    CarryServicePort<D> for CarryService<I, D>
+impl<I: Instruments, D: InternServicePort<Instruments = I>> CarryServicePort<D>
+    for CarryService<I, D>
 {
     fn file<'a, S>(&'a self, handover: &'a mut Handover<S>) -> FileHandover<'a, S, D>
     where

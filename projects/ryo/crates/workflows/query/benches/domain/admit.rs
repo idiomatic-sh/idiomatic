@@ -1,16 +1,11 @@
 //! Replay the `admit` domain service across all four corpora.
-
-use crate::outbound::corpus::memory::{
-    CorpusFixture, expected_lines, load_corpus, make_query, matches_rows,
-};
+use crate::outbound::corpus::memory;
+use crate::outbound::corpus::memory::CorpusFixture;
 use instrumentation::Instruments;
-use ryo_language::FilePath;
+use ryo_language::{FilePath, LanguageConnection};
 use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_programs::RuleRefusal;
-use ryo_query::domain::admit::service::{
-    assign_rule_ordinals, classify_rule_refusal, parameter_value_to_constant,
-    partition_compatible_groups, resolve_source_language, validate_host_relations,
-};
+use ryo_query::domain::admit::service as admit;
 use ryo_query::domain::admit::types::{
     AdmittedRuleSpec, HostCell, HostNumber, HostRelation, HostRow, ParameterNumber, ParameterValue,
     QueryApplicability, SlotHosted, SlotIndex, SourceLanguage,
@@ -47,8 +42,8 @@ where
         capture: &Capture,
         _kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.admit\t")?;
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.admit\t")?;
         Ok(Preparation {
             prepared: AdmitState { fixture },
             expected,
@@ -83,14 +78,14 @@ where
             ],
             rows,
         };
-        let hosted =
-            validate_host_relations(&[host]).map_err(|err| ReplayError::new(format!("{err:?}")))?;
-        let groups = partition_compatible_groups(&[SlotHosted {
+        let hosted = admit::validate_host_relations(&[host])
+            .map_err(|err| ReplayError::new(format!("{err:?}")))?;
+        let groups = admit::partition_compatible_groups(&[SlotHosted {
             slot: SlotIndex::from(0_usize),
             hosted: hosted.clone(),
         }]);
-        let unlinked: &[ryo_language::LanguageConnection] = &[];
-        let lang = resolve_source_language(&SourceLanguage::Recognized, unlinked)
+        let unlinked: &[LanguageConnection] = &[];
+        let lang = admit::resolve_source_language(&SourceLanguage::Recognized, unlinked)
             .map_err(|err| ReplayError::new(format!("{err:?}")))?;
         let mut specs = Vec::new();
         for rule in &state.fixture.rules {
@@ -98,7 +93,7 @@ where
                 .map_err(|err| ReplayError::new(format!("{err:?}")))?;
             specs.push(AdmittedRuleSpec {
                 id,
-                query: make_query(&rule.query),
+                query: memory::make_query(&rule.query),
                 applicability: QueryApplicability::Always,
                 parameters: BTreeMap::new(),
                 observations: Vec::new(),
@@ -106,11 +101,11 @@ where
                 exclude_patterns: Vec::new(),
             });
         }
-        let ordinals = assign_rule_ordinals(&specs);
-        let constant = parameter_value_to_constant(&ParameterValue::Number(ParameterNumber::from(
-            i64::try_from(state.fixture.files.len()).unwrap_or(0_i64),
-        )));
-        let disposition = classify_rule_refusal(&RuleRefusal::UnknownRelation {
+        let ordinals = admit::assign_rule_ordinals(&specs);
+        let constant = admit::parameter_value_to_constant(&ParameterValue::Number(
+            ParameterNumber::from(i64::try_from(state.fixture.files.len()).unwrap_or(0_i64)),
+        ));
+        let disposition = admit::classify_rule_refusal(&RuleRefusal::UnknownRelation {
             name: RelationName::from("broken".to_owned()),
         });
         Ok(vec![format!(
@@ -126,7 +121,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "query.admit summary", expected, &rows),
+            Ok(rows) => memory::matches_rows(checks, "query.admit summary", expected, &rows),
             Err(err) => checks.check("query.admit summary", Err(err)),
         }
     }

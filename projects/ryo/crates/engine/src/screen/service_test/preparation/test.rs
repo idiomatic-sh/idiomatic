@@ -1,24 +1,26 @@
 //! Record the preparation order for one claimed syntax tree.
-use super::super::{catalog_exact, parity_programs, prepare_claimed_screens};
-use crate::screen::concepts::{
-    clauses::types::{ClauseBinding, DerivedRequirements},
-    compile::{
-        interface::CompileServicePort,
-        types::{CompileInput, CompileState, CompileTarget, NodeWitness, ScopeTag, WitnessProgram},
-    },
-    exact::interface::ExactServicePort,
-    patterns::{
-        interface::PatternsServicePort,
-        types::{CompiledOutcome, CompiledPattern, PatternKey},
-    },
-    roots::{interface::RootsServicePort, service::AdmittedBinding},
+use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
+use crate::screen::concepts::compile::interface::CompileServicePort;
+use crate::screen::concepts::compile::types::{
+    CompileInput, CompileState, CompileTarget, NodeWitness, RootCertificate, ScopeTag,
+    WitnessProgram,
 };
+use crate::screen::concepts::exact::interface::ExactServicePort;
+use crate::screen::concepts::patterns::interface::PatternsServicePort;
+use crate::screen::concepts::patterns::types::{
+    CompiledOutcome, CompiledPattern, PatternKey, PatternText,
+};
+use crate::screen::concepts::roots::interface::RootsServicePort;
+use crate::screen::concepts::roots::service::AdmittedBinding;
+use crate::screen::concepts::{compact, compile, cost, roots};
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use crate::selection::interface::SelectionServicePort as _;
+use crate::selection::types::WitnessRunInputs;
 use instrumentation::Off;
 use ryo_operators::{Function, PlanNodeId, RuleOrdinal};
 use ryo_programs::{BoundPrograms, Programs};
-use ryo_relations::{DescriptionService, catalog::types::Relation};
+use ryo_relations::DescriptionService;
+use ryo_relations::catalog::types::Relation;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::Presence;
 use std::sync::Mutex;
@@ -45,10 +47,7 @@ impl PatternsServicePort for Refusal<'_> {
 
 struct Certificates<'a, T>(&'a Mutex<Vec<Event>>, T);
 impl<T: RootsServicePort> RootsServicePort for Certificates<'_, T> {
-    fn finalize(
-        &self,
-        certificates: &mut Vec<crate::screen::concepts::compile::types::RootCertificate>,
-    ) {
+    fn finalize(&self, certificates: &mut Vec<RootCertificate>) {
         self.0
             .lock()
             .expect("record certificates")
@@ -112,15 +111,18 @@ where
 
 #[test]
 fn supplied_preparation_roles_handle_a_refused_pattern() {
-    use crate::screen::concepts::{compact, compile, cost, patterns::types::PatternText, roots};
     let events = Mutex::new(Vec::new());
-    let compiler =
-        compile::factory::new(Refusal(&events), catalog_exact(), DescriptionService, Off);
+    let compiler = compile::factory::new(
+        Refusal(&events),
+        super::super::catalog_exact(),
+        DescriptionService,
+        Off,
+    );
     let screen = crate::screen::factory::new(
         cost::factory::new(compact::factory::new(Off), Count::from, Off),
         ryo_symbols::factory::new(Off),
         crate::factory::new(Off).clauses(),
-        crate::factory::new(crate::selection::types::WitnessRunInputs {
+        crate::factory::new(WitnessRunInputs {
             guards: crate::factory::new(Off).probe(),
             instruments: Off,
         })
@@ -129,8 +131,8 @@ fn supplied_preparation_roles_handle_a_refused_pattern() {
         Certificates(&events, roots::factory::new(Off)),
         Off,
     );
-    let (programs, bound, mut words, _) = parity_programs();
-    let screens = prepare_claimed_screens(
+    let (programs, bound, mut words, _) = super::super::parity_programs();
+    let screens = super::super::prepare_claimed_screens(
         &screen,
         &programs,
         &bound,

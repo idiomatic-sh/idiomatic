@@ -1,43 +1,43 @@
 //! Unit tests for `WorkerTransfer`, `CrossFileSink` on `FileHandover`, and `CarryService`.
-
-use super::interface::CarryNumbers;
-use super::interface::CarryServicePort;
-
-use super::types::{CarryBlock, Handover, TransferVocabulary, WorkerTransfer};
-use crate::cross_file::concepts::joined::types::{BlockKey, FrontierSlotKey, OwnedCutFrontier};
+use super::interface::{CarryNumbers, CarryServicePort};
+use super::types::{
+    CarryBlock, FinalizeState, Handover, IntakeState, TransferVocabulary, WorkerTransfer,
+};
+use crate::cross_file::concepts::joined::service as joined;
+use crate::cross_file::concepts::joined::types::{
+    BlockKey, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
+};
 use crate::cross_file::types::Handovers;
 use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::crossing_origins::types::{
     CarriedBlock, CarriedInput, CarrySource, CarryTable, CutFrontier,
 };
-use crate::scan::concepts::outcomes::types::BindingPlace;
+use crate::scan::concepts::outcomes::types::{BindingPlace, PartialRead};
+use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
 use crate::scan::interface::CrossFileSink as _;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{FileLanguage, RequestPlace};
 use instrumentation::Off;
 use ryo_language::{Bytes, LanguageNumber, ManifestText, SourcePath};
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_relations::{
-    cells::types::FileId,
-    terms::types::{ReasonName, UnknownName, UnknownReason},
+use ryo_operators::{FileBuffers, InputNumber, StepScope};
+use ryo_plan::partition::types::{Crossing, CrossingBound, Cut};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::RelationName;
+use ryo_relations::row_writer::types::Missing;
+use ryo_relations::terms::types::{ReasonName, UnknownName, UnknownReason};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount, TextId};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn,
 };
-use ryo_symbols::intern::interface::InternServicePort as _;
-
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextBytes;
-use ryo_symbols::lookup::types::TextId;
-
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        errors::TableError,
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
-    tables::{interface::TablesServicePort as _, types::WorkerShare},
-    worker_tables::interface::WorkerTablesServicePort as _,
-};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
 type TestStore = Store;
 
@@ -230,7 +230,7 @@ struct WorkerFileInput<'a> {
 }
 
 fn send_worker_file(
-    buf: &mut ryo_operators::FileBuffers<TestStore>,
+    buf: &mut FileBuffers<TestStore>,
     frozen: &FrozenDictionary,
     absent_id: TextId,
     paths: &[SourcePath<'_>],
@@ -298,10 +298,8 @@ fn send_worker_file(
 #[test]
 fn file_handover_keeps_packed_rows_notes_manifest_and_joins_deterministically() {
     let factory = Store::default();
-    let mut buf_a =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let mut buf_b =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buf_a = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buf_b = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let carry_svc = super::factory::new(Off, ryo_symbols::factory::new(Off));
 
     let base_dict_service = ryo_symbols::factory::new(Off);
@@ -419,8 +417,7 @@ fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped()
     ];
 
     let write_file = |handover: &mut Handover<TestStore>, file_raw: u32, words: &[&[u8]]| {
-        let mut buf =
-            ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+        let mut buf = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
         let dict_service = ryo_symbols::factory::new(Off);
         let mut dict = dict_service.layer(&frozen);
         let prep = buf.writes().prepare(&carry_shape());
@@ -480,16 +477,8 @@ fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped()
         .expect("join 2");
 
     assert_eq!(j1.paths, j2.paths);
-    assert_eq!(
-        ryo_symbols::lookup::types::TextCount::from(&j1.words),
-        ryo_symbols::lookup::types::TextCount::from(&j2.words)
-    );
-    for slot in 0_u32
-        ..u32::try_from(u64::from(ryo_symbols::lookup::types::TextCount::from(
-            &j1.words,
-        )))
-        .unwrap_or(0_u32)
-    {
+    assert_eq!(TextCount::from(&j1.words), TextCount::from(&j2.words));
+    for slot in 0_u32..u32::try_from(u64::from(TextCount::from(&j1.words))).unwrap_or(0_u32) {
         let id = TextId::from(slot);
         assert_eq!(
             <&[u8]>::from(TextBytes::from(&j1.words[id])),
@@ -517,8 +506,7 @@ fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped()
 #[test]
 fn missing_destination_absent_returns_missing_public_null() {
     let factory = Store::default();
-    let mut buf =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buf = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let base_dict_service = ryo_symbols::factory::new(Off);
     let mut base_dict = base_dict_service.layer(&FrozenDictionary::default());
     let src_absent = base_dict_service.reserve(&mut base_dict, TextBytes::from(&b""[..]));
@@ -564,8 +552,8 @@ fn missing_destination_absent_returns_missing_public_null() {
 }
 
 fn assert_joined_equivalent(
-    baseline: &crate::cross_file::concepts::joined::types::JoinedHandovers<TestStore>,
-    candidate: &crate::cross_file::concepts::joined::types::JoinedHandovers<TestStore>,
+    baseline: &JoinedHandovers<TestStore>,
+    candidate: &JoinedHandovers<TestStore>,
     workers: usize,
 ) {
     assert_eq!(
@@ -573,14 +561,11 @@ fn assert_joined_equivalent(
         "paths match for {workers}w"
     );
     assert_eq!(
-        ryo_symbols::lookup::types::TextCount::from(&baseline.words),
-        ryo_symbols::lookup::types::TextCount::from(&candidate.words),
+        TextCount::from(&baseline.words),
+        TextCount::from(&candidate.words),
         "word count matches for {workers}w"
     );
-    let word_count = u32::try_from(u64::from(ryo_symbols::lookup::types::TextCount::from(
-        &baseline.words,
-    )))
-    .unwrap_or(0_u32);
+    let word_count = u32::try_from(u64::from(TextCount::from(&baseline.words))).unwrap_or(0_u32);
     for slot in 0_u32..word_count {
         let id = TextId::from(slot);
         assert_eq!(
@@ -657,8 +642,7 @@ fn consuming_handover_join_is_identical_across_worker_counts_and_drops_transfer_
         })
         .take(worker_count)
         .collect();
-        let mut buf =
-            ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+        let mut buf = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
         for (file_idx, &word) in payloads.iter().enumerate() {
             let worker_idx = file_idx % worker_count;
             let file_raw = u32::try_from(file_idx).expect("file_idx fits u32");
@@ -679,18 +663,12 @@ fn consuming_handover_join_is_identical_across_worker_counts_and_drops_transfer_
         for (idx, worker) in workers.iter_mut().enumerate() {
             if idx % 2 == 0 {
                 carry_svc.finalize_handover(worker);
-                assert_eq!(
-                    u64::from(ryo_symbols::lookup::types::TextCount::from(&worker.words)),
-                    0_u64
-                );
+                assert_eq!(u64::from(TextCount::from(&worker.words)), 0_u64);
                 assert!(worker.path_ids.is_empty());
                 assert!(worker.reserved_reasons.is_empty());
                 // Double finalization must be idempotent and preserve packed word buffers.
                 carry_svc.finalize_handover(worker);
-                assert_eq!(
-                    u64::from(ryo_symbols::lookup::types::TextCount::from(&worker.words)),
-                    0_u64
-                );
+                assert_eq!(u64::from(TextCount::from(&worker.words)), 0_u64);
             }
         }
         if reverse_workers {
@@ -710,9 +688,6 @@ fn consuming_handover_join_is_identical_across_worker_counts_and_drops_transfer_
 }
 
 fn build_mixed_frontier_handover(b0: BindingPlace, req0: RequestPlace) -> Handover<TestStore> {
-    use crate::scan::concepts::outcomes::types::PartialRead;
-    use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
-    use ryo_relations::{description::types::RelationName, row_writer::types::Missing};
     let carry_svc = super::factory::new(Off, ryo_symbols::factory::new(Off));
 
     let mut handover = Handover::<TestStore>::new(
@@ -775,9 +750,6 @@ fn build_mixed_frontier_handover(b0: BindingPlace, req0: RequestPlace) -> Handov
 #[test]
 fn partial_free_empty_cut_frontiers_are_implicit_while_partials_rejected_and_refused_are_retained()
 {
-    use crate::cross_file::concepts::joined::service::build_joined_frontiers;
-    use ryo_plan::partition::types::{Crossing, CrossingBound, Cut};
-
     let factory = Store::default();
     let carry_svc = super::factory::new(Off, ryo_symbols::factory::new(Off));
     let b0 = BindingPlace(Count::from(0_usize));
@@ -818,11 +790,10 @@ fn partial_free_empty_cut_frontiers_are_implicit_while_partials_rejected_and_ref
             subject: ryo_operators::SubjectScope::AllRows,
             shape: carry_shape(),
         }],
-        emit: ryo_operators::StepScope::CrossFile,
+        emit: StepScope::CrossFile,
     };
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let tables = build_joined_frontiers(
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let tables = joined::build_joined_frontiers(
         &cut,
         &[
             FileId::from(0_u32),
@@ -836,10 +807,10 @@ fn partial_free_empty_cut_frontiers_are_implicit_while_partials_rejected_and_ref
     )
     .expect("implicit empty + partial empty + syntax rejected must build empty population cleanly");
     let tbl = tables
-        .get(&ryo_operators::InputNumber::from(0_usize))
+        .get(&InputNumber::from(0_usize))
         .expect("crossing 0 table");
     assert_eq!(usize::from(buffers.as_ref().read(tbl).rows()), 0_usize);
-    let err = build_joined_frontiers(
+    let err = joined::build_joined_frontiers(
         &cut,
         &[FileId::from(0_u32), FileId::from(3_u32)],
         b0,
@@ -850,11 +821,9 @@ fn partial_free_empty_cut_frontiers_are_implicit_while_partials_rejected_and_ref
     .expect_err("Refused frontier must still propagate as Err");
     assert_eq!(
         err,
-        crate::scan::errors::FileRefusal::Project(crate::scan::errors::ProjectRefusal::from(
-            "boom".to_owned()
-        ))
+        FileRefusal::Project(ProjectRefusal::from("boom".to_owned()))
     );
-    let missing_err = build_joined_frontiers(
+    let missing_err = joined::build_joined_frontiers(
         &cut,
         &[FileId::from(0_u32), FileId::from(99_u32)],
         b0,
@@ -865,7 +834,7 @@ fn partial_free_empty_cut_frontiers_are_implicit_while_partials_rejected_and_ref
     .expect_err("never-dispatched file must fail closed with missing file frontier");
     assert_eq!(
         missing_err,
-        crate::scan::errors::FileRefusal::Project(crate::scan::errors::ProjectRefusal::from(
+        FileRefusal::Project(ProjectRefusal::from(
             crate::cross_file::constants::MSG_MISSING_FRONTIER.to_owned()
         ))
     );
@@ -891,9 +860,8 @@ fn finalization_seals_the_file_intake_and_preserves_the_open_file() {
 }
 fn check<D>(service: &impl CarryServicePort<D>)
 where
-    D: ryo_symbols::intern::interface::InternServicePort,
+    D: InternServicePort,
 {
-    use super::types::{FinalizeState, IntakeState};
     let mut worker = Handover::<TestStore>::new(
         &FrozenDictionary::default(),
         AbsentWord::Missing,

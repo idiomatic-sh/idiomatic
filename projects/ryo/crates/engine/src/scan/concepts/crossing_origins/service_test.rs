@@ -1,28 +1,22 @@
 //! Unit tests for `CrossingRegistry` and `CarryBatch`.
-
-use super::service::table_row_count;
+use super::service;
 use super::types::{
-    BatchPopulation, CarryBatch, CarryRestriction, CarryTableOwnership, CrossingRegistry,
-    CrossingSlot, StageCarry,
+    BatchPopulation, CarriedBlock, CarriedInput, CarryBatch, CarryRestriction, CarryTableOwnership,
+    CrossingOutput, CrossingRegistry, CrossingSlot, StageCarry,
 };
-use super::types::{CarriedBlock, CarriedInput, CrossingOutput};
 use crate::scan::service_test::fake_store::Store;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{ColumnSet, PreparedProgram, RuleOrdinal, StepNumber, StepScope, SubjectScope};
-use ryo_plan::{
-    lower::types::BindingNumber,
-    partition::types::{Crossing, CrossingBound, Cut, RuleCut},
+use ryo_operators::{
+    ColumnSet, FileBuffers, PreparedProgram, RuleOrdinal, StepNumber, StepScope, SubjectScope,
 };
+use ryo_plan::lower::types::{BindingNumber, StepNodes};
+use ryo_plan::partition::types::{Crossing, CrossingBound, Cut, RuleCut};
 use ryo_programs::{BindEntry, BoundCrossing, BoundEmit, BoundRule, RuleReads};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
-    tables::types::WorkerShare,
-};
+use ryo_table::tables::types::WorkerShare;
 use std::collections::BTreeMap;
 
 #[test]
@@ -32,7 +26,7 @@ fn registry_deduplicates_unrestricted_identical_crossings_and_skips_demanded() {
     let mut node_map = BTreeMap::new();
     let _old_a = node_map.insert(binding_a, vec![0_u32.into()]);
     let _old_b = node_map.insert(binding_b, vec![0_u32.into()]);
-    let step_nodes = ryo_plan::lower::types::StepNodes::from(node_map);
+    let step_nodes = StepNodes::from(node_map);
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("id".to_owned()),
         kind: CellKind::Number,
@@ -115,8 +109,7 @@ fn registry_deduplicates_unrestricted_identical_crossings_and_skips_demanded() {
 fn carry_batch_shares_only_unrestricted_registered_outputs() {
     type TestStore = Store;
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("id".to_owned()),
         kind: CellKind::Number,
@@ -125,7 +118,7 @@ fn carry_batch_shares_only_unrestricted_registered_outputs() {
     let mut writer = buffers.writes().write(&prepared, RowCount::from(1_usize));
     writer.row(&[CellWord::from(7_u64)]);
     let table = writer.finish();
-    let rows = table_row_count(&mut buffers, &table);
+    let rows = service::table_row_count(&mut buffers, &table);
     assert_eq!(rows, RowCount::from(1_usize));
 
     let cols = [ColumnNumber::from(0_u32)];

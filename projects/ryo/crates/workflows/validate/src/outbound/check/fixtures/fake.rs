@@ -1,20 +1,19 @@
 //! The fake of the `check` port: what the core's tests stand in for it with.
-
 use super::super::interface::CheckOutboundPort;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_operators::{OperatorCatalogService, OperatorName};
-use ryo_relations::{
-    CatalogService,
-    catalog::interface::Catalog as _,
-    catalog::types::{NameRef, RelationLookup},
-    description::types::RelationName,
-};
-use ryo_ryoql::ryo_ql_syntax::service::{query_text_text, root};
+use ryo_operators::{OperatorCatalogService, OperatorItems, OperatorName};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::{NameRef, RelationLookup};
+use ryo_relations::description::types::RelationName;
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{
-    Attribution, ByteOffset, CheckEnv, CheckError, CheckService, CheckedQuery, Linking,
-    ParsedModules, QueryOrigin, QueryRequest, QuerySourceId, QuerySpan, QuerySummary, QueryText,
+    Attribution, ByteOffset, CheckEnv, CheckError, CheckService, CheckedQuery,
+    ConditionSitesService, Linking, ObservationInputsService, ParsedModules,
+    ProgramIdentityService, ProgramLineService, ProgramTextService, QueryOrigin, QueryRequest,
+    QuerySourceId, QuerySpan, QuerySummary, QuerySyntaxService, QueryText, QueryTokensService,
     QueryTrace, QueryView, RyoQlSyntaxEnv, RyoQlSyntaxService, StepIdentified, StepName,
-    StepSpelling, WrittenEmit, WrittenProgram,
+    StepSpelling, ValidationService, WrittenEmit, WrittenProgram,
 };
 use ryo_table::table::types::{ColumnName, Count};
 use std::collections::{BTreeMap, VecDeque};
@@ -38,16 +37,13 @@ impl Instruments for NoopInstruments {
 pub(crate) struct ContractSyntaxEnv;
 
 impl RyoQlSyntaxEnv for ContractSyntaxEnv {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
+            QueryTokensService<Self::Instruments>,
             Self::Instruments,
         >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
     type Instruments = NoopInstruments;
@@ -61,37 +57,36 @@ impl CheckEnv for ContractCheckEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<NoopInstruments>;
     type Instruments = NoopInstruments;
-    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
-    type Validation =
-        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
+    type Conditions = ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ObservationInputsService<Self::Instruments>;
+    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
 }
 
 /// Builds a real RyoQL front-check service for adapter tests and fixture construction.
 pub(crate) fn real_check_service() -> CheckService<ContractCheckEnv> {
     CheckService::new(
         RyoQlSyntaxService::new(
-            ryo_ryoql::ProgramTextService::new(
-                ryo_ryoql::ProgramLineService::new(
-                    ryo_ryoql::QuerySyntaxService::new(
-                        ryo_ryoql::QueryTokensService::new(NoopInstruments),
+            ProgramTextService::new(
+                ProgramLineService::new(
+                    QuerySyntaxService::new(
+                        QueryTokensService::new(NoopInstruments),
                         NoopInstruments,
                     ),
-                    ryo_ryoql::QueryTokensService::new(NoopInstruments),
+                    QueryTokensService::new(NoopInstruments),
                     NoopInstruments,
                 ),
-                ryo_ryoql::ProgramIdentityService::new(NoopInstruments),
+                ProgramIdentityService::new(NoopInstruments),
                 NoopInstruments,
             ),
             NoopInstruments,
         ),
         CatalogService,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), NoopInstruments),
-        ryo_ryoql::ConditionSitesService::new(NoopInstruments),
-        ryo_ryoql::ObservationInputsService::new(NoopInstruments),
-        ryo_ryoql::ValidationService::new(
+        OperatorCatalogService::new(OperatorItems::all(), NoopInstruments),
+        ConditionSitesService::new(NoopInstruments),
+        ObservationInputsService::new(NoopInstruments),
+        ValidationService::new(
             CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), NoopInstruments),
+            OperatorCatalogService::new(OperatorItems::all(), NoopInstruments),
             NoopInstruments,
         ),
         NoopInstruments,
@@ -462,7 +457,7 @@ impl CheckOutboundPort for CheckFake {
                 if let Some(entries) = log {
                     entries.push(CallStep::Check);
                 }
-                let source = <&str>::from(root(&request.text)).to_owned();
+                let source = <&str>::from(ryo_ql_syntax::root(&request.text)).to_owned();
                 let mut relations = Vec::new();
                 for (name, span) in scan_from_relations(&source) {
                     if !relation_is_known(&name, &request) {
@@ -507,15 +502,14 @@ impl CheckOutboundPort for CheckFake {
                 if let Some(entries) = log {
                     entries.push(CallStep::Check);
                 }
-                let root_text = <&str>::from(root(&request.text)).to_owned();
+                let root_text = <&str>::from(ryo_ql_syntax::root(&request.text)).to_owned();
                 asked
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(request);
-                if let Some(entry) = by_root
-                    .iter()
-                    .find(|entry| <&str>::from(query_text_text(&entry.root)) == root_text)
-                {
+                if let Some(entry) = by_root.iter().find(|entry| {
+                    <&str>::from(ryo_ql_syntax::query_text_text(&entry.root)) == root_text
+                }) {
                     return entry.answer.clone();
                 }
                 answers

@@ -1,8 +1,6 @@
 //! Unit tests for `AnswerTable::publish`, subject admission, deduplication, and certified location publication.
-
-use super::service::{
-    CertifiedLocationContext, LocationPublisher, retain_candidates, subject_admitted,
-};
+use super::service;
+use super::service::{CertifiedLocationContext, LocationPublisher, subject_admitted};
 use super::types::{
     AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerTable, AnswerText, AnswerWord,
     AnswerWords, AnswerWordsStorage, NodeOrigin, PublishAnswers, RowAdmission, RowKeeping,
@@ -15,36 +13,30 @@ use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::concepts::witness_run::types::BitWord;
 use crate::screen::types::{LocatedNodes, NodeSet};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_language::SourcePath;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
-    InputNumber, LogicalNode, OperatorCall, PlanInput, PlanInputList, Prepare as _, PrepareService,
-    PreparedProgram, ProjectArguments, StepScope,
+    FileBuffers, InputNumber, LogicalNode, OperatorCall, PlanInput, PlanInputList, Prepare as _,
+    PrepareService, PreparedProgram, ProjectArguments, StepScope,
 };
 use ryo_programs::BoundEmit;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;
-use ryo_tree::trees::interface::TreesServicePort as _;
-
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextBytes;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    ByteSpan, CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn,
+};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{
-            ByteSpan, CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn,
-        },
-    },
-    table_write::interface::TableWriteServicePort as _,
-    tables::types::WorkerShare,
-};
-use ryo_tree::{
-    locate::types::{Line, LineColumn, Place, PlaceBytes},
-    tree_events::interface::TreeEventsServicePort as _,
-};
+use ryo_table::tables::types::WorkerShare;
+use ryo_tree::locate::interface::LocateServicePort;
+use ryo_tree::locate::types::{Line, LineColumn, Place, PlaceBytes};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort;
 
 type TestStore = Store;
 
@@ -76,7 +68,7 @@ fn prepared_for_shape(shape: Shape) -> PreparedProgram {
 }
 
 fn locate_test_span(
-    locator: &mut impl ryo_tree::locate::interface::LocateServicePort,
+    locator: &mut impl LocateServicePort,
     raw: &[u8],
     span: ByteSpan,
 ) -> AnswerPlace {
@@ -147,7 +139,7 @@ fn retain_candidates_keeps_lexicographically_first_payload() {
             words: Box::new([TypedWord::from(1_u64), TypedWord::from(5_u64)]),
         },
     ];
-    let kept = retain_candidates(
+    let kept = service::retain_candidates(
         rows,
         RowKeeping::OnePerKey,
         ColumnNumber::from(0_u32),
@@ -186,7 +178,7 @@ fn retain_candidates_one_per_key_preserves_source_order() {
             words: Box::new([TypedWord::from(10_u64), TypedWord::from(12_u64)]),
         },
     ];
-    let kept = retain_candidates(
+    let kept = service::retain_candidates(
         rows,
         RowKeeping::OnePerKey,
         ColumnNumber::from(0_u32),
@@ -210,8 +202,7 @@ fn retain_candidates_one_per_key_preserves_source_order() {
 #[test]
 fn publish_every_row_and_one_per_key_lexicographic_dedup() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("file".to_owned()),
@@ -318,8 +309,7 @@ fn publish_every_row_and_one_per_key_lexicographic_dedup() {
 #[test]
 fn publish_listed_admits_primitive_subjects_and_reports_invalid_file() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("count".to_owned()),
         kind: CellKind::Number,
@@ -368,12 +358,10 @@ fn publish_listed_admits_primitive_subjects_and_reports_invalid_file() {
 #[test]
 fn publish_locations_writes_certified_nodes_and_refuses_missing_path() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let kit = instrumentation::recording::Recorder::default();
-    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(
-        &crate::scan::service_test::fake_store::trees(kit.clone()),
-    );
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let kit = Recorder::default();
+    let mut tree =
+        TreesServicePort::empty(&crate::scan::service_test::fake_store::trees(kit.clone()));
     {
         let sink = tree.writer(Count::from(4_usize));
         sink.enter_node(1_u16.into(), 0_u16.into(), 0_u32.into());

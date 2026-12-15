@@ -1,24 +1,20 @@
 //! Sensitivity and determinism tests for [`PackKeyService::compute_group_key`].
-
-use super::super::super::types::PackFileName;
-use super::super::super::types::{PackVersion, VersionLabel};
-use super::service::PackKey as _;
-use super::service::PackKeyService;
+use super::super::super::types::{PackFileName, PackVersion, VersionLabel};
+use super::service::{PackKey as _, PackKeyService};
 use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdentity};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_operators::{LiteralText, ParameterName, PlanConstant, RuleOrdinal};
 use ryo_plan::lower::types::{RuleId, RuleRole, WrittenText};
 use ryo_programs::{LinkedLanguage, Parameter, RelationSupply, Supply};
-
-use ryo_relations::{
-    catalog::types::Relation,
-    description::types::{
-        HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabulary,
-        KindWord, LanguageName,
-    },
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::{
+    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabulary,
+    KindWord, LanguageName,
 };
-use ryo_ryoql::ryo_ql_syntax::service::{
-    query_module_catalog_try_new, query_module_source_try_new,
-};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
+use ryo_ryoql::ryo_ql_syntax::service::query_module_source_try_new;
 use ryo_ryoql::{QueryModuleCatalog, QueryText, QueryView, RuleText};
 
 /// Published v1 format, pinned independently of the chosen encoder.
@@ -57,7 +53,7 @@ fn single_hosted(kind: HostKind) -> [HostedRelation; 1] {
 
 /// Builds a one-module `QueryModuleCatalog` with body `body`.
 fn single_module_catalog(body: &str) -> QueryModuleCatalog {
-    query_module_catalog_try_new(vec![
+    ryo_ql_syntax::query_module_catalog_try_new(vec![
         query_module_source_try_new(QueryView::from("m"), QueryView::from(body))
             .expect("valid mod"),
     ])
@@ -103,12 +99,8 @@ fn group_key_is_deterministic_and_sensitive_to_build_and_pack_inputs() {
         languages: &lang_a,
     };
 
-    let kit = instrumentation::recording::Recorder::default();
-    let keys = PackKeyService::new(
-        ryo_relations::CatalogService,
-        ryo_relations::CatalogService,
-        kit.clone(),
-    );
+    let kit = Recorder::default();
+    let keys = PackKeyService::new(CatalogService, CatalogService, kit.clone());
     let key = |group: &LoadGroup<'_>| keys.compute_group_key(V1, &build_a, group);
     let k_base = key(&base_group);
     let snapshot = kit.snapshot().expect("closed key computation");
@@ -192,11 +184,7 @@ fn group_key_is_sensitive_to_hosted_and_language_inputs() {
         hosted: &hosted_a,
         languages: &lang_a,
     };
-    let keys = PackKeyService::new(
-        ryo_relations::CatalogService,
-        ryo_relations::CatalogService,
-        instrumentation::Off,
-    );
+    let keys = PackKeyService::new(CatalogService, CatalogService, Off);
     let k_base = keys.compute_group_key(V1, &build, &base_group);
     assert_ne!(
         k_base,

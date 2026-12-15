@@ -1,10 +1,4 @@
 //! Requirement extraction, clause atom binding, and per-file contents-pass evaluation service.
-
-use crate::screen::concepts::clause_algebra::interface::ClauseAlgebra;
-use crate::screen::concepts::clause_scratch::interface::ClauseScratch;
-use crate::screen::concepts::distinct_words::interface::DistinctWords as _;
-use crate::screen::concepts::file_cache::interface::FileCache as _;
-
 use super::constants::{CLAUSE_CAP, FIELD_PREFIX, KIND_PREFIX};
 use super::interface::ClausesServicePort;
 use super::types::{
@@ -13,22 +7,27 @@ use super::types::{
     FieldProjectionState, FieldWordKey, FileClauseState, FileStamp, PreparedClauses, RawClause,
     UnsatisfiableFlag, WordClauseKey, WordClauseOrigin,
 };
+use crate::screen::concepts::clause_algebra::interface::ClauseAlgebra;
+use crate::screen::concepts::clause_scratch::interface::ClauseScratch;
 use crate::screen::concepts::compile::types::{FactAvailability, TargetOffer};
+use crate::screen::concepts::distinct_words::interface::DistinctWords as _;
+use crate::screen::concepts::file_cache::interface::FileCache as _;
+use crate::screen::concepts::witness_run::constants::SOFT_CAP_CLAUSE_SCRATCH;
 use crate::screen::concepts::witness_run::types::BitHit;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
-    Availability, ParseRecovery, PositionWords, ProjectionCoverage, ScreenCount, ScreenLanguage,
-    ScreenOutcome, ScreenPoint, ScreenScratch, ScreenTarget, Screens, Verdict,
+    Availability, NonAsciiBareWord, ParseRecovery, PositionWords, ProjectionCoverage, ScreenCount,
+    ScreenLanguage, ScreenOutcome, ScreenPoint, ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
-use ryo_plan::{lower::types::BindingNumber, partition::types::RuleCut};
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::partition::types::RuleCut;
 use ryo_programs::{BoundPrograms, TreeNeed};
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::{
-    intern::interface::InternServicePort as Intern,
-    lookup::types::{TextBytes, TextId},
-};
+use ryo_symbols::intern::interface::InternServicePort as Intern;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::{FieldCode, KindBits, KindsPresent, Presence};
 use std::collections::BTreeSet;
@@ -166,11 +165,7 @@ impl<D: Intern> ClauseBinder<D> {
         Self { dictionaries }
     }
     /// Retain one literal for later lookup.
-    pub(crate) fn intern(
-        &self,
-        words: &mut ryo_symbols::intern::types::Dictionary,
-        text: TextBytes<'_>,
-    ) -> TextId {
+    pub(crate) fn intern(&self, words: &mut Dictionary, text: TextBytes<'_>) -> TextId {
         self.dictionaries.intern(words, text)
     }
     /// Deduplicates and interns one unbound word clause into owner-dictionary `TextId`s.
@@ -178,7 +173,7 @@ impl<D: Intern> ClauseBinder<D> {
         &self,
         raw: &RawClause,
         origin: WordClauseOrigin,
-        words: &mut ryo_symbols::intern::types::Dictionary,
+        words: &mut Dictionary,
         out: &mut Vec<BoundWordClause>,
         dedup: &mut FxHashMap<WordClauseKey, ClauseId>,
     ) -> ClauseId {
@@ -212,7 +207,7 @@ impl<D: Intern> ClauseBinder<D> {
         derived: &DerivedRequirements,
         bound: &BoundPrograms,
         target: ScreenTarget<'_>,
-        words: &mut ryo_symbols::intern::types::Dictionary,
+        words: &mut Dictionary,
     ) -> PreparedClauses {
         let mut table = ClauseTable::default();
         let (mut shape_dedup, mut word_dedup) = (FxHashMap::default(), FxHashMap::default());
@@ -421,7 +416,7 @@ where
     let answer = if clause.has_unknown == Presence::Present
         || file.complete().words != ProjectionCoverage::Complete
         || (clause.origin == WordClauseOrigin::FactColumn
-            && scratch.non_ascii_bare_word == crate::screen::types::NonAsciiBareWord::Present)
+            && scratch.non_ascii_bare_word == NonAsciiBareWord::Present)
     {
         ClauseAnswer::Satisfied
     } else if let PositionWords::Projected(word_ids) = file.words() {
@@ -678,7 +673,6 @@ impl ClauseScratch for FileClauseState {
     }
 
     fn end_file_and_shrink(&mut self) {
-        use crate::screen::concepts::witness_run::constants::SOFT_CAP_CLAUSE_SCRATCH;
         self.present_fields.clear();
         if self.present_fields.capacity() > SOFT_CAP_CLAUSE_SCRATCH {
             self.present_fields.shrink_to(SOFT_CAP_CLAUSE_SCRATCH);

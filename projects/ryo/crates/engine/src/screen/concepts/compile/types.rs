@@ -1,18 +1,18 @@
 //! Witness algebra types, compiled witness program, and per-binding root plans.
-
 use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::exact::types::{ExactColumn, LocationColumn, RowDerivation};
-use crate::screen::concepts::patterns::types::{CompiledPattern, PatternText};
+use crate::screen::concepts::patterns::types::{CompiledPattern, PatternKey, PatternText};
 use rustc_hash::FxHashMap;
 use ryo_language::SourceWords;
 use ryo_operators::{
     Comparator, InputNumber, PlanNodeId, PreparedProgram, RuleOrdinal, WholeNumber,
 };
 use ryo_plan::lower::types::BindingNumber;
-use ryo_relations::catalog::types::Relation;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextId;
-use ryo_table::table::{schema::ColumnNumber, types::Count};
+use ryo_programs::Programs;
+use ryo_relations::catalog::types::{Expansions, Relation};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::{FieldCode, KindBits, Presence};
 use std::sync::Arc;
 
@@ -394,7 +394,7 @@ pub struct TargetOffer {
     /// Whether the language fills this relation.
     pub available: FactAvailability,
     /// Whether macro expansions are included.
-    pub expands: ryo_relations::catalog::types::Expansions,
+    pub expands: Expansions,
     /// Whether the relation can be absent from a file.
     pub absent: Presence,
 }
@@ -464,7 +464,7 @@ pub(crate) struct NodeWitness {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CompileInput<'a> {
     /// Loaded programs (provides `FrozenDictionary` spellings).
-    pub loaded: &'a ryo_programs::Programs,
+    pub loaded: &'a Programs,
     /// Merged prepared program.
     pub plan: &'a PreparedProgram,
     /// Target relation offers.
@@ -479,8 +479,7 @@ pub(crate) struct CompileState {
     /// Map from catalog `Relation` to `FactSlot`.
     pub fact_by_relation: FxHashMap<Relation, FactSlot>,
     /// Deduplication map from `PatternKey` to `PatternSlot` within this program.
-    pub pattern_by_key:
-        FxHashMap<crate::screen::concepts::patterns::types::PatternKey, PatternSlot>,
+    pub pattern_by_key: FxHashMap<PatternKey, PatternSlot>,
     /// Memoized node compilation results by `PlanNodeId`.
     pub nodes: FxHashMap<PlanNodeId, NodeWitness>,
     /// Memoized fault-safe emptiness guards for deferred `Antijoin` RHS subgraphs.

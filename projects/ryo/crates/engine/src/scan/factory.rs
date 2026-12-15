@@ -1,9 +1,14 @@
 //! Construct the component behind its contract.
-use super::concepts::{demand, file_lend, file_visit, rule_eval::service::RuleEvalService};
+use super::concepts::file_visit::types::FilePreparation;
+use super::concepts::rule_eval::service::RuleEvalService;
+use super::concepts::screening_pass::interface::ScreeningPassServicePort;
+use super::concepts::{demand, file_lend, file_visit};
 use super::interface::ScanServicePort;
 use super::service::{ScanEnv, ScanService};
 use crate::selection::types::ScanParts;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+use ryo_tree::trees::interface::TreesServicePort;
+
 /// Bind the caller-selected worker graph to the scan.
 pub(crate) fn new<E, Pass>(
     parts: ScanParts<E, Pass>,
@@ -15,7 +20,7 @@ pub(crate) fn new<E, Pass>(
 >
 where
     E: ScanEnv,
-    Pass: super::concepts::screening_pass::interface::ScreeningPassServicePort<E::Instruments>,
+    Pass: ScreeningPassServicePort<E::Instruments>,
 {
     let ScanParts {
         pass,
@@ -35,7 +40,7 @@ where
         trees,
     } = parts;
     let visit = file_visit::factory::new(
-        file_visit::types::FilePreparation {
+        FilePreparation {
             stores,
             bind,
             prepare_screens,
@@ -47,7 +52,7 @@ where
         table.clone(),
         instruments.clone(),
     );
-    let reader = ryo_tree::trees::interface::TreesServicePort::lookup(&trees);
+    let reader = TreesServicePort::lookup(&trees);
     let nodes = RuleEvalService::new(
         run,
         operators,

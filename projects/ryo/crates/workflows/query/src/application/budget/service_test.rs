@@ -1,6 +1,6 @@
 //! Behavioral proofs for [`super::interface::BudgetServicePort`].
-
 use super::interface::BudgetServicePort;
+use crate::MemoryOutboundPort;
 use crate::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use crate::outbound::memory::errors::MemoryError;
 use crate::outbound::memory::fixtures::fake::MemoryFake;
@@ -8,6 +8,7 @@ use crate::outbound::memory::types::{MemoryBytes, MemoryFailure};
 use instrumentation::recording::Recorder;
 use ryo_engine::BudgetCheck;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort as _;
+use ryo_language::ToolMessage;
 use ryo_operators::RuleOrdinal;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
@@ -67,7 +68,7 @@ fn propagates_memory_read_failure_as_tool_message() {
 
     assert_eq!(
         guard.check(RuleOrdinal::from(2_u32)),
-        Err(ryo_language::ToolMessage::from(
+        Err(ToolMessage::from(
             "cannot read the machine's memory: proc unavailable".to_owned()
         ))
     );
@@ -152,7 +153,7 @@ struct GrowingMemory<'a> {
     last_readable: u64,
 }
 
-impl crate::MemoryOutboundPort for GrowingMemory<'_> {
+impl MemoryOutboundPort for GrowingMemory<'_> {
     fn budget(&self) -> Result<MemoryBytes, MemoryError> {
         let _previous = self.cap_lookups.fetch_add(1, Ordering::Relaxed);
         Err(MemoryError::NoneAvailable)
@@ -232,8 +233,7 @@ fn check(service: &impl BudgetServicePort) {
         reason: MemoryFailure::from("probe disconnected".to_owned()),
     };
     assert_eq!(service.budget(), Err(failure));
-    let message = ryo_language::ToolMessage::from(
-        "cannot read the machine's memory: probe disconnected".to_owned(),
-    );
+    let message =
+        ToolMessage::from("cannot read the machine's memory: probe disconnected".to_owned());
     assert_eq!(service.check(RuleOrdinal::from(1_u32)), Err(message));
 }

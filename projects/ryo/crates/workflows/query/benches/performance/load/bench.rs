@@ -1,18 +1,21 @@
 //! `query`'s `load` provider variant benchmark comparing `programs` and `programs_with_blake3_cache`.
-
 use crate::outbound::corpus::memory::InnerOff;
+use divan::Bencher;
 use ryo_operators::RuleOrdinal;
 use ryo_plan::lower::types::{RuleId, RuleRole, WrittenText};
+use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
-use ryo_programs::{LoadRequest, LoadedRules, load::interface::LoadServicePort};
-use ryo_query::outbound::load::factory::{programs, programs_with_blake3_cache};
+use ryo_programs::selection::types::SnapshotParts;
+use ryo_programs::{LoadRequest, LoadedRules};
+use ryo_query::outbound::load::factory as load_factory;
 use ryo_query::outbound::load::interface::LoadOutboundPort as _;
 use ryo_query::outbound::load::types::{
     LoadGroup, LoadGroups, LoadPack, LoadRule, PackBuild, PackBuildIdentity, PackCacheDirectory,
     PackCacheLocation, PackCachePolicy,
 };
+use ryo_relations::CatalogService;
 use ryo_ryoql::RuleText;
-use ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new;
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 
 /// Every load adapter variant built by `load::factory`.
@@ -48,8 +51,8 @@ impl LoadServicePort for EmptyLoader {
 
 /// Measures `LoadOutboundPort::load` across `programs` and `programs_with_blake3_cache` variants.
 #[divan::bench(args = Variant::ALL)]
-fn load_group(bencher: divan::Bencher<'_, '_>, variant: Variant) {
-    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
+fn load_group(bencher: Bencher<'_, '_>, variant: Variant) {
+    let catalog = ryo_ql_syntax::query_module_catalog_try_new(Vec::new()).expect("empty catalog");
     let rule_id = RuleId::try_from(WrittenText::from(String::from("bench-rule"))).expect("id");
     let rule_text = RuleText::Missing;
     let rules = [LoadRule {
@@ -73,15 +76,15 @@ fn load_group(bencher: divan::Bencher<'_, '_>, variant: Variant) {
 
     match variant {
         Variant::Programs => {
-            let adapter = programs(EmptyLoader, InnerOff);
+            let adapter = load_factory::programs(EmptyLoader, InnerOff);
             bencher.bench_local(|| adapter.load(LoadGroups { groups: &groups }).len());
         }
         Variant::ProgramsWithCache => {
             let dir = tempfile::tempdir().expect("temp pack cache dir");
-            let adapter = programs_with_blake3_cache(
+            let adapter = load_factory::programs_with_blake3_cache(
                 EmptyLoader,
-                ryo_relations::CatalogService,
-                ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+                CatalogService,
+                ryo_programs::factory::new(SnapshotParts {
                     plan_codec: crate::fixtures::plan_snapshots(InnerOff),
                     dictionaries: ryo_symbols::factory::new(InnerOff),
                     instruments: InnerOff,

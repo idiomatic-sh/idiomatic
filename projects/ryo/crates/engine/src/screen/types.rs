@@ -1,5 +1,4 @@
 //! Public data types, immutable shared `Screens`, `ScreenRequirements`, and worker `ScreenScratch`.
-
 use super::constants::{
     COUNT_ROWS_IN, COUNT_ROWS_OUT, OUTCOME_ABSENT, OUTCOME_DEFERRED_EMPTY, OUTCOME_EXACT_CANDIDATE,
     OUTCOME_RUN, OUTCOME_SKIP, POINT_CHECKS_EXACT, POINT_CHECKS_FACT_WORDS,
@@ -13,9 +12,7 @@ use crate::screen::concepts::clauses::types::{ClauseTable, FileClauseState, Rule
 use crate::screen::concepts::compile::types::WitnessProgram;
 use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::concepts::witness_run::types::{BitWord, WitnessBitMask, WitnessEvalState};
-use instrumentation::{
-    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
-};
+use instrumentation::{CountName, OutcomeName, PointName};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{LanguageNumber, SourceWords};
 use ryo_operators::RuleOrdinal;
@@ -69,25 +66,57 @@ pub(crate) enum ScreenPoint {
 impl From<ScreenPoint> for PointName {
     fn from(value: ScreenPoint) -> Self {
         match value {
-            ScreenPoint::PrepareScreens => const { point_literal(POINT_PREPARE_SCREENS) },
-            ScreenPoint::PrepareLive => const { point_literal(POINT_PREPARE_LIVE) },
-            ScreenPoint::PrepareProof => const { point_literal(POINT_PREPARE_PROOF) },
-            ScreenPoint::PrepareRowsAndSkips => {
-                const { point_literal(POINT_PREPARE_ROWS_AND_SKIPS) }
+            ScreenPoint::PrepareScreens => {
+                const { instrumentation::point_literal(POINT_PREPARE_SCREENS) }
             }
-            ScreenPoint::PrepareRoots => const { point_literal(POINT_PREPARE_ROOTS) },
-            ScreenPoint::PrepareCompact => const { point_literal(POINT_PREPARE_COMPACT) },
-            ScreenPoint::PreparePattern => const { point_literal(POINT_PREPARE_PATTERN) },
-            ScreenPoint::PrepareArrange => const { point_literal(POINT_PREPARE_ARRANGE) },
-            ScreenPoint::PrepareBindClauses => const { point_literal(POINT_PREPARE_BIND_CLAUSES) },
-            ScreenPoint::PrepareBindAtoms => const { point_literal(POINT_PREPARE_BIND_ATOMS) },
-            ScreenPoint::ScreenContents => const { point_literal(POINT_SCREEN_CONTENTS) },
-            ScreenPoint::ContentsPopulate => const { point_literal(POINT_CONTENTS_POPULATE) },
-            ScreenPoint::ScreenChecks => const { point_literal(POINT_SCREEN_CHECKS) },
-            ScreenPoint::ChecksFactWords => const { point_literal(POINT_CHECKS_FACT_WORDS) },
-            ScreenPoint::ChecksRowGuards => const { point_literal(POINT_CHECKS_ROW_GUARDS) },
-            ScreenPoint::ChecksWitness => const { point_literal(POINT_CHECKS_WITNESS) },
-            ScreenPoint::ChecksExact => const { point_literal(POINT_CHECKS_EXACT) },
+            ScreenPoint::PrepareLive => {
+                const { instrumentation::point_literal(POINT_PREPARE_LIVE) }
+            }
+            ScreenPoint::PrepareProof => {
+                const { instrumentation::point_literal(POINT_PREPARE_PROOF) }
+            }
+            ScreenPoint::PrepareRowsAndSkips => {
+                const { instrumentation::point_literal(POINT_PREPARE_ROWS_AND_SKIPS) }
+            }
+            ScreenPoint::PrepareRoots => {
+                const { instrumentation::point_literal(POINT_PREPARE_ROOTS) }
+            }
+            ScreenPoint::PrepareCompact => {
+                const { instrumentation::point_literal(POINT_PREPARE_COMPACT) }
+            }
+            ScreenPoint::PreparePattern => {
+                const { instrumentation::point_literal(POINT_PREPARE_PATTERN) }
+            }
+            ScreenPoint::PrepareArrange => {
+                const { instrumentation::point_literal(POINT_PREPARE_ARRANGE) }
+            }
+            ScreenPoint::PrepareBindClauses => {
+                const { instrumentation::point_literal(POINT_PREPARE_BIND_CLAUSES) }
+            }
+            ScreenPoint::PrepareBindAtoms => {
+                const { instrumentation::point_literal(POINT_PREPARE_BIND_ATOMS) }
+            }
+            ScreenPoint::ScreenContents => {
+                const { instrumentation::point_literal(POINT_SCREEN_CONTENTS) }
+            }
+            ScreenPoint::ContentsPopulate => {
+                const { instrumentation::point_literal(POINT_CONTENTS_POPULATE) }
+            }
+            ScreenPoint::ScreenChecks => {
+                const { instrumentation::point_literal(POINT_SCREEN_CHECKS) }
+            }
+            ScreenPoint::ChecksFactWords => {
+                const { instrumentation::point_literal(POINT_CHECKS_FACT_WORDS) }
+            }
+            ScreenPoint::ChecksRowGuards => {
+                const { instrumentation::point_literal(POINT_CHECKS_ROW_GUARDS) }
+            }
+            ScreenPoint::ChecksWitness => {
+                const { instrumentation::point_literal(POINT_CHECKS_WITNESS) }
+            }
+            ScreenPoint::ChecksExact => {
+                const { instrumentation::point_literal(POINT_CHECKS_EXACT) }
+            }
         }
     }
 }
@@ -104,8 +133,8 @@ pub(crate) enum ScreenCount {
 impl From<ScreenCount> for CountName {
     fn from(value: ScreenCount) -> Self {
         match value {
-            ScreenCount::RowsIn => const { count_literal(COUNT_ROWS_IN) },
-            ScreenCount::RowsOut => const { count_literal(COUNT_ROWS_OUT) },
+            ScreenCount::RowsIn => const { instrumentation::count_literal(COUNT_ROWS_IN) },
+            ScreenCount::RowsOut => const { instrumentation::count_literal(COUNT_ROWS_OUT) },
         }
     }
 }
@@ -128,11 +157,15 @@ pub(crate) enum ScreenOutcome {
 impl From<ScreenOutcome> for OutcomeName {
     fn from(value: ScreenOutcome) -> Self {
         match value {
-            ScreenOutcome::Run => const { outcome_literal(OUTCOME_RUN) },
-            ScreenOutcome::Absent => const { outcome_literal(OUTCOME_ABSENT) },
-            ScreenOutcome::Skip => const { outcome_literal(OUTCOME_SKIP) },
-            ScreenOutcome::ExactCandidate => const { outcome_literal(OUTCOME_EXACT_CANDIDATE) },
-            ScreenOutcome::DeferredEmpty => const { outcome_literal(OUTCOME_DEFERRED_EMPTY) },
+            ScreenOutcome::Run => const { instrumentation::outcome_literal(OUTCOME_RUN) },
+            ScreenOutcome::Absent => const { instrumentation::outcome_literal(OUTCOME_ABSENT) },
+            ScreenOutcome::Skip => const { instrumentation::outcome_literal(OUTCOME_SKIP) },
+            ScreenOutcome::ExactCandidate => {
+                const { instrumentation::outcome_literal(OUTCOME_EXACT_CANDIDATE) }
+            }
+            ScreenOutcome::DeferredEmpty => {
+                const { instrumentation::outcome_literal(OUTCOME_DEFERRED_EMPTY) }
+            }
         }
     }
 }

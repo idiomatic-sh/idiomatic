@@ -1,10 +1,12 @@
 //! Direct binary wire encoding and fail-closed decoding for [`OperatorCall`].
-
-use super::super::super::types::CallPool;
-use super::super::super::types::PackDecodeFault;
+use super::super::super::types::{CallPool, PackDecodeFault};
+use super::super::call_args_codec::service::CallArgsCodec;
+use super::super::operator_codec::service::OperatorCodec;
+use super::super::pack_wire::service::PackWire;
 use super::super::pack_wire::types::{
     WireBytes, WireI64, WireLen, WireOwnedBytes, WireStr, WireTag, WireU32,
 };
+use instrumentation::Instruments;
 use ryo_operators::{
     AntijoinArguments, AxisArguments, CaptureArguments, CaptureSeparator, ConstantRow,
     CyclesArguments, Direction, EdgeArguments, EdgeKeys, ExtendArguments, ExtendedValue,
@@ -14,14 +16,10 @@ use ryo_operators::{
 };
 use ryo_table::table::types::ColumnName;
 
-use super::super::call_args_codec::service::CallArgsCodec;
-use super::super::operator_codec::service::OperatorCodec;
-use super::super::pack_wire::service::PackWire;
-
 /// Binary wire codec for [`ryo_operators::OperatorCall`].
 pub(in crate::outbound::load) trait CallCodec: Send + Sync {
     /// Recorder selected by the load factory.
-    type Instruments: instrumentation::Instruments;
+    type Instruments: Instruments;
     /// Write the operator calls for a catalog or prepared graph.
     fn enc_calls(&self, encoded: &mut WireOwnedBytes, pool: CallPool, calls: &[OperatorCall]);
     /// Read an [`OperatorCall`] from `unread`.
@@ -45,7 +43,7 @@ impl<
     W: PackWire<Instruments = I>,
     O: OperatorCodec<Instruments = I>,
     A: CallArgsCodec<Instruments = I>,
-    I: instrumentation::Instruments,
+    I: Instruments,
 > CallCodecService<W, O, A, I>
 {
     /// Bind the dependencies once for all groups.
@@ -478,7 +476,7 @@ impl<
     W: PackWire<Instruments = I>,
     O: OperatorCodec<Instruments = I>,
     A: CallArgsCodec<Instruments = I>,
-    I: instrumentation::Instruments,
+    I: Instruments,
 > CallCodec for CallCodecService<W, O, A, I>
 {
     type Instruments = I;

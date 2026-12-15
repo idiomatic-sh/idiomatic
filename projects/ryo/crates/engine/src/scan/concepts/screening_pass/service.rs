@@ -1,6 +1,5 @@
 //! Concrete [`ScreeningPassService`] driving the two-pass contents -> fill -> checks workflow
 //! and [`ScreenedFile`] operations.
-
 use super::interface::{ScreeningPassServicePort, ScreeningViews};
 use super::types::{
     ContentsPhaseState, FieldVocabulary, FileLend, GroupProjectionBuffers, GroupProjectionState,
@@ -13,36 +12,40 @@ use crate::scan::concepts::file_inputs::service::{CatalogWords, FactCacheReset};
 use crate::scan::concepts::file_inputs::types::{
     FileFactCache, FileInputs, LentProvider, RunWordsView,
 };
-use crate::scan::concepts::file_relations::types::ExtentBounds;
+use crate::scan::concepts::file_relations::types::{CatalogSnapshot, ExtentBounds};
 use crate::scan::concepts::file_visit::types::{
     GroupKey, GroupWorkerState, PreparedGroup, ScanScratch, ScanScratchCore,
 };
 use crate::scan::concepts::upfront_fill::service::UpfrontWords;
 use crate::scan::concepts::upfront_fill::types::{GroupRuleEntry, UpfrontFillContext};
+use crate::scan::concepts::word_projection::service as word_projection;
 use crate::scan::concepts::word_projection::service::{
-    FileEntryGrouper, can_find_only, contents_needs_position_words, is_normalizable_bare_word,
-    lend_completeness, surviving_word_demand,
+    FieldWords as WordProjectionFieldWords, FileEntryGrouper,
 };
-use crate::scan::types::{FileBytes, FileLanguage, FileRead, ScanFile, ScanPoint};
+use crate::scan::errors::FileRefusal;
+use crate::scan::types::{FileBytes, FileLanguage, FileRead, HostSource, ScanFile, ScanPoint};
 use crate::screen::concepts::screen_results::interface::ScreenResults as _;
 use crate::screen::interface::ScreenServicePort as Screen;
 use crate::screen::types::{NonAsciiBareWord, ParseRecovery, Verdict};
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::Instruments;
 use ryo_language::{
     ByteSlice, FactSource, FileProject, NumberedFile, SymbolTable, SymbolText, Symbols,
 };
 use ryo_operators::FieldWords;
-use ryo_plan::{lower::types::BindingNumber, partition::types::RuleCut};
-use ryo_relations::{description::types::LanguageName, terms::types::Symbol};
-use ryo_symbols::{
-    intern::types::Dictionary,
-    lookup::types::{TextBytes, TextId, TextLookup},
-};
-use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
-use ryo_tree::{
-    locate::interface::LocateServicePort as Locate, tree_read::types::FileColumns,
-    tree_read::types::Presence,
-};
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::partition::types::RuleCut;
+use ryo_relations::description::types::LanguageName;
+use ryo_relations::terms::types::Symbol;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::types::{CellWord, Count};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::locate::interface::LocateServicePort as Locate;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
+use ryo_tree::tree_read::types::{FileColumns, FileSummary, Presence};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -69,7 +72,7 @@ where
 
 /// Builds an [`UpfrontFillContext`] for either pre-checks upfront fills or post-checks tail fills.
 fn build_fill_ctx<'a, P, O>(
-    catalog: &'a crate::scan::concepts::file_relations::types::CatalogSnapshot,
+    catalog: &'a CatalogSnapshot,
     group: &'a PreparedGroup,
     entries: &'a [GroupRuleEntry],
     binding_nums: &'a [BindingNumber],
@@ -113,7 +116,7 @@ pub(super) struct ScreeningPassService<Sc, Sym, D, Tab, Lookup, Kit> {
     /// Fill file inputs.
     upfront: UpfrontWords<D, Tab, Lookup>,
     /// Bind grammar fields.
-    fields: crate::scan::concepts::word_projection::service::FieldWords<D>,
+    fields: WordProjectionFieldWords<D>,
     /// Clears fact state at each file boundary.
     cache_reset: FactCacheReset<Kit>,
     /// Partition file work before applying screens.
@@ -126,10 +129,8 @@ pub(super) struct ScreeningPassService<Sc, Sym, D, Tab, Lookup, Kit> {
     instruments: Kit,
 }
 
-impl<Sc, Sym, D, Tab, Lookup, Kit> core::fmt::Debug
-    for ScreeningPassService<Sc, Sym, D, Tab, Lookup, Kit>
-{
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl<Sc, Sym, D, Tab, Lookup, Kit> Debug for ScreeningPassService<Sc, Sym, D, Tab, Lookup, Kit> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct("ScreeningPassService")
             .finish_non_exhaustive()
     }
@@ -139,9 +140,9 @@ impl<Sc, Sym, D, Tab, Lookup, Kit> ScreeningPassService<Sc, Sym, D, Tab, Lookup,
 where
     Sc: Screen,
     Sym: SymbolTable + Send + Sync,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Kit>,
-    Tab: ryo_table::table::interface::TableServicePort,
-    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    D: InternServicePort<Instruments = Kit>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
     Kit: Instruments,
 {
     /// Completes post-checks tail fills and writes group screening verdicts.
@@ -169,7 +170,7 @@ where
     pub(super) fn new(
         screen: Sc,
         symbols: Sym,
-        fields: crate::scan::concepts::word_projection::service::FieldWords<D>,
+        fields: WordProjectionFieldWords<D>,
         upfront: UpfrontWords<D, Tab, Lookup>,
         cache_reset: FactCacheReset<Kit>,
         grouper: FileEntryGrouper<Kit>,
@@ -304,7 +305,7 @@ where
                     let bounds = ExtentBounds {
                         home: view_inputs.file_id,
                         elements: Count::from(usize::from(
-                            ryo_tree::tree_read::types::FileSummary::from(num_file.tree).elements,
+                            FileSummary::from(num_file.tree).elements,
                         )),
                         bytes: Count::from(<&[u8]>::from(view_inputs.source).len()),
                     };
@@ -416,7 +417,8 @@ where
         self.instruments.leave(fill_start, &[]);
 
         if ctx.lend_state.parse == ParseRecovery::Whole
-            && let Some(needed_mode) = surviving_word_demand(group, entries, &verdicts)
+            && let Some(needed_mode) =
+                word_projection::surviving_word_demand(group, entries, &verdicts)
             && matches!(
                 (word_state, needed_mode),
                 (WordProjectionState::NotProjected, _)
@@ -488,12 +490,13 @@ where
         let binding_nums: Vec<BindingNumber> = entries.iter().map(|entry| entry.binding).collect();
         let catalog = &core.shared.state().catalog;
         let group = core.shared.state().groups.get(&key)?;
-        let contents_mode = if can_find_only(group) == Presence::Present {
+        let contents_mode = if word_projection::can_find_only(group) == Presence::Present {
             WordProjectionMode::FindOnly
         } else {
             WordProjectionMode::Intern
         };
-        let contents_words = (contents_needs_position_words(group, entries) == Presence::Present)
+        let contents_words = (word_projection::contents_needs_position_words(group, entries)
+            == Presence::Present)
             .then_some(WordProjectionRequest {
                 source_bytes: ctx.source_bytes,
                 mode: contents_mode,
@@ -549,7 +552,7 @@ where
 /// Borrowed per-file slices and reader store needed to assemble [`GroupViewInputs`].
 struct ViewStorage<'a, S> {
     /// Per-file field words buffer.
-    file_field_words: &'a [ryo_table::table::types::CellWord],
+    file_field_words: &'a [CellWord],
     /// Per-file projected position words buffer.
     position_words: &'a [TextId],
     /// Lightweight store handle.
@@ -561,12 +564,9 @@ fn build_group_view_inputs<'a, S, P, O>(
     key: GroupKey,
     ctx: &'a GroupScreenContext<'a, P, O>,
     group: &'a PreparedGroup,
-    catalog: &'a crate::scan::concepts::file_relations::types::CatalogSnapshot,
+    catalog: &'a CatalogSnapshot,
     vocab: FieldVocabulary,
-    hosted: &'a BTreeMap<
-        crate::scan::types::HostSource,
-        Result<S::Table, crate::scan::errors::FileRefusal>,
-    >,
+    hosted: &'a BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
     storage: &ViewStorage<'a, S>,
 ) -> GroupViewInputs<'a, S>
 where
@@ -599,9 +599,9 @@ impl<Sc, Sym, D, Tab, Lookup, Kit> ScreeningPassServicePort<Kit>
 where
     Sc: Screen,
     Sym: SymbolTable + Send + Sync,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Kit>,
-    Tab: ryo_table::table::interface::TableServicePort,
-    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    D: InternServicePort<Instruments = Kit>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
     Kit: Instruments,
 {
     fn pass<S, L, H, P, O, F>(
@@ -635,7 +635,7 @@ where
             return ScreenedFile::from(results);
         }
 
-        let lend_state = lend_completeness(&lend);
+        let lend_state = word_projection::lend_completeness(&lend);
         let source_bytes = match file.read {
             FileRead::Available { bytes, .. } => bytes,
             FileRead::Missing(_) | FileRead::Unreadable(_) => FileBytes::from(&[][..]),
@@ -673,9 +673,9 @@ impl<Sc, Sym, D, Tab, Lookup, Kit> ScreeningViews<CatalogWords<D, Tab, Lookup>>
 where
     Sc: Screen,
     Sym: SymbolTable + Send + Sync,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Kit>,
-    Tab: ryo_table::table::interface::TableServicePort,
-    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    D: InternServicePort<Instruments = Kit>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
     Kit: Instruments,
 {
     fn make_screen_view<'a, 'f, S, F>(
@@ -770,7 +770,8 @@ where
             }
             let id = match self.symbols.text_of(walk.symbols, slice, sym) {
                 SymbolText::Text(name) => {
-                    if is_normalizable_bare_word(name) == NonAsciiBareWord::Present {
+                    if word_projection::is_normalizable_bare_word(name) == NonAsciiBareWord::Present
+                    {
                         has_non_ascii_bare = NonAsciiBareWord::Present;
                     }
                     let bytes = TextBytes::from(<&str>::from(name).as_bytes());

@@ -2,6 +2,7 @@
 use crate::subject::BudgetCheck;
 use crate::subject::cross_file::interface::RuleBudgetServicePort as _;
 use crate::subject::selection::interface::SelectionServicePort as _;
+use dhat::HeapStats;
 use instrumentation::Off;
 
 #[test]
@@ -11,7 +12,7 @@ fn allocation_budget() {
     }
     let budget = crate::subject::factory::new(Off).budget();
     let _profiler = crate::profile("rule-budget/check");
-    let before = dhat::HeapStats::get();
+    let before = HeapStats::get();
     for ordinal in 0_u32..1024 {
         let rule = std::hint::black_box(ordinal.into());
         assert_eq!(
@@ -19,7 +20,7 @@ fn allocation_budget() {
             Ok(BudgetCheck::Fits)
         );
     }
-    let after = dhat::HeapStats::get();
+    let after = HeapStats::get();
     assert_eq!(after.total_blocks, before.total_blocks);
     assert_eq!(after.curr_bytes, before.curr_bytes);
 }

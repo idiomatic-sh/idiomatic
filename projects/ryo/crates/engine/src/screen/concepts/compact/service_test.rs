@@ -1,5 +1,4 @@
 //! Tests for witness compaction, invalid-pattern elimination, lazy edges, and syntax classification.
-
 use super::interface::CompactServicePort;
 use crate::screen::concepts::compile::types::{
     DomainId, FactSlot, NEED_ANY, NeedId, PatternSlot, ReachMode, ScreenDomain, ScreenNeed,
@@ -7,6 +6,7 @@ use crate::screen::concepts::compile::types::{
 };
 use crate::screen::concepts::patterns::types::{CompiledOutcome, CompiledPattern};
 use instrumentation::Off;
+use ryo_tree::tree_read::types::KindBits;
 
 #[test]
 fn refused_invalid_pattern_compacts_to_need_any() {
@@ -169,13 +169,13 @@ fn compute_syntax_only_propagates_fact_reads_through_combinators() {
 fn compact_hash_conses_identical_domains_and_needs() {
     let mut program = WitnessProgram::empty();
     let kind_a = DomainId(program.domains.len());
-    program.domains.push(ScreenDomain::Kind(
-        ryo_tree::tree_read::types::KindBits::from(7_u16),
-    ));
+    program
+        .domains
+        .push(ScreenDomain::Kind(KindBits::from(7_u16)));
     let kind_b = DomainId(program.domains.len());
-    program.domains.push(ScreenDomain::Kind(
-        ryo_tree::tree_read::types::KindBits::from(7_u16),
-    ));
+    program
+        .domains
+        .push(ScreenDomain::Kind(KindBits::from(7_u16)));
     let need_a = NeedId(program.needs.len());
     program.needs.push(ScreenNeed::Some(kind_a));
     let need_b = NeedId(program.needs.len());

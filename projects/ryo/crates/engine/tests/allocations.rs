@@ -1,7 +1,9 @@
 //! Run each DHAT allocation observation in a fresh process with a single libtest worker.
 #![cfg(test)]
-
+use dhat::{Alloc, HeapStats, Profiler};
 use ryo_engine as subject;
+use std::io::Write;
+use std::process::Command;
 
 #[path = "support/tables/fake.rs"]
 mod fake_store;
@@ -20,38 +22,37 @@ mod walk_fixture;
 
 /// Counts every heap allocation inside this isolated allocation test process.
 #[global_allocator]
-static ALLOC: dhat::Alloc = dhat::Alloc;
+static ALLOC: Alloc = Alloc;
 
 /// Returns total heap blocks allocated since profiler startup.
 fn blocks() -> u64 {
-    dhat::HeapStats::get().total_blocks
+    HeapStats::get().total_blocks
 }
 
 /// Returns currently retained heap bytes.
 fn live_bytes() -> usize {
-    dhat::HeapStats::get().curr_bytes
+    HeapStats::get().curr_bytes
 }
 
 /// Keeps the active DHAT profiler alive and emits one deterministic BMF record when a test succeeds.
-struct DhatGuard(&'static str, dhat::Profiler);
+struct DhatGuard(&'static str, Profiler);
 
 impl Drop for DhatGuard {
     fn drop(&mut self) {
         if !std::thread::panicking() {
-            let stats = dhat::HeapStats::get();
+            let stats = HeapStats::get();
             let line = format!(
                 "\nRYO_DHAT_BMF\t{}\ttotal-blocks={}\tmax-bytes={}\n",
                 self.0, stats.total_blocks, stats.max_bytes,
             );
-            let _written =
-                std::io::Write::write_all(&mut std::io::stdout().lock(), line.as_bytes());
+            let _written = Write::write_all(&mut std::io::stdout().lock(), line.as_bytes());
         }
     }
 }
 
 /// Start an isolated DHAT testing profiler that reports deterministic `total-blocks` and `max-bytes`.
 fn profile(benchmark: &'static str) -> DhatGuard {
-    DhatGuard(benchmark, dhat::Profiler::builder().testing().build())
+    DhatGuard(benchmark, Profiler::builder().testing().build())
 }
 
 /// Spawns an isolated single-threaded subprocess for one allocation test, or runs inline when already isolated.
@@ -61,7 +62,7 @@ fn isolated(qualified: &str) -> bool {
     if std::env::args().skip(1).eq(exact) {
         return true;
     }
-    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+    let output = Command::new(std::env::current_exe().expect("test executable"))
         .args(exact)
         .output()
         .expect("run isolated allocation test");
@@ -76,7 +77,7 @@ fn isolated(qualified: &str) -> bool {
         String::from_utf8_lossy(&output.stderr),
     );
     if std::env::args().any(|arg| arg == "--nocapture") {
-        std::io::Write::write_all(&mut std::io::stdout().lock(), &output.stdout)
+        Write::write_all(&mut std::io::stdout().lock(), &output.stdout)
             .expect("report isolated observation");
     }
     false

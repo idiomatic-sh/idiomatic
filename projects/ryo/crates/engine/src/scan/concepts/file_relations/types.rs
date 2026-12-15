@@ -1,6 +1,5 @@
 //! Engine relation classification, catalog metadata snapshot, extent bounds, word-translation
 //! caching, and named relation read types.
-
 use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::FileRefusal;
@@ -8,19 +7,16 @@ use crate::scan::types::{ExecutablePermission, FileRead, InputReadFailure};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::FileRelation;
 use ryo_operators::{FileBuffers, RelationInput};
-use ryo_relations::{
-    catalog::types::{FactForm, NameRef, NodeExtent, Relation, RowScope, TreeReading},
-    cells::types::FileId,
-    description::types::{LanguageName, RelationName},
+use ryo_relations::catalog::types::{
+    FactForm, NameRef, NodeExtent, Relation, RowScope, TreeReading,
 };
-use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
-use ryo_table::{
-    table::{
-        schema::Shape,
-        types::{CellKind, Count, Half, ReservedWords},
-    },
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::{LanguageName, RelationName};
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, Count, Half, ReservedWords};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Classification of the five built-in engine filesystem relations without naming enum variants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -244,7 +240,7 @@ pub(crate) struct FillWordState<'a> {
 #[derive(Clone, Copy, Debug)]
 pub enum HostValue<'a> {
     /// The supplied value is already a cell word.
-    Word(ryo_table::table::types::CellWord),
+    Word(CellWord),
     /// The receiving worker assigns the ordinary ID of this spelling.
-    Text(ryo_symbols::lookup::types::TextBytes<'a>),
+    Text(TextBytes<'a>),
 }

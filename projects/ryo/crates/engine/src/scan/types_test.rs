@@ -1,6 +1,6 @@
 //! Unit tests for `scan` data transfer types and newtype conversions.
-
 use super::concepts::answers::types::RowKeeping;
+use super::concepts::crossing_origins::types::CarrySource;
 use super::concepts::outcomes::types::{
     BindingPlace, FileAnswers, OpenCounters, PartialRead, PartialRelation, RuleAnswer, RuleCount,
     RuleOutcome, ScanCounters,
@@ -8,13 +8,15 @@ use super::concepts::outcomes::types::{
 use super::errors::PartialCause;
 use super::types::{
     BindingLayout, ExecutablePermission, FileBytes, FileLanguage, FileRead, HostSource,
-    InputReadFailure, ManifestRole, ProjectNotes, RequestPlace, ScanCount, ScanOutcome, ScanPoint,
-    SelectionNumber, SyntaxGate,
+    InputReadFailure, ManifestRole, ProjectNotes, RequestPlace, ScanCount, ScanLanguage,
+    ScanOutcome, ScanPoint, SelectionNumber, SyntaxGate,
 };
 use crate::scan::service_test::fake_store::Store;
+use core::fmt::Debug;
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_operators::HostedNumber;
-use ryo_relations::{description::types::RelationName, row_writer::types::Missing};
+use ryo_relations::description::types::RelationName;
+use ryo_relations::row_writer::types::Missing;
 use ryo_table::table::types::Count;
 
 #[test]
@@ -179,9 +181,9 @@ fn closed_vocabulary_mappings_cover_all_scan_points_counts_and_outcomes() {
 fn borrowed_scan_handles_are_copyable_and_debuggable_without_a_recorder() {
     fn require_traits<T>()
     where
-        T: Copy + core::fmt::Debug,
+        T: Copy + Debug,
     {
     }
-    require_traits::<super::types::ScanLanguage<'_>>();
-    require_traits::<super::concepts::crossing_origins::types::CarrySource<'_>>();
+    require_traits::<ScanLanguage<'_>>();
+    require_traits::<CarrySource<'_>>();
 }

@@ -1,10 +1,8 @@
 //! Replay the `query_headings` outbound port adapter across all four corpora.
-
-use crate::outbound::corpus::memory::{
-    CorpusFixture, expected_lines, load_corpus, make_query, matches_rows,
-};
+use crate::outbound::corpus::memory as mem;
+use crate::outbound::corpus::memory::CorpusFixture;
 use instrumentation::Instruments;
-use ryo_query::outbound::query_headings::factory::empty as empty_headings;
+use ryo_query::outbound::query_headings::factory as query_headings_factory;
 use ryo_query::outbound::query_headings::interface::QueryHeadingsOutboundPort as _;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::marker::PhantomData;
@@ -36,8 +34,8 @@ where
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.query_headings\t")?;
+        let fixture = mem::load_corpus(capture)?;
+        let expected = mem::expected_lines(capture, "query.query_headings\t")?;
         Ok(Preparation {
             prepared: QueryHeadingsState { fixture, kit },
             expected,
@@ -45,11 +43,11 @@ where
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let adapter = empty_headings(state.kit.clone());
+        let adapter = query_headings_factory::empty(state.kit.clone());
         let mut total_headings = 0_usize;
         for rule in &state.fixture.rules {
             let headings = adapter
-                .headings(&make_query(&rule.query))
+                .headings(&mem::make_query(&rule.query))
                 .map_err(|err| ReplayError::new(err.to_string()))?;
             total_headings += headings.len();
         }
@@ -64,7 +62,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "query.query_headings summary", expected, &rows),
+            Ok(rows) => mem::matches_rows(checks, "query.query_headings summary", expected, &rows),
             Err(err) => checks.check("query.query_headings summary", Err(err)),
         }
     }

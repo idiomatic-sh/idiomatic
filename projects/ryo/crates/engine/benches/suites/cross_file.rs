@@ -1,54 +1,53 @@
 //! Replay and synthetic growth workloads for [`ryo_engine::CrossFileServicePort`].
-
-use super::scan::carry_files_into_handovers;
-use crate::corpus::{
-    FixtureFile, ProjectionAnswers, check_all, check_ops, decode_capture, synthetic_file,
-};
+use super::scan;
+use crate::corpus::{EngineFixture, FixtureFile, ProjectionAnswers};
 use crate::fake_store::Store;
-use crate::programs::build_engine_programs;
-use crate::screening::build_run_service;
 use crate::walk::{EmptyHost, UNDECLARED_SCOPE};
 use crate::workers::Workers;
+use crate::{corpus, programs, screening};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_engine::PopulationParts;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
     BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFileAnswers, CrossFileEnv,
-    CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileServicePort, FileBytes, Handovers,
-    MissingContribution, ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot, RequestFile,
-    RequestPlace, RowKeeping, RuleAnswer, ScanBinding, SerialSpread,
+    CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileServicePort, CrossFileSource,
+    FileBytes, Handovers, MissingContribution, PopulationParts, PopulationServicePort,
+    ProjectAuthority, ProjectInputs, ProjectPopulation, ProjectReach, ProjectRoot, ProjectSource,
+    ProjectSourceParts, RequestFile, RequestPlace, RowKeeping, RuleAnswer, ScanBinding,
+    SerialSpread,
 };
 use ryo_language::{
     EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
     LanguageError, LanguagePort, LinkedNames, ManifestReading, ObservedEntries, ObservedEntryState,
-    ProjectAnswer, ProjectEntries, ProjectSearchScope, ProjectToRead, RootPath, SourcePath,
-    SymbolTableService, Symbols, ToolMessage, UnknownReasons,
+    ProjectAnswer, ProjectEntries, ProjectFileRows, ProjectSearchScope, ProjectToRead, RootPath,
+    SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCatalogService, RuleOrdinal, RunService, StopsService,
+    CompareService, KernelsService, OperatorCatalogService, OperatorItems, RuleOrdinal, RunService,
+    StopsService,
 };
 use ryo_plan::lower::types::BindingSlice;
 use ryo_programs::Programs;
-use ryo_relations::catalog::types::WorkspaceMemberRow;
-use ryo_relations::{
-    CatalogService, DescriptionService, cells::types::FileId, description::types::KindVocabularies,
-    row_writer::interface::Rows,
-};
+use ryo_relations::catalog::types::{Relation, WorkspaceMemberRow};
+use ryo_relations::cells::service::RowEncoder;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_relations::form::interface::ProjectRows;
+use ryo_relations::form::service::FormService;
+use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::row_writer::service::RowWriterService;
+use ryo_relations::{CatalogService, DescriptionService};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as Words;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::ColumnNumber,
-        types::{Count, RowNumber},
-    },
-};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{Count, RowNumber};
+use ryo_tree::tree_read::types::Presence;
 use ryo_tree::trees::interface::TreesServicePort;
-use std::hint::black_box;
+use std::hint;
 use std::marker::PhantomData;
 use std::path::Path;
 use std::sync::Arc;
@@ -78,7 +77,7 @@ impl<I: Instruments> LanguagePort for BenchLanguagePort<I> {
         &self,
         project: &ProjectToRead<'_>,
         _: &mut Symbols,
-        rows: &mut ryo_language::ProjectFileRows,
+        rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         let limit = u32::try_from(project.files.len()).unwrap_or(u32::MAX);
         for &(ws, member) in &self.0 {
@@ -137,9 +136,9 @@ impl FileProject for BenchMissing {
     }
 }
 
-impl ryo_engine::CrossFileSource for BenchMissing {
-    fn read_bytes(&self, _path: SourcePath<'_>) -> ryo_engine::ProjectSource {
-        ryo_engine::ProjectSource::Unavailable
+impl CrossFileSource for BenchMissing {
+    fn read_bytes(&self, _path: SourcePath<'_>) -> ProjectSource {
+        ProjectSource::Unavailable
     }
 }
 
@@ -162,9 +161,9 @@ where
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
+    type Projector = FormService<
+        RowEncoder<Self::Instruments>,
+        RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
     type Run = BenchRunner<O, Prefix>;
@@ -181,9 +180,7 @@ where
 pub(crate) struct CrossFileObserved([u64; 4], CrossFileAnswers<BenchStore>);
 
 /// `OnePerKey` keeps the lexicographically first token-link payload per member file.
-fn joined_rows(
-    fixture: &crate::corpus::EngineFixture,
-) -> Result<Vec<(String, [u64; 5])>, ReplayError> {
+fn joined_rows(fixture: &EngineFixture) -> Result<Vec<(String, [u64; 5])>, ReplayError> {
     let mut rows = Vec::new();
     for (index, file) in fixture.files.iter().enumerate() {
         let ordinal = u32::try_from(index).map_err(|err| ReplayError::new(err.to_string()))?;
@@ -268,9 +265,9 @@ fn verify_join<const REQUESTS: usize>(
 
 /// Check the selected builder against the captured reach before timing the coordinator.
 fn check_population<I, P, D>(
-    builder: &impl ryo_engine::PopulationServicePort<
+    builder: &impl PopulationServicePort<
         Instruments = I,
-        Population = ryo_engine::ProjectPopulation<BenchStores, I, SymbolTableService, P, D>,
+        Population = ProjectPopulation<BenchStores, I, SymbolTableService, P, D>,
     >,
     programs: &Programs,
     inventory: &[FilePath],
@@ -278,14 +275,10 @@ fn check_population<I, P, D>(
 ) -> Result<(), ReplayError>
 where
     I: Instruments,
-    P: ryo_relations::form::interface::ProjectRows + Clone + Send + Sync,
+    P: ProjectRows + Clone + Send + Sync,
     D: Words<Instruments = I>,
 {
-    if builder.supports_in_visit(
-        inventory,
-        &[ryo_relations::catalog::types::Relation::WorkspaceMember],
-    ) != ryo_tree::tree_read::types::Presence::Absent
-    {
+    if builder.supports_in_visit(inventory, &[Relation::WorkspaceMember]) != Presence::Absent {
         return Err(ReplayError::new(
             "the corpus port has no per-file language connections",
         ));
@@ -409,13 +402,13 @@ where
         trees,
         ..
     } = workers.clone();
-    let programs = build_engine_programs(present);
+    let programs = programs::build_engine_programs(present);
     let inv: Vec<_> = files
         .iter()
         .map(|file| FilePath::from(file.path.clone()))
         .collect();
     let svc = ryo_engine::factory::new({
-        let sources = ryo_engine::ProjectSourceParts {
+        let sources = ProjectSourceParts {
             language: Arc::new(BenchLanguagePort(memberships, PhantomData)),
             stores: Arc::new(Store::default()),
             catalog: Arc::new(CatalogService),
@@ -425,9 +418,9 @@ where
         };
         let population = ryo_engine::factory::new(PopulationParts {
             description: DescriptionService,
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(kit.clone()),
-                ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
+            projector: FormService::new(
+                RowEncoder::new(kit.clone()),
+                RowWriterService::new(kit.clone()),
                 kit.clone(),
             ),
             sources,
@@ -437,8 +430,8 @@ where
         CrossFileParts::<BenchCrossFileEnv<I, D, O, T, Prefix, B>, _> {
             population,
             trees: trees.clone(),
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            run: build_run_service(unmeasured.clone(), prefix),
+            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+            run: screening::build_run_service(unmeasured.clone(), prefix),
             locate: trees.locate(),
             spread: SerialSpread::new(kit.clone()),
             budget,
@@ -496,7 +489,7 @@ where
         .service
         .project_population(&state.programs, &[RuleOrdinal::from(2)], mk_in());
     let reach = u64::from(pop.per_file(RuleOrdinal::from(2)) == ProjectReach::WholeProject);
-    let mut handovers = carry_files_into_handovers(
+    let mut handovers = scan::carry_files_into_handovers(
         state.kit.clone(),
         &state.present_word,
         &state.files,
@@ -577,7 +570,7 @@ pub(crate) trait CrossFileSetup<I> {
     /// Decoded corpus state shared with the verification pass.
     type Prepared;
     /// Prepare the selected coordinator and check the expected population reach.
-    fn prepare(self, fixture: crate::corpus::EngineFixture) -> Result<Self::Prepared, ReplayError>;
+    fn prepare(self, fixture: EngineFixture) -> Result<Self::Prepared, ReplayError>;
     /// Run one recorded coordinator pass with the selected request count.
     fn run<const REQUESTS: usize>(state: &Self::Prepared)
     -> Result<CrossFileObserved, ReplayError>;
@@ -585,9 +578,7 @@ pub(crate) trait CrossFileSetup<I> {
 
 impl<F, I, D, O, T, A, Prefix, S> CrossFileSetup<I> for F
 where
-    F: FnOnce(
-        crate::corpus::EngineFixture,
-    ) -> Result<CrossFilePrepared<I, D, O, T, A, Prefix, S>, ReplayError>,
+    F: FnOnce(EngineFixture) -> Result<CrossFilePrepared<I, D, O, T, A, Prefix, S>, ReplayError>,
     I: Instruments,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
@@ -602,7 +593,7 @@ where
         >,
 {
     type Prepared = CrossFilePrepared<I, D, O, T, A, Prefix, S>;
-    fn prepare(self, fixture: crate::corpus::EngineFixture) -> Result<Self::Prepared, ReplayError> {
+    fn prepare(self, fixture: EngineFixture) -> Result<Self::Prepared, ReplayError> {
         self(fixture)
     }
     fn run<const REQUESTS: usize>(
@@ -632,7 +623,7 @@ where
     Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
 {
-    move |fixture: crate::corpus::EngineFixture| {
+    move |fixture: EngineFixture| {
         build_cross_file_state(
             &fixture.present_word,
             fixture.files,
@@ -661,8 +652,8 @@ where
         capture: &Capture,
         kit: Setup,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = decode_capture(capture)?;
-        check_ops(capture, <Self as ReplayCase<I, Setup>>::OPERATION, 2)?;
+        let fixture = corpus::decode_capture(capture)?;
+        corpus::check_ops(capture, <Self as ReplayCase<I, Setup>>::OPERATION, 2)?;
         let exp = fixture.expected;
         let rows = joined_rows(&fixture)?;
         let prepared = kit.prepare(fixture)?;
@@ -704,7 +695,7 @@ where
                 return;
             }
         };
-        check_all(checks, &NAMES, &expected.counts, &actual.0);
+        corpus::check_all(checks, &NAMES, &expected.counts, &actual.0);
         checks.check(
             "cross-file-joined-answers",
             verify_join::<REQUESTS>(&expected.rows, &actual.1),
@@ -715,7 +706,7 @@ where
 /// Time the same worker scans, handover receipt and evaluation as the component replay.
 pub(crate) fn receive_and_evaluate(bencher: Bencher<'_, '_>, count: u32) {
     let files: Vec<FixtureFile> = (0_u32..count)
-        .map(|idx| synthetic_file(idx, "target"))
+        .map(|idx| corpus::synthetic_file(idx, "target"))
         .collect();
     let memberships: Vec<(u32, u32)> = (0_u32..count).map(|idx| (0_u32, idx)).collect();
     let state = build_cross_file_state("target", files, memberships, 1_u64, selected_workers(Off));
@@ -732,7 +723,7 @@ pub(crate) fn receive_and_evaluate(bencher: Bencher<'_, '_>, count: u32) {
                 "cross-file sample failed: {:?}",
                 result.as_ref().err()
             );
-            let _observed = black_box(result);
+            let _observed = hint::black_box(result);
         });
     }
 }

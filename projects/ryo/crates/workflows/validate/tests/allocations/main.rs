@@ -4,9 +4,8 @@
     clippy::expect_used,
     reason = "integration allocation test fails fast when query setup or validation fails"
 )]
-
+use dhat::{Alloc, HeapStats, Profiler};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_language::LanguagePort;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{FilePath, ProjectEntries};
 use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
@@ -15,25 +14,32 @@ use ryo_language::connection::concepts::language_port::types::{
     ManifestReading, ProjectAnswer, ProjectToRead,
 };
 use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
-use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::PassesService;
+use ryo_language::{LanguagePort, ProjectFileRows};
+use ryo_operators::{CompareService, FunctionItems, OperatorCatalogService, OperatorItems};
+use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::LowerParts;
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-use ryo_relations::description::types::{
-    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation,
+use ryo_plan::{
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    PassesService, TextOpsService,
 };
-use ryo_relations::{
-    CatalogService,
-    description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName},
+use ryo_relations::CatalogService;
+use ryo_relations::description::types::{
+    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabularies,
+    KindVocabulary, KindWord, LanguageName,
 };
 use ryo_ryoql::ryo_ql_syntax::types::RyoQlQuery;
-use ryo_ryoql::{CheckEnv, CheckService, QueryView, RyoQlSyntaxEnv, RyoQlSyntaxService};
+use ryo_ryoql::{
+    CheckEnv, CheckService, ConditionSitesService, ObservationInputsService,
+    ProgramIdentityService, ProgramLineService, ProgramTextService, QuerySyntaxService,
+    QueryTokensService, QueryView, RyoQlSyntaxEnv, RyoQlSyntaxService, ValidationService,
+};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
+use std::io::Result as IoResult;
 
 /// Count every allocation in the isolated process.
 #[global_allocator]
-static ALLOCATOR: dhat::Alloc = dhat::Alloc;
+static ALLOCATOR: Alloc = Alloc;
 
 /// Distinct syntax kinds registered in the test language vocabulary.
 const TEST_KINDS: &[&str] = &[
@@ -65,16 +71,13 @@ impl Instruments for AllocOff {
 struct AllocSyntaxEnv;
 
 impl RyoQlSyntaxEnv for AllocSyntaxEnv {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
+            QueryTokensService<Self::Instruments>,
             Self::Instruments,
         >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
     type Instruments = AllocOff;
@@ -88,10 +91,9 @@ impl CheckEnv for AllocCheckEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<AllocOff>;
     type Instruments = AllocOff;
-    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
-    type Validation =
-        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
+    type Conditions = ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ObservationInputsService<Self::Instruments>;
+    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
 }
 
 /// Lowering environment for allocation scaling checks.
@@ -104,8 +106,8 @@ struct AllocLowerEnv {
     instruments: AllocOff,
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for AllocLowerEnv {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl MergeSessionsServicePort for AllocLowerEnv {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -138,7 +140,7 @@ impl LanguagePort for AllocLanguage {
         &self,
         _read: &ProjectToRead<'_>,
         _symbols: &mut Symbols,
-        _writer: &mut ryo_language::ProjectFileRows,
+        _writer: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer {
             refused: Vec::new(),
@@ -218,7 +220,7 @@ fn build_batch(count: usize) -> Vec<ValidateRequest> {
 
 /// Measures heap bytes, heap blocks, and exact retained live heap across `batch` without freeing `batch`.
 fn measure_batch(validator: &impl ValidateUseCase, batch: &[ValidateRequest]) -> BatchDelta {
-    let before = dhat::HeapStats::get();
+    let before = HeapStats::get();
     for request in batch {
         let report = validator
             .validate(request.clone())
@@ -229,7 +231,7 @@ fn measure_batch(validator: &impl ValidateUseCase, batch: &[ValidateRequest]) ->
         );
         drop(report);
     }
-    let after = dhat::HeapStats::get();
+    let after = HeapStats::get();
     BatchDelta {
         bytes: after.total_bytes.saturating_sub(before.total_bytes),
         blocks: after.total_blocks.saturating_sub(before.total_blocks),
@@ -241,11 +243,11 @@ fn measure_batch(validator: &impl ValidateUseCase, batch: &[ValidateRequest]) ->
 }
 
 /// Compose all lowering services used by the validation workload.
-fn build_alloc_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
+fn build_alloc_lower() -> impl LowerServicePort {
     ryo_plan::factory::new(LowerParts {
         sessions: AllocLowerEnv {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
+            operators: OperatorCatalogService::new(OperatorItems::all(), AllocOff),
             instruments: AllocOff,
         },
         expand: {
@@ -253,17 +255,17 @@ fn build_alloc_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
             let parsers = ParsersService::new(arguments.clone(), AllocOff);
             let text = TextOpsService::new(arguments.clone(), parsers.clone(), AllocOff);
             let calls = OperatorsService::new(arguments.clone(), parsers, text, AllocOff);
-            ryo_plan::ExpansionService::new(
+            ExpansionService::new(
                 CatalogService,
-                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
+                OperatorCatalogService::new(OperatorItems::all(), AllocOff),
                 arguments,
                 calls,
                 AllocOff,
             )
         },
-        kind_check: ryo_plan::KindCheckService::new(
+        kind_check: KindCheckService::new(
             CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), AllocOff),
+            CompareService::new(FunctionItems::all(), AllocOff),
             AllocOff,
         ),
         typing: ryo_plan::factory::new((
@@ -281,16 +283,13 @@ fn build_alloc_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
 /// Assemble the syntax grammar for the allocation fixture.
 const fn build_alloc_syntax() -> RyoQlSyntaxService<AllocSyntaxEnv> {
     RyoQlSyntaxService::new(
-        ryo_ryoql::ProgramTextService::new(
-            ryo_ryoql::ProgramLineService::new(
-                ryo_ryoql::QuerySyntaxService::new(
-                    ryo_ryoql::QueryTokensService::new(AllocOff),
-                    AllocOff,
-                ),
-                ryo_ryoql::QueryTokensService::new(AllocOff),
+        ProgramTextService::new(
+            ProgramLineService::new(
+                QuerySyntaxService::new(QueryTokensService::new(AllocOff), AllocOff),
+                QueryTokensService::new(AllocOff),
                 AllocOff,
             ),
-            ryo_ryoql::ProgramIdentityService::new(AllocOff),
+            ProgramIdentityService::new(AllocOff),
             AllocOff,
         ),
         AllocOff,
@@ -299,16 +298,16 @@ const fn build_alloc_syntax() -> RyoQlSyntaxService<AllocSyntaxEnv> {
 
 /// Validate distinct batches while measuring both retention and total heap traffic.
 fn assert_linear_validation(batch_size: usize) {
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let _profiler = Profiler::builder().testing().build();
     let check_svc = CheckService::<AllocCheckEnv>::new(
         build_alloc_syntax(),
         CatalogService,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
-        ryo_ryoql::ConditionSitesService::new(AllocOff),
-        ryo_ryoql::ObservationInputsService::new(AllocOff),
-        ryo_ryoql::ValidationService::new(
+        OperatorCatalogService::new(OperatorItems::all(), AllocOff),
+        ConditionSitesService::new(AllocOff),
+        ObservationInputsService::new(AllocOff),
+        ValidationService::new(
             CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
+            OperatorCatalogService::new(OperatorItems::all(), AllocOff),
             AllocOff,
         ),
         AllocOff,
@@ -399,6 +398,6 @@ ryo_replay::allocation_cases! {
     }
 }
 
-fn main() -> std::io::Result<()> {
+fn main() -> IoResult<()> {
     ryo_replay::run_allocations(&[ALLOCATION_CASES])
 }

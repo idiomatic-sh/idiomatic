@@ -1,8 +1,8 @@
 //! Plain data types for framed answer payloads and deterministic scope/file keys.
-
 use super::constants::{CONTENT_DIGEST_BYTES, DIGEST_KEY_BYTES};
 use crate::domain::decode::types::{EmittedRow, Skipped, Unknown};
-use core::fmt;
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use instrumentation::PointName;
 use ryo_language::{EntryObservation, FilePath};
 
 /// One-byte discriminant tag read or written in a framed answer payload.
@@ -16,8 +16,8 @@ impl From<u8> for DiscriminantTag {
     }
 }
 
-impl fmt::Display for DiscriminantTag {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for DiscriminantTag {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         write!(f, "{}", self.0)
     }
 }
@@ -199,7 +199,7 @@ pub(super) enum KeyPoint {
     /// Final hash over the assembled scope seed.
     ScopeKey,
 }
-impl From<KeyPoint> for instrumentation::PointName {
+impl From<KeyPoint> for PointName {
     fn from(value: KeyPoint) -> Self {
         match value {
             KeyPoint::ProjectDigest => {

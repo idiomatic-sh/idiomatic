@@ -1,8 +1,8 @@
 //! Replay the `cache/file` outbound adapter across all four corpora.
-
-use crate::outbound::corpus::memory::{CorpusFixture, expected_lines, load_corpus, matches_rows};
+use crate::outbound::corpus::memory;
+use crate::outbound::corpus::memory::CorpusFixture;
 use instrumentation::Instruments;
-use ryo_query::outbound::cache::factory::file as file_cache;
+use ryo_query::outbound::cache::factory as cache_factory;
 use ryo_query::outbound::cache::interface::CacheOutboundPort as _;
 use ryo_query::outbound::cache::types::{
     BuildIdentity, CacheBuild, CacheDirectory, CacheLocation, Kept, KeptEntry, KeptKey, KeptRecord,
@@ -41,8 +41,8 @@ where
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.cache.file\t")?;
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.cache.file\t")?;
         let cache_dir = TempDir::new().map_err(|err| ReplayError::new(err.to_string()))?;
         Ok(Preparation {
             prepared: FileState {
@@ -55,7 +55,7 @@ where
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let adapter = file_cache(
+        let adapter = cache_factory::file(
             CacheLocation {
                 directory: CacheDirectory::from(state.cache_dir.path().to_path_buf()),
                 build: CacheBuild::Explicit(BuildIdentity::from("replay-file-cache")),
@@ -103,7 +103,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "query.cache.file summary", expected, &rows),
+            Ok(rows) => memory::matches_rows(checks, "query.cache.file summary", expected, &rows),
             Err(err) => checks.check("query.cache.file summary", Err(err)),
         }
     }

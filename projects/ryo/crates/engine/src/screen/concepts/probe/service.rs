@@ -1,5 +1,4 @@
 //! Fact existence probes, lazy column value-to-position indexing, and cached pattern tests.
-
 use super::interface::ProbeServicePort;
 use super::types::{GuardContext, GuardDecision};
 use crate::screen::concepts::compile::types::{
@@ -7,7 +6,7 @@ use crate::screen::concepts::compile::types::{
     WitnessProgram,
 };
 use crate::screen::concepts::distinct_words::interface::DistinctWords as _;
-use crate::screen::concepts::patterns::service::test_pattern;
+use crate::screen::concepts::patterns::service as patterns;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, CompiledPattern, PatternMatch};
 use crate::screen::concepts::position_set::interface::PositionSet as _;
 use crate::screen::concepts::tag_probe::interface::TagProbe as _;
@@ -23,20 +22,20 @@ use crate::screen::types::{
     Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown, ScreenCount, ScreenPoint,
     ScreenScratch, Screens, Verdict, WordMatch,
 };
+use core::ops::ControlFlow;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_operators::Comparator;
 use ryo_plan::lower::types::BindingNumber;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::ColumnNumber,
-        types::{CellKind, CellWord, Count, DirectSlice, Position, RowCount, RowNumber},
-    },
-    table_columns::interface::TableColumnsServicePort as _,
+use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{
+    CellKind, CellWord, Count, DirectSlice, Position, RowCount, RowNumber,
 };
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_tree::tree_read::types::Presence;
 use std::collections::hash_map::Entry;
 
@@ -44,10 +43,10 @@ use std::collections::hash_map::Entry;
 pub(crate) fn scan_column_cells<C, B>(
     cursor: C,
     row_count: RowCount,
-    mut visit: impl FnMut(CellWord) -> core::ops::ControlFlow<B>,
-) -> core::ops::ControlFlow<B>
+    mut visit: impl FnMut(CellWord) -> ControlFlow<B>,
+) -> ControlFlow<B>
 where
-    C: ryo_table::column_read::interface::ColumnReadServicePort,
+    C: ColumnReadServicePort,
 {
     let total = usize::from(row_count);
     match cursor.direct_slice() {
@@ -63,7 +62,7 @@ where
             }
         }
     }
-    core::ops::ControlFlow::Continue(())
+    ControlFlow::Continue(())
 }
 
 /// Converts a row index `Count` into `RowNumber` when representable.
@@ -107,8 +106,8 @@ where
 {
     let Some(verdict) = tag_cache.probe_prepared(matcher.prepared, word, || {
         let mut result = None;
-        let _matched: WordMatch =
-            file.test_text(word, |bytes| match test_pattern(matcher.pattern, bytes) {
+        let _matched: WordMatch = file.test_text(word, |bytes| {
+            match patterns::test_pattern(matcher.pattern, bytes) {
                 PatternMatch::Matches => {
                     result = Some(SlotVerdict::Matches);
                     WordMatch::Matches
@@ -121,7 +120,8 @@ where
                     result = None;
                     WordMatch::Misses
                 }
-            });
+            }
+        });
         result
     }) else {
         return PatternMatch::Unknown;
@@ -178,10 +178,7 @@ pub(crate) enum CachedFactReader<R> {
 }
 
 /// Inspects `relation` via `rows_known` first and lends `facts`, filling on first demand when needed.
-pub(crate) fn fact_reader<F>(
-    file: &F,
-    relation: ryo_relations::catalog::types::Relation,
-) -> CachedFactReader<F::Reader<'_>>
+pub(crate) fn fact_reader<F>(file: &F, relation: Relation) -> CachedFactReader<F::Reader<'_>>
 where
     F: ScreenFile,
 {
@@ -238,7 +235,7 @@ where
 /// Resolved complete fact relation and its key column ordinal.
 struct FactKeyColumn {
     /// Catalog relation backing the fact slot.
-    relation: ryo_relations::catalog::types::Relation,
+    relation: Relation,
     /// Key column ordinal carrying tree node positions.
     key_col: ColumnNumber,
 }
@@ -535,9 +532,9 @@ where
     }
     let found = scan_column_cells(reader.column(column), reader.rows(), |cell| {
         if fact_scalar_holds(cell, test) == Presence::Present {
-            core::ops::ControlFlow::Break(())
+            ControlFlow::Break(())
         } else {
-            core::ops::ControlFlow::Continue(())
+            ControlFlow::Continue(())
         }
     });
     if found.is_break() {
@@ -578,13 +575,13 @@ where
             let mut mask = WitnessBitMask::default();
             let outcome = scan_column_cells(reader.column(key_col), reader.rows(), |cell| {
                 let Ok(pos_u32) = u32::try_from(u64::from(cell)) else {
-                    return core::ops::ControlFlow::Break(());
+                    return ControlFlow::Break(());
                 };
                 if pos_u32 >= MAX_FACT_BITMASK_KEY {
-                    return core::ops::ControlFlow::Break(());
+                    return ControlFlow::Break(());
                 }
                 mask.insert_position(Position::from(pos_u32));
-                core::ops::ControlFlow::Continue(())
+                ControlFlow::Continue(())
             });
             if outcome.is_break() {
                 DomainMemoAnswer::Unconstrained

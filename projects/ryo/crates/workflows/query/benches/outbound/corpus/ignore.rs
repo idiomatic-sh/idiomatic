@@ -1,12 +1,14 @@
 //! Replay the `corpus/ignore` outbound adapter across all four corpora.
-
-use crate::corpus_walk::{ExpectedFile, ExpectedWalk, Source, Walk, verify_walk, walk};
-use crate::outbound::corpus::memory::{expected_lines, load_corpus, materialize_corpus};
+use crate::corpus_walk;
+use crate::corpus_walk::{ExpectedFile, ExpectedWalk, Source, Walk};
+use crate::outbound::corpus::memory;
 use instrumentation::Instruments;
 use ryo_language::RootPath;
-use ryo_query::outbound::corpus::factory::ignore as ignore_corpus;
+use ryo_query::outbound::corpus::factory as corpus_factory;
 use ryo_query::outbound::corpus::types::SkippedDirectories;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use std::fs::{File, Metadata};
+use std::io::Result as IoResult;
 use std::marker::PhantomData;
 use tempfile::TempDir;
 
@@ -15,7 +17,7 @@ pub(crate) struct IgnoreState<I> {
     /// Materialized repository directory.
     repo_dir: TempDir,
     /// Native file identities captured before the walk in expected path order.
-    metadata: Vec<std::fs::Metadata>,
+    metadata: Vec<Metadata>,
     /// Recording measurement kit.
     kit: I,
 }
@@ -31,7 +33,7 @@ where
     type Prepared = IgnoreState<I>;
     type Expected = ExpectedWalk;
     type Output<'a>
-        = (Result<Walk, ReplayError>, &'a [std::fs::Metadata])
+        = (Result<Walk, ReplayError>, &'a [Metadata])
     where
         Self::Prepared: 'a;
 
@@ -39,10 +41,10 @@ where
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.corpus.ignore\t")?;
-        let repo_dir = materialize_corpus(&fixture)?;
-        let missing = std::fs::File::open(repo_dir.path().join("missing.absent"))
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.corpus.ignore\t")?;
+        let repo_dir = memory::materialize_corpus(&fixture)?;
+        let missing = File::open(repo_dir.path().join("missing.absent"))
             .expect_err("fixture has no missing.absent")
             .to_string();
         let mut files = Vec::with_capacity(fixture.files.len());
@@ -56,7 +58,7 @@ where
         let metadata = files
             .iter()
             .map(|file| std::fs::metadata(repo_dir.path().join(&file.path)))
-            .collect::<std::io::Result<Vec<_>>>()?;
+            .collect::<IoResult<Vec<_>>>()?;
         let expected = ExpectedWalk {
             files,
             summary: expected,
@@ -74,19 +76,19 @@ where
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let root = RootPath::from(state.repo_dir.path().to_string_lossy().into_owned());
-        let adapter = ignore_corpus(
+        let adapter = corpus_factory::ignore(
             root.clone(),
             Vec::new(),
             SkippedDirectories::default(),
             state.kit.clone(),
         );
-        (walk(&adapter, root), &state.metadata)
+        (corpus_walk::walk(&adapter, root), &state.metadata)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        verify_walk(expected, actual.0, Source::Disk(actual.1), checks);
+        corpus_walk::verify_walk(expected, actual.0, Source::Disk(actual.1), checks);
     }
 }

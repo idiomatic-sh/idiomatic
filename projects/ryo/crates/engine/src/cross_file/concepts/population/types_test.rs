@@ -1,10 +1,10 @@
 //! Unit tests for `ClosedPopulations` and `ProjectPopulation` reachability lookups.
-
 use super::service::ProjectPopulation;
 use super::types::{
     ClosedPopulationKey, ClosedPopulations, CollectedPopulation, InventoryInputsDigest,
     OwnedAuthority, PopulationCatalog,
 };
+use crate::cross_file::concepts::project_collect::service::SymbolInterner;
 use crate::cross_file::constants::CLOSED_POPULATION_LIMIT;
 use crate::cross_file::types::{ProjectAuthority, ProjectReach, ProjectRoot};
 use crate::scan::service_test::fake_store::Store;
@@ -15,8 +15,12 @@ use ryo_language::{
 };
 use ryo_operators::RuleOrdinal;
 use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::service::RowEncoder;
+use ryo_relations::form::service::FormService;
+use ryo_relations::row_writer::service::RowWriterService;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{pack_tables::interface::PackTablesServicePort as PackTables, table::types::Count};
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
+use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -110,28 +114,17 @@ fn project_population_defaults_unknown_rules_to_whole_project() {
         Store,
         Off,
         SymbolTableService,
-        ryo_relations::form::service::FormService<
-            ryo_relations::cells::service::RowEncoder<Off>,
-            ryo_relations::row_writer::service::RowWriterService<Off>,
-            Off,
-        >,
+        FormService<RowEncoder<Off>, RowWriterService<Off>, Off>,
         _,
     > {
         stores: Arc::new(Store::default()),
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(Off),
-            ryo_relations::row_writer::service::RowWriterService::new(Off),
-            Off,
-        ),
+        projector: FormService::new(RowEncoder::new(Off), RowWriterService::new(Off), Off),
         reach,
         parts: FxHashMap::default(),
         words: FrozenDictionary::default(),
         visit: None,
         catalog: PopulationCatalog::default(),
-        interner: crate::cross_file::concepts::project_collect::service::SymbolInterner::new(
-            Arc::new(SymbolTableService),
-            ryo_symbols::factory::new(Off),
-        ),
+        interner: SymbolInterner::new(Arc::new(SymbolTableService), ryo_symbols::factory::new(Off)),
         instruments: Off,
     };
     assert_eq!(

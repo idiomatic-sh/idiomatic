@@ -1,18 +1,10 @@
 //! Replay and synthetic growth workloads for [`ryo_engine::ScreenServicePort`].
-
-use crate::corpus::{
-    Branch, FixtureFile, check_all, check_ops, decode_capture, relation_shape, synthetic_file,
-    write_file_tree,
-};
+use crate::corpus::{Branch, FixtureFile};
 use crate::fake_store::{Store, TestReader as FakeReader, TestTable};
-use crate::programs::build_engine_programs;
-use crate::screening::{
-    bench_linked_language, bench_screen_language, bind_screen, build_binder, build_exact_service,
-    screen_vocab,
-};
-use crate::walk::{fill_functions, fill_token_links};
+use crate::{corpus, programs, screening, walk};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
+use rustc_hash::FxHashMap;
 use ryo_engine::screen::concepts::clauses::types::ClauseBinding;
 use ryo_engine::screen::concepts::compile::types::{
     DOMAIN_EMPTY, ExactProjectionSpec, NEED_EMPTY, RootIndex,
@@ -20,52 +12,47 @@ use ryo_engine::screen::concepts::compile::types::{
 use ryo_engine::screen::concepts::exact::types::{
     ColumnProvenance, DomainColumnAlignment, FactKeyColumn, Proof, SourceColumnInfo,
 };
+use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    Completeness, DomainDemand, ExactServicePort, Facts, LocationColumn, ParseRecovery,
-    PositionWords, ProjectionCoverage, RowsKnown, ScreenFile, ScreenRequirements, ScreenScratch,
+    Completeness, DomainDemand, ExactServicePort, Facts, LocationColumn, Occupancy, ParseRecovery,
+    PositionWords, ProbeServicePort as _, ProjectionCoverage, ProvedNodes as _, RowsKnown,
+    ScreenFile, ScreenPlan as _, ScreenRequirements, ScreenResults as _, ScreenScratch,
     ScreenServicePort, ScreenTarget, ScreenWord, Verdict, WitnessProgram, WordMatch, WordScan,
 };
-use ryo_engine::{Occupancy, ProvedNodes as _, ScreenPlan as _, ScreenResults as _};
-use ryo_engine::{ProbeServicePort as _, selection::interface::SelectionServicePort as _};
 use ryo_language::{ByteSlice, SourcePath};
 use ryo_operators::{
     BoundSource, FrontierPlace, InputNumber, OperatorName, PlanNodeId, PreparedProgram,
     RuleOrdinal, TreeForm,
 };
 use ryo_plan::lower::types::{BindingNumber, BindingSlice, WorkerRule};
-use ryo_programs::{
-    BindLanguage, BindRequest, BoundPrograms, Programs, bind::interface::BindServicePort as _,
+use ryo_programs::bind::interface::BindServicePort as _;
+use ryo_programs::{BindLanguage, BindRequest, BoundPrograms, Programs, TreeNeed};
+use ryo_relations::catalog::types::{
+    Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
 };
-use ryo_relations::{
-    catalog::types::{
-        Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
-    },
-    cells::types::FileId,
+use ryo_relations::cells::types::FileId;
+use ryo_replay::{
+    Capture, Counterexample, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError,
 };
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as Words;
 use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, Position, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::{
+    Element, ElementForm, FileColumns, FileSummary, KindsPresent, Presence,
+};
 use ryo_tree::trees::interface::TreesServicePort;
-
-use ryo_symbols::lookup::types::TextBytes;
-use ryo_symbols::lookup::types::TextId;
-use ryo_symbols::lookup::types::TextLookup;
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, ColumnName, Count, Position, RowNumber},
-    },
-    table_columns::interface::TableColumnsServicePort as _,
-    tables::{interface::TablesServicePort as _, types::WorkerShare},
-    worker_tables::interface::WorkerTablesServicePort as _,
-};
-use ryo_tree::{
-    tree_lookup::interface::TreeLookupServicePort as _,
-    tree_read::{interface::TreeReadServicePort, types::ElementForm},
-};
-use std::hint::black_box;
+use std::borrow::Cow;
+use std::hint;
 
 /// Worker store type used by screen benchmarks.
 type BenchStore = Store;
@@ -98,13 +85,10 @@ impl<R: TreeReadServicePort, O: Words<Instruments = Off>> ScreenFile
         = FakeReader<'r>
     where
         Self: 'r;
-    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+    fn tree(&self) -> &FileColumns {
         self.0.2.as_ref()
     }
-    fn intersects(
-        &self,
-        kinds: &ryo_tree::tree_read::types::KindsPresent,
-    ) -> ryo_tree::tree_read::types::Presence {
+    fn intersects(&self, kinds: &KindsPresent) -> Presence {
         self.0.2.intersects(kinds)
     }
     fn source(&self) -> ByteSlice<'_> {
@@ -127,8 +111,8 @@ impl<R: TreeReadServicePort, O: Words<Instruments = Off>> ScreenFile
             words: full,
         }
     }
-    fn read_in_part(&self) -> std::borrow::Cow<'_, [Relation]> {
-        std::borrow::Cow::Borrowed(&[])
+    fn read_in_part(&self) -> Cow<'_, [Relation]> {
+        Cow::Borrowed(&[])
     }
     fn rows_known(&self, relation: Relation) -> RowsKnown {
         let rows = if relation == Relation::Function {
@@ -207,7 +191,7 @@ where
     R: TreeReadServicePort,
 {
     let writer = tree.writer(Count::from(512));
-    write_file_tree(writer, &file.events);
+    corpus::write_file_tree(writer, &file.events);
     let _done = writer.finished();
     let parse = if file.events.iter().any(|ev| ev.0 == 4) {
         ParseRecovery::Recovered
@@ -215,13 +199,13 @@ where
         ParseRecovery::Whole
     };
     let (count, empty_id) = (
-        usize::from(ryo_tree::tree_read::types::FileSummary::from(tree.as_ref()).elements),
+        usize::from(FileSummary::from(tree.as_ref()).elements),
         words_service.intern(dict, TextBytes::from(b"".as_slice())),
     );
     let mut words = Vec::with_capacity(count);
     for pos_idx in 0_usize..count {
         let pos = Position::from(u32::try_from(pos_idx).unwrap_or(u32::MAX));
-        let span = ryo_tree::tree_read::types::Element::from((tree.as_ref(), pos)).span;
+        let span = Element::from((tree.as_ref(), pos)).span;
         let (st, en) = (
             usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX),
             usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX),
@@ -235,7 +219,7 @@ where
         };
         words.push(word);
     }
-    let funcs = fill_functions(
+    let funcs = walk::fill_functions(
         FileId::from(idx),
         Some(tree.as_ref()),
         &file.source,
@@ -243,7 +227,7 @@ where
         fn_shape,
         dict,
     )?;
-    let links = fill_token_links(FileId::from(idx), &file.links, store, link_shape, dict)?;
+    let links = walk::fill_token_links(FileId::from(idx), &file.links, store, link_shape, dict)?;
     Ok(PreparedFile(
         file.path.clone(),
         file.source.clone(),
@@ -259,7 +243,7 @@ where
 #[derive(Default, Eq, PartialEq)]
 pub(crate) struct ScreenObserved([u64; 5], Vec<[Verdict; 2]>, Vec<Relation>);
 
-impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for ScreenObserved {
+impl<Owner: ?Sized> Counterexample<Owner> for ScreenObserved {
     fn change(&mut self) -> Result<(), ReplayError> {
         let verdicts = self
             .1
@@ -343,7 +327,7 @@ fn verify_exact_analysis(
     };
     let name = ColumnNumber::from(1_u32);
     let input = InputNumber::from(0_usize);
-    let offers = rustc_hash::FxHashMap::default();
+    let offers = FxHashMap::default();
     if exact.find_source_column(plan, &source, &ColumnName::from("name".to_owned()))
         != Proof::Proven(SourceColumnInfo {
             column: name,
@@ -392,7 +376,7 @@ fn verify_projections(
         out_domain: DOMAIN_EMPTY,
         guard: NEED_EMPTY,
         extra_facts: Box::new([]),
-        require_node_id: ryo_tree::tree_read::types::Presence::Present,
+        require_node_id: Presence::Present,
     };
     let expected = [
         LocationColumn::Node,
@@ -443,16 +427,16 @@ where
     O: Words<Instruments = Off>,
 {
     let (screen, unmeasured, trees) = kit;
-    let programs = build_engine_programs(present);
+    let programs = programs::build_engine_programs(present);
     let mut dict = unmeasured.seeded(ryo_programs::symbols(&programs));
-    let linked = bench_linked_language();
+    let linked = screening::bench_linked_language();
     let workers = [0_u32, 1].map(|ord| WorkerRule {
         rule: RuleOrdinal::from(ord),
         given: Vec::new(),
         binding: BindingNumber(Count::from(usize::try_from(ord).unwrap_or(0))),
         slice: BindingSlice::Ordinary,
     });
-    let bound = build_binder(unmeasured.clone(), unmeasured.clone()).bind(
+    let bound = screening::build_binder(unmeasured.clone(), unmeasured.clone()).bind(
         &programs,
         BindRequest {
             language: BindLanguage::Claimed(&linked),
@@ -463,9 +447,10 @@ where
     );
     let stores = Store::default();
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let fn_shape = store.prepare(&relation_shape(Relation::Function));
-    let link_shape = store.prepare(&relation_shape(Relation::TokenLink));
-    let empty_table = fill_token_links(FileId::from(0), &[], &mut store, &link_shape, &mut dict)?;
+    let fn_shape = store.prepare(&corpus::relation_shape(Relation::Function));
+    let link_shape = store.prepare(&corpus::relation_shape(Relation::TokenLink));
+    let empty_table =
+        walk::fill_token_links(FileId::from(0), &[], &mut store, &link_shape, &mut dict)?;
     let files = raw
         .iter()
         .enumerate()
@@ -481,7 +466,7 @@ where
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
-    verify_exact_analysis(&build_exact_service(Off), &programs, &bound)?;
+    verify_exact_analysis(&screening::build_exact_service(Off), &programs, &bound)?;
 
     Ok(ScreenPrepared(
         screen,
@@ -500,11 +485,11 @@ where
 fn verify_screen_views() -> Result<(), ReplayError> {
     let mut state = build_screen_state(
         "target",
-        &[synthetic_file(0, "target")],
-        bind_screen(crate::workers::bind(Off)),
+        &[corpus::synthetic_file(0, "target")],
+        screening::bind_screen(crate::workers::bind(Off)),
     )?;
-    let (kinds, fields) = screen_vocab();
-    let lang = bench_screen_language(&kinds, &fields);
+    let (kinds, fields) = screening::screen_vocab();
+    let lang = screening::bench_screen_language(&kinds, &fields);
     let bindings = [BindingNumber(Count::from(0)), BindingNumber(Count::from(1))];
     let screens = state.0.prepare_screens(
         &state.1,
@@ -522,7 +507,7 @@ fn verify_screen_views() -> Result<(), ReplayError> {
     if screens.requirement_programs() != Count::from(2_usize)
         || screens.certified_roots() != Count::from(2_usize)
         || bindings.iter().any(|&binding| {
-            screens.tree_needs(binding) != [ryo_programs::TreeNeed::Words]
+            screens.tree_needs(binding) != [TreeNeed::Words]
                 || !screens
                     .root_columns(binding)
                     .eq([Proof::Proven(columns.as_slice())])
@@ -541,7 +526,7 @@ fn verify_screen_views() -> Result<(), ReplayError> {
         .first()
         .ok_or_else(|| ReplayError::new("missing three-token file"))?;
     let view = CorpusScreenFile(file, &state.3, &state.4, &state.5, &state.7);
-    crate::screening::verify_corpus_file(&view)?;
+    screening::verify_corpus_file(&view)?;
     // A known skip is final. An unknown binding survives without witness work.
     let mut guarded = [Verdict::Skip, Verdict::ExactCandidate];
     let unknown = BindingNumber(Count::from(2_usize));
@@ -608,9 +593,9 @@ where
     R: TreeReadServicePort,
     O: Words<Instruments = Off>,
 {
-    let (kinds, fields) = screen_vocab();
+    let (kinds, fields) = screening::screen_vocab();
     let (lang, reqs) = (
-        bench_screen_language(&kinds, &fields),
+        screening::bench_screen_language(&kinds, &fields),
         ScreenRequirements::for_programs(&state.1),
     );
     let (admitted, bindings) = (
@@ -669,7 +654,7 @@ where
         )
     };
     if let Some(bench) = bencher {
-        bench.bench_local(|| black_box(pass_once()));
+        bench.bench_local(|| hint::black_box(pass_once()));
         ScreenObserved::default()
     } else {
         pass_once()
@@ -695,8 +680,8 @@ where
         capture: &Capture,
         kit: (S, O, T),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = decode_capture(capture)?;
-        check_ops(
+        let fixture = corpus::decode_capture(capture)?;
+        corpus::check_ops(
             capture,
             <Self as ReplayCase<I, (S, O, T)>>::OPERATION,
             fixture.files.len(),
@@ -705,8 +690,7 @@ where
         let exp = fixture.expected;
         let mut decisions = Vec::with_capacity(fixture.files.len());
         for (ordinal, file) in fixture.files.iter().enumerate() {
-            let rows =
-                crate::corpus::expected_rows(file, ordinal, fixture.present_word.as_bytes())?;
+            let rows = corpus::expected_rows(file, ordinal, fixture.present_word.as_bytes())?;
             decisions.push(if file.events.iter().any(|event| event.0 == 4) {
                 [Verdict::Run; 2]
             } else {
@@ -742,7 +726,7 @@ where
             "screen-verdict-exact",
             "screen-asked-first",
         ];
-        check_all(checks, &NAMES, &expected.0, &actual.0);
+        corpus::check_all(checks, &NAMES, &expected.0, &actual.0);
         checks.check(
             "screen-binding-verdicts",
             (expected.1 == actual.1)
@@ -761,11 +745,13 @@ where
 /// Divan growth workload timing `ScreenServicePort` contents and witness checks across `count` files.
 pub(crate) fn contents_and_checks(bencher: Bencher<'_, '_>, count: u32) {
     let raw: Vec<FixtureFile> = (0_u32..count)
-        .map(|idx| synthetic_file(idx, "target"))
+        .map(|idx| corpus::synthetic_file(idx, "target"))
         .collect();
-    if let Ok(mut state) =
-        build_screen_state("target", &raw, bind_screen(crate::workers::bind(Off)))
-    {
+    if let Ok(mut state) = build_screen_state(
+        "target",
+        &raw,
+        screening::bind_screen(crate::workers::bind(Off)),
+    ) {
         let _ignored = run_screen_pass(&mut state, Some(bencher));
     }
 }
@@ -786,7 +772,7 @@ where
     O: Words<Instruments = Off>,
 {
     verify_screen_views()?;
-    let (word, file) = crate::corpus::select_file(capture, branch)?;
+    let (word, file) = corpus::select_file(capture, branch)?;
     let (counts, verdicts) = match branch {
         Branch::Match => ([1, 0, 0, 2, 1], [Verdict::ExactCandidate; 2]),
         Branch::Miss => ([1, 0, 1, 1, 1], [Verdict::ExactCandidate, Verdict::Skip]),

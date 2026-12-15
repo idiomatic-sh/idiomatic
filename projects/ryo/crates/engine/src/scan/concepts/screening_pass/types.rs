@@ -1,21 +1,22 @@
 //! Public `ScreenedFile`, `ScreenedRule`, `FileLend`, and internal screening-pass state types.
-
-use crate::scan::concepts::file_inputs::types::LentProvider;
+use crate::scan::concepts::file_inputs::types::{LentProvider, WordSlice};
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::concepts::file_visit::types::PreparedGroup;
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::{FileBytes, FileLanguage, HostSource, ScanFile};
 use crate::screen::types::{Completeness, ParseRecovery, Verdict};
-use core::fmt;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use ryo_language::{Bytes, FieldNames, FileCompleteness, SourcePath, Symbols};
 use ryo_operators::FileBuffers;
 use ryo_plan::lower::types::BindingNumber;
-use ryo_relations::{cells::types::FileId, description::types::LanguageName, terms::types::Symbol};
-use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
-use ryo_table::{
-    table::types::CellWord, worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::LanguageName;
+use ryo_relations::terms::types::Symbol;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::TextId;
+use ryo_table::table::types::CellWord;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::FileColumns;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -67,8 +68,8 @@ pub struct LentWalk<'l, 'a, F> {
     pub symbols: &'l mut Symbols,
 }
 
-impl<F> fmt::Debug for LentWalk<'_, '_, F> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<F> Debug for LentWalk<'_, '_, F> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(LentWalk))
             .field(stringify!(fields), &self.fields)
             .field(stringify!(completeness), &self.completeness)
@@ -84,8 +85,8 @@ pub enum FileLend<'l, 'a, F> {
     NotLent,
 }
 
-impl<F> fmt::Debug for FileLend<'_, '_, F> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<F> Debug for FileLend<'_, '_, F> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::Lent(walk) => f.debug_tuple(stringify!(Lent)).field(walk).finish(),
             Self::NotLent => f.write_str(stringify!(NotLent)),
@@ -190,7 +191,7 @@ where
 /// Reusable scratch slices updated per group during field and position word projection.
 pub(crate) struct GroupProjectionBuffers<'a> {
     /// Per-file field word projection buffer.
-    pub file_field_words: &'a mut crate::scan::concepts::file_inputs::types::WordSlice,
+    pub file_field_words: &'a mut WordSlice,
     /// Per-file token position word projection buffer.
     pub position_words: &'a mut Vec<TextId>,
 }

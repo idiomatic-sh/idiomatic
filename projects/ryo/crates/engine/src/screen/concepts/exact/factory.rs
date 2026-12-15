@@ -1,5 +1,6 @@
 //! Bind the evidence required to certify a compiled witness.
 use super::interface::ExactServicePort;
+use super::service::ExactService;
 use crate::screen::concepts::column_mapping::interface::ColumnMappingServicePort;
 use crate::screen::concepts::rule_clauses::interface::RuleClausesServicePort;
 use instrumentation::Instruments;
@@ -12,5 +13,5 @@ pub(crate) fn new(
     operators: impl OperatorCatalog + Send + Sync,
     instruments: impl Instruments,
 ) -> impl ExactServicePort + ColumnMappingServicePort + RuleClausesServicePort + Send + Sync {
-    super::service::ExactService::new(catalog, operators, instruments)
+    ExactService::new(catalog, operators, instruments)
 }

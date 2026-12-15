@@ -1,5 +1,4 @@
 //! Bind the file provider and operator buffers for one node execution.
-
 use super::interface::{NodeFactoryServicePort, NodeWorkerServicePort, RuleEvalServicePort};
 use super::service::{NodeExecutionService, RuleEvalService};
 use super::types::{LentFile, NodeEvalContext};
@@ -9,9 +8,14 @@ use crate::scan::concepts::file_visit::types::GroupWorkerState;
 use crate::scan::types::FileBytes;
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCatalog, Run};
-use ryo_table::{
-    table::types::ByteSpan, worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{TextBytes, TextLookup};
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::types::{ByteSpan, Position};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
+use ryo_tree::tree_read::types::FileColumns;
 
 /// Reborrow the worker only until the selected node has been consumed.
 pub(crate) fn new<'a, Nodes, S, F, Loc, I>(
@@ -36,9 +40,9 @@ impl<
     Op,
     S,
     I,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    Tab: ryo_table::table::interface::TableServicePort,
-    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
 > NodeFactoryServicePort<S, I> for RuleEvalService<Runner, Op, I, D, Tab, Lookup>
 where
     S: Tables,
@@ -51,19 +55,15 @@ where
         self.completeness.runner().prefix()
     }
     /// Resolve a crossing key in this worker's dictionary.
-    fn find_word(
-        &self,
-        words: &ryo_symbols::intern::types::Dictionary,
-        key: ryo_symbols::lookup::types::TextBytes<'_>,
-    ) -> ryo_symbols::lookup::types::TextLookup {
+    fn find_word(&self, words: &Dictionary, key: TextBytes<'_>) -> TextLookup {
         self.catalog_words.relations.dictionaries.find(words, key)
     }
     /// Iterate direct and embedded children with this worker’s selected lookup.
     fn child_rows<'a>(
         &self,
-        tree: &'a ryo_tree::tree_read::types::FileColumns,
-        parent: ryo_table::table::types::Position,
-    ) -> impl Iterator<Item = ryo_table::table::types::Position> + 'a {
+        tree: &'a FileColumns,
+        parent: Position,
+    ) -> impl Iterator<Item = Position> + 'a {
         self.catalog_words.lookup.child_rows(tree, parent)
     }
     type Worker<'a, 'f, F, Loc>
@@ -86,9 +86,9 @@ impl<
     F: FactAccess,
     Loc,
     I,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    Tab: ryo_table::table::interface::TableServicePort,
-    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
 > NodeWorkerServicePort<'a, 'f, RuleEvalService<Runner, Op, I, D, Tab, Lookup>, S, F, Loc, I>
     for NodeExecutionService<'a, 'f, Runner, Op, S, F, Loc, I, D, Tab, Lookup>
 {

@@ -1,5 +1,6 @@
 //! Builds the `corpus` port adapters by constructor injection.
-
+use super::adapters::ignore::types::ObservedEntriesCache;
+use super::adapters::memory::types::UnknownObservations;
 use super::interface::CorpusOutboundPort;
 use super::types::{CorpusFile, SkippedDirectories};
 use instrumentation::Instruments;
@@ -21,7 +22,7 @@ where
         root,
         beside,
         skipped,
-        super::adapters::ignore::types::ObservedEntriesCache::default(),
+        ObservedEntriesCache::default(),
         kit,
     )
 }
@@ -37,10 +38,5 @@ pub fn memory<I>(
 where
     I: Instruments,
 {
-    super::adapters::memory::factory::new(
-        files,
-        inventory,
-        super::adapters::memory::types::UnknownObservations::default(),
-        kit,
-    )
+    super::adapters::memory::factory::new(files, inventory, UnknownObservations::default(), kit)
 }

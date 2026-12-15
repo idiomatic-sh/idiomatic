@@ -1,8 +1,5 @@
 //! `PlanInputs`, `Resources`, `RenderRows` implementations and joined population construction.
-
 use super::interface::JoinedServicePort;
-#[cfg(test)]
-use super::types::BlockPresence;
 use super::types::{
     BlockKey, DispatchPresence, DispatchedRequest, FrontierSlotKey, InventoryPresence,
     JoinedHandovers, OwnedCutFrontier, PhaseInputs, PhaseRender, PhaseResources, ShardPaths,
@@ -28,25 +25,31 @@ use ryo_operators::{
     RenderRows, Resources, RunPhase, TextCarriage,
 };
 use ryo_plan::partition::types::Cut;
-use ryo_relations::{catalog::interface::Catalog, catalog::types::Relation, cells::types::FileId};
-use ryo_symbols::{
-    intern::types::Dictionary,
-    lookup::types::{TextBytes, TextId},
+use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{TextBytes, TextCount, TextId, TextLookup};
+use ryo_table::pack_tables::interface::PackTablesServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, ColumnName, Count, Half, RowCount, RowNumber, ShapeColumn,
 };
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        errors::TableError,
-        schema::Shape,
-        types::{CellKind, CellWord, ColumnName, Count, Half, RowCount, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::FileColumns;
 use std::collections::BTreeSet;
+use std::iter::Chain;
 use std::path::Path;
-use std::sync::{Arc, PoisonError};
+use std::slice::Iter;
+use std::sync::{Arc, PoisonError, RwLock};
+
+#[cfg(test)]
+use super::types::BlockPresence;
 
 /// Validates that a file count/index fits within `u32` and converts it to a [`FileId`].
 ///
@@ -71,8 +74,7 @@ impl From<&ShardPaths<'_>> for Count {
 }
 impl<'a> IntoIterator for &'a ShardPaths<'_> {
     type Item = &'a FilePath;
-    type IntoIter =
-        std::iter::Chain<std::slice::Iter<'a, FilePath>, std::slice::Iter<'a, FilePath>>;
+    type IntoIter = Chain<Iter<'a, FilePath>, Iter<'a, FilePath>>;
     fn into_iter(self) -> Self::IntoIter {
         self.base_paths.iter().chain(self.extra_paths.iter())
     }
@@ -121,8 +123,8 @@ where
             words,
             paths: Vec::new(),
             path_ids: FxHashMap::default(),
-            blocks: std::sync::RwLock::new(FxHashMap::default()),
-            frontiers: std::sync::RwLock::new(FxHashMap::default()),
+            blocks: RwLock::new(FxHashMap::default()),
+            frontiers: RwLock::new(FxHashMap::default()),
             dispatched_requests: Vec::new(),
             notes: FxHashMap::default(),
             manifests: FxHashMap::default(),
@@ -296,8 +298,7 @@ where
     }
 }
 
-impl<S, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort> PlanInputs<S>
-    for PhaseInputs<'_, S, T>
+impl<S, T: TreeLookupServicePort> PlanInputs<S> for PhaseInputs<'_, S, T>
 where
     S: Tables,
 {
@@ -406,7 +407,7 @@ impl<I> PhaseResources<'_, I> {
     }
 }
 
-impl<I: ryo_symbols::intern::interface::InternServicePort> Resources for PhaseResources<'_, I> {
+impl<I: InternServicePort> Resources for PhaseResources<'_, I> {
     type Render<'a>
         = PhaseRender
     where
@@ -445,7 +446,7 @@ impl<I: ryo_symbols::intern::interface::InternServicePort> Resources for PhaseRe
     fn intern_word(&mut self, text: TextBytes<'_>) -> TextId {
         self.dictionaries.intern(self.symbols, text)
     }
-    fn find_word(&self, text: TextBytes<'_>) -> ryo_symbols::lookup::types::TextLookup {
+    fn find_word(&self, text: TextBytes<'_>) -> TextLookup {
         self.dictionaries.find(&*self.symbols, text)
     }
     fn symbols(&mut self) -> &mut Dictionary {
@@ -604,7 +605,7 @@ pub(super) struct JoinedService<Cat, I, D> {
     instruments: I,
 }
 
-impl<Cat, I, D: ryo_symbols::intern::interface::InternServicePort> JoinedService<Cat, I, D>
+impl<Cat, I, D: InternServicePort> JoinedService<Cat, I, D>
 where
     Cat: Catalog,
     I: Instruments,
@@ -644,10 +645,7 @@ where
             Shape::from(columns)
         };
         let prepared = buffers.writes().prepare(&shape);
-        let packed = ryo_table::pack_tables::interface::PackTablesServicePort::packed(
-            buffers.as_ref(),
-            packed,
-        );
+        let packed = PackTablesServicePort::packed(buffers.as_ref(), packed);
         let row_count = usize::from(packed.rows());
         let width = usize::from(packed.width());
         if row_count == 0_usize {
@@ -659,10 +657,8 @@ where
         for path in &collected.paths {
             file_map.push(Half::from(u32::from(shard_paths.intern_path(path)?)));
         }
-        let word_count = usize::try_from(u64::from(ryo_symbols::lookup::types::TextCount::from(
-            &collected.words,
-        )))
-        .unwrap_or(0_usize);
+        let word_count =
+            usize::try_from(u64::from(TextCount::from(&collected.words))).unwrap_or(0_usize);
         let mut word_map = Vec::with_capacity(word_count);
         for slot in 0_usize..word_count {
             if let Ok(raw) = u32::try_from(slot) {
@@ -676,14 +672,10 @@ where
         let kinds = self.catalog.kinds(relation);
         let mut row_cells = Vec::with_capacity(width);
         for row_idx in 0_usize..row_count {
-            let rn = ryo_table::table::types::RowNumber::from(
-                u32::try_from(row_idx).unwrap_or(u32::MAX),
-            );
+            let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
             row_cells.clear();
             for (col_idx, &kind) in kinds.iter().enumerate() {
-                let cn = ryo_table::table::schema::ColumnNumber::from(
-                    u32::try_from(col_idx).unwrap_or(u32::MAX),
-                );
+                let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
                 let raw = packed.cell(rn, cn);
                 let mapped = map_collected_cell(kind, raw, &file_map, &word_map);
                 row_cells.push(mapped);
@@ -731,8 +723,7 @@ pub(crate) fn map_collected_cell(
     }
 }
 
-impl<Cat, I, D: ryo_symbols::intern::interface::InternServicePort> JoinedServicePort
-    for JoinedService<Cat, I, D>
+impl<Cat, I, D: InternServicePort> JoinedServicePort for JoinedService<Cat, I, D>
 where
     Cat: Catalog + Send + Sync,
     I: Instruments,

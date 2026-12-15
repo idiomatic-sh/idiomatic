@@ -1,9 +1,8 @@
 //! Unit tests for `PublishRequest` construction.
-
 use super::types::{MemoAdmissionGate, PublishRequest};
 use crate::cross_file::concepts::joined::types::ShardPaths;
 use crate::cross_file::concepts::last_reader::types::WorkScope;
-use crate::scan::concepts::answers::types::{AbsentWord, RowKeeping};
+use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords, RowKeeping};
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::service_test::fake_store::Store;
 use instrumentation::Off;
@@ -15,11 +14,8 @@ use ryo_operators::{
 use ryo_programs::BoundEmit;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, ColumnName, Count, ShapeColumn},
-};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 
 type TestStore = Store;
 
@@ -54,7 +50,7 @@ fn publish_request_holds_bound_emit_and_scope() {
         key: Box::new([]),
     };
     let file_sources = FxHashMap::default();
-    let answer_words = crate::scan::concepts::answers::types::AnswerWords::new();
+    let answer_words = AnswerWords::new();
     let empty_path_ids = FxHashMap::default();
     let shard_paths = ShardPaths::borrowing(&[], &empty_path_ids);
     let req = PublishRequest::<TestStore> {

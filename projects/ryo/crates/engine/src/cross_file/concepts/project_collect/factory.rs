@@ -1,11 +1,13 @@
 //! Construct the component behind its contract.
-use super::{interface::ProjectCollectServicePort, service::ProjectCollectService};
+use super::interface::ProjectCollectServicePort;
+use super::service::ProjectCollectService;
 use crate::cross_file::concepts::missing::interface::MissingContribution;
 use instrumentation::Instruments;
-use ryo_language::LanguagePort;
-use ryo_language::SymbolTable;
+use ryo_language::{LanguagePort, SymbolTable};
 use ryo_relations::catalog::interface::Catalog;
+use ryo_symbols::intern::interface::InternServicePort;
 use std::sync::Arc;
+
 /// Bind the selected collaborators for cross-file evaluation.
 pub(crate) fn new<L, Cat, Sym, M, I, D>(
     language: Arc<L>,
@@ -20,7 +22,7 @@ where
     Cat: Catalog + Send + Sync,
     Sym: SymbolTable + Send + Sync,
     M: MissingContribution,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
     I: Instruments,
 {
     ProjectCollectService::new(

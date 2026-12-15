@@ -1,9 +1,9 @@
 //! `query`'s `corpus` provider variant benchmark comparing `ignore` and `memory`.
-
 use crate::outbound::corpus::memory::InnerOff;
+use divan::Bencher;
 use ryo_language::{FilePath, GivenProjectInventory, RootPath};
-use ryo_query::outbound::corpus::factory::{ignore, memory};
-use ryo_query::outbound::corpus::interface::CorpusOutboundPort as _;
+use ryo_query::outbound::corpus::factory as corpus_factory;
+use ryo_query::outbound::corpus::interface::CorpusOutboundPort;
 use ryo_query::outbound::corpus::types::{
     CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
     OwnedCorpusEntry, OwnedFileBytes, SkippedDirectories,
@@ -40,7 +40,7 @@ fn sample_files() -> Vec<CorpusFile> {
 /// Reads every listed entry from `adapter` and returns total byte count.
 fn sum_inventory<C>(adapter: &C, inv: CorpusInventory) -> usize
 where
-    C: ryo_query::outbound::corpus::interface::CorpusOutboundPort,
+    C: CorpusOutboundPort,
 {
     match inv {
         CorpusInventory::Walked(entries) => entries
@@ -70,7 +70,7 @@ where
 
 /// Lists every file and reads its bytes through each `corpus` adapter variant.
 #[divan::bench(args = Variant::ALL)]
-fn inventory_and_read(bencher: divan::Bencher<'_, '_>, variant: Variant) {
+fn inventory_and_read(bencher: Bencher<'_, '_>, variant: Variant) {
     let files = sample_files();
     let dir = tempfile::tempdir().expect("temp corpus dir created");
     for file in &files {
@@ -82,7 +82,7 @@ fn inventory_and_read(bencher: divan::Bencher<'_, '_>, variant: Variant) {
     }
     match variant {
         Variant::Ignore => {
-            let adapter = ignore(
+            let adapter = corpus_factory::ignore(
                 RootPath::from(dir.path().to_string_lossy().into_owned()),
                 Vec::new(),
                 SkippedDirectories::default(),
@@ -96,7 +96,7 @@ fn inventory_and_read(bencher: divan::Bencher<'_, '_>, variant: Variant) {
             });
         }
         Variant::Memory => {
-            let adapter = memory(files, GivenProjectInventory::default(), InnerOff);
+            let adapter = corpus_factory::memory(files, GivenProjectInventory::default(), InnerOff);
             bencher.bench_local(|| {
                 let inv = adapter
                     .inventory(CorpusListing::Walked)

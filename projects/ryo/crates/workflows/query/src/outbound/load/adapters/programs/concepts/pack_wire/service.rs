@@ -1,11 +1,11 @@
 //! Fail-closed binary wire encoding and decoding primitives (LEB128 varints, fixed integers,
 //! length-prefixed slices, and recursion-safe collection readers).
-
 use super::types::{
     WireBytes, WireDepth, WireI64, WireI128, WireLen, WireOwnedBytes, WireStr, WireString, WireTag,
     WireU8, WireU16, WireU32, WireU64,
 };
 use crate::outbound::load::adapters::programs::types::PackDecodeFault;
+use instrumentation::Instruments;
 
 /// Maximum LEB128 continuation shift for a 64-bit unsigned integer (`9 * 7 = 63`).
 const MAX_VARINT_SHIFT: u32 = 63;
@@ -20,7 +20,7 @@ const MAX_VEC_PREALLOC: usize = 1024;
 /// Compact fail-closed binary wire primitives for `.ryopack` payload serialization.
 pub(in crate::outbound::load) trait PackWire: Send + Sync {
     /// Recorder selected by the load factory.
-    type Instruments: instrumentation::Instruments;
+    type Instruments: Instruments;
     /// Increment recursive decode depth, rejecting inputs deeper than [`MAX_WIRE_DEPTH`].
     fn descend_depth(&self, depth: WireDepth) -> Result<WireDepth, PackDecodeFault>;
     /// Start a binary payload with its length-prefixed byte pool.
@@ -108,14 +108,14 @@ pub(in crate::outbound::load) struct PackWireService<I> {
     instruments: I,
 }
 
-impl<I: instrumentation::Instruments> PackWireService<I> {
+impl<I: Instruments> PackWireService<I> {
     /// Bind the dependencies once for all groups.
     pub(in crate::outbound::load) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: instrumentation::Instruments> PackWire for PackWireService<I> {
+impl<I: Instruments> PackWire for PackWireService<I> {
     type Instruments = I;
 
     fn descend_depth(&self, depth: WireDepth) -> Result<WireDepth, PackDecodeFault> {

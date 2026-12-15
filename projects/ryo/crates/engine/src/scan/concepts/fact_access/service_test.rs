@@ -1,8 +1,9 @@
 //! Unit tests for `NoFactSource` implementing `FactAccess`.
-
-use super::interface::FactAccess as _;
+use super::interface::FactAccess;
+use super::service::BoundFacts;
 use super::types::NoFactSource;
 use crate::scan::service_test::fake_store::Store;
+use instrumentation::Off;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, FactAnswer, FillCompleteness, NamedRequest, SyntaxCompleteness,
 };
@@ -10,29 +11,28 @@ use ryo_operators::{Demand, RenderContext, RenderOutcome, RenderRequest};
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-
-use ryo_table::{
-    table::{schema::Shape, types::Position},
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::Position;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::trees::interface::TreesServicePort;
 
 #[test]
 fn no_fact_source_returns_complete_refused_and_not_applicable_defaults() {
     let mut source = NoFactSource;
-    let comp = super::interface::FactAccess::completeness(&source);
+    let comp = FactAccess::completeness(&source);
     assert_eq!(comp.syntax, SyntaxCompleteness::Complete);
     assert_eq!(comp.lexical, SyntaxCompleteness::Complete);
     assert_eq!(
-        super::interface::FactAccess::fills_are_complete(&source),
+        FactAccess::fills_are_complete(&source),
         FillCompleteness::Complete
     );
 
     let mut store: Store = Store::default();
     let frozen = FrozenDictionary::default();
-    let mut dict = ryo_symbols::factory::new(instrumentation::Off).layer(&frozen);
+    let mut dict = ryo_symbols::factory::new(Off).layer(&frozen);
     let prepared = Tables::prepare(&mut store, &Shape::from(Vec::new()));
     let mut filler = Tables::write_filled(&mut store, &prepared);
-    let ans = super::interface::FactAccess::fill(
+    let ans = FactAccess::fill(
         &mut source,
         Relation::SyntaxTree,
         &Demand::Exists,
@@ -41,11 +41,9 @@ fn no_fact_source_returns_complete_refused_and_not_applicable_defaults() {
     );
     assert_eq!(ans, FactAnswer::Refused(AbsenceCause::NoSuchConstruct));
 
-    let tree = ryo_tree::trees::interface::TreesServicePort::empty(
-        &crate::scan::service_test::fake_store::trees(instrumentation::Off),
-    );
+    let tree = TreesServicePort::empty(&crate::scan::service_test::fake_store::trees(Off));
     let mut fillers = [filler];
-    let named = super::interface::FactAccess::named(
+    let named = FactAccess::named(
         &mut source,
         NamedRequest {
             relations: &[],
@@ -60,7 +58,7 @@ fn no_fact_source_returns_complete_refused_and_not_applicable_defaults() {
     assert_eq!(Vec::<u8>::from(notes), Vec::<u8>::new());
 
     let context = RenderContext::from(String::new());
-    let rendered = super::interface::FactAccess::render(
+    let rendered = FactAccess::render(
         &mut source,
         RenderRequest {
             node: Position::from(0_u32),
@@ -75,12 +73,11 @@ fn no_fact_source_returns_complete_refused_and_not_applicable_defaults() {
 #[test]
 fn bound_facts_preserves_provider_refusal() {
     let mut source = NoFactSource;
-    let mut bound = super::service::BoundFacts::new(&mut source, &instrumentation::Off);
+    let mut bound = BoundFacts::new(&mut source, &Off);
     let mut store = Store::default();
     let prepared = Tables::prepare(&mut store, &Shape::from(Vec::new()));
     let mut filler = Tables::write_filled(&mut store, &prepared);
-    let mut dict =
-        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let answer = bound.fill(
         Relation::SyntaxTree,
         &Demand::Exists,

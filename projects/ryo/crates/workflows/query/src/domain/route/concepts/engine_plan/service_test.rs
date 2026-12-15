@@ -1,77 +1,82 @@
 //! Unit tests for `engine_plan::service` verifying `RuleCut::ProjectOnly` routing behavior, plus
 //! shared real-engine test helpers used across `pipeline`, `query`, and `rows` regression proofs.
-
-use super::service::{build_routed_shards, build_slot_plan};
-use super::types::{RouteFileLength, SelectedRuleFiles};
+use super::service;
+use super::service::RoutingPolicy;
+use super::types::{NotesRequirement, RouteFileLength, SelectedRuleFiles};
 use crate::domain::admit::types::{AdmittedRuleSpec, QueryApplicability};
 use crate::domain::route::service_test::fake_store::Store as FakeStore;
 use crate::domain::route::types::{ByteLength, FileIndex, RequestHosts, ShardBudget};
 use instrumentation::Off;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::screen::types::{CostInputs, ExactInputs};
 use ryo_engine::selection::interface::SelectionServicePort as _;
+use ryo_engine::selection::types::WitnessRunInputs;
 use ryo_engine::{
-    BindingPlace, CrossFileEnv, CrossFileParts, MissingContribution, ProjectPopulation, ScanEnv,
-    ScanParts, ScanServicePort, ScreenParts, ScreenServicePort, ScreeningPassInputs, SerialSpread,
-    WholeFileOpeners,
+    BindingPlace, CrossFileEnv, CrossFileParts, CrossFileServicePort, EnabledRule, FileLanguage,
+    MissingContribution, PopulationParts, ProjectPopulation, ProjectSourceParts, RequestPlace,
+    RowKeeping, ScanEnv, ScanParts, ScanServicePort, ScreenParts, ScreenServicePort,
+    ScreeningPassInputs, SelectionNumber, SerialSpread, SyntaxGate, WholeFileOpeners,
 };
-use ryo_language::FileTrees;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, Expansions,
-    FieldNames, FileCompleteness, FilePath, FileRelation, Fill, FillCompleteness, Fillers,
-    FixedNames, Function, FunctionRow, KindBits, LanguageBuild, LanguageConnection, LanguageError,
-    LanguageNumber, LanguagePort, LinkedName, LinkedNames, ManifestName, ManifestReading, NameText,
+    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionaries, Dictionary,
+    Expansions, FieldNames, FileCompleteness, FileNotes, FilePath, FileRelation, FileTrees, Fill,
+    FillCompleteness, FillDispatch, Fillers, FixedNames, Function, FunctionRow, KindBits,
+    LanguageBuild, LanguageConnection, LanguageError, LanguageNumber, LanguagePort, LinkedName,
+    LinkedNames, ManifestName, ManifestReading, NameText, NamedFills, NoSyntaxRenderer,
     NumberedWalk, ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity,
-    PrimaryFileRole, ProjectAnswer, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
-    ProjectRequest, ProjectToRead, ProjectUse, Recognition, Resolved, RootPath, Rows,
-    SkippedDirectory, SourcePath, SourceWords, Symbol, SymbolTableService, SyntaxCompleteness,
-    TextBytes, TextCarriage, ToolMessage, TreeRead, UnknownName, UnknownReasons, WalkError,
-    WalkKinds, WalkRequest, WalkVocabulary,
+    ParsedFile, ParsedVisitServicePort, PerFileSupport, PrimaryFileRole, ProjectAnswer,
+    ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectToRead,
+    ProjectUse, Recognition, Resolved, RootPath, Rows, SkippedDirectory, SourcePath, SourceWords,
+    Symbol, SymbolTableService, Symbols, SyntaxCompleteness, TableFill, TextBytes, TextCarriage,
+    ToolMessage, TreeRead, TypedWalkReader, UnknownName, UnknownReasons, WalkError,
+    WalkFactoryServicePort, WalkKinds, WalkRequest, WalkVocabulary,
 };
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    ColumnSet, CompareService, KernelsService, LogicalNode, LogicalProgram, OperatorCall,
-    OperatorCatalogService, PlanInput, PlanInputList, PlanNodeId, Prepare as _, PrepareService,
-    RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+    ColumnSet, CompareService, FunctionItems, KernelsService, LogicalNode, LogicalProgram,
+    OperatorCall, OperatorCatalogService, OperatorItems, PlanInput, PlanInputList, PlanNodeId,
+    Prepare as _, PrepareService, PreparedProgram, RelationInput, RuleOrdinal, RunService,
+    StepNumber, StepScope, StopsService,
 };
-use ryo_operators::{
-    prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
+use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, EmitSubject, LowerParts, Plan, PlanEmit, PlanRelation,
+    PlannedRule, RelationSource, RuleEmit, RuleId, StepNodes, WorkerRule, WrittenText,
 };
-use ryo_plan::lower::types::LowerParts;
+use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    lower::interface::LowerServicePort as _,
-    lower::types::{
-        BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
-        RelationSource, RuleEmit, RuleId, WorkerRule, WrittenText,
-    },
-    partition::types::{RuleCut, RuleSlice},
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    TextOpsService,
 };
+use ryo_programs::bind::interface::BindServicePort;
+use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::{
     Admission, AdmittedRule, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule,
     FilledRead, HostFiles, HostSlicing, InputSource, InventoryNeed, LayoutUse, LoadEntry,
     LoadRequest, LoadedRules, ProgramBase, Programs, RuleCoverage, RuleReads,
-    bind::interface::BindServicePort, bound_programs, load::interface::LoadServicePort,
-    program_cut, program_emit, programs,
 };
-use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
-    catalog::interface::Catalog as _,
-    catalog::types::{Provenance, Relation},
-    cells::types::FileId,
-    description::interface::Description as _,
-    description::types::{KindVocabularies, LanguageName, RelationName},
-};
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::{Provenance, Relation, RowScope};
+use ryo_relations::cells::service::RowEncoder;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::interface::Description as _;
+use ryo_relations::description::types::{KindVocabularies, LanguageName, RelationName};
+use ryo_relations::form::service::FormService;
+use ryo_relations::row_writer::service::RowWriterService;
+use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
-use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort;
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{ColumnName, Count, ShapeColumn},
-};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{ColumnName, Count, ShapeColumn};
 use ryo_tree::tree_read::types::{Element, FieldCode, FileColumns};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::marker::PhantomData;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -108,7 +113,7 @@ fn make_entry(ord: u32, emit: StepScope) -> LoadEntry {
     LoadEntry {
         rule: RuleOrdinal::from(ord),
         result: Ok(AdmittedRule {
-            plan: ryo_operators::PreparedProgram::default(),
+            plan: PreparedProgram::default(),
             bases: Box::new([]),
             hosted: Box::new([]),
             admission: Admission {
@@ -178,7 +183,7 @@ fn build_mixed_cut_programs() -> Programs {
         rules: vec![local_rule, project_rule],
         unplanned: Vec::new(),
     };
-    programs(
+    ryo_programs::programs(
         FrozenDictionary::default(),
         TextId::from(0_u32),
         vec![plan],
@@ -196,7 +201,8 @@ fn build_routed_shards_omits_project_only_rules_while_keeping_them_in_closed_rul
         FilePath::from("README.md".to_owned()),
         FilePath::from("src/lib.ext".to_owned()),
     ];
-    let slot_plan = build_slot_plan(&paths, Vec::new(), Count::from(2_usize), &loaded, &[]);
+    let slot_plan =
+        service::build_slot_plan(&paths, Vec::new(), Count::from(2_usize), &loaded, &[]);
     assert_eq!(
         slot_plan.closed_rules.len(),
         1_usize,
@@ -222,7 +228,7 @@ fn build_routed_shards_omits_project_only_rules_while_keeping_them_in_closed_rul
             files: BTreeSet::from([FileIndex::from(0_usize), FileIndex::from(1_usize)]),
         },
     ];
-    let routed = build_routed_shards(
+    let routed = service::build_routed_shards(
         &[
             RouteFileLength(ByteLength::from(10_u64)),
             RouteFileLength(ByteLength::from(20_u64)),
@@ -262,9 +268,7 @@ pub(crate) struct ExtWalk<D> {
 /// Builds a new extension walk for each reader.
 pub(crate) struct ExtWalkFactory<D>(D);
 
-impl<D: ryo_language::Dictionaries<Instruments = Off>> ryo_language::WalkFactoryServicePort
-    for ExtWalkFactory<D>
-{
+impl<D: Dictionaries<Instruments = Off>> WalkFactoryServicePort for ExtWalkFactory<D> {
     type Worker = ExtWalk<D>;
 
     fn worker(&self) -> Self::Worker {
@@ -290,7 +294,7 @@ struct ExtFunctionItem<I, D> {
 }
 
 ryo_language::fills! {
-    ExtFunctionItem<I, D: ryo_language::Dictionaries> => Function, file<'f>(ExtFileState<'f>) |file, words, rows, _kit, worker| {
+    ExtFunctionItem<I, D: Dictionaries> => Function, file<'f>(ExtFileState<'f>) |file, words, rows, _kit, worker| {
         for &at in &file.tree[KindBits::from(FULL_KIND_FUNC)] {
             let span = Element::from((file.tree, at)).span;
             let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
@@ -319,13 +323,13 @@ macro_rules! all_but_function {
     };
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = Off>> Fillers for ExtWalk<D> {
+impl<D: Dictionaries<Instruments = Off>> Fillers for ExtWalk<D> {
     type Instruments = Off;
     fn instruments(&self) -> &Self::Instruments {
         &Off
     }
     type File<'f> = ExtFileState<'f>;
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_function);
 
     fn function(
@@ -335,7 +339,7 @@ impl<D: ryo_language::Dictionaries<Instruments = Off>> Fillers for ExtWalk<D> {
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ryo_language::FillDispatch::filled(&self.function, file, words, demand, rows)
+        FillDispatch::filled(&self.function, file, words, demand, rows)
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
@@ -350,9 +354,7 @@ impl<D: ryo_language::Dictionaries<Instruments = Off>> Fillers for ExtWalk<D> {
             || DescriptionService.provenance_of(relation) == Provenance::Engine
         {
             Coverage::Answers
-        } else if CatalogService.scope_of(relation)
-            == ryo_relations::catalog::types::RowScope::Project
-        {
+        } else if CatalogService.scope_of(relation) == RowScope::Project {
             Coverage::Elsewhere
         } else {
             Coverage::Absent(AbsenceCause::NoSuchConstruct)
@@ -363,15 +365,15 @@ impl<D: ryo_language::Dictionaries<Instruments = Off>> Fillers for ExtWalk<D> {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes() -> FileNotes<Self> {
+        FileNotes::Absent
     }
 
     fn spells(&self, kind: KindBits) -> TextCarriage {
@@ -407,9 +409,9 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = Off>> WalkProviderServicePort for ExtWalk<D> {
+impl<D: Dictionaries<Instruments = Off>> WalkProviderServicePort for ExtWalk<D> {
     type Scratch = ();
-    type UseCase<'a, Tree: TreeRead, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
     const KIND_COUNT: Count = Count(3);
 
@@ -457,11 +459,8 @@ impl<D: ryo_language::Dictionaries<Instruments = Off>> WalkProviderServicePort f
     }
 }
 
-impl<
-    D: ryo_language::Dictionaries<Instruments = Off>,
-    Tree: TreeRead,
-    V: ryo_language::ParsedVisitServicePort<ExtWalk<D>>,
-> WalkUseCase for WalkUseCaseImpl<(&ExtWalk<D>, &mut Tree, &mut (), &mut V)>
+impl<D: Dictionaries<Instruments = Off>, Tree: TreeRead, V: ParsedVisitServicePort<ExtWalk<D>>>
+    WalkUseCase for WalkUseCaseImpl<(&ExtWalk<D>, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (_, tree, (), visit) = &mut self.0;
@@ -497,7 +496,7 @@ impl<
             file: request.file,
             source: raw,
         };
-        visit.visit(ryo_language::ParsedFile {
+        visit.visit(ParsedFile {
             tree: finished,
             request,
             model: &mut state,
@@ -513,8 +512,8 @@ impl ProjectEngine for NoopProjectEngine {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
-    fn per_file_support(&self) -> ryo_language::PerFileSupport {
-        ryo_language::PerFileSupport::Unsupported
+    fn per_file_support(&self) -> PerFileSupport {
+        PerFileSupport::Unsupported
     }
 
     fn per_file_relations(&self) -> &'static [Relation] {
@@ -536,7 +535,7 @@ impl ProjectEngine for NoopProjectEngine {
         _file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
-        _symbols: &mut ryo_language::Symbols,
+        _symbols: &mut Symbols,
         _rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Err(ProjectError::Unsupported)
@@ -553,7 +552,7 @@ impl ProjectEngine for NoopProjectEngine {
     fn project(
         &self,
         _request: &ProjectRequest<'_>,
-        _symbols: &mut ryo_language::Symbols,
+        _symbols: &mut Symbols,
         _out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
@@ -606,7 +605,7 @@ impl LanguagePort for ExtLanguagePort {
     fn project(
         &self,
         _project: &ProjectToRead<'_>,
-        _symbols: &mut ryo_language::Symbols,
+        _symbols: &mut Symbols,
         _rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer::default())
@@ -643,8 +642,8 @@ pub(crate) struct FullLowerEnv {
     instruments: Off,
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for FullLowerEnv {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl MergeSessionsServicePort for FullLowerEnv {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -658,7 +657,7 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for FullLowerEnv {
 
 pub(crate) struct FullBind<D>(PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>);
 
-impl<D: ryo_language::Dictionaries<Instruments = Off>> BindServicePort for FullBind<D> {
+impl<D: Dictionaries<Instruments = Off>> BindServicePort for FullBind<D> {
     fn bind(
         &self,
         programs: &Programs,
@@ -674,8 +673,8 @@ impl<D: ryo_language::Dictionaries<Instruments = Off>> BindServicePort for FullB
         let base_inputs = [PlanInput::Relation(rel_in)];
         let inputs = vec![InputSource::Absent, InputSource::Filled(Relation::Function)];
         for worker in request.bindings {
-            let cut = program_cut(programs, worker.rule).clone();
-            let emit = program_emit(programs, worker.rule);
+            let cut = ryo_programs::program_cut(programs, worker.rule).clone();
+            let emit = ryo_programs::program_emit(programs, worker.rule);
             let is_project = matches!(cut, RuleCut::ProjectOnly);
             let (node, filled): (PlanNodeId, Box<[FilledRead]>) = if is_project {
                 (PlanNodeId::from(0_u32), Box::new([]))
@@ -736,14 +735,9 @@ impl<D: ryo_language::Dictionaries<Instruments = Off>> BindServicePort for FullB
                 .prepare(&logical, request.kind_words, words)
                 .expect("prepare bound local program")
         } else {
-            ryo_operators::PreparedProgram::default()
+            PreparedProgram::default()
         };
-        bound_programs(
-            prepared,
-            ryo_plan::lower::types::StepNodes::from(steps),
-            inputs,
-            entries,
-        )
+        ryo_programs::bound_programs(prepared, StepNodes::from(steps), inputs, entries)
     }
 }
 
@@ -751,21 +745,17 @@ pub(crate) type FullProjectPopulation<D> = ProjectPopulation<
     FakeStore,
     Off,
     SymbolTableService,
-    ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Off>,
-        ryo_relations::row_writer::service::RowWriterService<Off>,
-        Off,
-    >,
+    FormService<RowEncoder<Off>, RowWriterService<Off>, Off>,
     D,
 >;
 type FullRun<Prefix, D> =
     RunService<KernelsService<CompareService<Off>, Off, D>, StopsService<Off, Prefix>, Off>;
 
-pub(crate) struct FullOpeners<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Off>> {
+pub(crate) struct FullOpeners<Trees: FileTrees, D: Dictionaries<Instruments = Off>> {
     walk: Arc<NumberedWalk<ExtWalkFactory<D>, Off, D, SymbolTableService, Trees>>,
 }
 
-impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Off>> FullOpeners<Trees, D> {
+impl<Trees: FileTrees, D: Dictionaries<Instruments = Off>> FullOpeners<Trees, D> {
     fn new(dictionaries: D, trees: Trees) -> Self {
         Self {
             walk: Arc::new(
@@ -782,28 +772,25 @@ impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Off>> FullOpe
     }
 }
 
-impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Off>> WholeFileOpeners
+impl<Trees: FileTrees, D: Dictionaries<Instruments = Off>> WholeFileOpeners
     for FullOpeners<Trees, D>
 {
     type Instruments = Off;
-    type Reader<'s> =
-        ryo_language::TypedWalkReader<'s, ExtWalkFactory<D>, Off, D, SymbolTableService, Trees>;
+    type Reader<'s> = TypedWalkReader<'s, ExtWalkFactory<D>, Off, D, SymbolTableService, Trees>;
 
     fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
         self.walk.open_typed()
     }
 }
 
-struct FullScanEnv<Sc, Prefix, D, Trees, Tab>(
-    std::marker::PhantomData<(Sc, Prefix, D, Trees, Tab)>,
-);
+struct FullScanEnv<Sc, Prefix, D, Trees, Tab>(PhantomData<(Sc, Prefix, D, Trees, Tab)>);
 
 impl<
     Sc: ScreenServicePort + 'static,
     Prefix: PrefixServicePort + 'static,
     Trees: FileTrees,
     Tab: TableServicePort,
-    D: ryo_language::Dictionaries<Instruments = Off>,
+    D: Dictionaries<Instruments = Off>,
 > ScanEnv for FullScanEnv<Sc, Prefix, D, Trees, Tab>
 {
     type Table = Tab;
@@ -824,18 +811,14 @@ impl<
     type Instruments = Off;
 }
 
-pub(crate) type FullProjector = ryo_relations::form::service::FormService<
-    ryo_relations::cells::service::RowEncoder<Off>,
-    ryo_relations::row_writer::service::RowWriterService<Off>,
-    Off,
->;
-struct FullCfEnv<Prefix, B, D, Trees>(std::marker::PhantomData<(Prefix, B, D, Trees)>);
+pub(crate) type FullProjector = FormService<RowEncoder<Off>, RowWriterService<Off>, Off>;
+struct FullCfEnv<Prefix, B, D, Trees>(PhantomData<(Prefix, B, D, Trees)>);
 
 impl<
     Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    D: InternServicePort<Instruments = Off>,
 > CrossFileEnv for FullCfEnv<Prefix, B, D, Trees>
 {
     type Language = ExtLanguagePort;
@@ -857,26 +840,26 @@ impl<
 
 fn build_screen_service<D>(dictionaries: D) -> impl ScreenServicePort
 where
-    D: ryo_language::Dictionaries<Instruments = Off>,
+    D: Dictionaries<Instruments = Off>,
 {
     ryo_engine::factory::new(ScreenParts {
         dictionaries,
-        price: ryo_engine::factory::new(ryo_engine::screen::types::CostInputs {
+        price: ryo_engine::factory::new(CostInputs {
             compactor: ryo_engine::factory::new(Off).compact(),
             price: Count::from,
             instruments: Off,
         })
         .cost(),
         clauses: ryo_engine::factory::new(Off).clauses(),
-        witness_run: ryo_engine::factory::new(ryo_engine::selection::types::WitnessRunInputs {
+        witness_run: ryo_engine::factory::new(WitnessRunInputs {
             guards: ryo_engine::factory::new(Off).probe(),
             instruments: Off,
         })
         .witness_run(),
-        compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        exact: ryo_engine::factory::new(ryo_engine::screen::types::ExactInputs {
+        compare: CompareService::new(FunctionItems::all(), Off),
+        exact: ryo_engine::factory::new(ExactInputs {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
             instruments: Off,
         })
         .exact(),
@@ -886,11 +869,11 @@ where
     .screen()
 }
 
-fn build_lower_service() -> impl ryo_plan::lower::interface::LowerServicePort {
+fn build_lower_service() -> impl LowerServicePort {
     ryo_plan::factory::new(LowerParts {
         sessions: FullLowerEnv {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
             instruments: Off,
         },
         expand: {
@@ -898,17 +881,17 @@ fn build_lower_service() -> impl ryo_plan::lower::interface::LowerServicePort {
             let parsers = ParsersService::new(arguments.clone(), Off);
             let text = TextOpsService::new(arguments.clone(), parsers.clone(), Off);
             let calls = OperatorsService::new(arguments.clone(), parsers, text, Off);
-            ryo_plan::ExpansionService::new(
+            ExpansionService::new(
                 CatalogService,
-                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+                OperatorCatalogService::new(OperatorItems::all(), Off),
                 arguments,
                 calls,
                 Off,
             )
         },
-        kind_check: ryo_plan::KindCheckService::new(
+        kind_check: KindCheckService::new(
             CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             Off,
         ),
         typing: ryo_plan::factory::new((
@@ -932,24 +915,24 @@ pub(crate) fn build_scan_service<D>(
     Project = FullProjectPopulation<D>,
 >
 where
-    D: ryo_language::Dictionaries<Instruments = Off>,
+    D: Dictionaries<Instruments = Off>,
 {
     let trees = ryo_language::testing::trees::factory::new(Off);
     let run = RunService::new(
         KernelsService::new(
-            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            &OperatorCatalogService::new(OperatorItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             dictionaries.clone(),
             Off,
         ),
         StopsService::new(
-            ryo_operators::FunctionItems::all(),
+            FunctionItems::all(),
             ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
             Off,
         ),
         Off,
     );
-    let table = ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    let table = ryo_table::factory::new(Off, IndexSpare::default());
     ryo_engine::factory::new(ScanParts::<FullScanEnv<_, _, D, _, _>, _> {
         table: table.clone(),
         dictionaries: dictionaries.clone(),
@@ -967,8 +950,8 @@ where
         stores: FakeStore,
         bind: FullBind(PrepareService::new(
             KernelsService::new(
-                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-                CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                &OperatorCatalogService::new(OperatorItems::all(), Off),
+                CompareService::new(FunctionItems::all(), Off),
                 dictionaries.clone(),
                 Off,
             ),
@@ -979,7 +962,7 @@ where
         locate: trees.locate(),
         catalog: CatalogService,
         terms: TermsService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        operators: OperatorCatalogService::new(OperatorItems::all(), Off),
         symbols: SymbolTableService,
         openers: FullOpeners::new(dictionaries, trees),
         instruments: Off,
@@ -989,7 +972,7 @@ where
 
 pub(crate) fn build_cross_file_service<D>(
     dictionaries: D,
-) -> impl ryo_engine::CrossFileServicePort<
+) -> impl CrossFileServicePort<
     Instruments = Off,
     Stores = FakeStore,
     Store = FakeStore,
@@ -999,11 +982,11 @@ pub(crate) fn build_cross_file_service<D>(
     Projector = FullProjector,
 >
 where
-    D: ryo_language::Dictionaries<Instruments = Off>,
+    D: Dictionaries<Instruments = Off>,
 {
     let trees = ryo_language::testing::trees::factory::new(Off);
     ryo_engine::factory::new({
-        let sources = ryo_engine::ProjectSourceParts {
+        let sources = ProjectSourceParts {
             language: Arc::new(ExtLanguagePort::new()),
             stores: Arc::new(FakeStore),
             catalog: Arc::new(CatalogService),
@@ -1013,16 +996,16 @@ where
         };
         CrossFileParts::<FullCfEnv<_, _, D, _>, _> {
             trees: trees.clone(),
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
             run: RunService::new(
                 KernelsService::new(
-                    &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-                    CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                    &OperatorCatalogService::new(OperatorItems::all(), Off),
+                    CompareService::new(FunctionItems::all(), Off),
                     dictionaries,
                     Off,
                 ),
                 StopsService::new(
-                    ryo_operators::FunctionItems::all(),
+                    FunctionItems::all(),
                     ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
                     Off,
                 ),
@@ -1032,13 +1015,9 @@ where
             spread: SerialSpread::new(Off),
             budget: ryo_engine::factory::new(Off).budget(),
             missing: NoopMissing,
-            population: ryo_engine::factory::new(ryo_engine::PopulationParts {
+            population: ryo_engine::factory::new(PopulationParts {
                 description: DescriptionService,
-                projector: ryo_relations::form::service::FormService::new(
-                    ryo_relations::cells::service::RowEncoder::new(Off),
-                    ryo_relations::row_writer::service::RowWriterService::new(Off),
-                    Off,
-                ),
+                projector: FormService::new(RowEncoder::new(Off), RowWriterService::new(Off), Off),
                 sources,
             })
             .population(),
@@ -1051,8 +1030,8 @@ fn admit_full_planned_rules(plan: &Plan, dict: &mut Dictionary) -> Vec<LoadEntry
     let lower = build_lower_service();
     let prepare = PrepareService::new(
         KernelsService::new(
-            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            &OperatorCatalogService::new(OperatorItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             ryo_symbols::factory::new(Off),
             Off,
         ),
@@ -1193,7 +1172,7 @@ impl LoadServicePort for FullProgramsLoad {
         let entries = admit_full_planned_rules(&plan, &mut dict);
         let frozen = dict_service.freeze(dict);
         LoadedRules {
-            programs: programs(frozen, absent, vec![plan], entries),
+            programs: ryo_programs::programs(frozen, absent, vec![plan], entries),
             refused: Vec::new(),
         }
     }
@@ -1201,13 +1180,6 @@ impl LoadServicePort for FullProgramsLoad {
 
 #[test]
 fn build_scan_targets_prunes_bindings_per_language_in_deterministic_order() {
-    use super::service::build_scan_targets;
-    use super::types::NotesRequirement;
-    use ryo_engine::{
-        EnabledRule, FileLanguage, RequestPlace, RowKeeping, SelectionNumber, SyntaxGate,
-    };
-    use ryo_language::LanguageNumber;
-
     let enabled = |idx: usize| EnabledRule {
         binding: BindingPlace(Count::from(idx)),
         syntax: SyntaxGate::AcceptedOnly,
@@ -1221,7 +1193,7 @@ fn build_scan_targets_prunes_bindings_per_language_in_deterministic_order() {
         vec![enabled(2_usize), enabled(3_usize)],
     ];
 
-    let empty = build_scan_targets(&[], &[], &selections, NotesRequirement::Unwanted);
+    let empty = service::build_scan_targets(&[], &[], &selections, NotesRequirement::Unwanted);
     assert!(empty.is_empty(), "empty slot must bind zero scan targets");
 
     let lang0 = FileLanguage::Claimed(LanguageNumber::from(0_u32));
@@ -1247,7 +1219,7 @@ fn build_scan_targets_prunes_bindings_per_language_in_deterministic_order() {
 
     // Without cross-file notes, lang1 (selection 0 = empty) is omitted entirely, and each
     // remaining language binds ONLY its own union of enabled bindings.
-    let pruned = build_scan_targets(
+    let pruned = service::build_scan_targets(
         &mixed_langs,
         &mixed_sels,
         &selections,
@@ -1275,7 +1247,7 @@ fn build_scan_targets_prunes_bindings_per_language_in_deterministic_order() {
     assert_eq!(pruned[2].bindings, vec![BindingPlace(Count::from(1_usize))]);
 
     // With cross-file notes wanted, lang1 is preserved with an empty binding list.
-    let with_notes = build_scan_targets(
+    let with_notes = service::build_scan_targets(
         &mixed_langs,
         &mixed_sels,
         &selections,
@@ -1311,7 +1283,7 @@ fn build_routed_shards_deduplicates_identical_selections_and_separates_distinct_
             ]),
         },
     ];
-    let routed = build_routed_shards(
+    let routed = service::build_routed_shards(
         &[
             RouteFileLength(ByteLength::from(10_u64)),
             RouteFileLength(ByteLength::from(20_u64)),
@@ -1340,9 +1312,6 @@ fn build_routed_shards_deduplicates_identical_selections_and_separates_distinct_
 
 #[test]
 fn build_routed_shards_with_keeping_assigns_per_rule_request_places() {
-    use super::service::{RoutingPolicy, build_routed_shards_with_keeping};
-    use ryo_engine::{RequestPlace, RowKeeping};
-
     let loaded = build_mixed_cut_programs();
     let specs = [
         make_spec(
@@ -1363,7 +1332,7 @@ fn build_routed_shards_with_keeping_assigns_per_rule_request_places() {
         },
     ];
     let rule_requests = [RequestPlace::from(3_u32), RequestPlace::from(7_u32)];
-    let routed = build_routed_shards_with_keeping(
+    let routed = service::build_routed_shards_with_keeping(
         &[RouteFileLength(ByteLength::from(10_u64))],
         &specs,
         &selected,

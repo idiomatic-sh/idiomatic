@@ -1,7 +1,7 @@
 //! Adapter-local data types for `.ryopack` framing, encoding, and decoding.
-
 use super::constants::GROUP_KEY_BYTES;
 use crate::outbound::load::types::{PackBuildIdentity, PackCacheDirectory};
+use blake3::Hash;
 
 /// Canonical 32-byte `blake3` key uniquely identifying one `(BuildIdentity, LoadGroup)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -13,7 +13,7 @@ pub(crate) struct PackFileName(pub String);
 
 impl From<PackGroupKey> for PackFileName {
     fn from(key: PackGroupKey) -> Self {
-        Self(blake3::Hash::from_bytes(key.0).to_hex().to_string())
+        Self(Hash::from_bytes(key.0).to_hex().to_string())
     }
 }
 

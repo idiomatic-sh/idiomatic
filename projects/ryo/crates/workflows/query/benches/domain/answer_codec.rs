@@ -1,12 +1,10 @@
 //! Replay the `answer_codec` domain service across all four corpora.
-
-use crate::outbound::corpus::memory::{CorpusFixture, expected_lines, load_corpus, matches_rows};
+use crate::outbound::corpus::memory;
+use crate::outbound::corpus::memory::CorpusFixture;
 use instrumentation::Instruments;
 use ryo_language::FilePath;
 use ryo_plan::lower::types::{RuleId, WrittenText};
-use ryo_query::domain::answer_codec::service::{
-    decode_payload, derive_file_key, derive_scope_key, digest_bytes, encode_payload,
-};
+use ryo_query::domain::answer_codec::service as answer_codec;
 use ryo_query::domain::answer_codec::types::{
     EncodedSlice, ExecutableFlagTag, FileKeySeed, FileModeBits, ReadStateTag, ScopeKeySeed,
     ScopePayload, SeedText, UnreadRecord,
@@ -42,8 +40,8 @@ where
         capture: &Capture,
         _kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.answer_codec\t")?;
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.answer_codec\t")?;
         Ok(Preparation {
             prepared: AnswerCodecState { fixture },
             expected,
@@ -63,7 +61,7 @@ where
             .map_err(|err| ReplayError::new(format!("{err:?}")))?;
         for file in &state.fixture.files {
             let raw = file.bytes();
-            let content = digest_bytes(EncodedSlice(&raw));
+            let content = answer_codec::digest_bytes(EncodedSlice(&raw));
             let seed = FileKeySeed {
                 path: FilePath::from(file.path.clone()),
                 mode: FileModeBits::from(0o644_u32),
@@ -71,7 +69,7 @@ where
                 read_state: ReadStateTag::from(0_u8),
                 content,
             };
-            let fk = derive_file_key(&seed);
+            let fk = answer_codec::derive_file_key(&seed);
             file_key_xor ^= fk.0[0];
             file_seeds.push(seed);
             let cell = Slot::Value(Cell::Number(CellNumber::from(
@@ -91,13 +89,13 @@ where
                 }],
             });
         }
-        let scope_key = derive_scope_key(&ScopeKeySeed {
+        let scope_key = answer_codec::derive_scope_key(&ScopeKeySeed {
             languages: Vec::new(),
             source_language: SeedText::from("replay_lang"),
             root: SeedText::from("corpus"),
             rules: Vec::new(),
             hosted: Vec::new(),
-            project_digest: digest_bytes(EncodedSlice(&[])),
+            project_digest: answer_codec::digest_bytes(EncodedSlice(&[])),
             globs: state
                 .fixture
                 .globs
@@ -116,8 +114,8 @@ where
             }],
             observed_entries: Vec::new(),
         };
-        let encoded = encode_payload(&payload);
-        let decoded = decode_payload(EncodedSlice(&encoded.0))
+        let encoded = answer_codec::encode_payload(&payload);
+        let decoded = answer_codec::decode_payload(EncodedSlice(&encoded.0))
             .map_err(|err| ReplayError::new(format!("{err:?}")))?;
         let roundtrip_ok = decoded == payload;
         Ok(vec![format!(
@@ -133,7 +131,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "query.answer_codec summary", expected, &rows),
+            Ok(rows) => memory::matches_rows(checks, "query.answer_codec summary", expected, &rows),
             Err(err) => checks.check("query.answer_codec summary", Err(err)),
         }
     }

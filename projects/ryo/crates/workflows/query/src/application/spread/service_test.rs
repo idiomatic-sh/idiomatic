@@ -1,67 +1,67 @@
 //! Behavioral proofs for the scheduler-backed spread.
-
 use super::interface::SpreadServicePort;
+use crate::SortedPaths;
+use crate::domain::route::service_test::fake_store::Store as MinimalStore;
+use crate::domain::route::types::RequestHosts;
 use crate::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
-use crate::outbound::scheduler::factory::rayon as rayon_scheduler;
+use crate::outbound::scheduler::factory as scheduler_factory;
 use crate::outbound::scheduler::fixtures::fake::{FailingSchedulerFake, SchedulerFake};
 use crate::outbound::scheduler::interface::SchedulerOutboundPort;
 use crate::outbound::scheduler::types::{WorkerCount, WorkersAsked};
+use core::marker::PhantomData;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
     AbsentWord, BindingLayout, BindingPlace, BudgetCheck, ClosedPopulations, ClosedRule,
-    CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRequest, CrossFileRun,
-    CrossFileServicePort, FileBytes, Handovers, MissingContribution, ProjectAuthority,
-    ProjectInputs, ProjectRoot, RequestFile, RequestPlace, RowKeeping, ScanBinding,
+    CrossFileAnswers, CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRequest, CrossFileRun,
+    CrossFileServicePort, CrossFileSource, CrossFileSpread, FileBytes, Handovers,
+    MissingContribution, PopulationParts, ProjectAuthority, ProjectInputs, ProjectRoot,
+    ProjectSource, ProjectSourceParts, RequestFile, RequestPlace, RowKeeping, ScanBinding,
 };
-use ryo_language::FileTrees;
 use ryo_language::{
-    FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError, LanguagePort,
-    LinkedNames, ManifestReading, ObservedEntries, ObservedEntryState, ProjectAnswer,
-    ProjectEntries, ProjectSearchScope, ProjectToRead, RootPath, SourcePath, SymbolTableService,
-    ToolMessage, UnknownReasons,
+    Dictionaries, FilePath, FileProject, FileTrees, GivenProjectInventory, LanguageConnection,
+    LanguageError, LanguagePort, LinkedNames, ManifestReading, ObservedEntries, ObservedEntryState,
+    ProjectAnswer, ProjectEntries, ProjectFileRows, ProjectSearchScope, ProjectToRead, RootPath,
+    SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
-    PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+    CompareService, FunctionItems, KernelsService, OperatorCall, OperatorCatalogService,
+    OperatorItems, PlanNodeId, Prepare as _, PrepareService, PreparedProgram, RelationInput,
+    RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
-use ryo_operators::{
-    prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
+use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, EmitSubject, LowerParts, Plan, PlanEmit, PlanRelation,
+    PlannedRule, RelationSource, RuleEmit, WorkerRule,
 };
-use ryo_plan::lower::types::LowerParts;
+use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    lower::interface::LowerServicePort as _,
-    lower::types::{
-        BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
-        RelationSource, RuleEmit, WorkerRule,
-    },
-    partition::types::{RuleCut, RuleSlice},
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    TextOpsService,
 };
 use ryo_programs::{
-    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry, Programs,
-    RuleCoverage, programs,
+    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
+    ProgramBase, Programs, RuleCoverage,
 };
-use ryo_relations::{
-    CatalogService, DescriptionService,
-    catalog::interface::Catalog as _,
-    catalog::types::Relation,
-    cells::types::FileId,
-    description::types::{KindVocabularies, RelationName},
-};
-use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::service::RowEncoder;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::{KindVocabularies, RelationName};
+use ryo_relations::form::service::FormService;
+use ryo_relations::row_writer::service::RowWriterService;
+use ryo_relations::{CatalogService, DescriptionService};
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{ColumnName, Count, ShapeColumn},
-};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{ColumnName, Count, ShapeColumn};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-
-use crate::domain::route::service_test::fake_store::Store as MinimalStore;
 
 /// Empty language port for testing the scheduler-backed spread.
 #[derive(Debug, Default)]
@@ -81,8 +81,8 @@ impl LanguagePort for EmptyLanguage {
     fn project(
         &self,
         _project: &ProjectToRead<'_>,
-        _symbols: &mut ryo_language::Symbols,
-        _rows: &mut ryo_language::ProjectFileRows,
+        _symbols: &mut Symbols,
+        _rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer::default())
     }
@@ -126,9 +126,9 @@ impl FileProject for EmptyProject {
     }
 }
 
-impl ryo_engine::CrossFileSource for EmptyProject {
-    fn read_bytes(&self, _path: SourcePath<'_>) -> ryo_engine::ProjectSource {
-        ryo_engine::ProjectSource::Unavailable
+impl CrossFileSource for EmptyProject {
+    fn read_bytes(&self, _path: SourcePath<'_>) -> ProjectSource {
+        ProjectSource::Unavailable
     }
 }
 
@@ -162,28 +162,28 @@ impl RuleBudgetServicePort for FailOnNthRuleBudget {
 }
 
 /// Test `CrossFileEnv` wired to the scheduler-backed spread and configurable `RuleBudgetServicePort`.
-struct SpreadTestEnv<Prefix, S, B, D, Trees>(core::marker::PhantomData<(Prefix, S, B, D, Trees)>);
+struct SpreadTestEnv<Prefix, S, B, D, Trees>(PhantomData<(Prefix, S, B, D, Trees)>);
 
 impl<
     Prefix: PrefixServicePort + 'static,
     S,
     B,
     Trees: FileTrees,
-    D: ryo_language::Dictionaries<Instruments = Off>,
+    D: Dictionaries<Instruments = Off>,
 > CrossFileEnv for SpreadTestEnv<Prefix, S, B, D, Trees>
 where
-    S: ryo_engine::CrossFileSpread<MinimalStore> + 'static,
+    S: CrossFileSpread<MinimalStore> + 'static,
     B: RuleBudgetServicePort + 'static,
 {
     type Language = EmptyLanguage;
     type Stores = MinimalStore;
-    type Host = crate::domain::route::types::RequestHosts;
+    type Host = RequestHosts;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
+    type Projector = FormService<
+        RowEncoder<Self::Instruments>,
+        RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
     type Run =
@@ -201,54 +201,46 @@ where
 fn build_service_with_budget<S, B>(
     spread: S,
     budget: B,
-) -> impl CrossFileServicePort<
-    Store = MinimalStore,
-    Host = crate::domain::route::types::RequestHosts,
-    Instruments = Off,
->
+) -> impl CrossFileServicePort<Store = MinimalStore, Host = RequestHosts, Instruments = Off>
 where
-    S: ryo_engine::CrossFileSpread<MinimalStore> + 'static,
+    S: CrossFileSpread<MinimalStore> + 'static,
     B: RuleBudgetServicePort + 'static,
 {
     let trees = ryo_language::testing::trees::factory::new(Off);
     let run = RunService::new(
         KernelsService::new(
-            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            &OperatorCatalogService::new(OperatorItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             ryo_symbols::factory::new(Off),
             Off,
         ),
         StopsService::new(
-            ryo_operators::FunctionItems::all(),
+            FunctionItems::all(),
             ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
             Off,
         ),
         Off,
     );
     ryo_engine::factory::new({
-        let sources = ryo_engine::ProjectSourceParts {
-            language: std::sync::Arc::new(EmptyLanguage),
-            stores: std::sync::Arc::new(MinimalStore),
-            catalog: std::sync::Arc::new(CatalogService),
-            symbols: std::sync::Arc::new(SymbolTableService),
+        let sources = ProjectSourceParts {
+            language: Arc::new(EmptyLanguage),
+            stores: Arc::new(MinimalStore),
+            catalog: Arc::new(CatalogService),
+            symbols: Arc::new(SymbolTableService),
             dictionaries: ryo_symbols::factory::new(Off),
             instruments: Off,
         };
         CrossFileParts::<SpreadTestEnv<_, S, B, _, _>, _> {
             trees: trees.clone(),
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
             run,
             locate: trees.locate(),
             spread,
             budget,
             missing: EmptyMissing,
-            population: ryo_engine::factory::new(ryo_engine::PopulationParts {
+            population: ryo_engine::factory::new(PopulationParts {
                 description: DescriptionService,
-                projector: ryo_relations::form::service::FormService::new(
-                    ryo_relations::cells::service::RowEncoder::new(Off),
-                    ryo_relations::row_writer::service::RowWriterService::new(Off),
-                    Off,
-                ),
+                projector: FormService::new(RowEncoder::new(Off), RowWriterService::new(Off), Off),
                 sources,
             })
             .population(),
@@ -261,11 +253,7 @@ where
 fn build_service<S>(
     scheduler: S,
     recorder: Recorder,
-) -> impl CrossFileServicePort<
-    Store = MinimalStore,
-    Host = crate::domain::route::types::RequestHosts,
-    Instruments = Off,
->
+) -> impl CrossFileServicePort<Store = MinimalStore, Host = RequestHosts, Instruments = Off>
 where
     S: SchedulerOutboundPort + 'static,
 {
@@ -281,15 +269,15 @@ fn file_package_name() -> RelationName {
 }
 
 /// Builds one admitted cross-file [`LoadEntry`] for `rule` from `prepared`.
-fn make_cross_file_entry(rule: RuleOrdinal, prepared: ryo_operators::PreparedProgram) -> LoadEntry {
+fn make_cross_file_entry(rule: RuleOrdinal, prepared: PreparedProgram) -> LoadEntry {
     LoadEntry {
         rule,
         result: Ok(AdmittedRule {
             plan: prepared,
-            bases: Box::from([ryo_programs::ProgramBase {
+            bases: Box::from([ProgramBase {
                 name: file_package_name(),
                 input: RelationInput::from(0_u32),
-                node: ryo_operators::PlanNodeId::from(0_u32),
+                node: PlanNodeId::from(0_u32),
             }]),
             hosted: Box::new([]),
             admission: Admission {
@@ -322,8 +310,8 @@ struct TestLowerEnv {
     instruments: Recorder,
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for TestLowerEnv {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl MergeSessionsServicePort for TestLowerEnv {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -335,14 +323,11 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for TestLowerEnv {
     }
 }
 
-fn build_test_lower(rec: &Recorder) -> impl ryo_plan::lower::interface::LowerServicePort + use<> {
+fn build_test_lower(rec: &Recorder) -> impl LowerServicePort + use<> {
     ryo_plan::factory::new(LowerParts {
         sessions: TestLowerEnv {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(
-                ryo_operators::OperatorItems::all(),
-                rec.clone(),
-            ),
+            operators: OperatorCatalogService::new(OperatorItems::all(), rec.clone()),
             instruments: rec.clone(),
         },
         expand: {
@@ -350,17 +335,17 @@ fn build_test_lower(rec: &Recorder) -> impl ryo_plan::lower::interface::LowerSer
             let parsers = ParsersService::new(arguments.clone(), rec.clone());
             let text = TextOpsService::new(arguments.clone(), parsers.clone(), rec.clone());
             let calls = OperatorsService::new(arguments.clone(), parsers, text, rec.clone());
-            ryo_plan::ExpansionService::new(
+            ExpansionService::new(
                 CatalogService,
-                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
+                OperatorCatalogService::new(OperatorItems::all(), rec.clone()),
                 arguments,
                 calls,
                 rec.clone(),
             )
         },
-        kind_check: ryo_plan::KindCheckService::new(
+        kind_check: KindCheckService::new(
             CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+            CompareService::new(FunctionItems::all(), rec.clone()),
             rec.clone(),
         ),
         typing: ryo_plan::factory::new((
@@ -380,8 +365,8 @@ fn build_two_group_programs() -> Programs {
     let lower = build_test_lower(&rec);
     let prepare = PrepareService::new(
         KernelsService::new(
-            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
-            CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+            &OperatorCatalogService::new(OperatorItems::all(), rec.clone()),
+            CompareService::new(FunctionItems::all(), rec.clone()),
             ryo_symbols::factory::new(rec.clone()),
             rec.clone(),
         ),
@@ -453,11 +438,11 @@ fn build_two_group_programs() -> Programs {
         })
         .collect();
     let frozen = dict_service.freeze(dict);
-    programs(frozen, absent, vec![plan], entries)
+    ryo_programs::programs(frozen, absent, vec![plan], entries)
 }
 
 /// A completed scheduler invocation can still contain per-rule refusals.
-fn assert_complete_spread(answers: &ryo_engine::CrossFileAnswers<MinimalStore>) {
+fn assert_complete_spread(answers: &CrossFileAnswers<MinimalStore>) {
     assert!(answers.unread.is_empty());
     assert_eq!(answers.dependencies.len(), answers.rules.len());
     for (dep, rule) in answers.dependencies.iter().zip(&answers.rules) {
@@ -476,18 +461,14 @@ fn assert_complete_spread(answers: &ryo_engine::CrossFileAnswers<MinimalStore>) 
 
 /// Runs a non-empty two-group cross-file batch through `service`.
 fn run_two_groups(
-    service: &impl CrossFileServicePort<
-        Store = MinimalStore,
-        Host = crate::domain::route::types::RequestHosts,
-        Instruments = Off,
-    >,
+    service: &impl CrossFileServicePort<Store = MinimalStore, Host = RequestHosts, Instruments = Off>,
     loaded: &Programs,
-) -> Result<ryo_engine::CrossFileAnswers<MinimalStore>, CrossFileError> {
+) -> Result<CrossFileAnswers<MinimalStore>, CrossFileError> {
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
     let given = GivenProjectInventory::default();
     let observe = EmptyProject::default();
-    let paths = crate::SortedPaths::from(vec![
+    let paths = SortedPaths::from(vec![
         FilePath::from("src/beta.txt".to_owned()),
         FilePath::from("src/alpha.txt".to_owned()),
     ]);
@@ -530,7 +511,7 @@ fn run_two_groups(
         rows: RowKeeping::EveryRow,
     }];
     let requests = [
-        CrossFileRequest::<crate::domain::route::types::RequestHosts, EmptyProject> {
+        CrossFileRequest::<RequestHosts, EmptyProject> {
             programs: loaded,
             request: RequestPlace::from(0_u32),
             inputs: ProjectInputs {
@@ -547,7 +528,7 @@ fn run_two_groups(
             files: &inv_files,
             hosted: &[],
         },
-        CrossFileRequest::<crate::domain::route::types::RequestHosts, EmptyProject> {
+        CrossFileRequest::<RequestHosts, EmptyProject> {
             programs: loaded,
             request: RequestPlace::from(1_u32),
             inputs: ProjectInputs {
@@ -591,7 +572,7 @@ fn empty_cross_file_run_completes_cleanly_and_records_points() {
         recorder.clone(),
     );
     let mut retained = ClosedPopulations::new();
-    let run = CrossFileRun::<crate::domain::route::types::RequestHosts, EmptyProject> {
+    let run = CrossFileRun::<RequestHosts, EmptyProject> {
         requests: &[],
         bindings: &[],
         registered_work: Count::from(0_usize),
@@ -612,7 +593,7 @@ fn empty_cross_file_run_completes_cleanly_and_records_points() {
     assert_eq!(empty, 1_u64, "empty batches emit one spread outcome");
 
     let failing_service = build_service(FailingSchedulerFake::unavailable(), Recorder::default());
-    let run_two = CrossFileRun::<crate::domain::route::types::RequestHosts, EmptyProject> {
+    let run_two = CrossFileRun::<RequestHosts, EmptyProject> {
         requests: &[],
         bindings: &[],
         registered_work: Count::from(0_usize),
@@ -632,7 +613,7 @@ fn two_groups_keep_request_order_with_rayon_and_serial_schedulers() {
 
     let rayon_rec = Recorder::default();
     let scheduler_rec = Recorder::default();
-    let rayon_sched = rayon_scheduler(WorkersAsked::from(4_u32), scheduler_rec.clone());
+    let rayon_sched = scheduler_factory::rayon(WorkersAsked::from(4_u32), scheduler_rec.clone());
     let rayon_svc = build_service(rayon_sched, rayon_rec.clone());
     let rayon_ans = run_two_groups(&rayon_svc, &loaded).expect("rayon two-group spread succeeds");
     assert_eq!(
@@ -751,7 +732,7 @@ fn run_six_groups_with_workers(loaded: &Programs, workers: u32) -> (Vec<(u32, u3
     let scope = ProjectSearchScope::Undeclared;
     let given = GivenProjectInventory::default();
     let observe = EmptyProject::default();
-    let paths = crate::SortedPaths::from(vec![
+    let paths = SortedPaths::from(vec![
         FilePath::from("src/beta.txt".to_owned()),
         FilePath::from("src/alpha.txt".to_owned()),
     ]);
@@ -784,9 +765,7 @@ fn run_six_groups_with_workers(loaded: &Programs, workers: u32) -> (Vec<(u32, u3
             }]
         })
         .collect();
-    let requests: Vec<
-        CrossFileRequest<'_, crate::domain::route::types::RequestHosts, EmptyProject>,
-    > = (0_usize..6_usize)
+    let requests: Vec<CrossFileRequest<'_, RequestHosts, EmptyProject>> = (0_usize..6_usize)
         .map(|idx| CrossFileRequest {
             programs: loaded,
             request: RequestPlace::from(u32::try_from(idx).unwrap_or(u32::MAX)),
@@ -807,7 +786,7 @@ fn run_six_groups_with_workers(loaded: &Programs, workers: u32) -> (Vec<(u32, u3
         .collect();
 
     let rec = Recorder::default();
-    let sched = rayon_scheduler(WorkersAsked::from(workers), rec.clone());
+    let sched = scheduler_factory::rayon(WorkersAsked::from(workers), rec.clone());
     let svc = build_service(sched, rec.clone());
     let mut handover = svc.handover(
         ryo_programs::symbols(loaded),
@@ -872,7 +851,7 @@ fn serial_and_parallel_dispatch_deliver_ordered_answers_and_the_shard_error() {
         &serial,
     );
     let parallel = Recorder::default();
-    let scheduler = rayon_scheduler(WorkersAsked::from(2_u32), parallel.clone());
+    let scheduler = scheduler_factory::rayon(WorkersAsked::from(2_u32), parallel.clone());
     check(
         super::factory::new(scheduler, parallel.clone()),
         &loaded,

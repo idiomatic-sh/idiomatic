@@ -1,5 +1,4 @@
 //! Unit tests for `SerialSpread` instrumentation and error propagation.
-
 use super::interface::CrossFileSpread as _;
 use super::service::SerialSpread;
 use super::types::{CrossFileJobs, JobAnswers};
@@ -11,7 +10,7 @@ use crate::scan::types::RequestPlace;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_operators::RuleOrdinal;
 use ryo_table::table::types::Count;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 type TestStore = Store;
 
@@ -27,15 +26,12 @@ impl Instruments for PointTracker {
     fn enter(&self, point: PointName) -> Self::Start {
         self.points
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .push(point);
     }
 
     fn leave(&self, (): Self::Start, _counts: &[MeasurementCount]) {
-        let mut guard = self
-            .leaves
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = self.leaves.lock().unwrap_or_else(PoisonError::into_inner);
         *guard += 1_usize;
     }
 
@@ -71,7 +67,7 @@ fn serial_spread_runs_single_shard_and_balances_points() {
     let entered = kit
         .points
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unwrap_or_else(PoisonError::into_inner)
         .clone();
     assert_eq!(
         entered,
@@ -81,9 +77,7 @@ fn serial_spread_runs_single_shard_and_balances_points() {
         ]
     );
     assert_eq!(
-        *kit.leaves
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        *kit.leaves.lock().unwrap_or_else(PoisonError::into_inner),
         2_usize
     );
 }

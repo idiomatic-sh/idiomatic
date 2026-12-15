@@ -1,10 +1,9 @@
 //! Replay the `session_report/off` outbound adapter across all four corpora.
-
-use crate::fixtures::captured_round;
-use crate::outbound::corpus::memory::{expected_lines, matches_rows};
+use crate::fixtures;
+use crate::outbound::corpus::memory;
 use crate::report_events::Events;
 use instrumentation::Instruments;
-use ryo_query::outbound::session_report::factory::off as off_report;
+use ryo_query::outbound::session_report::factory as session_report_factory;
 use ryo_query::outbound::session_report::interface::SessionReportOutboundPort as _;
 use ryo_query::outbound::session_report::types::RoundTally;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -37,8 +36,8 @@ where
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let tally = captured_round(capture)?;
-        let expected = expected_lines(capture, "query.session_report.off\t")?;
+        let tally = fixtures::captured_round(capture)?;
+        let expected = memory::expected_lines(capture, "query.session_report.off\t")?;
         Ok(Preparation {
             prepared: OffState { tally, kit },
             expected,
@@ -46,7 +45,7 @@ where
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let adapter = off_report(state.kit.clone());
+        let adapter = session_report_factory::off(state.kit.clone());
         let events = Events::default();
         events.observe(|| adapter.round(&state.tally));
         vec![format!(
@@ -59,6 +58,6 @@ where
     where
         Self::Prepared: 'a,
     {
-        matches_rows(checks, "query.session_report.off events", expected, &actual);
+        memory::matches_rows(checks, "query.session_report.off events", expected, &actual);
     }
 }

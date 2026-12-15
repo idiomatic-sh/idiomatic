@@ -1,6 +1,6 @@
 //! What the schemas of this port accept and refuse, one row of `CASES` for each input.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::outbound::path_globs::errors::PathGlobsError;
 use crate::outbound::path_globs::types::{Glob, GlobSchema};
 
@@ -85,10 +85,10 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

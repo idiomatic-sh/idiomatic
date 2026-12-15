@@ -1,6 +1,5 @@
 //! Pure in-memory request, input, target, rule selection, file-read, and closed-vocabulary
 //! instrumentation types for per-file scanning.
-
 use super::concepts::answers::types::RowKeeping;
 use super::concepts::outcomes::types::BindingPlace;
 use super::constants::{
@@ -19,12 +18,9 @@ use super::constants::{
     WIRE_OUTCOME_NO_TABLE, WIRE_OUTCOME_PARTIAL, WIRE_OUTCOME_PRODUCTIVE, WIRE_OUTCOME_REFUSED,
     WIRE_OUTCOME_REUSED, WIRE_OUTCOME_SKIPPED,
 };
-
 use crate::screen::types::{ScreenLanguage, ScreenRequirements};
-use core::fmt;
-use instrumentation::{
-    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
-};
+use core::fmt::{Debug, Display, Formatter, Result as FmtResult};
+use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_language::{LanguageConnection, LanguageNaming, LanguageNumber, RootPath, SourcePath};
 use ryo_operators::{HostedNumber, RuleOrdinal};
 use ryo_plan::lower::types::{BindingSlice, GivenBase};
@@ -104,42 +100,94 @@ pub(crate) enum ScanPoint {
 impl From<ScanPoint> for PointName {
     fn from(value: ScanPoint) -> Self {
         match value {
-            ScanPoint::Open => const { point_literal(POINT_EXECUTE_OPEN) },
-            ScanPoint::OpenHostTables => const { point_literal(POINT_EXECUTE_OPEN_HOST_TABLES) },
-            ScanPoint::OpenSeeded => const { point_literal(POINT_EXECUTE_OPEN_SEEDED) },
-            ScanPoint::OpenTree => const { point_literal(POINT_EXECUTE_OPEN_TREE) },
-            ScanPoint::ShareCatalog => const { point_literal(POINT_EXECUTE_SHARE_CATALOG) },
-            ScanPoint::ShareUpfront => const { point_literal(POINT_EXECUTE_SHARE_UPFRONT) },
-            ScanPoint::ShareCrossings => const { point_literal(POINT_EXECUTE_SHARE_CROSSINGS) },
+            ScanPoint::Open => const { instrumentation::point_literal(POINT_EXECUTE_OPEN) },
+            ScanPoint::OpenHostTables => {
+                const { instrumentation::point_literal(POINT_EXECUTE_OPEN_HOST_TABLES) }
+            }
+            ScanPoint::OpenSeeded => {
+                const { instrumentation::point_literal(POINT_EXECUTE_OPEN_SEEDED) }
+            }
+            ScanPoint::OpenTree => {
+                const { instrumentation::point_literal(POINT_EXECUTE_OPEN_TREE) }
+            }
+            ScanPoint::ShareCatalog => {
+                const { instrumentation::point_literal(POINT_EXECUTE_SHARE_CATALOG) }
+            }
+            ScanPoint::ShareUpfront => {
+                const { instrumentation::point_literal(POINT_EXECUTE_SHARE_UPFRONT) }
+            }
+            ScanPoint::ShareCrossings => {
+                const { instrumentation::point_literal(POINT_EXECUTE_SHARE_CROSSINGS) }
+            }
             ScanPoint::ScanGroupEntries => {
-                const { point_literal(POINT_EXECUTE_SCAN_GROUP_ENTRIES) }
+                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_GROUP_ENTRIES) }
             }
-            ScanPoint::ScanResetFacts => const { point_literal(POINT_EXECUTE_SCAN_RESET_FACTS) },
-            ScanPoint::RuleFrontier => const { point_literal(POINT_EXECUTE_RULE_FRONTIER) },
-            ScanPoint::FactFill => const { point_literal(POINT_EXECUTE_FACTS_FILL) },
-            ScanPoint::Share => const { point_literal(POINT_EXECUTE_SHARE) },
-            ScanPoint::Scan => const { point_literal(POINT_EXECUTE_SCAN) },
-            ScanPoint::ScanBind => const { point_literal(POINT_EXECUTE_SCAN_BIND) },
-            ScanPoint::ScanDemand => const { point_literal(POINT_EXECUTE_SCAN_DEMAND) },
-            ScanPoint::ScanReadParse => const { point_literal(POINT_EXECUTE_SCAN_READ_PARSE) },
-            ScanPoint::ScanContents => const { point_literal(POINT_EXECUTE_SCAN_CONTENTS) },
-            ScanPoint::ScanFill => const { point_literal(POINT_EXECUTE_SCAN_FILL) },
-            ScanPoint::ScanChecks => const { point_literal(POINT_EXECUTE_SCAN_CHECKS) },
-            ScanPoint::ScanPublish => const { point_literal(POINT_EXECUTE_SCAN_PUBLISH) },
-            ScanPoint::ScanNamed => const { point_literal(POINT_EXECUTE_SCAN_NAMED) },
-            ScanPoint::ScanEvaluation => const { point_literal(POINT_EXECUTE_SCAN_EVALUATION) },
+            ScanPoint::ScanResetFacts => {
+                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_RESET_FACTS) }
+            }
+            ScanPoint::RuleFrontier => {
+                const { instrumentation::point_literal(POINT_EXECUTE_RULE_FRONTIER) }
+            }
+            ScanPoint::FactFill => {
+                const { instrumentation::point_literal(POINT_EXECUTE_FACTS_FILL) }
+            }
+            ScanPoint::Share => const { instrumentation::point_literal(POINT_EXECUTE_SHARE) },
+            ScanPoint::Scan => const { instrumentation::point_literal(POINT_EXECUTE_SCAN) },
+            ScanPoint::ScanBind => {
+                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_BIND) }
+            }
+            ScanPoint::ScanDemand => {
+                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_DEMAND) }
+            }
+            ScanPoint::ScanReadParse => {
+                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_READ_PARSE) }
+            }
+            ScanPoint::ScanContents => {
+                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_CONTENTS) }
+            }
+            ScanPoint::ScanFill => {
+                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_FILL) }
+            }
+            ScanPoint::ScanChecks => {
+                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_CHECKS) }
+            }
+            ScanPoint::ScanPublish => {
+                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_PUBLISH) }
+            }
+            ScanPoint::ScanNamed => {
+                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_NAMED) }
+            }
+            ScanPoint::ScanEvaluation => {
+                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_EVALUATION) }
+            }
             ScanPoint::ScanProjectTables => {
-                const { point_literal(POINT_EXECUTE_SCAN_PROJECT_TABLES) }
+                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_PROJECT_TABLES) }
             }
-            ScanPoint::ScanClear => const { point_literal(POINT_EXECUTE_SCAN_CLEAR) },
-            ScanPoint::ScanNextFile => const { point_literal(POINT_EXECUTE_SCAN_NEXT_FILE) },
-            ScanPoint::RuleFrame => const { point_literal(POINT_EXECUTE_RULE_FRAME) },
-            ScanPoint::RuleCoverage => const { point_literal(POINT_EXECUTE_RULE_COVERAGE) },
-            ScanPoint::RuleEvaluate => const { point_literal(POINT_EXECUTE_RULE_EVALUATE) },
-            ScanPoint::RuleCarry => const { point_literal(POINT_EXECUTE_RULE_CARRY) },
-            ScanPoint::CarryGather => const { point_literal(POINT_EXECUTE_CARRY_GATHER) },
-            ScanPoint::RuleLocate => const { point_literal(POINT_EXECUTE_RULE_LOCATE) },
-            ScanPoint::Close => const { point_literal(POINT_EXECUTE_CLOSE) },
+            ScanPoint::ScanClear => {
+                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_CLEAR) }
+            }
+            ScanPoint::ScanNextFile => {
+                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_NEXT_FILE) }
+            }
+            ScanPoint::RuleFrame => {
+                const { instrumentation::point_literal(POINT_EXECUTE_RULE_FRAME) }
+            }
+            ScanPoint::RuleCoverage => {
+                const { instrumentation::point_literal(POINT_EXECUTE_RULE_COVERAGE) }
+            }
+            ScanPoint::RuleEvaluate => {
+                const { instrumentation::point_literal(POINT_EXECUTE_RULE_EVALUATE) }
+            }
+            ScanPoint::RuleCarry => {
+                const { instrumentation::point_literal(POINT_EXECUTE_RULE_CARRY) }
+            }
+            ScanPoint::CarryGather => {
+                const { instrumentation::point_literal(POINT_EXECUTE_CARRY_GATHER) }
+            }
+            ScanPoint::RuleLocate => {
+                const { instrumentation::point_literal(POINT_EXECUTE_RULE_LOCATE) }
+            }
+            ScanPoint::Close => const { instrumentation::point_literal(POINT_EXECUTE_CLOSE) },
         }
     }
 }
@@ -156,8 +204,8 @@ pub(crate) enum ScanCount {
 impl From<ScanCount> for CountName {
     fn from(value: ScanCount) -> Self {
         match value {
-            ScanCount::RowsIn => const { count_literal(COUNT_ROWS_IN) },
-            ScanCount::RowsOut => const { count_literal(COUNT_ROWS_OUT) },
+            ScanCount::RowsIn => const { instrumentation::count_literal(COUNT_ROWS_IN) },
+            ScanCount::RowsOut => const { instrumentation::count_literal(COUNT_ROWS_OUT) },
         }
     }
 }
@@ -190,16 +238,32 @@ pub(crate) enum ScanOutcome {
 impl From<ScanOutcome> for OutcomeName {
     fn from(value: ScanOutcome) -> Self {
         match value {
-            ScanOutcome::Skipped => const { outcome_literal(WIRE_OUTCOME_SKIPPED) },
-            ScanOutcome::Certified => const { outcome_literal(WIRE_OUTCOME_CERTIFIED) },
-            ScanOutcome::Productive => const { outcome_literal(WIRE_OUTCOME_PRODUCTIVE) },
-            ScanOutcome::Empty => const { outcome_literal(WIRE_OUTCOME_EMPTY) },
-            ScanOutcome::Computed => const { outcome_literal(WIRE_OUTCOME_COMPUTED) },
-            ScanOutcome::Reused => const { outcome_literal(WIRE_OUTCOME_REUSED) },
-            ScanOutcome::NoTable => const { outcome_literal(WIRE_OUTCOME_NO_TABLE) },
-            ScanOutcome::Complete => const { outcome_literal(WIRE_OUTCOME_COMPLETE) },
-            ScanOutcome::Partial => const { outcome_literal(WIRE_OUTCOME_PARTIAL) },
-            ScanOutcome::Refused => const { outcome_literal(WIRE_OUTCOME_REFUSED) },
+            ScanOutcome::Skipped => {
+                const { instrumentation::outcome_literal(WIRE_OUTCOME_SKIPPED) }
+            }
+            ScanOutcome::Certified => {
+                const { instrumentation::outcome_literal(WIRE_OUTCOME_CERTIFIED) }
+            }
+            ScanOutcome::Productive => {
+                const { instrumentation::outcome_literal(WIRE_OUTCOME_PRODUCTIVE) }
+            }
+            ScanOutcome::Empty => const { instrumentation::outcome_literal(WIRE_OUTCOME_EMPTY) },
+            ScanOutcome::Computed => {
+                const { instrumentation::outcome_literal(WIRE_OUTCOME_COMPUTED) }
+            }
+            ScanOutcome::Reused => const { instrumentation::outcome_literal(WIRE_OUTCOME_REUSED) },
+            ScanOutcome::NoTable => {
+                const { instrumentation::outcome_literal(WIRE_OUTCOME_NO_TABLE) }
+            }
+            ScanOutcome::Complete => {
+                const { instrumentation::outcome_literal(WIRE_OUTCOME_COMPLETE) }
+            }
+            ScanOutcome::Partial => {
+                const { instrumentation::outcome_literal(WIRE_OUTCOME_PARTIAL) }
+            }
+            ScanOutcome::Refused => {
+                const { instrumentation::outcome_literal(WIRE_OUTCOME_REFUSED) }
+            }
         }
     }
 }
@@ -256,8 +320,8 @@ impl AsRef<str> for InputReadFailure {
     }
 }
 
-impl fmt::Display for InputReadFailure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for InputReadFailure {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_str())
     }
 }
@@ -302,8 +366,8 @@ impl<H> Clone for ScanInputs<'_, H> {
 
 impl<H> Copy for ScanInputs<'_, H> {}
 
-impl<H> fmt::Debug for ScanInputs<'_, H> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<H> Debug for ScanInputs<'_, H> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ScanInputs))
             .field(stringify!(loads), &self.loads.len())
             .field(stringify!(bindings), &self.bindings.len())
@@ -379,8 +443,8 @@ pub struct ScanLanguage<'p> {
     pub screen: &'p ScreenLanguage<'p>,
 }
 
-impl fmt::Debug for ScanLanguage<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Debug for ScanLanguage<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ScanLanguage))
             .field(stringify!(connection), &self.connection)
             .field(stringify!(linked), &self.linked)
@@ -453,8 +517,8 @@ impl<P, O> Clone for ScanFile<'_, P, O> {
 
 impl<P, O> Copy for ScanFile<'_, P, O> {}
 
-impl<P, O> fmt::Debug for ScanFile<'_, P, O> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<P, O> Debug for ScanFile<'_, P, O> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ScanFile))
             .field(stringify!(file), &self.file)
             .field(stringify!(path), &self.path)

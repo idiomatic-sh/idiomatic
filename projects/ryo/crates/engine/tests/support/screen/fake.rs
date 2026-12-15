@@ -1,7 +1,8 @@
 //! `ScreenFile` double backed by a real `TreeReadServicePort` and pooled local fake tables, plus `ScreenServicePort` factory.
-
 use crate::fake_store::{CrossingCounter, NoCount, Store, TestTable};
+use crate::subject::screen::types::{CostInputs, ExactInputs};
 use crate::subject::selection::interface::SelectionServicePort as _;
+use crate::subject::selection::types::WitnessRunInputs;
 use crate::subject::{
     Availability, Completeness, DomainDemand, Facts, Numbering, Offered, ParseRecovery,
     PositionWords, Presence, ProjectionCoverage, RelationOffer, RowsKnown, ScreenFile,
@@ -9,38 +10,34 @@ use crate::subject::{
 };
 use instrumentation::{Instruments, Off};
 use ryo_language::{ByteSlice, IdentifierTest, LanguageNumber, SourcePath, SourceWords, WordForm};
-use ryo_operators::{CompareService, FrontierPlace, OperatorCatalogService};
+use ryo_operators::{
+    CompareService, FrontierPlace, FunctionItems, OperatorCatalogService, OperatorItems,
+};
 use ryo_plan::lower::types::BindingNumber;
-use ryo_relations::{
-    CatalogService, DescriptionService,
-    catalog::types::{Expansions, Relation},
-};
-use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_relations::catalog::types::{Expansions, Relation};
+use ryo_relations::{CatalogService, DescriptionService};
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
-
-use ryo_symbols::lookup::types::TextBytes;
-use ryo_symbols::lookup::types::TextId;
-use ryo_symbols::lookup::types::TextLookup;
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::ColumnNumber,
-        types::{CellKind, CellWord, Count, NameText, Offset, RowCount, RowNumber},
-    },
-    table_columns::interface::TableColumnsServicePort as _,
-    table_fill::interface::TableFillServicePort as _,
-    tables::{interface::TablesServicePort as _, types::WorkerShare},
-    worker_tables::interface::WorkerTablesServicePort as _,
-};
-use ryo_tree::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::types::{FieldCode, KindBits},
-};
-use ryo_tree::{
-    tree_read::interface::TreeReadServicePort, trees::interface::TreesServicePort as _,
-};
+use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::fill_writer::interface::FillWriterServicePort;
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, Count, NameText, Offset, RowCount, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_fill::interface::TableFillServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::{FieldCode, FileColumns, KindBits, KindsPresent};
+use ryo_tree::trees::interface::TreesServicePort as _;
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashMap;
 
 /// Static ASCII identifier classifier for `SourceWords::Declared` in screen tests.
@@ -76,29 +73,27 @@ where
 /// Screen with the selected dictionary worker.
 pub(crate) fn screen_with<I, D>(instruments: I, dictionaries: D) -> impl ScreenServicePort
 where
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
     I: Instruments + Clone,
 {
     crate::subject::factory::new(ScreenParts {
         dictionaries,
-        price: crate::subject::factory::new(crate::subject::screen::types::CostInputs {
+        price: crate::subject::factory::new(CostInputs {
             compactor: crate::subject::factory::new(instruments.clone()).compact(),
             price: Count::from,
             instruments: instruments.clone(),
         })
         .cost(),
         clauses: crate::subject::factory::new(instruments.clone()).clauses(),
-        witness_run: crate::subject::factory::new(
-            crate::subject::selection::types::WitnessRunInputs {
-                guards: crate::subject::factory::new(instruments.clone()).probe(),
-                instruments: instruments.clone(),
-            },
-        )
+        witness_run: crate::subject::factory::new(WitnessRunInputs {
+            guards: crate::subject::factory::new(instruments.clone()).probe(),
+            instruments: instruments.clone(),
+        })
         .witness_run(),
-        compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        exact: crate::subject::factory::new(crate::subject::screen::types::ExactInputs {
+        compare: CompareService::new(FunctionItems::all(), Off),
+        exact: crate::subject::factory::new(ExactInputs {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
             instruments: instruments.clone(),
         })
         .exact(),
@@ -163,10 +158,7 @@ pub(crate) fn build_tree(
 ) -> impl TreeReadServicePort + use<> {
     let mut tree = ryo_tree::factory::new(
         Off,
-        ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
-            Off,
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        )),
+        TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
     )
     .empty();
     {
@@ -211,7 +203,7 @@ where
     pub dictionaries: D,
     pub field_words: Cow<'static, [CellWord]>,
     pub domain_demand: DomainDemand,
-    pub text_probes: std::cell::Cell<usize>,
+    pub text_probes: Cell<usize>,
 }
 
 impl<D, T: TreeReadServicePort> FakeScreenFile<D, T, NoCount> {
@@ -247,10 +239,7 @@ where
         let shape = crate::program_builder::catalog_shape(Relation::Function);
         let prepared = store.prepare(&shape);
         let writer = store.write(&prepared, RowCount::from(0_usize));
-        let empty_table = {
-            use ryo_table::table_write::interface::TableWriteServicePort as _;
-            writer.finish()
-        };
+        let empty_table = { writer.finish() };
         Self {
             tree,
             source: source.to_vec(),
@@ -271,7 +260,7 @@ where
             dictionaries,
             field_words: Cow::Borrowed(&[]),
             domain_demand: DomainDemand::Unneeded,
-            text_probes: std::cell::Cell::new(0_usize),
+            text_probes: Cell::new(0_usize),
         }
     }
 
@@ -281,7 +270,7 @@ where
         R: AsRef<[CellWord]>,
     {
         let shape = crate::program_builder::catalog_shape(relation);
-        let width = ryo_table::table::schema::Shape::as_ref(&shape).len();
+        let width = Shape::as_ref(&shape).len();
         let prepared = self.store.prepare(&shape);
         let mut filler = self.store.write_filled(&prepared);
         for col_idx in 0_usize..width {
@@ -290,10 +279,9 @@ where
             for row in rows {
                 col.push(row.as_ref()[col_idx]);
             }
-            filler.column(col);
+            TableFillServicePort::column(&mut filler, col);
         }
-        let validated = ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler)
-            .expect("valid fact fill");
+        let validated = FillWriterServicePort::filled(filler).expect("valid fact fill");
         let table = self.store.bound(&validated);
         let _old = self.tables.insert(relation, table);
         let known = if rows.is_empty() {
@@ -305,23 +293,20 @@ where
     }
 }
 
-impl<
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    T: TreeReadServicePort,
-    C,
-> ScreenFile for FakeScreenFile<D, T, C>
+impl<D: InternServicePort<Instruments = Off>, T: TreeReadServicePort, C> ScreenFile
+    for FakeScreenFile<D, T, C>
 where
     C: CrossingCounter,
 {
     type Reader<'r>
-        = <Store<C> as ryo_table::worker_tables::interface::WorkerTablesServicePort>::Reader<'r>
+        = <Store<C> as WorkerTablesServicePort>::Reader<'r>
     where
         Self: 'r;
 
-    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+    fn tree(&self) -> &FileColumns {
         self.tree.as_ref()
     }
-    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> Presence {
+    fn intersects(&self, kinds: &KindsPresent) -> Presence {
         self.tree.intersects(kinds)
     }
     fn source(&self) -> ByteSlice<'_> {

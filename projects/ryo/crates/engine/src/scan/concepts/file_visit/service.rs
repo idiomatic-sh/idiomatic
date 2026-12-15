@@ -2,19 +2,19 @@
 
 //! Owner call preparation (`FileVisitService::share`), worker opening
 //! (`FileVisitService::open_core`), worker scratch lifecycle, and locator helpers.
-
 use super::interface::FileVisitServicePort;
 use super::types::{
-    FrozenScan, GroupKey, GroupSharedHosts, GroupWorkerState, LazyGroupOpener, PreparedGroup,
-    ReleaseSchedule, ScanScratch, ScanScratchCore, ScanScratchSplit, SharedHostTable,
-    SharedHostTables, SharedScan, WorkerLocator,
+    FilePreparation, FrozenScan, GroupKey, GroupPreparation, GroupSharedHosts, GroupWorkerState,
+    LazyGroupOpener, PreparedGroup, ReleaseOffset, ReleaseSchedule, ReleaseTurn, ScanScratch,
+    ScanScratchCore, ScanScratchSplit, SharedHostTable, SharedHostTables, SharedScan,
+    WorkerLocator,
 };
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerPlace, AnswerWords};
 use crate::scan::concepts::crossing_origins::service::CrossingRegistrar;
 use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
 use crate::scan::concepts::file_relations::interface::HostTables;
-use crate::scan::concepts::file_relations::service::ScanCatalog;
+use crate::scan::concepts::file_relations::service::{RelationWords, ScanCatalog};
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, LanguageWalkSnapshot, WordTranslationCache,
 };
@@ -27,37 +27,36 @@ use crate::scan::types::{
 use crate::screen::concepts::screen_plan::interface::ScreenPlan as _;
 use crate::screen::interface::ScreenServicePort as Screen;
 use crate::screen::types::{ScreenScratch, ScreenTarget};
+use core::cmp::Reverse;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::Coverage;
+use ryo_language::{Coverage, Symbols};
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{BoundSource, PlanNodeId, RelationInput, RuleOrdinal, StepScope, TextCarriage};
-use ryo_plan::{
-    lower::types::{BindingNumber, WorkerRule},
-    partition::types::{CrossingBound, NodeDemand, RuleCut},
+use ryo_operators::{
+    BoundSource, ColoringFingerprint, FileBuffers, FrameColoring, FrameSlot, PlanNodeId,
+    PreparedProgram, RelationInput, RuleOrdinal, SlotColoring, StepScope, TextCarriage,
 };
-use ryo_programs::{BindLanguage, BindRequest, InputSource, bind::interface::BindServicePort};
-use ryo_relations::{
-    catalog::interface::Catalog,
-    catalog::types::{Expansions, NameRef, RelationLookup},
-    terms::interface::Terms,
-};
-use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{
-    pack_tables::interface::PackTablesServicePort as PackTables,
-    table::types::{ByteSpan, CellWord, Count, ReservedWords},
-    tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
-use ryo_tree::{
-    locate::{
-        interface::LocateServicePort as Locate,
-        types::{Line, LineColumn, Place, PlaceBytes},
-    },
-    tree_read::types::{KindBits, Presence},
-};
-
-use std::collections::{BTreeMap, BTreeSet};
+use ryo_plan::lower::types::{BindingNumber, WorkerRule};
+use ryo_plan::partition::types::{CrossingBound, NodeDemand, RuleCut};
+use ryo_programs::bind::interface::BindServicePort;
+use ryo_programs::{BindLanguage, BindRequest, BoundPrograms, InputSource};
+use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::catalog::types::{Expansions, NameRef, RelationLookup};
+use ryo_relations::terms::interface::Terms;
+use ryo_relations::terms::types::{Symbol, UnknownReason};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::types::{ByteSpan, CellWord, Count, ReservedWords};
+use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::locate::interface::LocateServicePort as Locate;
+use ryo_tree::locate::types::{Line, LineColumn, Place, PlaceBytes};
+use ryo_tree::tree_read::types::{FileColumns, KindBits, Presence};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 
 impl<L> WorkerLocator<L>
@@ -206,7 +205,7 @@ struct TargetLanguageVocab<'p> {
     /// Screen language target.
     screen_target: ScreenTarget<'p>,
     /// Reserved unknown-reason dictionary IDs in canonical order.
-    reserved_ids: Vec<ryo_symbols::lookup::types::TextId>,
+    reserved_ids: Vec<TextId>,
     /// Interned static kind words indexed by `KindBits`.
     kind_words: WordSlice,
     /// Interned fixed field words indexed by `FieldCode`.
@@ -269,7 +268,7 @@ fn collect_group_bindings<H>(
 /// shared across every language group of that load via `Arc`.
 struct LoadSharedHosts<P> {
     /// Frozen dictionary seeded with `load.programs`'s symbols plus all host table words for this load.
-    dictionary: ryo_symbols::lookup::types::FrozenDictionary,
+    dictionary: FrozenDictionary,
     /// Shared immutable packed host tables interned into `dictionary`.
     tables: Arc<GroupSharedHosts<P>>,
 }
@@ -305,7 +304,7 @@ pub(super) struct FileVisitService<St, B, Sc, L, Cat, T, D, Tab, I> {
     /// Dictionary factory.
     dictionaries: D,
     /// Resolve shared and job-local host text.
-    hosts: crate::scan::concepts::file_relations::service::RelationWords<D, Tab>,
+    hosts: RelationWords<D, Tab>,
     /// Measuring adapter.
     instruments: I,
 }
@@ -318,8 +317,8 @@ where
     L: Locate + Clone,
     Cat: Catalog,
     T: Terms,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    Tab: ryo_table::table::interface::TableServicePort,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
     I: Instruments,
 {
     /// Reserves unknown reasons, captures walk coverage/expansions, and interns static kind/field
@@ -329,7 +328,7 @@ where
         language: FileLanguage,
         languages: &'p [ScanLanguage<'p>],
         catalog: &CatalogSnapshot,
-        dict: &mut ryo_symbols::intern::types::Dictionary,
+        dict: &mut Dictionary,
     ) -> TargetLanguageVocab<'p> {
         let lang = match language {
             FileLanguage::Claimed(lang_num) => {
@@ -401,24 +400,20 @@ where
     /// Constructs a [`FileVisitService`] owning its call-preparation and worker-open collaborators.
     #[must_use = "Store FileVisitService inside ScanService."]
     pub(super) fn new(
-        super::types::FilePreparation {
+        FilePreparation {
             stores,
             bind,
             prepare_screens,
-        }: super::types::FilePreparation<St, B, Sc>,
+        }: FilePreparation<St, B, Sc>,
         locate: L,
-        super::types::GroupPreparation {
+        GroupPreparation {
             catalog,
             upfront,
             registrar,
-        }: super::types::GroupPreparation<
-            ScanCatalog<Cat, I>,
-            UpfrontIndexer<I>,
-            CrossingRegistrar<I>,
-        >,
+        }: GroupPreparation<ScanCatalog<Cat, I>, UpfrontIndexer<I>, CrossingRegistrar<I>>,
         terms: T,
         dictionaries: D,
-        hosts: crate::scan::concepts::file_relations::service::RelationWords<D, Tab>,
+        hosts: RelationWords<D, Tab>,
         instruments: I,
     ) -> Self {
         Self {
@@ -547,7 +542,7 @@ where
     /// inputs resolve their exact effective node extent under `expansions_included`.
     fn populate_walk_input_relations(
         &self,
-        bound: &ryo_programs::BoundPrograms,
+        bound: &BoundPrograms,
         places: &[BindingPlace],
         place_to_binding: &FxHashMap<BindingPlace, BindingNumber>,
         walk: &mut LanguageWalkSnapshot,
@@ -672,8 +667,8 @@ where
     fn build_reserved_words_from_parts(
         &self,
         absent: AbsentWord,
-        reserved_ids: &[ryo_symbols::lookup::types::TextId],
-        dict: &mut ryo_symbols::intern::types::Dictionary,
+        reserved_ids: &[TextId],
+        dict: &mut Dictionary,
     ) -> ReservedWords {
         let absent_cell = match absent {
             AbsentWord::Known(id) => CellWord::from(u64::from(u32::from(id))),
@@ -682,9 +677,7 @@ where
         let mut reserved = self.hosts.table.reserved_words(absent_cell);
         self.hosts.table.reserve(
             &mut reserved,
-            CellWord::from(u64::from(u32::from(
-                ryo_relations::terms::types::Symbol::NO_SYMBOL,
-            ))),
+            CellWord::from(u64::from(u32::from(Symbol::NO_SYMBOL))),
             absent_cell,
         );
         for declared in self.terms.declared_terms() {
@@ -699,9 +692,7 @@ where
             );
         }
         for (idx, &run_id) in reserved_ids.iter().enumerate() {
-            let reason = ryo_relations::terms::types::UnknownReason::from(
-                u8::try_from(idx).unwrap_or(u8::MAX),
-            );
+            let reason = UnknownReason::from(u8::try_from(idx).unwrap_or(u8::MAX));
             let sym = self.terms.unknown_symbol(reason);
             self.hosts.table.reserve(
                 &mut reserved,
@@ -721,7 +712,7 @@ where
         rules: JobRules<'_>,
         rel_count: Count,
         seeded_groups: Vec<SeededGroup<S>>,
-        host_buffers: &mut ryo_operators::FileBuffers<S>,
+        host_buffers: &mut FileBuffers<S>,
     ) -> OpenedWorkerHosts<S>
     where
         S: Tables,
@@ -759,10 +750,7 @@ where
                 .groups
                 .get(&key)
                 .map(|group| &group.dictionary);
-            let empty = || {
-                self.dictionaries
-                    .layer(&ryo_symbols::lookup::types::FrozenDictionary::default())
-            };
+            let empty = || self.dictionaries.layer(&FrozenDictionary::default());
             let dictionary = if group_sources.is_empty() {
                 group_dict.map_or_else(empty, |words| self.dictionaries.layer(words))
             } else {
@@ -804,9 +792,7 @@ where
             .filter(|src| !filled_sources.contains(src))
             .collect();
         if !ungrouped_sources.is_empty() {
-            let mut scratch_dict = self
-                .dictionaries
-                .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+            let mut scratch_dict = self.dictionaries.layer(&FrozenDictionary::default());
             let extra = self.hosts.fill_job_host_tables(
                 &ungrouped_sources,
                 shared.state().hosted,
@@ -852,9 +838,7 @@ where
         if !ungrouped_sources.is_empty() {
             let store =
                 share_store.get_or_insert_with(|| self.stores.worker(WorkerShare(Count::from(1))));
-            let mut scratch_dict = self
-                .dictionaries
-                .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+            let mut scratch_dict = self.dictionaries.layer(&FrozenDictionary::default());
             let extra = self.hosts.fill_shared_host_tables(
                 &ungrouped_sources,
                 hosted,
@@ -880,7 +864,7 @@ where
     /// Target group key.
     key: GroupKey,
     /// Opened operator buffers for this group.
-    buffers: ryo_operators::FileBuffers<S>,
+    buffers: FileBuffers<S>,
     /// Shared reserved symbol translations built against `group.dictionary`.
     reserved: ReservedWords,
 }
@@ -964,7 +948,7 @@ fn collect_job_host_metadata<P, H>(
 
 /// Recursively collects step ordinals referenced by a [`NodeDemand`] tree.
 fn collect_demand_nodes(
-    bound: &ryo_programs::BoundPrograms,
+    bound: &BoundPrograms,
     binding: BindingNumber,
     demand: &NodeDemand,
     out: &mut Vec<PlanNodeId>,
@@ -987,10 +971,7 @@ fn collect_demand_nodes(
 /// Precomputes the static `[first_turn..=last_turn]` liveness intervals, CSR release schedule,
 /// and deterministic linear-scan [`ryo_operators::SlotColoring`] for every per-file plan node in
 /// `bound`.
-fn build_release_schedule(
-    bound: &ryo_programs::BoundPrograms,
-    binding_count: Count,
-) -> ReleaseSchedule {
+fn build_release_schedule(bound: &BoundPrograms, binding_count: Count) -> ReleaseSchedule {
     let count = usize::from(binding_count);
     let plan = ryo_programs::bound_plan(bound);
     let total_nodes = usize::from(ryo_operators::prepare::service::node_count(plan));
@@ -998,8 +979,8 @@ fn build_release_schedule(
         return ReleaseSchedule::default();
     }
 
-    let mut first_turn: Vec<Option<super::types::ReleaseTurn>> = vec![None; total_nodes];
-    let mut last_turn: Vec<Option<super::types::ReleaseTurn>> = vec![None; total_nodes];
+    let mut first_turn: Vec<Option<ReleaseTurn>> = vec![None; total_nodes];
+    let mut last_turn: Vec<Option<ReleaseTurn>> = vec![None; total_nodes];
     let mut visited_turn: Vec<usize> = vec![usize::MAX; total_nodes];
     let mut stack: Vec<PlanNodeId> = Vec::new();
 
@@ -1045,10 +1026,10 @@ fn build_release_schedule(
             if let Some(slot) = first_turn.get_mut(idx)
                 && slot.is_none()
             {
-                *slot = Some(super::types::ReleaseTurn(turn));
+                *slot = Some(ReleaseTurn(turn));
             }
             if let Some(slot) = last_turn.get_mut(idx) {
-                *slot = Some(super::types::ReleaseTurn(turn));
+                *slot = Some(ReleaseTurn(turn));
             }
             for &src in ryo_operators::prepare::service::inputs(plan, nid) {
                 stack.push(src);
@@ -1069,13 +1050,10 @@ fn build_release_schedule(
 /// [`ryo_operators::FrameSlot`]s to per-file plan nodes with disjoint `[first_turn..=last_turn]`
 /// intervals.
 fn compute_slot_coloring(
-    plan: &ryo_operators::PreparedProgram,
-    first_turn: &[Option<super::types::ReleaseTurn>],
-    last_turn: &[Option<super::types::ReleaseTurn>],
-) -> ryo_operators::FrameColoring {
-    use core::cmp::Reverse;
-    use std::collections::BinaryHeap;
-
+    plan: &PreparedProgram,
+    first_turn: &[Option<ReleaseTurn>],
+    last_turn: &[Option<ReleaseTurn>],
+) -> FrameColoring {
     let total_nodes = last_turn.len();
     let mut intervals: Vec<(usize, usize, usize)> = Vec::new();
     for idx in 0..total_nodes {
@@ -1088,11 +1066,11 @@ fn compute_slot_coloring(
         }
     }
     if intervals.is_empty() {
-        return ryo_operators::FrameColoring::Identity;
+        return FrameColoring::Identity;
     }
     intervals.sort_unstable();
 
-    let mut node_to_slot = vec![ryo_operators::FrameSlot(u32::MAX); total_nodes];
+    let mut node_to_slot = vec![FrameSlot(u32::MAX); total_nodes];
     let mut active: BinaryHeap<Reverse<(usize, u32)>> = BinaryHeap::new();
     let mut free_slots: BinaryHeap<Reverse<u32>> = BinaryHeap::new();
     let mut next_slot = 0_u32;
@@ -1114,7 +1092,7 @@ fn compute_slot_coloring(
             fresh
         };
         if let Some(slot) = node_to_slot.get_mut(node_idx) {
-            *slot = ryo_operators::FrameSlot(assigned);
+            *slot = FrameSlot(assigned);
         }
         active.push(Reverse((last, assigned)));
     }
@@ -1125,8 +1103,8 @@ fn compute_slot_coloring(
         hash ^= u64::from(slot.0);
         hash = hash.wrapping_mul(0x0100_0000_01b3_u64);
     }
-    ryo_operators::FrameColoring::Colored(Arc::new(ryo_operators::SlotColoring {
-        fingerprint: ryo_operators::ColoringFingerprint(hash),
+    FrameColoring::Colored(Arc::new(SlotColoring {
+        fingerprint: ColoringFingerprint(hash),
         node_to_slot: node_to_slot.into_boxed_slice(),
         slot_count,
     }))
@@ -1134,16 +1112,16 @@ fn compute_slot_coloring(
 
 /// Packs per-node final consumer turns into a compact CSR [`ReleaseSchedule`].
 fn pack_release_schedule(
-    plan: &ryo_operators::PreparedProgram,
-    last_turn: &[Option<super::types::ReleaseTurn>],
+    plan: &PreparedProgram,
+    last_turn: &[Option<ReleaseTurn>],
     binding_count: Count,
-    coloring: ryo_operators::FrameColoring,
+    coloring: FrameColoring,
 ) -> ReleaseSchedule {
     let count = usize::from(binding_count);
     let mut counts = vec![0_usize; count];
     let mut scheduled_total = 0_usize;
     for (idx, &maybe_turn) in last_turn.iter().enumerate() {
-        if let Some(super::types::ReleaseTurn(turn)) = maybe_turn
+        if let Some(ReleaseTurn(turn)) = maybe_turn
             && turn + 1_usize < count
             && let Ok(raw) = u32::try_from(idx)
             && ryo_operators::prepare::service::scope(plan, PlanNodeId::from(raw))
@@ -1164,10 +1142,10 @@ fn pack_release_schedule(
 
     let mut offsets = Vec::with_capacity(count + 1_usize);
     let mut acc = 0_usize;
-    offsets.push(super::types::ReleaseOffset(0_usize));
+    offsets.push(ReleaseOffset(0_usize));
     for bucket in &counts {
         acc += *bucket;
-        offsets.push(super::types::ReleaseOffset(acc));
+        offsets.push(ReleaseOffset(acc));
     }
     let mut cursor: Vec<usize> = offsets
         .get(..count)
@@ -1177,7 +1155,7 @@ fn pack_release_schedule(
         .collect();
     let mut nodes = vec![PlanNodeId::from(0_u32); scheduled_total];
     for (idx, &maybe_turn) in last_turn.iter().enumerate() {
-        if let Some(super::types::ReleaseTurn(turn)) = maybe_turn
+        if let Some(ReleaseTurn(turn)) = maybe_turn
             && turn + 1_usize < count
             && let Ok(raw) = u32::try_from(idx)
         {
@@ -1208,8 +1186,8 @@ where
     L: Locate + Clone + Send + Sync,
     Cat: Catalog + Send + Sync,
     T: Terms + Send + Sync,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    Tab: ryo_table::table::interface::TableServicePort,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
     I: Instruments,
 {
     type Locate = L;
@@ -1288,7 +1266,7 @@ where
         let rel_count = Count::from(shared.state().catalog.all.len());
         let mut seeded_groups = Vec::with_capacity(shared.state().groups.len());
         for (&key, group) in &shared.state().groups {
-            let buffers = ryo_operators::FileBuffers::from(self.stores.worker(share));
+            let buffers = FileBuffers::from(self.stores.worker(share));
             seeded_groups.push(SeededGroup {
                 key,
                 buffers,
@@ -1298,7 +1276,7 @@ where
         self.instruments.leave(seed_start, &[]);
 
         let host_start = self.instruments.enter(ScanPoint::OpenHostTables.into());
-        let mut host_buffers = ryo_operators::FileBuffers::from(self.stores.worker(share));
+        let mut host_buffers = FileBuffers::from(self.stores.worker(share));
         let opened_hosts = self.open_worker_host_tables(
             shared,
             rules,
@@ -1310,7 +1288,7 @@ where
 
         let tree_start = self.instruments.enter(ScanPoint::OpenTree.into());
         let reader_store = self.stores.worker(share);
-        let empty_tree = ryo_tree::tree_read::types::FileColumns::default();
+        let empty_tree = FileColumns::default();
         self.instruments.leave(tree_start, &[]);
 
         ScanScratchCore {
@@ -1325,7 +1303,7 @@ where
 
             lazy_opener: None,
             empty_tree,
-            visit_symbols: ryo_language::Symbols::default(),
+            visit_symbols: Symbols::default(),
             file_field_words: WordSlice::default(),
             position_words: Vec::new(),
             last_distinct_pairs: Count::from(0_usize),
@@ -1444,7 +1422,7 @@ where
         self.instruments.leave(seed_start, &[]);
 
         let host_start = self.instruments.enter(ScanPoint::OpenHostTables.into());
-        let host_buffers = ryo_operators::FileBuffers::from(self.stores.worker(share));
+        let host_buffers = FileBuffers::from(self.stores.worker(share));
         let JobHostMetadata {
             host_sources_by_load,
             host_refusals,
@@ -1453,13 +1431,13 @@ where
 
         let tree_start = self.instruments.enter(ScanPoint::OpenTree.into());
         let reader_store = self.stores.worker(share);
-        let empty_tree = ryo_tree::tree_read::types::FileColumns::default();
+        let empty_tree = FileColumns::default();
         self.instruments.leave(tree_start, &[]);
 
         let group_count = frozen.state().groups.len();
         let mut spare_buffers = Vec::with_capacity(group_count);
         for _ in 0_usize..group_count {
-            spare_buffers.push(ryo_operators::FileBuffers::from(self.stores.worker(share)));
+            spare_buffers.push(FileBuffers::from(self.stores.worker(share)));
         }
         let lazy_opener = LazyGroupOpener {
             spare_buffers,
@@ -1481,7 +1459,7 @@ where
 
             lazy_opener: Some(lazy_opener),
             empty_tree,
-            visit_symbols: ryo_language::Symbols::default(),
+            visit_symbols: Symbols::default(),
             file_field_words: WordSlice::default(),
             position_words: Vec::new(),
             last_distinct_pairs: Count::from(0_usize),

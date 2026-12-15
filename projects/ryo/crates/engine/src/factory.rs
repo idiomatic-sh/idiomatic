@@ -1,14 +1,11 @@
 //! Bind the selected engine component to its caller-supplied inputs.
-
-use crate::ProbeServicePort;
+use crate::cross_file::concepts::evaluate::types::{EvaluationServices, SharedOperators};
 use crate::cross_file::concepts::{
     carry, evaluate, framing, joined, last_reader, project_collect, readiness, repeats,
 };
-use crate::cross_file::interface::RuleBudgetServicePort;
-use crate::cross_file::{
-    interface::CrossFileServicePort,
-    service::{CrossFileEnv, CrossFileParts},
-};
+use crate::cross_file::interface::{CrossFileServicePort, RuleBudgetServicePort};
+use crate::cross_file::service::{CrossFileEnv, CrossFileParts};
+use crate::cross_file::types::CrossFileWorkers;
 use crate::scan::concepts::completeness::service::CompletenessService;
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::interface::ScanServicePort;
@@ -17,25 +14,26 @@ use crate::screen::concepts::compact::interface::CompactServicePort;
 use crate::screen::concepts::cost::interface::CostServicePort;
 use crate::screen::concepts::{clauses, compact, cost, probe, witness_run};
 use crate::screen::interface::ScreenServicePort;
-use crate::screen::types::CostInputs;
-use crate::screen::types::ExactInputs;
-use crate::screen::types::ScreenParts;
-use crate::selection::types::ScanParts;
-use crate::selection::types::ScreeningPassInputs;
-use crate::selection::types::WitnessRunInputs;
-use crate::{ClausesServicePort, ExactServicePort, WitnessFamily, WitnessRunServicePort};
-use crate::{PopulationParts, PopulationServicePort, ProjectPopulation, ProjectSourceParts};
+use crate::screen::types::{CostInputs, ExactInputs, ScreenParts};
+use crate::selection::interface::SelectionServicePort;
+use crate::selection::types::{ScanParts, ScreeningPassInputs, WitnessRunInputs};
+use crate::{
+    ClausesServicePort, ExactServicePort, PopulationParts, PopulationServicePort, ProbeServicePort,
+    ProjectPopulation, ProjectSourceParts, WitnessFamily, WitnessRunServicePort,
+};
 use instrumentation::Instruments;
 use ryo_language::{LanguagePort, SymbolTable};
-use ryo_operators::CompareServicePort;
-use ryo_operators::OperatorCatalog;
+use ryo_operators::{CompareServicePort, OperatorCatalog};
 use ryo_relations::catalog::interface::Catalog;
 use ryo_relations::description::interface::Description;
+use ryo_relations::form::interface::ProjectRows;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::types::Count;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use std::sync::Arc;
 
-use crate::selection::interface::SelectionServicePort;
 /// Bind explicit inputs before selecting one engine operation.
 #[must_use = "select the engine operation"]
 pub fn new<T>(inputs: T) -> impl SelectionServicePort<Inputs = T> {
@@ -64,8 +62,8 @@ impl<T> SelectionServicePort for SelectionService<T> {
         Cat: Catalog + Send + Sync,
         Desc: Description + Send + Sync,
         Sym: SymbolTable + Send + Sync,
-        P: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone,
-        D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+        P: ProjectRows + Send + Sync + Clone,
+        D: InternServicePort<Instruments = I>,
         I: Instruments + Clone,
         T: Into<PopulationParts<L, F, Cat, Desc, Sym, I, P, D>>,
     {
@@ -139,15 +137,14 @@ impl<T> SelectionServicePort for SelectionService<T> {
             )
         };
         let framing = frame();
-        let services = evaluate::types::EvaluationServices {
+        let services = EvaluationServices {
             stores: Arc::clone(&stores),
             framing: frame(),
             readiness: readiness::factory::new(Arc::clone(&catalog), Arc::clone(&operators)),
             last_reader: last_reader::factory::new(sources.instruments.clone()),
             repeats: repeats::factory::new(catalog, sources.instruments.clone()),
         };
-        let completeness =
-            CompletenessService::new(parts.run, evaluate::types::SharedOperators(operators));
+        let completeness = CompletenessService::new(parts.run, SharedOperators(operators));
         let evaluate = evaluate::factory::new(
             services,
             completeness,
@@ -157,7 +154,7 @@ impl<T> SelectionServicePort for SelectionService<T> {
             sources.dictionaries.clone(),
             parts.trees,
         );
-        let workers = crate::cross_file::types::CrossFileWorkers {
+        let workers = CrossFileWorkers {
             carry,
             project_collect,
             framing,
@@ -177,9 +174,9 @@ impl<T> SelectionServicePort for SelectionService<T> {
     where
         Sc: ScreenServicePort,
         Sym: SymbolTable + Send + Sync,
-        D: ryo_symbols::intern::interface::InternServicePort<Instruments = Kit>,
-        Tab: ryo_table::table::interface::TableServicePort,
-        Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+        D: InternServicePort<Instruments = Kit>,
+        Tab: TableServicePort,
+        Lookup: TreeLookupServicePort,
         Kit: Instruments,
         T: Into<ScreeningPassInputs<Sc, Sym, D, Tab, Lookup, Kit>>,
     {
@@ -230,7 +227,7 @@ impl<T> SelectionServicePort for SelectionService<T> {
     where
         T: Into<ScreenParts<P, D, C, W, M, A, R, I>>,
         P: CostServicePort,
-        D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+        D: InternServicePort<Instruments = I>,
         C: ClausesServicePort,
         W: WitnessRunServicePort,
         M: CompareServicePort + Send + Sync + 'static,

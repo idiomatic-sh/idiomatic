@@ -1,6 +1,6 @@
 //! Bind the scheduler and recorder selected for cross-file queries.
-
 use super::interface::SpreadServicePort;
+use super::service::SpreadService;
 use crate::outbound::scheduler::interface::SchedulerOutboundPort;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -13,5 +13,5 @@ pub(crate) fn new<T>(
 where
     T: Tables,
 {
-    super::service::SpreadService::new(scheduler, instruments)
+    SpreadService::new(scheduler, instruments)
 }

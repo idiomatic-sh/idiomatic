@@ -1,8 +1,11 @@
 //! Construct the component behind its contract.
-use super::{interface::JoinedServicePort, service::JoinedService};
+use super::interface::JoinedServicePort;
+use super::service::JoinedService;
 use instrumentation::Instruments;
 use ryo_relations::catalog::interface::Catalog;
+use ryo_symbols::intern::interface::InternServicePort;
 use std::sync::Arc;
+
 /// Bind the selected collaborators for cross-file evaluation.
 pub(crate) fn new<Cat, I, D>(
     catalog: Arc<Cat>,
@@ -10,7 +13,7 @@ pub(crate) fn new<Cat, I, D>(
     instruments: I,
 ) -> impl JoinedServicePort
 where
-    D: ryo_symbols::intern::interface::InternServicePort,
+    D: InternServicePort,
     Cat: Catalog + Send + Sync,
     I: Instruments,
 {

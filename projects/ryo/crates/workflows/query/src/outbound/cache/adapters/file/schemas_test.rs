@@ -1,8 +1,8 @@
 //! What the schemas of this adapter accept and refuse, one row of `CASES` for each input.
-
 use super::super::constants::CACHE_FILE_HEADER;
-use super::{KeptFileSchemaError, decode_file_bytes, encode_file_bytes};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::KeptFileSchemaError;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::outbound::cache::constants::MAX_KEPT_SCOPES;
 use crate::outbound::cache::types::{
     BuildIdentity, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, RecordBytes,
@@ -61,7 +61,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || {
             let build = BuildIdentity::from("build-alpha");
             Input {
-                bytes: encode_file_bytes(&build, &Kept::default()),
+                bytes: super::encode_file_bytes(&build, &Kept::default()),
                 build,
             }
         },
@@ -80,7 +80,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 scopes: vec![sample_entry(1_u8), sample_entry(2_u8)],
             };
             Input {
-                bytes: encode_file_bytes(&build, &populated),
+                bytes: super::encode_file_bytes(&build, &populated),
                 build,
             }
         },
@@ -99,7 +99,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 scopes: (0_u8..10_u8).map(sample_entry).collect(),
             };
             Input {
-                bytes: encode_file_bytes(&build, &ten),
+                bytes: super::encode_file_bytes(&build, &ten),
                 build,
             }
         },
@@ -123,7 +123,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Refuses,
         input: || {
             let build = BuildIdentity::from("build-one");
-            let mut bytes = encode_file_bytes(
+            let mut bytes = super::encode_file_bytes(
                 &build,
                 &Kept {
                     scopes: vec![sample_entry(7_u8)],
@@ -144,7 +144,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Refuses,
         input: || {
             let build = BuildIdentity::from("build-one");
-            let bytes = encode_file_bytes(
+            let bytes = super::encode_file_bytes(
                 &build,
                 &Kept {
                     scopes: vec![sample_entry(7_u8)],
@@ -202,7 +202,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Refuses,
         input: || {
             let build = BuildIdentity::from("build-one");
-            let valid = encode_file_bytes(
+            let valid = super::encode_file_bytes(
                 &build,
                 &Kept {
                     scopes: vec![sample_entry(7_u8)],
@@ -223,7 +223,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Converts one wire input through the file cache schema.
 fn subject(input: Input) -> Result<Value, Failure> {
     let SchemaCaseInput { bytes, build } = input;
-    let kept = decode_file_bytes(RecordBytes(bytes.as_ref()), &build)?;
+    let kept = super::decode_file_bytes(RecordBytes(bytes.as_ref()), &build)?;
     Ok(DecodedSnapshot {
         count: kept.scopes.len(),
         first_key: kept.scopes.first().map(|entry| entry.key),
@@ -233,10 +233,10 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

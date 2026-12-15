@@ -3,16 +3,15 @@ use super::super::super::types::PackDecodeFault;
 use super::super::pack_wire::service::{PackWire as _, PackWireService};
 use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
 use super::service::{OperatorCodec as _, OperatorCodecService, PackRelations};
-use ryo_relations::{CatalogService, catalog::types::Relation};
-use ryo_table::table::types::Count;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ColumnName, ShapeColumn},
-};
+use instrumentation::Off;
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::types::Relation;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 
 #[test]
 fn retains_empty_and_populated_shapes_in_pool_order() {
-    let kit = instrumentation::Off;
+    let kit = Off;
     let wire = PackWireService::new(kit);
     let codec = OperatorCodecService::new(wire.clone(), CatalogService, kit);
     let mut encoded = WireOwnedBytes::default();
@@ -50,7 +49,7 @@ impl PackRelations for ExtraAlias {
 
 #[test]
 fn rejects_an_extra_ordinal_for_an_existing_relation() {
-    let kit = instrumentation::Off;
+    let kit = Off;
     let wire = PackWireService::new(kit);
     let codec = OperatorCodecService::new(wire.clone(), ExtraAlias, kit);
     let mut unread = WireBytes(&[0xff, 0xff, 0x03]);

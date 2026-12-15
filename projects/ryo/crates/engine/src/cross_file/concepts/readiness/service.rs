@@ -1,6 +1,5 @@
 //! Request readiness, withheld checks, path validation, closed plan verification, Decision 22
 //! candidate span placement, and per-file `LocateCache` operations.
-
 use super::interface::ReadinessServicePort;
 use super::types::{
     CachedDiskSource, CutPresence, LocateCache, PerFileLocators, ReadinessRequest, ReadinessVerdict,
@@ -26,31 +25,25 @@ use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
 use crate::scan::types::{FileBytes, RequestPlace};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{FilePath, SourcePath, ToolMessage};
+use ryo_language::{Bytes, FilePath, SourcePath, ToolMessage};
 use ryo_operators::{
     FileBuffers, OperatorCall, OperatorCatalog, OperatorName, OperatorWord, PlanNodeId,
     PreparedProgram,
 };
 use ryo_programs::{BoundEmit, RuleCoverage};
-use ryo_relations::{
-    catalog::interface::Catalog, catalog::interface::RelationsItem as _,
-    catalog::types::FilesystemFile, catalog::types::NameRef, cells::types::FileId,
-    description::types::RelationName, row_writer::types::Missing,
-};
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::Shape,
-        types::{CellKind, CellWord, Count, Offset, RowNumber},
-    },
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
-use ryo_tree::locate::{
-    interface::LocateServicePort as Locate,
-    types::{Line, LineColumn, Place, PlaceBytes},
-};
+use ryo_relations::catalog::interface::{Catalog, RelationsItem as _};
+use ryo_relations::catalog::types::{FilesystemFile, NameRef};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::RelationName;
+use ryo_relations::row_writer::types::Missing;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{ByteSpan, CellKind, CellWord, Count, Offset, RowNumber};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::locate::interface::LocateServicePort as Locate;
+use ryo_tree::locate::types::{Line, LineColumn, Place, PlaceBytes};
 use std::collections::{BTreeSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 impl<L, I> PerFileLocators<L, I>
 where
@@ -125,7 +118,7 @@ where
 
     /// Evicts oldest resident `CachedDiskSource::Bytes` entries until adding `incoming_len`
     /// fits within `on_disk_byte_budget` (or no prior entries remain), then records `loaded`.
-    fn cache_disk_bytes(&mut self, file_id: FileId, loaded: ryo_language::Bytes) {
+    fn cache_disk_bytes(&mut self, file_id: FileId, loaded: Bytes) {
         let incoming_len = <&[u8]>::from(loaded.as_slice()).len();
         let budget = usize::from(self.on_disk_byte_budget);
         let mut total = usize::from(self.on_disk_bytes_total);
@@ -206,9 +199,8 @@ where
         O: CrossFileSource,
     {
         let columns = Shape::as_ref(shape);
-        let absent_span = (u64::from(u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.start))
-            << 32_u32)
-            | u64::from(u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.end));
+        let absent_span = (u64::from(u32::from(ByteSpan::NO_SPAN.start)) << 32_u32)
+            | u64::from(u32::from(ByteSpan::NO_SPAN.end));
         let reader = buffers.as_ref().read(table);
         let row_count = usize::from(reader.rows());
         let subj_idx = usize::try_from(u32::from(emit.subject)).unwrap_or(usize::MAX);
@@ -478,7 +470,7 @@ where
             let frontiers_guard = joined
                 .frontiers
                 .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                .unwrap_or_else(PoisonError::into_inner);
             for req_file in files {
                 let file_id = *req_file.as_ref();
                 let key = FrontierSlotKey {

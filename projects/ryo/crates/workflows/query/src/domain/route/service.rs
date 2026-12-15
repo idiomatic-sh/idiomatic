@@ -1,19 +1,20 @@
 //! Pure overlay merging, deterministic shard weighting and bin packing, and `HostTables` fills.
-
 use super::types::{
     BindingCount, ByteLength, FileIndex, MergedOverlay, OverlayEntry, RequestHosts, RouteFile,
     Shard, ShardBudget, ShardWeight,
 };
 use crate::domain::admit::types::{HostCell, HostRelation};
-use ryo_engine::{FileRefusal, HostTables};
+use crate::domain::route::types::RoutePoint;
+use instrumentation::Instruments;
+use ryo_engine::{FileRefusal, HostTables, HostValue};
 use ryo_language::{FilePath, ToolMessage};
 use ryo_operators::HostedNumber;
-use ryo_relations::{cells::types::FileId, description::types::HostKind, terms::types::Symbol};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::HostKind;
+use ryo_relations::terms::types::Symbol;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, CellWord, ColumnName, ShapeColumn},
-};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, ShapeColumn};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Computes the scheduling weight of one file version:
@@ -128,10 +129,8 @@ impl HostTables for RequestHosts {
     fn columns(
         &self,
         relation: HostedNumber,
-    ) -> Result<
-        impl Iterator<Item = impl ExactSizeIterator<Item = ryo_engine::HostValue<'_>>>,
-        FileRefusal,
-    > {
+    ) -> Result<impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'_>>>, FileRefusal>
+    {
         let idx = usize::try_from(u32::from(relation)).unwrap_or(usize::MAX);
         let Some(table) = self.relations.get(idx) else {
             return Err(FileRefusal::Answer(ToolMessage::from(format!(
@@ -154,15 +153,13 @@ impl HostTables for RequestHosts {
                         CellWord::from(number.0.cast_unsigned())
                     }
                     (Some(HostCell::Text(text)), HostKind::Text) => {
-                        return ryo_engine::HostValue::Text(TextBytes::from(
-                            text.as_ref().as_bytes(),
-                        ));
+                        return HostValue::Text(TextBytes::from(text.as_ref().as_bytes()));
                     }
                     (_, HostKind::File) => CellWord::from(u64::from(u32::from(FileId::NO_FILE))),
                     (_, HostKind::Text) => CellWord::from(u64::from(u32::from(Symbol::NO_SYMBOL))),
                     (_, HostKind::Number) => CellWord::from(0_u64),
                 };
-                ryo_engine::HostValue::Word(word)
+                HostValue::Word(word)
             })
         }))
     }
@@ -176,7 +173,7 @@ pub(crate) struct OverlayMerger<I> {
 
 impl<I> OverlayMerger<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Bind this owner to the caller's measurement adapter.
     pub(crate) const fn new(instruments: I) -> Self {
@@ -190,9 +187,8 @@ where
         given_sources: &[OverlayEntry],
         beside: &[OverlayEntry],
     ) -> MergedOverlay {
-        self.instruments.measure(
-            crate::domain::route::types::RoutePoint::Merge.into(),
-            || merge_overlays(base_paths, given_sources, beside),
-        )
+        self.instruments.measure(RoutePoint::Merge.into(), || {
+            merge_overlays(base_paths, given_sources, beside)
+        })
     }
 }

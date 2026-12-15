@@ -1,6 +1,6 @@
 //! Bind the resident-memory probe, run limit and recorder.
-
 use super::interface::BudgetServicePort;
+use super::service::BudgetService;
 use crate::outbound::memory::interface::MemoryOutboundPort;
 use crate::outbound::memory::types::MemoryBytes;
 use instrumentation::Instruments;
@@ -11,5 +11,5 @@ pub(crate) fn new(
     limit: MemoryBytes,
     kit: impl Instruments,
 ) -> impl BudgetServicePort {
-    super::service::BudgetService::new(memory, limit, kit)
+    BudgetService::new(memory, limit, kit)
 }

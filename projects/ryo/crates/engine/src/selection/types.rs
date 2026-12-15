@@ -1,7 +1,6 @@
 //! Engine construction inputs.
-
 use crate::scan::service::ScanEnv;
-use core::fmt;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 
 /// Policies for evaluating witness programs after filling the required facts.
 #[derive(Debug)]
@@ -49,11 +48,11 @@ where
     pub trees: E::Trees,
 }
 
-impl<E, Pass> fmt::Debug for ScanParts<E, Pass>
+impl<E, Pass> Debug for ScanParts<E, Pass>
 where
     E: ScanEnv,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ScanParts))
             .finish_non_exhaustive()
     }

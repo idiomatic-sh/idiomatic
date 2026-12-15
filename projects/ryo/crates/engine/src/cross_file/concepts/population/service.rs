@@ -2,18 +2,15 @@
 
 //! Per-file `ProjectPopulation` construction, `ClosedPopulations` retention, layout probing,
 //! precollected file slicing, live in-visit `file_rows` reading, and `ProjectTables`.
-
 use super::interface::PopulationServicePort;
 use super::types::{
     CachedPopulation, ClosedPopulationKey, ClosedPopulations, CollectedPopulation, PartSource,
     PopulationBuild, PopulationCatalog, PopulationPart, PrecollectedProviderOutput,
     RelationFileSlice, RuleProjectRelations, VisitContext, VisitDrainTarget, VisitReadRequest,
 };
-use crate::cross_file::concepts::joined::service::checked_file_id;
-use crate::cross_file::concepts::project_collect::service::{
-    ProjectWriterService, SymbolInterner, observe_sorted_entries, pack_whole_table,
-    receipt_matches, release_writers, repository_kind, write_empty_fill,
-};
+use crate::cross_file::concepts::joined::service as joined;
+use crate::cross_file::concepts::project_collect::service as project_collect;
+use crate::cross_file::concepts::project_collect::service::{ProjectWriterService, SymbolInterner};
 use crate::cross_file::concepts::project_collect::types::{
     ProjectRowCollector, ReceiptCheck, RelationWriter,
 };
@@ -30,7 +27,7 @@ use crate::scan::concepts::crossing_origins::types::{
 };
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::types::FileLanguage;
-use core::fmt;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_language::{
@@ -40,24 +37,23 @@ use ryo_language::{
 };
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
-use ryo_relations::{
-    catalog::interface::Catalog,
-    catalog::types::{NameRef, Relation, RelationLookup, RelationNotes, RowScope},
-    cells::types::FileId,
-    description::interface::Description,
-};
-use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, ColumnName, Count, RowCount, RowNumber, ShapeColumn},
-    },
-    table_fill::interface::TableFillServicePort as TableFill,
-    table_write::interface::TableWriteServicePort as _,
-    tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::catalog::types::{NameRef, Relation, RelationLookup, RelationNotes, RowScope};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::interface::Description;
+use ryo_relations::form::interface::ProjectRows;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::pack_tables::interface::PackTablesServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, ColumnName, Count, RowCount, RowNumber, ShapeColumn};
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -178,22 +174,18 @@ impl VisitContext {
 /// per-file scanning through `ProjectTables`.
 pub struct ProjectPopulation<F, I, Sym, P, D>
 where
-    F: ryo_table::tables::interface::TablesServicePort + Send,
+    F: StoreFactory + Send,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
-    P: ryo_relations::form::interface::ProjectRows + Send + Sync,
+    P: ProjectRows + Send + Sync,
 {
     /// Read shared blocks without allocating a new worker.
     pub(crate) stores: Arc<F>,
     /// Per-rule reachability decision (`PerFile` vs `WholeProject`).
     pub(crate) reach: FxHashMap<RuleOrdinal, ProjectReach>,
     /// Relation parts across all per-file-eligible selected layouts.
-    pub(crate) parts: FxHashMap<
-        Relation,
-        PopulationPart<
-            <F::Store as ryo_table::pack_tables::interface::PackTablesServicePort>::Packed,
-        >,
-    >,
+    pub(crate) parts:
+        FxHashMap<Relation, PopulationPart<<F::Store as PackTablesServicePort>::Packed>>,
     /// Frozen symbol dictionary decoding `Symbol` cells stored in precollected packed blocks.
     pub(crate) words: FrozenDictionary,
     /// Present when at least one eligible part reads live notes during file visits.
@@ -208,14 +200,14 @@ where
     pub(crate) instruments: I,
 }
 
-impl<F, I, Sym, P, D> fmt::Debug for ProjectPopulation<F, I, Sym, P, D>
+impl<F, I, Sym, P, D> Debug for ProjectPopulation<F, I, Sym, P, D>
 where
-    F: ryo_table::tables::interface::TablesServicePort + Send,
+    F: StoreFactory + Send,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
-    P: ryo_relations::form::interface::ProjectRows + Send + Sync,
+    P: ProjectRows + Send + Sync,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ProjectPopulation))
             .field(stringify!(reach), &self.reach.len())
             .field(stringify!(parts), &self.parts.len())
@@ -224,13 +216,12 @@ where
     }
 }
 
-impl<F, I, Sym, P, D: ryo_symbols::intern::interface::InternServicePort>
-    ProjectPopulation<F, I, Sym, P, D>
+impl<F, I, Sym, P, D: InternServicePort> ProjectPopulation<F, I, Sym, P, D>
 where
     F: StoreFactory + Send,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
-    P: ryo_relations::form::interface::ProjectRows + Send + Sync,
+    P: ProjectRows + Send + Sync,
 {
     /// Answers whether `rule` may read the project per file (`PerFile`) or only in the cross-file
     /// run (`WholeProject`).
@@ -268,7 +259,7 @@ where
                     req.path.as_ref()
                 )))
             })?;
-        let at_id = checked_file_id(Count::from(at_idx)).map_err(FileRefusal::Table)?;
+        let at_id = joined::checked_file_id(Count::from(at_idx)).map_err(FileRefusal::Table)?;
         let conn = match req.language {
             FileLanguage::Unclaimed => None,
             FileLanguage::Claimed(lang_num) => {
@@ -291,7 +282,7 @@ where
         let base_request = visit.request(&empty_observed);
         let mut entries = ProjectEntries::default();
         engine.file_entries(&base_request, at_id, req.notes, &mut entries);
-        let observed = observe_sorted_entries(req.observe, &mut entries);
+        let observed = project_collect::observe_sorted_entries(req.observe, &mut entries);
         let mut symbols = Symbols::default();
         let mut staged = ProjectFileRows::new();
         match engine.file_rows(
@@ -303,7 +294,7 @@ where
             &mut staged,
         ) {
             Ok(resolved) => {
-                if receipt_matches(&observed, &resolved.observed_entries)
+                if project_collect::receipt_matches(&observed, &resolved.observed_entries)
                     == ReceiptCheck::Mismatched
                 {
                     return Err(FileRefusal::Project(ProjectRefusal::from(
@@ -350,7 +341,7 @@ fn fill_empty_visits<W>(
 {
     for (&idx, &rel) in visit_indices.iter().zip(visit_rels) {
         if let Some(sink) = fills.get_mut(usize::from(idx)) {
-            write_empty_fill(catalog.kinds(rel), sink);
+            project_collect::write_empty_fill(catalog.kinds(rel), sink);
         }
     }
 }
@@ -408,10 +399,8 @@ pub(super) struct PopulationService<L, F, Cat, Desc, Sym, I, P, D> {
     projector: P,
 }
 
-impl<L, F, Cat, Desc, Sym, I, P, D> fmt::Debug
-    for PopulationService<L, F, Cat, Desc, Sym, I, P, D>
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<L, F, Cat, Desc, Sym, I, P, D> Debug for PopulationService<L, F, Cat, Desc, Sym, I, P, D> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(PopulationService))
             .finish_non_exhaustive()
     }
@@ -424,8 +413,8 @@ where
     Cat: Catalog,
     Desc: Description,
     Sym: SymbolTable + Send + Sync,
-    P: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    P: ProjectRows + Send + Sync + Clone,
+    D: InternServicePort<Instruments = I>,
     I: Instruments + Clone,
 {
     /// Shares the coordinator's inputs and binds the project writer once.
@@ -498,7 +487,7 @@ where
         }
         Some(VisitContext {
             root: inputs.root.clone(),
-            repository: repository_kind(inputs),
+            repository: project_collect::repository_kind(inputs),
             search_scope: inputs.scope.clone(),
             given_inventory: inputs.given_inventory.clone(),
             files: inputs.inventory.to_vec(),
@@ -578,7 +567,9 @@ where
                 );
             }
             let sub_table = sub_writer.finish();
-            let Ok(packed) = pack_whole_table(store, &sub_table, Count::from(kinds.len())) else {
+            let Ok(packed) =
+                project_collect::pack_whole_table(store, &sub_table, Count::from(kinds.len()))
+            else {
                 store.release(sub_table);
                 store.release(table);
                 return None;
@@ -606,7 +597,7 @@ where
             .enter(CrossFilePoint::PopulationEntries.into());
         let probe_read = ProjectToRead {
             root: inputs.root,
-            repository: repository_kind(inputs),
+            repository: project_collect::repository_kind(inputs),
             search_scope: inputs.scope,
             given_inventory: inputs.given_inventory,
             observed_entries: &ObservedEntries::default(),
@@ -633,7 +624,7 @@ where
             .sources
             .instruments
             .enter(CrossFilePoint::PopulationObserve.into());
-        let observed = observe_sorted_entries(inputs.observe, &mut entries);
+        let observed = project_collect::observe_sorted_entries(inputs.observe, &mut entries);
         drop(entries);
         self.sources.instruments.leave(obs_start, &[]);
 
@@ -654,7 +645,7 @@ where
         drop(empty_notes);
         let collected = match answer_res {
             Ok(answer)
-                if receipt_matches(&observed, &answer.observed_entries)
+                if project_collect::receipt_matches(&observed, &answer.observed_entries)
                     == ReceiptCheck::Matches
                     && answer.refused.is_empty() =>
             {
@@ -728,20 +719,20 @@ where
             .is_err()
             || !partials.is_empty()
         {
-            release_writers(store, &mut writers, kept);
+            project_collect::release_writers(store, &mut writers, kept);
             return None;
         }
 
         let mut sliced = Vec::with_capacity(kept.len());
         for &rel in kept {
             let Some(entry) = writers.remove(&rel) else {
-                release_writers(store, &mut writers, kept);
+                project_collect::release_writers(store, &mut writers, kept);
                 return None;
             };
             let table = entry.writer.finish();
             let Some(blocks) = self.slice_table_by_file(store, rel, entry.kinds, table, &all_paths)
             else {
-                release_writers(store, &mut writers, kept);
+                project_collect::release_writers(store, &mut writers, kept);
                 return None;
             };
             sliced.push(RelationFileSlice {
@@ -831,8 +822,8 @@ where
     Cat: Catalog,
     Desc: Description,
     Sym: SymbolTable + Send + Sync,
-    P: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    P: ProjectRows + Send + Sync + Clone,
+    D: InternServicePort<Instruments = I>,
     I: Instruments + Clone,
 {
     type Instruments = I;
@@ -978,13 +969,12 @@ where
     }
 }
 
-impl<F, I, Sym, P, D: ryo_symbols::intern::interface::InternServicePort> ProjectTables<I>
-    for ProjectPopulation<F, I, Sym, P, D>
+impl<F, I, Sym, P, D: InternServicePort> ProjectTables<I> for ProjectPopulation<F, I, Sym, P, D>
 where
     F: StoreFactory + Send,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
-    P: ryo_relations::form::interface::ProjectRows + Send + Sync,
+    P: ProjectRows + Send + Sync,
 {
     fn reads_in_visit(&self) -> NoteRequest {
         if self.visit.is_some() {
@@ -1078,7 +1068,7 @@ where
                     visit_rels.push(rel);
                 }
                 None => {
-                    write_empty_fill(self.catalog.kinds(rel), sink);
+                    project_collect::write_empty_fill(self.catalog.kinds(rel), sink);
                 }
             }
         }

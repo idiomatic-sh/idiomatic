@@ -1,10 +1,8 @@
 //! Unit tests for pure cached answer framing and deterministic key derivation.
-
 use super::constants::CODEC_HEADER;
 use super::errors::AnswerCodecError;
-use super::service::{
-    decode_payload, derive_file_key, derive_scope_key, digest_bytes, encode_payload,
-};
+use super::service;
+use super::service::{ScopeHasher, derive_scope_key};
 use super::types::{
     ContentDigest, DiscriminantTag, EncodedSlice, ExecutableFlagTag, FileKeySeed, FileModeBits,
     ReadStateTag, ScopeKeySeed, ScopeLanguageSeed, ScopePayload, SeedText, UnreadRecord,
@@ -14,6 +12,7 @@ use crate::domain::decode::types::{
     Cell, CellNode, CellNumber, CellSymbol, EmittedColumn, EmittedRow, NodeFile, RowKey,
     SkipReason, Skipped, Slot, Unknown, UnknownExplanation,
 };
+use instrumentation::Off;
 use ryo_language::{EntryObservation, FilePath, ObservedEntryState};
 use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_relations::cells::types::NodeId;
@@ -94,15 +93,15 @@ fn round_trips_complete_scope_payload() {
         ],
     };
 
-    let bytes = encode_payload(&payload);
-    let decoded = decode_payload(EncodedSlice(&bytes.0));
+    let bytes = service::encode_payload(&payload);
+    let decoded = service::decode_payload(EncodedSlice(&bytes.0));
     assert_eq!(decoded, Ok(payload), "payload must round-trip identically");
 
     // Trailing leftover bytes must be rejected.
     let mut with_trailing = bytes.0.clone();
     with_trailing.push(0_u8);
     assert_eq!(
-        decode_payload(EncodedSlice(&with_trailing)),
+        service::decode_payload(EncodedSlice(&with_trailing)),
         Err(AnswerCodecError::TrailingBytes),
         "trailing bytes after final field must be rejected"
     );
@@ -111,7 +110,7 @@ fn round_trips_complete_scope_payload() {
     let mut bad_magic = bytes.0.clone();
     bad_magic[0] = b'X';
     assert_eq!(
-        decode_payload(EncodedSlice(&bad_magic)),
+        service::decode_payload(EncodedSlice(&bad_magic)),
         Err(AnswerCodecError::InvalidHeader),
         "wrong magic header must be rejected"
     );
@@ -121,7 +120,7 @@ fn round_trips_complete_scope_payload() {
     bad_revision[CODEC_HEADER.len() - 1_usize] =
         CODEC_HEADER[CODEC_HEADER.len() - 1_usize].wrapping_add(1_u8);
     assert_eq!(
-        decode_payload(EncodedSlice(&bad_revision)),
+        service::decode_payload(EncodedSlice(&bad_revision)),
         Err(AnswerCodecError::InvalidHeader),
         "mismatched header revision byte must be rejected"
     );
@@ -130,7 +129,7 @@ fn round_trips_complete_scope_payload() {
 #[test]
 fn rejects_truncated_invalid_tag_invalid_utf8_and_invalid_rule_id() {
     assert_eq!(
-        decode_payload(EncodedSlice(&[])),
+        service::decode_payload(EncodedSlice(&[])),
         Err(AnswerCodecError::Truncated),
         "empty buffer is truncated"
     );
@@ -145,7 +144,7 @@ fn rejects_truncated_invalid_tag_invalid_utf8_and_invalid_rule_id() {
     bad_tag.push(99_u8);
     assert!(
         matches!(
-            decode_payload(EncodedSlice(&bad_tag)),
+            service::decode_payload(EncodedSlice(&bad_tag)),
             Err(AnswerCodecError::InvalidTag {
                 tag: DiscriminantTag(99_u8)
             })
@@ -160,7 +159,7 @@ fn rejects_truncated_invalid_tag_invalid_utf8_and_invalid_rule_id() {
     bad_utf8.extend_from_slice(&[0xff_u8, 0xfe_u8]);
     assert!(
         matches!(
-            decode_payload(EncodedSlice(&bad_utf8)),
+            service::decode_payload(EncodedSlice(&bad_utf8)),
             Err(AnswerCodecError::InvalidUtf8)
         ),
         "invalid UTF-8 must return AnswerCodecError::InvalidUtf8"
@@ -172,7 +171,7 @@ fn rejects_truncated_invalid_tag_invalid_utf8_and_invalid_rule_id() {
     bad_rule.extend_from_slice(&0_u64.to_le_bytes());
     assert!(
         matches!(
-            decode_payload(EncodedSlice(&bad_rule)),
+            service::decode_payload(EncodedSlice(&bad_rule)),
             Err(AnswerCodecError::InvalidRuleId)
         ),
         "blank rule id must return AnswerCodecError::InvalidRuleId"
@@ -186,10 +185,10 @@ fn scope_and_file_keys_change_on_single_byte_mode_state_hosted_or_project_edit()
         mode: FileModeBits::from(0o644_u32),
         executable: ExecutableFlagTag::from(0_u8),
         read_state: ReadStateTag::from(0_u8),
-        content: digest_bytes(EncodedSlice(b"hello")),
+        content: service::digest_bytes(EncodedSlice(b"hello")),
     };
     let edited_file = FileKeySeed {
-        content: digest_bytes(EncodedSlice(b"hello!")),
+        content: service::digest_bytes(EncodedSlice(b"hello!")),
         ..base_file.clone()
     };
     let mode_file = FileKeySeed {
@@ -207,18 +206,18 @@ fn scope_and_file_keys_change_on_single_byte_mode_state_hosted_or_project_edit()
     };
 
     assert_ne!(
-        derive_file_key(&base_file),
-        derive_file_key(&edited_file),
+        service::derive_file_key(&base_file),
+        service::derive_file_key(&edited_file),
         "content edit must change file key"
     );
     assert_ne!(
-        derive_file_key(&base_file),
-        derive_file_key(&mode_file),
+        service::derive_file_key(&base_file),
+        service::derive_file_key(&mode_file),
         "permission edit must change file key"
     );
     assert_ne!(
-        derive_file_key(&missing_file),
-        derive_file_key(&too_large_file),
+        service::derive_file_key(&missing_file),
+        service::derive_file_key(&too_large_file),
         "distinct read-failure kinds must produce distinct file keys"
     );
 
@@ -232,8 +231,8 @@ fn scope_and_file_keys_change_on_single_byte_mode_state_hosted_or_project_edit()
         root: SeedText::from("/repo"),
         rules: Vec::new(),
         globs: vec![SeedText::from("**/*")],
-        hosted: vec![digest_bytes(EncodedSlice(b"owners:alice"))],
-        project_digest: digest_bytes(EncodedSlice(b"project-a")),
+        hosted: vec![service::digest_bytes(EncodedSlice(b"owners:alice"))],
+        project_digest: service::digest_bytes(EncodedSlice(b"project-a")),
         files: vec![base_file],
     };
     let seed_b = ScopeKeySeed {
@@ -241,15 +240,15 @@ fn scope_and_file_keys_change_on_single_byte_mode_state_hosted_or_project_edit()
         ..seed_a.clone()
     };
     let seed_hosted = ScopeKeySeed {
-        hosted: vec![digest_bytes(EncodedSlice(b"owners:bob"))],
+        hosted: vec![service::digest_bytes(EncodedSlice(b"owners:bob"))],
         ..seed_a.clone()
     };
     let seed_project = ScopeKeySeed {
         project_digest: ContentDigest([0xAA_u8; 32]),
         ..seed_a.clone()
     };
-    let key_a = super::service::ScopeHasher::new(instrumentation::Off).derive_scope_key(&seed_a);
-    let file_key_a = derive_file_key(&seed_a.files[0]);
+    let key_a = ScopeHasher::new(Off).derive_scope_key(&seed_a);
+    let file_key_a = service::derive_file_key(&seed_a.files[0]);
     assert_eq!(
         file_key_a.0,
         [

@@ -1,6 +1,5 @@
 //! Work-group planning across requests, host/fact binding, inventory numbering, and per-entry
 //! input framing for cross-file evaluation.
-
 use super::interface::FramingServicePort;
 use super::types::{
     BoundRequestFacts, CacheAdmission, FactBindInput, FileSource, FrameEntryInput, FramedEval,
@@ -8,47 +7,44 @@ use super::types::{
     ShardTableCache, WorkEntry, WorkGroupKey, WorkPlan,
 };
 use crate::cross_file::concepts::joined::interface::JoinedServicePort;
-use crate::cross_file::concepts::joined::service::{build_inventory_table, build_joined_frontiers};
+use crate::cross_file::concepts::joined::service as joined;
 use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
 use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
-use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
-
 use crate::cross_file::concepts::last_reader::types::ReaderItem;
 use crate::cross_file::concepts::population::types::ProjectPopulationSlot;
-
+use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
 use crate::cross_file::concepts::repeats::types::{
     CarriedMemoTable, HostedMemoTable, ProjectMemoTable,
 };
 use crate::cross_file::constants::{MAX_SHARD_CACHED_CELLS, MAX_SHARD_CACHED_TABLES};
 use crate::cross_file::types::{CrossFileCount, CrossFilePoint, CrossFileRun, RequestFile};
 use crate::scan::concepts::file_relations::interface::HostTables;
+use crate::scan::concepts::file_relations::service::HostWords;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::ScanBinding;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{FilePath, SourcePath};
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{FileBuffers, HostedNumber, PlanNodeId, RelationInput, RuleOrdinal};
+use ryo_operators::{
+    FileBuffers, HostedNumber, InputNumber, OperatorFault, PlanNodeId, RelationInput, RuleOrdinal,
+};
 use ryo_plan::partition::types::RuleCut;
 use ryo_programs::{BoundEmit, Programs};
-use ryo_relations::{
-    catalog::interface::Catalog,
-    catalog::interface::RelationsItem as _,
-    catalog::types::{FilesystemFile, NameRef, Relation, RelationLookup, RowScope},
-    cells::types::FileId,
-};
+use ryo_relations::catalog::interface::{Catalog, RelationsItem as _};
+use ryo_relations::catalog::types::{FilesystemFile, NameRef, Relation, RelationLookup, RowScope};
+use ryo_relations::cells::types::FileId;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::ColumnNumber,
-        types::{CellKind, CellWord, Count, RowNumber},
-    },
-    table_columns::interface::TableColumnsServicePort as _,
-    table_fill::interface::TableFillServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::fill_writer::interface::FillWriterServicePort;
+use ryo_table::pack_tables::interface::PackTablesServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, Count, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_fill::interface::TableFillServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -99,7 +95,7 @@ fn bound_emit_for_rule(programs: &Programs, rule: RuleOrdinal) -> BoundEmit {
     let emit = ryo_programs::program_emit(programs, rule);
     let node = PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(u32::MAX));
     let shape = ryo_operators::prepare::service::shape(plan, node);
-    let cols = ryo_table::table::schema::Shape::as_ref(shape);
+    let cols = Shape::as_ref(shape);
     let mut keys = Vec::with_capacity(emit.key.len());
     for key_name in &emit.key {
         if let Some(pos) = cols.iter().position(|col| col.name == *key_name) {
@@ -155,7 +151,7 @@ fn filter_skipped_files<'a>(
 
 /// Remaps `CellKind::File` cells in a bound host table using `inv_numbers` and releases `raw_table`.
 fn remap_host_file_columns<S>(
-    shape: &ryo_table::table::schema::Shape,
+    shape: &Shape,
     prepared: &S::Prepared,
     raw_table: S::Table,
     inv_numbers: &[FileId],
@@ -164,7 +160,7 @@ fn remap_host_file_columns<S>(
 where
     S: Tables,
 {
-    let cols = ryo_table::table::schema::Shape::as_ref(shape);
+    let cols = Shape::as_ref(shape);
     if inv_numbers.is_empty() || !cols.iter().any(|col| col.kind == CellKind::File) {
         return Ok(raw_table);
     }
@@ -195,8 +191,7 @@ where
     }
     buffers.writes().release(raw_table);
     let remapped_validated =
-        ryo_table::fill_writer::interface::FillWriterServicePort::filled(remapped_filler)
-            .map_err(FileRefusal::Table)?;
+        FillWriterServicePort::filled(remapped_filler).map_err(FileRefusal::Table)?;
     Ok(buffers.as_ref().bound(&remapped_validated))
 }
 
@@ -253,7 +248,7 @@ where
 
 /// Collects joined frontier tables in sorted `InputNumber` order for repeat memo comparison.
 fn collect_carried_for_memo<S>(
-    frontiers: &FxHashMap<ryo_operators::InputNumber, S::Table>,
+    frontiers: &FxHashMap<InputNumber, S::Table>,
 ) -> Vec<CarriedMemoTable<S::Table>>
 where
     S: Tables,
@@ -273,7 +268,7 @@ where
 /// carried nodes, and returns their `PlanNodeId` set.
 fn seed_carried_frontiers<S>(
     cut: &RuleCut,
-    frontiers: &FxHashMap<ryo_operators::InputNumber, S::Table>,
+    frontiers: &FxHashMap<InputNumber, S::Table>,
     buffers: &mut FileBuffers<S>,
 ) -> FxHashSet<PlanNodeId>
 where
@@ -285,7 +280,7 @@ where
             let node =
                 PlanNodeId::from(u32::try_from(usize::from(crossing.step)).unwrap_or(u32::MAX));
             let _ins = carried_nodes.insert(node);
-            if let Some(table) = frontiers.get(&ryo_operators::InputNumber::from(cross_idx)) {
+            if let Some(table) = frontiers.get(&InputNumber::from(cross_idx)) {
                 ryo_operators::run::service::seed(buffers, node, table.clone());
             }
         }
@@ -304,7 +299,7 @@ pub(super) struct FramingService<Cat, J, Validation, Readers, I, D> {
     /// Joined project table materialization sub-service.
     joined: J,
     /// Resolve host text in the evaluation dictionary.
-    hosts: crate::scan::concepts::file_relations::service::HostWords<D>,
+    hosts: HostWords<D>,
     /// Readiness and closed-plan validation sub-service.
     readiness: Validation,
     /// Last-reader reference counting sub-service.
@@ -313,7 +308,7 @@ pub(super) struct FramingService<Cat, J, Validation, Readers, I, D> {
     instruments: I,
 }
 
-impl<Cat, J, Validation, Readers, I, D: ryo_symbols::intern::interface::InternServicePort>
+impl<Cat, J, Validation, Readers, I, D: InternServicePort>
     FramingService<Cat, J, Validation, Readers, I, D>
 where
     Cat: Catalog,
@@ -334,7 +329,7 @@ where
         Self {
             catalog,
             joined,
-            hosts: crate::scan::concepts::file_relations::service::HostWords(dictionaries),
+            hosts: HostWords(dictionaries),
             readiness,
             last_reader,
             instruments,
@@ -381,8 +376,8 @@ where
     }
 }
 
-impl<Cat, J, Validation, Readers, I, D: ryo_symbols::intern::interface::InternServicePort>
-    FramingServicePort<I> for FramingService<Cat, J, Validation, Readers, I, D>
+impl<Cat, J, Validation, Readers, I, D: InternServicePort> FramingServicePort<I>
+    for FramingService<Cat, J, Validation, Readers, I, D>
 where
     Cat: Catalog + Send + Sync,
     J: JoinedServicePort,
@@ -548,15 +543,11 @@ where
             let table_idx = usize::try_from(u32::from(source.table)).unwrap_or(usize::MAX);
             let Some(host) = req.hosted_suppliers.get(supplier_idx) else {
                 self.instruments.leave(start, &[]);
-                return Err(FileRefusal::Operator(
-                    ryo_operators::OperatorFault::MissingInput,
-                ));
+                return Err(FileRefusal::Operator(OperatorFault::MissingInput));
             };
             let Some(shape) = host.shapes().get(table_idx) else {
                 self.instruments.leave(start, &[]);
-                return Err(FileRefusal::Operator(
-                    ryo_operators::OperatorFault::MissingInput,
-                ));
+                return Err(FileRefusal::Operator(OperatorFault::MissingInput));
             };
             let prepared = buffers.writes().prepare(shape);
             let mut filler = buffers.writes().write_filled(&prepared);
@@ -567,14 +558,13 @@ where
                 self.instruments.leave(start, &[]);
                 return Err(err);
             }
-            let validated =
-                match ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler) {
-                    Ok(filled_table) => filled_table,
-                    Err(err) => {
-                        self.instruments.leave(start, &[]);
-                        return Err(FileRefusal::Table(err));
-                    }
-                };
+            let validated = match FillWriterServicePort::filled(filler) {
+                Ok(filled_table) => filled_table,
+                Err(err) => {
+                    self.instruments.leave(start, &[]);
+                    return Err(FileRefusal::Table(err));
+                }
+            };
             let raw_table = buffers.as_ref().bound(&validated);
             let table = match remap_host_file_columns(
                 shape,
@@ -626,7 +616,7 @@ where
                 continue;
             }
             if base.name.as_ref() == fs_name {
-                let inv_table = build_inventory_table(
+                let inv_table = joined::build_inventory_table(
                     input.admitted_files,
                     input.missing_ids,
                     input.inventory_state,
@@ -661,10 +651,7 @@ where
                         words,
                         buffers,
                     )?;
-                    let packed = ryo_table::pack_tables::interface::PackTablesServicePort::packed(
-                        buffers.as_ref(),
-                        packed,
-                    );
+                    let packed = PackTablesServicePort::packed(buffers.as_ref(), packed);
                     let cells = Count::from(
                         usize::from(packed.rows())
                             .saturating_mul(usize::from(packed.width()).max(1_usize)),
@@ -730,7 +717,7 @@ where
         let frontiers = match input.cut {
             RuleCut::Split(split_cut) => {
                 let file_ids: Vec<FileId> = accepted.iter().map(AsRef::as_ref).copied().collect();
-                build_joined_frontiers(
+                joined::build_joined_frontiers(
                     split_cut,
                     &file_ids,
                     input.entry.binding,

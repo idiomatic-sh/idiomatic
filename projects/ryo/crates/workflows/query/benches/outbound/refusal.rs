@@ -1,10 +1,8 @@
 //! Replay the `refusal` outbound port adapter across all four corpora.
-
-use crate::outbound::corpus::memory::{
-    CorpusFixture, expected_lines, load_corpus, make_query, matches_rows,
-};
+use crate::outbound::corpus::memory;
+use crate::outbound::corpus::memory::CorpusFixture;
 use instrumentation::Instruments;
-use ryo_query::outbound::refusal::factory::unspanned as unspanned_refusal;
+use ryo_query::outbound::refusal::factory as refusal_factory;
 use ryo_query::outbound::refusal::interface::RefusalOutboundPort as _;
 use ryo_query::outbound::refusal::types::Refusal;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -37,8 +35,8 @@ where
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.refusal\t")?;
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.refusal\t")?;
         Ok(Preparation {
             prepared: RefusalState { fixture, kit },
             expected,
@@ -46,13 +44,13 @@ where
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let adapter = unspanned_refusal(state.kit.clone());
+        let adapter = refusal_factory::unspanned(state.kit.clone());
         let first_text = state
             .fixture
             .rules
             .last()
             .map_or("???", |rule| rule.query.as_str());
-        let refusal = adapter.refusal(&make_query(first_text), &[]);
+        let refusal = adapter.refusal(&memory::make_query(first_text), &[]);
         Ok(vec![format!(
             "query.refusal\tunspanned={}",
             matches!(refusal, Refusal::Unspanned)
@@ -64,7 +62,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "query.refusal summary", expected, &rows),
+            Ok(rows) => memory::matches_rows(checks, "query.refusal summary", expected, &rows),
             Err(err) => checks.check("query.refusal summary", Err(err)),
         }
     }

@@ -1,5 +1,4 @@
 //! Per-file lend completeness, field refresh, group partitioning, and position-word projection helpers.
-
 use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_inputs::types::WordSlice;
@@ -8,18 +7,18 @@ use crate::scan::concepts::screening_pass::types::{
     FieldVocabulary, FileLend, LendState, WordProjectionMode,
 };
 use crate::scan::concepts::upfront_fill::types::GroupRuleEntry;
-use crate::scan::types::ScanFile;
+use crate::scan::types::{ScanFile, ScanPoint};
 use crate::screen::concepts::screen_plan::interface::ScreenPlan as _;
 use crate::screen::concepts::word_demand::interface::WordDemand as _;
 use crate::screen::types::{
     Completeness, NonAsciiBareWord, ParseRecovery, ProjectionCoverage, Verdict,
 };
+use instrumentation::Instruments;
 use ryo_language::{NameText, SyntaxCompleteness};
 use ryo_programs::TreeNeed;
-use ryo_symbols::{
-    intern::types::Dictionary,
-    lookup::types::{TextBytes, TextId},
-};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeMap;
@@ -203,7 +202,7 @@ pub(crate) struct FileEntryGrouper<I> {
 
 impl<I> FileEntryGrouper<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Bind the recorder when the scan service is built.
     pub(crate) const fn new(instruments: I) -> Self {
@@ -216,10 +215,10 @@ where
         shared: &FrozenScan<'_, H>,
         file: &ScanFile<'_, P, O>,
     ) -> BTreeMap<GroupKey, Vec<GroupRuleEntry>> {
-        self.instruments.measure(
-            crate::scan::types::ScanPoint::ScanGroupEntries.into(),
-            || group_entries_for_file(shared, file),
-        )
+        self.instruments
+            .measure(ScanPoint::ScanGroupEntries.into(), || {
+                group_entries_for_file(shared, file)
+            })
     }
 }
 
@@ -229,7 +228,7 @@ pub(crate) struct FieldWords<D> {
     /// Worker vocabulary.
     dictionaries: D,
 }
-impl<D: ryo_symbols::intern::interface::InternServicePort> FieldWords<D> {
+impl<D: InternServicePort> FieldWords<D> {
     /// Install the selected dictionary operations once.
     pub(crate) fn new(dictionaries: D) -> Self {
         Self { dictionaries }

@@ -1,18 +1,19 @@
 //! Declaration resolution with explicit and linked schemas.
-
 use super::interface::ValidationLanguagesServicePort;
+use instrumentation::Off;
 use ryo_language::{
     AbsenceCause, Bytes, Coverage, Expansions, FileColumn, FileId, FileRelation, KindBits,
-    LanguageBuild, LanguageConnection, ManifestName, NameRef, NumberedFile, NumberedReader,
-    ObservedEntries, OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole,
-    ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectUse,
-    Recognition, Relation, Resolved, SkippedDirectory, SourcePath, SourceWords, Symbols,
-    TextCarriage, UnknownName, VisitRequest, WalkEngine, WalkError, WalkVocabulary,
+    LanguageBuild, LanguageConnection, LanguagePortService, Languages, ManifestName, NameRef,
+    NumberedFile, NumberedReader, ObservedEntries, OptionalCapability, ParseConfigurationIdentity,
+    PerFileSupport, PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
+    ProjectRequest, ProjectUse, Recognition, Relation, RenderSupport, Resolved, SkippedDirectory,
+    SourcePath, SourceWords, Symbols, TextCarriage, UnknownName, VisitRequest, WalkEngine,
+    WalkError, WalkVocabulary,
 };
-use ryo_language::{LanguagePortService, Languages};
 use ryo_relations::description::types::{
     KindVocabularies, KindVocabulary, LanguageName, RelationName,
 };
+use ryo_ryoql::NamedRelationSchema;
 use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 use std::sync::LazyLock;
 
@@ -59,8 +60,8 @@ impl WalkEngine for DeclaringWalk {
     fn recognizes(&self, _: SourcePath<'_>) -> Recognition {
         Recognition::Declines
     }
-    fn render_support(&self) -> ryo_language::RenderSupport {
-        ryo_language::RenderSupport::Unsupported
+    fn render_support(&self) -> RenderSupport {
+        RenderSupport::Unsupported
     }
     fn skips(&self) -> &'static [SkippedDirectory] {
         &[]
@@ -87,8 +88,8 @@ impl ProjectEngine for StubProject {
     fn coverage(&self, _: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoManifests)
     }
-    fn per_file_support(&self) -> ryo_language::PerFileSupport {
-        ryo_language::PerFileSupport::Unsupported
+    fn per_file_support(&self) -> PerFileSupport {
+        PerFileSupport::Unsupported
     }
 
     fn per_file_relations(&self) -> &'static [Relation] {
@@ -149,11 +150,8 @@ pub(crate) fn file_rel(name: &'static str, columns: &'static [FileColumn]) -> Fi
     }
 }
 
-pub(crate) fn named_schema(
-    name: &str,
-    cols: &[(&str, CellKind)],
-) -> ryo_ryoql::NamedRelationSchema {
-    ryo_ryoql::NamedRelationSchema {
+pub(crate) fn named_schema(name: &str, cols: &[(&str, CellKind)]) -> NamedRelationSchema {
+    NamedRelationSchema {
         name: RelationName::from(name.to_owned()),
         columns: cols
             .iter()
@@ -204,8 +202,8 @@ fn merge_named_declarations_preserves_order_kinds_and_first_match() {
         connection_declaring("beta", &*BETA_DECLS),
     ]);
     check(&super::factory::new(
-        LanguagePortService::new(languages, instrumentation::Off),
-        instrumentation::Off,
+        LanguagePortService::new(languages, Off),
+        Off,
     ));
 }
 

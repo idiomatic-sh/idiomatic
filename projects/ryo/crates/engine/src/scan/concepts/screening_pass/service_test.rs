@@ -1,15 +1,14 @@
 //! Unit tests for `ScreeningPassService`, lend completeness, projections, and lazy checks views.
-
 use super::interface::{ScreeningPassServicePort, ScreeningViews};
 use super::types::{
     FieldVocabulary, FileLend, GroupViewInputs, LazyScreenHandles, LentWalk, ScreenedFile,
     ScreenedRule, WordProjectionMode,
 };
+use crate::HostValue;
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords, RowKeeping};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
-use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::crossing_origins::types::{
-    FileTablesRequest, ProjectFileRead, WitnessAvailability,
+    CrossingRegistry, FileTablesRequest, ProjectFileRead, WitnessAvailability,
 };
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::fact_access::types::NoFactSource;
@@ -21,10 +20,12 @@ use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, WordTranslationCache,
 };
 use crate::scan::concepts::file_visit::interface::FileVisitServicePort as _;
-
-use crate::scan::concepts::file_visit::types::{GroupWorkerState, PreparedGroup, ScanScratch};
+use crate::scan::concepts::file_visit::types::{
+    FilePreparation, GroupWorkerState, PreparedGroup, ReleaseSchedule, ScanScratch,
+    UpfrontRelationIndex,
+};
 use crate::scan::concepts::outcomes::types::BindingPlace;
-use crate::scan::concepts::word_projection::service::lend_completeness;
+use crate::scan::concepts::word_projection::service as word_projection;
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
@@ -34,48 +35,47 @@ use crate::scan::types::{
 };
 use crate::screen::interface::{ScreenFile, ScreenServicePort as Screen};
 use crate::screen::types::{
-    Facts, ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict,
+    Facts, NonAsciiBareWord, ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use crate::selection::types::ScreeningPassInputs;
-use instrumentation::Off;
+use instrumentation::{Instruments, Off};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{
-    ByteSlice, Bytes, Demand, FactAnswer, FactSource, FileCompleteness, FilePath, FileProject,
-    FileRows, FillCompleteness, FillExtent, LanguageNaming, NamedRequest, NoteRequest,
-    NumberedFile, ObservedEntries, ObservedEntryState, ProjectSearchScope, RenderOutcome,
-    RenderRequest, RootPath, SourcePath, SymbolTableService, Symbols, SyntaxCompleteness,
-    WalkError,
+    ByteSlice, Bytes, Demand, FactAnswer, FactSource, FieldNames, FileCompleteness, FilePath,
+    FileProject, FileRows, FillCompleteness, FillExtent, LanguageNaming, LanguageNumber, NameText,
+    NamedRequest, NoteRequest, NumberedFile, ObservedEntries, ObservedEntryState,
+    ProjectSearchScope, RenderOutcome, RenderRequest, RootPath, SourcePath, Symbol,
+    SymbolTable as _, SymbolTableService, Symbols, SyntaxCompleteness, WalkError,
 };
-use ryo_operators::{HostedNumber, PreparedProgram, RuleOrdinal};
-use ryo_plan::{
-    lower::types::{BindingNumber, BindingSlice},
-    partition::types::RuleCut,
-};
+use ryo_operators::{FileBuffers, HostedNumber, PreparedProgram, RuleOrdinal};
+use ryo_plan::lower::types::{BindingNumber, BindingSlice, StepNodes};
+use ryo_plan::partition::types::RuleCut;
+use ryo_programs::bind::interface::BindServicePort;
 use ryo_programs::{
     BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, InputSource, Programs, RuleReads,
-    bind::interface::BindServicePort,
 };
-use ryo_relations::{
-    CatalogService, TermsService, catalog::interface::Catalog as _, catalog::types::Relation,
-    cells::types::FileId, description::types::LanguageName,
-};
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::LanguageName;
+use ryo_relations::{CatalogService, TermsService};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
-use ryo_tree::trees::interface::TreesServicePort as _;
-
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, Count, RowCount},
-    },
-    table_fill::interface::TableFillServicePort as TableFill,
-    tables::{interface::TablesServicePort as _, types::WorkerShare},
-};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, Count, RowCount};
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use ryo_tree::tree_read::types::{FileColumns, FileSummary, Presence};
+use ryo_tree::trees::interface::TreesServicePort;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::iter::Empty;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -87,16 +87,14 @@ impl HostTables for TestHost {
     fn columns(
         &self,
         _: HostedNumber,
-    ) -> Result<
-        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
-        FileRefusal,
-    > {
-        Ok(std::iter::empty::<std::iter::Empty<crate::HostValue<'_>>>())
+    ) -> Result<impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'_>>>, FileRefusal>
+    {
+        Ok(std::iter::empty::<Empty<HostValue<'_>>>())
     }
 }
 
 struct TestProject;
-impl<K: instrumentation::Instruments> ProjectTables<K> for TestProject {
+impl<K: Instruments> ProjectTables<K> for TestProject {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
@@ -171,7 +169,7 @@ impl BindServicePort for StubBind {
             .collect();
         ryo_programs::bound_programs(
             PreparedProgram::default(),
-            ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
+            StepNodes::from(BTreeMap::new()),
             Vec::new(),
             entries,
         )
@@ -261,13 +259,7 @@ impl FactSource for LazyCheckFacts {
     ) -> Vec<Result<FileRows, WalkError>> {
         Vec::new()
     }
-    fn notes(
-        &mut self,
-        _: &ryo_tree::tree_read::types::FileColumns,
-        _: ByteSlice<'_>,
-        _: &mut Bytes,
-    ) {
-    }
+    fn notes(&mut self, _: &FileColumns, _: ByteSlice<'_>, _: &mut Bytes) {}
     fn render(
         &mut self,
         _: RenderRequest<'_>,
@@ -283,7 +275,7 @@ fn make_lazy_check_group_and_worker(
 ) -> (PreparedGroup, GroupWorkerState<Store>) {
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
+        StepNodes::from(BTreeMap::new()),
         vec![InputSource::Filled(rel)],
         Vec::new(),
     );
@@ -303,15 +295,13 @@ fn make_lazy_check_group_and_worker(
         refusals: FxHashMap::default(),
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
-        upfront_index: crate::scan::concepts::file_visit::types::UpfrontRelationIndex::default(),
-        release_schedule: crate::scan::concepts::file_visit::types::ReleaseSchedule::default(),
+        upfront_index: UpfrontRelationIndex::default(),
+        release_schedule: ReleaseSchedule::default(),
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
     };
     let worker_group = GroupWorkerState::<Store> {
-        buffers: ryo_operators::FileBuffers::from(
-            factory.worker(WorkerShare(Count::from(1_usize))),
-        ),
+        buffers: FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize)))),
         dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
         file_word_cache: WordTranslationCache::default(),
@@ -320,7 +310,7 @@ fn make_lazy_check_group_and_worker(
             .reserved_words(CellWord::from(0_u64)),
         answer_words: AnswerWords::new(),
         screen_scratch: ScreenScratch::default(),
-        lines_interned: ryo_tree::tree_read::types::Presence::Absent,
+        lines_interned: Presence::Absent,
     };
     (group, worker_group)
 }
@@ -337,22 +327,15 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let (group, mut worker_group) = make_lazy_check_group_and_worker(rel, &factory);
     let hosted = BTreeMap::new();
-    let tree = ryo_tree::trees::interface::TreesServicePort::empty(
-        &crate::scan::service_test::fake_store::trees(Off),
-    );
-    let empty_tree = ryo_tree::trees::interface::TreesServicePort::empty(
-        &crate::scan::service_test::fake_store::trees(Off),
-    );
+    let tree = TreesServicePort::empty(&crate::scan::service_test::fake_store::trees(Off));
+    let empty_tree = TreesServicePort::empty(&crate::scan::service_test::fake_store::trees(Off));
     let mut facts = LazyCheckFacts { fills: 0_usize };
     let (mut fact_words, mut named_words) = (
         ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
     );
-    let (notes, fields, mut symbols) = (
-        Bytes::default(),
-        ryo_language::FieldNames(Vec::new()),
-        Symbols::default(),
-    );
+    let (notes, fields, mut symbols) =
+        (Bytes::default(), FieldNames(Vec::new()), Symbols::default());
     let mut num_file = NumberedFile {
         tree: tree.as_ref(),
         words: &[],
@@ -367,7 +350,7 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         notes: &notes,
     };
     let mut lend = FileLend::Lent(LentWalk::from_numbered(&mut num_file, &mut symbols));
-    let lend_state = lend_completeness(&lend);
+    let lend_state = word_projection::lend_completeness(&lend);
     let lang = LanguageName::from("test".to_owned());
     let view_inputs = GroupViewInputs {
         language_name: &lang,
@@ -382,7 +365,7 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         vocab: FieldVocabulary::Fixed,
         reader_store: &reader_store,
         hosted: &hosted,
-        file_language: FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32)),
+        file_language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
     };
     let pass = super::factory::new(ScreeningPassInputs {
         screen: RecordingScreen::default(),
@@ -459,7 +442,7 @@ fn check(service: &impl ScreeningPassServicePort<Off>) {
         hosted: &hosts,
     };
     let visit = crate::scan::concepts::file_visit::factory::new(
-        crate::scan::concepts::file_visit::types::FilePreparation {
+        FilePreparation {
             stores: Store::default(),
             bind: StubBind,
             prepare_screens: RecordingScreen::default(),
@@ -536,24 +519,20 @@ fn with_checks_view_for_test<S, F, R, Words>(
     pass: &impl ScreeningViews<Words>,
     view_inputs: &GroupViewInputs<'_, S>,
     language_name: &LanguageName,
-    empty_tree: &ryo_tree::tree_read::types::FileColumns,
+    empty_tree: &FileColumns,
     lend: &mut FileLend<'_, '_, F>,
     worker_group: &mut GroupWorkerState<S>,
     visit: impl FnOnce(&FileInputs<'_, '_, S, F, Words>, &mut ScreenScratch) -> R,
 ) -> R
 where
-    S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
+    S: WorkerTablesServicePort,
     F: FactAccess,
 {
-    use std::cell::RefCell;
-
     match lend {
         FileLend::Lent(num_file) => {
             let bounds = ExtentBounds {
                 home: view_inputs.file_id,
-                elements: Count::from(usize::from(
-                    ryo_tree::tree_read::types::FileSummary::from(num_file.tree).elements,
-                )),
+                elements: Count::from(usize::from(FileSummary::from(num_file.tree).elements)),
                 bytes: Count::from(<&[u8]>::from(view_inputs.source).len()),
             };
             let facts_cell = RefCell::new(&mut *num_file.facts);
@@ -600,12 +579,7 @@ fn run_word_projection(
     tokens: &[Option<&str>],
     mode: WordProjectionMode,
     dict: &mut Dictionary,
-) -> (
-    crate::screen::types::NonAsciiBareWord,
-    Vec<ryo_symbols::lookup::types::TextId>,
-) {
-    use ryo_language::{FieldNames, NameText, Symbol, SymbolTable as _};
-
+) -> (NonAsciiBareWord, Vec<TextId>) {
     let pass = super::factory::new(ScreeningPassInputs {
         screen: RecordingScreen::default(),
         symbols: SymbolTableService,
@@ -629,9 +603,7 @@ fn run_word_projection(
             None => Symbol::NO_SYMBOL,
         })
         .collect();
-    let tree = ryo_tree::trees::interface::TreesServicePort::empty(
-        &crate::scan::service_test::fake_store::trees(Off),
-    );
+    let tree = TreesServicePort::empty(&crate::scan::service_test::fake_store::trees(Off));
     let mut fact_words = fresh_words();
     let mut named_words = fresh_words();
     let fields = FieldNames(Vec::new());
@@ -666,9 +638,6 @@ fn run_word_projection(
 
 #[test]
 fn project_position_words_find_only_avoids_interning_and_flags_non_ascii_bare_words() {
-    use crate::screen::types::NonAsciiBareWord;
-    use ryo_symbols::lookup::{interface::LookupServicePort as _, types::TextId};
-
     let dictionaries = ryo_symbols::factory::new(Off);
     let mut dict = fresh_words();
     let _absent = dictionaries.reserve(&mut dict, TextBytes::from(&b""[..]));

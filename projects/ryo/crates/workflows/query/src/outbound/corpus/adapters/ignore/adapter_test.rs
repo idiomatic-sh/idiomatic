@@ -1,12 +1,12 @@
 //! Contract, gitignore, skipped-directory, stability, and cache-bound tests for `CorpusIgnoreAdapter`.
-
-use super::adapter::{check_read_size_ceiling, read_is_stable};
+use super::adapter;
+use super::adapter::read_is_stable;
 use super::constants::OBSERVED_ENTRIES_CACHE;
 use super::types::{ObservedEntriesCache, ReadStability};
 use crate::outbound::corpus::constants::MAX_READ_FILE_BYTES;
 use crate::outbound::corpus::errors::CorpusError;
-use crate::outbound::corpus::factory::ignore as ignore_factory;
-use crate::outbound::corpus::fixtures::contract::check;
+use crate::outbound::corpus::factory as corpus_factory;
+use crate::outbound::corpus::fixtures::contract;
 use crate::outbound::corpus::fixtures::fake::NoopInstruments;
 use crate::outbound::corpus::interface::CorpusOutboundPort as _;
 use crate::outbound::corpus::types::{
@@ -16,8 +16,13 @@ use crate::outbound::corpus::types::{
 };
 use instrumentation::recording::Recorder;
 use ryo_language::{FilePath, ObservedEntryState, RootPath};
+use std::ffi::OsString;
 use std::fs;
-use std::path::Path;
+use std::fs::Permissions;
+use std::os::unix::ffi::OsStringExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use tempfile::TempDir;
 
 /// Creates a temp directory populated with the standard contract files (`a/one.rs`, `b/two.rs`).
@@ -41,10 +46,9 @@ fn passes_contract() {
         ObservedEntriesCache::default(),
         NoopInstruments,
     );
-    check(&adapter);
+    contract::check(&adapter);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::MetadataExt as _;
         let path = FilePath::from("a/one.rs".to_owned());
         let native = fs::metadata(dir.path().join(path.as_ref())).expect("seed file");
         let version = adapter
@@ -57,13 +61,13 @@ fn passes_contract() {
         assert_eq!(identity.inode.0, native.ino());
     }
 
-    let via_factory = ignore_factory(
+    let via_factory = corpus_factory::ignore(
         root,
         Vec::new(),
         SkippedDirectories::default(),
         NoopInstruments,
     );
-    check(&via_factory);
+    contract::check(&via_factory);
 }
 
 #[test]
@@ -83,7 +87,7 @@ fn walked_respects_gitignore_skipped_directories_and_deterministic_sort() {
         FilePath::from(String::from("vendor")),
         FilePath::from(String::from("./exact/sub")),
     ]);
-    let adapter = ignore_factory(root, Vec::new(), skipped, NoopInstruments);
+    let adapter = corpus_factory::ignore(root, Vec::new(), skipped, NoopInstruments);
     let walked = adapter
         .inventory(CorpusListing::Walked)
         .expect("walked inventory succeeds");
@@ -112,7 +116,8 @@ fn beside_overrides_read_stat_executable_but_not_observe_entry() {
         path: overlay_path.clone(),
         bytes: OwnedFileBytes::from(b"overlay bytes".as_slice()),
     }];
-    let adapter = ignore_factory(root, beside, SkippedDirectories::default(), NoopInstruments);
+    let adapter =
+        corpus_factory::ignore(root, beside, SkippedDirectories::default(), NoopInstruments);
 
     let read = adapter
         .read(CorpusEntry::Listed(&overlay_path))
@@ -139,7 +144,7 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
     let dir = contract_dir();
     let recorder = Recorder::default();
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
-    let adapter = ignore_factory(
+    let adapter = corpus_factory::ignore(
         root.clone(),
         Vec::new(),
         SkippedDirectories::default(),
@@ -180,7 +185,7 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
     assert_eq!(reopened.as_ref(), "cannot read the file");
 
     let file_as_root = RootPath::from(dir.path().join("a/one.rs").to_string_lossy().into_owned());
-    let not_dir_adapter = ignore_factory(
+    let not_dir_adapter = corpus_factory::ignore(
         file_as_root,
         Vec::new(),
         SkippedDirectories::default(),
@@ -198,7 +203,7 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
             .to_string_lossy()
             .into_owned(),
     );
-    let unavailable = ignore_factory(
+    let unavailable = corpus_factory::ignore(
         missing_root,
         Vec::new(),
         SkippedDirectories::default(),
@@ -342,18 +347,18 @@ fn default_cache_retains_more_than_65536_observations() {
 #[test]
 fn read_size_ceiling_accepts_only_sizes_within_limit() {
     let huge_path = FilePath::from(String::from("huge.bin"));
-    check_read_size_ceiling(&huge_path, FileSize::from(MAX_READ_FILE_BYTES))
+    adapter::check_read_size_ceiling(&huge_path, FileSize::from(MAX_READ_FILE_BYTES))
         .expect("exact MAX_READ_FILE_BYTES boundary must pass");
     let oversized = FileSize::from(MAX_READ_FILE_BYTES.saturating_add(1_u64));
     assert_eq!(
-        check_read_size_ceiling(&huge_path, oversized),
+        adapter::check_read_size_ceiling(&huge_path, oversized),
         Err(CorpusError::TooLarge {
             path: huge_path.clone(),
             size: oversized,
         })
     );
     assert_eq!(
-        check_read_size_ceiling(&huge_path, FileSize::from(u64::MAX)),
+        adapter::check_read_size_ceiling(&huge_path, FileSize::from(u64::MAX)),
         Err(CorpusError::TooLarge {
             path: huge_path,
             size: FileSize::from(u64::MAX),
@@ -365,7 +370,7 @@ fn read_size_ceiling_accepts_only_sizes_within_limit() {
 fn rejects_path_traversal_and_absolute_paths_and_non_regular_files() {
     let dir = contract_dir();
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
-    let adapter = ignore_factory(
+    let adapter = corpus_factory::ignore(
         root.clone(),
         Vec::new(),
         SkippedDirectories::default(),
@@ -433,7 +438,7 @@ fn parent_gitignore_does_not_hide_corpus_files_and_malformed_gitignore_does_not_
     fs::write(child.join("sub/.gitignore"), b"[z-a]\n").expect("write bad gitignore");
 
     let root = RootPath::from(child.to_string_lossy().into_owned());
-    let adapter = ignore_factory(
+    let adapter = corpus_factory::ignore(
         root,
         Vec::new(),
         SkippedDirectories::default(),
@@ -470,16 +475,12 @@ fn parent_gitignore_does_not_hide_corpus_files_and_malformed_gitignore_does_not_
 
 #[cfg(unix)]
 fn check_unix_non_utf8_and_fifo() {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt as _;
-    use std::os::unix::fs::PermissionsExt as _;
-
-    struct RestorePermissions(std::path::PathBuf);
+    struct RestorePermissions(PathBuf);
     impl Drop for RestorePermissions {
         fn drop(&mut self) {
             drop(fs::set_permissions(
                 &self.0,
-                fs::Permissions::from_mode(0o755_u32),
+                Permissions::from_mode(0o755_u32),
             ));
         }
     }
@@ -491,7 +492,7 @@ fn check_unix_non_utf8_and_fifo() {
     let locked_dir = dir.path().join("locked_subdir");
     fs::create_dir_all(&locked_dir).expect("create locked_subdir");
     fs::write(locked_dir.join("hidden.txt"), b"secret").expect("write hidden.txt");
-    fs::set_permissions(&locked_dir, fs::Permissions::from_mode(0o000_u32))
+    fs::set_permissions(&locked_dir, Permissions::from_mode(0o000_u32))
         .expect("chmod 000 locked_subdir");
     let _restore = RestorePermissions(locked_dir.clone());
 
@@ -501,13 +502,13 @@ fn check_unix_non_utf8_and_fifo() {
 
     // Named FIFO must be rejected immediately by `read` without blocking (M13).
     let fifo_path = dir.path().join("pipe.fifo");
-    let status = std::process::Command::new("mkfifo")
+    let status = Command::new("mkfifo")
         .arg(&fifo_path)
         .status()
         .expect("invoke mkfifo");
     assert!(status.success(), "mkfifo must succeed");
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
-    let adapter = ignore_factory(
+    let adapter = corpus_factory::ignore(
         root,
         Vec::new(),
         SkippedDirectories::default(),

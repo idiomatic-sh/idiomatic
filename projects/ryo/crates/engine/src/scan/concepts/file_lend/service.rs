@@ -1,6 +1,5 @@
 //! Constructed [`FileLendService`] driving `TypedReader::visit` delivery, no-lend host evaluation,
 //! and scan measurement window closing.
-
 use super::interface::FileLendServicePort;
 use super::types::{VisitConsumer, WorkerFile};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
@@ -16,13 +15,19 @@ use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::errors::ScanError;
 use crate::scan::interface::CrossFileSink;
 use crate::scan::types::{BindingLayout, FileRead, ProjectNotes, ScanBinding, ScanFile, ScanPoint};
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::Instruments;
 use ryo_language::{
     ByteSlice, FactSource, FieldRequest, FileProject, NoteRequest, NumberedConsumer, NumberedFile,
     SymbolTable, Symbols, TypedReader, VisitRequest, WalkRequest, WordRequest,
 };
-use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
-use ryo_tree::{locate::interface::LocateServicePort as Locate, tree_read::types::Presence};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::types::Count;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::locate::interface::LocateServicePort as Locate;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
+use ryo_tree::tree_read::types::Presence;
 
 /// Computes effective `NoteRequest` by unioning `file.project` with live layouts' `reads_in_visit`.
 #[must_use = "Pass the effective NoteRequest into WalkRequest."]
@@ -58,9 +63,9 @@ impl<
     P,
     O,
     X,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    Tab: ryo_table::table::interface::TableServicePort,
-    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
 > NumberedConsumer for VisitConsumer<'_, '_, Pass, Nodes, I, S, L, H, P, O, X, D, Tab, Lookup>
 where
     S: Tables,
@@ -118,12 +123,12 @@ impl<
     Nodes,
     Sym,
     I,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    Tab: ryo_table::table::interface::TableServicePort,
-    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-> core::fmt::Debug for FileLendService<Pass, Nodes, Sym, I, D, Tab, Lookup>
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
+> Debug for FileLendService<Pass, Nodes, Sym, I, D, Tab, Lookup>
 {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(FileLendService))
             .finish_non_exhaustive()
     }
@@ -134,9 +139,9 @@ impl<
     Nodes,
     Sym,
     I,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    Tab: ryo_table::table::interface::TableServicePort,
-    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
 > FileLendService<Pass, Nodes, Sym, I, D, Tab, Lookup>
 where
     Sym: SymbolTable,
@@ -206,9 +211,9 @@ where
     Sym: SymbolTable + Send + Sync,
     S: Tables,
     I: Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    Tab: ryo_table::table::interface::TableServicePort,
-    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
 {
     fn evaluate_no_lend<L, H, P, O>(
         &self,

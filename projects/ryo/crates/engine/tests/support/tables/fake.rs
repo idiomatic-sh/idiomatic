@@ -1,41 +1,37 @@
-// Self-contained worker-local `Tables` / `StoreFactory` double with column pooling and optional crossing observation.
-
-mod builder;
-
+use instrumentation::Instruments;
+use ryo_table::answer_write::interface::AnswerWriteServicePort as AnswerWrite;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
+use ryo_table::table::errors::TableError;
 use ryo_table::table::interface::TableServicePort;
-use ryo_table::{
-    answer_write::interface::AnswerWriteServicePort as AnswerWrite,
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    row_lookup::types::IndexSpare,
-    stored_read::interface::StoredReadServicePort as StoredRead,
-    table::{
-        errors::TableError,
-        schema::{ColumnNumber, Shape},
-        types::{
-            AnswerLocation, CellKind, CellWord, Count, FileRenumbering, Half, MatchedRows,
-            PackedColumn, RowCount, RowNumber, WordMap, WordRenumbering,
-        },
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
-    table_fill::interface::TableFillServicePort as TableFill,
-    table_read::interface::TableReadServicePort as TableRead,
-    table_write::interface::TableWriteServicePort as TableWrite,
-    tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    AnswerLocation, CellKind, CellWord, Count, DirectSlice, FileRenumbering, Half, MatchedRows,
+    PackedColumn, RowCount, RowNumber, WordMap, WordRenumbering,
 };
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
+use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+use ryo_table::tables::types::WorkerShare;
+use ryo_tree::trees::interface::TreesServicePort;
 use std::cell::{Cell, OnceCell};
 use std::cmp::Ordering;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
+// Self-contained worker-local `Tables` / `StoreFactory` double with column pooling and optional crossing observation.
+
+mod builder;
 
 /// Bind table operations for the fixture at its construction site.
-pub(crate) fn table(kit: impl instrumentation::Instruments) -> impl TableServicePort {
+pub(crate) fn table(kit: impl Instruments) -> impl TableServicePort {
     ryo_table::factory::new(kit, IndexSpare::default())
 }
 
 /// Construct a worker with the same recorder for storage and indexing.
-pub(crate) fn trees(
-    kit: impl instrumentation::Instruments,
-) -> impl ryo_tree::trees::interface::TreesServicePort {
+pub(crate) fn trees(kit: impl Instruments) -> impl TreesServicePort {
     ryo_tree::factory::new(kit.clone(), table(kit).row_lookup())
 }
 
@@ -868,8 +864,8 @@ where
         self.reader.count(true);
         self.reader.word(slot_index(u32::from(row)), self.col_idx)
     }
-    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
-        ryo_table::table::types::DirectSlice::Translated
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
     }
 }
 

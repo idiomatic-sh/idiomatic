@@ -1,6 +1,5 @@
 //! Thread-safe `Instruments` recorder (`PointLog`) tracking enters, leaves, and outcomes.
-
-use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
+use instrumentation::{CountName, Instruments, MeasurementCount, OutcomeName, PointName};
 use std::sync::{Arc, Mutex};
 
 /// One recorded measuring point's enter, leave, and count totals.
@@ -12,7 +11,7 @@ struct PointCount {
     /// Number of `leave` calls observed.
     leaves: usize,
     /// Accumulated measurement counts by count name.
-    totals: Vec<(instrumentation::CountName, u64)>,
+    totals: Vec<(CountName, u64)>,
 }
 
 /// One recorded measuring point's outcome list.

@@ -1,12 +1,13 @@
 //! Shared observations and post-timing checks for both corpus adapter replays.
-
 use ryo_language::{FilePath, ObservedEntryState, RootPath};
 use ryo_query::outbound::corpus::interface::CorpusOutboundPort;
 use ryo_query::outbound::corpus::types::{
-    CorpusEntry, CorpusInput, CorpusInventory, CorpusListing, FileExecutable, FileOrigin, FileStat,
-    FileVersion, OriginatingRoot, OwnedCorpusEntry, RootState, StampedEntry,
+    CorpusEntry, CorpusInput, CorpusInventory, CorpusListing, DiskMode, FileExecutable, FileOrigin,
+    FileStat, FileVersion, OriginatingRoot, OwnedCorpusEntry, RootState, StampedEntry,
 };
-use ryo_replay::{OracleChecks, ReplayError};
+use ryo_replay::{Counterexample, OracleChecks, ReplayError};
+use std::fs::Metadata;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 /// Original file before any observed adapter calls.
@@ -29,9 +30,9 @@ pub(crate) struct ExpectedWalk {
     pub(crate) missing: String,
 }
 
-impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for ExpectedWalk {
+impl<Owner: ?Sized> Counterexample<Owner> for ExpectedWalk {
     fn change(&mut self) -> Result<(), ReplayError> {
-        ryo_replay::Counterexample::<Owner>::change(&mut self.summary)
+        Counterexample::<Owner>::change(&mut self.summary)
     }
 }
 
@@ -114,16 +115,14 @@ pub(crate) fn walk(adapter: &impl CorpusOutboundPort, root: RootPath) -> Result<
 #[derive(Clone, Copy)]
 pub(crate) enum Source<'a> {
     /// Walk a materialized repository.
-    Disk(&'a [std::fs::Metadata]),
+    Disk(&'a [Metadata]),
     /// Read the supplied files in their original order.
     Memory,
 }
 
 /// Verify the native stat values independently of the adapter's shared stamp builder.
 #[cfg(unix)]
-fn matches_native(origin: FileOrigin, metadata: &std::fs::Metadata) -> bool {
-    use ryo_query::outbound::corpus::types::DiskMode;
-    use std::os::unix::fs::MetadataExt as _;
+fn matches_native(origin: FileOrigin, metadata: &Metadata) -> bool {
     let FileOrigin::Disk {
         identity,
         modified,
@@ -144,8 +143,7 @@ fn matches_native(origin: FileOrigin, metadata: &std::fs::Metadata) -> bool {
 
 /// Hosts without POSIX identity expose the modification time and an unsupported mode.
 #[cfg(not(unix))]
-fn matches_native(origin: FileOrigin, metadata: &std::fs::Metadata) -> bool {
-    use ryo_query::outbound::corpus::types::DiskMode;
+fn matches_native(origin: FileOrigin, metadata: &Metadata) -> bool {
     let FileOrigin::Disk {
         identity,
         modified,

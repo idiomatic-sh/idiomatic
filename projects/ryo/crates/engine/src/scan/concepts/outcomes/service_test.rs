@@ -1,14 +1,13 @@
 //! Unit tests for `PartialRelation`, `PartialRead`, and `FileAnswers::clear`.
-
-use super::service::inc_rule;
+use super::service;
 use super::types::{
     BindingPlace, FileAnswers, PartialRead, PartialRelation, RuleAnswer, RuleCount, RuleOutcome,
 };
 use crate::scan::errors::PartialCause;
 use crate::scan::service_test::fake_store::Store;
-use ryo_relations::{
-    catalog::types::Relation, description::types::RelationName, row_writer::types::Missing,
-};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::RelationName;
+use ryo_relations::row_writer::types::Missing;
 use ryo_table::table::types::Count;
 
 #[test]
@@ -60,7 +59,7 @@ fn file_answers_clear_empties_rules_preserving_capacity() {
 #[test]
 fn inc_rule_increments_monotonically() {
     let mut count = RuleCount::from(0_u64);
-    inc_rule(&mut count);
-    inc_rule(&mut count);
+    service::inc_rule(&mut count);
+    service::inc_rule(&mut count);
     assert_eq!(count, RuleCount::from(2_u64));
 }

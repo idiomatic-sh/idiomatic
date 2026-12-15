@@ -1,16 +1,14 @@
 //! Unit tests for `PhaseInputs`, `PhaseResources`, and `PhaseRender` types.
-
 use super::types::{PhaseInputs, PhaseRender, PhaseResources};
 use crate::scan::service_test::fake_store::Store;
+use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
-use ryo_operators::{FrontierPlace, InputNumber, RuleOrdinal};
-use ryo_operators::{HeldRows, PlanInputs as _, RunPhase};
+use ryo_operators::{FrontierPlace, HeldRows, InputNumber, PlanInputs as _, RuleOrdinal, RunPhase};
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextId;
-
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::table::types::CellWord;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::trees::interface::TreesServicePort as _;
 
 type TestStore = Store;
@@ -20,10 +18,10 @@ fn phase_inputs_and_resources_expose_admitted_and_empty_render() {
     let facts = FxHashMap::default();
     let hosted = FxHashMap::default();
     let frontiers = FxHashMap::default();
-    let empty_tree = crate::scan::service_test::fake_store::trees(instrumentation::Off).empty();
+    let empty_tree = crate::scan::service_test::fake_store::trees(Off).empty();
     let admitted = [CellWord::from(2_u64)];
     let inputs = PhaseInputs::<TestStore, _> {
-        reader: ryo_tree::tree_read::interface::TreeReadServicePort::lookup(&empty_tree),
+        reader: TreeReadServicePort::lookup(&empty_tree),
         admitted: &admitted,
         facts: &facts,
         hosted: &hosted,
@@ -38,11 +36,10 @@ fn phase_inputs_and_resources_expose_admitted_and_empty_render() {
         }),
         HeldRows::Withheld(_)
     ));
-    let mut dict =
-        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let paths = [FilePath::from("a.txt".to_owned())];
     let res = PhaseResources {
-        dictionaries: &ryo_symbols::factory::new(instrumentation::Off),
+        dictionaries: &ryo_symbols::factory::new(Off),
         symbols: &mut dict,
         base_paths: &paths,
         extra_paths: &[],

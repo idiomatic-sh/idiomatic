@@ -1,9 +1,8 @@
 //! `query`'s `scheduler` provider variant benchmark comparing `rayon`, `rayon_over`, and `sequential`.
-
 use crate::outbound::corpus::memory::InnerOff;
-use ryo_query::outbound::scheduler::factory::{
-    SharedPoolConnection, rayon as rayon_scheduler, rayon_over, sequential,
-};
+use divan::Bencher;
+use ryo_query::outbound::scheduler::factory as scheduler_factory;
+use ryo_query::outbound::scheduler::factory::SharedPoolConnection;
 use ryo_query::outbound::scheduler::interface::SchedulerOutboundPort as _;
 use ryo_query::outbound::scheduler::types::WorkersAsked;
 
@@ -28,11 +27,11 @@ impl Variant {
 
 /// Runs `JOBS` small jobs on each `scheduler` adapter variant.
 #[divan::bench(args = Variant::ALL)]
-fn spread_jobs(bencher: divan::Bencher<'_, '_>, variant: Variant) {
+fn spread_jobs(bencher: Bencher<'_, '_>, variant: Variant) {
     let jobs: Vec<u64> = (0..u64::try_from(JOBS).unwrap_or(0)).collect();
     match variant {
         Variant::Rayon => {
-            let adapter = rayon_scheduler(WorkersAsked::from(2_u32), InnerOff);
+            let adapter = scheduler_factory::rayon(WorkersAsked::from(2_u32), InnerOff);
             bencher.bench_local(|| {
                 adapter
                     .spread(jobs.clone(), |_job, item| item.wrapping_mul(3))
@@ -41,7 +40,7 @@ fn spread_jobs(bencher: divan::Bencher<'_, '_>, variant: Variant) {
         }
         Variant::RayonOver => {
             let pool = SharedPoolConnection::new(WorkersAsked::from(2_u32));
-            let adapter = rayon_over(pool, InnerOff);
+            let adapter = scheduler_factory::rayon_over(pool, InnerOff);
             bencher.bench_local(|| {
                 adapter
                     .spread(jobs.clone(), |_job, item| item.wrapping_mul(3))
@@ -49,7 +48,7 @@ fn spread_jobs(bencher: divan::Bencher<'_, '_>, variant: Variant) {
             });
         }
         Variant::Sequential => {
-            let adapter = sequential(InnerOff);
+            let adapter = scheduler_factory::sequential(InnerOff);
             bencher.bench_local(|| {
                 adapter
                     .spread(jobs.clone(), |_job, item| item.wrapping_mul(3))

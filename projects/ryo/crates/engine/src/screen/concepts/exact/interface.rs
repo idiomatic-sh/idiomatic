@@ -9,15 +9,15 @@ use crate::screen::concepts::compile::types::{
 };
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use rustc_hash::FxHashMap;
-use ryo_operators::{BoundSource, InputNumber, OperatorName, PlanNodeId, PreparedProgram};
+use ryo_operators::{
+    BoundSource, InputNumber, OperatorCall, OperatorName, PlanNodeId, PreparedProgram,
+};
 use ryo_programs::{BoundPrograms, Programs};
 use ryo_relations::catalog::types::{
     Expansions, FactForm, Relation, RowScope, TreeCoverage, TreeReading,
 };
-use ryo_table::table::{
-    schema::ColumnNumber,
-    types::{CellKind, ColumnName},
-};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, ColumnName};
 
 /// Scope and fact form used to decide which relations to fill.
 pub trait RelationFactsServicePort {
@@ -33,7 +33,7 @@ pub trait RelationFactsServicePort {
 pub trait SourceMetadataServicePort: RelationFactsServicePort {
     /// Resolves the [`OperatorName`] of `call` via the owned `OperatorCatalog`.
     #[must_use = "Inspect the resolved OperatorName to dispatch exact-row or guard logic."]
-    fn operator_name(&self, call: &ryo_operators::OperatorCall) -> OperatorName;
+    fn operator_name(&self, call: &OperatorCall) -> OperatorName;
     /// Reports whether `relation` covers the file's own syntax tree under `expands`.
     #[must_use = "Inspect TreeCoverage before attaching exact or source-text witnesses."]
     fn covers_own_tree(&self, relation: Relation, expands: Expansions) -> TreeCoverage;

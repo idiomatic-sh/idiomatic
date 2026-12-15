@@ -5,100 +5,96 @@
     clippy::expect_used,
     reason = "integration points test fails fast when setup or scripted doubles encounter unexpected calls"
 )]
-
+use core::marker::PhantomData;
+use fake_store::{Store as PointsStore, TestTable as PointsAnswers};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
+use query_fixture::QueryScenario;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    AnswerWords, BudgetCheck, ClosedPopulations, CrossFileAnswer, CrossFileAnswers, CrossFileEnv,
-    CrossFileError, CrossFileParts, CrossFileRun, CrossFileServicePort, CrossFileSink, FileAnswers,
-    FileRead, Handover, Handovers, JobRules, MissingContribution, OpenCounters, ProjectInputs,
-    ProjectPopulation, RuleAnswer, RuleOutcome, ScanCounters, ScanFile, ScanInputs, ScanResult,
-    ScanServicePort, ScanWorkers, SerialSpread, WorkerState,
+    AbsentWord, AnswerWords, BudgetCheck, ClosedPopulations, CrossFileAnswer, CrossFileAnswers,
+    CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRun, CrossFileServicePort,
+    CrossFileSink, CrossFileSource, CrossFileSpread, FileAnswers, FileRead, Handover, Handovers,
+    JobRules, MissingContribution, OpenCounters, PopulationParts, ProjectInputs, ProjectPopulation,
+    ProjectSource, ProjectSourceParts, RuleAnswer, RuleOutcome, ScanCounters, ScanFile, ScanInputs,
+    ScanResult, ScanServicePort, ScanWorkers, SerialSpread, TransferVocabulary, WorkerState,
 };
 use ryo_language::{
-    FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError, LanguagePort,
-    LinkedNames, ManifestReading, ObservedEntries, ObservedEntryState, ProjectAnswer,
-    ProjectEntries, ProjectSearchScope, ProjectToRead, RootPath, SymbolTableService, ToolMessage,
-    UnknownReasons,
+    FilePath, FileProject, FileTrees, GivenProjectInventory, LanguageConnection, LanguageError,
+    LanguagePort, LinkedNames, ManifestReading, ObservedEntries, ObservedEntryState, ProjectAnswer,
+    ProjectEntries, ProjectFileRows, ProjectSearchScope, ProjectToRead, RootPath, SourcePath,
+    SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
-    PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+    CompareService, FunctionItems, KernelsService, OperatorCall, OperatorCatalogService,
+    OperatorItems, Prepare as _, PrepareService, RelationInput, RuleOrdinal, RunService,
+    StepNumber, StepScope, StopsService,
 };
-use ryo_operators::{
-    prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
+use ryo_plan::lower::interface::{
+    LowerServicePort as _, MergeServicePort, MergeSessionsServicePort,
 };
-use ryo_plan::PassesService;
-use ryo_plan::lower::types::LowerParts;
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, EmitSubject, LowerParts, Plan, PlanEmit, PlanRelation,
+    PlannedRule, RelationSource, RuleEmit, RuleId, WorkerRule, WrittenText,
+};
+use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_plan::{
-    lower::interface::LowerServicePort as _,
-    lower::types::{
-        BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
-        RelationSource, RuleEmit, RuleId, WorkerRule, WrittenText,
-    },
-    partition::types::{RuleCut, RuleSlice},
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    PassesService, TextOpsService,
 };
+use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
-    LoadRequest, LoadedRules, RefusedRule, RuleCoverage, RuleRefusal,
-    load::interface::LoadServicePort, programs,
+    LoadRequest, LoadedRules, Programs, RefusedRule, RuleCoverage, RuleRefusal,
 };
 use ryo_query::application::pipeline::errors::PipelineError;
 use ryo_query::application::pipeline::types::CheckedBatchResult;
-use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
-use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-use ryo_query::inbound::use_cases::query::types::PipelineEnv;
-use ryo_query::inbound::use_cases::query::types::PipelineParts;
+use ryo_query::inbound::use_cases::query::interface::{QueryFactoryServicePort as _, QueryUseCase};
+use ryo_query::inbound::use_cases::query::types::{PipelineEnv, PipelineParts};
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
-use ryo_query::inbound::use_cases::rows::types::RowsEnv;
-use ryo_query::inbound::use_cases::rows::types::RowsPorts;
-use ryo_query::outbound::cache::factory::file as file_cache;
+use ryo_query::inbound::use_cases::rows::types::{RowsEnv, RowsPorts};
+use ryo_query::outbound::cache::factory as cache_factory;
 use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheDirectory, CacheLocation};
-use ryo_query::outbound::corpus::factory::ignore as ignore_corpus;
+use ryo_query::outbound::corpus::factory as corpus_factory;
 use ryo_query::outbound::corpus::types::{
     CorpusListing, OriginatingRoot, ProjectAuthorityInputs, RepositorySource, SkippedDirectories,
 };
-use ryo_query::outbound::load::factory::programs as programs_load;
-use ryo_query::outbound::memory::factory::sysinfo as sysinfo_memory;
+use ryo_query::outbound::load::factory as load_factory;
+use ryo_query::outbound::memory::factory as memory_factory;
 use ryo_query::outbound::memory::types::{BudgetBasisPoints, MemoryBudget, MemoryBytes};
-use ryo_query::outbound::path_globs::factory::globset as globset_globs;
-use ryo_query::outbound::query_headings::factory::empty as empty_headings;
-use ryo_query::outbound::refusal::factory::unspanned as unspanned_refusal;
-use ryo_query::outbound::scheduler::factory::rayon as rayon_scheduler;
+use ryo_query::outbound::path_globs::factory as path_globs_factory;
+use ryo_query::outbound::query_headings::factory as query_headings_factory;
+use ryo_query::outbound::refusal::factory as refusal_factory;
+use ryo_query::outbound::scheduler::factory as scheduler_factory;
 use ryo_query::outbound::scheduler::types::WorkersAsked;
-use ryo_query::outbound::session_report::factory::{
-    CheckSessionLineConnection, check_session_line,
-};
+use ryo_query::outbound::session_report::factory as session_report_factory;
+use ryo_query::outbound::session_report::factory::CheckSessionLineConnection;
 use ryo_query::{
-    ClosedInventory, Corpus, CorpusOutboundPort as _, MemoryError, MemoryOutboundPort, NamedQuery,
-    PathGlobsOutboundPort as _, QueryApplicability, QueryError, QueryReport, QueryRequest,
-    RequestHosts, RowLimit, RowsError, RunRequest, SchedulerOutboundPort as _, SourceLanguage,
+    CacheOutboundPort, ClosedInventory, Corpus, CorpusOutboundPort, EmittedRow, Glob, GlobSchema,
+    LoadOutboundPort, MemoryError, MemoryOutboundPort, NamedQuery, PathGlobsOutboundPort,
+    PipelineServicePort, QueryApplicability, QueryError, QueryHeadingsOutboundPort, QueryReport,
+    QueryRequest, RefusalOutboundPort, RequestHosts, RowLimit, RowsError, RunRequest,
+    SchedulerOutboundPort, SessionReportOutboundPort, SourceLanguage,
 };
-use ryo_query::{Glob, GlobSchema};
-use ryo_symbols::intern::interface::InternServicePort as _;
-
-use ryo_language::FileTrees;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::{KindVocabularies, RelationName};
 use ryo_relations::{
-    CatalogService, DescriptionService,
-    catalog::types::Relation,
-    description::types::{KindVocabularies, RelationName},
+    CatalogService, DescriptionService, FormService, RowEncoder, RowWriterService,
 };
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
-use ryo_table::{
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, ColumnName, Count, ShapeColumn},
-    },
-    tables::types::WorkerShare,
-};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, ShapeColumn};
+use ryo_table::tables::types::WorkerShare;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::{self, ThreadId};
+use std::thread::ThreadId;
+use std::{fs, thread};
 use tempfile::TempDir;
 
 /// Witness wrapper implementing [`QueryUseCase`] for `entry-traits-witnessed`.
@@ -113,7 +109,7 @@ impl<U: QueryUseCase> QueryUseCase for Measured<U> {
 /// A caller-owned pipeline that reports an unavailable file for every requested root.
 struct OfflinePipeline<'a>(&'a str);
 
-impl ryo_query::PipelineServicePort for OfflinePipeline<'_> {
+impl PipelineServicePort for OfflinePipeline<'_> {
     fn execute(&self, requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, PipelineError>> {
         requests
             .into_iter()
@@ -175,8 +171,8 @@ fn both_workflows_use_the_callers_pipeline_and_recorder() {
 
     let table = ryo_query::factory::new((
         OfflinePipeline(&file),
-        sysinfo_memory(MemoryBudget::Unbounded, kit.clone()),
-        empty_headings(kit.clone()),
+        memory_factory::sysinfo(MemoryBudget::Unbounded, kit.clone()),
+        query_headings_factory::empty(kit.clone()),
         kit.clone(),
     ))
     .rows();
@@ -300,7 +296,7 @@ mod query_fixture;
 #[test]
 fn unknown_query_mode_cannot_measure_a_different_graph() {
     for mode in ["", "cross_file_glob"] {
-        let result = query_fixture::QueryScenario::<(), ()>::prepare(
+        let result = QueryScenario::<(), ()>::prepare(
             mode,
             |_| panic!("unexpected single query"),
             |_| panic!("unexpected query pair"),
@@ -317,7 +313,6 @@ fn unknown_query_mode_cannot_measure_a_different_graph() {
 
 #[test]
 fn query_modes_bind_the_expected_recording_graphs() {
-    use query_fixture::QueryScenario;
     let prepare = |mode| {
         QueryScenario::prepare(mode, std::convert::identity, |label| [label; 2])
             .expect("known query mode")
@@ -343,8 +338,6 @@ fn query_modes_bind_the_expected_recording_graphs() {
 #[path = "../support/tables/fake.rs"]
 mod fake_store;
 
-use fake_store::{Store as PointsStore, TestTable as PointsAnswers};
-
 /// Worker scratch handle for `PointsScan`.
 struct PointsScratch;
 
@@ -357,15 +350,12 @@ impl WorkerState for PointsScratch {
 
 /// Fake `Scan` emitting one row per file and rule while observing the file via `file.observe`.
 #[derive(Clone, Copy, Default)]
-struct PointsScan<D>(core::marker::PhantomData<fn() -> D>);
+struct PointsScan<D>(PhantomData<fn() -> D>);
 
 /// Relation projector shared by scan and cross-file workers.
-type FixtureProjector<I> =
-    ryo_relations::FormService<ryo_relations::RowEncoder<I>, ryo_relations::RowWriterService<I>, I>;
+type FixtureProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>>
-    ScanWorkers for PointsScan<D>
-{
+impl<D: InternServicePort<Instruments = TestInstruments>> ScanWorkers for PointsScan<D> {
     type Instruments = TestInstruments;
     type Store = PointsStore;
     type Host = RequestHosts;
@@ -402,9 +392,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInst
     }
 }
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>>
-    ScanServicePort for PointsScan<D>
-{
+impl<D: InternServicePort<Instruments = TestInstruments>> ScanServicePort for PointsScan<D> {
     fn scan<'s, X, O>(
         &'s self,
         file: ScanFile<'_, Self::Project, O>,
@@ -473,8 +461,8 @@ impl LanguagePort for PointsLanguage {
     fn project(
         &self,
         _project: &ProjectToRead<'_>,
-        _symbols: &mut ryo_language::Symbols,
-        _rows: &mut ryo_language::ProjectFileRows,
+        _symbols: &mut Symbols,
+        _rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer::default())
     }
@@ -493,12 +481,12 @@ impl LanguagePort for PointsLanguage {
 struct PointsCrossFile<Backend>(Backend);
 
 /// Worker types for the real population and handover services.
-struct CfEnv<Prefix, B, Trees, D>(std::marker::PhantomData<(Prefix, B, Trees, D)>);
+struct CfEnv<Prefix, B, Trees, D>(PhantomData<(Prefix, B, Trees, D)>);
 impl<
     Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>,
+    D: InternServicePort<Instruments = TestInstruments>,
 > CrossFileEnv for CfEnv<Prefix, B, Trees, D>
 {
     type Dictionaries = D;
@@ -541,11 +529,11 @@ fn points_cross_file<B, Trees, D>(
 where
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>,
+    D: InternServicePort<Instruments = TestInstruments>,
 {
     PointsCrossFile(
         ryo_engine::factory::new({
-            let sources = ryo_engine::ProjectSourceParts {
+            let sources = ProjectSourceParts {
                 language: Arc::new(PointsLanguage),
                 stores: Arc::new(PointsStore),
                 catalog: Arc::new(CatalogService),
@@ -555,24 +543,21 @@ where
             };
             CrossFileParts::<CfEnv<_, _, _, _>, _> {
                 operators: OperatorCatalogService::new(
-                    ryo_operators::OperatorItems::all(),
+                    OperatorItems::all(),
                     sources.instruments.clone(),
                 ),
                 run: RunService::new(
                     KernelsService::new(
                         &OperatorCatalogService::new(
-                            ryo_operators::OperatorItems::all(),
+                            OperatorItems::all(),
                             sources.instruments.clone(),
                         ),
-                        CompareService::new(
-                            ryo_operators::FunctionItems::all(),
-                            sources.instruments.clone(),
-                        ),
+                        CompareService::new(FunctionItems::all(), sources.instruments.clone()),
                         sources.dictionaries.clone(),
                         sources.instruments.clone(),
                     ),
                     StopsService::new(
-                        ryo_operators::FunctionItems::all(),
+                        FunctionItems::all(),
                         ryo_operators::factory::new(
                             sources.instruments.clone(),
                             trees.lookup().clone(),
@@ -587,11 +572,11 @@ where
                 budget,
                 missing: PointsMissing,
                 trees,
-                population: ryo_engine::factory::new(ryo_engine::PopulationParts {
+                population: ryo_engine::factory::new(PopulationParts {
                     description: DescriptionService,
-                    projector: ryo_relations::FormService::new(
-                        ryo_relations::RowEncoder::new(sources.instruments.clone()),
-                        ryo_relations::RowWriterService::new(sources.instruments.clone()),
+                    projector: FormService::new(
+                        RowEncoder::new(sources.instruments.clone()),
+                        RowWriterService::new(sources.instruments.clone()),
                         sources.instruments.clone(),
                     ),
                     sources,
@@ -605,7 +590,7 @@ where
 
 impl<D, Backend> CrossFileServicePort for PointsCrossFile<Backend>
 where
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>,
+    D: InternServicePort<Instruments = TestInstruments>,
     Backend: CrossFileServicePort<
             Instruments = TestInstruments,
             Stores = PointsStore,
@@ -626,7 +611,7 @@ where
 
     fn project_population<O>(
         &self,
-        _programs: &ryo_programs::Programs,
+        _programs: &Programs,
         _selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
     ) -> ProjectPopulation<
@@ -640,7 +625,7 @@ where
         O: FileProject,
     {
         let service = &self.0;
-        let empty = programs(
+        let empty = ryo_programs::programs(
             FrozenDictionary::default(),
             TextId::from(0_u32),
             Vec::new(),
@@ -652,8 +637,8 @@ where
     fn handover(
         &self,
         prefix: &FrozenDictionary,
-        absent: ryo_engine::AbsentWord,
-        vocabularies: &[ryo_engine::TransferVocabulary<'_>],
+        absent: AbsentWord,
+        vocabularies: &[TransferVocabulary<'_>],
     ) -> Handover<Self::Store> {
         self.0.handover(prefix, absent, vocabularies)
     }
@@ -674,7 +659,7 @@ where
         _retained: &mut ClosedPopulations<PointsAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
-        O: FileProject + ryo_engine::CrossFileSource,
+        O: FileProject + CrossFileSource,
     {
         let mut rules = Vec::new();
         for req in run.requests {
@@ -714,8 +699,8 @@ struct PointsLowerEnv {
     instruments: InnerOff,
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for PointsLowerEnv {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl MergeSessionsServicePort for PointsLowerEnv {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -756,13 +741,13 @@ fn build_points_plan(planned_rules: Vec<PlannedRule>) -> Plan {
 fn admit_planned_rules(
     plan: &Plan,
     is_cross_file_by_ord: &BTreeMap<RuleOrdinal, bool>,
-    dictionary: &mut ryo_symbols::intern::types::Dictionary,
+    dictionary: &mut Dictionary,
     entries: &mut Vec<LoadEntry>,
 ) {
     let lower = ryo_plan::factory::new(LowerParts {
         sessions: PointsLowerEnv {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
+            operators: OperatorCatalogService::new(OperatorItems::all(), InnerOff),
             instruments: InnerOff,
         },
         expand: {
@@ -770,17 +755,17 @@ fn admit_planned_rules(
             let parsers = ParsersService::new(arguments.clone(), InnerOff);
             let text = TextOpsService::new(arguments.clone(), parsers.clone(), InnerOff);
             let calls = OperatorsService::new(arguments.clone(), parsers, text, InnerOff);
-            ryo_plan::ExpansionService::new(
+            ExpansionService::new(
                 CatalogService,
-                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
+                OperatorCatalogService::new(OperatorItems::all(), InnerOff),
                 arguments,
                 calls,
                 InnerOff,
             )
         },
-        kind_check: ryo_plan::KindCheckService::new(
+        kind_check: KindCheckService::new(
             CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
+            CompareService::new(FunctionItems::all(), InnerOff),
             InnerOff,
         ),
         typing: ryo_plan::factory::new((
@@ -795,8 +780,8 @@ fn admit_planned_rules(
     .lower();
     let prepare = PrepareService::new(
         KernelsService::new(
-            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
-            CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
+            &OperatorCatalogService::new(OperatorItems::all(), InnerOff),
+            CompareService::new(FunctionItems::all(), InnerOff),
             ryo_symbols::factory::new(InnerOff),
             InnerOff,
         ),
@@ -909,7 +894,7 @@ impl LoadServicePort for PointsProgramsLoad {
         admit_planned_rules(&plan, &is_cross_file_by_ord, &mut dictionary, &mut entries);
         let frozen = dictionary_service.freeze(dictionary);
         LoadedRules {
-            programs: programs(frozen, absent, vec![plan], entries),
+            programs: ryo_programs::programs(frozen, absent, vec![plan], entries),
             refused,
         }
     }
@@ -930,9 +915,9 @@ impl MemoryOutboundPort for ExceededMemory {
 
 /// Generic `PipelineEnv` wiring real outbound factory adapters.
 struct RealQueryEnv<Coordinator, D, Ca, Co, L, P, R, Sc, Sr> {
-    dictionaries: core::marker::PhantomData<(Coordinator, D)>,
+    dictionaries: PhantomData<(Coordinator, D)>,
     /// Phantom marker.
-    _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
+    _marker: PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
 }
 
 impl<
@@ -945,7 +930,7 @@ impl<
             Symbols = SymbolTableService,
             Projector = FixtureProjector<TestInstruments>,
         >,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>,
+    D: InternServicePort<Instruments = TestInstruments>,
     Ca,
     Co,
     L,
@@ -955,13 +940,13 @@ impl<
     Sr,
 > PipelineEnv for RealQueryEnv<Coordinator, D, Ca, Co, L, P, R, Sc, Sr>
 where
-    Ca: ryo_query::CacheOutboundPort,
-    Co: ryo_query::CorpusOutboundPort,
-    L: ryo_query::LoadOutboundPort,
-    P: ryo_query::PathGlobsOutboundPort,
-    R: ryo_query::RefusalOutboundPort,
-    Sc: ryo_query::SchedulerOutboundPort,
-    Sr: ryo_query::SessionReportOutboundPort,
+    Ca: CacheOutboundPort,
+    Co: CorpusOutboundPort,
+    L: LoadOutboundPort,
+    P: PathGlobsOutboundPort,
+    R: RefusalOutboundPort,
+    Sc: SchedulerOutboundPort,
+    Sr: SessionReportOutboundPort,
 {
     type CrossFile = Coordinator;
     type Scan = PointsScan<D>;
@@ -978,11 +963,11 @@ where
 
 /// Grouped phantom marker for [`RealRowsEnv`].
 type RowsEnvMarker<Ca, Co, L, P, R, Sc, Sr, M, H> =
-    core::marker::PhantomData<(fn() -> (Ca, Co, L, P), fn() -> (R, Sc, Sr, M, H))>;
+    PhantomData<(fn() -> (Ca, Co, L, P), fn() -> (R, Sc, Sr, M, H))>;
 
 /// Generic `RowsEnv` wiring real outbound factory adapters.
 struct RealRowsEnv<Coordinator, D, Ca, Co, L, P, R, Sc, Sr, M, H> {
-    dictionaries: core::marker::PhantomData<(Coordinator, D)>,
+    dictionaries: PhantomData<(Coordinator, D)>,
     /// Phantom marker.
     _marker: RowsEnvMarker<Ca, Co, L, P, R, Sc, Sr, M, H>,
 }
@@ -997,7 +982,7 @@ impl<
             Symbols = SymbolTableService,
             Projector = FixtureProjector<TestInstruments>,
         >,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>,
+    D: InternServicePort<Instruments = TestInstruments>,
     Ca,
     Co,
     L,
@@ -1009,15 +994,15 @@ impl<
     H,
 > RowsEnv for RealRowsEnv<Coordinator, D, Ca, Co, L, P, R, Sc, Sr, M, H>
 where
-    Ca: ryo_query::CacheOutboundPort,
-    Co: ryo_query::CorpusOutboundPort,
-    L: ryo_query::LoadOutboundPort,
-    P: ryo_query::PathGlobsOutboundPort,
-    R: ryo_query::RefusalOutboundPort,
-    Sc: ryo_query::SchedulerOutboundPort,
-    Sr: ryo_query::SessionReportOutboundPort,
+    Ca: CacheOutboundPort,
+    Co: CorpusOutboundPort,
+    L: LoadOutboundPort,
+    P: PathGlobsOutboundPort,
+    R: RefusalOutboundPort,
+    Sc: SchedulerOutboundPort,
+    Sr: SessionReportOutboundPort,
     M: MemoryOutboundPort,
-    H: ryo_query::QueryHeadingsOutboundPort,
+    H: QueryHeadingsOutboundPort,
 {
     type CrossFile = Coordinator;
     type Scan = PointsScan<D>;
@@ -1077,22 +1062,22 @@ fn build_query_use_case(
     kit: &TestInstruments,
 ) -> Measured<impl QueryUseCase> {
     let conn = CheckSessionLineConnection::default();
-    let sched = rayon_scheduler(WorkersAsked::from(2_u32), kit.clone());
-    let cache = file_cache(
+    let sched = scheduler_factory::rayon(WorkersAsked::from(2_u32), kit.clone());
+    let cache = cache_factory::file(
         CacheLocation {
             directory: CacheDirectory::from(cache_dir.to_path_buf()),
             build: CacheBuild::Explicit(BuildIdentity::from("points-test-build")),
         },
         kit.clone(),
     );
-    let corpus = ignore_corpus(
+    let corpus = corpus_factory::ignore(
         RootPath::from(repo_root.to_string_lossy().into_owned()),
         Vec::new(),
         SkippedDirectories::default(),
         kit.clone(),
     );
     let uc = ryo_query::factory::new(PipelineParts::<RealQueryEnv<_, _, _, _, _, _, _, _, _>> {
-        scan: PointsScan(core::marker::PhantomData),
+        scan: PointsScan(PhantomData),
         cross_file: points_cross_file(
             ryo_engine::factory::new(kit.clone()).budget(),
             kit.clone(),
@@ -1100,12 +1085,12 @@ fn build_query_use_case(
             ryo_language::testing::trees::factory::new(kit.clone()),
         ),
         language: PointsLanguage,
-        load: programs_load(PointsProgramsLoad, kit.clone()),
+        load: load_factory::programs(PointsProgramsLoad, kit.clone()),
         corpus,
-        path_globs: globset_globs(kit.clone()),
+        path_globs: path_globs_factory::globset(kit.clone()),
         cache,
-        session_report: check_session_line(conn, kit.clone()),
-        refusal: unspanned_refusal(kit.clone()),
+        session_report: session_report_factory::check_session_line(conn, kit.clone()),
+        refusal: refusal_factory::unspanned(kit.clone()),
         scheduler: sched,
         instruments: kit.clone(),
     })
@@ -1128,21 +1113,21 @@ impl FileProject for EmptyProject {
     }
 }
 
-impl ryo_engine::CrossFileSource for EmptyProject {
-    fn read_bytes(&self, _path: ryo_language::SourcePath<'_>) -> ryo_engine::ProjectSource {
-        ryo_engine::ProjectSource::Unavailable
+impl CrossFileSource for EmptyProject {
+    fn read_bytes(&self, _path: SourcePath<'_>) -> ProjectSource {
+        ProjectSource::Unavailable
     }
 }
 
 /// `CrossFileEnv` wiring the scheduler-backed spread directly.
-struct SpreadEnv<Prefix, B, Trees, S, D>(core::marker::PhantomData<(Prefix, B, Trees, S, D)>);
+struct SpreadEnv<Prefix, B, Trees, S, D>(PhantomData<(Prefix, B, Trees, S, D)>);
 
 impl<
     Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>,
-    S: ryo_engine::CrossFileSpread<PointsStore> + 'static,
+    D: InternServicePort<Instruments = TestInstruments>,
+    S: CrossFileSpread<PointsStore> + 'static,
 > CrossFileEnv for SpreadEnv<Prefix, B, Trees, S, D>
 {
     type Dictionaries = D;
@@ -1168,10 +1153,10 @@ impl<
 
 /// Exercises the scheduler-backed spread through `CrossFileServicePort::cross_file` to trigger `query.spread.cross_file`.
 fn exercise_spread_point(kit: &TestInstruments) {
-    let sched = rayon_scheduler(WorkersAsked::from(2_u32), kit.clone());
+    let sched = scheduler_factory::rayon(WorkersAsked::from(2_u32), kit.clone());
     let trees = ryo_language::testing::trees::factory::new(kit.clone());
     let service = ryo_engine::factory::new({
-        let sources = ryo_engine::ProjectSourceParts {
+        let sources = ProjectSourceParts {
             language: Arc::new(PointsLanguage),
             stores: Arc::new(PointsStore),
             catalog: Arc::new(CatalogService),
@@ -1180,19 +1165,16 @@ fn exercise_spread_point(kit: &TestInstruments) {
             instruments: kit.clone(),
         };
         CrossFileParts::<SpreadEnv<_, _, _, _, _>, _> {
-            operators: OperatorCatalogService::new(
-                ryo_operators::OperatorItems::all(),
-                kit.clone(),
-            ),
+            operators: OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
             run: RunService::new(
                 KernelsService::new(
-                    &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
-                    CompareService::new(ryo_operators::FunctionItems::all(), kit.clone()),
+                    &OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
+                    CompareService::new(FunctionItems::all(), kit.clone()),
                     ryo_symbols::factory::new(kit.clone()),
                     kit.clone(),
                 ),
                 StopsService::new(
-                    ryo_operators::FunctionItems::all(),
+                    FunctionItems::all(),
                     ryo_operators::factory::new(kit.clone(), trees.lookup().clone()).prefix(),
                     kit.clone(),
                 ),
@@ -1203,11 +1185,11 @@ fn exercise_spread_point(kit: &TestInstruments) {
             budget: ryo_engine::factory::new(kit.clone()).budget(),
             missing: PointsMissing,
             trees,
-            population: ryo_engine::factory::new(ryo_engine::PopulationParts {
+            population: ryo_engine::factory::new(PopulationParts {
                 description: DescriptionService,
-                projector: ryo_relations::FormService::new(
-                    ryo_relations::RowEncoder::new(kit.clone()),
-                    ryo_relations::RowWriterService::new(kit.clone()),
+                projector: FormService::new(
+                    RowEncoder::new(kit.clone()),
+                    RowWriterService::new(kit.clone()),
                     kit.clone(),
                 ),
                 sources,
@@ -1239,7 +1221,7 @@ fn exercise_rows_points(
     let rows_root = RootPath::from(repo_dir.to_string_lossy().into_owned());
     let rows_uc = ryo_query::factory::new((
         RowsPorts::<RealRowsEnv<_, _, _, _, _, _, _, _, _, _, _>> {
-            scan: PointsScan(core::marker::PhantomData),
+            scan: PointsScan(PhantomData),
             cross_file: points_cross_file(
                 ryo_engine::factory::new(kit.clone()).budget(),
                 kit.clone(),
@@ -1247,29 +1229,29 @@ fn exercise_rows_points(
                 ryo_language::testing::trees::factory::new(kit.clone()),
             ),
             language: PointsLanguage,
-            load: programs_load(PointsProgramsLoad, kit.clone()),
-            corpus: ignore_corpus(
+            load: load_factory::programs(PointsProgramsLoad, kit.clone()),
+            corpus: corpus_factory::ignore(
                 rows_root.clone(),
                 Vec::new(),
                 SkippedDirectories::default(),
                 kit.clone(),
             ),
-            path_globs: globset_globs(kit.clone()),
-            cache: file_cache(
+            path_globs: path_globs_factory::globset(kit.clone()),
+            cache: cache_factory::file(
                 CacheLocation {
                     directory: CacheDirectory::from(cache_dir.to_path_buf()),
                     build: CacheBuild::Explicit(BuildIdentity::from("points-rows-build")),
                 },
                 kit.clone(),
             ),
-            session_report: check_session_line(conn.clone(), kit.clone()),
-            refusal: unspanned_refusal(kit.clone()),
-            scheduler: rayon_scheduler(WorkersAsked::from(2_u32), kit.clone()),
-            memory: sysinfo_memory(
+            session_report: session_report_factory::check_session_line(conn.clone(), kit.clone()),
+            refusal: refusal_factory::unspanned(kit.clone()),
+            scheduler: scheduler_factory::rayon(WorkersAsked::from(2_u32), kit.clone()),
+            memory: memory_factory::sysinfo(
                 MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(9999_u16)),
                 kit.clone(),
             ),
-            headings: empty_headings(kit.clone()),
+            headings: query_headings_factory::empty(kit.clone()),
         },
         kit.clone(),
     ))
@@ -1283,7 +1265,7 @@ fn exercise_rows_points(
 
     let rows_over = ryo_query::factory::new((
         RowsPorts::<RealRowsEnv<_, _, _, _, _, _, _, _, _, _, _>> {
-            scan: PointsScan(core::marker::PhantomData),
+            scan: PointsScan(PhantomData),
             cross_file: points_cross_file(
                 ryo_engine::factory::new(kit.clone()).budget(),
                 kit.clone(),
@@ -1291,26 +1273,26 @@ fn exercise_rows_points(
                 ryo_language::testing::trees::factory::new(kit.clone()),
             ),
             language: PointsLanguage,
-            load: programs_load(PointsProgramsLoad, kit.clone()),
-            corpus: ignore_corpus(
+            load: load_factory::programs(PointsProgramsLoad, kit.clone()),
+            corpus: corpus_factory::ignore(
                 rows_root,
                 Vec::new(),
                 SkippedDirectories::default(),
                 kit.clone(),
             ),
-            path_globs: globset_globs(kit.clone()),
-            cache: file_cache(
+            path_globs: path_globs_factory::globset(kit.clone()),
+            cache: cache_factory::file(
                 CacheLocation {
                     directory: CacheDirectory::from(cache_dir.to_path_buf()),
                     build: CacheBuild::Explicit(BuildIdentity::from("points-rows-over")),
                 },
                 kit.clone(),
             ),
-            session_report: check_session_line(conn, kit.clone()),
-            refusal: unspanned_refusal(kit.clone()),
-            scheduler: rayon_scheduler(WorkersAsked::from(1_u32), kit.clone()),
+            session_report: session_report_factory::check_session_line(conn, kit.clone()),
+            refusal: refusal_factory::unspanned(kit.clone()),
+            scheduler: scheduler_factory::rayon(WorkersAsked::from(1_u32), kit.clone()),
             memory: ExceededMemory,
-            headings: empty_headings(kit.clone()),
+            headings: query_headings_factory::empty(kit.clone()),
         },
         kit.clone(),
     ))
@@ -1445,7 +1427,7 @@ fn assert_warm_cache_hit_outcomes(
     repo_dir: &Path,
     cache_dir: &Path,
     rules: BTreeMap<RuleId, NamedQuery>,
-    cold_rows: &[ryo_query::EmittedRow],
+    cold_rows: &[EmittedRow],
 ) {
     let warm_kit = TestInstruments::default();
     let uc2 = build_query_use_case(repo_dir, cache_dir, &warm_kit);
@@ -1516,7 +1498,7 @@ fn assert_warm_cache_hit_outcomes(
 /// Exercises remaining outbound adapter measuring points (budget, spread, rayon, globset, corpus).
 fn exercise_outbound_points(repo_dir: &Path, kit: &TestInstruments) {
     let budget_svc = ryo_query::factory::new((
-        sysinfo_memory(
+        memory_factory::sysinfo(
             MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(9999_u16)),
             kit.clone(),
         ),
@@ -1535,7 +1517,7 @@ fn exercise_outbound_points(repo_dir: &Path, kit: &TestInstruments) {
 
     exercise_spread_point(kit);
 
-    let multi_sched = rayon_scheduler(WorkersAsked::from(2_u32), kit.clone());
+    let multi_sched = scheduler_factory::rayon(WorkersAsked::from(2_u32), kit.clone());
     let spread_out = multi_sched
         .spread(vec![1_usize, 2_usize], |_job, item| item * 10_usize)
         .expect("rayon spread succeeds");
@@ -1545,12 +1527,12 @@ fn exercise_outbound_points(repo_dir: &Path, kit: &TestInstruments) {
         "rayon spread must return ordered mapped values"
     );
 
-    let globs_port = globset_globs(kit.clone());
+    let globs_port = path_globs_factory::globset(kit.clone());
     let sample_glob = Glob::try_from(GlobSchema::from("*.txt".to_owned())).expect("valid glob");
     globs_port.parse(&sample_glob).expect("glob parses");
 
     let rows_root = RootPath::from(repo_dir.to_string_lossy().into_owned());
-    let corpus_port = ignore_corpus(
+    let corpus_port = corpus_factory::ignore(
         rows_root.clone(),
         Vec::new(),
         SkippedDirectories::default(),

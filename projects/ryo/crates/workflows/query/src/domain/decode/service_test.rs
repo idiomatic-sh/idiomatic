@@ -1,24 +1,20 @@
 //! Unit tests for pure answer decoding and tabular `rows` projection.
-
-use super::service::{RowProjector, decode_answers};
+use super::service;
+use super::service::RowProjector;
 use super::types::{
     Cell, CellNode, CellNumber, CellSymbol, EmittedColumn, EmittedRow, NodeFile, QueryPlurality,
     RowKey, RowLimit, Slot,
 };
 use crate::domain::admit::types::FlagState;
+use instrumentation::Off;
 use ryo_engine::AnswerWords;
 use ryo_operators::StepNumber;
 use ryo_plan::lower::types::{EmitSubject, PlanEmit, RuleId, WrittenText};
 use ryo_relations::cells::types::NodeId;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as StoredRead,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{
-            ByteSpan, CellKind, CellWord, ColumnName, Count, Offset, RowCount, RowNumber,
-            ShapeColumn,
-        },
-    },
+use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    ByteSpan, CellKind, CellWord, ColumnName, Count, Offset, RowCount, RowNumber, ShapeColumn,
 };
 use ryo_tree::locate::types::{Line, LineColumn, Place};
 
@@ -97,7 +93,8 @@ fn decodes_stored_answers_with_trailing_coordinates_and_null_cells() {
         ],
     };
 
-    let decoded = decode_answers(&rule_id("r1"), &emit, &shape, &table, &AnswerWords::new());
+    let decoded =
+        service::decode_answers(&rule_id("r1"), &emit, &shape, &table, &AnswerWords::new());
     assert_eq!(decoded.len(), 2_usize, "two answer rows decoded");
     assert_eq!(
         decoded.first().map(|row| (&row.subject, row.place)),
@@ -191,7 +188,7 @@ fn decodes_negative_one_number_distinct_from_null_sentinels() {
             1_u64,
         ]],
     };
-    let decoded = decode_answers(
+    let decoded = service::decode_answers(
         &rule_id("r_neg"),
         &emit,
         &shape,
@@ -265,7 +262,7 @@ fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
         },
     ];
 
-    let table = RowProjector::new(instrumentation::Off).project_rows(
+    let table = RowProjector::new(Off).project_rows(
         &headings,
         &emitted,
         RowLimit::from(1_usize),
@@ -302,7 +299,7 @@ fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
         "missing name cell fills with Slot::Nothing"
     );
 
-    let empty_one = RowProjector::new(instrumentation::Off).project_rows(
+    let empty_one = RowProjector::new(Off).project_rows(
         &[vec![ColumnName::from("path".to_owned())]],
         &[],
         RowLimit::default(),
@@ -341,7 +338,7 @@ fn decodes_node_cells_with_typed_node_id_and_unknown_file_state() {
         ],
     };
 
-    let decoded = decode_answers(&rule_id("r_node"), &emit, &shape, &table, &words);
+    let decoded = service::decode_answers(&rule_id("r_node"), &emit, &shape, &table, &words);
     assert_eq!(decoded.len(), 2_usize);
     assert_eq!(
         decoded.first().map(|row| &row.subject),

@@ -1,40 +1,42 @@
 //! `ScanService` wiring, `WholeFileOpeners`, `HostTables`, `ProjectTables`, `RecordingSink`, and scan helpers.
-
 use crate::fake_store::{CrossingCounter, NoCount, Store, TestTable};
-use crate::program_builder::bind_with;
-use crate::screen_fixture::screen_with;
 use crate::subject::selection::interface::SelectionServicePort as _;
 use crate::subject::{
-    BindingLayout, BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, FileLanguage,
-    FileRefusal, FileTablesRequest, HostTables, ProjectFileRead, ProjectTables, RequestPlace,
-    RuleAnswer, ScanBinding, ScanEnv, ScanParts, ScanServicePort, ScreeningPassInputs,
-    WholeFileOpeners, WitnessAvailability,
+    BindingLayout, BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, EnabledRules,
+    ExecutablePermission, FileLanguage, FileRead, FileRefusal, FileTablesRequest, HostTables,
+    InputReadFailure, ProjectFileRead, ProjectNotes, ProjectTables, RequestPlace, RuleAnswer,
+    ScanBinding, ScanEnv, ScanFile, ScanParts, ScanServicePort, ScreenServicePort,
+    ScreeningPassInputs, WholeFileOpeners, WitnessAvailability,
 };
 use crate::walk_fixture::DemoWalkFactory;
+use crate::{program_builder, screen_fixture};
+use core::fmt::Debug;
 use instrumentation::{Instruments, Off};
+use ryo_engine::HostValue;
 use ryo_language::{
-    Bytes, Dictionary, FileProject, LanguageNumber, ManifestText, NoteRequest, NumberedWalk,
-    Relation, SourcePath, SymbolTableService, TableFill,
+    Bytes, Dictionary, FileProject, LanguageNaming, LanguageNumber, ManifestText, NoteRequest,
+    NumberedWalk, Relation, RootPath, SourcePath, SymbolTableService, TableFill, TypedWalkReader,
 };
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    CompareService, FileBuffers, HostedNumber, KernelsService, OperatorCatalogService, RuleOrdinal,
-    RunService, StopsService,
+    CompareService, FileBuffers, FunctionItems, HostedNumber, KernelsService,
+    OperatorCatalogService, OperatorItems, RuleOrdinal, RunService, StopsService,
 };
 use ryo_plan::lower::types::BindingSlice;
-use ryo_relations::{CatalogService, TermsService, cells::types::FileId};
+use ryo_programs::bind::interface::BindServicePort;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::{CatalogService, TermsService};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::errors::TableError;
 use ryo_table::table::interface::TableServicePort;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        errors::TableError,
-        schema::Shape,
-        types::{Count, RowCount},
-    },
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{Count, RowCount};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::trees::interface::TreesServicePort;
+use std::iter::Empty;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 type EngineRun<Prefix, O> =
@@ -51,13 +53,9 @@ impl HostTables for DemoHost {
     fn columns(
         &self,
         _: HostedNumber,
-    ) -> Result<
-        impl Iterator<Item = impl ExactSizeIterator<Item = ryo_engine::HostValue<'_>>>,
-        FileRefusal,
-    > {
-        Ok(std::iter::empty::<
-            std::iter::Empty<ryo_engine::HostValue<'_>>,
-        >())
+    ) -> Result<impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'_>>>, FileRefusal>
+    {
+        Ok(std::iter::empty::<Empty<HostValue<'_>>>())
     }
 }
 
@@ -101,16 +99,13 @@ type DemoNumberedWalk<I, D, T> = NumberedWalk<DemoWalkFactory<I, D>, I, D, Symbo
 pub(crate) struct DemoOpeners<
     T: TreesServicePort,
     I: Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
 > {
     walk: Arc<DemoNumberedWalk<I, D, T>>,
 }
 
-impl<
-    T: TreesServicePort,
-    I: Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-> DemoOpeners<T, I, D>
+impl<T: TreesServicePort, I: Instruments, D: InternServicePort<Instruments = I>>
+    DemoOpeners<T, I, D>
 {
     /// Creates a `DemoOpeners` backed by `DemoWalkFactory`.
     pub(crate) fn new(kit: I, dictionaries: D, trees: T) -> Self {
@@ -129,15 +124,12 @@ impl<
     }
 }
 
-impl<
-    T: TreesServicePort,
-    I: Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-> WholeFileOpeners for DemoOpeners<T, I, D>
+impl<T: TreesServicePort, I: Instruments, D: InternServicePort<Instruments = I>> WholeFileOpeners
+    for DemoOpeners<T, I, D>
 {
     type Instruments = I;
     type Reader<'s>
-        = ryo_language::TypedWalkReader<'s, DemoWalkFactory<I, D>, I, D, SymbolTableService, T>
+        = TypedWalkReader<'s, DemoWalkFactory<I, D>, I, D, SymbolTableService, T>
     where
         Self: 's;
 
@@ -148,8 +140,8 @@ impl<
 
 /// Concrete `ScanEnv` wiring every real `ryo_engine` and kernel service.
 struct DemoScanEnv<S, Prefix, I, D, O, T, A, B, C = NoCount>(
-    std::marker::PhantomData<(I, D, O, T, A)>,
-    std::marker::PhantomData<(S, Prefix, B, C)>,
+    PhantomData<(I, D, O, T, A)>,
+    PhantomData<(S, Prefix, B, C)>,
 );
 
 impl<
@@ -157,11 +149,11 @@ impl<
     A: TableServicePort + 'static,
     I,
     C,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    D: InternServicePort<Instruments = I>,
+    O: InternServicePort<Instruments = Off>,
     Prefix: PrefixServicePort,
-    B: ryo_programs::bind::interface::BindServicePort,
-    S: crate::subject::ScreenServicePort + 'static,
+    B: BindServicePort,
+    S: ScreenServicePort + 'static,
 > ScanEnv for DemoScanEnv<S, Prefix, I, D, O, T, A, B, C>
 where
     I: Instruments + Clone + 'static,
@@ -197,7 +189,7 @@ where
     let table = crate::fake_store::table(instruments.clone());
     let trees = ryo_tree::factory::new(instruments.clone(), table.clone().row_lookup());
     let pass = crate::subject::factory::new(ScreeningPassInputs {
-        screen: screen_with(
+        screen: screen_fixture::screen_with(
             instruments.clone(),
             ryo_symbols::factory::new(instruments.clone()),
         ),
@@ -210,13 +202,13 @@ where
     .screening_pass();
     let run = RunService::new(
         KernelsService::new(
-            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            &OperatorCatalogService::new(OperatorItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             ryo_symbols::factory::new(Off),
             Off,
         ),
         StopsService::new(
-            ryo_operators::FunctionItems::all(),
+            FunctionItems::all(),
             ryo_operators::factory::new(instruments.clone(), trees.lookup().clone()).prefix(),
             Off,
         ),
@@ -226,19 +218,19 @@ where
         pass,
         run,
         stores,
-        bind: bind_with(
+        bind: program_builder::bind_with(
             instruments.clone(),
             ryo_symbols::factory::new(instruments.clone()),
             ryo_symbols::factory::new(Off),
         ),
-        prepare_screens: screen_with(
+        prepare_screens: screen_fixture::screen_with(
             instruments.clone(),
             ryo_symbols::factory::new(instruments.clone()),
         ),
         locate: trees.locate(),
         catalog: CatalogService,
         terms: TermsService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        operators: OperatorCatalogService::new(OperatorItems::all(), Off),
         symbols: SymbolTableService,
         openers: DemoOpeners::new(
             instruments.clone(),
@@ -284,21 +276,21 @@ pub(crate) fn make_scan_file<'f, O>(
     file: FileId,
     path: SourcePath<'f>,
     language: FileLanguage,
-    read: crate::subject::FileRead<'f>,
-    rules: crate::subject::EnabledRules<'f>,
+    read: FileRead<'f>,
+    rules: EnabledRules<'f>,
     observe: &'f O,
     projects: &'f [DemoProjectTables],
-    project: crate::subject::ProjectNotes,
-    executable: Result<crate::subject::ExecutablePermission, &'f crate::subject::InputReadFailure>,
-    root: &'f ryo_language::RootPath,
-) -> crate::subject::ScanFile<'f, DemoProjectTables, O> {
-    crate::subject::ScanFile {
+    project: ProjectNotes,
+    executable: Result<ExecutablePermission, &'f InputReadFailure>,
+    root: &'f RootPath,
+) -> ScanFile<'f, DemoProjectTables, O> {
+    ScanFile {
         file,
         path,
         language,
         read,
         rules,
-        naming: ryo_language::LanguageNaming::Detected,
+        naming: LanguageNaming::Detected,
         observe,
         project_tables: projects,
         project,
@@ -311,7 +303,7 @@ pub(crate) fn make_scan_file<'f, O>(
 pub(crate) fn assert_rows<S>(answer: &RuleAnswer<S>, expected: usize, label: &str)
 where
     S: Tables,
-    S::Packed: core::fmt::Debug,
+    S::Packed: Debug,
 {
     let RuleAnswer::Rows { rows, .. } = answer else {
         panic!("{label}: expected Rows({expected}), got {answer:?}");

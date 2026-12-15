@@ -1,10 +1,9 @@
 //! [`LoadOutboundPort`] adapter forwarding each group in order to `ryo_programs::load::interface::LoadServicePort`, with optional
 //! fail-closed on-disk `.ryopack` caching.
-
 use super::concepts::frame_codec::service::FrameCodec;
 use super::concepts::pack_key::service::PackKey;
 use super::types::{PackCacheState, PackFrameBytes};
-use super::writer::{read_pack_bytes, remove_pack_file, write_pack_atomic};
+use super::writer;
 use crate::outbound::load::interface::LoadOutboundPort;
 use crate::outbound::load::types::{
     LoadCount, LoadGroup, LoadGroups, LoadOutcome, LoadPoint, PackCachePolicy,
@@ -12,9 +11,8 @@ use crate::outbound::load::types::{
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_programs::{
-    LoadRequest, LoadedRules, PackSource, RuleSource, load::interface::LoadServicePort,
-};
+use ryo_programs::load::interface::LoadServicePort;
+use ryo_programs::{LoadRequest, LoadedRules, PackSource, RuleSource};
 
 /// Adapter wrapping `ryo_programs::load::interface::LoadServicePort` to lower each compatible group in order, optionally
 /// caching refusal-free compiled [`ryo_programs::Programs`] on disk as `.ryopack` files.
@@ -86,7 +84,7 @@ impl<K, E> PackCacheState<K, E> {
         let PackCachePolicy::Enabled(location) = policy else {
             return None;
         };
-        let build = super::writer::resolve_pack_build(&location.build)?;
+        let build = writer::resolve_pack_build(&location.build)?;
         Some(Self {
             keys,
             codec,
@@ -130,7 +128,7 @@ impl<I: Instruments, K: PackKey<Instruments = I>, P: FrameCodec<Instruments = I>
         let key = cache
             .keys
             .compute_group_key(P::VERSION, &cache.build, group);
-        let (hit, corrupt_on_disk) = match read_pack_bytes(&cache.directory, key) {
+        let (hit, corrupt_on_disk) = match writer::read_pack_bytes(&cache.directory, key) {
             Ok(raw) => match cache.codec.decode_pack(raw, &cache.build, key) {
                 Ok(programs) => (Some(programs), false),
                 Err(_err) => (None, true),
@@ -152,9 +150,9 @@ impl<I: Instruments, K: PackKey<Instruments = I>, P: FrameCodec<Instruments = I>
                 .codec
                 .encode_pack(&cache.build, key, &compiled.programs)
         {
-            write_pack_atomic(&cache.directory, key, PackFrameBytes(encoded.0.as_slice()));
+            writer::write_pack_atomic(&cache.directory, key, PackFrameBytes(encoded.0.as_slice()));
         } else if corrupt_on_disk {
-            remove_pack_file(&cache.directory, key);
+            writer::remove_pack_file(&cache.directory, key);
         } else {
             // Refused groups are not persisted and had no stale pack file to remove.
         }

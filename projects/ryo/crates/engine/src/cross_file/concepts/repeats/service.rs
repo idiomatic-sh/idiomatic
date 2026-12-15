@@ -1,6 +1,5 @@
 //! Cell-budget accounting, `EvaluatedMemo` lookup/admission via `same_rows`, and `NodeReuseMemo`
 //! seeding via `FileBuffers::seed`.
-
 use super::interface::RepeatsServicePort;
 use super::types::{
     CarriedMemoTable, EvaluatedMemo, HostedMemoTable, MemoAdmission, MemoCandidate,
@@ -14,19 +13,16 @@ use crate::cross_file::constants::{
 };
 use crate::cross_file::types::CrossFileCount;
 use crate::scan::concepts::outcomes::types::BindingPlace;
+use core::ops::BitOr;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::{FileBuffers, PlanNodeId, PreparedProgram, RuleOrdinal};
+use ryo_operators::{FileBuffers, NodeTable, PlanNodeId, PreparedProgram, RuleOrdinal};
 use ryo_programs::{ProgramBase, Programs};
-use ryo_relations::{
-    catalog::interface::Catalog, catalog::interface::RelationsItem as _,
-    catalog::types::FilesystemFile,
-};
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::types::{Count, PopulationEquality, RowCount},
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_relations::catalog::interface::{Catalog, RelationsItem as _};
+use ryo_relations::catalog::types::FilesystemFile;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::types::{Count, PopulationEquality, RowCount};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::sync::Arc;
 
 impl ReuseDeps {
@@ -41,7 +37,7 @@ impl ReuseDeps {
     /// Node was already restored from carried inputs in this request.
     pub(crate) const RESTORED: Self = Self(8_u8);
 }
-impl core::ops::BitOr for ReuseDeps {
+impl BitOr for ReuseDeps {
     type Output = Self;
     fn bitor(self, rhs: Self) -> Self {
         Self(self.0 | rhs.0)
@@ -316,7 +312,7 @@ pub(crate) fn reuse_remember<S>(
         if disposition == ReuseDisposition::Unreusable {
             continue;
         }
-        let ryo_operators::NodeTable::Materialized(table) =
+        let NodeTable::Materialized(table) =
             ryo_operators::run::service::table(buffers, candidate.node)
         else {
             continue;

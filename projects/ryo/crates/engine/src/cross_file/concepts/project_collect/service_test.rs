@@ -1,8 +1,8 @@
 //! Unit tests for observation sorting/deduplication, packed slice writing, closed project
 //! population collection, caching, receipt refusal, and missing contribution handling.
-
 use super::interface::ProjectCollectServicePort;
-use super::service::{observe_sorted_entries, pack_whole_table, receipt_matches};
+use super::service;
+use super::service::{SymbolInterner, receipt_matches};
 use super::types::{ClosedCollectRequest, ReceiptCheck};
 use crate::cross_file::concepts::joined::types::{JoinedHandovers, LanguageNotes};
 use crate::cross_file::concepts::missing::interface::MissingContribution;
@@ -16,34 +16,33 @@ use rustc_hash::FxHashMap;
 use ryo_language::{
     Bytes, EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
     LanguageError, LanguageNumber, LanguagePort, LinkedNames, ManifestReading, ObservedEntries,
-    ObservedEntryState, ProjectAnswer, ProjectEntries, ProjectSearchScope, ProjectToRead, Refused,
-    RootPath, SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
+    ObservedEntryState, ProjectAnswer, ProjectEntries, ProjectFileRows, ProjectSearchScope,
+    ProjectToRead, Refused, RootPath, SourcePath, SymbolTableService, Symbols, ToolMessage,
+    UnknownReasons,
 };
+use ryo_operators::FileBuffers;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_relations::{
-    CatalogService, catalog::types::Relation, cells::types::FileId,
-    description::types::KindVocabularies,
-};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::KindVocabularies;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextBytes;
-use ryo_symbols::lookup::types::TextId;
-
-use ryo_table::{
-    pack_tables::interface::PackTablesServicePort as PackTables,
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn},
-    },
-    table_write::interface::TableWriteServicePort as _,
-    tables::{interface::TablesServicePort as _, types::WorkerShare},
-    worker_tables::interface::WorkerTablesServicePort as _,
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
+use ryo_table::fill_writer::interface::FillWriterServicePort;
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn,
 };
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 type TestStore = Store;
 
@@ -60,7 +59,7 @@ impl FileProject for RecordingObserver {
     fn entries(&self, paths: &[FilePath]) -> ObservedEntries {
         self.calls
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .push(paths.to_vec());
         ObservedEntries::new(
             paths
@@ -89,11 +88,8 @@ fn observe_sorted_entries_sorts_dedups_and_verifies_receipt() {
         FilePath::from("a.txt".to_owned()),
         FilePath::from("b.txt".to_owned()),
     ]);
-    let observed = observe_sorted_entries(&obs, &mut entries);
-    let calls = obs
-        .calls
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let observed = service::observe_sorted_entries(&obs, &mut entries);
+    let calls = obs.calls.lock().unwrap_or_else(PoisonError::into_inner);
     assert_eq!(calls.len(), 1_usize);
     assert_eq!(
         calls[0],
@@ -135,27 +131,24 @@ fn write_packed_slice_replaces_file_and_interns_symbols() {
         CellWord::from(u64::from(u32::from(sym))),
     ]);
     let table = writer.finish();
-    let packed = pack_whole_table(&mut store, &table, Count::from(2_usize)).expect("pack");
+    let packed = service::pack_whole_table(&mut store, &table, Count::from(2_usize)).expect("pack");
 
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let buf_prep = buffers.writes().prepare(&shape);
     let mut filler = buffers.writes().write_filled(&buf_prep);
     let dst_dict_service = ryo_symbols::factory::new(Off);
     let mut dst_dict = dst_dict_service.layer(&FrozenDictionary::default());
-    let rows =
-        super::service::SymbolInterner::new(Arc::new(SymbolTableService), dst_dict_service.clone())
-            .write_packed_slice(
-                Some(&packed),
-                &[CellKind::File, CellKind::Symbol],
-                &frozen,
-                FileId::from(9_u32),
-                &mut dst_dict,
-                &mut filler,
-            );
+    let rows = SymbolInterner::new(Arc::new(SymbolTableService), dst_dict_service.clone())
+        .write_packed_slice(
+            Some(&packed),
+            &[CellKind::File, CellKind::Symbol],
+            &frozen,
+            FileId::from(9_u32),
+            &mut dst_dict,
+            &mut filler,
+        );
     assert_eq!(rows, Count::from(1_usize));
-    let validated =
-        ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler).expect("filled");
+    let validated = FillWriterServicePort::filled(filler).expect("filled");
     let out_table = buffers.as_ref().bound(&validated);
     let reader = buffers.as_ref().read(&out_table);
     assert_eq!(
@@ -193,7 +186,7 @@ impl LanguagePort for MockLang {
         &self,
         project: &ProjectToRead<'_>,
         _symbols: &mut Symbols,
-        _rows: &mut ryo_language::ProjectFileRows,
+        _rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let receipt = if self.bad_receipt {

@@ -1,12 +1,15 @@
 //! Bind the caller's screening collaborators and allocate an independent preparation scope.
-
-use super::concepts::{compile::interface::CompileServicePort, roots::interface::RootsServicePort};
+use super::concepts::clauses::service::ClauseBinder;
+use super::concepts::compile::interface::CompileServicePort;
+use super::concepts::roots::interface::RootsServicePort;
+use super::service::ScreenService;
 use crate::screen::concepts::clauses::interface::ClausesServicePort;
 use crate::screen::concepts::cost::interface::CostServicePort;
 use crate::screen::concepts::exact::interface::ExactServicePort;
 use crate::screen::concepts::witness_run::interface::WitnessRunServicePort;
 use crate::screen::interface::ScreenServicePort;
 use instrumentation::Instruments;
+use ryo_symbols::intern::interface::InternServicePort;
 
 /// Construct one screen for all files of a scan.
 pub(crate) fn new<P, D, C, W, Compiler, Certificates, I>(
@@ -20,15 +23,15 @@ pub(crate) fn new<P, D, C, W, Compiler, Certificates, I>(
 ) -> impl ScreenServicePort
 where
     P: CostServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
     C: ClausesServicePort,
     W: WitnessRunServicePort,
     Compiler: CompileServicePort<Analysis: ExactServicePort>,
     Certificates: RootsServicePort,
     I: Instruments,
 {
-    let binder = super::concepts::clauses::service::ClauseBinder::new(dictionaries);
-    super::service::ScreenService::new(
+    let binder = ClauseBinder::new(dictionaries);
+    ScreenService::new(
         price,
         binder,
         clauses,

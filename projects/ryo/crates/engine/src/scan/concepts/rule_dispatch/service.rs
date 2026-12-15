@@ -1,7 +1,6 @@
 // ignore: idiomatic.arch/file-length - Cohesive per-rule dispatch service combining fast-path screening, certified publication, bounded split-rule carry, and file-local rule dispatch for one resolved binding.
 //! Constructed [`RuleDispatchService`] owning fast-path screening, certified publication,
 //! cut-rule carry, and file-local rule dispatch.
-
 use super::interface::RuleDispatchServicePort;
 use super::types::{
     GroupLayoutKey, QueuedFrontier, QueuedFrontierKind, ResolvedRuleGroup, RuleDispatchState,
@@ -10,25 +9,21 @@ use super::types::{
 use crate::scan::concepts::answers::service::{CertifiedLocationContext, LocationPublisher};
 use crate::scan::concepts::answers::types::AnswerPlace;
 use crate::scan::concepts::completeness::service::CoverageService;
-use crate::scan::concepts::crossing_origins::service::{
-    FilteredCrossing, ancestors_of, extent_limit, extract_filtered_node_ids, filter_crossing_table,
-    find_node_column,
-};
+use crate::scan::concepts::crossing_origins::service as crossing_origins;
+use crate::scan::concepts::crossing_origins::service::FilteredCrossing;
 use crate::scan::concepts::crossing_origins::types::{
-    CarriedInput, CarryRestriction, CarryTableOwnership, CrossingSlot, KeyWordTest, NodeColumnRole,
-    NodeKeyFilter, StageCarry,
+    CarriedInput, CarryRestriction, CarryTableOwnership, CrossingOutput, CrossingSlot, KeyWordTest,
+    NodeColumnRole, NodeKeyFilter, StageCarry,
 };
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_relations::types::ExtentBounds;
 use crate::scan::concepts::file_visit::types::{FrozenScan, GroupKey, GroupWorkerState};
-use crate::scan::concepts::outcomes::service::{
-    FrontierPublisher, inc_rule, maybe_push_empty_request_witness,
-};
+use crate::scan::concepts::outcomes::service as outcomes;
+use crate::scan::concepts::outcomes::service::FrontierPublisher;
 use crate::scan::concepts::outcomes::types::{
     FileAnswers, PartialRead, RuleAnswer, RuleOutcome, ScanCounters,
 };
-use crate::scan::concepts::rule_eval::interface::NodeFactoryServicePort;
-use crate::scan::concepts::rule_eval::interface::RuleEvalServicePort;
+use crate::scan::concepts::rule_eval::interface::{NodeFactoryServicePort, RuleEvalServicePort};
 use crate::scan::concepts::rule_eval::types::{
     LentFile, LocalEmitRequest, MaterializedCut, NodeEvalContext,
 };
@@ -41,21 +36,20 @@ use crate::scan::types::{
 };
 use crate::screen::concepts::screen_results::interface::ScreenResults as _;
 use crate::screen::types::Verdict;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::Instruments;
+use rustc_hash::FxHashSet;
 use ryo_operators::{FileBuffers, PreparedProgram, StepCount};
 use ryo_plan::partition::types::{Crossing, CrossingBound, Cut, NodeDemand, RuleCut};
 use ryo_programs::BoundKey;
-use ryo_relations::{catalog::types::NodeExtent, cells::types::FileId};
+use ryo_relations::catalog::types::NodeExtent;
+use ryo_relations::cells::types::FileId;
 use ryo_symbols::lookup::types::TextLookup;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{ByteSpan, CellKind, CellWord, Count, Position},
-    },
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
-use ryo_tree::tree_read::types::Presence;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{ByteSpan, CellKind, CellWord, Count, Position};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_read::types::{FileSummary, Presence};
 use std::collections::BTreeMap;
 
 /// Whether a split-rule crossing was proved absent by screening.
@@ -171,8 +165,8 @@ pub(crate) struct RuleDispatchService<Nodes, I> {
     instruments: I,
 }
 
-impl<Nodes, I> core::fmt::Debug for RuleDispatchService<Nodes, I> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl<Nodes, I> Debug for RuleDispatchService<Nodes, I> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(RuleDispatchService))
             .finish_non_exhaustive()
     }
@@ -215,7 +209,7 @@ where
     ) where
         S: Tables,
     {
-        inc_rule(&mut counters.refused);
+        outcomes::inc_rule(&mut counters.refused);
         self.instruments
             .outcome(ScanPoint::RuleEvaluate.into(), ScanOutcome::Refused.into());
         if is_cut == Presence::Present {
@@ -410,7 +404,7 @@ where
             Ok(answer) => return answer,
             Err(remaining) => remaining,
         };
-        inc_rule(&mut self.outputs.counters.evaluated);
+        outcomes::inc_rule(&mut self.outputs.counters.evaluated);
         let target = self.target;
         let project_map: &[_] = match target.layout {
             BindingLayout::Selected(layout) => target
@@ -437,9 +431,7 @@ where
             tree: target.tree_ref,
             bounds: ExtentBounds {
                 home: target.loop_ctx.file.file,
-                elements: Count::from(usize::from(
-                    ryo_tree::tree_read::types::FileSummary::from(target.tree_ref).elements,
-                )),
+                elements: Count::from(usize::from(FileSummary::from(target.tree_ref).elements)),
                 bytes: Count::from(raw_bytes.len()),
             },
             language_name: target.loop_ctx.language_name,
@@ -466,7 +458,7 @@ where
             RuleCut::Split(split_cut) => active.evaluate_cut_rule(split_cut, partials),
             RuleCut::FileLocal => active.evaluate_local_rule(partials),
             RuleCut::ProjectOnly => {
-                inc_rule(&mut active.rule.outputs.counters.empty);
+                outcomes::inc_rule(&mut active.rule.outputs.counters.empty);
                 RuleAnswer::Empty {
                     partial: Vec::new(),
                 }
@@ -484,7 +476,7 @@ where
         if target.enabled.syntax == SyntaxGate::AcceptedOnly
             && target.loop_ctx.syntax_rejected == Presence::Present
         {
-            inc_rule(&mut outputs.counters.skipped);
+            outcomes::inc_rule(&mut outputs.counters.skipped);
             self.dispatch
                 .instruments
                 .outcome(ScanPoint::ScanChecks.into(), ScanOutcome::Skipped.into());
@@ -501,13 +493,16 @@ where
         if target.verdict == Verdict::Skip
             || (target.verdict == Verdict::DeferredEmpty && partials.is_empty())
         {
-            inc_rule(&mut outputs.counters.skipped);
+            outcomes::inc_rule(&mut outputs.counters.skipped);
             self.dispatch
                 .instruments
                 .outcome(ScanPoint::ScanChecks.into(), ScanOutcome::Skipped.into());
             if target.is_cut == Presence::Present {
                 if partials.is_empty() {
-                    maybe_push_empty_request_witness(target.enabled, outputs.queued_frontiers);
+                    outcomes::maybe_push_empty_request_witness(
+                        target.enabled,
+                        outputs.queued_frontiers,
+                    );
                 } else {
                     outputs.queued_frontiers.push(QueuedFrontier {
                         binding: target.enabled.binding,
@@ -554,8 +549,8 @@ where
                 });
             return Ok(match res {
                 Ok(rows) if usize::from(rows.rows()) > 0_usize => {
-                    inc_rule(&mut counters.certified);
-                    inc_rule(&mut counters.productive);
+                    outcomes::inc_rule(&mut counters.certified);
+                    outcomes::inc_rule(&mut counters.productive);
                     RuleAnswer::Rows {
                         rows,
                         words: answer_words.clone(),
@@ -563,14 +558,14 @@ where
                     }
                 }
                 Ok(_) => {
-                    inc_rule(&mut counters.certified);
-                    inc_rule(&mut counters.empty);
+                    outcomes::inc_rule(&mut counters.certified);
+                    outcomes::inc_rule(&mut counters.empty);
                     RuleAnswer::Empty {
                         partial: Vec::new(),
                     }
                 }
                 Err(refusal) => {
-                    inc_rule(&mut counters.refused);
+                    outcomes::inc_rule(&mut counters.refused);
                     RuleAnswer::Refused(refusal)
                 }
             });
@@ -591,7 +586,7 @@ where
     #[must_use = "Use the sorted descendant positions to restrict bounded crossings."]
     fn descendants_of(&self, seeds: &[Position], limit: Position) -> Vec<Position> {
         let limit_raw = u32::from(limit);
-        let mut seen: rustc_hash::FxHashSet<Position> = rustc_hash::FxHashSet::default();
+        let mut seen: FxHashSet<Position> = FxHashSet::default();
         let mut pending: Vec<Position> = seeds
             .iter()
             .copied()
@@ -644,7 +639,7 @@ where
     fn record_gathered_crossing(
         &mut self,
         crossing: &Crossing,
-        reg_out: Option<crate::scan::concepts::crossing_origins::types::CrossingOutput>,
+        reg_out: Option<CrossingOutput>,
         partials: &[PartialRead],
         gathered: Option<FilteredCrossing<S::Table>>,
     ) -> CarriedInput {
@@ -851,7 +846,7 @@ where
             column: *col,
             allowed: nodes.as_slice(),
         });
-        Ok(filter_crossing_table(
+        Ok(crossing_origins::filter_crossing_table(
             self.eval_ctx.reader_store,
             &mut self.rule.worker_group.buffers,
             shape,
@@ -879,16 +874,19 @@ where
                     *domain_step,
                 );
                 let domain_shape = ryo_operators::prepare::service::shape(self.plan, domain_node);
-                let Some(id_col) = find_node_column(domain_shape, NodeColumnRole::Id) else {
+                let Some(id_col) =
+                    crossing_origins::find_node_column(domain_shape, NodeColumnRole::Id)
+                else {
                     return Ok(ResolvedBound::Unfiltered);
                 };
-                let Some(child_col) = find_node_column(crossing_shape, NodeColumnRole::Child)
-                    .or_else(|| {
-                        Shape::as_ref(crossing_shape)
-                            .get(1_usize)
-                            .filter(|col| col.kind == CellKind::Node)
-                            .map(|_| ColumnNumber::from(1_u32))
-                    })
+                let Some(child_col) =
+                    crossing_origins::find_node_column(crossing_shape, NodeColumnRole::Child)
+                        .or_else(|| {
+                            Shape::as_ref(crossing_shape)
+                                .get(1_usize)
+                                .filter(|col| col.kind == CellKind::Node)
+                                .map(|_| ColumnNumber::from(1_u32))
+                        })
                 else {
                     return Ok(ResolvedBound::Unfiltered);
                 };
@@ -908,8 +906,9 @@ where
                 if usize::from(rows) == 0_usize {
                     return Ok(ResolvedBound::Empty);
                 }
-                let limit = extent_limit(self.eval_ctx.tree, NodeExtent::Embedded);
-                let seeds = extract_filtered_node_ids(
+                let limit =
+                    crossing_origins::extent_limit(self.eval_ctx.tree, NodeExtent::Embedded);
+                let seeds = crossing_origins::extract_filtered_node_ids(
                     self.eval_ctx.reader_store,
                     &table,
                     rows,
@@ -936,7 +935,9 @@ where
                 }
             }
             CrossingBound::Reachable(nodes) => {
-                let Some(id_col) = find_node_column(crossing_shape, NodeColumnRole::Id) else {
+                let Some(id_col) =
+                    crossing_origins::find_node_column(crossing_shape, NodeColumnRole::Id)
+                else {
                     return Ok(ResolvedBound::Unfiltered);
                 };
                 let demanded = self.eval_node_demand(nodes, partials)?;
@@ -989,8 +990,9 @@ where
                         TextLookup::Missing => return Ok(Vec::new()),
                     }
                 }
-                let limit = extent_limit(self.eval_ctx.tree, NodeExtent::Embedded);
-                extract_filtered_node_ids(
+                let limit =
+                    crossing_origins::extent_limit(self.eval_ctx.tree, NodeExtent::Embedded);
+                crossing_origins::extract_filtered_node_ids(
                     self.eval_ctx.reader_store,
                     &table,
                     rows,
@@ -1004,7 +1006,8 @@ where
                 if !partials.is_empty() || parents.is_empty() {
                     return Ok(Vec::new());
                 }
-                let limit_raw = u32::from(extent_limit(self.eval_ctx.tree, *extent));
+                let limit_raw =
+                    u32::from(crossing_origins::extent_limit(self.eval_ctx.tree, *extent));
                 let mut rows = Vec::new();
                 for parent in parents {
                     for child in self
@@ -1025,7 +1028,7 @@ where
                 if !partials.is_empty() || from.is_empty() {
                     return Ok(Vec::new());
                 }
-                let limit = extent_limit(self.eval_ctx.tree, *extent);
+                let limit = crossing_origins::extent_limit(self.eval_ctx.tree, *extent);
                 self.descendants_of(&from, limit)
             }
             NodeDemand::Above(inner, extent) => {
@@ -1033,8 +1036,8 @@ where
                 if !partials.is_empty() || from.is_empty() {
                     return Ok(Vec::new());
                 }
-                let limit = extent_limit(self.eval_ctx.tree, *extent);
-                ancestors_of(self.eval_ctx.tree, &from, limit)
+                let limit = crossing_origins::extent_limit(self.eval_ctx.tree, *extent);
+                crossing_origins::ancestors_of(self.eval_ctx.tree, &from, limit)
             }
             NodeDemand::Union(parts) => {
                 let mut all = Vec::new();
@@ -1070,7 +1073,7 @@ where
                 flush_buffer_counts(&self.rule.worker_group.buffers, self.rule.outputs.counters);
                 ryo_operators::run::service::ended(&mut self.rule.worker_group.buffers);
                 ryo_operators::run::service::request_ended(&mut self.rule.worker_group.buffers);
-                inc_rule(&mut self.rule.outputs.counters.refused);
+                outcomes::inc_rule(&mut self.rule.outputs.counters.refused);
                 instruments.outcome(ScanPoint::RuleEvaluate.into(), ScanOutcome::Refused.into());
                 RuleAnswer::Refused(refusal)
             }
@@ -1088,7 +1091,7 @@ where
                         ScanOutcome::Refused,
                     ),
                 };
-                inc_rule(bucket);
+                outcomes::inc_rule(bucket);
                 instruments.outcome(ScanPoint::RuleEvaluate.into(), label.into());
                 local_ans
             }

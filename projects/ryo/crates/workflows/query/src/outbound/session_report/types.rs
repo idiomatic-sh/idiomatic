@@ -1,10 +1,9 @@
 //! Plain data types and closed instrumentation vocabularies for the `session_report` outbound port.
-
 use super::constants::{
     OUTCOME_DROPPED, OUTCOME_EMITTED, OUTCOME_RECORDED, POINT_SESSION_REPORT_ROUND,
 };
-use core::fmt;
-use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use instrumentation::{OutcomeName, PointName};
 use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
@@ -33,8 +32,8 @@ impl AsRef<str> for SessionFailureReason {
     }
 }
 
-impl fmt::Display for SessionFailureReason {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for SessionFailureReason {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_ref())
     }
 }
@@ -104,7 +103,9 @@ pub(crate) enum SessionReportPoint {
 impl From<SessionReportPoint> for PointName {
     fn from(value: SessionReportPoint) -> Self {
         match value {
-            SessionReportPoint::Round => const { point_literal(POINT_SESSION_REPORT_ROUND) },
+            SessionReportPoint::Round => {
+                const { instrumentation::point_literal(POINT_SESSION_REPORT_ROUND) }
+            }
         }
     }
 }
@@ -123,9 +124,15 @@ pub(crate) enum SessionReportOutcome {
 impl From<SessionReportOutcome> for OutcomeName {
     fn from(value: SessionReportOutcome) -> Self {
         match value {
-            SessionReportOutcome::Dropped => const { outcome_literal(OUTCOME_DROPPED) },
-            SessionReportOutcome::Recorded => const { outcome_literal(OUTCOME_RECORDED) },
-            SessionReportOutcome::Emitted => const { outcome_literal(OUTCOME_EMITTED) },
+            SessionReportOutcome::Dropped => {
+                const { instrumentation::outcome_literal(OUTCOME_DROPPED) }
+            }
+            SessionReportOutcome::Recorded => {
+                const { instrumentation::outcome_literal(OUTCOME_RECORDED) }
+            }
+            SessionReportOutcome::Emitted => {
+                const { instrumentation::outcome_literal(OUTCOME_EMITTED) }
+            }
         }
     }
 }

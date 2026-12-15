@@ -5,9 +5,7 @@
     clippy::panic,
     reason = "integration test doubles panic fast if unexpected trait methods or missing scripts occur"
 )]
-
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_language::LanguagePort;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{FilePath, ProjectEntries};
 use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
@@ -16,24 +14,27 @@ use ryo_language::connection::concepts::language_port::types::{
     ManifestReading, ProjectAnswer, ProjectToRead,
 };
 use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
+use ryo_language::{LanguagePort, ProjectFileRows};
 use ryo_operators::run::types::StepCount;
-use ryo_operators::{CompareService, LogicalProgram, OperatorCatalogService};
-use ryo_plan::PassesService;
+use ryo_operators::{
+    CompareService, FunctionItems, LogicalProgram, OperatorCatalogService, OperatorItems,
+};
 use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::types::{JudgedQuery, UnknownKind};
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
+use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
+use ryo_plan::lower::types::{
+    JudgedQuery, LowerParts, LowerRequest, Plan, StepNodes, UnknownKind, WorkerRule,
+};
 use ryo_plan::{
-    lower::interface::LowerServicePort,
-    lower::types::LowerParts,
-    lower::types::{LowerRequest, Plan, StepNodes, WorkerRule},
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    PassesService, TextOpsService,
 };
-use ryo_relations::{
-    CatalogService,
-    description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName},
-};
+use ryo_relations::CatalogService;
+use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
 use ryo_ryoql::ryo_ql_syntax::types::RyoQlQuery;
 use ryo_ryoql::{
-    CheckEnv, CheckService, CheckedQuery, QueryView, RyoQlSyntaxEnv, RyoQlSyntaxService,
+    CheckEnv, CheckService, CheckedQuery, ConditionSitesService, ObservationInputsService,
+    ProgramIdentityService, ProgramLineService, ProgramTextService, QuerySyntaxService,
+    QueryTokensService, QueryView, RyoQlSyntaxEnv, RyoQlSyntaxService, ValidationService,
 };
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
@@ -108,16 +109,13 @@ impl Instruments for InnerOff {
 struct PointSyntaxEnv;
 
 impl RyoQlSyntaxEnv for PointSyntaxEnv {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
+            QueryTokensService<Self::Instruments>,
             Self::Instruments,
         >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
     type Instruments = InnerOff;
@@ -131,10 +129,9 @@ impl CheckEnv for PointCheckEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<InnerOff>;
     type Instruments = InnerOff;
-    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
-    type Validation =
-        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
+    type Conditions = ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ObservationInputsService<Self::Instruments>;
+    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
 }
 
 /// Lowering environment wired with [`InnerOff`].
@@ -147,8 +144,8 @@ struct PointLowerEnv {
     instruments: InnerOff,
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for PointLowerEnv {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl MergeSessionsServicePort for PointLowerEnv {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -181,7 +178,7 @@ impl LanguagePort for PointLanguage {
         &self,
         _read: &ProjectToRead<'_>,
         _symbols: &mut Symbols,
-        _writer: &mut ryo_language::ProjectFileRows,
+        _writer: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer {
             refused: Vec::new(),
@@ -298,27 +295,24 @@ fn assert_balanced(events: &[RecordedEvent]) {
 fn point_checker() -> CheckService<PointCheckEnv> {
     CheckService::<PointCheckEnv>::new(
         RyoQlSyntaxService::new(
-            ryo_ryoql::ProgramTextService::new(
-                ryo_ryoql::ProgramLineService::new(
-                    ryo_ryoql::QuerySyntaxService::new(
-                        ryo_ryoql::QueryTokensService::new(InnerOff),
-                        InnerOff,
-                    ),
-                    ryo_ryoql::QueryTokensService::new(InnerOff),
+            ProgramTextService::new(
+                ProgramLineService::new(
+                    QuerySyntaxService::new(QueryTokensService::new(InnerOff), InnerOff),
+                    QueryTokensService::new(InnerOff),
                     InnerOff,
                 ),
-                ryo_ryoql::ProgramIdentityService::new(InnerOff),
+                ProgramIdentityService::new(InnerOff),
                 InnerOff,
             ),
             InnerOff,
         ),
         CatalogService,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
-        ryo_ryoql::ConditionSitesService::new(InnerOff),
-        ryo_ryoql::ObservationInputsService::new(InnerOff),
-        ryo_ryoql::ValidationService::new(
+        OperatorCatalogService::new(OperatorItems::all(), InnerOff),
+        ConditionSitesService::new(InnerOff),
+        ObservationInputsService::new(InnerOff),
+        ValidationService::new(
             CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
+            OperatorCatalogService::new(OperatorItems::all(), InnerOff),
             InnerOff,
         ),
         InnerOff,
@@ -330,7 +324,7 @@ fn point_lower() -> impl LowerServicePort {
     ryo_plan::factory::new(LowerParts {
         sessions: PointLowerEnv {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
+            operators: OperatorCatalogService::new(OperatorItems::all(), InnerOff),
             instruments: InnerOff,
         },
         expand: {
@@ -338,17 +332,17 @@ fn point_lower() -> impl LowerServicePort {
             let parsers = ParsersService::new(arguments.clone(), InnerOff);
             let text = TextOpsService::new(arguments.clone(), parsers.clone(), InnerOff);
             let calls = OperatorsService::new(arguments.clone(), parsers, text, InnerOff);
-            ryo_plan::ExpansionService::new(
+            ExpansionService::new(
                 CatalogService,
-                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
+                OperatorCatalogService::new(OperatorItems::all(), InnerOff),
                 arguments,
                 calls,
                 InnerOff,
             )
         },
-        kind_check: ryo_plan::KindCheckService::new(
+        kind_check: KindCheckService::new(
             CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
+            CompareService::new(FunctionItems::all(), InnerOff),
             InnerOff,
         ),
         typing: ryo_plan::factory::new((

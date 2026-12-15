@@ -1,8 +1,7 @@
 //! Static `HostTables` contract for file-scope host table fills.
-
+use super::types::HostValue;
 use crate::scan::errors::FileRefusal;
 use ryo_operators::HostedNumber;
-
 use ryo_table::table::schema::Shape;
 
 /// Supplies request-declared host tables written once at worker open.
@@ -18,8 +17,5 @@ pub trait HostTables: Sync {
     fn columns(
         &self,
         relation: HostedNumber,
-    ) -> Result<
-        impl Iterator<Item = impl ExactSizeIterator<Item = super::types::HostValue<'_>>>,
-        FileRefusal,
-    >;
+    ) -> Result<impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'_>>>, FileRefusal>;
 }

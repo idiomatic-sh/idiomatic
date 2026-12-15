@@ -1,33 +1,27 @@
 //! DHAT heap allocation suite proving `ScanServicePort::scan` has O(1) steady-state per-cell allocations when scaling row/cell count N=64 vs 4N=256 within a file.
-
-use crate::program_builder::{
-    base, build_programs, catalog_plan_relation, col_glob_any, linked_language, local_planned_rule,
-    select_where,
-};
-use crate::scan_builder::{
-    DemoHost, DemoProjectTables, RecordingSink, assert_rows, make_scan_binding, make_scan_file,
-    scan_service,
-};
-use crate::screen_fixture::{available_offer, demo_fields, demo_kinds, screen_language};
+use crate::fake_store::Store;
+use crate::program_builder::{base, col_glob_any, select_where};
+use crate::scan_builder::{DemoHost, DemoProjectTables, RecordingSink};
 use crate::subject::{
     BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
     FileLanguage, FileRead, JobRules, ProjectNotes, RequestPlace, RowKeeping, ScanInputs,
-    ScanLanguage, ScanLoad, ScanServicePort as _, ScanTarget, ScanWorkers as _, ScreenRequirements,
+    ScanLanguage, ScanLoad, ScanServicePort, ScanTarget, ScanWorkers as _, ScreenRequirements,
     SelectionNumber, SyntaxGate, WorkerState as _,
 };
-use crate::walk_fixture::{DemoFileProject, demo_connection};
-use crate::{blocks, isolated};
+use crate::walk_fixture::DemoFileProject;
+use crate::{program_builder, scan_builder, screen_fixture, walk_fixture};
+use dhat::HeapStats;
 use instrumentation::Off;
 use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
 use ryo_operators::{
     Comparator, ExpressionColumn, OperatorCall, PlanConstant, PlanExpression, PlanNumber,
     ProjectArguments, RowComparison, SourceAlias, StepNumber, WholeNumber,
 };
-use ryo_relations::{catalog::types::Relation, cells::types::FileId};
-use ryo_table::{
-    table::types::{ColumnName, Count},
-    tables::types::WorkerShare,
-};
+use ryo_programs::Programs;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_table::table::types::{ColumnName, Count};
+use ryo_table::tables::types::WorkerShare;
 
 /// Base per-file fact row count `N` compared against `4N` rows.
 const BASE_ROWS: usize = 64;
@@ -67,11 +61,11 @@ fn measure_scan_file<'a, S>(
     place: BindingPlace,
 ) -> u64
 where
-    S: crate::subject::ScanServicePort<
+    S: ScanServicePort<
             Instruments = Off,
             Host = DemoHost,
             Project = DemoProjectTables,
-            Store = crate::fake_store::Store,
+            Store = Store,
         >,
 {
     let (observe, root, projects) = (
@@ -89,10 +83,10 @@ where
     let claimed = FileLanguage::Claimed(LanguageNumber::from(0_u32));
     let mut answers = FileAnswers::default();
     answers.rules.reserve(4_usize);
-    let before = blocks();
+    let before = crate::blocks();
     service
         .scan(
-            make_scan_file(
+            scan_builder::make_scan_file(
                 FileId::from(file_id),
                 path,
                 claimed,
@@ -116,14 +110,14 @@ where
         )
         .status
         .expect("scan ok");
-    let used = blocks() - before;
-    assert_rows(&answers.rules[0].answer, 1_usize, "1 matching fn_000 row");
+    let used = crate::blocks() - before;
+    scan_builder::assert_rows(&answers.rules[0].answer, 1_usize, "1 matching fn_000 row");
     used
 }
 
 #[test]
 fn scan_allocations_do_not_scale_with_row_and_cell_count_across_n_and_4n() {
-    if !isolated(concat!(
+    if !crate::isolated(concat!(
         module_path!(),
         "::scan_allocations_do_not_scale_with_row_and_cell_count_across_n_and_4n"
     )) {
@@ -131,10 +125,10 @@ fn scan_allocations_do_not_scale_with_row_and_cell_count_across_n_and_4n() {
     }
     let _profiler = crate::profile("scan/row-scaling");
 
-    let service = scan_service(Off);
+    let service = scan_builder::scan_service(Off);
     // Project + Select over Function reads all N/4N rows (4*N vs 4*4N cells) through fill,
     // extent validation, screening, projection, and filtering while emitting 1 kept answer row.
-    let rule_func = local_planned_rule(
+    let rule_func = program_builder::local_planned_rule(
         0_u32,
         vec![
             base(0_u32),
@@ -146,19 +140,19 @@ fn scan_allocations_do_not_scale_with_row_and_cell_count_across_n_and_4n() {
         0_u32,
         &["span"],
     );
-    let programs = build_programs(
-        &[catalog_plan_relation(Relation::Function)],
+    let programs = program_builder::build_programs(
+        &[program_builder::catalog_plan_relation(Relation::Function)],
         &[rule_func],
         &KIND_NAMES,
     );
     let (reqs, conn) = (
         ScreenRequirements::for_programs(&programs),
-        demo_connection("alpha", Off),
+        walk_fixture::demo_connection("alpha", Off),
     );
-    let linked = linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
-    let offers = [available_offer(Relation::Function)];
-    let (kinds, fields) = (demo_kinds(), demo_fields());
-    let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
+    let linked = program_builder::linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
+    let offers = [screen_fixture::available_offer(Relation::Function)];
+    let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
+    let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let languages = [ScanLanguage {
         connection: &conn,
         linked: &linked,
@@ -168,7 +162,7 @@ fn scan_allocations_do_not_scale_with_row_and_cell_count_across_n_and_4n() {
         programs: &programs,
         requirements: &reqs,
     }];
-    let bindings = [make_scan_binding(0_u32)];
+    let bindings = [scan_builder::make_scan_binding(0_u32)];
     let places = [BindingPlace(Count::from(0_usize))];
     let targets = [ScanTarget {
         language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
@@ -244,7 +238,7 @@ fn build_unique_lines_source(file_idx: usize, line_count: usize) -> Vec<u8> {
     out
 }
 
-fn build_line_one_programs() -> ryo_programs::Programs {
+fn build_line_one_programs() -> Programs {
     let line_one_cond = PlanExpression::Compare(RowComparison {
         comparator: Comparator::Equal,
         left: Box::new(PlanExpression::Column(ExpressionColumn {
@@ -255,7 +249,7 @@ fn build_line_one_programs() -> ryo_programs::Programs {
             PlanNumber::Whole(WholeNumber::from(1_i64)),
         ))),
     });
-    let rule_line = local_planned_rule(
+    let rule_line = program_builder::local_planned_rule(
         0_u32,
         vec![base(0_u32), select_where(0_usize, line_one_cond)],
         1_usize,
@@ -263,8 +257,10 @@ fn build_line_one_programs() -> ryo_programs::Programs {
         0_u32,
         &["line"],
     );
-    build_programs(
-        &[catalog_plan_relation(Relation::FilesystemLine)],
+    program_builder::build_programs(
+        &[program_builder::catalog_plan_relation(
+            Relation::FilesystemLine,
+        )],
         &[rule_line],
         &KIND_NAMES,
     )
@@ -272,7 +268,7 @@ fn build_line_one_programs() -> ryo_programs::Programs {
 
 #[test]
 fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
-    if !isolated(concat!(
+    if !crate::isolated(concat!(
         module_path!(),
         "::filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files"
     )) {
@@ -280,14 +276,14 @@ fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
     }
     let _profiler = crate::profile("scan/filesystem-line");
 
-    let service = scan_service(Off);
+    let service = scan_builder::scan_service(Off);
     let programs = build_line_one_programs();
     let reqs = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
         programs: &programs,
         requirements: &reqs,
     }];
-    let bindings = [make_scan_binding(0_u32)];
+    let bindings = [scan_builder::make_scan_binding(0_u32)];
     let places = [BindingPlace(Count::from(0_usize))];
     let targets = [ScanTarget {
         language: FileLanguage::Unclaimed,
@@ -338,7 +334,7 @@ fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
             selection: SelectionNumber::from(0_u32),
             rules: &enabled,
         };
-        let file = make_scan_file(
+        let file = scan_builder::make_scan_file(
             FileId::from(u32::try_from(idx).expect("idx fits u32")),
             paths[idx],
             FileLanguage::Unclaimed,
@@ -352,18 +348,18 @@ fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
         );
         let scan_outcome = service.scan(file, worker_scratch, &mut answers, &mut sink);
         assert!(scan_outcome.status.is_ok(), "filesystem.line scan ok");
-        assert_rows(&answers.rules[0].answer, 1_usize, "1 sentinel_hit line");
+        scan_builder::assert_rows(&answers.rules[0].answer, 1_usize, "1 sentinel_hit line");
     };
     scan_one(0_usize, &mut scratch);
-    let before_base = dhat::HeapStats::get();
+    let before_base = HeapStats::get();
     for idx in 1_usize..=base_files {
         scan_one(idx, &mut scratch);
     }
-    let base_stats = dhat::HeapStats::get();
+    let base_stats = HeapStats::get();
     for idx in (base_files + 1_usize)..=quad_files {
         scan_one(idx, &mut scratch);
     }
-    let quad_stats = dhat::HeapStats::get();
+    let quad_stats = HeapStats::get();
     scratch.close();
     assert_bounded_retained_growth(
         base_files,
@@ -380,9 +376,9 @@ fn assert_bounded_retained_growth(
     base_files: usize,
     quad_files: usize,
     before_open_live: usize,
-    before_base: &dhat::HeapStats,
-    base_stats: &dhat::HeapStats,
-    quad_stats: &dhat::HeapStats,
+    before_base: &HeapStats,
+    base_stats: &HeapStats,
+    quad_stats: &HeapStats,
 ) {
     let base_blocks = base_stats
         .total_blocks

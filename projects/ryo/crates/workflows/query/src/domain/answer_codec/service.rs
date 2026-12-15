@@ -1,5 +1,4 @@
 //! Pure binary framing for cached scope/file answer payloads and pure SHA-256 key derivation.
-
 use super::constants::{
     CODEC_HEADER, DIGEST_KEY_BYTES, FILE_KEY_DOMAIN, SCOPE_KEY_DOMAIN, SHA256_INIT, SHA256_K,
     TAG_CELL_FILE, TAG_CELL_FLAG, TAG_CELL_NODE, TAG_CELL_NUMBER, TAG_CELL_SPAN, TAG_CELL_SYMBOL,
@@ -13,10 +12,12 @@ use super::types::{
     ScopeKeySeed, ScopePayload, SeedText, UnreadRecord,
 };
 use crate::domain::admit::types::FlagState;
+use crate::domain::answer_codec::types::KeyPoint;
 use crate::domain::decode::types::{
     Cell, CellNode, CellNumber, CellSymbol, EmittedColumn, EmittedRow, NodeFile, RowKey,
     SkipDetail, SkipReason, Skipped, Slot, Unknown, UnknownExplanation,
 };
+use instrumentation::Instruments;
 use ryo_language::{EntryObservation, FilePath, ObservedEntryState};
 use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_relations::cells::types::NodeId;
@@ -725,7 +726,7 @@ pub(crate) struct ScopeHasher<I> {
 }
 impl<I> ScopeHasher<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Bind the recorder at construction.
     pub(crate) const fn new(instruments: I) -> Self {
@@ -733,9 +734,7 @@ where
     }
     /// Derive the complete key used for cache lookup and publication.
     pub(crate) fn derive_scope_key(&self, seed: &ScopeKeySeed) -> DigestKey {
-        self.instruments.measure(
-            crate::domain::answer_codec::types::KeyPoint::ScopeKey.into(),
-            || derive_scope_key(seed),
-        )
+        self.instruments
+            .measure(KeyPoint::ScopeKey.into(), || derive_scope_key(seed))
     }
 }

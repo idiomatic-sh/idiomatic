@@ -1,22 +1,19 @@
 //! `Tables` implementation for the paired fake test table store in `tests/support/tables/fake.rs`.
-
 use super::{Store, TestReader, TestTable, TestWriter};
-use ryo_table::table::types::{Count, WordBinding};
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        errors::TableError,
-        schema::{ColumnNumber, Shape},
-        types::{
-            CellKind, CellWord, FileRenumbering, KeyReach, PopulationEquality, RowCount, RowNumber,
-            WordMap, WordRenumbering,
-        },
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
+use core::iter::Once;
+use ryo_table::fill_writer::interface::FillWriterServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, Count, FileRenumbering, KeyReach, PopulationEquality, RowCount, RowNumber,
+    WordBinding, WordMap, WordRenumbering,
 };
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
+use std::vec::IntoIter;
 
 /// Validated fill slot holding raw table rows and an optional `WordMap` bound before reading.
 #[derive(Clone)]
@@ -51,11 +48,11 @@ impl Tables for Store {
     type Answers = TestTable;
     type AnswerWriter = TestWriter;
     type Pieces<'t>
-        = core::iter::Once<TestReader<'t>>
+        = Once<TestReader<'t>>
     where
         Self: 't;
     type Validated = TestValidated;
-    type DistinctKeys = std::vec::IntoIter<CellWord>;
+    type DistinctKeys = IntoIter<CellWord>;
 
     fn prepare(&mut self, shape: &Shape) -> Self::Prepared {
         shape.clone()
@@ -200,7 +197,7 @@ impl Tables for Store {
     }
 }
 
-impl ryo_table::fill_writer::interface::FillWriterServicePort for TestWriter {
+impl FillWriterServicePort for TestWriter {
     type Validated = TestValidated;
     fn filled(self) -> Result<Self::Validated, TableError> {
         if let Some(first) = self.columns.first() {

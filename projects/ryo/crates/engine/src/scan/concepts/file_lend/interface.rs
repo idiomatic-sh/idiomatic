@@ -1,6 +1,14 @@
 //! Per-language readers retained by a scan worker.
-
-use ryo_language::{LanguageNumber, TypedReader};
+use super::types::WorkerFile;
+use crate::scan::concepts::crossing_origins::interface::ProjectTables;
+use crate::scan::concepts::file_relations::interface::HostTables;
+use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
+use crate::scan::concepts::outcomes::types::{FileAnswers, ScanResult};
+use crate::scan::interface::CrossFileSink;
+use crate::scan::types::ScanFile;
+use instrumentation::Instruments;
+use ryo_language::{FileProject, LanguageNumber, TypedReader};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::locate::interface::LocateServicePort as Locate;
 
 /// Opens the registered language reader for a claimed language ordinal.
@@ -16,20 +24,6 @@ pub trait WholeFileOpeners {
     fn open(&self, number: LanguageNumber) -> Self::Reader<'_>;
 }
 
-use super::types::WorkerFile;
-use crate::scan::{
-    concepts::{
-        crossing_origins::interface::ProjectTables,
-        file_relations::interface::HostTables,
-        file_visit::types::{FileDemand, ScanScratch},
-        outcomes::types::{FileAnswers, ScanResult},
-    },
-    interface::CrossFileSink,
-    types::ScanFile,
-};
-use instrumentation::Instruments;
-use ryo_language::FileProject;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Worker behavior supplied to the scan factory.
 pub(crate) trait FileLendServicePort<S: Tables, I: Instruments>: Send + Sync {
     /// Evaluates one file on the no-lend path (unclaimed, unavailable, or inactive language).

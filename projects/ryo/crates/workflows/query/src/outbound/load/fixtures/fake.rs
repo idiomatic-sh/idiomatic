@@ -1,23 +1,31 @@
 //! In-memory fake of the `load` port for core unit tests.
-
 use super::super::interface::LoadOutboundPort;
 use super::super::types::LoadGroups;
-use ryo_programs::{LoadedRules, programs};
+use instrumentation::{Instruments, Off};
+use ryo_operators::SnapshotServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
+use ryo_programs::LoadedRules;
+use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
+use ryo_programs::selection::interface::SelectionServicePort as _;
+use ryo_programs::selection::types::SnapshotParts;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Builds an empty [`LoadedRules`] backed by a valid frozen dictionary and reserved absent word.
 #[must_use = "use the constructed empty LoadedRules in load tests"]
 pub(crate) fn empty_loaded_rules() -> LoadedRules {
-    let dictionary_service = ryo_symbols::factory::new(instrumentation::Off);
+    let dictionary_service = ryo_symbols::factory::new(Off);
     let mut dictionary = dictionary_service.layer(&FrozenDictionary::default());
     let _empty = dictionary_service.intern(&mut dictionary, TextBytes::from(&b""[..]));
     let absent = dictionary_service.reserve(&mut dictionary, TextBytes::from(&b""[..]));
     let frozen = dictionary_service.freeze(dictionary);
     LoadedRules {
-        programs: programs(frozen, absent, Vec::new(), Vec::new()),
+        programs: ryo_programs::programs(frozen, absent, Vec::new(), Vec::new()),
         refused: Vec::new(),
     }
 }
@@ -83,15 +91,9 @@ mod tests;
 
 /// Use the same worker configuration for the graph and both codec directions.
 pub(crate) fn plan_snapshots(
-    kit: impl instrumentation::Instruments,
-) -> impl ryo_operators::SnapshotServicePort + Clone + Send + Sync {
-    use ryo_operators::worker::interface::WorkerServicePort as _;
-    use ryo_table::table::interface::TableServicePort as _;
-    use ryo_tree::trees::interface::TreesServicePort as _;
-    let tables = ryo_table::factory::new(
-        kit.clone(),
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    );
+    kit: impl Instruments,
+) -> impl SnapshotServicePort + Clone + Send + Sync {
+    let tables = ryo_table::factory::new(kit.clone(), IndexSpare::default());
     let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
     ryo_operators::factory::new(kit, trees.lookup().clone()).snapshots()
 }
@@ -99,15 +101,11 @@ pub(crate) fn plan_snapshots(
 /// Select a matched reader and writer for this test cache.
 pub(crate) fn snapshots_for<I>(
     kit: I,
-) -> impl ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort<Instruments = I>
-+ Send
-+ Sync
-+ Clone
+) -> impl ProgramSnapshotServicePort<Instruments = I> + Send + Sync + Clone
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
-    use ryo_programs::selection::interface::SelectionServicePort as _;
-    ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+    ryo_programs::factory::new(SnapshotParts {
         plan_codec: plan_snapshots(kit.clone()),
         dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit,

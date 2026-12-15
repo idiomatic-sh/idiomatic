@@ -1,5 +1,4 @@
 //! Tests for shared grouped glob and regex pattern memoization.
-
 use super::interface::PatternsServicePort;
 use super::service::{required_literal, test_pattern};
 use super::types::{
@@ -7,13 +6,12 @@ use super::types::{
 };
 use instrumentation::Off;
 use ryo_operators::{
-    BoundComparison, CompareService, CompareServicePort, Function, LiteralText, OperatorFault,
+    BoundComparison, CompareService, CompareServicePort, Function, FunctionItems, LiteralText,
+    OperatorFault,
 };
 use ryo_symbols::lookup::types::TextBytes;
-use std::sync::{
-    Arc, Barrier,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier};
 
 /// Counting `CompareServicePort` double verifying single-bind semantics and concurrent initialization.
 struct CountingCompare {
@@ -79,7 +77,7 @@ fn required_literal_handles_brace_free_and_complex_globs() {
 fn a_grouped_pattern_binds_once() {
     let bind_globs_calls = Arc::new(AtomicUsize::new(0_usize));
     let compare = CountingCompare {
-        inner: CompareService::new(ryo_operators::FunctionItems::all(), Off),
+        inner: CompareService::new(FunctionItems::all(), Off),
         bind_globs_calls: Arc::clone(&bind_globs_calls),
         bind_calls: Arc::new(AtomicUsize::new(0_usize)),
         barrier: None,
@@ -116,7 +114,7 @@ fn a_grouped_pattern_binds_once() {
 fn distinct_keys_initialize_concurrently_outside_memo_lock() {
     let barrier = Arc::new(Barrier::new(2_usize));
     let compare = CountingCompare {
-        inner: CompareService::new(ryo_operators::FunctionItems::all(), Off),
+        inner: CompareService::new(FunctionItems::all(), Off),
         bind_globs_calls: Arc::new(AtomicUsize::new(0_usize)),
         bind_calls: Arc::new(AtomicUsize::new(0_usize)),
         barrier: Some(barrier),
@@ -147,7 +145,7 @@ fn distinct_keys_initialize_concurrently_outside_memo_lock() {
 #[test]
 fn refused_bind_preserves_unknown_polarity_and_marks_refused() {
     let compare = CountingCompare {
-        inner: CompareService::new(ryo_operators::FunctionItems::all(), Off),
+        inner: CompareService::new(FunctionItems::all(), Off),
         bind_globs_calls: Arc::new(AtomicUsize::new(0_usize)),
         bind_calls: Arc::new(AtomicUsize::new(0_usize)),
         barrier: None,

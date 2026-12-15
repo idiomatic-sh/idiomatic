@@ -1,48 +1,46 @@
 //! Replay corpus loads, cold compilation and restoration through the programs adapter.
-
-use crate::fixtures::real_loader;
-use crate::load_queries::real_ryoql_for_rule;
-use crate::outbound::corpus::memory::{
-    CorpusFixture, InnerOff, expected_lines, load_corpus, matches_rows,
-};
-use instrumentation::Instruments;
+use crate::outbound::corpus::memory as mem;
+use crate::outbound::corpus::memory::{CorpusFixture, InnerOff};
+use crate::{fixtures, load_queries};
+use instrumentation::{Instruments, Off};
 use ryo_operators::{
     BoundOperationSnapshot, CandidatesSnapshot, Comparator, MatcherPlanSnapshot,
     MultiplicitySnapshot, OperatorCall, OptionalAdmission, OptionalPreparedStep,
     PrefixConditionSnapshot, RuleOrdinal, ScalarSnapshot, SelectionSnapshot, SnapshotWord,
 };
-use ryo_plan::lower::types::{RuleId, RuleRole, WrittenText};
-use ryo_plan::{
-    lower::errors::PlanError, lower::types::PlanLoweringError, partition::types::RuleCut,
-};
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::types::{PlanLoweringError, RuleId, RuleRole, WrittenText};
+use ryo_plan::partition::types::RuleCut;
+use ryo_programs::load::interface::LoadServicePort;
+use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort as _;
 use ryo_programs::selection::interface::SelectionServicePort as _;
+use ryo_programs::selection::types::SnapshotParts;
 use ryo_programs::{
-    LinkedLanguage, LoadRequest, LoadedRules, RelationSupply, Supply, bases,
-    load::interface::LoadServicePort, program_emit,
-    program_snapshot::interface::ProgramSnapshotServicePort as _,
+    LinkedLanguage, LoadRequest, LoadedRules, ProgramsSnapshotFault, RelationSupply, RuleRefusal,
+    Supply,
 };
-use ryo_programs::{ProgramsSnapshotFault, RuleRefusal, program_cut};
-use ryo_query::outbound::load::factory::programs as programs_load;
-use ryo_query::outbound::load::factory::programs_with_blake3_cache;
+use ryo_query::outbound::load::factory as load_factory;
 use ryo_query::outbound::load::interface::LoadOutboundPort;
 use ryo_query::outbound::load::types::{
     LoadGroup, LoadGroups, LoadPack, LoadRule, PackBuild, PackBuildIdentity, PackCacheDirectory,
     PackCacheLocation, PackCachePolicy,
 };
-use ryo_relations::{
-    catalog::types::Relation,
-    description::types::{KindVocabulary, KindWord, LanguageName},
-};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::{KindVocabulary, KindWord, LanguageName};
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError, Suite,
 };
-use ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new;
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{QueryText, RuleText};
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
+use std::ffi::OsStr;
+use std::io::Write;
 use std::marker::PhantomData;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
@@ -56,9 +54,9 @@ pub(crate) struct LoadExpected {
     summary: Vec<String>,
 }
 
-impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for LoadExpected {
+impl<Owner: ?Sized> Counterexample<Owner> for LoadExpected {
     fn change(&mut self) -> Result<(), ReplayError> {
-        ryo_replay::Counterexample::<Owner>::change(&mut self.summary)
+        Counterexample::<Owner>::change(&mut self.summary)
     }
 }
 
@@ -89,9 +87,9 @@ fn verify_programs(expected: &LoadExpected, loaded: &[LoadedRules]) -> Result<St
             "cross_file" => ("filesystem.file", "path", RuleCut::ProjectOnly),
             other => return Err(ReplayError::new(format!("unknown load fixture {other}"))),
         };
-        let emit = program_emit(&group.programs, ordinal);
-        let inputs = bases(&group.programs, ordinal);
-        let actual_cut = program_cut(&group.programs, ordinal);
+        let emit = ryo_programs::program_emit(&group.programs, ordinal);
+        let inputs = ryo_programs::bases(&group.programs, ordinal);
+        let actual_cut = ryo_programs::program_cut(&group.programs, ordinal);
         if emit.subject.as_ref() != subject
             || !matches!(emit.key.as_slice(), [key] if key.as_ref() == subject)
             || !matches!(inputs, [base] if base.name.as_ref() == relation)
@@ -110,8 +108,8 @@ fn verify_programs(expected: &LoadExpected, loaded: &[LoadedRules]) -> Result<St
     if refused.next().is_some() {
         return Err(ReplayError::new("unexpected additional refusal"));
     }
-    match ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
-        plan_codec: crate::fixtures::plan_snapshots(InnerOff),
+    match ryo_programs::factory::new(SnapshotParts {
+        plan_codec: fixtures::plan_snapshots(InnerOff),
         dictionaries: ryo_symbols::factory::new(InnerOff),
         instruments: InnerOff,
     })
@@ -172,8 +170,8 @@ where
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.load\t")?;
+        let fixture = mem::load_corpus(capture)?;
+        let expected = mem::expected_lines(capture, "query.load\t")?;
         let expected = LoadExpected {
             queries: fixture
                 .rules
@@ -189,9 +187,9 @@ where
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let real_loader = real_loader();
-        let adapter = programs_load(real_loader, state.kit.clone());
-        let catalog = query_module_catalog_try_new(Vec::new())
+        let real_loader = fixtures::real_loader();
+        let adapter = load_factory::programs(real_loader, state.kit.clone());
+        let catalog = ryo_ql_syntax::query_module_catalog_try_new(Vec::new())
             .map_err(|err| ReplayError::new(format!("{err:?}")))?;
         let mut owned_ids = Vec::with_capacity(state.fixture.rules.len());
         let mut owned_texts = Vec::with_capacity(state.fixture.rules.len());
@@ -199,7 +197,7 @@ where
             let id = RuleId::try_from(WrittenText::from(spec.id.clone()))
                 .map_err(|err| ReplayError::new(format!("{err:?}")))?;
             owned_ids.push(id);
-            let source = real_ryoql_for_rule(&spec.query)
+            let source = load_queries::real_ryoql_for_rule(&spec.query)
                 .ok_or_else(|| ReplayError::new(format!("unknown fixture query {}", spec.query)))?;
             owned_texts.push(RuleText::Written(QueryText::from(source.to_owned())));
         }
@@ -234,7 +232,7 @@ where
         Self::Prepared: 'a,
     {
         match actual.and_then(|groups| verify_programs(expected, &groups)) {
-            Ok(row) => matches_rows(checks, "query.load summary", &expected.summary, &[row]),
+            Ok(row) => mem::matches_rows(checks, "query.load summary", &expected.summary, &[row]),
             Err(err) => checks.check("query.load summary", Err(err)),
         }
     }
@@ -438,9 +436,9 @@ struct Expected {
     frame: Vec<u8>,
 }
 
-impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Expected {
+impl<Owner: ?Sized> Counterexample<Owner> for Expected {
     fn change(&mut self) -> Result<(), ReplayError> {
-        ryo_replay::Counterexample::<Owner>::change(&mut self.frame)
+        Counterexample::<Owner>::change(&mut self.frame)
     }
 }
 
@@ -460,7 +458,7 @@ impl Expected {
             .transpose()?
             .ok_or_else(|| ReplayError::new("missing pack"))?;
         if entries.next().is_some()
-            || file.file_name() != std::ffi::OsStr::new(&self.filename)
+            || file.file_name() != OsStr::new(&self.filename)
             || file.file_type()?.is_symlink()
             || std::fs::read(file.path())? != self.frame
         {
@@ -506,10 +504,10 @@ fn check_program(groups: &[LoadedRules]) -> Result<(), ReplayError> {
     let [group] = groups else {
         return Err(ReplayError::new("expected one pack group"));
     };
-    let snapshot = ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
-        plan_codec: crate::fixtures::plan_snapshots(instrumentation::Off),
-        dictionaries: ryo_symbols::factory::new(instrumentation::Off),
-        instruments: instrumentation::Off,
+    let snapshot = ryo_programs::factory::new(SnapshotParts {
+        plan_codec: fixtures::plan_snapshots(Off),
+        dictionaries: ryo_symbols::factory::new(Off),
+        instruments: Off,
     })
     .snapshots()
     .snapshot_programs(&group.programs)
@@ -521,10 +519,10 @@ fn check_program(groups: &[LoadedRules]) -> Result<(), ReplayError> {
     {
         return Err(ReplayError::new("wrong pack admissions"));
     }
-    let emit = program_emit(&group.programs, ordinal);
+    let emit = ryo_programs::program_emit(&group.programs, ordinal);
     if emit.subject.as_ref() != "file"
         || !matches!(emit.key.as_slice(), [key] if key.as_ref()=="span")
-        || !matches!(bases(&group.programs,ordinal), [base] if base.name.as_ref()=="syntax-tree")
+        || !matches!(ryo_programs::bases(&group.programs,ordinal), [base] if base.name.as_ref()=="syntax-tree")
     {
         return Err(ReplayError::new("wrong pack input, subject or key"));
     }
@@ -561,7 +559,7 @@ fn load<A>(state: &Request<A>) -> Result<Vec<LoadedRules>, ReplayError>
 where
     A: LoadOutboundPort,
 {
-    let catalog = query_module_catalog_try_new(Vec::new())
+    let catalog = ryo_ql_syntax::query_module_catalog_try_new(Vec::new())
         .map_err(|err| ReplayError::new(format!("{err:?}")))?;
     let id = RuleId::try_from(WrittenText::from("rule_a".to_owned()))
         .map_err(|err| ReplayError::new(format!("{err:?}")))?;
@@ -675,24 +673,21 @@ where
 /// The suite binds a fresh codec for each sample. The load clock includes cache access
 /// and decoding. Compare codec construction separately using the worker snapshot replay.
 /// Older sample totals included construction, so a lower total alone cannot prove a speedup.
-fn register<T>(
-    suite: &mut ryo_replay::Suite<impl std::io::Write>,
-    persisted: &std::path::Path,
-) -> Result<(), ReplayError>
+fn register<T>(suite: &mut Suite<impl Write>, persisted: &Path) -> Result<(), ReplayError>
 where
     T: Target + 'static,
 {
     suite.run_with::<PackReplay<T, _>, _>(persisted, |root| {
         let kit = T::kit(root);
-        let plans = crate::fixtures::plan_snapshots(kit.clone());
+        let plans = fixtures::plan_snapshots(kit.clone());
         move |directory, calls| {
-            programs_with_blake3_cache(
+            load_factory::programs_with_blake3_cache(
                 Counted {
-                    loader: real_loader(),
+                    loader: fixtures::real_loader(),
                     calls,
                 },
-                ryo_relations::CatalogService,
-                ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+                CatalogService,
+                ryo_programs::factory::new(SnapshotParts {
                     plan_codec: plans,
                     dictionaries: ryo_symbols::factory::new(kit.clone()),
                     instruments: kit.clone(),
@@ -709,11 +704,9 @@ where
 }
 
 /// Register the persisted cache cases and each participating encoder.
-pub(crate) fn run_persisted(
-    suite: &mut ryo_replay::Suite<impl std::io::Write>,
-) -> Result<(), ReplayError> {
+pub(crate) fn run_persisted(suite: &mut Suite<impl Write>) -> Result<(), ReplayError> {
     let persisted = Capture::manifest(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/load/persisted"),
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/load/persisted"),
     );
     register::<LoadMiss>(suite, &persisted)?;
     register::<LoadHit>(suite, &persisted)?;

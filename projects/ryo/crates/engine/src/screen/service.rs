@@ -1,23 +1,24 @@
 //! Owner-side screen preparation and two-pass per-file screening service.
-
 use super::concepts::clauses::interface::ClausesServicePort;
 use super::concepts::clauses::service::ClauseBinder;
 use super::concepts::clauses::types::{ClauseBinding, ClauseTable};
+use super::concepts::compile::interface::CompileServicePort;
 use super::concepts::compile::types::{
     CompileTarget, FactAvailability, ScopeTag, ScreenDomain, TargetOffer, WitnessProgram,
 };
 use super::concepts::cost::interface::CostServicePort;
 use super::concepts::exact::interface::ExactServicePort;
 use super::concepts::patterns::types::PatternText;
-use super::concepts::roots::service::{AdmittedBinding, collect_word_intern_bindings};
-use super::concepts::witness_run::constants::BITS_PER_WORD;
+use super::concepts::roots::interface::RootsServicePort;
+use super::concepts::roots::service as roots;
+use super::concepts::roots::service::AdmittedBinding;
+use super::concepts::witness_run::constants::{BITS_PER_WORD, SOFT_CAP_VERDICT_MAPS};
 use super::concepts::witness_run::interface::WitnessRunServicePort;
-use super::concepts::witness_run::types::BitWord;
-use super::concepts::{compile::interface::CompileServicePort, roots::interface::RootsServicePort};
+use super::concepts::witness_run::types::{BitWord, TaggedSlot};
 use super::interface::{ScreenFile, ScreenServicePort};
 use super::types::{
-    Availability, LocatedNodes, NodeSet, Occupancy, ScreenCount, ScreenPoint, ScreenRequirements,
-    ScreenScratch, ScreenTarget, Screens, Verdict,
+    Availability, LocatedNodes, NodeSet, NonAsciiBareWord, Occupancy, ScreenCount, ScreenPoint,
+    ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use crate::screen::concepts::clause_scratch::interface::ClauseScratch as _;
 use crate::screen::concepts::exact::types::{LocationColumn, Proof};
@@ -27,12 +28,15 @@ use crate::screen::concepts::screen_plan::interface::ScreenPlan;
 use crate::screen::concepts::screen_results::interface::ScreenResults;
 use crate::screen::concepts::witness_scratch::interface::WitnessScratch as _;
 use crate::screen::concepts::word_demand::interface::WordDemand;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_operators::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::{BoundPrograms, Programs, TreeNeed};
 use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextCount};
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::{FieldCode, KindBits, Presence};
@@ -46,7 +50,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub(super) struct ScreenService<P, D, C, W, Compiler, Certificates, I>
 where
     P: CostServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
     C: ClausesServicePort,
     W: WitnessRunServicePort,
     Compiler: CompileServicePort<Analysis: ExactServicePort>,
@@ -71,24 +75,24 @@ where
     next_scope: AtomicU64,
 }
 
-impl<P, D, C, W, Compiler, Certificates, I> core::fmt::Debug
+impl<P, D, C, W, Compiler, Certificates, I> Debug
     for ScreenService<P, D, C, W, Compiler, Certificates, I>
 where
     P: CostServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
     C: ClausesServicePort,
     W: WitnessRunServicePort,
     Compiler: CompileServicePort<Analysis: ExactServicePort>,
     Certificates: RootsServicePort,
     I: Instruments,
-    P: core::fmt::Debug,
-    C: core::fmt::Debug,
-    W: core::fmt::Debug,
-    Compiler: core::fmt::Debug,
-    Certificates: core::fmt::Debug,
-    I: core::fmt::Debug,
+    P: Debug,
+    C: Debug,
+    W: Debug,
+    Compiler: Debug,
+    Certificates: Debug,
+    I: Debug,
 {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ScreenService))
             .field(stringify!(price), &self.price)
             .field(stringify!(clauses), &self.clauses)
@@ -104,7 +108,7 @@ where
 impl<P, D, C, W, Compiler, Certificates, I> ScreenService<P, D, C, W, Compiler, Certificates, I>
 where
     P: CostServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
     C: ClausesServicePort,
     W: WitnessRunServicePort,
     Compiler: CompileServicePort<Analysis: ExactServicePort>,
@@ -176,7 +180,7 @@ fn collect_binding_tree_needs(
     extra_tree_needs: &FxHashMap<BindingNumber, Vec<TreeNeed>>,
 ) -> FxHashMap<BindingNumber, Box<[TreeNeed]>> {
     let mut tree_needs: FxHashMap<BindingNumber, Box<[TreeNeed]>> =
-        FxHashMap::with_capacity_and_hasher(witness_bindings.len(), rustc_hash::FxBuildHasher);
+        FxHashMap::with_capacity_and_hasher(witness_bindings.len(), FxBuildHasher);
     for item in witness_bindings {
         let Ok(gate) = ryo_programs::gate_reads(bound, item.binding) else {
             continue;
@@ -229,7 +233,7 @@ impl<P, D, C, W, Compiler, Certificates, I> ScreenServicePort
     for ScreenService<P, D, C, W, Compiler, Certificates, I>
 where
     P: CostServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
     C: ClausesServicePort,
     W: WitnessRunServicePort,
     Compiler: CompileServicePort<Analysis: ExactServicePort>,
@@ -243,7 +247,7 @@ where
         bound: &BoundPrograms,
         admitted: &[RuleOrdinal],
         target: ScreenTarget<'_>,
-        words: &mut ryo_symbols::intern::types::Dictionary,
+        words: &mut Dictionary,
     ) -> Screens {
         let start = self.instruments.enter(ScreenPoint::PrepareScreens.into());
         if admitted.is_empty() {
@@ -322,7 +326,7 @@ where
             &witness_bindings,
             &prepared_clauses.extra_tree_needs,
         );
-        let word_intern_bindings = collect_word_intern_bindings(&program, &witness_bindings);
+        let word_intern_bindings = roots::collect_word_intern_bindings(&program, &witness_bindings);
         let rows_counts = out_count(Count::from(program.roots.len()));
         self.instruments.leave(rows_start, &rows_counts);
 
@@ -534,13 +538,12 @@ impl ScreenCleanup for ScreenScratch {
         let limit = u64::from(base_count);
         for slot in &mut self.eval.tag_cache.slots {
             if u64::from(u32::from(slot.subject)) >= limit {
-                *slot = super::concepts::witness_run::types::TaggedSlot::default();
+                *slot = TaggedSlot::default();
             }
         }
     }
 
     fn end_file_and_shrink(&mut self) {
-        use super::concepts::witness_run::constants::SOFT_CAP_VERDICT_MAPS;
         self.clauses.end_file_and_shrink();
         self.eval.end_file_and_shrink();
         self.absent.clear();
@@ -558,7 +561,7 @@ impl ScreenCleanup for ScreenScratch {
             self.symbol_word_cache
                 .shrink_to(super::concepts::witness_run::constants::SOFT_CAP_LITERAL_PREVIOUS);
         }
-        self.non_ascii_bare_word = super::types::NonAsciiBareWord::Absent;
+        self.non_ascii_bare_word = NonAsciiBareWord::Absent;
     }
 }
 

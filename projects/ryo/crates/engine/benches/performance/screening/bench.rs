@@ -1,45 +1,43 @@
 //! engine's screening workload.
-
 use crate::workers::Workers;
 use instrumentation::{Instruments, Off};
+use ryo_engine::screen::types::{CostInputs, ExactInputs};
 use ryo_engine::selection::interface::SelectionServicePort as _;
+use ryo_engine::selection::types::WitnessRunInputs;
 use ryo_engine::{
-    Availability, ExactServicePort, Numbering, Offered, RelationOffer, ScreenLanguage, ScreenParts,
-    ScreenServicePort,
+    Availability, Completeness, DomainDemand, ExactServicePort, Facts, Numbering, Offered,
+    ParseRecovery, PositionWords, ProjectionCoverage, RelationOffer, RowsKnown, ScreenFile,
+    ScreenLanguage, ScreenParts, ScreenServicePort, ScreenWord, WordMatch, WordScan,
 };
-use ryo_engine::{
-    Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
-    ScreenFile, ScreenWord, WordMatch, WordScan,
+use ryo_language::{
+    ByteSlice, IdentifierTest, LanguageNumber, NameText, SourcePath, SourceWords, WordForm,
 };
-use ryo_language::{ByteSlice, SourcePath};
-use ryo_language::{IdentifierTest, LanguageNumber, NameText, SourceWords, WordForm};
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCatalogService, PrepareService, RunService,
-    StopsService,
+    CompareService, FrontierPlace, FunctionItems, InputNumber, KernelsService,
+    OperatorCatalogService, OperatorItems, PrepareService, RuleOrdinal, RunService, StopsService,
 };
-use ryo_operators::{FrontierPlace, InputNumber, RuleOrdinal};
-use ryo_plan::lower::types::BindingNumber;
-use ryo_programs::selection::interface::SelectionServicePort as _;
-use ryo_replay::ReplayError;
-use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{schema::ColumnNumber, types::Count},
-};
-
-use ryo_plan::lower::types::LowerParts;
+use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
+use ryo_plan::lower::types::{BindingNumber, LowerParts};
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-
-use ryo_programs::{LinkedLanguage, RelationSupply, Supply};
-use ryo_relations::{
-    CatalogService, DescriptionService,
-    catalog::types::{Expansions, Relation},
-    description::types::{KindVocabulary, LanguageName},
+use ryo_plan::{
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    TextOpsService,
 };
+use ryo_programs::bind::interface::BindServicePort;
+use ryo_programs::selection::interface::SelectionServicePort as _;
+use ryo_programs::selection::types::BindParts;
+use ryo_programs::{LinkedLanguage, RelationSupply, Supply};
+use ryo_relations::catalog::types::{Expansions, Relation};
+use ryo_relations::description::types::{KindVocabulary, LanguageName};
+use ryo_relations::{CatalogService, DescriptionService};
+use ryo_replay::ReplayError;
 use ryo_symbols::intern::interface::InternServicePort as Words;
-use ryo_tree::tree_read::types::Presence;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::{FileSummary, Presence};
 
 /// Production merge session with zero-cost instrumentation.
 pub(crate) struct BenchLowerEnv {
@@ -51,8 +49,8 @@ pub(crate) struct BenchLowerEnv {
     instruments: Off,
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for BenchLowerEnv {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl MergeSessionsServicePort for BenchLowerEnv {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -69,11 +67,11 @@ pub(crate) type BenchRunner<O, Prefix> =
     RunService<KernelsService<CompareService<Off>, Off, O>, StopsService<Off, Prefix>, Off>;
 
 /// Builds the production lowerer.
-pub(crate) fn build_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
+pub(crate) fn build_lower() -> impl LowerServicePort {
     ryo_plan::factory::new(LowerParts {
         sessions: BenchLowerEnv {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
             instruments: Off,
         },
         expand: {
@@ -81,17 +79,17 @@ pub(crate) fn build_lower() -> impl ryo_plan::lower::interface::LowerServicePort
             let parsers = ParsersService::new(arguments.clone(), Off);
             let text = TextOpsService::new(arguments.clone(), parsers.clone(), Off);
             let calls = OperatorsService::new(arguments.clone(), parsers, text, Off);
-            ryo_plan::ExpansionService::new(
+            ExpansionService::new(
                 CatalogService,
-                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+                OperatorCatalogService::new(OperatorItems::all(), Off),
                 arguments,
                 calls,
                 Off,
             )
         },
-        kind_check: ryo_plan::KindCheckService::new(
+        kind_check: KindCheckService::new(
             CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             Off,
         ),
         typing: ryo_plan::factory::new((
@@ -107,25 +105,22 @@ pub(crate) fn build_lower() -> impl ryo_plan::lower::interface::LowerServicePort
 }
 
 /// Bind without measuring the planner. Literal interning belongs to the caller’s dictionary worker.
-pub(crate) fn build_binder<O, D>(
-    words: O,
-    literals: D,
-) -> impl ryo_programs::bind::interface::BindServicePort
+pub(crate) fn build_binder<O, D>(words: O, literals: D) -> impl BindServicePort
 where
     O: Words<Instruments = Off>,
     D: Words,
 {
     let prepare = PrepareService::new(
         KernelsService::new(
-            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            &OperatorCatalogService::new(OperatorItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             literals.clone(),
             Off,
         ),
         literals,
         Off,
     );
-    ryo_programs::factory::new(ryo_programs::selection::types::BindParts {
+    ryo_programs::factory::new(BindParts {
         lower: build_lower(),
         prepare,
         catalog: CatalogService,
@@ -143,12 +138,12 @@ where
 {
     RunService::new(
         KernelsService::new(
-            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            &OperatorCatalogService::new(OperatorItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             words,
             Off,
         ),
-        StopsService::new(ryo_operators::FunctionItems::all(), prefix, Off),
+        StopsService::new(FunctionItems::all(), prefix, Off),
         Off,
     )
 }
@@ -211,9 +206,9 @@ pub(crate) fn build_exact_service<I>(kit: I) -> impl ExactServicePort + Send + S
 where
     I: Instruments,
 {
-    ryo_engine::factory::new(ryo_engine::screen::types::ExactInputs {
+    ryo_engine::factory::new(ExactInputs {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        operators: OperatorCatalogService::new(OperatorItems::all(), Off),
         instruments: kit,
     })
     .exact()
@@ -230,14 +225,14 @@ where
     I: Instruments,
 {
     let (price, clauses, witness) = (
-        ryo_engine::factory::new(ryo_engine::screen::types::CostInputs {
+        ryo_engine::factory::new(CostInputs {
             compactor: ryo_engine::factory::new(kit.clone()).compact(),
             price: Count::from,
             instruments: kit.clone(),
         })
         .cost(),
         ryo_engine::factory::new(kit.clone()).clauses(),
-        ryo_engine::factory::new(ryo_engine::selection::types::WitnessRunInputs {
+        ryo_engine::factory::new(WitnessRunInputs {
             guards: ryo_engine::factory::new(kit.clone()).probe(),
             instruments: kit.clone(),
         })
@@ -248,7 +243,7 @@ where
         price,
         clauses,
         witness_run: witness,
-        compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
+        compare: CompareService::new(FunctionItems::all(), Off),
         exact,
         description: DescriptionService,
         instruments: kit,
@@ -302,7 +297,7 @@ where
 
 /// Compare the borrowed worker view to the known five positions and two links of the fixture.
 pub(crate) fn verify_corpus_file(file: &impl ScreenFile) -> Result<(), ReplayError> {
-    let summary = ryo_tree::tree_read::types::FileSummary::from(file.tree());
+    let summary = FileSummary::from(file.tree());
     let complete = ProjectionCoverage::Complete;
     if summary.elements != Count::from(5_usize)
         || summary.nodes != Count::from(2_usize)

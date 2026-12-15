@@ -1,5 +1,4 @@
 //! Opaque `FrozenScan`, `ScanScratch`, and internal per-group worker state types.
-
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords};
 use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
@@ -10,26 +9,19 @@ use crate::scan::concepts::outcomes::types::{BindingPlace, OpenCounters};
 use crate::scan::errors::{BindingRefusal, FileRefusal};
 use crate::scan::types::{FileLanguage, HostSource, ScanBinding, ScanLanguage, SelectionNumber};
 use crate::screen::types::{ScreenScratch, Screens};
-use core::fmt;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{FileRelation, SourcePath, Symbols};
 use ryo_operators::{FileBuffers, FrameColoring, PlanNodeId, TextCarriage};
 use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::BoundPrograms;
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::{
-    intern::types::Dictionary,
-    lookup::types::{FrozenDictionary, TextId},
-};
-use ryo_table::{
-    table::{
-        schema::Shape,
-        types::{Count, ReservedWords},
-    },
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
-use ryo_tree::{tree_read::types::FileColumns, tree_read::types::Presence};
-
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{Count, ReservedWords};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_read::types::{FileColumns, Presence};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -192,8 +184,8 @@ pub struct SharedScan<'p, H, P> {
     pub(crate) host_tables: SharedHostTables<P>,
 }
 
-impl<H, P> fmt::Debug for SharedScan<'_, H, P> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<H, P> Debug for SharedScan<'_, H, P> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(SharedScan))
             .field(stringify!(frozen), &self.frozen)
             .field(stringify!(host_tables), &self.host_tables.groups.len())
@@ -223,8 +215,8 @@ pub struct FrozenScan<'p, H> {
     pub(crate) open_counters: OpenCounters,
 }
 
-impl<H> fmt::Debug for FrozenScan<'_, H> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<H> Debug for FrozenScan<'_, H> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(FrozenScan))
             .field(stringify!(hosted), &self.hosted.len())
             .field(stringify!(groups), &self.groups.len())
@@ -396,11 +388,11 @@ where
     pub(crate) instruments: I,
 }
 
-impl<S, L, H, W, I> fmt::Debug for ScanScratch<'_, S, L, H, W, I>
+impl<S, L, H, W, I> Debug for ScanScratch<'_, S, L, H, W, I>
 where
     S: Tables,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ScanScratch))
             .field(stringify!(open_counters), &self.open_counters)
             .field(stringify!(workers), &self.workers.len())

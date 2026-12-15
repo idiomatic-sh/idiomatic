@@ -1,29 +1,21 @@
 //! DHAT heap allocation suite proving a screened relation is read in place with zero per-cell allocation growth across N=64 and 4N=256 rows.
-
-use crate::program_builder::{
-    base, bind_programs, build_programs, catalog_plan_relation, col_glob_any, linked_language,
-    local_planned_rule, select_where,
-};
-use crate::screen_fixture::{
-    FakeScreenFile, available_offer, build_tree, demo_fields, demo_kinds, project_words,
-    screen_language, screen_service,
-};
-use crate::subject::ProvedNodes as _;
-use crate::subject::ScreenResults as _;
+use crate::program_builder::{base, col_glob_any, select_where};
+use crate::screen_fixture::FakeScreenFile;
 use crate::subject::{
-    ScreenRequirements, ScreenScratch, ScreenServicePort as _, ScreenTarget, Screens, Verdict,
+    ProvedNodes as _, ScreenRequirements, ScreenResults as _, ScreenScratch,
+    ScreenServicePort as _, ScreenTarget, Screens, Verdict,
 };
 use crate::walk_fixture::{FIELD_NAME, KIND_FUNC, KIND_ROOT};
-use crate::{blocks, isolated, live_bytes};
+use crate::{program_builder, screen_fixture};
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, ProjectArguments, RuleOrdinal, StepNumber};
 use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::Programs;
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::intern::interface::InternServicePort as _;
-
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::{CellWord, ColumnName, Count};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 /// Base fact-table row count `N` compared against `4N` rows.
 const BASE_ROWS: usize = 64;
@@ -43,9 +35,9 @@ fn project_cols(step: usize, columns: &[&str]) -> OperatorCall {
 }
 
 fn build_alloc_screens() -> (Programs, Screens) {
-    let service = screen_service(Off);
+    let service = screen_fixture::screen_service(Off);
     // Rule 0 (Option A): pure Project over Function certifies ExactCandidate by reading all N key cells.
-    let rule_exact = local_planned_rule(
+    let rule_exact = program_builder::local_planned_rule(
         0_u32,
         vec![base(0_u32), project_cols(0_usize, &["file", "span", "id"])],
         1_usize,
@@ -54,7 +46,7 @@ fn build_alloc_screens() -> (Programs, Screens) {
         &["span"],
     );
     // Rule 1 (Option A): filtering Select over Function.name scans all N symbol cells and returns Run.
-    let rule_select = local_planned_rule(
+    let rule_select = program_builder::local_planned_rule(
         1_u32,
         vec![
             base(0_u32),
@@ -65,17 +57,17 @@ fn build_alloc_screens() -> (Programs, Screens) {
         0_u32,
         &[],
     );
-    let programs = build_programs(
-        &[catalog_plan_relation(Relation::Function)],
+    let programs = program_builder::build_programs(
+        &[program_builder::catalog_plan_relation(Relation::Function)],
         &[rule_exact, rule_select],
         &KIND_NAMES,
     );
-    let lang = linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
+    let lang = program_builder::linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
     let (bound, mut owner_dict) =
-        bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0), (1, 1)]);
-    let offers = [available_offer(Relation::Function)];
-    let (kinds, fields) = (demo_kinds(), demo_fields());
-    let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
+        program_builder::bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0), (1, 1)]);
+    let offers = [screen_fixture::available_offer(Relation::Function)];
+    let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
+    let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let reqs = ScreenRequirements::for_programs(&programs);
     let screens = service.prepare_screens(
         &programs,
@@ -92,10 +84,7 @@ fn build_fact_file(
     programs: &Programs,
     path: &str,
     row_count: usize,
-) -> FakeScreenFile<
-    impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    impl ryo_tree::tree_read::interface::TreeReadServicePort,
-> {
+) -> FakeScreenFile<impl InternServicePort<Instruments = Off>, impl TreeReadServicePort> {
     let dict_service = ryo_symbols::factory::new(Off);
     let mut dict = dict_service.layer(ryo_programs::symbols(programs));
     let mut src = Vec::new();
@@ -122,10 +111,10 @@ fn build_fact_file(
             CellWord::from(span),
         ]);
     }
-    let words = project_words(&mut dict, &src, &tokens);
+    let words = screen_fixture::project_words(&mut dict, &src, &tokens);
     let mut file = FakeScreenFile::new(
         ryo_symbols::factory::new(Off),
-        build_tree(
+        screen_fixture::build_tree(
             KIND_ROOT,
             u32::try_from(src.len()).expect("len fits u32"),
             &tokens,
@@ -141,7 +130,7 @@ fn build_fact_file(
 
 #[test]
 fn a_screened_relation_is_read_in_place() {
-    if !isolated(concat!(
+    if !crate::isolated(concat!(
         module_path!(),
         "::a_screened_relation_is_read_in_place"
     )) {
@@ -149,7 +138,7 @@ fn a_screened_relation_is_read_in_place() {
     }
     let _profiler = crate::profile("screen/in-place");
 
-    let service = screen_service(Off);
+    let service = screen_fixture::screen_service(Off);
     let (programs, screens) = build_alloc_screens();
     let small_file = build_fact_file(&programs, "src/rows_n.ext", BASE_ROWS);
     let large_file = build_fact_file(&programs, "src/rows_4n.ext", QUAD_ROWS);
@@ -176,15 +165,15 @@ fn a_screened_relation_is_read_in_place() {
         &mut warm_verdicts,
     );
     assert_eq!(warm_verdicts, [Verdict::ExactCandidate, Verdict::Run]);
-    let warm_live = live_bytes();
+    let warm_live = crate::live_bytes();
 
     let mut measure = |file: &FakeScreenFile<_, _>, expected_rows: usize| -> (u64, usize) {
         let mut verdicts = [Verdict::Run; 2];
-        let before = blocks();
+        let before = crate::blocks();
         service.contents(&screens, &bindings, file, &mut scratch, &mut verdicts);
         service.checks(&screens, &bindings, file, &mut scratch, &mut verdicts);
-        let used = blocks() - before;
-        let after_live = live_bytes();
+        let used = crate::blocks() - before;
+        let after_live = crate::live_bytes();
         assert_eq!(verdicts, [Verdict::ExactCandidate, Verdict::Run]);
         let located: Vec<_> = scratch.located(&screens, bindings[0]).collect();
         assert_eq!(located.len(), 1_usize);

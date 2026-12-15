@@ -1,5 +1,4 @@
 //! Public request, input, project authority, shard addressing, and answer types for `cross_file`.
-
 use super::concepts::carry::types::Handover;
 use super::constants::{
     COUNT_ROWS_IN, COUNT_ROWS_OUT, POINT_BUDGET_CHECK, POINT_CARRY_JOIN, POINT_CROSS_FILE,
@@ -15,10 +14,8 @@ use super::constants::{
 use crate::scan::concepts::answers::types::RowKeeping;
 use crate::scan::concepts::outcomes::types::{BindingPlace, PartialRead, RuleAnswer};
 use crate::scan::types::{FileBytes, RequestPlace, ScanBinding};
-use core::fmt;
-use instrumentation::{
-    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
-};
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_language::{
     EntryObservation, FilePath, GivenProjectInventory, ProjectDependency, ProjectSearchScope,
     Refused, RootPath, SourcePath, ToolMessage,
@@ -26,7 +23,8 @@ use ryo_language::{
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
 use ryo_relations::cells::types::FileId;
-use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::table::types::Count;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::path::Path;
 
 /// Closed vocabulary of cross-file measuring points mapped to `instrumentation::PointName`.
@@ -95,41 +93,79 @@ pub(crate) enum CrossFilePoint {
 impl From<CrossFilePoint> for PointName {
     fn from(value: CrossFilePoint) -> Self {
         match value {
-            CrossFilePoint::ProjectPopulation => const { point_literal(POINT_PROJECT_POPULATION) },
-            CrossFilePoint::BudgetCheck => const { point_literal(POINT_BUDGET_CHECK) },
-            CrossFilePoint::PopulationFiles => const { point_literal(POINT_POPULATION_FILES) },
-            CrossFilePoint::PopulationEntries => const { point_literal(POINT_POPULATION_ENTRIES) },
-            CrossFilePoint::PopulationObserve => const { point_literal(POINT_POPULATION_OBSERVE) },
-            CrossFilePoint::PopulationNumbers => const { point_literal(POINT_POPULATION_NUMBERS) },
+            CrossFilePoint::ProjectPopulation => {
+                const { instrumentation::point_literal(POINT_PROJECT_POPULATION) }
+            }
+            CrossFilePoint::BudgetCheck => {
+                const { instrumentation::point_literal(POINT_BUDGET_CHECK) }
+            }
+            CrossFilePoint::PopulationFiles => {
+                const { instrumentation::point_literal(POINT_POPULATION_FILES) }
+            }
+            CrossFilePoint::PopulationEntries => {
+                const { instrumentation::point_literal(POINT_POPULATION_ENTRIES) }
+            }
+            CrossFilePoint::PopulationObserve => {
+                const { instrumentation::point_literal(POINT_POPULATION_OBSERVE) }
+            }
+            CrossFilePoint::PopulationNumbers => {
+                const { instrumentation::point_literal(POINT_POPULATION_NUMBERS) }
+            }
             CrossFilePoint::PopulationProvider => {
-                const { point_literal(POINT_POPULATION_PROVIDER) }
+                const { instrumentation::point_literal(POINT_POPULATION_PROVIDER) }
             }
-            CrossFilePoint::PopulationCollect => const { point_literal(POINT_POPULATION_COLLECT) },
+            CrossFilePoint::PopulationCollect => {
+                const { instrumentation::point_literal(POINT_POPULATION_COLLECT) }
+            }
             CrossFilePoint::PopulationFileTables => {
-                const { point_literal(POINT_POPULATION_FILE_TABLES) }
+                const { instrumentation::point_literal(POINT_POPULATION_FILE_TABLES) }
             }
-            CrossFilePoint::Receive => const { point_literal(POINT_RECEIVE) },
-            CrossFilePoint::CrossFile => const { point_literal(POINT_CROSS_FILE) },
-            CrossFilePoint::CarryJoin => const { point_literal(POINT_CARRY_JOIN) },
-            CrossFilePoint::LastReaderCount => const { point_literal(POINT_LAST_READER_COUNT) },
-            CrossFilePoint::JoinedInputs => const { point_literal(POINT_JOINED_INPUTS) },
-            CrossFilePoint::RepeatsPrior => const { point_literal(POINT_REPEATS_PRIOR) },
-            CrossFilePoint::JoinedNumber => const { point_literal(POINT_JOINED_NUMBER) },
-            CrossFilePoint::EvaluateProgram => const { point_literal(POINT_EVALUATE_PROGRAM) },
+            CrossFilePoint::Receive => const { instrumentation::point_literal(POINT_RECEIVE) },
+            CrossFilePoint::CrossFile => const { instrumentation::point_literal(POINT_CROSS_FILE) },
+            CrossFilePoint::CarryJoin => const { instrumentation::point_literal(POINT_CARRY_JOIN) },
+            CrossFilePoint::LastReaderCount => {
+                const { instrumentation::point_literal(POINT_LAST_READER_COUNT) }
+            }
+            CrossFilePoint::JoinedInputs => {
+                const { instrumentation::point_literal(POINT_JOINED_INPUTS) }
+            }
+            CrossFilePoint::RepeatsPrior => {
+                const { instrumentation::point_literal(POINT_REPEATS_PRIOR) }
+            }
+            CrossFilePoint::JoinedNumber => {
+                const { instrumentation::point_literal(POINT_JOINED_NUMBER) }
+            }
+            CrossFilePoint::EvaluateProgram => {
+                const { instrumentation::point_literal(POINT_EVALUATE_PROGRAM) }
+            }
             CrossFilePoint::EvaluateBindHosted => {
-                const { point_literal(POINT_EVALUATE_BIND_HOSTED) }
+                const { instrumentation::point_literal(POINT_EVALUATE_BIND_HOSTED) }
             }
-            CrossFilePoint::EvaluateSetup => const { point_literal(POINT_EVALUATE_SETUP) },
-            CrossFilePoint::EvaluateMemoHit => const { point_literal(POINT_EVALUATE_MEMO_HIT) },
-            CrossFilePoint::EvaluateMemoMiss => const { point_literal(POINT_EVALUATE_MEMO_MISS) },
-            CrossFilePoint::EvaluateFrame => const { point_literal(POINT_EVALUATE_FRAME) },
-            CrossFilePoint::EvaluatePublish => const { point_literal(POINT_EVALUATE_PUBLISH) },
-            CrossFilePoint::Locate => const { point_literal(POINT_LOCATE) },
-            CrossFilePoint::LastReaderRelease => const { point_literal(POINT_LAST_READER_RELEASE) },
-            CrossFilePoint::Spread => const { point_literal(POINT_SPREAD) },
-            CrossFilePoint::SpreadJob => const { point_literal(POINT_SPREAD_JOB) },
-            CrossFilePoint::Share => const { point_literal(POINT_SHARE) },
-            CrossFilePoint::LocateNextFile => const { point_literal(POINT_LOCATE_NEXT_FILE) },
+            CrossFilePoint::EvaluateSetup => {
+                const { instrumentation::point_literal(POINT_EVALUATE_SETUP) }
+            }
+            CrossFilePoint::EvaluateMemoHit => {
+                const { instrumentation::point_literal(POINT_EVALUATE_MEMO_HIT) }
+            }
+            CrossFilePoint::EvaluateMemoMiss => {
+                const { instrumentation::point_literal(POINT_EVALUATE_MEMO_MISS) }
+            }
+            CrossFilePoint::EvaluateFrame => {
+                const { instrumentation::point_literal(POINT_EVALUATE_FRAME) }
+            }
+            CrossFilePoint::EvaluatePublish => {
+                const { instrumentation::point_literal(POINT_EVALUATE_PUBLISH) }
+            }
+            CrossFilePoint::Locate => const { instrumentation::point_literal(POINT_LOCATE) },
+            CrossFilePoint::LastReaderRelease => {
+                const { instrumentation::point_literal(POINT_LAST_READER_RELEASE) }
+            }
+            CrossFilePoint::Spread => const { instrumentation::point_literal(POINT_SPREAD) },
+            CrossFilePoint::SpreadJob => const { instrumentation::point_literal(POINT_SPREAD_JOB) },
+            CrossFilePoint::Share => const { instrumentation::point_literal(POINT_SHARE) },
+            CrossFilePoint::LocateNextFile => {
+                const { instrumentation::point_literal(POINT_LOCATE_NEXT_FILE) }
+            }
         }
     }
 }
@@ -146,8 +182,8 @@ pub(crate) enum CrossFileCount {
 impl From<CrossFileCount> for CountName {
     fn from(value: CrossFileCount) -> Self {
         match value {
-            CrossFileCount::RowsIn => const { count_literal(COUNT_ROWS_IN) },
-            CrossFileCount::RowsOut => const { count_literal(COUNT_ROWS_OUT) },
+            CrossFileCount::RowsIn => const { instrumentation::count_literal(COUNT_ROWS_IN) },
+            CrossFileCount::RowsOut => const { instrumentation::count_literal(COUNT_ROWS_OUT) },
         }
     }
 }
@@ -166,9 +202,13 @@ pub enum CrossFileOutcome {
 impl From<CrossFileOutcome> for OutcomeName {
     fn from(value: CrossFileOutcome) -> Self {
         match value {
-            CrossFileOutcome::Fits => const { outcome_literal(WIRE_OUTCOME_FITS) },
-            CrossFileOutcome::Exceeds => const { outcome_literal(WIRE_OUTCOME_EXCEEDS) },
-            CrossFileOutcome::ReadError => const { outcome_literal(WIRE_OUTCOME_READ_ERROR) },
+            CrossFileOutcome::Fits => const { instrumentation::outcome_literal(WIRE_OUTCOME_FITS) },
+            CrossFileOutcome::Exceeds => {
+                const { instrumentation::outcome_literal(WIRE_OUTCOME_EXCEEDS) }
+            }
+            CrossFileOutcome::ReadError => {
+                const { instrumentation::outcome_literal(WIRE_OUTCOME_READ_ERROR) }
+            }
         }
     }
 }
@@ -214,11 +254,11 @@ pub struct Handovers<S>(pub Vec<Handover<S>>)
 where
     S: Tables;
 
-impl<S> fmt::Debug for Handovers<S>
+impl<S> Debug for Handovers<S>
 where
     S: Tables,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_tuple(stringify!(Handovers))
             .field(&self.0.len())
             .finish()
@@ -279,8 +319,8 @@ pub struct ProjectInputs<'a, O> {
     pub observe: &'a O,
 }
 
-impl<O> fmt::Debug for ProjectInputs<'_, O> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<O> Debug for ProjectInputs<'_, O> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ProjectInputs))
             .field(stringify!(root), &self.root)
             .field(stringify!(authority), &self.authority)
@@ -376,8 +416,8 @@ pub struct CrossFileRequest<'r, H, O> {
     pub hosted: &'r [H],
 }
 
-impl<H, O> fmt::Debug for CrossFileRequest<'_, H, O> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<H, O> Debug for CrossFileRequest<'_, H, O> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(CrossFileRequest))
             .field(stringify!(request), &self.request)
             .field(stringify!(rules), &self.rules.len())
@@ -398,8 +438,8 @@ pub struct CrossFileRun<'r, H, O> {
     pub registered_work: Count,
 }
 
-impl<H, O> fmt::Debug for CrossFileRun<'_, H, O> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<H, O> Debug for CrossFileRun<'_, H, O> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(CrossFileRun))
             .field(stringify!(requests), &self.requests.len())
             .field(stringify!(bindings), &self.bindings.len())
@@ -443,11 +483,11 @@ where
     pub partial: Box<[CrossFilePartial]>,
 }
 
-impl<S> fmt::Debug for CrossFileAnswer<S>
+impl<S> Debug for CrossFileAnswer<S>
 where
     S: Tables,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(CrossFileAnswer))
             .field(stringify!(request), &self.request)
             .field(stringify!(rule), &self.rule)
@@ -491,11 +531,11 @@ where
     pub unread: Box<[RequestUnread]>,
 }
 
-impl<S> fmt::Debug for CrossFileAnswers<S>
+impl<S> Debug for CrossFileAnswers<S>
 where
     S: Tables,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(CrossFileAnswers))
             .field(stringify!(rules), &self.rules.len())
             .field(stringify!(dependencies), &self.dependencies.len())

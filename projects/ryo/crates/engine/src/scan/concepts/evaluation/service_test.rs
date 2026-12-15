@@ -1,26 +1,23 @@
 //! Unit tests for `EvaluationService`, `flush_carried_frontiers`, `populate_project_layouts`,
 //! and `apply_scoped_lazy_failures`.
-
-use super::service::{
-    EvaluationService, apply_scoped_lazy_failures, flush_carried_frontiers,
-    populate_project_layouts,
-};
+use super::service;
+use super::service::EvaluationService;
+use crate::HostValue;
 use crate::scan::concepts::answers::types::{AbsentWord, RowKeeping};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::{
-    CarriedBlock, CarriedInput, FileTablesRequest, ProjectFileRead, WitnessAvailability,
-};
-use crate::scan::concepts::crossing_origins::types::{
-    CarryBatch, CarryRestriction, CrossingRegistry,
+    CarriedBlock, CarriedInput, CarryBatch, CarryRestriction, CarryTableOwnership,
+    CrossingRegistry, FileTablesRequest, ProjectFileRead, StageCarry, WitnessAvailability,
 };
 use crate::scan::concepts::fact_access::types::NoFactSource;
-use crate::scan::concepts::file_inputs::types::WordSlice;
+use crate::scan::concepts::file_inputs::types::{RelationSlot, WordSlice};
 use crate::scan::concepts::file_relations::interface::HostTables;
+use crate::scan::concepts::file_relations::service::RelationWords;
 use crate::scan::concepts::file_relations::types::{CatalogSnapshot, LanguageWalkSnapshot};
 use crate::scan::concepts::file_visit::interface::FileVisitServicePort as _;
-
 use crate::scan::concepts::file_visit::types::{
-    FileDemand, FrozenScan, GroupKey, PreparedGroup, ScanScratch,
+    FileDemand, FilePreparation, FrozenScan, GroupKey, PreparedGroup, ReleaseSchedule, ScanScratch,
+    UpfrontRelationIndex,
 };
 use crate::scan::concepts::outcomes::types::{
     BindingPlace, FileAnswers, OpenCounters, RuleAnswer, RuleOutcome,
@@ -29,7 +26,9 @@ use crate::scan::concepts::rule_dispatch::types::{
     GroupLayoutKey, QueuedFrontier, QueuedFrontierKind,
 };
 use crate::scan::concepts::rule_eval::service::RuleEvalService;
+use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
+use crate::scan::concepts::screening_pass::types::FileLend;
 use crate::scan::errors::{FileRefusal, ProjectRefusal, ScanError};
 use crate::scan::service_test::RecordingSink;
 use crate::scan::service_test::fake_store::Store;
@@ -42,11 +41,14 @@ use crate::screen::interface::{ScreenFile, ScreenServicePort as Screen};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
 use crate::selection::interface::SelectionServicePort as _;
 use crate::selection::types::ScreeningPassInputs;
-use instrumentation::Off;
+use instrumentation::{Instruments, Off};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{
-    Bytes, FilePath, FileProject, LanguageNaming, NoteRequest, ObservedEntries, ObservedEntryState,
-    ProjectSearchScope, RootPath, SourcePath, SymbolTableService,
+    ByteSlice, Bytes, Demand, FactAnswer, FactSource, FieldNames, FileColumn, FileCompleteness,
+    FilePath, FileProject, FileRelation, FileRows, FillCompleteness, FillExtent, LanguageNaming,
+    LanguageNumber, NamedRequest, NoteRequest, ObservedEntries, ObservedEntryState,
+    ProjectSearchScope, RenderOutcome, RenderRequest, RootPath, SourcePath, SymbolTableService,
+    Symbols, SyntaxCompleteness, WalkError,
 };
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
@@ -55,37 +57,39 @@ use ryo_operators::{
     FileBuffers, HostedNumber, OperatorFault, PlanInputs, PlanNodeId, PreparedProgram, Resources,
     RuleOrdinal, Run,
 };
-use ryo_plan::{
-    lower::types::{BindingNumber, BindingSlice},
-    partition::types::RuleCut,
-};
+use ryo_plan::lower::types::{BindingNumber, BindingSlice, StepNodes};
+use ryo_plan::partition::types::RuleCut;
+use ryo_programs::bind::interface::BindServicePort;
 use ryo_programs::{
     BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, FilledRead, Programs, RuleReads,
-    bind::interface::BindServicePort,
 };
-use ryo_relations::{
-    CatalogService, TermsService, catalog::interface::Catalog as _, catalog::types::Relation,
-    cells::types::FileId,
-};
-use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::{NameRef, Relation};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::{CatalogService, TermsService};
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextBytes;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::errors::TableError;
 use ryo_table::table::interface::TableServicePort as _;
-use ryo_table::{
-    table::{
-        errors::TableError,
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn},
-    },
-    table_fill::interface::TableFillServicePort as TableFill,
-    table_write::interface::TableWriteServicePort as _,
-    tables::types::WorkerShare,
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, ColumnName, Count, Offset, RowCount, RowNumber, ShapeColumn,
 };
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;
-use ryo_tree::trees::interface::TreesServicePort as _;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_tree::locate::interface::LocateServicePort;
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::FileColumns;
+use ryo_tree::trees::interface::TreesServicePort;
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
+use std::iter::Empty;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -99,18 +103,16 @@ impl HostTables for EmptyHost {
     fn columns(
         &self,
         _: HostedNumber,
-    ) -> Result<
-        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
-        FileRefusal,
-    > {
-        Ok(std::iter::empty::<std::iter::Empty<crate::HostValue<'_>>>())
+    ) -> Result<impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'_>>>, FileRefusal>
+    {
+        Ok(std::iter::empty::<Empty<HostValue<'_>>>())
     }
 }
 
 struct EmptyProject {
     fail: bool,
 }
-impl<K: instrumentation::Instruments> ProjectTables<K> for EmptyProject {
+impl<K: Instruments> ProjectTables<K> for EmptyProject {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
@@ -150,7 +152,7 @@ struct CountingProject {
     malformed: bool,
 }
 
-impl<K: instrumentation::Instruments> ProjectTables<K> for CountingProject {
+impl<K: Instruments> ProjectTables<K> for CountingProject {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
@@ -245,7 +247,7 @@ impl BindServicePort for EmptyBind {
             .collect();
         ryo_programs::bound_programs(
             PreparedProgram::default(),
-            ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
+            StepNodes::from(BTreeMap::new()),
             Vec::new(),
             entries,
         )
@@ -322,7 +324,7 @@ fn empty_group() -> PreparedGroup {
     PreparedGroup {
         bound: ryo_programs::bound_programs(
             PreparedProgram::default(),
-            ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
+            StepNodes::from(BTreeMap::new()),
             Vec::new(),
             Vec::new(),
         ),
@@ -340,8 +342,8 @@ fn empty_group() -> PreparedGroup {
         refusals: FxHashMap::default(),
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
-        upfront_index: crate::scan::concepts::file_visit::types::UpfrontRelationIndex::default(),
-        release_schedule: crate::scan::concepts::file_visit::types::ReleaseSchedule::default(),
+        upfront_index: UpfrontRelationIndex::default(),
+        release_schedule: ReleaseSchedule::default(),
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
     }
@@ -386,7 +388,7 @@ fn make_group_with_reads(places: &[(BindingPlace, Option<Relation>)]) -> Prepare
             let filled = rel.map_or_else(Vec::new, |relation| {
                 vec![FilledRead {
                     relation,
-                    demand: ryo_operators::Demand::Exists,
+                    demand: Demand::Exists,
                 }]
             });
             BindEntry {
@@ -413,7 +415,7 @@ fn make_group_with_reads(places: &[(BindingPlace, Option<Relation>)]) -> Prepare
     PreparedGroup {
         bound: ryo_programs::bound_programs(
             PreparedProgram::default(),
-            ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
+            StepNodes::from(BTreeMap::new()),
             Vec::new(),
             entries,
         ),
@@ -431,25 +433,18 @@ fn make_group_with_reads(places: &[(BindingPlace, Option<Relation>)]) -> Prepare
         refusals: FxHashMap::default(),
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
-        upfront_index: crate::scan::concepts::file_visit::types::UpfrontRelationIndex::default(),
-        release_schedule: crate::scan::concepts::file_visit::types::ReleaseSchedule::default(),
+        upfront_index: UpfrontRelationIndex::default(),
+        release_schedule: ReleaseSchedule::default(),
         requirement_bindings: Count::from(places.len()),
         requirement_programs: Count::from(0_usize),
     }
 }
 
 fn translate_word(
-    scratch: &mut ScanScratch<
-        '_,
-        TestStore,
-        impl ryo_tree::locate::interface::LocateServicePort,
-        EmptyHost,
-        (),
-        Off,
-    >,
+    scratch: &mut ScanScratch<'_, TestStore, impl LocateServicePort, EmptyHost, (), Off>,
     key: GroupKey,
     text: &[u8],
-) -> (ryo_symbols::lookup::types::TextId, CellWord) {
+) -> (TextId, CellWord) {
     let dict_service = ryo_symbols::factory::new(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
     let id = dict_service.intern(&mut dict, TextBytes::from(text));
@@ -459,7 +454,7 @@ fn translate_word(
         .groups
         .get_mut(&key)
         .expect("group");
-    let map = crate::scan::concepts::file_relations::service::RelationWords::new(
+    let map = RelationWords::new(
         dict_service,
         crate::scan::service_test::fake_store::table(Off),
     )
@@ -508,7 +503,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     let paths = [SourcePath::from("project.manifest")];
     let hosts: [EmptyHost; 0] = [];
     let visit = crate::scan::concepts::file_visit::factory::new(
-        crate::scan::concepts::file_visit::types::FilePreparation {
+        FilePreparation {
             stores: Store::default(),
             bind: EmptyBind,
             prepare_screens: EmptyScreen,
@@ -637,9 +632,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
         .groups
         .get(&key)
         .expect("group");
-    let fresh_id = ryo_symbols::lookup::types::TextId::from(
-        u32::try_from(u64::from(fresh_word)).expect("u32 id"),
-    );
+    let fresh_id = TextId::from(u32::try_from(u64::from(fresh_word)).expect("u32 id"));
     assert_eq!(
         ryo_symbols::factory::new(Off).text(&wg.dictionary, fresh_id),
         TextBytes::from(&b"fresh_in_file2"[..]),
@@ -691,7 +684,7 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
         open_counters: OpenCounters::default(),
     };
     let visit = crate::scan::concepts::file_visit::factory::new(
-        crate::scan::concepts::file_visit::types::FilePreparation {
+        FilePreparation {
             stores: Store::default(),
             bind: EmptyBind,
             prepare_screens: EmptyScreen,
@@ -721,17 +714,16 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
         .map(|key| {
             let wg = core.groups.get_mut(&key).expect("group");
             let prep = wg.buffers.writes().prepare(&shape);
-            let mut w =
-                wg.buffers.writes().write(&prep, RowCount::from(1_usize));
+            let mut w = wg.buffers.writes().write(&prep, RowCount::from(1_usize));
             w.row(&[CellWord::from(1_u64)]);
             batches.entry(key).or_default().stage_entry(
-                crate::scan::concepts::crossing_origins::types::StageCarry {
+                StageCarry {
                     output: None,
                     restriction: CarryRestriction::Restricted,
                     table: w.finish(),
                     row_count: RowCount::from(1_usize),
                     retained: &[ColumnNumber::from(0_u32)],
-                    ownership: crate::scan::concepts::crossing_origins::types::CarryTableOwnership::Borrowed,
+                    ownership: CarryTableOwnership::Borrowed,
                 },
                 &mut next_block,
             )
@@ -761,7 +753,7 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
         }),
         ..RecordingSink::default()
     };
-    flush_carried_frontiers::<_, _, _, Off>(
+    service::flush_carried_frontiers::<_, _, _, Off>(
         FileId::from(0_u32),
         FileLanguage::Unclaimed,
         &batches,
@@ -811,7 +803,7 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
         executable: Ok(ExecutablePermission::NotExecutable),
         root: &root,
     };
-    let populated = populate_project_layouts::<_, _, _, _, _, Off>(
+    let populated = service::populate_project_layouts::<_, _, _, _, _, Off>(
         &file,
         &[Verdict::Run; 3],
         &FxHashMap::default(),
@@ -834,7 +826,7 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
         malformed: true,
     }];
     assert!(matches!(
-        populate_project_layouts::<_, _, _, _, _, Off>(
+        service::populate_project_layouts::<_, _, _, _, _, Off>(
             &ScanFile {
                 project_tables: &bad_projects,
                 ..file
@@ -914,7 +906,7 @@ fn scoped_lazy_fill_failure_preserves_unrelated_syntax_rejected_and_certified_ru
     };
     let failed = FxHashMap::from_iter([(key0, vec![rel])]);
     let certified = FxHashSet::from_iter([Count::from(2_usize)]);
-    apply_scoped_lazy_failures(
+    service::apply_scoped_lazy_failures(
         &failed,
         FileLanguage::Unclaimed,
         &scoped,
@@ -944,23 +936,21 @@ struct CountingFacts<D> {
     named_calls: usize,
 }
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>
-    ryo_language::FactSource for CountingFacts<D>
-{
-    fn completeness(&self) -> ryo_language::FileCompleteness {
-        ryo_language::FileCompleteness {
-            syntax: ryo_language::SyntaxCompleteness::Complete,
-            lexical: ryo_language::SyntaxCompleteness::Complete,
+impl<D: InternServicePort<Instruments = Off>> FactSource for CountingFacts<D> {
+    fn completeness(&self) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
         }
     }
 
     fn fill(
         &mut self,
         relation: Relation,
-        _demand: &ryo_language::Demand,
+        _demand: &Demand,
         words: &mut Dictionary,
         out: &mut dyn TableFill,
-    ) -> ryo_language::FactAnswer {
+    ) -> FactAnswer {
         self.fill_calls += 1_usize;
         if relation == Relation::Function {
             let sym = self
@@ -979,18 +969,18 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>
             c3.push(CellWord::from(0_u64));
             out.column(c3);
         }
-        ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Whole)
+        FactAnswer::Answered(FillExtent::Whole)
     }
 
-    fn fills_are_complete(&self) -> ryo_language::FillCompleteness {
-        ryo_language::FillCompleteness::Incomplete
+    fn fills_are_complete(&self) -> FillCompleteness {
+        FillCompleteness::Incomplete
     }
 
     fn named(
         &mut self,
-        request: ryo_language::NamedRequest<'_, '_>,
+        request: NamedRequest<'_, '_>,
         out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<ryo_language::FileRows, ryo_language::WalkError>> {
+    ) -> Vec<Result<FileRows, WalkError>> {
         self.named_calls += 1_usize;
         let sym = self
             .dictionaries
@@ -1000,45 +990,25 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>
             c0.push(CellWord::from(u64::from(u32::from(sym))));
             sink.column(c0);
         }
-        vec![Ok(ryo_language::FileRows::Complete); request.relations.len()]
+        vec![Ok(FileRows::Complete); request.relations.len()]
     }
 
-    fn notes(
-        &mut self,
-        _tree: &ryo_tree::tree_read::types::FileColumns,
-        _bytes: ryo_language::ByteSlice<'_>,
-        _out: &mut Bytes,
-    ) {
-    }
+    fn notes(&mut self, _tree: &FileColumns, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
 
     fn render(
         &mut self,
-        _request: ryo_language::RenderRequest<'_>,
+        _request: RenderRequest<'_>,
         _words: &mut Dictionary,
-    ) -> Result<ryo_language::RenderOutcome, ryo_language::WalkError> {
-        Ok(ryo_language::RenderOutcome::NotApplicable)
+    ) -> Result<RenderOutcome, WalkError> {
+        Ok(RenderOutcome::NotApplicable)
     }
 }
 
 fn assert_both_groups_have_shared_function_row(
-    scratch: &mut ScanScratch<
-        '_,
-        TestStore,
-        impl ryo_tree::locate::interface::LocateServicePort,
-        EmptyHost,
-        (),
-        Off,
-    >,
+    scratch: &mut ScanScratch<'_, TestStore, impl LocateServicePort, EmptyHost, (), Off>,
     catalog: &CatalogSnapshot,
     keys: [GroupKey; 2],
 ) {
-    use crate::scan::concepts::file_inputs::types::RelationSlot;
-    use ryo_symbols::lookup::{interface::LookupServicePort as _, types::TextId};
-    use ryo_table::{
-        stored_read::interface::StoredReadServicePort as _,
-        worker_tables::interface::WorkerTablesServicePort as _,
-    };
-
     let fn_ord = catalog.number_of(Relation::Function);
 
     if let Some(core_ref) = scratch.core_mut() {
@@ -1047,17 +1017,16 @@ fn assert_both_groups_have_shared_function_row(
             let slot = group
                 .fact_cache
                 .slot(fn_ord)
-                .and_then(std::cell::OnceCell::get)
+                .and_then(OnceCell::get)
                 .expect("Function slot populated");
             let RelationSlot::Table(tbl) = slot else {
                 panic!("expected Table slot for {key:?}");
             };
             let reader = core_ref.reader_store.read(tbl);
             assert_eq!(reader.rows(), RowCount::from(1_usize));
-            let sym_raw = u32::try_from(u64::from(reader.cell(
-                ryo_table::table::types::RowNumber::from(0_u32),
-                ColumnNumber::from(1_u32),
-            )))
+            let sym_raw = u32::try_from(u64::from(
+                reader.cell(RowNumber::from(0_u32), ColumnNumber::from(1_u32)),
+            ))
             .unwrap_or(u32::MAX);
             assert_eq!(
                 <&[u8]>::from(
@@ -1069,13 +1038,8 @@ fn assert_both_groups_have_shared_function_row(
     }
 }
 
-fn build_single_root_tree() -> impl ryo_tree::tree_read::interface::TreeReadServicePort {
-    use ryo_table::table::types::Offset;
-    use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
-
-    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(
-        &crate::scan::service_test::fake_store::trees(Off),
-    );
+fn build_single_root_tree() -> impl TreeReadServicePort {
+    let mut tree = TreesServicePort::empty(&crate::scan::service_test::fake_store::trees(Off));
     let sink = tree.writer(Count::from(2_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0_u32));
     sink.leave_node(Offset::from(4_u32));
@@ -1083,28 +1047,21 @@ fn build_single_root_tree() -> impl ryo_tree::tree_read::interface::TreeReadServ
     tree
 }
 
-static TWO_LOAD_NAMED_COLS: [ryo_language::FileColumn; 1] = [ryo_language::FileColumn {
-    name: ryo_relations::catalog::types::NameRef::literal("val"),
+static TWO_LOAD_NAMED_COLS: [FileColumn; 1] = [FileColumn {
+    name: NameRef::literal("val"),
     kind: CellKind::Symbol,
 }];
-static TWO_LOAD_NAMED_SCHEMA: ryo_language::FileRelation = ryo_language::FileRelation {
-    name: ryo_relations::catalog::types::NameRef::literal("custom.shared"),
+static TWO_LOAD_NAMED_SCHEMA: FileRelation = FileRelation {
+    name: NameRef::literal("custom.shared"),
     columns: &TWO_LOAD_NAMED_COLS,
 };
 
 fn open_two_load_scratch<'p>(
     frozen: &'p FrozenScan<'p, EmptyHost>,
     places: &'p [BindingPlace],
-) -> ScanScratch<
-    'p,
-    TestStore,
-    impl ryo_tree::locate::interface::LocateServicePort,
-    EmptyHost,
-    (),
-    Off,
-> {
+) -> ScanScratch<'p, TestStore, impl LocateServicePort, EmptyHost, (), Off> {
     let visit = crate::scan::concepts::file_visit::factory::new(
-        crate::scan::concepts::file_visit::types::FilePreparation {
+        FilePreparation {
             stores: Store::default(),
             bind: EmptyBind,
             prepare_screens: EmptyScreen,
@@ -1262,8 +1219,6 @@ fn checks_screening_pass() -> impl ScreeningPassServicePort<Off> {
 
 #[test]
 fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
-    use ryo_language::LanguageNumber;
-
     let lang = FileLanguage::Claimed(LanguageNumber::from(0_u32));
     let places = [
         BindingPlace(Count::from(0_usize)),
@@ -1285,20 +1240,17 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
         ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
     );
-    let (notes, fields, mut symbols) = (
-        Bytes::default(),
-        ryo_language::FieldNames(Vec::new()),
-        ryo_language::Symbols::default(),
-    );
-    let mut lent_opt = Some(crate::scan::concepts::rule_eval::types::LentFile {
+    let (notes, fields, mut symbols) =
+        (Bytes::default(), FieldNames(Vec::new()), Symbols::default());
+    let mut lent_opt = Some(LentFile {
         tree: tree.as_ref(),
         words: &[],
         fact_words: &mut fact_words,
         named_words: &mut named_words,
         fields: &fields,
-        completeness: ryo_language::FileCompleteness {
-            syntax: ryo_language::SyntaxCompleteness::Complete,
-            lexical: ryo_language::SyntaxCompleteness::Complete,
+        completeness: FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
         },
         notes: &notes,
         facts: &mut facts,
@@ -1316,9 +1268,7 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
         ..FileDemand::default()
     };
     let pass = checks_screening_pass();
-    let file_lend = crate::scan::concepts::screening_pass::types::FileLend::Lent(
-        lent_opt.as_mut().expect("lent").as_walk(),
-    );
+    let file_lend = FileLend::Lent(lent_opt.as_mut().expect("lent").as_walk());
     let screened = pass.pass(&file, file_lend, &mut scratch);
     assert_eq!(screened.as_ref().len(), 2_usize);
     assert_eq!(lent_opt.as_ref().expect("lent").facts.fill_calls, 1_usize);
@@ -1366,8 +1316,6 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
 
 #[test]
 fn absent_named_relation_materializes_empty_table_without_language_lend() {
-    use ryo_language::LanguageNumber;
-
     let lang = FileLanguage::Claimed(LanguageNumber::from(0_u32));
     let places = [
         BindingPlace(Count::from(0_usize)),
@@ -1413,8 +1361,7 @@ fn absent_named_relation_materializes_empty_table_without_language_lend() {
     );
     let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());
     let file_absent = make_two_load_file(paths[0], lang, &[], &observe, &empty_projects, &root);
-    let lent_none: Option<crate::scan::concepts::rule_eval::types::LentFile<'_, NoFactSource>> =
-        None;
+    let lent_none: Option<LentFile<'_, NoFactSource>> = None;
     eval_svc
         .evaluate_file_body(
             &file_absent,

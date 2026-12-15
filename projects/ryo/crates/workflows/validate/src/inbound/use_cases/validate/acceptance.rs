@@ -6,11 +6,9 @@
     clippy::needless_pass_by_value,
     reason = "cucumber step functions receive owned expression captures and assert acceptance expectations"
 )]
-
 use super::Behavior;
 use cucumber::{given, then, when};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_language::LanguagePort;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{FilePath, ProjectEntries};
 use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
@@ -19,19 +17,26 @@ use ryo_language::connection::concepts::language_port::types::{
     ManifestReading, ProjectAnswer, ProjectToRead,
 };
 use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
+use ryo_language::{LanguagePort, ProjectFileRows};
 use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::prepare::types::StepScope;
 use ryo_operators::run::types::StepCount;
-use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::PassesService;
+use ryo_operators::{
+    CompareService, FunctionItems, LogicalProgram, OperatorCatalogService, OperatorItems,
+};
 use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::types::LowerParts;
-use ryo_plan::lower::types::{JudgedQuery, PlanLoweringError, UnknownKind};
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-use ryo_relations::description::types::RelationName;
-use ryo_relations::{
-    CatalogService,
-    description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName},
+use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
+use ryo_plan::lower::types::{
+    JudgedQuery, LowerParts, LowerRequest, Plan, PlanLoweringError, StepNodes, UnknownKind,
+    WorkerRule,
+};
+use ryo_plan::{
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    PassesService, TextOpsService,
+};
+use ryo_relations::CatalogService;
+use ryo_relations::description::types::{
+    KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName,
 };
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::types::{
@@ -42,14 +47,15 @@ use ryo_ryoql::ryo_ql_syntax::types::{
     Attribution, ByteOffset, QueryOrigin, QuerySpan, QueryTrace, RyoQlQuery,
 };
 use ryo_ryoql::{
-    Check as _, CheckEnv, CheckService, CheckedQuery, QueryRequest, QuerySourceId, QueryView,
-    RyoQlSyntaxEnv, RyoQlSyntaxService,
+    Check, CheckEnv, CheckService, CheckedQuery, ConditionSitesService, ObservationInputsService,
+    ParsedModules, ProgramIdentityService, ProgramLineService, ProgramTextService, QueryRequest,
+    QuerySourceId, QuerySyntaxService, QueryTokensService, QueryView, RyoQlSyntaxEnv,
+    RyoQlSyntaxService, ValidationService,
 };
 use ryo_table::table::types::{CellKind, ColumnName};
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
-use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
-use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
+use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -70,16 +76,13 @@ impl Instruments for BddInstruments {
 /// Syntax environment for building real `CheckedQuery` values in BDD steps.
 struct BddSyntaxEnv;
 impl RyoQlSyntaxEnv for BddSyntaxEnv {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
+            QueryTokensService<Self::Instruments>,
             Self::Instruments,
         >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
     type Instruments = BddInstruments;
@@ -92,10 +95,9 @@ impl CheckEnv for BddCheckEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<BddInstruments>;
     type Instruments = BddInstruments;
-    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
-    type Validation =
-        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
+    type Conditions = ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ObservationInputsService<Self::Instruments>;
+    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
 }
 
 /// Lowering environment for exercising real multi-fault judge priority in BDD steps.
@@ -108,8 +110,8 @@ struct BddLowerEnv {
     instruments: BddInstruments,
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for BddLowerEnv {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl MergeSessionsServicePort for BddLowerEnv {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -125,27 +127,27 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for BddLowerEnv {
 fn bdd_check_service() -> CheckService<BddCheckEnv> {
     CheckService::new(
         RyoQlSyntaxService::new(
-            ryo_ryoql::ProgramTextService::new(
-                ryo_ryoql::ProgramLineService::new(
-                    ryo_ryoql::QuerySyntaxService::new(
-                        ryo_ryoql::QueryTokensService::new(BddInstruments),
+            ProgramTextService::new(
+                ProgramLineService::new(
+                    QuerySyntaxService::new(
+                        QueryTokensService::new(BddInstruments),
                         BddInstruments,
                     ),
-                    ryo_ryoql::QueryTokensService::new(BddInstruments),
+                    QueryTokensService::new(BddInstruments),
                     BddInstruments,
                 ),
-                ryo_ryoql::ProgramIdentityService::new(BddInstruments),
+                ProgramIdentityService::new(BddInstruments),
                 BddInstruments,
             ),
             BddInstruments,
         ),
         CatalogService,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), BddInstruments),
-        ryo_ryoql::ConditionSitesService::new(BddInstruments),
-        ryo_ryoql::ObservationInputsService::new(BddInstruments),
-        ryo_ryoql::ValidationService::new(
+        OperatorCatalogService::new(OperatorItems::all(), BddInstruments),
+        ConditionSitesService::new(BddInstruments),
+        ObservationInputsService::new(BddInstruments),
+        ValidationService::new(
             CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), BddInstruments),
+            OperatorCatalogService::new(OperatorItems::all(), BddInstruments),
             BddInstruments,
         ),
         BddInstruments,
@@ -153,14 +155,11 @@ fn bdd_check_service() -> CheckService<BddCheckEnv> {
 }
 
 /// Builds a real `LowerService` for multi-fault acceptance scenarios.
-fn bdd_lower_service() -> impl ryo_plan::lower::interface::LowerServicePort {
+fn bdd_lower_service() -> impl LowerServicePort {
     ryo_plan::factory::new(LowerParts {
         sessions: BddLowerEnv {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(
-                ryo_operators::OperatorItems::all(),
-                BddInstruments,
-            ),
+            operators: OperatorCatalogService::new(OperatorItems::all(), BddInstruments),
             instruments: BddInstruments,
         },
         expand: {
@@ -168,17 +167,17 @@ fn bdd_lower_service() -> impl ryo_plan::lower::interface::LowerServicePort {
             let parsers = ParsersService::new(arguments.clone(), BddInstruments);
             let text = TextOpsService::new(arguments.clone(), parsers.clone(), BddInstruments);
             let calls = OperatorsService::new(arguments.clone(), parsers, text, BddInstruments);
-            ryo_plan::ExpansionService::new(
+            ExpansionService::new(
                 CatalogService,
-                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), BddInstruments),
+                OperatorCatalogService::new(OperatorItems::all(), BddInstruments),
                 arguments,
                 calls,
                 BddInstruments,
             )
         },
-        kind_check: ryo_plan::KindCheckService::new(
+        kind_check: KindCheckService::new(
             CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), BddInstruments),
+            CompareService::new(FunctionItems::all(), BddInstruments),
             BddInstruments,
         ),
         typing: ryo_plan::factory::new((
@@ -222,12 +221,8 @@ struct BddCheck {
     place: Option<Attribution>,
 }
 
-impl ryo_ryoql::Check for BddCheck {
-    fn check_parsed(
-        &self,
-        _: QueryRequest,
-        _: &ryo_ryoql::ParsedModules,
-    ) -> Result<CheckedQuery, CheckError> {
+impl Check for BddCheck {
+    fn check_parsed(&self, _: QueryRequest, _: &ParsedModules) -> Result<CheckedQuery, CheckError> {
         panic!("validation must check the entire query")
     }
 
@@ -279,17 +274,17 @@ struct BddJudge {
     observed: Arc<Mutex<Vec<(CheckedQuery, KindVocabularies)>>>,
 }
 
-impl ryo_plan::lower::interface::LowerServicePort for BddJudge {
+impl LowerServicePort for BddJudge {
     fn logical<T>(
         &self,
-        _: &ryo_plan::lower::types::Plan,
-        _: &[ryo_plan::lower::types::WorkerRule],
-        _: impl FnOnce(&ryo_operators::LogicalProgram<'_>, ryo_plan::lower::types::StepNodes) -> T,
+        _: &Plan,
+        _: &[WorkerRule],
+        _: impl FnOnce(&LogicalProgram<'_>, StepNodes) -> T,
     ) -> T {
         panic!("validation must not assemble a logical program")
     }
 
-    fn lower(&self, _: ryo_plan::lower::types::LowerRequest<'_>) -> ryo_plan::lower::types::Plan {
+    fn lower(&self, _: LowerRequest<'_>) -> Plan {
         panic!("validation must not lower a program")
     }
 
@@ -352,7 +347,7 @@ impl LanguagePort for BddLanguage {
         &self,
         _read: &ProjectToRead<'_>,
         _symbols: &mut Symbols,
-        _writer: &mut ryo_language::ProjectFileRows,
+        _writer: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer {
             refused: Vec::new(),

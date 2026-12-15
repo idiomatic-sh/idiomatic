@@ -1,38 +1,36 @@
 //! Behavioral and table-driven proofs for the public validation workflow.
-
 use super::errors::ValidateError;
-use super::fixtures::contract::{self, CASES, SCRIPTED_CASES};
+use super::fixtures;
+use super::fixtures::contract::{CASES, SCRIPTED_CASES};
 use super::fixtures::{
-    SAMPLE_ROOT, ScriptedLanguage, anonymous_source_str, bogus_unknown_kind, checked_sample,
-    input_check_refusal, input_missing_emit, input_unknown_kind_named, input_valid_report,
-    located_origin, plain_request, query_from, sample_input, scripted, span, traced_origin,
-    whole_sample_span,
+    SAMPLE_ROOT, ScriptedLanguage, bogus_unknown_kind, contract, whole_sample_span,
 };
 use super::interface::ValidateUseCase as _;
 use super::types::{AttributedOrigin, ValidateReport, ValidateRequest};
-use crate::cases::{Word, run};
+use crate::cases;
+use crate::cases::Word;
 use crate::domain::validation_languages::interface::ValidationLanguagesServicePort;
-use crate::domain::validation_languages::service_test::{
-    connection_declaring, file_col, file_rel, named_schema,
-};
+use crate::domain::validation_languages::service_test;
+use crate::domain::validation_languages::service_test::connection_declaring;
+use crate::outbound::check::fixtures::fake;
 use crate::outbound::check::fixtures::fake::{
-    CallLog, CallStep, CheckFake, NoopInstruments, RootAnswer, real_check_service,
+    CallLog, CallStep, CheckFake, NoopInstruments, RootAnswer,
 };
-use crate::outbound::judge::fixtures::fake::{JudgeFake, real_judge, real_lower_service};
+use crate::outbound::judge::fixtures::fake as judge_fake;
+use crate::outbound::judge::fixtures::fake::JudgeFake;
+use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_language::{FileColumn, FileRelation};
+use ryo_language::{FileColumn, FileRelation, LanguagePortService, Languages};
 use ryo_operators::{OperatorName, StepCount, StepScope};
-use ryo_plan::{
-    lower::errors::PlanError,
-    lower::types::{JudgedQuery, UnknownKind},
-};
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::types::{JudgedQuery, UnknownKind};
 use ryo_relations::description::types::{
     KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName,
 };
 use ryo_ryoql::{
-    Attribution, BoundObservationInput, CheckError, CheckedQuery, ObservationBindingName,
-    ObservationColumn, QueryBundleError, QueryOrigin, QuerySourceId, QuerySummary, QueryText,
-    QueryView, RefusalMessage, RefusedQuery, RyoQlQuery,
+    Attribution, BoundObservationInput, CheckError, CheckedQuery, NamedRelationSchema,
+    ObservationBindingName, ObservationColumn, QueryBundleError, QueryOrigin, QuerySourceId,
+    QuerySummary, QueryText, QueryView, RefusalMessage, RefusedQuery, RyoQlQuery,
 };
 use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -40,8 +38,8 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 fn subject(request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
     let language = ScriptedLanguage::new(KindVocabularies(Vec::new()), Vec::new(), None);
     let implementation = crate::factory::new(
-        real_check_service(),
-        real_lower_service(),
+        fake::real_check_service(),
+        judge_fake::real_lower_service(),
         language,
         NoopInstruments,
     );
@@ -56,8 +54,8 @@ fn succeeds() {
     validator_debug_hides_injected_collaborators();
     validator_accepts_interchangeable_declaration_sources();
     duplicate_named_declarations_resolve_first_match();
-    run(SCRIPTED_CASES, Word::Succeeds, scripted);
-    run(CASES, Word::Succeeds, subject);
+    cases::run(SCRIPTED_CASES, Word::Succeeds, fixtures::scripted);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
@@ -70,19 +68,19 @@ fn refuses() {
     empty_root_is_rejected_and_zero_span_observation_refusal_is_preserved();
     attributed_origin_skips_unlocated_and_anonymous_untraced();
     display_formats_syntax_unknown_relation_invalid_and_unknown_kind();
-    run(SCRIPTED_CASES, Word::Refuses, scripted);
-    run(CASES, Word::Refuses, subject);
+    cases::run(SCRIPTED_CASES, Word::Refuses, fixtures::scripted);
+    cases::run(CASES, Word::Refuses, subject);
 }
 
 #[test]
 fn fails() {
     validate_reports_each_verdict();
-    run(SCRIPTED_CASES, Word::Fails, scripted);
+    cases::run(SCRIPTED_CASES, Word::Fails, fixtures::scripted);
 }
 /// Verifies `AB` and `BA` ordering isolation on one shared service instance.
 fn assert_ab_and_ba_order(root_a: &str, root_b: &str, checked_b: &CheckedQuery) {
     let refusal_a = CheckError::Invalid {
-        span: span(0, 5),
+        span: fixtures::span(0, 5),
         message: RefusalMessage::from(String::from("refused A")),
     };
 
@@ -121,7 +119,7 @@ fn assert_ab_and_ba_order(root_a: &str, root_b: &str, checked_b: &CheckedQuery) 
             log.clear();
             if tag == "A" {
                 let err = service
-                    .validate(plain_request(root_a))
+                    .validate(fixtures::plain_request(root_a))
                     .expect_err("request A is refused");
                 assert_eq!(
                     err,
@@ -135,7 +133,7 @@ fn assert_ab_and_ba_order(root_a: &str, root_b: &str, checked_b: &CheckedQuery) 
                 );
             } else {
                 let report = service
-                    .validate(plain_request(root_b))
+                    .validate(fixtures::plain_request(root_b))
                     .expect("request B succeeds");
                 assert_eq!(report.steps, StepCount::from(3_u64));
                 assert_eq!(
@@ -154,7 +152,7 @@ fn assert_ab_and_ba_order(root_a: &str, root_b: &str, checked_b: &CheckedQuery) 
 }
 
 fn success_observations() {
-    let checked = checked_sample(SAMPLE_ROOT);
+    let checked = fixtures::checked_sample(SAMPLE_ROOT);
     let kinds = KindVocabularies(vec![KindVocabulary {
         language: LanguageName::from(String::from("demo")),
         kinds: vec![KindWord::from(String::from("function_item"))],
@@ -195,7 +193,7 @@ fn success_observations() {
         }],
         scope: StepScope::PerFile,
     };
-    let explicit_schema = ryo_ryoql::NamedRelationSchema {
+    let explicit_schema = NamedRelationSchema {
         name: RelationName::from(String::from("declared")),
         columns: vec![ShapeColumn {
             name: ColumnName::from(String::from("site")),
@@ -205,7 +203,7 @@ fn success_observations() {
     let report = service
         .validate(ValidateRequest {
             observations: vec![observation.clone()],
-            text: query_from(SAMPLE_ROOT),
+            text: fixtures::query_from(SAMPLE_ROOT),
             named: vec![explicit_schema.clone()],
             hosted: Vec::new(),
         })
@@ -230,19 +228,19 @@ fn success_observations() {
 }
 
 fn refusal_attribution() {
-    let origin = traced_origin();
+    let origin = fixtures::traced_origin();
     let traced_anon = QueryOrigin {
-        source_id: QuerySourceId::from(QueryView::from(anonymous_source_str())),
+        source_id: QuerySourceId::from(QueryView::from(fixtures::anonymous_source_str())),
         span: origin.span,
         trace: origin.trace,
     };
-    let input = sample_input(
-        Ok(checked_sample(SAMPLE_ROOT)),
+    let input = fixtures::sample_input(
+        Ok(fixtures::checked_sample(SAMPLE_ROOT)),
         Vec::new(),
         Attribution::Located(traced_anon.clone()),
         vec![Err(bogus_unknown_kind())],
     );
-    let error = scripted(input).expect_err("traced unknown kind is refused");
+    let error = fixtures::scripted(input).expect_err("traced unknown kind is refused");
     assert!(matches!(
         &error,
         ValidateError::UnknownKind { span, origin: Attribution::Located(found), .. }
@@ -250,7 +248,7 @@ fn refusal_attribution() {
     ));
     let expected_suffix = format!(
         " in query source `{}` at byte {}",
-        anonymous_source_str(),
+        fixtures::anonymous_source_str(),
         usize::from(traced_anon.span.start)
     );
     assert_eq!(error.to_string().matches(&expected_suffix).count(), 1);
@@ -272,7 +270,7 @@ fn no_language_linked_asks_no_kind() {
     );
 
     let report = service
-        .validate(plain_request(kind_query))
+        .validate(fixtures::plain_request(kind_query))
         .expect("empty vocabularies accept a query comparing any syntax kind");
     assert!(u64::from(report.steps) > 0);
     assert_eq!(
@@ -297,13 +295,13 @@ fn no_language_linked_asks_no_kind() {
     drop(seen);
 
     let real_validator = crate::factory::new(
-        real_check_service(),
-        real_lower_service(),
+        fake::real_check_service(),
+        judge_fake::real_lower_service(),
         ScriptedLanguage::new(KindVocabularies(Vec::new()), Vec::new(), None),
         NoopInstruments,
     );
     let real_report = real_validator
-        .validate(plain_request(kind_query))
+        .validate(fixtures::plain_request(kind_query))
         .expect("real adapters accept kind comparison when no language is linked");
     assert!(u64::from(real_report.steps) > 0);
 }
@@ -311,7 +309,7 @@ fn no_language_linked_asks_no_kind() {
 fn each_collaborator_is_crossed_once_per_request() {
     let root_a = "let a = select id from \"syntax-tree\";\nemit a subject id key(id);";
     let root_b = "let b = select id, kind from \"syntax-tree\";\nemit b subject id key(id);";
-    let checked_b = checked_sample(root_b);
+    let checked_b = fixtures::checked_sample(root_b);
     assert_ab_and_ba_order(root_a, root_b, &checked_b);
 
     let log_unknown = CallLog::default();
@@ -336,7 +334,7 @@ fn each_collaborator_is_crossed_once_per_request() {
         NoopInstruments,
     );
     let unknown_err = svc_unknown
-        .validate(plain_request(root_b))
+        .validate(fixtures::plain_request(root_b))
         .expect_err("unknown kind refusal");
     assert!(matches!(unknown_err, ValidateError::UnknownKind { .. }));
     assert_eq!(
@@ -372,7 +370,7 @@ fn each_collaborator_is_crossed_once_per_request() {
         NoopInstruments,
     );
     let other_err = svc_other
-        .validate(plain_request(root_b))
+        .validate(fixtures::plain_request(root_b))
         .expect_err("missing emit refusal");
     assert!(matches!(other_err, ValidateError::Uncompilable { .. }));
     assert_eq!(
@@ -410,7 +408,7 @@ fn front_refusal_skips_judge() {
     );
 
     let err = service
-        .validate(plain_request(SAMPLE_ROOT))
+        .validate(fixtures::plain_request(SAMPLE_ROOT))
         .expect_err("front refusal stops before judge");
     assert_eq!(
         err,
@@ -438,12 +436,12 @@ fn front_refusal_skips_judge() {
 fn judge_refusal_skips_summary() {
     let log = CallLog::default();
     let typed_refusal = CheckError::Invalid {
-        span: span(6, 14),
+        span: fixtures::span(6, 14),
         message: RefusalMessage::from(String::from("incompatible join keys")),
     };
     let check = CheckFake::scripted(
         Some(log.clone()),
-        vec![Ok(checked_sample(SAMPLE_ROOT))],
+        vec![Ok(fixtures::checked_sample(SAMPLE_ROOT))],
         Vec::new(),
         Attribution::Unlocated,
     )
@@ -463,7 +461,7 @@ fn judge_refusal_skips_summary() {
     );
 
     let err = service
-        .validate(plain_request(SAMPLE_ROOT))
+        .validate(fixtures::plain_request(SAMPLE_ROOT))
         .expect_err("typed judge refusal skips summary");
     assert_eq!(
         err,
@@ -483,28 +481,30 @@ fn judge_refusal_skips_summary() {
 }
 
 fn validate_reports_each_verdict() {
-    let ok = scripted(input_valid_report()).expect("valid verdict");
+    let ok = fixtures::scripted(fixtures::input_valid_report()).expect("valid verdict");
     assert_eq!(ok.steps, StepCount::from(5_u64));
     assert_eq!(ok.relations.len(), 2);
     assert_eq!(ok.operators.len(), 2);
 
-    let refused = scripted(input_check_refusal()).expect_err("refused verdict");
+    let refused = fixtures::scripted(fixtures::input_check_refusal()).expect_err("refused verdict");
     assert!(matches!(refused, ValidateError::Refused { .. }));
 
-    let uncompilable = scripted(input_missing_emit()).expect_err("uncompilable verdict");
+    let uncompilable =
+        fixtures::scripted(fixtures::input_missing_emit()).expect_err("uncompilable verdict");
     assert!(matches!(
         &uncompilable,
         ValidateError::Uncompilable { error } if error.span == whole_sample_span()
     ));
 
-    let unknown = scripted(input_unknown_kind_named()).expect_err("unknown kind verdict");
+    let unknown =
+        fixtures::scripted(fixtures::input_unknown_kind_named()).expect_err("unknown kind verdict");
     assert!(matches!(
         &unknown,
         ValidateError::UnknownKind {
             span: found_span,
             origin: Attribution::Located(_),
             ..
-        } if *found_span == span(15, 29)
+        } if *found_span == fixtures::span(15, 29)
     ));
 }
 
@@ -521,7 +521,7 @@ fn validator_debug_hides_injected_collaborators() {
     let svc_debug = format!("{service:?}");
     assert_eq!(svc_debug, "ValidateUseCaseImpl { .. }");
     let report = service
-        .validate(plain_request(SAMPLE_ROOT))
+        .validate(fixtures::plain_request(SAMPLE_ROOT))
         .expect("validator accepts sample query");
     assert!(u64::from(report.steps) > 0);
 }
@@ -536,11 +536,8 @@ impl ValidationLanguagesServicePort for FixedDeclarations {
         KindVocabularies(Vec::new())
     }
 
-    fn declarations(
-        &self,
-        mut explicit: Vec<ryo_ryoql::NamedRelationSchema>,
-    ) -> Vec<ryo_ryoql::NamedRelationSchema> {
-        let schema = named_schema("inventory", &[("file", CellKind::File)]);
+    fn declarations(&self, mut explicit: Vec<NamedRelationSchema>) -> Vec<NamedRelationSchema> {
+        let schema = service_test::named_schema("inventory", &[("file", CellKind::File)]);
         if !explicit.iter().any(|item| item.name == schema.name) {
             explicit.push(schema);
         }
@@ -554,14 +551,17 @@ fn validator_accepts_interchangeable_declaration_sources() {
     ) -> (ValidateReport, ValidateError) {
         let validator = crate::inbound::use_cases::validate::factory::new(
             crate::outbound::check::adapters::ryoql::factory::new(
-                real_check_service(),
+                fake::real_check_service(),
                 NoopInstruments,
             ),
-            crate::outbound::judge::adapters::plan::factory::new(real_judge(), NoopInstruments),
+            crate::outbound::judge::adapters::plan::factory::new(
+                judge_fake::real_judge(),
+                NoopInstruments,
+            ),
             language,
             NoopInstruments,
         );
-        let mut request = plain_request(
+        let mut request = fixtures::plain_request(
             r#"let rows = select file from "inventory"; emit rows subject file key(file);"#,
         );
         let report = validator.validate(request.clone()).expect("linked column");
@@ -571,7 +571,7 @@ fn validator_accepts_interchangeable_declaration_sources() {
         );
 
         // An explicit schema shadows the linked one, so the same query must now fail.
-        request.named.push(named_schema(
+        request.named.push(service_test::named_schema(
             "inventory",
             &[("replacement", CellKind::File)],
         ));
@@ -581,9 +581,9 @@ fn validator_accepts_interchangeable_declaration_sources() {
     }
 
     static COLUMNS: LazyLock<[FileColumn; 1]> =
-        LazyLock::new(|| [file_col("file", CellKind::File)]);
+        LazyLock::new(|| [service_test::file_col("file", CellKind::File)]);
     static DECLARATIONS: LazyLock<[FileRelation; 1]> =
-        LazyLock::new(|| [file_rel("inventory", &*COLUMNS)]);
+        LazyLock::new(|| [service_test::file_rel("inventory", &*COLUMNS)]);
     let linked = crate::domain::validation_languages::factory::new(
         ScriptedLanguage::new(
             KindVocabularies(Vec::new()),
@@ -598,32 +598,32 @@ fn validator_accepts_interchangeable_declaration_sources() {
 fn duplicate_named_declarations_resolve_first_match() {
     static FIRST_SHARED: LazyLock<[FileColumn; 2]> = LazyLock::new(|| {
         [
-            file_col("file", CellKind::File),
-            file_col("linked_col", CellKind::Symbol),
+            service_test::file_col("file", CellKind::File),
+            service_test::file_col("linked_col", CellKind::Symbol),
         ]
     });
     static FIRST_DUP: LazyLock<[FileColumn; 2]> = LazyLock::new(|| {
         [
-            file_col("file", CellKind::File),
-            file_col("alpha_only", CellKind::Node),
+            service_test::file_col("file", CellKind::File),
+            service_test::file_col("alpha_only", CellKind::Node),
         ]
     });
     static FIRST_DECLS: LazyLock<[FileRelation; 2]> = LazyLock::new(|| {
         [
-            file_rel("shared", &*FIRST_SHARED),
-            file_rel("linked_dup", &*FIRST_DUP),
+            service_test::file_rel("shared", &*FIRST_SHARED),
+            service_test::file_rel("linked_dup", &*FIRST_DUP),
         ]
     });
     static SECOND_DUP: LazyLock<[FileColumn; 2]> = LazyLock::new(|| {
         [
-            file_col("file", CellKind::File),
-            file_col("beta_only", CellKind::Number),
+            service_test::file_col("file", CellKind::File),
+            service_test::file_col("beta_only", CellKind::Number),
         ]
     });
     static SECOND_DECLS: LazyLock<[FileRelation; 1]> =
-        LazyLock::new(|| [file_rel("linked_dup", &*SECOND_DUP)]);
+        LazyLock::new(|| [service_test::file_rel("linked_dup", &*SECOND_DUP)]);
 
-    let explicit_shared = named_schema(
+    let explicit_shared = service_test::named_schema(
         "shared",
         &[
             ("file", CellKind::File),
@@ -632,10 +632,13 @@ fn duplicate_named_declarations_resolve_first_match() {
     );
     let validator = crate::inbound::use_cases::validate::factory::new(
         crate::outbound::check::adapters::ryoql::factory::new(
-            real_check_service(),
+            fake::real_check_service(),
             NoopInstruments,
         ),
-        crate::outbound::judge::adapters::plan::factory::new(real_judge(), NoopInstruments),
+        crate::outbound::judge::adapters::plan::factory::new(
+            judge_fake::real_judge(),
+            NoopInstruments,
+        ),
         crate::domain::validation_languages::factory::new(
             ScriptedLanguage::new(
                 KindVocabularies(Vec::new()),
@@ -652,7 +655,7 @@ fn duplicate_named_declarations_resolve_first_match() {
 
     let explicit_wins = validator.validate(ValidateRequest {
         observations: Vec::new(),
-        text: query_from("let rows = select file, explicit_only from \"shared\";\nemit rows subject file key(file);"),
+        text: fixtures::query_from("let rows = select file, explicit_only from \"shared\";\nemit rows subject file key(file);"),
         hosted: Vec::new(),
         named: vec![explicit_shared.clone()],
     });
@@ -664,7 +667,7 @@ fn duplicate_named_declarations_resolve_first_match() {
 
     let linked_shadowed = validator.validate(ValidateRequest {
         observations: Vec::new(),
-        text: query_from("let rows = select file, linked_col from \"shared\";\nemit rows subject file key(file);"),
+        text: fixtures::query_from("let rows = select file, linked_col from \"shared\";\nemit rows subject file key(file);"),
         hosted: Vec::new(),
         named: vec![explicit_shared],
     });
@@ -673,7 +676,7 @@ fn duplicate_named_declarations_resolve_first_match() {
         Err(ValidateError::Refused { .. })
     ));
 
-    let earlier_linked_wins = validator.validate(plain_request(
+    let earlier_linked_wins = validator.validate(fixtures::plain_request(
         "let rows = select file, alpha_only from \"linked_dup\";\nemit rows subject file key(file);",
     ));
     let earlier_report = earlier_linked_wins.expect("earlier linked wins");
@@ -682,7 +685,7 @@ fn duplicate_named_declarations_resolve_first_match() {
         "earlier-linked-wins validated query must report operators"
     );
 
-    let later_linked_shadowed = validator.validate(plain_request(
+    let later_linked_shadowed = validator.validate(fixtures::plain_request(
         "let rows = select file, beta_only from \"linked_dup\";\nemit rows subject file key(file);",
     ));
     assert!(matches!(
@@ -710,21 +713,24 @@ fn multi_language_unknown_kind_lists_all_languages() {
     assert_eq!(resolver.kind_vocabularies(), expected);
     let validator = crate::inbound::use_cases::validate::factory::new(
         crate::outbound::check::adapters::ryoql::factory::new(
-            real_check_service(),
+            fake::real_check_service(),
             NoopInstruments,
         ),
-        crate::outbound::judge::adapters::plan::factory::new(real_judge(), NoopInstruments),
+        crate::outbound::judge::adapters::plan::factory::new(
+            judge_fake::real_judge(),
+            NoopInstruments,
+        ),
         resolver,
         NoopInstruments,
     );
     let accepted = validator
-        .validate(plain_request(
+        .validate(fixtures::plain_request(
             "let nodes = select id, kind from \"syntax-tree\" where kind = \"beta_item\";\nemit nodes subject id key(id);",
         ))
         .expect("kind known to one linked language passes");
     assert!(u64::from(accepted.steps) > 0);
     let err = validator
-        .validate(plain_request(
+        .validate(fixtures::plain_request(
             "let nodes = select id, kind from \"syntax-tree\" where kind = \"bogus_kind\";\nemit nodes subject id key(id);",
         ))
         .expect_err("absent kind fails across all linked languages");
@@ -739,7 +745,7 @@ fn empty_root_is_rejected_and_zero_span_observation_refusal_is_preserved() {
         RyoQlQuery::try_from(QueryView::from("")),
         Err(QueryBundleError::BlankQuery)
     );
-    let input = sample_input(
+    let input = fixtures::sample_input(
         Err(CheckError::ObservationInputs {
             message: RefusalMessage::from(String::from("empty observation schema")),
         }),
@@ -747,7 +753,8 @@ fn empty_root_is_rejected_and_zero_span_observation_refusal_is_preserved() {
         Attribution::Unlocated,
         Vec::new(),
     );
-    let err = scripted(input).expect_err("observation input refusal must preserve 0..0 span");
+    let err =
+        fixtures::scripted(input).expect_err("observation input refusal must preserve 0..0 span");
     assert_eq!(
         err,
         ValidateError::Refused {
@@ -757,7 +764,7 @@ fn empty_root_is_rejected_and_zero_span_observation_refusal_is_preserved() {
         }
     );
     if let ValidateError::Refused { error } = &err {
-        assert_eq!(error.span, span(0, 0));
+        assert_eq!(error.span, fixtures::span(0, 0));
     }
     assert_eq!(err.to_string(), "empty observation schema");
 }
@@ -765,17 +772,21 @@ fn empty_root_is_rejected_and_zero_span_observation_refusal_is_preserved() {
 fn attributed_origin_skips_unlocated_and_anonymous_untraced() {
     assert!(AttributedOrigin::from(&Attribution::Unlocated).0.is_none());
 
-    let anon = Attribution::Located(located_origin(anonymous_source_str(), 2, 6));
+    let anon = Attribution::Located(fixtures::located_origin(
+        fixtures::anonymous_source_str(),
+        2,
+        6,
+    ));
     assert!(AttributedOrigin::from(&anon).0.is_none());
 
-    let named = Attribution::Located(located_origin("rules/a.ryoql", 4, 9));
+    let named = Attribution::Located(fixtures::located_origin("rules/a.ryoql", 4, 9));
     assert!(AttributedOrigin::from(&named).0.is_some());
 }
 
 fn display_formats_syntax_unknown_relation_invalid_and_unknown_kind() {
     let syntax_unlocated = ValidateError::Refused {
         error: RefusedQuery::from(CheckError::Syntax {
-            span: span(4, 9),
+            span: fixtures::span(4, 9),
             message: RefusalMessage::from(String::from("unexpected token")),
         }),
     };
@@ -783,9 +794,9 @@ fn display_formats_syntax_unknown_relation_invalid_and_unknown_kind() {
 
     let syntax_located = ValidateError::Refused {
         error: RefusedQuery::from(CheckError::Located {
-            origin: located_origin("rules/a.ryoql", 4, 9),
+            origin: fixtures::located_origin("rules/a.ryoql", 4, 9),
             error: Box::new(CheckError::Syntax {
-                span: span(4, 9),
+                span: fixtures::span(4, 9),
                 message: RefusalMessage::from(String::from("unexpected token")),
             }),
         }),
@@ -798,7 +809,7 @@ fn display_formats_syntax_unknown_relation_invalid_and_unknown_kind() {
     let unknown_rel_unlocated = ValidateError::Refused {
         error: RefusedQuery::from(CheckError::UnknownRelation {
             name: RelationName::from(String::from("missing")),
-            span: span(10, 19),
+            span: fixtures::span(10, 19),
         }),
     };
     assert_eq!(
@@ -808,10 +819,10 @@ fn display_formats_syntax_unknown_relation_invalid_and_unknown_kind() {
 
     let unknown_rel_located = ValidateError::Refused {
         error: RefusedQuery::from(CheckError::Located {
-            origin: located_origin("rules/a.ryoql", 10, 19),
+            origin: fixtures::located_origin("rules/a.ryoql", 10, 19),
             error: Box::new(CheckError::UnknownRelation {
                 name: RelationName::from(String::from("missing")),
-                span: span(10, 19),
+                span: fixtures::span(10, 19),
             }),
         }),
     };
@@ -821,10 +832,10 @@ fn display_formats_syntax_unknown_relation_invalid_and_unknown_kind() {
     );
 
     let mut named_refused = RefusedQuery::from(CheckError::Invalid {
-        span: span(4, 9),
+        span: fixtures::span(4, 9),
         message: RefusalMessage::from(String::from("bad relation")),
     });
-    named_refused.origin = Attribution::Located(located_origin("rules/a.ryoql", 4, 9));
+    named_refused.origin = Attribution::Located(fixtures::located_origin("rules/a.ryoql", 4, 9));
     assert_eq!(
         ValidateError::Refused {
             error: named_refused,
@@ -837,7 +848,7 @@ fn display_formats_syntax_unknown_relation_invalid_and_unknown_kind() {
         ValidateError::UnknownKind {
             reason: RefusalMessage::from(String::from("unknown kind")),
             origin: Attribution::Unlocated,
-            span: span(0, 10),
+            span: fixtures::span(0, 10),
         }
         .to_string(),
         "unknown kind"
@@ -845,8 +856,12 @@ fn display_formats_syntax_unknown_relation_invalid_and_unknown_kind() {
     assert_eq!(
         ValidateError::UnknownKind {
             reason: RefusalMessage::from(String::from("unknown kind")),
-            origin: Attribution::Located(located_origin(anonymous_source_str(), 2, 6)),
-            span: span(0, 10),
+            origin: Attribution::Located(fixtures::located_origin(
+                fixtures::anonymous_source_str(),
+                2,
+                6
+            )),
+            span: fixtures::span(0, 10),
         }
         .to_string(),
         "unknown kind"
@@ -905,8 +920,7 @@ impl Instruments for TestInstruments {
 /// Verify that all six inbound points survive uninstrumented outbound implementations.
 fn record_custom_port_traces() {
     let kit = TestInstruments::default();
-    let language =
-        ryo_language::LanguagePortService::new(ryo_language::Languages::default(), kit.clone());
+    let language = LanguagePortService::new(Languages::default(), kit.clone());
     let validator = super::factory::new(
         CheckFake::in_memory(),
         JudgeFake::scripted(
@@ -926,7 +940,7 @@ fn record_custom_port_traces() {
         crate::domain::validation_languages::factory::new(language, kit.clone()),
         kit.clone(),
     );
-    let ok_res = validator.validate(plain_request(
+    let ok_res = validator.validate(fixtures::plain_request(
         "let nodes = select id, kind from \"syntax-tree\" where kind = \"function_item\";\nemit nodes subject id key(id);",
     ));
     assert_eq!(
@@ -968,7 +982,7 @@ fn record_custom_port_traces() {
         "custom uninstrumented ports must still emit all success points via the validator"
     );
 
-    let unknown_res = validator.validate(plain_request(
+    let unknown_res = validator.validate(fixtures::plain_request(
         "let nodes = select id, kind from \"syntax-tree\" where kind = \"function_item\";\nemit nodes subject id key(id);",
     ));
     assert!(
@@ -1000,28 +1014,23 @@ fn record_custom_port_traces() {
 
 /// Check that the declaration span belongs to the injected resolver, including on refusal.
 fn declaration_span_follows_the_resolver_recorder() {
-    use instrumentation::recording::Recorder;
-
     let root = Recorder::default();
     let detached = Recorder::default();
     let validate = |resolver_kit: Recorder| {
         let validator = super::factory::new(
             crate::outbound::check::adapters::ryoql::factory::new(
-                real_check_service(),
+                fake::real_check_service(),
                 NoopInstruments,
             ),
             JudgeFake::in_memory(),
             crate::domain::validation_languages::factory::new(
-                ryo_language::LanguagePortService::new(
-                    ryo_language::Languages::default(),
-                    resolver_kit.clone(),
-                ),
+                LanguagePortService::new(Languages::default(), resolver_kit.clone()),
                 resolver_kit,
             ),
             root.clone(),
         );
         assert!(matches!(
-            validator.validate(plain_request("let = ;")),
+            validator.validate(fixtures::plain_request("let = ;")),
             Err(ValidateError::Refused { .. })
         ));
     };

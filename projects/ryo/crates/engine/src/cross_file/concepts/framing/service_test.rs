@@ -1,9 +1,10 @@
 //! Unit tests for `FramingService` work-group planning, host binding, and inventory numbering.
-
 use super::interface::FramingServicePort;
-use super::service::number_inventory;
+use super::service;
 use super::types::{FactBindInput, HostBindRequest, RequestIndex, ShardTableCache, WorkEntry};
+use crate::HostValue;
 use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
+use crate::cross_file::concepts::{joined, last_reader, readiness};
 use crate::cross_file::types::{
     ClosedRule, CrossFileRequest, CrossFileRun, ProjectAuthority, ProjectInputs, ProjectRoot,
 };
@@ -20,32 +21,28 @@ use ryo_language::{
     ProjectSearchScope, RootPath,
 };
 use ryo_operators::{
-    HostedNumber, PlanNodeId, PreparedProgram, RelationInput, RuleOrdinal, StepNumber,
+    FileBuffers, HostedNumber, PlanNodeId, PreparedProgram, RelationInput, RuleOrdinal, StepNumber,
 };
-use ryo_plan::{
-    lower::types::{BindingSlice, EmitSubject, Plan, PlanEmit, PlannedRule, RuleEmit},
-    partition::types::{RuleCut, RuleSlice},
-};
+use ryo_plan::lower::types::{BindingSlice, EmitSubject, Plan, PlanEmit, PlannedRule, RuleEmit};
+use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
     ProgramBase, Programs,
 };
-use ryo_relations::{CatalogService, cells::types::FileId, description::types::RelationName};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::RelationName;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextId;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, RowNumber, ShapeColumn};
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, ColumnName, Count, RowNumber, ShapeColumn},
-    },
-    tables::types::WorkerShare,
-};
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::collections::{BTreeSet, HashMap};
+use std::iter::Empty;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
@@ -64,14 +61,12 @@ impl HostTables for MockHost {
     fn columns(
         &self,
         _: HostedNumber,
-    ) -> Result<
-        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
-        FileRefusal,
-    > {
+    ) -> Result<impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'_>>>, FileRefusal>
+    {
         if let Some(err) = &self.fail {
             return Err(err.clone());
         }
-        Ok(std::iter::once(std::iter::once(crate::HostValue::Word(
+        Ok(std::iter::once(std::iter::once(HostValue::Word(
             CellWord::from(42_u64),
         ))))
     }
@@ -84,7 +79,6 @@ fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
 }
 
 fn check(svc: &impl FramingServicePort<Off>) {
-    use ryo_relations::catalog::types::Relation;
     let programs = crate::cross_file::service_test::make_programs_with_bases(&[
         "file-package",
         "package-dependency",
@@ -103,8 +97,7 @@ fn check(svc: &impl FramingServicePort<Off>) {
     );
 
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("n".to_owned()),
@@ -170,13 +163,11 @@ impl HostTables for FileAndNumberHost {
     fn columns(
         &self,
         _: HostedNumber,
-    ) -> Result<
-        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
-        FileRefusal,
-    > {
+    ) -> Result<impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'_>>>, FileRefusal>
+    {
         Ok([false, true].into_iter().map(|number| {
             self.rows.iter().map(move |&(file, value)| {
-                crate::HostValue::Word(CellWord::from(if number { value } else { file }))
+                HostValue::Word(CellWord::from(if number { value } else { file }))
             })
         }))
     }
@@ -186,8 +177,7 @@ impl HostTables for FileAndNumberHost {
 fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
     let svc = framing();
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![
         ShapeColumn {
@@ -257,8 +247,8 @@ fn number_inventory_assigns_and_reuses_path_ordinals() {
         FilePath::from("a.txt".to_owned()),
         FilePath::from("b.txt".to_owned()),
     ];
-    let n1 = number_inventory(&inv, &mut paths).expect("n1 ok");
-    let n2 = number_inventory(&inv, &mut paths).expect("n2 ok");
+    let n1 = service::number_inventory(&inv, &mut paths).expect("n1 ok");
+    let n2 = service::number_inventory(&inv, &mut paths).expect("n2 ok");
     assert_eq!(n1, vec![FileId::from(0_u32), FileId::from(1_u32)]);
     assert_eq!(n2, vec![FileId::from(0_u32), FileId::from(1_u32)]);
     assert_eq!(Count::from(&paths), Count::from(2_usize));
@@ -274,11 +264,9 @@ impl HostTables for EmptyHost {
     fn columns(
         &self,
         _: HostedNumber,
-    ) -> Result<
-        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
-        FileRefusal,
-    > {
-        Ok(std::iter::empty::<std::iter::Empty<crate::HostValue<'_>>>())
+    ) -> Result<impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'_>>>, FileRefusal>
+    {
+        Ok(std::iter::empty::<Empty<HostValue<'_>>>())
     }
 }
 
@@ -529,8 +517,7 @@ fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
     let mut shard_paths = ShardPaths::borrowing(&[], &base_ids);
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let factory = TestStore::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut table_cache = ShardTableCache::default();
 
     let bound = svc
@@ -562,7 +549,6 @@ fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
 }
 
 fn framing() -> impl FramingServicePort<Off> {
-    use crate::cross_file::concepts::{joined, last_reader, readiness};
     let catalog = Arc::new(CatalogService);
     let dictionaries = ryo_symbols::factory::new(Off);
     super::factory::new(

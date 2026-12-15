@@ -1,5 +1,4 @@
 //! The `validate` use case implementation.
-
 use super::errors::ValidateError;
 use super::interface::ValidateUseCase;
 use super::types::{
@@ -8,10 +7,10 @@ use super::types::{
 use crate::domain::validation_languages::interface::ValidationLanguagesServicePort;
 use crate::outbound::check::interface::CheckOutboundPort;
 use crate::outbound::judge::interface::JudgeOutboundPort;
-use core::fmt;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{Instruments, OutcomeName, PointName};
 use ryo_plan::lower::errors::PlanError;
-use ryo_ryoql::ryo_ql_syntax::service::root;
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{ByteOffset, CheckError, QueryRequest, QuerySpan, QueryView, RefusedQuery};
 
 /// Implements the one public query verdict using the injected ports.
@@ -59,7 +58,7 @@ impl<
 
         let whole = QuerySpan {
             start: ByteOffset::from(0_usize),
-            end: ByteOffset::from(<&str>::from(root(&request.text)).len()),
+            end: ByteOffset::from(<&str>::from(ryo_ql_syntax::root(&request.text)).len()),
         };
 
         let named = self.language.declarations(request.named);
@@ -147,9 +146,9 @@ impl<
     J: JudgeOutboundPort,
     L: ValidationLanguagesServicePort<Instruments = I>,
     I: Instruments,
-> fmt::Debug for ValidateUseCaseImpl<C, J, L, I>
+> Debug for ValidateUseCaseImpl<C, J, L, I>
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ValidateUseCaseImpl))
             .finish_non_exhaustive()
     }

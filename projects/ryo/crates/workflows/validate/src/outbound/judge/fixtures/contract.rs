@@ -1,14 +1,13 @@
 //! What every judge adapter must pass.
-
 use super::super::interface::JudgeOutboundPort;
-use super::fake::{checked_query_from, sample_checked_query};
+use super::fake;
 use ryo_plan::lower::errors::PlanError;
 use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
 use ryo_ryoql::{StepIdentified, StepName, StepSpelling};
 
 /// Runs the shared behavioral contract against any `JudgeOutboundPort` implementation.
 pub(crate) fn check(adapter: &impl JudgeOutboundPort) {
-    let checked = sample_checked_query();
+    let checked = fake::sample_checked_query();
 
     let empty_kinds = KindVocabularies(Vec::new());
     let judged = adapter
@@ -42,7 +41,7 @@ pub(crate) fn check(adapter: &impl JudgeOutboundPort) {
         "mismatched kind vocabulary must return PlanError::UnknownKind, got {unknown:?}"
     );
 
-    let bad_column = checked_query_from(
+    let bad_column = fake::checked_query_from(
         "let nodes = select no_such_col from \"syntax-tree\";\nemit nodes subject id key(id);",
     );
     let refused = adapter.judge(&bad_column, &empty_kinds);
@@ -51,7 +50,7 @@ pub(crate) fn check(adapter: &impl JudgeOutboundPort) {
         "unknown selected column must return PlanError::Refused, got {refused:?}"
     );
 
-    let bad_project = checked_query_from(
+    let bad_project = fake::checked_query_from(
         "let nodes = select id, kind from \"syntax-tree\";\nlet bad = project(from=nodes, columns=[\"missing_col\"]);\nemit bad subject id key(id);",
     );
     let mut admission_query = checked.clone();

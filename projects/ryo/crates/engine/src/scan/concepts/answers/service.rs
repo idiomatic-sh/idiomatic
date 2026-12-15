@@ -1,6 +1,5 @@
 //! Answer dictionary operations, candidate typing, lexicographic deduplication,
 //! [`AnswerTable::publish`], and certified location emission (`publish_locations`).
-
 use super::types::{
     AbsentWord, AdmittedFiles, AnswerPlace, AnswerTable, AnswerText, AnswerWord, AnswerWords,
     AnswerWordsRead, AnswerWordsStorage, LocatedBatch, NodeOrigin, PathOrdinal, PublishAnswers,
@@ -11,34 +10,32 @@ use crate::scan::constants::{
     NODE_NO_SOURCE_ORIGIN, NULL_WORD,
 };
 use crate::scan::errors::FileRefusal;
+use crate::scan::types::{ScanOutcome, ScanPoint};
 use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::concepts::proved_nodes::interface::ProvedNodes as _;
 use crate::screen::types::LocatedNodes;
 use core::cmp::Ordering;
+use core::ops::Index;
+use instrumentation::Instruments;
 use ryo_language::{SourcePath, ToolMessage};
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{FileBuffers, NodeTable};
 use ryo_relations::cells::types::{FileId, Flag, Integer};
 use ryo_symbols::lookup::types::{TextBytes, TextId};
-use ryo_table::{
-    answer_write::interface::AnswerWriteServicePort as _,
-    column_read::interface::ColumnReadServicePort as _,
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{
-            AnswerLocation, ByteSpan, CellKind, CellWord, ColumnName, Half, Offset, Position,
-            RowCount, RowNumber, ShapeColumn,
-        },
-    },
-    table_columns::interface::TableColumnsServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
+use ryo_table::answer_write::interface::AnswerWriteServicePort as _;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    AnswerLocation, ByteSpan, CellKind, CellWord, ColumnName, Half, Offset, Position, RowCount,
+    RowNumber, ShapeColumn,
 };
-use ryo_tree::{
-    locate::types::{Line, LineColumn},
-    tree_read::types::FileColumns,
-};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::locate::types::{Line, LineColumn};
+use ryo_tree::tree_read::types::{Element, FileColumns};
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::sync::PoisonError;
 
 impl StoredText {
@@ -295,7 +292,7 @@ fn type_cell<L>(
     dict: &mut AnswerWordsStorage,
 ) -> Result<TypedWord, FileRefusal>
 where
-    L: core::ops::Index<TextId, Output = [u8]>,
+    L: Index<TextId, Output = [u8]>,
 {
     let raw = u64::from(cell);
     if raw == NULL_WORD {
@@ -372,12 +369,12 @@ pub(crate) fn retain_candidates(
             }
         }
         match index_by_key.entry(identity) {
-            std::collections::btree_map::Entry::Vacant(slot) => {
+            Entry::Vacant(slot) => {
                 let pos = kept.len();
                 let _inserted = slot.insert(pos);
                 kept.push(candidate);
             }
-            std::collections::btree_map::Entry::Occupied(slot) => {
+            Entry::Occupied(slot) => {
                 let pos = *slot.get();
                 if let Some(existing) = kept.get_mut(pos)
                     && compare_typed_rows(&candidate.words, &existing.words, columns, dict)
@@ -458,7 +455,7 @@ where
         place: impl FnMut(RowNumber) -> Result<AnswerPlace, FileRefusal>,
     ) -> Result<S::Answers, FileRefusal>
     where
-        L: core::ops::Index<TextId, Output = [u8]>,
+        L: Index<TextId, Output = [u8]>,
     {
         let PublishAnswers {
             words,
@@ -561,7 +558,7 @@ pub(crate) struct LocationPublisher<I> {
 
 impl<I> LocationPublisher<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Bind the measurement adapter once per dispatcher.
     pub(crate) const fn new(instruments: I) -> Self {
@@ -583,13 +580,13 @@ where
     where
         S: Tables,
     {
-        let point = crate::scan::types::ScanPoint::ScanPublish.into();
+        let point = ScanPoint::ScanPublish.into();
         let result = self.instruments.measure(point, || {
             publish_locations(words, buffers, ctx, locate_span)
         });
         if result.is_ok() {
             self.instruments
-                .outcome(point, crate::scan::types::ScanOutcome::Certified.into());
+                .outcome(point, ScanOutcome::Certified.into());
         }
         result
     }
@@ -622,7 +619,7 @@ where
         let mut typed_rows = Vec::new();
         let mut row_spans = Vec::new();
         for pos in ctx.located.nodes.iter() {
-            let span = ryo_tree::tree_read::types::Element::from((ctx.tree, pos)).span;
+            let span = Element::from((ctx.tree, pos)).span;
             let mut values = Vec::with_capacity(ctx.located.columns.len());
             for col in ctx.located.columns {
                 let raw = match col {

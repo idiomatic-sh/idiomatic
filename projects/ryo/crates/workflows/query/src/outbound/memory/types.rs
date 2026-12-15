@@ -1,11 +1,10 @@
 //! Plain data types and closed instrumentation vocabularies for the `memory` outbound port.
-
 use super::constants::{
     OUTCOME_MORE_THAN_AVAILABLE, OUTCOME_NONE_AVAILABLE, OUTCOME_OK, OUTCOME_UNREADABLE,
     POINT_MEMORY_BUDGET, POINT_MEMORY_RESIDENT_BYTES,
 };
-use core::fmt;
-use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use instrumentation::{OutcomeName, PointName};
 
 /// Quantity of memory measured in bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -25,8 +24,8 @@ impl From<MemoryBytes> for u64 {
     }
 }
 
-impl fmt::Display for MemoryBytes {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for MemoryBytes {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         write!(f, "{}", self.0)
     }
 }
@@ -56,8 +55,8 @@ impl AsRef<str> for MemoryFailure {
     }
 }
 
-impl fmt::Display for MemoryFailure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for MemoryFailure {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0.as_str())
     }
 }
@@ -80,8 +79,8 @@ impl From<BudgetBasisPoints> for u16 {
     }
 }
 
-impl fmt::Display for BudgetBasisPoints {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for BudgetBasisPoints {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         write!(f, "{} bps", self.0)
     }
 }
@@ -112,8 +111,10 @@ pub(crate) enum MemoryPoint {
 impl From<MemoryPoint> for PointName {
     fn from(value: MemoryPoint) -> Self {
         match value {
-            MemoryPoint::Budget => const { point_literal(POINT_MEMORY_BUDGET) },
-            MemoryPoint::ResidentBytes => const { point_literal(POINT_MEMORY_RESIDENT_BYTES) },
+            MemoryPoint::Budget => const { instrumentation::point_literal(POINT_MEMORY_BUDGET) },
+            MemoryPoint::ResidentBytes => {
+                const { instrumentation::point_literal(POINT_MEMORY_RESIDENT_BYTES) }
+            }
         }
     }
 }
@@ -134,11 +135,15 @@ pub(crate) enum MemoryOutcome {
 impl From<MemoryOutcome> for OutcomeName {
     fn from(value: MemoryOutcome) -> Self {
         match value {
-            MemoryOutcome::Ok => const { outcome_literal(OUTCOME_OK) },
-            MemoryOutcome::Unreadable => const { outcome_literal(OUTCOME_UNREADABLE) },
-            MemoryOutcome::NoneAvailable => const { outcome_literal(OUTCOME_NONE_AVAILABLE) },
+            MemoryOutcome::Ok => const { instrumentation::outcome_literal(OUTCOME_OK) },
+            MemoryOutcome::Unreadable => {
+                const { instrumentation::outcome_literal(OUTCOME_UNREADABLE) }
+            }
+            MemoryOutcome::NoneAvailable => {
+                const { instrumentation::outcome_literal(OUTCOME_NONE_AVAILABLE) }
+            }
             MemoryOutcome::MoreThanAvailable => {
-                const { outcome_literal(OUTCOME_MORE_THAN_AVAILABLE) }
+                const { instrumentation::outcome_literal(OUTCOME_MORE_THAN_AVAILABLE) }
             }
         }
     }

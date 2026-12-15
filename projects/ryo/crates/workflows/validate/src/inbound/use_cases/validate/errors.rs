@@ -1,9 +1,8 @@
 //! Failures returned by the `validate` use case.
-
 use super::constants::ANONYMOUS_SOURCE;
 use super::types::{AttributedOrigin, RefusedDisplay};
-use core::fmt;
-use ryo_ryoql::ryo_ql_syntax::service::{query_source_id_text, sites};
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{Attribution, QuerySpan, RefusalMessage, RefusedKind, RefusedQuery};
 
 /// Why a query is not valid; each refusal has its own variant.
@@ -33,27 +32,27 @@ pub enum ValidateError {
     },
 }
 
-impl fmt::Display for RefusedDisplay<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for RefusedDisplay<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         let error = self.0;
         let origin = AttributedOrigin::from(&error.origin);
         // Syntax errors already include the byte offset. A located suffix supplies it once.
         if origin.0.is_some() && error.kind == RefusedKind::Syntax {
-            fmt::Display::fmt(&error.message, f)?;
+            Display::fmt(&error.message, f)?;
         } else {
-            fmt::Display::fmt(error, f)?;
+            Display::fmt(error, f)?;
         }
-        fmt::Display::fmt(&origin, f)
+        Display::fmt(&origin, f)
     }
 }
 
-impl fmt::Display for AttributedOrigin<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for AttributedOrigin<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self.0 {
             Some(origin) => write!(
                 f,
                 " in query source `{}` at byte {}",
-                <&str>::from(query_source_id_text(&origin.source_id)),
+                <&str>::from(ryo_ql_syntax::query_source_id_text(&origin.source_id)),
                 usize::from(origin.span.start),
             ),
             None => Ok(()),
@@ -65,9 +64,10 @@ impl<'a> From<&'a Attribution> for AttributedOrigin<'a> {
     fn from(attribution: &'a Attribution) -> Self {
         Self(match attribution {
             Attribution::Located(origin)
-                if <&str>::from(query_source_id_text(&origin.source_id)).as_bytes()
+                if <&str>::from(ryo_ql_syntax::query_source_id_text(&origin.source_id))
+                    .as_bytes()
                     != ANONYMOUS_SOURCE
-                    || !sites(&origin.trace).is_empty() =>
+                    || !ryo_ql_syntax::sites(&origin.trace).is_empty() =>
             {
                 Some(origin)
             }

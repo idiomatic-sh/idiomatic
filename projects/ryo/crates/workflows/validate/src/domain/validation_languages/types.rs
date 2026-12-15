@@ -1,6 +1,5 @@
 //! Typed measurement vocabulary for the declaration resolver.
-
-use instrumentation::{PointName, point_literal};
+use instrumentation::PointName;
 
 /// Language resolution timing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,7 +12,7 @@ impl From<ValidationLanguagesPoint> for PointName {
     fn from(point: ValidationLanguagesPoint) -> Self {
         match point {
             ValidationLanguagesPoint::Declarations => {
-                const { point_literal(super::constants::DECLARATIONS) }
+                const { instrumentation::point_literal(super::constants::DECLARATIONS) }
             }
         }
     }

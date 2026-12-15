@@ -1,11 +1,12 @@
 //! Direct binary wire encoding and decoding for [`PreparedStepSnapshot`] and [`ScalarSnapshot`].
-
-use super::super::super::types::CodecPrimitives;
-use super::super::super::types::PackDecodeFault;
+use super::super::super::types::{CodecPrimitives, PackDecodeFault};
+use super::super::operator_codec::service::OperatorCodec;
+use super::super::pack_wire::service::PackWire;
 use super::super::pack_wire::types::{
     WireBytes, WireDepth, WireI128, WireOwnedBytes, WireStr, WireTag, WireU8, WireU16, WireU32,
     WireU64,
 };
+use instrumentation::Instruments;
 use ryo_operators::{
     BoundOperationSnapshot, BoundPredicateSnapshot, CandidatesSnapshot, FaultRiskSnapshot,
     FileDomainSnapshot, FloatBitPattern, GlobPoolId, LiteralText, MembershipSnapshot,
@@ -17,10 +18,8 @@ use ryo_operators::{
     SymbolSetPoolId, TraversalCostSnapshot, WordList,
 };
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::table::{schema::ColumnNumber, types::CellWord};
-
-use super::super::operator_codec::service::OperatorCodec;
-use super::super::pack_wire::service::PackWire;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::CellWord;
 
 /// Bitmask for packed `NodeProfile` flags: `heavy_traversal`.
 const PROFILE_FLAG_HEAVY_TRAVERSAL: u8 = 1_u8 << 0;
@@ -45,7 +44,7 @@ const PROFILE_FLAGS_MASK: u8 = PROFILE_FLAG_HEAVY_TRAVERSAL
 /// Checked wire codecs for prepared step recipes and scalar expressions.
 pub(in crate::outbound::load) trait StepCodec: Send + Sync {
     /// Recorder selected by the load factory.
-    type Instruments: instrumentation::Instruments;
+    type Instruments: Instruments;
     /// Pack the physical node's execution flags.
     fn enc_profile(&self, encoded: &mut WireOwnedBytes, profile: &NodeProfileSnapshot);
     /// Restore and validate a node profile.
@@ -71,11 +70,8 @@ pub(in crate::outbound::load) struct StepCodecService<W, O, I> {
     instruments: I,
 }
 
-impl<
-    W: PackWire<Instruments = I>,
-    O: OperatorCodec<Instruments = I>,
-    I: instrumentation::Instruments,
-> StepCodecService<W, O, I>
+impl<W: PackWire<Instruments = I>, O: OperatorCodec<Instruments = I>, I: Instruments>
+    StepCodecService<W, O, I>
 {
     /// Bind the dependencies once for all groups.
     pub(in crate::outbound::load) const fn new(
@@ -446,11 +442,8 @@ impl<
     }
 }
 
-impl<
-    W: PackWire<Instruments = I>,
-    O: OperatorCodec<Instruments = I>,
-    I: instrumentation::Instruments,
-> StepCodec for StepCodecService<W, O, I>
+impl<W: PackWire<Instruments = I>, O: OperatorCodec<Instruments = I>, I: Instruments> StepCodec
+    for StepCodecService<W, O, I>
 {
     type Instruments = I;
     /// Write [`NodeProfileSnapshot`].

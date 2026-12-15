@@ -1,42 +1,47 @@
 //! Tests for witness algebra compilation, arrangement, compaction, and B3 provenance.
-
 use super::interface::CompileServicePort;
-use super::service::{add_domain_inst, add_need_inst};
+use super::service;
 use super::types::{
     CompileInput, CompileState, CompileTarget, ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId,
-    ExactEligibility, FactAvailability, FactSlot, NEED_ANY, NEED_EMPTY, NeedId, ReachMode,
-    ScreenDomain, ScreenNeed, StepDirection, WitnessFact, WitnessProgram,
+    ExactEligibility, FactAvailability, FactScalarTest, FactSlot, FlagTarget, NEED_ANY, NEED_EMPTY,
+    NeedId, ReachMode, ScopeTag, ScreenDomain, ScreenNeed, StepDirection, TargetOffer, WitnessFact,
+    WitnessProgram,
 };
+use crate::screen::concepts::clauses::types::ClauseBinding;
 use crate::screen::concepts::cost::interface::CostServicePort as _;
 use crate::screen::concepts::cost::types::WitnessFamily;
+use crate::screen::concepts::exact::interface::{ExactServicePort, RelationFactsServicePort};
+use crate::screen::concepts::patterns::types::PatternText;
+use crate::screen::concepts::roots::service::AdmittedBinding;
 use crate::screen::concepts::{compact, cost};
+use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_operators::{
-    CompareService, CountMark, ExpressionColumn, Function, FunctionCall, LiteralText, LogicalNode,
-    OperatorCall, PlanConstant, PlanExpression, PlanInput, PlanInputList, Prepare as _,
-    PreparedProgram, ProbeMark, RelationInput, RowCondition, SelectArguments, SelectItem,
-    SelectSource, SelectedColumns, SourceAlias, StepNumber, StepScope, TreeForm, TreeInput,
+    AliasName, Comparator, CompareService, CountMark, ExpressionColumn, Function, FunctionCall,
+    FunctionItems, LiteralText, LogicalNode, LogicalProgram, OperatorCall, OperatorCatalogService,
+    OperatorItems, PlanConstant, PlanExpression, PlanInput, PlanInputList, PlanNodeId, PlanNumber,
+    Prepare as _, PreparedProgram, ProbeMark, RelationInput, RowComparison, RowCondition,
+    RuleOrdinal, SelectArguments, SelectItem, SelectSource, SelectedColumns, SharedItems,
+    SourceAlias, StepNumber, StepScope, TreeForm, TreeInput, WholeNumber,
 };
-use ryo_programs::LoadEntry;
-use ryo_relations::{
-    CatalogService, DescriptionService, catalog::interface::Catalog as _, catalog::types::Relation,
-};
+use ryo_programs::{LoadEntry, Programs};
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::{Expansions, FactForm, Relation, RowScope};
+use ryo_relations::{CatalogService, DescriptionService};
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, ColumnName, Count, ShapeColumn},
-};
-use ryo_tree::tree_read::types::{KindBits, Presence};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
+use ryo_tree::tree_read::types::{FieldCode, KindBits, Presence};
 
 #[test]
 fn witness_builder_simplifies_identity_and_empty_combinators() {
     let mut program = WitnessProgram::empty();
-    let kind_dom = add_domain_inst(&mut program, ScreenDomain::Kind(KindBits::from(2_u16)));
+    let kind_dom =
+        service::add_domain_inst(&mut program, ScreenDomain::Kind(KindBits::from(2_u16)));
     assert_eq!(
-        add_domain_inst(
+        service::add_domain_inst(
             &mut program,
             ScreenDomain::Both {
                 left: DOMAIN_ANY,
@@ -47,7 +52,7 @@ fn witness_builder_simplifies_identity_and_empty_combinators() {
         "Both(ANY, d) must simplify to d"
     );
     assert_eq!(
-        add_domain_inst(
+        service::add_domain_inst(
             &mut program,
             ScreenDomain::Both {
                 left: DOMAIN_EMPTY,
@@ -57,9 +62,9 @@ fn witness_builder_simplifies_identity_and_empty_combinators() {
         DOMAIN_EMPTY,
         "Both(EMPTY, d) must simplify to EMPTY"
     );
-    let some_kind = add_need_inst(&mut program, ScreenNeed::Some(kind_dom));
+    let some_kind = service::add_need_inst(&mut program, ScreenNeed::Some(kind_dom));
     assert_eq!(
-        add_need_inst(
+        service::add_need_inst(
             &mut program,
             ScreenNeed::Either {
                 left: NEED_ANY,
@@ -70,7 +75,7 @@ fn witness_builder_simplifies_identity_and_empty_combinators() {
         "Either(ANY, n) must simplify to ANY"
     );
     assert_eq!(
-        add_need_inst(
+        service::add_need_inst(
             &mut program,
             ScreenNeed::Both {
                 left: NEED_EMPTY,
@@ -314,12 +319,7 @@ fn b3_operators() -> (OperatorCall, OperatorCall, OperatorCall, OperatorCall) {
     (base_call, reorder_select, lower_call, derived_glob)
 }
 
-fn build_b3_plan() -> (
-    ryo_programs::Programs,
-    PreparedProgram,
-    ryo_operators::PlanNodeId,
-    ryo_operators::PlanNodeId,
-) {
+fn build_b3_plan() -> (Programs, PreparedProgram, PlanNodeId, PlanNodeId) {
     let cols: Vec<ColumnNumber> = (0_u32..5_u32).map(ColumnNumber::from).collect();
     let tree_in = PlanInput::Tree(TreeInput {
         relation: RelationInput::from(0_u32),
@@ -390,18 +390,18 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
     };
     let compiler = super::factory::new(
         crate::screen::concepts::patterns::factory::new(
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             Off,
         ),
         crate::screen::concepts::exact::factory::new(
             CatalogService,
-            ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            OperatorCatalogService::new(OperatorItems::all(), Off),
             Off,
         ),
         DescriptionService,
         Off,
     );
-    let mut state = CompileState::with_scope(super::types::ScopeTag(1_u64));
+    let mut state = CompileState::with_scope(ScopeTag(1_u64));
     let input = CompileInput {
         loaded: &programs,
         plan: &plan,
@@ -440,11 +440,7 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
     );
 }
 
-fn build_executable_plan() -> (
-    ryo_programs::Programs,
-    PreparedProgram,
-    ryo_operators::PlanNodeId,
-) {
+fn build_executable_plan() -> (Programs, PreparedProgram, PlanNodeId) {
     let shape = Shape::from(vec![
         ShapeColumn {
             name: col("path"),
@@ -516,9 +512,9 @@ fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_fl
     let mut offers = FxHashMap::default();
     let _old = offers.insert(
         Relation::FilesystemExecutable,
-        super::types::TargetOffer {
+        TargetOffer {
             available: FactAvailability::Unavailable,
-            expands: ryo_relations::catalog::types::Expansions::Excluded,
+            expands: Expansions::Excluded,
             absent: Presence::Absent,
         },
     );
@@ -529,18 +525,18 @@ fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_fl
     };
     let compiler = super::factory::new(
         crate::screen::concepts::patterns::factory::new(
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             Off,
         ),
         crate::screen::concepts::exact::factory::new(
             CatalogService,
-            ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            OperatorCatalogService::new(OperatorItems::all(), Off),
             Off,
         ),
         DescriptionService,
         Off,
     );
-    let mut state = CompileState::with_scope(super::types::ScopeTag(2_u64));
+    let mut state = CompileState::with_scope(ScopeTag(2_u64));
     let input = CompileInput {
         loaded: &programs,
         plan: &plan,
@@ -571,12 +567,12 @@ fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_fl
 }
 
 struct LiteralDomainPlan {
-    programs: ryo_programs::Programs,
+    programs: Programs,
     plan: PreparedProgram,
-    n_known_kinds: ryo_operators::PlanNodeId,
-    n_absent_kind: ryo_operators::PlanNodeId,
-    n_multi_text: ryo_operators::PlanNodeId,
-    n_field: ryo_operators::PlanNodeId,
+    n_known_kinds: PlanNodeId,
+    n_absent_kind: PlanNodeId,
+    n_multi_text: PlanNodeId,
+    n_field: PlanNodeId,
 }
 
 fn syntax_edge_shape() -> Shape {
@@ -625,10 +621,10 @@ fn glob_many_expr(column: &str, lits: &[&str]) -> PlanExpression {
 }
 
 fn add_per_file_node<'a>(
-    logical: &mut ryo_operators::LogicalProgram<'a>,
+    logical: &mut LogicalProgram<'a>,
     call: &'a OperatorCall,
     inputs: &'a [PlanInput<'a>],
-) -> ryo_operators::PlanNodeId {
+) -> PlanNodeId {
     ryo_operators::prepare::service::node(
         logical,
         LogicalNode {
@@ -716,9 +712,6 @@ fn build_literal_domain_plan() -> LiteralDomainPlan {
 
 #[test]
 fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
-    use crate::screen::concepts::patterns::types::PatternText;
-    use ryo_tree::tree_read::types::FieldCode;
-
     let built = build_literal_domain_plan();
     let mut kinds = FxHashMap::default();
     let _k1 = kinds.insert(PatternText(Box::from("fn_def")), KindBits::from(1_u16));
@@ -732,18 +725,18 @@ fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
     };
     let compiler = super::factory::new(
         crate::screen::concepts::patterns::factory::new(
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             Off,
         ),
         crate::screen::concepts::exact::factory::new(
             CatalogService,
-            ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            OperatorCatalogService::new(OperatorItems::all(), Off),
             Off,
         ),
         DescriptionService,
         Off,
     );
-    let mut state = CompileState::with_scope(super::types::ScopeTag(3_u64));
+    let mut state = CompileState::with_scope(ScopeTag(3_u64));
     let input = CompileInput {
         loaded: &built.programs,
         plan: &built.plan,
@@ -795,15 +788,14 @@ fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
 }
 
 struct JoinAndScalarPlan {
-    programs: ryo_programs::Programs,
+    programs: Programs,
     plan: PreparedProgram,
-    n_join: ryo_operators::PlanNodeId,
-    n_lines_gte: ryo_operators::PlanNodeId,
-    n_exec_true: ryo_operators::PlanNodeId,
+    n_join: PlanNodeId,
+    n_lines_gte: PlanNodeId,
+    n_exec_true: PlanNodeId,
 }
 
 fn join_and_scalar_operators() -> (OperatorCall, OperatorCall, OperatorCall) {
-    use ryo_operators::{AliasName, Comparator, PlanNumber, RowComparison, WholeNumber};
     let join_eq_id = OperatorCall::Select(SelectArguments {
         sources: vec![
             SelectSource {
@@ -815,7 +807,7 @@ fn join_and_scalar_operators() -> (OperatorCall, OperatorCall, OperatorCall) {
                 alias: SourceAlias::Written(AliasName::from("r".to_owned())),
             },
         ],
-        columns: SelectedColumns::Items(ryo_operators::SharedItems::from(vec![SelectItem {
+        columns: SelectedColumns::Items(SharedItems::from(vec![SelectItem {
             name: col("id"),
             value: PlanExpression::Column(ExpressionColumn {
                 column: col("id"),
@@ -972,10 +964,6 @@ fn build_join_and_scalar_plan() -> JoinAndScalarPlan {
 
 #[test]
 fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed_needs() {
-    use super::types::{FactScalarTest, FlagTarget};
-    use crate::screen::concepts::patterns::types::PatternText;
-    use ryo_operators::Comparator;
-
     let fixture = build_join_and_scalar_plan();
     let mut kinds = FxHashMap::default();
     let _k = kinds.insert(PatternText(Box::from("fn_def")), KindBits::from(1_u16));
@@ -986,18 +974,18 @@ fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed
     };
     let compiler = super::factory::new(
         crate::screen::concepts::patterns::factory::new(
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             Off,
         ),
         crate::screen::concepts::exact::factory::new(
             CatalogService,
-            ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            OperatorCatalogService::new(OperatorItems::all(), Off),
             Off,
         ),
         DescriptionService,
         Off,
     );
-    let mut state = CompileState::with_scope(super::types::ScopeTag(7_u64));
+    let mut state = CompileState::with_scope(ScopeTag(7_u64));
     let input = CompileInput {
         loaded: &fixture.programs,
         plan: &fixture.plan,
@@ -1055,16 +1043,16 @@ fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed
 /// Treat one file relation as project-scoped to distinguish the injected metadata from the catalog.
 struct ProjectFacts(Relation);
 
-impl crate::screen::concepts::exact::interface::RelationFactsServicePort for ProjectFacts {
-    fn scope_of(&self, relation: Relation) -> ryo_relations::catalog::types::RowScope {
+impl RelationFactsServicePort for ProjectFacts {
+    fn scope_of(&self, relation: Relation) -> RowScope {
         if relation == self.0 {
-            ryo_relations::catalog::types::RowScope::Project
+            RowScope::Project
         } else {
             CatalogService.scope_of(relation)
         }
     }
 
-    fn fact_form(&self, relation: Relation) -> ryo_relations::catalog::types::FactForm {
+    fn fact_form(&self, relation: Relation) -> FactForm {
         CatalogService.fact_form(relation)
     }
 }
@@ -1079,7 +1067,7 @@ fn compiler_uses_injected_scope_for_provider_fills() {
     );
     let compare = || {
         crate::screen::concepts::patterns::factory::new(
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             Off,
         )
     };
@@ -1099,7 +1087,7 @@ fn compiler_uses_injected_scope_for_provider_fills() {
 fn compiler_contract() {
     check(&super::factory::new(
         crate::screen::concepts::patterns::factory::new(
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             Off,
         ),
         crate::screen::concepts::exact::factory::new(
@@ -1111,17 +1099,7 @@ fn compiler_contract() {
         Off,
     ));
 }
-fn check(
-    service: &impl CompileServicePort<
-        Analysis: crate::screen::concepts::exact::interface::ExactServicePort,
-    >,
-) {
-    use super::types::ScopeTag;
-    use crate::screen::{
-        concepts::{clauses::types::ClauseBinding, roots::service::AdmittedBinding},
-        types::{ScreenRequirements, ScreenTarget},
-    };
-    use ryo_operators::RuleOrdinal;
+fn check(service: &impl CompileServicePort<Analysis: ExactServicePort>) {
     let (programs, bound, _, _) = crate::screen::service_test::parity_programs();
     let rule = RuleOrdinal::from(0_u32);
     let binding = *ryo_programs::bindings(&bound, rule)

@@ -1,16 +1,15 @@
 //! Contract and fault-injection proofs for [`CacheFake`].
-
 use super::super::super::errors::CacheError;
 use super::super::super::interface::CacheOutboundPort as _;
 use super::super::super::types::{CacheDirectory, CacheFailure, Kept};
-use super::super::contract::{check, check_retaining};
+use super::super::contract;
 use super::CacheFake;
 use std::path::PathBuf;
 
 #[test]
 fn passes_contract_and_retaining_suite() {
-    check(&CacheFake::new());
-    check_retaining(&CacheFake::new());
+    contract::check(&CacheFake::new());
+    contract::check_retaining(&CacheFake::new());
 }
 
 #[test]

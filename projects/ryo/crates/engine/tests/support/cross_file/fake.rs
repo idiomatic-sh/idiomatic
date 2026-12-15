@@ -1,25 +1,27 @@
 //! Contract-only cross-file doubles: `TwoShardSpread`, `SelectiveBudget`, and `scan_file_into_handover`.
-
 use crate::fake_store::Store;
-use crate::program_builder::linked_language;
-use crate::scan_builder::{DemoHost, DemoProjectTables, make_scan_binding, scan_service};
-use crate::screen_fixture::{available_offer, demo_fields, demo_kinds, screen_language};
+use crate::scan_builder::{DemoHost, DemoProjectTables};
 use crate::subject::{
-    AbsentWord, BindingPlace, BudgetCheck, CrossFileError, CrossFileJobs, CrossFileSpread,
-    EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes, FileLanguage,
-    FileRead, Handover, JobAnswers, JobRules, ProjectNotes, RequestPlace, RowKeeping, ScanFile,
-    ScanInputs, ScanLanguage, ScanLoad, ScanServicePort as _, ScanTarget, ScanWorkers as _,
-    ScreenRequirements, SelectionNumber, ShardCount, ShardOrdinal, SyntaxGate, WorkerState as _,
+    AbsentWord, BindingPlace, BudgetCheck, CrossFileError, CrossFileJobs, CrossFileServicePort,
+    CrossFileSpread, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
+    FileLanguage, FileRead, Handover, JobAnswers, JobRules, ProjectNotes, RequestPlace, RowKeeping,
+    ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanServicePort as _, ScanTarget,
+    ScanWorkers as _, ScreenRequirements, SelectionNumber, ShardCount, ShardOrdinal, SyntaxGate,
+    WorkerState as _,
 };
-use crate::walk_fixture::{DemoFileProject, demo_connection};
+use crate::walk_fixture::DemoFileProject;
+use crate::{program_builder, scan_builder, screen_fixture, walk_fixture};
+use instrumentation::Instruments;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
-
 use ryo_language::{
     LanguageNaming, LanguageNumber, ProjectSearchScope, RootPath, SourcePath, ToolMessage,
 };
 use ryo_operators::RuleOrdinal;
-use ryo_relations::{catalog::types::Relation, cells::types::FileId};
-use ryo_table::{table::types::Count, tables::types::WorkerShare};
+use ryo_programs::Programs;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_table::table::types::Count;
+use ryo_table::tables::types::WorkerShare;
 
 type CrossFileStore = Store;
 
@@ -67,22 +69,22 @@ impl RuleBudgetServicePort for SelectiveBudget {
 /// Scans one file with a real `ScanService` into a fresh `Handover` via `FileHandover`.
 pub(crate) fn scan_file_into_handover<I>(
     kit: I,
-    svc: &impl crate::subject::CrossFileServicePort<Store = CrossFileStore, Instruments = I>,
-    programs: &ryo_programs::Programs,
+    svc: &impl CrossFileServicePort<Store = CrossFileStore, Instruments = I>,
+    programs: &Programs,
     paths: &[SourcePath<'_>],
     file_id: u32,
     bytes: &[u8],
 ) -> Handover<CrossFileStore>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
-    let scan_svc = scan_service(kit.clone());
+    let scan_svc = scan_builder::scan_service(kit.clone());
     let reqs = ScreenRequirements::for_programs(programs);
-    let conn = demo_connection("alpha", kit);
-    let linked = linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
-    let offers = [available_offer(Relation::Function)];
-    let (kinds, fields) = (demo_kinds(), demo_fields());
-    let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
+    let conn = walk_fixture::demo_connection("alpha", kit);
+    let linked = program_builder::linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
+    let offers = [screen_fixture::available_offer(Relation::Function)];
+    let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
+    let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let languages = [ScanLanguage {
         connection: &conn,
         linked: &linked,
@@ -92,7 +94,7 @@ where
         programs,
         requirements: &reqs,
     }];
-    let bindings = [make_scan_binding(0_u32)];
+    let bindings = [scan_builder::make_scan_binding(0_u32)];
     let places = [BindingPlace(Count::from(0_usize))];
     let targets = [ScanTarget {
         language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),

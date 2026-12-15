@@ -1,4 +1,24 @@
 //! Register engine replays across the four-corpus matrix and Divan growth workloads.
+use crate::suites::cross_file::{CrossFileReplay, cross_file_workers};
+use crate::suites::rule_budget::RuleBudgetReplay;
+use dispatch::{
+    AdmitEvaluation, BindClauses, CaptureCatalog, CompactWitness, CompilePattern, CompileRoots,
+    EvaluateFold, FactWords, FillCatalog, FinalizeProofs, FrameProgram, GroupEntries,
+    JoinHandovers, JoinRequests, LastReaders, LocateCandidates, LocateFold, NumberFiles,
+    OpenWorker, ProjectFiles, ProjectTable, PublishFrontier, RecoveredGuards, RegisterCrossings,
+    ResetFacts, ResolveDemand, RuleCoverage, ScanCheck, ScanEvaluation, ScanMatch, ScanMiss,
+    ScanPublish, ScanRead, ScreenContents, ScreenMatch, ScreenMiss, ScreenOrder, ScreenPlan,
+    ScreenRecovery, SpreadJobs, UpfrontIndex,
+};
+use divan::{Bencher, Divan};
+use ryo_replay::{ReplayError, Suite};
+use std::io;
+use std::io::{BufRead, Error, ErrorKind, Result as IoResult, Write as _};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use suites::scan::ScanReplay;
+use suites::screen::ScreenReplay;
+use suites::{cross_file, scan, screen};
 
 /// Shared `RYOENG01` corpus decoder and synthetic file builder.
 #[path = "performance/corpus/bench.rs"]
@@ -25,14 +45,6 @@ mod walk;
 #[path = "performance/workers/bench.rs"]
 mod workers;
 
-use crate::suites::cross_file::{CrossFileReplay, cross_file_workers};
-use crate::suites::rule_budget::RuleBudgetReplay;
-use divan::Bencher;
-use ryo_replay::{ReplayError, Suite};
-use std::io::{self, Write as _};
-use std::process::{Command, Stdio};
-use suites::{cross_file, scan, screen};
-
 /// The measurement operations present in a complete growth run.
 const OPERATIONS: [&str; 3] = [
     "screen/contents_and_checks",
@@ -50,114 +62,62 @@ struct StackPad<const BYTES: usize>([u8; BYTES]);
 
 /// Replay all three engine services across the standard four-corpus matrix.
 fn replay() -> Result<(), ReplayError> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/engine");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/engine");
     let mut suite = Suite::from_env(io::stdout())?;
     replay_services(&mut suite, &dir)?;
-    suite.run_corpus_matrix_with::<dispatch::ScreenPlan, _>(&dir, dispatch::ScreenPlan::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::BindClauses, _>(&dir, dispatch::BindClauses::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::CompactWitness, _>(
-        &dir,
-        dispatch::CompactWitness::bind,
-    )?;
-    suite.run_corpus_matrix_with::<dispatch::CompilePattern, _>(
-        &dir,
-        dispatch::CompilePattern::bind,
-    )?;
-    suite.run_corpus_matrix_with::<dispatch::RecoveredGuards, _>(
-        &dir,
-        dispatch::RecoveredGuards::bind,
-    )?;
-    suite.run_corpus_matrix_with::<dispatch::FactWords, _>(&dir, dispatch::FactWords::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::ScreenOrder, _>(&dir, dispatch::ScreenOrder::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::CaptureCatalog, _>(
-        &dir,
-        dispatch::CaptureCatalog::bind,
-    )?;
-    suite
-        .run_corpus_matrix_with::<dispatch::UpfrontIndex, _>(&dir, dispatch::UpfrontIndex::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::RegisterCrossings, _>(
-        &dir,
-        dispatch::RegisterCrossings::bind,
-    )?;
-    suite
-        .run_corpus_matrix_with::<dispatch::GroupEntries, _>(&dir, dispatch::GroupEntries::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::ResetFacts, _>(&dir, dispatch::ResetFacts::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::ResolveDemand, _>(
-        &dir,
-        dispatch::ResolveDemand::bind,
-    )?;
-    suite.run_corpus_matrix_with::<dispatch::PublishFrontier, _>(
-        &dir,
-        dispatch::PublishFrontier::bind,
-    )?;
-    suite
-        .run_corpus_matrix_with::<dispatch::RuleCoverage, _>(&dir, dispatch::RuleCoverage::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::FillCatalog, _>(&dir, dispatch::FillCatalog::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::OpenWorker, _>(&dir, dispatch::OpenWorker::bind)?;
-    suite
-        .run_corpus_matrix_with::<dispatch::JoinRequests, _>(&dir, dispatch::JoinRequests::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::JoinHandovers, _>(
-        &dir,
-        dispatch::JoinHandovers::bind,
-    )?;
-    suite
-        .run_corpus_matrix_with::<dispatch::ProjectFiles, _>(&dir, dispatch::ProjectFiles::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::LastReaders, _>(&dir, dispatch::LastReaders::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::SpreadJobs, _>(&dir, dispatch::SpreadJobs::bind)?;
+    suite.run_corpus_matrix_with::<ScreenPlan, _>(&dir, ScreenPlan::bind)?;
+    suite.run_corpus_matrix_with::<BindClauses, _>(&dir, BindClauses::bind)?;
+    suite.run_corpus_matrix_with::<CompactWitness, _>(&dir, CompactWitness::bind)?;
+    suite.run_corpus_matrix_with::<CompilePattern, _>(&dir, CompilePattern::bind)?;
+    suite.run_corpus_matrix_with::<RecoveredGuards, _>(&dir, RecoveredGuards::bind)?;
+    suite.run_corpus_matrix_with::<FactWords, _>(&dir, FactWords::bind)?;
+    suite.run_corpus_matrix_with::<ScreenOrder, _>(&dir, ScreenOrder::bind)?;
+    suite.run_corpus_matrix_with::<CaptureCatalog, _>(&dir, CaptureCatalog::bind)?;
+    suite.run_corpus_matrix_with::<UpfrontIndex, _>(&dir, UpfrontIndex::bind)?;
+    suite.run_corpus_matrix_with::<RegisterCrossings, _>(&dir, RegisterCrossings::bind)?;
+    suite.run_corpus_matrix_with::<GroupEntries, _>(&dir, GroupEntries::bind)?;
+    suite.run_corpus_matrix_with::<ResetFacts, _>(&dir, ResetFacts::bind)?;
+    suite.run_corpus_matrix_with::<ResolveDemand, _>(&dir, ResolveDemand::bind)?;
+    suite.run_corpus_matrix_with::<PublishFrontier, _>(&dir, PublishFrontier::bind)?;
+    suite.run_corpus_matrix_with::<RuleCoverage, _>(&dir, RuleCoverage::bind)?;
+    suite.run_corpus_matrix_with::<FillCatalog, _>(&dir, FillCatalog::bind)?;
+    suite.run_corpus_matrix_with::<OpenWorker, _>(&dir, OpenWorker::bind)?;
+    suite.run_corpus_matrix_with::<JoinRequests, _>(&dir, JoinRequests::bind)?;
+    suite.run_corpus_matrix_with::<JoinHandovers, _>(&dir, JoinHandovers::bind)?;
+    suite.run_corpus_matrix_with::<ProjectFiles, _>(&dir, ProjectFiles::bind)?;
+    suite.run_corpus_matrix_with::<LastReaders, _>(&dir, LastReaders::bind)?;
+    suite.run_corpus_matrix_with::<SpreadJobs, _>(&dir, SpreadJobs::bind)?;
     suite
         .run_corpus_matrix_with::<RuleBudgetReplay, _>(&dir, |kit| RuleBudgetReplay::bind(&kit))?;
-    suite.run_corpus_matrix_with::<dispatch::NumberFiles, _>(&dir, dispatch::NumberFiles::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::LocateCandidates, _>(
-        &dir,
-        dispatch::LocateCandidates::bind,
-    )?;
-    suite.run_corpus_matrix_with::<dispatch::AdmitEvaluation, _>(
-        &dir,
-        dispatch::AdmitEvaluation::bind,
-    )?;
-    suite
-        .run_corpus_matrix_with::<dispatch::ProjectTable, _>(&dir, dispatch::ProjectTable::bind)?;
-    suite
-        .run_corpus_matrix_with::<dispatch::FrameProgram, _>(&dir, dispatch::FrameProgram::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::ScreenContents, _>(
-        &dir,
-        dispatch::ScreenContents::bind,
-    )?;
-    suite.run_corpus_matrix_with::<dispatch::ScreenMatch, _>(&dir, dispatch::ScreenMatch::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::ScreenMiss, _>(&dir, dispatch::ScreenMiss::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::ScreenRecovery, _>(
-        &dir,
-        dispatch::ScreenRecovery::bind,
-    )?;
-    suite.run_corpus_matrix_with::<dispatch::ScanMatch, _>(&dir, dispatch::ScanMatch::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::ScanMiss, _>(&dir, dispatch::ScanMiss::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::ScanRead, _>(&dir, dispatch::ScanRead::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::ScanCheck, _>(&dir, dispatch::ScanCheck::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::ScanEvaluation, _>(
-        &dir,
-        dispatch::ScanEvaluation::bind,
-    )?;
-    suite.run_corpus_matrix_with::<dispatch::ScanPublish, _>(&dir, dispatch::ScanPublish::bind)?;
-    suite
-        .run_corpus_matrix_with::<dispatch::CompileRoots, _>(&dir, dispatch::CompileRoots::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::FinalizeProofs, _>(
-        &dir,
-        dispatch::FinalizeProofs::bind,
-    )?;
-    suite
-        .run_corpus_matrix_with::<dispatch::EvaluateFold, _>(&dir, dispatch::EvaluateFold::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::LocateFold, _>(&dir, dispatch::LocateFold::bind)?;
+    suite.run_corpus_matrix_with::<NumberFiles, _>(&dir, NumberFiles::bind)?;
+    suite.run_corpus_matrix_with::<LocateCandidates, _>(&dir, LocateCandidates::bind)?;
+    suite.run_corpus_matrix_with::<AdmitEvaluation, _>(&dir, AdmitEvaluation::bind)?;
+    suite.run_corpus_matrix_with::<ProjectTable, _>(&dir, ProjectTable::bind)?;
+    suite.run_corpus_matrix_with::<FrameProgram, _>(&dir, FrameProgram::bind)?;
+    suite.run_corpus_matrix_with::<ScreenContents, _>(&dir, ScreenContents::bind)?;
+    suite.run_corpus_matrix_with::<ScreenMatch, _>(&dir, ScreenMatch::bind)?;
+    suite.run_corpus_matrix_with::<ScreenMiss, _>(&dir, ScreenMiss::bind)?;
+    suite.run_corpus_matrix_with::<ScreenRecovery, _>(&dir, ScreenRecovery::bind)?;
+    suite.run_corpus_matrix_with::<ScanMatch, _>(&dir, ScanMatch::bind)?;
+    suite.run_corpus_matrix_with::<ScanMiss, _>(&dir, ScanMiss::bind)?;
+    suite.run_corpus_matrix_with::<ScanRead, _>(&dir, ScanRead::bind)?;
+    suite.run_corpus_matrix_with::<ScanCheck, _>(&dir, ScanCheck::bind)?;
+    suite.run_corpus_matrix_with::<ScanEvaluation, _>(&dir, ScanEvaluation::bind)?;
+    suite.run_corpus_matrix_with::<ScanPublish, _>(&dir, ScanPublish::bind)?;
+    suite.run_corpus_matrix_with::<CompileRoots, _>(&dir, CompileRoots::bind)?;
+    suite.run_corpus_matrix_with::<FinalizeProofs, _>(&dir, FinalizeProofs::bind)?;
+    suite.run_corpus_matrix_with::<EvaluateFold, _>(&dir, EvaluateFold::bind)?;
+    suite.run_corpus_matrix_with::<LocateFold, _>(&dir, LocateFold::bind)?;
     suite.finish()
 }
 
 /// Exercise complete services before their independently selected dispatches.
-fn replay_services(suite: &mut Suite, dir: &std::path::Path) -> Result<(), ReplayError> {
-    suite.run_corpus_matrix_with::<screen::ScreenReplay, _>(dir, |kit| {
+fn replay_services(suite: &mut Suite, dir: &Path) -> Result<(), ReplayError> {
+    suite.run_corpus_matrix_with::<ScreenReplay, _>(dir, |kit| {
         screening::bind_screen(workers::bind(kit))
     })?;
-    suite.run_corpus_matrix_with::<scan::ScanReplay, _>(dir, |kit| {
-        scan::bind_scan(workers::bind(kit))
-    })?;
+    suite
+        .run_corpus_matrix_with::<ScanReplay, _>(dir, |kit| scan::bind_scan(workers::bind(kit)))?;
     suite.run_corpus_matrix_with::<CrossFileReplay, _>(dir, cross_file_workers)
 }
 
@@ -180,24 +140,24 @@ fn bench_cross_file_receive_and_evaluate(bencher: Bencher<'_, '_>, count: u32) {
 }
 
 /// Captures the standard Divan report without wrapping a second clock around measured work.
-fn divan_report(program: &std::path::Path, samples: u32) -> io::Result<String> {
+fn divan_report(program: &Path, samples: u32) -> IoResult<String> {
     let child = Command::new(program)
         .arg("--divan-samples")
         .arg(samples.to_string())
         .stderr(Stdio::inherit())
         .output()?;
     if !child.status.success() {
-        return Err(io::Error::other(format!(
+        return Err(Error::other(format!(
             "{} failed: {}",
             program.display(),
             child.status
         )));
     }
-    String::from_utf8(child.stdout).map_err(io::Error::other)
+    String::from_utf8(child.stdout).map_err(Error::other)
 }
 
 /// Print both the Divan table and its per-element scaling costs.
-fn measure(samples: u32) -> io::Result<()> {
+fn measure(samples: u32) -> IoResult<()> {
     let table = divan_report(&std::env::current_exe()?, samples)?;
     let mut output = io::stdout().lock();
     output.write_all(table.as_bytes())?;
@@ -218,12 +178,12 @@ fn positioned<const BYTES: usize>(depth: u8, action: &mut impl FnMut()) {
 
 /// Observe the live marker in the frame calling native Divan, in both probe and run modes.
 #[inline(never)]
-fn invoke_divan(divan: &divan::Divan, target: Option<usize>) -> io::Result<usize> {
+fn invoke_divan(divan: &Divan, target: Option<usize>) -> IoResult<usize> {
     let marker = StackPad([0_u8; 16]);
     let addr = std::ptr::from_ref(std::hint::black_box(&marker.0)).addr() % STACK_WINDOW;
     if let Some(expected) = target {
         if addr != expected {
-            return Err(io::Error::other(
+            return Err(Error::other(
                 "native caller missed calibrated stack position",
             ));
         }
@@ -238,9 +198,9 @@ fn invoke_divan(divan: &divan::Divan, target: Option<usize>) -> io::Result<usize
 fn run_at<const BYTES: usize>(
     depth: u8,
     target: Option<usize>,
-    divan: &divan::Divan,
-) -> io::Result<(usize, u128)> {
-    let mut res = Err(io::Error::other("native stack callback missing"));
+    divan: &Divan,
+) -> IoResult<(usize, u128)> {
+    let mut res = Err(Error::other("native stack callback missing"));
     positioned::<BYTES>(depth, &mut || {
         let timed = ryo_replay::sample(|| invoke_divan(divan, target));
         res = timed
@@ -251,7 +211,7 @@ fn run_at<const BYTES: usize>(
 }
 
 /// Reach the target aligned stack residue and attest the invocation.
-fn reach_position<const BYTES: usize>(target: usize, divan: &divan::Divan) -> io::Result<bool> {
+fn reach_position<const BYTES: usize>(target: usize, divan: &Divan) -> IoResult<bool> {
     let (initial, next) = (
         run_at::<BYTES>(0, None, divan)?.0,
         run_at::<BYTES>(1, None, divan)?.0,
@@ -272,10 +232,10 @@ fn reach_position<const BYTES: usize>(target: usize, divan: &divan::Divan) -> io
 }
 
 /// Execute the stock-worker schedule protocol over `input`.
-fn run_stock_worker(input: impl io::BufRead) -> io::Result<()> {
+fn run_stock_worker(input: impl BufRead) -> IoResult<()> {
     let large = SIZE
         .checked_mul(4)
-        .ok_or_else(|| io::Error::other("invalid sizes"))?;
+        .ok_or_else(|| Error::other("invalid sizes"))?;
     let root = env!("CARGO_CRATE_NAME");
     writeln!(
         io::stderr(),
@@ -291,16 +251,16 @@ fn run_stock_worker(input: impl io::BufRead) -> io::Result<()> {
         let name = fields
             .next()
             .filter(|cand| OPERATIONS.contains(cand))
-            .ok_or_else(|| io::Error::other("unknown stock registration"))?;
+            .ok_or_else(|| Error::other("unknown stock registration"))?;
         let mut next_u32 = || {
             fields
                 .next()
-                .ok_or_else(|| io::Error::other("missing arg"))?
+                .ok_or_else(|| Error::other("missing arg"))?
                 .parse::<u32>()
-                .map_err(io::Error::other)
+                .map_err(Error::other)
         };
         let (requested, batch, samples) = (next_u32()?, next_u32()?, next_u32()?);
-        let pos = usize::try_from(next_u32()?).map_err(io::Error::other)?;
+        let pos = usize::try_from(next_u32()?).map_err(Error::other)?;
         if ![SIZE, large].contains(&requested)
             || batch == 0
             || samples == 0
@@ -309,13 +269,11 @@ fn run_stock_worker(input: impl io::BufRead) -> io::Result<()> {
             || !pos.is_multiple_of(16)
             || fields.next().is_some()
         {
-            return Err(io::Error::other(
+            return Err(Error::other(
                 "invalid stock workload dimensions or position",
             ));
         }
-        let mut divan = divan::Divan::default()
-            .sample_count(samples)
-            .sample_size(batch);
+        let mut divan = Divan::default().sample_count(samples).sample_size(batch);
         for other in OPERATIONS {
             for other_size in [SIZE, large] {
                 if (other, other_size) != (name, requested) {
@@ -328,33 +286,33 @@ fn run_stock_worker(input: impl io::BufRead) -> io::Result<()> {
             "GROWTH_NATIVE\t{name}\t{requested}\t{batch}\t{samples}\t{pos}"
         )?;
         if !reach_position::<17>(pos, &divan)? && !reach_position::<33>(pos, &divan)? {
-            return Err(io::Error::other("unsupported native stack frame alignment"));
+            return Err(Error::other("unsupported native stack frame alignment"));
         }
     }
-    Err(io::Error::new(
-        io::ErrorKind::UnexpectedEof,
+    Err(Error::new(
+        ErrorKind::UnexpectedEof,
         "stock schedule missing end marker",
     ))
 }
 
 /// Run the four-corpus replay matrix and Divan growth report by default.
-fn main() -> io::Result<()> {
+fn main() -> IoResult<()> {
     let args: Vec<_> = std::env::args()
         .skip(1)
         .filter(|arg| arg != "--bench")
         .collect();
     match args.as_slice() {
-        [flag, count] if flag == "--divan-samples" => divan::Divan::default()
-            .sample_count(count.parse::<u32>().map_err(io::Error::other)?)
+        [flag, count] if flag == "--divan-samples" => Divan::default()
+            .sample_count(count.parse::<u32>().map_err(Error::other)?)
             .run_benches(),
         [flag] if flag == "--stock-worker" => run_stock_worker(io::stdin().lock())?,
         [flag, reference] if flag == "--compare-growth" => {
             let (program, reference) = (
                 std::env::current_exe()?.canonicalize()?,
-                std::path::Path::new(reference).canonicalize()?,
+                Path::new(reference).canonicalize()?,
             );
             if reference == program {
-                return Err(io::Error::other("choose a separate reference bench"));
+                return Err(Error::other("choose a separate reference bench"));
             }
             let mut output = io::stdout().lock();
             writeln!(
@@ -373,16 +331,16 @@ fn main() -> io::Result<()> {
             )?;
         }
         [flag, ..] if flag == "--compare-growth" || flag.starts_with("--compare-growth=") => {
-            return Err(io::Error::other(
+            return Err(Error::other(
                 "--compare-growth needs one reference bench path",
             ));
         }
         [flag, count] if flag == "--sample-count" => {
-            measure(count.parse::<u32>().map_err(io::Error::other)?)?;
+            measure(count.parse::<u32>().map_err(Error::other)?)?;
         }
-        [] => replay().map_err(io::Error::other).and(measure(3))?,
+        [] => replay().map_err(Error::other).and(measure(3))?,
         _ if ryo_replay::selected_from_args(&args) => {
-            replay().map_err(io::Error::other)?;
+            replay().map_err(Error::other)?;
         }
         _ => divan::main(),
     }

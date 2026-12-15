@@ -1,8 +1,7 @@
 //! Contract and scripted-spanned proofs for [`RefusalFake`].
-
 use super::super::super::interface::RefusalOutboundPort as _;
 use super::super::super::types::{Refusal, RefusalText};
-use super::super::contract::check;
+use super::super::contract;
 use super::RefusalFake;
 use ryo_ryoql::{
     Attribution, ByteOffset, QuerySpan, QueryView, RefusalMessage as RyoqlRefusalMessage,
@@ -12,7 +11,7 @@ use ryo_ryoql::{
 #[test]
 fn passes_contract_and_returns_spanned_when_configured() {
     let unspanned = RefusalFake::unspanned();
-    check(&unspanned);
+    contract::check(&unspanned);
     assert_eq!(unspanned.calls(), 2_usize);
 
     let message = RefusalText::from("unknown relation");
@@ -29,7 +28,7 @@ fn passes_contract_and_returns_spanned_when_configured() {
         origin: Attribution::Unlocated,
     };
     let spanned = RefusalFake::answering(Refusal::Spanned(spanned_query.clone()));
-    check(&spanned);
+    contract::check(&spanned);
 
     let query = RyoQlQuery::try_from(QueryView::from(
         "let rows = select * from \"unknown\";\nemit rows subject id key(id);",

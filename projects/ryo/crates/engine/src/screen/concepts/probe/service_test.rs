@@ -1,8 +1,9 @@
 //! Tests for bitset position iteration and direct byte pattern matching.
-
 use super::interface::ProbeServicePort;
-use super::service::{eval_fact_domain, for_each_position, match_word_cached};
+use super::service;
+use super::service::match_word_cached;
 use super::types::PatternCheck;
+use crate::screen::concepts::clauses::types::ClauseTable;
 use crate::screen::concepts::compile::types::{
     ExactEligibility, FactAvailability, FactColumnFilter, FactSlot, PatternSlot, Polarity,
     ScreenDomain, WitnessFact, WitnessProgram,
@@ -14,34 +15,36 @@ use crate::screen::concepts::patterns::service::match_bytes_direct;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, CompiledPattern, PatternMatch};
 use crate::screen::concepts::position_set::interface::PositionSet as _;
 use crate::screen::concepts::witness_run::types::{
-    DomainMemoAnswer, NeedMemoAnswer, WitnessBitMask, WitnessEvalState,
+    BitHit, DomainMemoAnswer, NeedMemoAnswer, WitnessBitMask, WitnessEvalState,
 };
 use crate::screen::concepts::witness_scratch::interface::WitnessScratch as _;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
-    ScreenWord, WordMatch, WordScan,
+    ScreenScratch, ScreenWord, Screens, Verdict, WordMatch, WordScan,
 };
-use crate::screen::types::{ScreenScratch, Screens, Verdict};
 use instrumentation::Off;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{ByteSlice, SourcePath};
 use ryo_operators::FrontierPlace;
 use ryo_plan::lower::types::BindingNumber;
-use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    stored_read::interface::StoredReadServicePort as StoredRead,
-    table::{
-        schema::ColumnNumber,
-        types::{CellKind, CellWord, Count, Position, RowCount, RowNumber},
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{
+    CellKind, CellWord, Count, DirectSlice, Position, RowCount, RowNumber,
 };
-use ryo_tree::tree_read::types::Presence;
-use ryo_tree::{
-    tree_read::interface::TreeReadServicePort, trees::interface::TreesServicePort as _,
-};
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::{FileColumns, KindsPresent, Presence};
+use ryo_tree::trees::interface::TreesServicePort as _;
+use std::borrow::Cow;
 
 #[test]
 fn for_each_position_visits_all_set_bits_in_order_and_refused_pattern_passes() {
@@ -49,7 +52,7 @@ fn for_each_position_visits_all_set_bits_in_order_and_refused_pattern_passes() {
     mask.insert_position(Position::from(70_u32));
     mask.insert_position(Position::from(3_u32));
     let mut visited = Vec::new();
-    for_each_position(&mask, |pos| visited.push(pos));
+    service::for_each_position(&mask, |pos| visited.push(pos));
     assert_eq!(
         visited,
         vec![Position::from(3_u32), Position::from(70_u32)],
@@ -84,8 +87,8 @@ impl ColumnRead for SliceCol<'_> {
         let idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
         CellWord::from(self.0.get(idx).copied().unwrap_or(0_u64))
     }
-    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
-        ryo_table::table::types::DirectSlice::Translated
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
     }
 }
 impl StoredRead for HugeKeyReader<'_> {
@@ -127,10 +130,10 @@ struct HugeKeyFile<T> {
 }
 impl<T: TreeReadServicePort> ScreenFile for HugeKeyFile<T> {
     type Reader<'r> = HugeKeyReader<'r>;
-    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+    fn tree(&self) -> &FileColumns {
         self.tree.as_ref()
     }
-    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> Presence {
+    fn intersects(&self, kinds: &KindsPresent) -> Presence {
         self.tree.intersects(kinds)
     }
     fn source(&self) -> ByteSlice<'_> {
@@ -152,8 +155,8 @@ impl<T: TreeReadServicePort> ScreenFile for HugeKeyFile<T> {
             words: ProjectionCoverage::Complete,
         }
     }
-    fn read_in_part(&self) -> std::borrow::Cow<'_, [Relation]> {
-        std::borrow::Cow::Borrowed(&[])
+    fn read_in_part(&self) -> Cow<'_, [Relation]> {
+        Cow::Borrowed(&[])
     }
     fn rows_known(&self, _relation: Relation) -> RowsKnown {
         if self.keys.is_empty() {
@@ -216,10 +219,7 @@ fn huge_fact_keys_fall_back_to_unconstrained_and_unknown_pattern_returns_may_hol
     let file = HugeKeyFile {
         tree: ryo_tree::factory::new(
             Off,
-            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
-                Off,
-                ryo_table::row_lookup::types::IndexSpare::default(),
-            )),
+            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
         )
         .empty(),
         keys: vec![u64::from(u32::MAX - 1_u32)],
@@ -233,7 +233,7 @@ fn huge_fact_keys_fall_back_to_unconstrained_and_unknown_pattern_returns_may_hol
     );
 
     // Huge key near u32::MAX must NOT allocate a 512 MB bitmask; must return Unconstrained.
-    let unfiltered = eval_fact_domain(
+    let unfiltered = service::eval_fact_domain(
         &program,
         &ScreenDomain::Fact {
             slot: FactSlot(0_usize),
@@ -243,7 +243,7 @@ fn huge_fact_keys_fall_back_to_unconstrained_and_unknown_pattern_returns_may_hol
         &mut eval,
     );
     assert!(matches!(unfiltered, DomainMemoAnswer::Unconstrained));
-    let filtered = eval_fact_domain(
+    let filtered = service::eval_fact_domain(
         &program,
         &ScreenDomain::Fact {
             slot: FactSlot(0_usize),
@@ -304,10 +304,7 @@ fn fact_column_index_returns_all_matching_positions_for_duplicate_values() {
     let file = HugeKeyFile {
         tree: ryo_tree::factory::new(
             Off,
-            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
-                Off,
-                ryo_table::row_lookup::types::IndexSpare::default(),
-            )),
+            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
         )
         .empty(),
         keys: vec![2_u64, 5_u64, 9_u64, 12_u64],
@@ -319,7 +316,7 @@ fn fact_column_index_returns_all_matching_positions_for_duplicate_values() {
         Count::from(2_usize),
         Count::from(1_usize),
     );
-    let answer = eval_fact_domain(
+    let answer = service::eval_fact_domain(
         &program,
         &ScreenDomain::Fact {
             slot: FactSlot(0_usize),
@@ -335,10 +332,7 @@ fn fact_column_index_returns_all_matching_positions_for_duplicate_values() {
         panic!("expected exact node mask for filtered fact domain");
     };
     let present: Vec<u32> = (0_u32..16_u32)
-        .filter(|&raw| {
-            mask.contains_position(Position::from(raw))
-                == crate::screen::concepts::witness_run::types::BitHit::Present
-        })
+        .filter(|&raw| mask.contains_position(Position::from(raw)) == BitHit::Present)
         .collect();
     assert_eq!(
         present,
@@ -355,10 +349,7 @@ fn check(service: &impl ProbeServicePort) {
     let file = HugeKeyFile {
         tree: ryo_tree::factory::new(
             Off,
-            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
-                Off,
-                ryo_table::row_lookup::types::IndexSpare::default(),
-            )),
+            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
         )
         .empty(),
         keys: vec![u64::from(u32::MAX - 1_u32)],
@@ -367,10 +358,10 @@ fn check(service: &impl ProbeServicePort) {
 
     let screens = Screens {
         program: WitnessProgram::empty(),
-        clauses: crate::screen::concepts::clauses::types::ClauseTable::default(),
+        clauses: ClauseTable::default(),
         asked_first: Box::new([]),
-        tree_needs: rustc_hash::FxHashMap::default(),
-        word_intern_bindings: rustc_hash::FxHashSet::default(),
+        tree_needs: FxHashMap::default(),
+        word_intern_bindings: FxHashSet::default(),
         requirement_programs: Count::from(0_usize),
     };
     let bindings = [

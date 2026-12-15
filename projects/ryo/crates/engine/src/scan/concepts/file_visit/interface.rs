@@ -1,20 +1,19 @@
 //! The `file_visit` contract.
+use super::types::{ScanScratchCore, SharedScan};
+use crate::scan::concepts::file_relations::interface::HostTables;
+use crate::scan::types::{FileLanguage, JobRules, ScanInputs};
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
+use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+use ryo_table::tables::types::WorkerShare;
+use ryo_tree::locate::interface::LocateServicePort;
 
 #[cfg(test)]
 use super::types::FrozenScan;
-use super::types::{ScanScratchCore, SharedScan};
-use crate::scan::{
-    concepts::file_relations::interface::HostTables,
-    types::{FileLanguage, JobRules, ScanInputs},
-};
-use ryo_table::{
-    pack_tables::interface::PackTablesServicePort as PackTables,
-    tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
-};
+
 /// Worker behavior supplied to the scan factory.
 pub(crate) trait FileVisitServicePort<St: StoreFactory>: Send + Sync {
     /// Locator chosen for all workers in this scan.
-    type Locate: ryo_tree::locate::interface::LocateServicePort;
+    type Locate: LocateServicePort;
     /// Runs owner-side call preparation across all `inputs.targets`, partitioned by load.
     #[cfg(test)]
     #[must_use = "Lend the returned FrozenScan to every worker opened for this call."]

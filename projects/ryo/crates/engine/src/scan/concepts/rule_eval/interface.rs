@@ -1,5 +1,4 @@
 //! A node execution bound to the current rule, file and worker.
-
 use super::types::{LentFile, LocalEmitRequest, MaterializedCut, NodeEvalContext};
 use crate::scan::concepts::answers::types::AnswerPlace;
 use crate::scan::concepts::fact_access::interface::FactAccess;
@@ -8,9 +7,12 @@ use crate::scan::concepts::outcomes::types::{PartialRead, RuleAnswer};
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::FileBytes;
 use ryo_operators::PlanNodeId;
-use ryo_table::{
-    table::types::ByteSpan, worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{TextBytes, TextLookup};
+use ryo_table::table::types::{ByteSpan, Position};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_read::types::FileColumns;
 
 /// Run one node while its worker buffers are exclusively borrowed.
 pub(crate) trait RuleEvalServicePort<S: Tables> {
@@ -32,21 +34,17 @@ pub(crate) trait RuleEvalServicePort<S: Tables> {
 /// constructible for every provider loan and locator the scan can encounter.
 pub(crate) trait NodeFactoryServicePort<S: Tables, I>: Sized {
     /// Syntax worker installed on the same runner that materializes deferred hits.
-    type Prefix: ryo_operators::prefix::interface::PrefixServicePort;
+    type Prefix: PrefixServicePort;
     /// Borrow this runner's selected syntax worker.
     fn prefix(&self) -> &Self::Prefix;
     /// Resolve a crossing key in this worker's dictionary.
-    fn find_word(
-        &self,
-        words: &ryo_symbols::intern::types::Dictionary,
-        key: ryo_symbols::lookup::types::TextBytes<'_>,
-    ) -> ryo_symbols::lookup::types::TextLookup;
+    fn find_word(&self, words: &Dictionary, key: TextBytes<'_>) -> TextLookup;
     /// Iterate direct and embedded children with this worker’s selected lookup.
     fn child_rows<'a>(
         &self,
-        tree: &'a ryo_tree::tree_read::types::FileColumns,
-        parent: ryo_table::table::types::Position,
-    ) -> impl Iterator<Item = ryo_table::table::types::Position> + 'a;
+        tree: &'a FileColumns,
+        parent: Position,
+    ) -> impl Iterator<Item = Position> + 'a;
     /// Execution specialized to this provider, locator and borrow window.
     type Worker<'a, 'f, F, Loc>: RuleEvalServicePort<S>
         + NodeWorkerServicePort<'a, 'f, Self, S, F, Loc, I>

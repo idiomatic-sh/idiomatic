@@ -1,21 +1,21 @@
 //! The `check` port's fake runs the port's contract.
-
 use super::super::super::interface::CheckOutboundPort as _;
-use super::super::contract::check;
-use super::{CheckFake, LocatePolicy, real_check_service};
+use super::super::contract;
+use super::{CheckFake, LocatePolicy};
 use ryo_ryoql::{
     Attribution, ByteOffset, Check as _, QueryOrigin, QueryRequest, QuerySourceId, QuerySpan,
     QueryTrace, QueryView, RyoQlQuery,
 };
+use std::panic::AssertUnwindSafe;
 
 #[test]
 fn passes_contract() {
-    check(&CheckFake::in_memory());
+    contract::check(&CheckFake::in_memory());
 }
 
 #[test]
 fn scripted_locate_honors_word_and_exhausted_check_panics() {
-    let checked = real_check_service()
+    let checked = super::real_check_service()
         .check(QueryRequest {
             text: RyoQlQuery::try_from(QueryView::from(
                 "let nodes = select id, kind from \"syntax-tree\";\nemit nodes subject id key(id);",
@@ -60,7 +60,7 @@ fn scripted_locate_honors_word_and_exhausted_check_panics() {
     );
 
     let exhausted =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        std::panic::catch_unwind(AssertUnwindSafe(|| {
             drop(fake.check(QueryRequest {
             text: RyoQlQuery::try_from(QueryView::from(
                 "let nodes = select id from \"syntax-tree\";\nemit nodes subject id key(id);",
@@ -79,7 +79,7 @@ fn scripted_locate_honors_word_and_exhausted_check_panics() {
         "exhausted CheckFake::scripted check panic must carry a message"
     );
 
-    let exhausted_summary = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let exhausted_summary = std::panic::catch_unwind(AssertUnwindSafe(|| {
         drop(fake.summary(&checked));
     }));
     let summary_payload =

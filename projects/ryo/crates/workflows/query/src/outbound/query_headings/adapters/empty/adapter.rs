@@ -1,5 +1,4 @@
 //! Fallback [`QueryHeadingsOutboundPort`] adapter verifying non-blank query text and returning empty headings.
-
 use crate::outbound::query_headings::errors::QueryHeadingsError;
 use crate::outbound::query_headings::interface::QueryHeadingsOutboundPort;
 use crate::outbound::query_headings::types::{
@@ -9,7 +8,7 @@ use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
 use ryo_ryoql::RyoQlQuery;
-use ryo_ryoql::ryo_ql_syntax::service::root;
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 
 /// Fallback [`QueryHeadingsOutboundPort`] adapter used when no external validator/planner edge is wired.
 #[derive(Debug)]
@@ -30,7 +29,7 @@ impl<I: Instruments> QueryHeadingsOutboundPort for QueryHeadingsEmptyAdapter<I> 
     fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
         let point = PointName::from(QueryHeadingsPoint::Resolve);
         let start = self.instruments.enter(point);
-        if <&str>::from(root(query)).trim().is_empty() {
+        if <&str>::from(ryo_ql_syntax::root(query)).trim().is_empty() {
             self.instruments
                 .outcome(point, OutcomeName::from(QueryHeadingsOutcome::Refused));
             self.instruments.leave(start, &[]);

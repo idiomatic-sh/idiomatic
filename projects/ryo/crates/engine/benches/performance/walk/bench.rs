@@ -1,12 +1,12 @@
 //! engine's walk workload.
-
-use crate::corpus::{FixtureFile, write_file_tree};
+use crate::corpus;
+use crate::corpus::FixtureFile;
 use crate::fake_store::{Store, TestTable};
 use instrumentation::{Instruments, Off};
 use ryo_engine::{
     BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, EnabledRule, EnabledRules,
     ExecutablePermission, FileBytes, FileLanguage, FileRead, FileRefusal, FileTablesRequest,
-    HostTables, ProjectFileRead, ProjectNotes, ProjectTables, RequestPlace, ScanFile,
+    HostTables, HostValue, ProjectFileRead, ProjectNotes, ProjectTables, RequestPlace, ScanFile,
     SelectionNumber, WitnessAvailability,
 };
 use ryo_language::connection::concepts::vocabulary::types::{
@@ -15,30 +15,28 @@ use ryo_language::connection::concepts::vocabulary::types::{
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Expansions, FactSource as _,
-    FileColumns, FileCompleteness, FilePath, FileProject, FileRelation, Fill, FillCompleteness,
-    FillItem, Fillers, FixedNames, Function, FunctionRow, KindBits, LanguageNaming, LanguageNumber,
-    ManifestName, ManifestText, NameText, NoteRequest, ObservedEntries, ObservedEntryState,
-    OptionalCapability, PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError,
-    ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse, Recognition, Relation,
-    RenderContext, RenderRequest, Resolved, RootPath, Rows, SourcePath, SourceWords, Symbol,
-    Symbols, SyntaxCompleteness, TableFill, TextBytes, TextCarriage, TokenLink, TokenLinkRow,
-    UnknownName, WalkError, WalkRequest, WalkVocabulary,
+    FileColumns, FileCompleteness, FileNotes, FilePath, FileProject, FileRelation, Fill,
+    FillCompleteness, FillDispatch, FillItem, Fillers, FixedNames, Function, FunctionRow, KindBits,
+    LanguageNaming, LanguageNumber, ManifestName, ManifestText, NameText, NamedFills,
+    NoSyntaxRenderer, NoteRequest, ObservedEntries, ObservedEntryState, OptionalCapability,
+    ParsedFile, ParsedVisitServicePort, PerFileSupport, PrimaryFileRole, ProjectEngine,
+    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse,
+    Recognition, Relation, RenderContext, RenderRequest, Resolved, RootPath, Rows, SourcePath,
+    SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill, TextBytes, TextCarriage,
+    TokenLink, TokenLinkRow, TreeRead, UnknownName, WalkError, WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{ColumnSet, FileBuffers, HostedNumber};
 use ryo_relations::cells::types::FileId;
 use ryo_replay::ReplayError;
 use ryo_symbols::intern::interface::InternServicePort as Words;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::{
-    table::{
-        errors::TableError,
-        schema::{ColumnNumber, Shape},
-        types::{ByteSpan, Count, Offset, Position},
-    },
-    worker_tables::interface::WorkerTablesServicePort as _,
-};
-
+use ryo_table::fill_writer::interface::FillWriterServicePort;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{ByteSpan, Count, Offset, Position};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::collections::HashMap;
+use std::iter::Empty;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -58,13 +56,9 @@ impl HostTables for EmptyHost {
     fn columns(
         &self,
         _: HostedNumber,
-    ) -> Result<
-        impl Iterator<Item = impl ExactSizeIterator<Item = ryo_engine::HostValue<'_>>>,
-        FileRefusal,
-    > {
-        Ok(std::iter::empty::<
-            std::iter::Empty<ryo_engine::HostValue<'_>>,
-        >())
+    ) -> Result<impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'_>>>, FileRefusal>
+    {
+        Ok(std::iter::empty::<Empty<HostValue<'_>>>())
     }
 }
 impl FileProject for EmptyHost {
@@ -110,8 +104,8 @@ impl ProjectEngine for EmptyHost {
     fn coverage(&self, _: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
-    fn per_file_support(&self) -> ryo_language::PerFileSupport {
-        ryo_language::PerFileSupport::Unsupported
+    fn per_file_support(&self) -> PerFileSupport {
+        PerFileSupport::Unsupported
     }
 
     fn per_file_relations(&self) -> &'static [Relation] {
@@ -242,7 +236,7 @@ pub(crate) fn fill_token_links(
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0)])));
     let mut sink = store.write_filled(shape);
     let _answer = source.fill(Relation::TokenLink, &demand, dict, &mut sink);
-    ryo_table::fill_writer::interface::FillWriterServicePort::filled(sink)
+    FillWriterServicePort::filled(sink)
         .map(|slot| store.bound(&slot))
         .map_err(|err| ReplayError::new(err.to_string()))
 }
@@ -275,7 +269,7 @@ pub(crate) fn fill_functions(
         },
         dict,
     );
-    ryo_table::fill_writer::interface::FillWriterServicePort::filled(sink)
+    FillWriterServicePort::filled(sink)
         .map(|slot| store.bound(&slot))
         .map_err(|err| ReplayError::new(err.to_string()))
 }
@@ -293,7 +287,7 @@ where
         &self.1
     }
     type File<'f> = WalkFile<'f>;
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(fill_only_bench_relations);
     fn function(
         &self,
@@ -302,7 +296,7 @@ where
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ryo_language::FillDispatch::filled(
+        FillDispatch::filled(
             &FunctionFill(self.instruments(), &self.2),
             file,
             words,
@@ -317,7 +311,7 @@ where
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
-        ryo_language::FillDispatch::filled(
+        FillDispatch::filled(
             &TokenLinkFill(self.instruments()),
             file,
             words,
@@ -341,14 +335,14 @@ where
     fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes() -> FileNotes<Self> {
+        FileNotes::Absent
     }
     fn spells(&self, kind: KindBits) -> TextCarriage {
         if u16::from(kind) == 0 {
@@ -384,11 +378,8 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 
 impl<I: Instruments, D: Words<Instruments = I>> WalkProviderServicePort for ScanWalk<I, D> {
     type Scratch = ();
-    type UseCase<
-        'a,
-        Tree: ryo_language::TreeRead,
-        V: ryo_language::ParsedVisitServicePort<Self> + 'a,
-    > = WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
     const KIND_COUNT: Count = Count(512_usize);
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -422,8 +413,8 @@ impl<I: Instruments, D: Words<Instruments = I>> WalkProviderServicePort for Scan
 impl<
     I: Instruments,
     D: Words<Instruments = I>,
-    Tree: ryo_language::TreeRead,
-    V: ryo_language::ParsedVisitServicePort<ScanWalk<I, D>>,
+    Tree: TreeRead,
+    V: ParsedVisitServicePort<ScanWalk<I, D>>,
 > WalkUseCase for WalkUseCaseImpl<(&ScanWalk<I, D>, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -431,11 +422,11 @@ impl<
         let Some(rec) = provider.0.get(&u32::from(request.file)) else {
             return Err(WalkError::Unsupported);
         };
-        write_file_tree(*tree, &rec.events);
+        corpus::write_file_tree(*tree, &rec.events);
         let finished = tree.finished().as_ref();
         let raw_bytes: &[u8] = request.source.into();
         let mut state = WalkFile(request.file, &rec.links, Some(finished), raw_bytes);
-        visit.visit(ryo_language::ParsedFile {
+        visit.visit(ParsedFile {
             tree: finished,
             request,
             model: &mut state,

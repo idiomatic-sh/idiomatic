@@ -1,5 +1,4 @@
 //! Tests for `CostService` witness test ordering and family classification.
-
 use super::interface::CostServicePort;
 use crate::screen::concepts::compact;
 use crate::screen::concepts::compact::interface::CompactServicePort;
@@ -9,9 +8,11 @@ use crate::screen::concepts::compile::types::{
 };
 use crate::screen::concepts::cost::types::WitnessFamily;
 use instrumentation::Off;
-use ryo_relations::{CatalogService, catalog::interface::Catalog as _};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::Catalog as _;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::{KindBits, Presence};
+use std::sync::Mutex;
 
 #[test]
 fn domain_and_need_families_classify_shape_and_logic() {
@@ -34,7 +35,7 @@ fn domain_and_need_families_classify_shape_and_logic() {
 }
 
 /// Capture the scheduled costs before compaction, without modifying the program.
-struct Capture<'a>(&'a std::sync::Mutex<Vec<Count>>);
+struct Capture<'a>(&'a Mutex<Vec<Count>>);
 impl CompactServicePort for Capture<'_> {
     fn compact(&self, program: &mut WitnessProgram, costs: &[Count]) {
         assert_eq!(program.needs.len(), costs.len());
@@ -47,7 +48,7 @@ impl CompactServicePort for Capture<'_> {
 
 #[test]
 fn replacement_compactor_receives_one_cost_per_need_and_zero_for_unreachable() {
-    let costs = std::sync::Mutex::new(Vec::new());
+    let costs = Mutex::new(Vec::new());
     let service = super::factory::new(
         Capture(&costs),
         |family| {

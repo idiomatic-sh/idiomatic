@@ -1,8 +1,7 @@
 //! Contract and instrumentation proofs for `QueryHeadingsEmptyAdapter`.
-
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
-use crate::outbound::query_headings::factory::empty as empty_factory;
-use crate::outbound::query_headings::fixtures::contract::check;
+use crate::outbound::query_headings::factory as query_headings_factory;
+use crate::outbound::query_headings::fixtures::contract;
 use crate::outbound::query_headings::interface::QueryHeadingsOutboundPort as _;
 use crate::outbound::query_headings::types::QueryHeadingsPoint;
 use instrumentation::PointName;
@@ -12,10 +11,10 @@ use ryo_ryoql::{QueryView, RyoQlQuery};
 #[test]
 fn passes_contract_and_records_resolve_point() {
     let adapter = super::factory::new(NoopInstruments);
-    check(&adapter);
+    contract::check(&adapter);
 
-    let built = empty_factory(NoopInstruments);
-    check(&built);
+    let built = query_headings_factory::empty(NoopInstruments);
+    contract::check(&built);
 
     let recorder = Recorder::default();
     let metered = super::factory::new(recorder.clone());

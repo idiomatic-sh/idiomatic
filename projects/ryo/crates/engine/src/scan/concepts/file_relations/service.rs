@@ -2,54 +2,50 @@
 
 //! Catalog snapshot capture, word-translation caching, column extent checks, engine relation
 //! filling, host table loading, and named relation reads.
-
 use super::interface::HostTables;
 use super::types::{
     CatalogFillMeta, CatalogRelationInfo, CatalogSnapshot, EngineFillRequest, EngineFillResult,
-    EngineRelationKind, ExtentBounds, FillWordState, GroupTableCopy, NamedEntry, NamedReadBuffers,
-    NamedReadContext, NamedReadResult, PackedHostTable, WordTranslationCache,
+    EngineRelationKind, ExtentBounds, FillWordState, GroupTableCopy, HostValue, NamedEntry,
+    NamedReadBuffers, NamedReadContext, NamedReadResult, PackedHostTable, WordTranslationCache,
 };
 use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::constants::{FILE_COLUMN_NAME, NULL_WORD, WRONG_NAMED_TABLE_COUNT};
 use crate::scan::errors::{FileRefusal, PartialCause, ProviderFault};
-use crate::scan::types::{ExecutablePermission, FileBytes, FileRead, HostSource, InputReadFailure};
+use crate::scan::types::{
+    ExecutablePermission, FileBytes, FileRead, HostSource, InputReadFailure, ScanPoint,
+};
+use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_language::{FileRelation, FileRows, NamedRequest};
-use ryo_operators::FileBuffers;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_relations::{
-    catalog::{
-        interface::{Catalog, RelationsItem as _},
-        types::{
-            Expansions, FactForm, FilesystemExecutable, FilesystemFile, FilesystemLine,
-            FilesystemLineCount, FilesystemReadFailure, NameRef, NodeExtent, Relation, RowScope,
-            TreeReading,
-        },
-    },
-    cells::types::NodeId,
-    description::types::RelationName,
-    row_writer::types::Missing,
+use ryo_operators::{FileBuffers, OperatorFault};
+use ryo_relations::catalog::interface::{Catalog, RelationsItem as _};
+use ryo_relations::catalog::types::{
+    Expansions, FactForm, FilesystemExecutable, FilesystemFile, FilesystemLine,
+    FilesystemLineCount, FilesystemReadFailure, NameRef, NodeExtent, Relation, RelationLookup,
+    RowScope, TreeReading,
 };
-use ryo_symbols::{
-    intern::types::Dictionary,
-    lookup::types::{BodyMatch, TextBytes, TextId},
+use ryo_relations::cells::types::NodeId;
+use ryo_relations::description::types::RelationName;
+use ryo_relations::row_writer::types::Missing;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{BodyMatch, TextBytes, TextCount, TextId};
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::fill_writer::interface::FillWriterServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    ByteSpan, CellKind, CellWord, ColumnName, Count, Half, PackedColumn, ReservedWords, RowCount,
+    RowNumber, ShapeColumn, WordMap, WordRenumbering,
 };
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{
-            CellKind, CellWord, ColumnName, Count, Half, PackedColumn, ReservedWords, RowCount,
-            RowNumber, ShapeColumn, WordMap, WordRenumbering,
-        },
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
-    table_write::interface::TableWriteServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_table::table_fill::interface::TableFillServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::collections::BTreeMap;
 
 /// Classifies an engine filesystem relation from its typed catalog item and column kinds
@@ -269,9 +265,8 @@ where
     let elem_limit = u64::try_from(usize::from(bounds.elements)).unwrap_or(u64::MAX);
     let byte_limit = u64::try_from(usize::from(bounds.bytes)).unwrap_or(u64::MAX);
     let diag_base = u64::from(u32::from(NodeId::DIAGNOSTIC_BASE));
-    let absent_span = (u64::from(u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.start))
-        << 32_u32)
-        | u64::from(u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.end));
+    let absent_span = (u64::from(u32::from(ByteSpan::NO_SPAN.start)) << 32_u32)
+        | u64::from(u32::from(ByteSpan::NO_SPAN.end));
     let col_str: &str = col_name.into();
     let cursor = reader.column(column);
     match kind {
@@ -371,7 +366,7 @@ pub(crate) struct ScanCatalog<Cat, I> {
 impl<Cat, I> ScanCatalog<Cat, I>
 where
     Cat: Catalog,
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Bind the catalog and recorder at scan construction.
     pub(crate) const fn new(catalog: Cat, instruments: I) -> Self {
@@ -384,16 +379,13 @@ where
     /// Capture relation metadata once for all workers in a scan.
     pub(crate) fn capture(&self) -> CatalogSnapshot {
         self.instruments
-            .measure(crate::scan::types::ScanPoint::ShareCatalog.into(), || {
+            .measure(ScanPoint::ShareCatalog.into(), || {
                 CatalogSnapshot::capture(&self.catalog)
             })
     }
 
     /// Resolve a project relation in the same catalog as the snapshot.
-    pub(crate) fn relation_named(
-        &self,
-        name: NameRef<'_>,
-    ) -> ryo_relations::catalog::types::RelationLookup {
+    pub(crate) fn relation_named(&self, name: NameRef<'_>) -> RelationLookup {
         self.catalog.relation_named(name)
     }
 }
@@ -401,16 +393,16 @@ where
 /// Translate host values using only the selected dictionary operations.
 #[derive(Debug)]
 pub(crate) struct HostWords<D>(pub(crate) D);
-impl<D: ryo_symbols::intern::interface::InternServicePort> HostWords<D> {
+impl<D: InternServicePort> HostWords<D> {
     /// Fill the selected host columns with this worker's dictionary numbering.
     pub(crate) fn fill_host<'a>(
         &self,
         columns: Result<
-            impl Iterator<Item = impl ExactSizeIterator<Item = super::types::HostValue<'a>>>,
+            impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'a>>>,
             FileRefusal,
         >,
         words: &mut Dictionary,
-        fill: &mut impl ryo_table::table_fill::interface::TableFillServicePort,
+        fill: &mut impl TableFillServicePort,
     ) -> Result<(), FileRefusal> {
         for column in columns? {
             let mut cells = fill.take();
@@ -418,8 +410,8 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> HostWords<D> {
             cells.reserve(column.len());
             for value in column {
                 cells.push(match value {
-                    super::types::HostValue::Word(word) => word,
-                    super::types::HostValue::Text(text) => {
+                    HostValue::Word(word) => word,
+                    HostValue::Text(text) => {
                         CellWord::from(u64::from(u32::from(self.0.intern(words, text))))
                     }
                 });
@@ -440,11 +432,7 @@ pub(crate) struct RelationWords<D, Tab> {
     /// Translate host cells with the selected dictionary.
     hosts: HostWords<D>,
 }
-impl<
-    D: ryo_symbols::intern::interface::InternServicePort,
-    Tab: ryo_table::table::interface::TableServicePort,
-> RelationWords<D, Tab>
-{
+impl<D: InternServicePort, Tab: TableServicePort> RelationWords<D, Tab> {
     /// Materializes and packs each unique [`HostSource`] in `referenced` once into sendable
     /// `S::Packed` tables, interning text into `words` so every worker shares exact `TextId`s and
     /// cell buffers without repeating `HostTables::columns`.
@@ -472,8 +460,11 @@ impl<
                     Some(shape) => {
                         let prepared = store.prepare(shape);
                         let mut filler = store.write_filled(&prepared);
-                        match self.hosts.fill_host(host.columns(source.table), words, &mut filler) {
-                            Ok(()) => match ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler) {
+                        match self
+                            .hosts
+                            .fill_host(host.columns(source.table), words, &mut filler)
+                        {
+                            Ok(()) => match FillWriterServicePort::filled(filler) {
                                 Ok(validated) => {
                                     let table = store.bound(&validated);
                                     let width = Shape::as_ref(shape).len();
@@ -493,13 +484,9 @@ impl<
                             Err(refusal) => Err(refusal),
                         }
                     }
-                    None => Err(FileRefusal::Operator(
-                        ryo_operators::OperatorFault::MissingInput,
-                    )),
+                    None => Err(FileRefusal::Operator(OperatorFault::MissingInput)),
                 },
-                None => Err(FileRefusal::Operator(
-                    ryo_operators::OperatorFault::MissingInput,
-                )),
+                None => Err(FileRefusal::Operator(OperatorFault::MissingInput)),
             };
             let _old = results.insert(source, result);
         }
@@ -536,22 +523,16 @@ impl<
                             .hosts
                             .fill_host(host.columns(source.table), words, &mut filler)
                         {
-                            Ok(()) => match ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler) {
-                                Ok(validated) => {
-                                    Ok(buffers.as_ref().bound(&validated))
-                                }
+                            Ok(()) => match FillWriterServicePort::filled(filler) {
+                                Ok(validated) => Ok(buffers.as_ref().bound(&validated)),
                                 Err(table_err) => Err(FileRefusal::Table(table_err)),
                             },
                             Err(refusal) => Err(refusal),
                         }
                     }
-                    None => Err(FileRefusal::Operator(
-                        ryo_operators::OperatorFault::MissingInput,
-                    )),
+                    None => Err(FileRefusal::Operator(OperatorFault::MissingInput)),
                 },
-                None => Err(FileRefusal::Operator(
-                    ryo_operators::OperatorFault::MissingInput,
-                )),
+                None => Err(FileRefusal::Operator(OperatorFault::MissingInput)),
             };
             let _old = results.insert(source, result);
         }
@@ -575,7 +556,7 @@ impl<
         reserved: &ReservedWords,
     ) -> WordMap {
         let base = file_dict.as_ref();
-        let base_len = u64::from(ryo_symbols::lookup::types::TextCount::from(base));
+        let base_len = u64::from(TextCount::from(base));
         let same_base = match &cache.base_snapshot {
             Some(prev) => BodyMatch::from((prev, base)) == BodyMatch::Shared,
             None => false,
@@ -595,7 +576,7 @@ impl<
             cache.base_snapshot = Some(base.clone());
             cache.own_words.clear();
         }
-        let end = u64::from(ryo_symbols::lookup::types::TextCount::from(file_dict));
+        let end = u64::from(TextCount::from(file_dict));
         let next_start = base_len.saturating_add(u64::try_from(cache.own_words.len()).unwrap_or(0));
         if end > next_start {
             for offset in next_start..end {
@@ -907,8 +888,8 @@ impl<
         S: Tables,
     {
         let buffers = &mut *state.buffers;
-        let validated = ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler)
-            .map_err(|table_err| FileRefusal::Fill {
+        let validated =
+            FillWriterServicePort::filled(filler).map_err(|table_err| FileRefusal::Fill {
                 relation: rel_name.clone(),
                 error: table_err,
             })?;

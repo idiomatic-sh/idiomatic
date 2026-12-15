@@ -1,10 +1,9 @@
 //! Contract, bounded-buffer, and formatter proofs for `SessionReportCheckSessionLineAdapter`.
-
 use super::connection::CheckSessionLineConnection;
 use super::constants::TALLY_BUFFER;
 use super::types::TallyBuffer;
-use crate::outbound::session_report::factory::check_session_line as check_session_line_factory;
-use crate::outbound::session_report::fixtures::contract::check;
+use crate::outbound::session_report::factory as session_report_factory;
+use crate::outbound::session_report::fixtures::contract;
 use crate::outbound::session_report::fixtures::fake::NoopInstruments;
 use crate::outbound::session_report::interface::SessionReportOutboundPort as _;
 use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
@@ -16,11 +15,11 @@ use std::collections::BTreeMap;
 fn passes_contract() {
     let conn = CheckSessionLineConnection::new();
     let adapter = super::factory::new(conn, NoopInstruments);
-    check(&adapter);
+    contract::check(&adapter);
 
     let factory_conn = CheckSessionLineConnection::new();
-    let via_factory = check_session_line_factory(factory_conn, NoopInstruments);
-    check(&via_factory);
+    let via_factory = session_report_factory::check_session_line(factory_conn, NoopInstruments);
+    contract::check(&via_factory);
 }
 
 #[test]

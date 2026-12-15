@@ -1,24 +1,15 @@
 //! Concrete `CrossFileService<E>` implementation and its `CrossFileEnv` collaborator environment.
-
-use super::concepts::population::service::ProjectPopulation;
-use crate::cross_file::concepts::carry::interface::CarryServicePort;
-use crate::cross_file::concepts::evaluate::interface::EvaluateServicePort;
-use crate::cross_file::concepts::framing::interface::FramingServicePort;
-use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
-use crate::cross_file::concepts::project_collect::interface::ProjectCollectServicePort;
-
-use super::concepts::carry::types::Handover;
-
+use super::concepts::carry::types::{Handover, TransferVocabulary};
 use super::concepts::framing::types::{RequestIndex, ShardData};
 use super::concepts::joined::types::JoinedHandovers;
-
 use super::concepts::missing::interface::MissingContribution;
 use super::concepts::population::interface::PopulationServicePort;
+use super::concepts::population::service::ProjectPopulation;
 use super::concepts::population::types::{
     ClosedPopulations, CollectedPopulation, CollectedRequests, InventoryInputsDigest,
     ProjectPopulationSlot,
 };
-use super::concepts::project_collect::service::check_observation_freshness;
+use super::concepts::project_collect::service as project_collect;
 use super::concepts::project_collect::types::{
     ClosedCollectRequest, DigestState, ObservationFreshness,
 };
@@ -26,29 +17,39 @@ use super::concepts::source_read::interface::CrossFileSource;
 use super::concepts::spread::interface::CrossFileSpread;
 use super::concepts::spread::types::CrossFileJobs;
 use super::errors::CrossFileError;
-use super::interface::CrossFileServicePort;
-use super::interface::RuleBudgetServicePort;
+use super::interface::{CrossFileServicePort, RuleBudgetServicePort};
 use super::types::{
-    CrossFileAnswers, CrossFileCount, CrossFilePoint, CrossFileRun, Handovers, ProjectAuthority,
-    ProjectInputs, RequestDependencies, RequestUnread,
+    CrossFileAnswers, CrossFileCount, CrossFilePoint, CrossFileRun, CrossFileWorkers, Handovers,
+    ProjectAuthority, ProjectInputs, RequestDependencies, RequestUnread,
 };
+use crate::cross_file::concepts::carry::interface::CarryServicePort;
+use crate::cross_file::concepts::evaluate::interface::EvaluateServicePort;
+use crate::cross_file::concepts::framing::interface::FramingServicePort;
+use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
+use crate::cross_file::concepts::project_collect::interface::ProjectCollectServicePort;
+use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::outcomes::types::RuleAnswer;
-use core::fmt;
+use crate::scan::interface::CrossFileSink;
+use crate::scan::types::RequestPlace;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::{FileProject, LanguagePort, SymbolTable};
 use ryo_operators::{OperatorCatalog, RuleOrdinal, Run};
 use ryo_programs::Programs;
 use ryo_relations::catalog::interface::Catalog;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{
-    pack_tables::interface::PackTablesServicePort as PackTables,
-    stored_read::interface::StoredReadServicePort as _,
-    table::types::Count,
-    tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::form::interface::ProjectRows;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::types::Count;
+use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::locate::interface::LocateServicePort as Locate;
+use ryo_tree::trees::interface::TreesServicePort;
 use std::sync::Arc;
 
 /// Collaborator environment injected into [`CrossFileService`].
@@ -56,9 +57,9 @@ pub trait CrossFileEnv: Send + Sync {
     /// Static linked-language port used for pre-file and closed project reads.
     type Language: LanguagePort<Instruments = Self::Instruments>;
     /// Creates the dictionaries used by workers and the coordinator.
-    type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
+    type Dictionaries: InternServicePort<Instruments = Self::Instruments>;
     /// Creates the empty semantic tree required by cross-file evaluation.
-    type Trees: ryo_tree::trees::interface::TreesServicePort;
+    type Trees: TreesServicePort;
     /// Table store factory creating one worker store per shard.
     type Stores: StoreFactory + Send + Sync;
     /// Host table supplier fixed by the composing edge.
@@ -70,7 +71,7 @@ pub trait CrossFileEnv: Send + Sync {
     /// Language symbol table reader for decoding language symbols during project reads.
     type Symbols: SymbolTable + Send + Sync;
     /// Selected projector for live typed project batches.
-    type Projector: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone;
+    type Projector: ProjectRows + Send + Sync + Clone;
     /// Operator graph evaluator.
     type Run: Run<<Self::Stores as StoreFactory>::Store> + Send + Sync;
     /// Template line/column locator cloned per file on each shard.
@@ -108,11 +109,11 @@ where
     pub missing: E::Missing,
 }
 
-impl<E, Population> fmt::Debug for CrossFileParts<E, Population>
+impl<E, Population> Debug for CrossFileParts<E, Population>
 where
     E: CrossFileEnv,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(CrossFileParts))
             .finish_non_exhaustive()
     }
@@ -162,7 +163,7 @@ where
     instruments: E::Instruments,
 }
 
-impl<E, Population, Transfer, Collect, Frame, Shard, Readers> fmt::Debug
+impl<E, Population, Transfer, Collect, Frame, Shard, Readers> Debug
     for CrossFileService<E, Population, Transfer, Collect, Frame, Shard, Readers>
 where
     E: CrossFileEnv,
@@ -175,7 +176,7 @@ where
     Shard: EvaluateServicePort<E::Stores, E::Locate, E::Instruments>,
     Readers: LastReaderServicePort,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(CrossFileService))
             .finish_non_exhaustive()
     }
@@ -249,7 +250,7 @@ struct CoalescedCollectionGroup {
     /// Indices into `run.requests` belonging to this group.
     members: Vec<RequestIndex>,
     /// Sorted deduplicated union of wanted project relations across [`Self::members`].
-    union_wanted: Vec<ryo_relations::catalog::types::Relation>,
+    union_wanted: Vec<Relation>,
 }
 
 /// Mutable accumulators populated while resolving coalesced closed-project populations.
@@ -286,7 +287,7 @@ where
     fn record_member(
         &mut self,
         req_idx: RequestIndex,
-        req_place: crate::scan::types::RequestPlace,
+        req_place: RequestPlace,
         slot: Count,
         pop: &CollectedPopulation<P>,
     ) {
@@ -319,7 +320,7 @@ where
     /// Active cross-file run holding requests.
     run: &'a CrossFileRun<'a, H, O>,
     /// Per-request sorted wanted relation lists.
-    per_req_wanted: &'a [Vec<ryo_relations::catalog::types::Relation>],
+    per_req_wanted: &'a [Vec<Relation>],
     /// Coordinator store used for packing newly collected project relations.
     coord_store: &'a mut S,
     /// Coordinator-joined handovers supplying per-file notes and manifests.
@@ -347,13 +348,13 @@ where
     pub(super) fn new(
         stores: Arc<E::Stores>,
         population: Population,
-        super::types::CrossFileWorkers {
+        CrossFileWorkers {
             carry,
             project_collect,
             framing,
             evaluate,
             last_reader,
-        }: super::types::CrossFileWorkers<Transfer, Collect, Frame, Shard, Readers>,
+        }: CrossFileWorkers<Transfer, Collect, Frame, Shard, Readers>,
         dictionaries: E::Dictionaries,
         spread: E::Spread,
         instruments: E::Instruments,
@@ -424,7 +425,7 @@ where
                                 .requests
                                 .get(member_idx.0)
                                 .is_some_and(|member_req| {
-                                    check_observation_freshness(
+                                    project_collect::check_observation_freshness(
                                         member_req.inputs.observe,
                                         &pop.observed,
                                     ) == ObservationFreshness::Fresh
@@ -509,7 +510,7 @@ where
     where
         O: FileProject,
     {
-        let mut per_req_wanted: Vec<Vec<ryo_relations::catalog::types::Relation>> = Vec::new();
+        let mut per_req_wanted: Vec<Vec<Relation>> = Vec::new();
         let mut groups: Vec<CoalescedCollectionGroup> = Vec::new();
         for (req_idx, req) in run.requests.iter().enumerate() {
             let mut wanted = Vec::new();
@@ -626,9 +627,9 @@ where
 
     fn handover(
         &self,
-        prefix: &ryo_symbols::lookup::types::FrozenDictionary,
-        absent: crate::scan::concepts::answers::types::AbsentWord,
-        vocabularies: &[super::concepts::carry::types::TransferVocabulary<'_>],
+        prefix: &FrozenDictionary,
+        absent: AbsentWord,
+        vocabularies: &[TransferVocabulary<'_>],
     ) -> Handover<Self::Store> {
         Handover::new(prefix, absent, vocabularies, &self.dictionaries)
     }
@@ -637,7 +638,7 @@ where
     fn file<'a>(
         &'a self,
         handover: &'a mut Handover<Self::Store>,
-    ) -> impl crate::scan::interface::CrossFileSink<Self::Store, Self::Instruments> + 'a {
+    ) -> impl CrossFileSink<Self::Store, Self::Instruments> + 'a {
         self.carry.file(handover)
     }
 
@@ -682,8 +683,7 @@ where
         let share_start = self.instruments.enter(CrossFilePoint::Share.into());
         let shared_words = self.dictionaries.freeze(std::mem::replace(
             &mut joined.words,
-            self.dictionaries
-                .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
+            self.dictionaries.layer(&FrozenDictionary::default()),
         ));
         self.instruments.leave(share_start, &[]);
 

@@ -1,18 +1,18 @@
 //! Primary per-file scanning contract and its directly named handle traits.
-
 use super::concepts::crossing_origins::interface::ProjectTables;
 use super::concepts::crossing_origins::types::{CarrySource, CarryTable, CutFrontier};
 use super::concepts::file_relations::interface::HostTables;
 use super::concepts::outcomes::types::{BindingPlace, FileAnswers, OpenCounters, ScanResult};
 use super::types::{JobRules, RequestPlace, ScanFile, ScanInputs};
+#[cfg(test)]
+use crate::FileLanguage;
 use instrumentation::Instruments;
 use ryo_language::{Bytes, FileProject, LanguageNumber, ManifestText};
 use ryo_operators::FileBuffers;
 use ryo_relations::cells::types::FileId;
-use ryo_table::{
-    table::errors::TableError, tables::types::WorkerShare,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_table::table::errors::TableError;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Scans one file version so a request's rules run over each file once and hand answers up once.
 pub trait ScanServicePort: ScanWorkers + Send + Sync {
@@ -68,7 +68,7 @@ pub trait ScanWorkers {
 pub trait WorkerState {
     /// Inspect the open groups only in unit tests, failing if the core is still on loan.
     #[cfg(test)]
-    fn opened_languages(&self) -> Vec<crate::FileLanguage>;
+    fn opened_languages(&self) -> Vec<FileLanguage>;
 
     /// Returns preparation counters observed once after worker open.
     fn open_counters(&self) -> OpenCounters;

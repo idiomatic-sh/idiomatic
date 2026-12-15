@@ -1,20 +1,23 @@
 //! Primary cross-file evaluation contract (`CrossFileServicePort`).
-
-use super::concepts::carry::types::Handover;
+use super::concepts::carry::types::{Handover, TransferVocabulary};
 use super::concepts::population::service::ProjectPopulation;
 use super::concepts::population::types::ClosedPopulations;
 use super::concepts::source_read::interface::CrossFileSource;
 use super::errors::CrossFileError;
 use super::types::{BudgetCheck, CrossFileAnswers, CrossFileRun, Handovers, ProjectInputs};
+use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::file_relations::interface::HostTables;
+use crate::scan::interface::CrossFileSink;
 use instrumentation::Instruments;
 use ryo_language::{FileProject, SymbolTable, ToolMessage};
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
-use ryo_table::{
-    pack_tables::interface::PackTablesServicePort as PackTables,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_relations::form::interface::ProjectRows;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
+use ryo_table::tables::interface::TablesServicePort;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Per-file population bound to the services selected for one cross-file coordinator.
 type PopulationFor<C> = ProjectPopulation<
@@ -31,17 +34,17 @@ pub trait CrossFileServicePort: Send + Sync {
     /// Worker table store fixed by the injected factory.
     type Store: Tables;
     /// Shared factory for borrowing packed populations on any worker.
-    type Stores: ryo_table::tables::interface::TablesServicePort<Store = Self::Store> + Send + Sync;
+    type Stores: TablesServicePort<Store = Self::Store> + Send + Sync;
     /// Host table provider fixed by the composing edge.
     type Host: HostTables;
     /// Measuring adapter retained by owned per-file project populations.
     type Instruments: Instruments;
     /// Project population word operations.
-    type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
+    type Dictionaries: InternServicePort<Instruments = Self::Instruments>;
     /// Language symbol table reader retained by owned per-file project populations.
     type Symbols: SymbolTable + Send + Sync;
     /// Selected projector for live typed project batches.
-    type Projector: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone;
+    type Projector: ProjectRows + Send + Sync + Clone;
 
     /// Builds an owned per-file project population for `selected` rules before files are scanned.
     fn project_population<O>(
@@ -56,16 +59,16 @@ pub trait CrossFileServicePort: Send + Sync {
     /// Opens one worker handover with the injected dictionary factory.
     fn handover(
         &self,
-        prefix: &ryo_symbols::lookup::types::FrozenDictionary,
-        absent: crate::scan::concepts::answers::types::AbsentWord,
-        vocabularies: &[super::concepts::carry::types::TransferVocabulary<'_>],
+        prefix: &FrozenDictionary,
+        absent: AbsentWord,
+        vocabularies: &[TransferVocabulary<'_>],
     ) -> Handover<Self::Store>;
 
     /// Open the worker's per-file intake and borrow its handover until the sink drops.
     fn file<'a>(
         &'a self,
         handover: &'a mut Handover<Self::Store>,
-    ) -> impl crate::scan::interface::CrossFileSink<Self::Store, Self::Instruments> + 'a;
+    ) -> impl CrossFileSink<Self::Store, Self::Instruments> + 'a;
 
     /// Finalizes one shard's transfer dictionary suffix after all file sink borrows have ended.
     fn receive(&self, handover: &mut Handover<Self::Store>);

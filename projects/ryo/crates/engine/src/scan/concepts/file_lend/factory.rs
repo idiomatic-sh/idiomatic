@@ -1,12 +1,15 @@
 //! Construct the component behind its contract.
-use super::{interface::FileLendServicePort, service::FileLendService};
-use crate::scan::concepts::{
-    rule_eval::interface::NodeFactoryServicePort,
-    screening_pass::interface::ScreeningPassServicePort,
-};
+use super::interface::FileLendServicePort;
+use super::service::FileLendService;
+use crate::scan::concepts::evaluation::service::EvaluationService;
+use crate::scan::concepts::rule_eval::interface::NodeFactoryServicePort;
+use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use instrumentation::Instruments;
 use ryo_language::SymbolTable;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::table::interface::TableServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 
 /// Retain the caller-selected screening pass, operator evaluator and symbols.
 pub(crate) fn new<S, Pass, Nodes, Sym, I, D, Tab, Lookup>(
@@ -24,11 +27,11 @@ where
     Sym: SymbolTable + Send + Sync,
     S: Tables,
     I: Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    Tab: ryo_table::table::interface::TableServicePort,
-    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
 {
-    let eval = crate::scan::concepts::evaluation::service::EvaluationService::new(
+    let eval = EvaluationService::new(
         pass,
         nodes,
         dictionaries,

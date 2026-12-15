@@ -1,15 +1,12 @@
 //! Contract and forwarding proofs for the bound adapter.
-
 use crate::outbound::check::fixtures::fake::NoopInstruments;
-use crate::outbound::judge::fixtures::contract::check as check_contract;
-use crate::outbound::judge::fixtures::fake::{real_judge, sample_checked_query};
+use crate::outbound::judge::fixtures::{contract, fake};
 use crate::outbound::judge::interface::JudgeOutboundPort as _;
 use ryo_operators::{OperatorFault, StepCount, StepNumber};
-use ryo_plan::{
-    lower::errors::PlanError,
-    lower::types::{JudgedQuery, PlanLoweringError, UnknownKind},
-};
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::types::{JudgedQuery, PlanLoweringError, UnknownKind};
 use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
+use ryo_replay::PointProbe;
 use ryo_ryoql::{
     Attribution, ByteOffset, CheckError, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace,
     QueryView, RefusalMessage,
@@ -20,10 +17,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 #[test]
 fn passes_contract() {
-    let adapter = super::factory::new(real_judge(), NoopInstruments);
-    check_contract(&adapter);
-    let built = crate::outbound::judge::adapters::plan::factory::new(real_judge(), NoopInstruments);
-    check_contract(&built);
+    let adapter = super::factory::new(fake::real_judge(), NoopInstruments);
+    contract::check(&adapter);
+    let built =
+        crate::outbound::judge::adapters::plan::factory::new(fake::real_judge(), NoopInstruments);
+    contract::check(&built);
 }
 
 fn demo_kinds() -> KindVocabularies {
@@ -47,7 +45,7 @@ fn refusal() -> CheckError {
 
 #[test]
 fn judge_adapter_forwards_verdict() {
-    let checked = sample_checked_query();
+    let checked = fake::sample_checked_query();
     let kinds = demo_kinds();
 
     let typed_refusal = refusal();
@@ -62,7 +60,7 @@ fn judge_adapter_forwards_verdict() {
     });
 
     let observed = Arc::new(Mutex::new(Vec::new()));
-    let point = ryo_replay::PointProbe::new("validate.judge.plan");
+    let point = PointProbe::new("validate.judge.plan");
     let answers = Mutex::new(VecDeque::from([
         Ok(JudgedQuery {
             steps: StepCount::from(2_u64),

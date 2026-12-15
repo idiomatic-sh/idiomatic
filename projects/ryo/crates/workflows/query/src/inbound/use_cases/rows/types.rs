@@ -1,5 +1,4 @@
 //! Plain data types and closed instrumentation vocabulary for the `rows` use case.
-
 use super::constants::{
     COUNT_QUERIES_IN, COUNT_ROWS_OUT, OUTCOME_OK, OUTCOME_REFUSED, POINT_ROWS, POINT_ROWS_MEMORY,
     POINT_ROWS_REPORT, POINT_ROWS_REQUEST, RULE_ID_SEPARATOR,
@@ -13,11 +12,8 @@ use crate::{
     PathGlobsOutboundPort, QueryHeadingsOutboundPort, RefusalOutboundPort, RequestHosts,
     SchedulerOutboundPort, SessionReportOutboundPort,
 };
-use core::fmt;
-use instrumentation::Instruments;
-use instrumentation::{
-    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
-};
+use core::fmt::{Debug, Display, Formatter, Result as FmtResult};
+use instrumentation::{CountName, Instruments, OutcomeName, PointName};
 use ryo_engine::{CrossFileServicePort, ProjectPopulation, ScanServicePort};
 use ryo_language::LanguagePort;
 use ryo_plan::lower::types::RuleId;
@@ -75,8 +71,8 @@ pub(super) struct PlannedRowsRequest {
 /// Formats rule identifiers separated by [`RULE_ID_SEPARATOR`] directly into a formatter.
 pub(super) struct RuleIdList<'a>(pub(super) &'a [RuleId]);
 
-impl fmt::Display for RuleIdList<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for RuleIdList<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         for (index, id) in self.0.iter().enumerate() {
             if index > 0_usize {
                 f.write_str(RULE_ID_SEPARATOR)?;
@@ -103,10 +99,10 @@ pub(crate) enum RowsPoint {
 impl From<RowsPoint> for PointName {
     fn from(value: RowsPoint) -> Self {
         match value {
-            RowsPoint::Rows => const { point_literal(POINT_ROWS) },
-            RowsPoint::Request => const { point_literal(POINT_ROWS_REQUEST) },
-            RowsPoint::Report => const { point_literal(POINT_ROWS_REPORT) },
-            RowsPoint::Memory => const { point_literal(POINT_ROWS_MEMORY) },
+            RowsPoint::Rows => const { instrumentation::point_literal(POINT_ROWS) },
+            RowsPoint::Request => const { instrumentation::point_literal(POINT_ROWS_REQUEST) },
+            RowsPoint::Report => const { instrumentation::point_literal(POINT_ROWS_REPORT) },
+            RowsPoint::Memory => const { instrumentation::point_literal(POINT_ROWS_MEMORY) },
         }
     }
 }
@@ -123,8 +119,8 @@ pub(crate) enum RowsCount {
 impl From<RowsCount> for CountName {
     fn from(value: RowsCount) -> Self {
         match value {
-            RowsCount::QueriesIn => const { count_literal(COUNT_QUERIES_IN) },
-            RowsCount::RowsOut => const { count_literal(COUNT_ROWS_OUT) },
+            RowsCount::QueriesIn => const { instrumentation::count_literal(COUNT_QUERIES_IN) },
+            RowsCount::RowsOut => const { instrumentation::count_literal(COUNT_ROWS_OUT) },
         }
     }
 }
@@ -141,8 +137,8 @@ pub(crate) enum RowsOutcome {
 impl From<RowsOutcome> for OutcomeName {
     fn from(value: RowsOutcome) -> Self {
         match value {
-            RowsOutcome::Ok => const { outcome_literal(OUTCOME_OK) },
-            RowsOutcome::Refused => const { outcome_literal(OUTCOME_REFUSED) },
+            RowsOutcome::Ok => const { instrumentation::outcome_literal(OUTCOME_OK) },
+            RowsOutcome::Refused => const { instrumentation::outcome_literal(OUTCOME_REFUSED) },
         }
     }
 }
@@ -217,8 +213,8 @@ pub struct RowsPorts<E: RowsEnv> {
     pub headings: E::Headings,
 }
 
-impl<E: RowsEnv> fmt::Debug for RowsPorts<E> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<E: RowsEnv> Debug for RowsPorts<E> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(RowsPorts))
             .finish_non_exhaustive()
     }

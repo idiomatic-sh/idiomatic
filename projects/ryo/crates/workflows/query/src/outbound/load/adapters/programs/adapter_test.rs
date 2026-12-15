@@ -1,23 +1,21 @@
 //! Contract, group-order forwarding, on-disk `.ryopack` cache, and instrumentation proofs for
 //! `LoadProgramsAdapter`.
-
 use super::concepts::frame_codec::service::{FrameCodec, FrameCodecService};
 use super::concepts::operator_codec::service::PackRelations;
-use super::concepts::pack_key::service::PackKey;
-use super::concepts::pack_key::service::PackKeyService;
+use super::concepts::pack_key::service::{PackKey, PackKeyService};
 use super::concepts::pack_wire::types::{WireBytes, WireOwnedBytes};
 use super::concepts::program_codec::service::ProgramCodec;
 use super::constants::{MAX_CACHED_PACKS, PACK_CHECKSUM_BYTES, PACK_FILE_EXTENSION};
-use super::types::{EncodedPack, PackCacheState, PackFrameFault};
-use super::types::{PackDecodeFault, PackGroupKey};
-use super::types::{PackVersion, VersionLabel};
-use super::writer::{pack_file_path, packs_dir};
+use super::types::{
+    EncodedPack, PackCacheState, PackDecodeFault, PackFrameFault, PackGroupKey, PackVersion,
+    VersionLabel,
+};
+use super::writer;
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
+use crate::outbound::load::adapters::programs::types::PostcardEnvelope;
+use crate::outbound::load::factory as load_factory;
 use crate::outbound::load::factory::PackFormat;
-use crate::outbound::load::factory::{programs as programs_factory, programs_with_blake3_cache};
-use crate::outbound::load::fixtures::contract::check;
-use crate::outbound::load::fixtures::fake::{empty_loaded_rules, snapshots_for};
-use crate::outbound::load::fixtures::queries;
+use crate::outbound::load::fixtures::{contract, fake, queries};
 use crate::outbound::load::interface::LoadOutboundPort as _;
 use crate::outbound::load::types::{
     LoadGroup, LoadGroups, LoadOutcome, LoadPack, LoadPoint, LoadRule, PackBuild,
@@ -26,38 +24,44 @@ use crate::outbound::load::types::{
 use instrumentation::recording::Recorder;
 use instrumentation::{Off, OutcomeName, PointName};
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
+    CompareService, FunctionItems, KernelsService, OperatorCatalogService, OperatorItems,
+    PrepareService, PreparedProgram, PreparedRestoreFault, PreparedSnapshot, RuleOrdinal,
+    SnapshotServicePort,
 };
+use ryo_plan::lower::interface::{MergeServicePort, MergeSessionsServicePort};
+use ryo_plan::lower::types::{LowerParts, RuleId, RuleRole, WrittenText};
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    ExpansionService, KindCheckService,
-    lower::types::LowerParts,
-    lower::types::{RuleId, RuleRole, WrittenText},
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    TextOpsService,
 };
-use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort as _;
+use ryo_programs::load::interface::LoadServicePort;
+use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
+use ryo_programs::selection::types::{LoadParts, SnapshotParts};
 use ryo_programs::{
-    LinkedLanguage, LoadRequest, LoadedRules, RelationSupply, Supply, admission, bases,
-    load::interface::LoadServicePort, program_emit,
+    LinkedLanguage, LoadRequest, LoadedRules, Programs, ProgramsRestoreFault, ProgramsSnapshot,
+    ProgramsSnapshotFault, RelationSupply, Supply, admission, bases, program_emit,
 };
-
-use ryo_relations::{
-    CatalogService, TermsService,
-    catalog::types::Relation,
-    description::types::{
-        HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabulary,
-        KindWord, LanguageName,
-    },
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::{
+    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabulary,
+    KindWord, LanguageName,
 };
-use ryo_ryoql::ryo_ql_syntax::service::{modules, query_module_catalog_try_new};
-use ryo_ryoql::{QueryText, QueryView, RuleText, RyoQlQuery, RyoQlSyntaxEnv, RyoQlSyntaxService};
+use ryo_relations::{CatalogService, TermsService};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
+use ryo_ryoql::{
+    ProgramIdentityService, ProgramLineService, ProgramTextService, QuerySyntaxService, QueryText,
+    QueryTokensService, QueryView, RuleText, RyoQlQuery, RyoQlSyntaxEnv, RyoQlSyntaxService,
+};
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::types::Count;
-use std::fs::{OpenOptions, metadata, read, read_dir, write};
+use std::fs;
+use std::fs::OpenOptions;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
-use tempfile::tempdir;
 
 /// Published v1 format, pinned independently of the chosen encoder.
 const V1: PackVersion = PackVersion {
@@ -97,7 +101,7 @@ impl LoadServicePort for MockLoad {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(SeenGroup { hosted, ordinals });
-        empty_loaded_rules()
+        fake::empty_loaded_rules()
     }
 }
 
@@ -112,23 +116,20 @@ struct RealTestEnv {
 }
 
 impl RyoQlSyntaxEnv for RealTestEnv {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
+            QueryTokensService<Self::Instruments>,
             Self::Instruments,
         >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
     type Instruments = Off;
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for RealTestEnv {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl MergeSessionsServicePort for RealTestEnv {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -150,23 +151,23 @@ struct CountingRealLoad<L> {
 
 /// Compose a counting wrapper over the same loading contract as the edge.
 fn counting_real_load(
-    dictionaries: impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    dictionaries: impl InternServicePort<Instruments = Off>,
 ) -> (impl LoadServicePort, Arc<AtomicUsize>) {
     let syntax = RyoQlSyntaxService::<RealTestEnv>::new(
-        ryo_ryoql::ProgramTextService::new(
-            ryo_ryoql::ProgramLineService::new(
-                ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),
-                ryo_ryoql::QueryTokensService::new(Off),
+        ProgramTextService::new(
+            ProgramLineService::new(
+                QuerySyntaxService::new(QueryTokensService::new(Off), Off),
+                QueryTokensService::new(Off),
                 Off,
             ),
-            ryo_ryoql::ProgramIdentityService::new(Off),
+            ProgramIdentityService::new(Off),
             Off,
         ),
         Off,
     );
     let parse = ryo_ryoql::factory::new(syntax, Off);
-    let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
-    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
+    let compare = CompareService::new(FunctionItems::all(), Off);
+    let operators = OperatorCatalogService::new(OperatorItems::all(), Off);
     let lower = ryo_plan::factory::new(LowerParts {
         sessions: RealTestEnv {
             catalog: CatalogService,
@@ -193,7 +194,7 @@ fn counting_real_load(
     .lower();
     let prepare = PrepareService::new(
         KernelsService::new(
-            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            &OperatorCatalogService::new(OperatorItems::all(), Off),
             compare,
             dictionaries.clone(),
             Off,
@@ -204,7 +205,7 @@ fn counting_real_load(
     let calls = Arc::new(AtomicUsize::new(0_usize));
     (
         CountingRealLoad {
-            inner: ryo_programs::factory::new(ryo_programs::selection::types::LoadParts {
+            inner: ryo_programs::factory::new(LoadParts {
                 parse,
                 lower,
                 prepare,
@@ -275,30 +276,30 @@ fn group_outcome_count(recorder: &Recorder, outcome: LoadOutcome) -> u64 {
 #[test]
 fn passes_contract() {
     let adapter = super::factory::new(MockLoad::default(), (), NoopInstruments);
-    check(&adapter);
+    contract::check(&adapter);
 
-    let built = programs_factory(MockLoad::default(), NoopInstruments);
-    check(&built);
+    let built = load_factory::programs(MockLoad::default(), NoopInstruments);
+    contract::check(&built);
 
-    let dir = tempdir().expect("tempdir");
-    let cached = programs_with_blake3_cache(
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cached = load_factory::programs_with_blake3_cache(
         MockLoad::default(),
         CatalogService,
-        snapshots_for(NoopInstruments),
+        fake::snapshots_for(NoopInstruments),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: PackCacheDirectory::from(dir.path().to_path_buf()),
             build: PackBuild::Explicit(PackBuildIdentity::from(String::from("test-build"))),
         }),
         NoopInstruments,
     );
-    check(&cached);
+    contract::check(&cached);
 }
 
 #[test]
 fn forwards_groups_in_order_and_records_points() {
     let mock = MockLoad::default();
     let recorder = Recorder::default();
-    let metered = programs_factory(mock.clone(), recorder.clone());
+    let metered = load_factory::programs(mock.clone(), recorder.clone());
 
     let empty = metered.load(LoadGroups { groups: &[] });
     assert!(empty.is_empty());
@@ -314,7 +315,7 @@ fn forwards_groups_in_order_and_records_points() {
         "let rows = select id from \"syntax-tree\";\nemit rows subject id key(id);",
     ))
     .expect("valid query");
-    let catalog = modules(&dummy_query);
+    let catalog = ryo_ql_syntax::modules(&dummy_query);
     let first_id =
         RuleId::try_from(WrittenText::from(String::from("rule-one"))).expect("valid rule id");
     let second_id =
@@ -408,8 +409,8 @@ fn single_kind_rule<'a>(rule_id: &'a RuleId, rule_text: &'a RuleText) -> [LoadRu
 #[test]
 fn project_and_file_inputs_have_distinct_programs() {
     let (loader, _) = counting_real_load(ryo_symbols::factory::new(Off));
-    let adapter = programs_factory(loader, NoopInstruments);
-    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
+    let adapter = load_factory::programs(loader, NoopInstruments);
+    let catalog = ryo_ql_syntax::query_module_catalog_try_new(Vec::new()).expect("empty catalog");
     let id = RuleId::try_from(WrittenText::from("scope".to_owned())).expect("rule id");
     let ordinal = RuleOrdinal::from(0_u32);
     for (descriptor, relation, subject) in [
@@ -469,7 +470,7 @@ impl<P: ProgramCodec> ProgramCodec for MarkedPayload<P> {
 
     fn encode_programs_payload(
         &self,
-        programs: &ryo_programs::Programs,
+        programs: &Programs,
     ) -> Result<WireOwnedBytes, PackFrameFault> {
         let mut payload = self.0.encode_programs_payload(programs)?;
         payload.0.extend_from_slice(b"alternate-payload");
@@ -479,7 +480,7 @@ impl<P: ProgramCodec> ProgramCodec for MarkedPayload<P> {
     fn decode_programs_payload(
         &self,
         raw: WireBytes<'_>,
-    ) -> Result<ryo_programs::ProgramsSnapshot, PackDecodeFault> {
+    ) -> Result<ProgramsSnapshot, PackDecodeFault> {
         let bytes = raw
             .0
             .strip_suffix(b"alternate-payload")
@@ -502,7 +503,7 @@ impl<F: FrameCodec> FrameCodec for MarkedFrame<F> {
         &self,
         build: &PackBuildIdentity,
         group_key: PackGroupKey,
-        programs: &ryo_programs::Programs,
+        programs: &Programs,
     ) -> Result<EncodedPack, PackFrameFault> {
         let mut frame = self.0.encode_pack(build, group_key, programs)?;
         frame.0.insert(0, 0xA5);
@@ -514,7 +515,7 @@ impl<F: FrameCodec> FrameCodec for MarkedFrame<F> {
         mut frame: EncodedPack,
         expected_build: &PackBuildIdentity,
         expected_key: PackGroupKey,
-    ) -> Result<ryo_programs::Programs, PackFrameFault> {
+    ) -> Result<Programs, PackFrameFault> {
         if frame.0.first() != Some(&0xA5) {
             return Err(PackFrameFault::InvalidHeader);
         }
@@ -543,7 +544,7 @@ impl<K: PackKey> PackKey for AlternateKeys<K> {
 
 #[test]
 fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
-    let dir = tempdir().expect("tempdir");
+    let dir = tempfile::tempdir().expect("tempdir");
     let directory = PackCacheDirectory::from(dir.path().to_path_buf());
     let build = PackBuildIdentity::from("alternate-build");
     let languages = [sample_language()];
@@ -567,8 +568,8 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
     let restores = AtomicUsize::new(0);
     let recorder = Recorder::default();
     let loader = MockLoad::default();
-    let snapshots = ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
-        plan_codec: crate::outbound::load::fixtures::fake::plan_snapshots(recorder.clone()),
+    let snapshots = ryo_programs::factory::new(SnapshotParts {
+        plan_codec: fake::plan_snapshots(recorder.clone()),
         dictionaries: ryo_symbols::factory::new(recorder.clone()),
         instruments: recorder.clone(),
     })
@@ -586,7 +587,7 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
                 recorder.clone(),
             )),
             MarkedFrame(FrameCodecService::new(
-                crate::outbound::load::adapters::programs::types::PostcardEnvelope,
+                PostcardEnvelope,
                 MarkedPayload(PackFormat::new(CatalogService, recorder.clone()).program_codec()),
                 |snapshot| {
                     let _previous = restores.fetch_add(1, Ordering::SeqCst);
@@ -598,19 +599,19 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
         recorder.clone(),
     );
     assert_eq!(adapter.load(LoadGroups { groups: &groups }).len(), 1);
-    assert!(pack_file_path(&directory, alternate).is_file());
+    assert!(writer::pack_file_path(&directory, alternate).is_file());
     assert!(
-        read(pack_file_path(&directory, alternate))
+        fs::read(writer::pack_file_path(&directory, alternate))
             .expect("persisted group")
             .ends_with(b"alternate-payload")
     );
     assert_eq!(
-        read(pack_file_path(&directory, alternate))
+        fs::read(writer::pack_file_path(&directory, alternate))
             .expect("persisted frame")
             .first(),
         Some(&0xA5)
     );
-    assert!(!pack_file_path(&directory, canonical).exists());
+    assert!(!writer::pack_file_path(&directory, canonical).exists());
     assert_eq!(adapter.load(LoadGroups { groups: &groups }).len(), 1);
     assert_eq!(loader.seen.lock().expect("seen loads").len(), 1);
     assert_eq!(key_calls(&recorder), Some(2));
@@ -630,7 +631,7 @@ fn key_calls(recorder: &Recorder) -> Option<u64> {
 
 #[test]
 fn unavailable_or_disabled_cache_loads_without_computing_a_key() {
-    let dir = tempdir().expect("tempdir");
+    let dir = tempfile::tempdir().expect("tempdir");
     let languages = [sample_language()];
     let groups = [LoadGroup {
         packs: &[],
@@ -646,10 +647,10 @@ fn unavailable_or_disabled_cache_loads_without_computing_a_key() {
     ] {
         let recorder = Recorder::default();
         let loader = MockLoad::default();
-        let adapter = programs_with_blake3_cache(
+        let adapter = load_factory::programs_with_blake3_cache(
             loader.clone(),
             CatalogService,
-            snapshots_for(recorder.clone()),
+            fake::snapshots_for(recorder.clone()),
             policy,
             recorder.clone(),
         );
@@ -665,7 +666,12 @@ fn unavailable_or_disabled_cache_loads_without_computing_a_key() {
             "no hit or miss without a usable cache"
         );
     }
-    assert!(read_dir(dir.path()).expect("empty cache").next().is_none());
+    assert!(
+        fs::read_dir(dir.path())
+            .expect("empty cache")
+            .next()
+            .is_none()
+    );
 }
 
 /// Put every relation beyond the canonical range, forcing two-byte wire ordinals.
@@ -748,11 +754,11 @@ fn check_ordinal_failure<C>(catalog: C, group: LoadGroup<'_>, build: &PackBuildI
 where
     C: PackRelations + Copy + Send + Sync,
 {
-    let dir = tempdir().expect("invalid ordinal cache");
+    let dir = tempfile::tempdir().expect("invalid ordinal cache");
     let (loader, calls) = counting_real_load(ryo_symbols::factory::new(Off));
     let recorder = Recorder::default();
     let cache = PackFormat::new(catalog, recorder.clone()).cache(
-        snapshots_for(recorder.clone()),
+        fake::snapshots_for(recorder.clone()),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: PackCacheDirectory::from(dir.path().to_path_buf()),
             build: PackBuild::Explicit(build.clone()),
@@ -762,7 +768,7 @@ where
     let result = adapter.load(LoadGroups { groups: &[group] });
     assert!(result[0].refused.is_empty());
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert!(read_dir(dir.path()).expect("cache").next().is_none());
+    assert!(fs::read_dir(dir.path()).expect("cache").next().is_none());
     let snapshot = recorder.snapshot().expect("completed failed encode");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     for label in [
@@ -785,11 +791,11 @@ where
 /// A real compilation using the selected numbering must survive a cache hit.
 /// Reading its payload with the ordinary catalog must instead reject its ordinals.
 fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
-    let dir = tempdir().expect("catalog directory");
+    let dir = tempfile::tempdir().expect("catalog directory");
     let directory = PackCacheDirectory::from(dir.path().to_path_buf());
     let (loader, calls) = counting_real_load(ryo_symbols::factory::new(Off));
     let cache = PackFormat::new(OffsetRelations::<32768>, Off).cache(
-        snapshots_for(Off),
+        fake::snapshots_for(Off),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: directory.clone(),
             build: PackBuild::Explicit(build.clone()),
@@ -802,19 +808,19 @@ fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
         .compute_group_key(V1, build, &group);
     assert_ne!(key, canonical);
     let first = adapter.load(LoadGroups { groups: &[group] });
-    let bytes = read(pack_file_path(&directory, key)).expect("key uses selected catalog");
-    assert!(!pack_file_path(&directory, canonical).exists());
+    let bytes =
+        fs::read(writer::pack_file_path(&directory, key)).expect("key uses selected catalog");
+    assert!(!writer::pack_file_path(&directory, canonical).exists());
     let ordinary = FrameCodecService::new(
-        crate::outbound::load::adapters::programs::types::PostcardEnvelope,
+        PostcardEnvelope,
         PackFormat::new(CatalogService, Off).program_codec(),
         {
-            let snapshots =
-                ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
-                    plan_codec: crate::outbound::load::fixtures::fake::plan_snapshots(Off),
-                    dictionaries: ryo_symbols::factory::new(Off),
-                    instruments: Off,
-                })
-                .snapshots();
+            let snapshots = ryo_programs::factory::new(SnapshotParts {
+                plan_codec: fake::plan_snapshots(Off),
+                dictionaries: ryo_symbols::factory::new(Off),
+                instruments: Off,
+            })
+            .snapshots();
             move |snapshot| snapshots.restore_programs(snapshot)
         },
         Off,
@@ -855,39 +861,32 @@ impl<T> ConversionProbe<T> {
         assert_eq!(self.reads.load(Ordering::SeqCst), 1);
     }
 }
-impl<T: ryo_operators::SnapshotServicePort> ryo_operators::SnapshotServicePort
-    for ConversionProbe<T>
-{
-    fn snapshot_prepared(
-        &self,
-        program: &ryo_operators::PreparedProgram,
-    ) -> ryo_operators::PreparedSnapshot {
+impl<T: SnapshotServicePort> SnapshotServicePort for ConversionProbe<T> {
+    fn snapshot_prepared(&self, program: &PreparedProgram) -> PreparedSnapshot {
         let _previous = self.writes.fetch_add(1, Ordering::SeqCst);
         self.inner.snapshot_prepared(program)
     }
     fn restore_prepared(
         &self,
-        snapshot: ryo_operators::PreparedSnapshot,
-    ) -> Result<ryo_operators::PreparedProgram, ryo_operators::PreparedRestoreFault> {
+        snapshot: PreparedSnapshot,
+    ) -> Result<PreparedProgram, PreparedRestoreFault> {
         let _previous = self.reads.fetch_add(1, Ordering::SeqCst);
         self.inner.restore_prepared(snapshot)
     }
 }
-impl<T: ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort>
-    ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort for ConversionProbe<T>
-{
+impl<T: ProgramSnapshotServicePort> ProgramSnapshotServicePort for ConversionProbe<T> {
     type Instruments = T::Instruments;
     fn snapshot_programs(
         &self,
-        programs: &ryo_programs::Programs,
-    ) -> Result<ryo_programs::ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault> {
+        programs: &Programs,
+    ) -> Result<ProgramsSnapshot, ProgramsSnapshotFault> {
         let _previous = self.writes.fetch_add(1, Ordering::SeqCst);
         self.inner.snapshot_programs(programs)
     }
     fn restore_programs(
         &self,
-        snapshot: ryo_programs::ProgramsSnapshot,
-    ) -> Result<ryo_programs::Programs, ryo_programs::ProgramsRestoreFault> {
+        snapshot: ProgramsSnapshot,
+    ) -> Result<Programs, ProgramsRestoreFault> {
         let _previous = self.reads.fetch_add(1, Ordering::SeqCst);
         self.inner.restore_programs(snapshot)
     }
@@ -946,16 +945,15 @@ fn check_read_outcomes(recorder: &Recorder) {
 }
 
 /// Compare the canonical address and bytes against the historical capture.
-fn check_captured_frame(cache_dir: &PackCacheDirectory, pack_path: &std::path::Path) -> Vec<u8> {
-    let expected =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/load/persisted");
-    let address = std::fs::read_to_string(expected.join("key.txt")).expect("reference address");
+fn check_captured_frame(cache_dir: &PackCacheDirectory, pack_path: &Path) -> Vec<u8> {
+    let expected = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/load/persisted");
+    let address = fs::read_to_string(expected.join("key.txt")).expect("reference address");
     assert_eq!(
         pack_path,
-        packs_dir(cache_dir).join(format!("{}.ryopack", address.trim_end()))
+        writer::packs_dir(cache_dir).join(format!("{}.ryopack", address.trim_end()))
     );
-    let frame = read(expected.join("frame.capture")).expect("reference frame");
-    assert_eq!(read(pack_path).expect("persisted pack"), frame);
+    let frame = fs::read(expected.join("frame.capture")).expect("reference frame");
+    assert_eq!(fs::read(pack_path).expect("persisted pack"), frame);
 
     frame
 }
@@ -975,23 +973,21 @@ fn check_rule_projection(first: &LoadedRules, second: &LoadedRules) {
 }
 #[test]
 fn miss_writes_pack_and_hit_restores_without_recompiling() {
-    let dir = tempdir().expect("tempdir");
+    let dir = tempfile::tempdir().expect("tempdir");
     let cache_dir = PackCacheDirectory::from(dir.path().to_path_buf());
     let build = PackBuildIdentity::from(String::from("build-v1"));
     let (loader, calls) = counting_real_load(ryo_symbols::factory::new(Off));
     let recorder = Recorder::default();
-    let plans = ConversionProbe::new(crate::outbound::load::fixtures::fake::plan_snapshots(
-        recorder.clone(),
-    ));
+    let plans = ConversionProbe::new(fake::plan_snapshots(recorder.clone()));
     let programs = ConversionProbe::new(
-        ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+        ryo_programs::factory::new(SnapshotParts {
             plan_codec: plans.clone(),
             dictionaries: ryo_symbols::factory::new(recorder.clone()),
             instruments: recorder.clone(),
         })
         .snapshots(),
     );
-    let adapter = programs_with_blake3_cache(
+    let adapter = load_factory::programs_with_blake3_cache(
         loader,
         CatalogService,
         programs.clone(),
@@ -1002,7 +998,7 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
         recorder.clone(),
     );
 
-    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
+    let catalog = ryo_ql_syntax::query_module_catalog_try_new(Vec::new()).expect("empty catalog");
     let rule_id = RuleId::try_from(WrittenText::from(String::from("rule_a"))).expect("rule id");
     let rule_text = RuleText::Written(QueryText::from(String::from(
         "let items = select id, kind, text, file, span from \"syntax-tree\" where kind = \"entry\";\nemit items subject \"file\" key(\"span\");",
@@ -1030,7 +1026,7 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
 
     let key = PackKeyService::new(CatalogService, CatalogService, Off)
         .compute_group_key(V1, &build, &group);
-    let pack_path = pack_file_path(&cache_dir, key);
+    let pack_path = writer::pack_file_path(&cache_dir, key);
     let frame = check_captured_frame(&cache_dir, &pack_path);
     let second = adapter.load(LoadGroups { groups: &[group] });
     assert_eq!(calls.load(Ordering::SeqCst), 1_usize);
@@ -1042,13 +1038,13 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     check_rule_projection(&first[0], &second[0]);
 
     // Corrupting the on-disk pack fails closed, recompiles, and atomically overwrites.
-    write(&pack_path, b"corrupted bytes").expect("corrupt pack file");
+    fs::write(&pack_path, b"corrupted bytes").expect("corrupt pack file");
     let third = adapter.load(LoadGroups { groups: &[group] });
     assert_eq!(calls.load(Ordering::SeqCst), 2_usize);
     assert!(third[0].refused.is_empty());
     check_read_outcomes(&recorder);
 
-    assert_eq!(read(&pack_path).expect("repaired pack"), frame);
+    assert_eq!(fs::read(&pack_path).expect("repaired pack"), frame);
     // Subsequent load hits the freshly overwritten pack.
     let _fourth = adapter.load(LoadGroups { groups: &[group] });
     assert_eq!(calls.load(Ordering::SeqCst), 2_usize);
@@ -1074,10 +1070,10 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
 
     // Different build identity misses even in the same cache directory.
     let (other_loader, other_calls) = counting_real_load(ryo_symbols::factory::new(Off));
-    let other_adapter = programs_with_blake3_cache(
+    let other_adapter = load_factory::programs_with_blake3_cache(
         other_loader,
         CatalogService,
-        snapshots_for(NoopInstruments),
+        fake::snapshots_for(NoopInstruments),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir,
             build: PackBuild::Explicit(PackBuildIdentity::from(String::from("build-v2"))),
@@ -1090,14 +1086,14 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
 
 #[test]
 fn refused_rules_are_never_cached() {
-    let dir = tempdir().expect("tempdir");
+    let dir = tempfile::tempdir().expect("tempdir");
     let cache_dir = PackCacheDirectory::from(dir.path().to_path_buf());
     let build = PackBuildIdentity::from(String::from("build-v1"));
     let (loader, calls) = counting_real_load(ryo_symbols::factory::new(Off));
-    let adapter = programs_with_blake3_cache(
+    let adapter = load_factory::programs_with_blake3_cache(
         loader,
         CatalogService,
-        snapshots_for(NoopInstruments),
+        fake::snapshots_for(NoopInstruments),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir.clone(),
             build: PackBuild::Explicit(build.clone()),
@@ -1105,7 +1101,7 @@ fn refused_rules_are_never_cached() {
         NoopInstruments,
     );
 
-    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
+    let catalog = ryo_ql_syntax::query_module_catalog_try_new(Vec::new()).expect("empty catalog");
     let bad_id = RuleId::try_from(WrittenText::from(String::from("bad_rule"))).expect("rule id");
     let bad_text = RuleText::Missing;
     let bad_rules = [LoadRule {
@@ -1141,7 +1137,7 @@ fn refused_rules_are_never_cached() {
         Err(PackFrameFault::SnapshotRefused)
     );
     assert!(
-        !pack_file_path(
+        !writer::pack_file_path(
             &cache_dir,
             PackKeyService::new(CatalogService, CatalogService, Off)
                 .compute_group_key(V1, &build, &bad_group)
@@ -1154,21 +1150,21 @@ fn refused_rules_are_never_cached() {
 
 #[test]
 fn eviction_caps_packs_dir() {
-    let dir = tempdir().expect("tempdir");
+    let dir = tempfile::tempdir().expect("tempdir");
     let cache_dir = PackCacheDirectory::from(dir.path().to_path_buf());
     let build = PackBuildIdentity::from(String::from("build-v1"));
     let (loader, _calls) = counting_real_load(ryo_symbols::factory::new(Off));
-    let adapter = programs_with_blake3_cache(
+    let adapter = load_factory::programs_with_blake3_cache(
         loader,
         CatalogService,
-        snapshots_for(NoopInstruments),
+        fake::snapshots_for(NoopInstruments),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir.clone(),
             build: PackBuild::Explicit(build.clone()),
         }),
         NoopInstruments,
     );
-    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
+    let catalog = ryo_ql_syntax::query_module_catalog_try_new(Vec::new()).expect("empty catalog");
     let languages = [sample_language()];
 
     // Write MAX_CACHED_PACKS + 3 distinct valid groups with explicit ascending mtimes; verify cap.
@@ -1201,9 +1197,9 @@ fn eviction_caps_packs_dir() {
         let key = PackKeyService::new(CatalogService, CatalogService, Off)
             .compute_group_key(V1, &build, &group);
         let _loaded = adapter.load(LoadGroups { groups: &[group] });
-        let path = pack_file_path(&cache_dir, key);
+        let path = writer::pack_file_path(&cache_dir, key);
         let anchor = *base_time.get_or_insert_with(|| {
-            metadata(&path)
+            fs::metadata(&path)
                 .expect("pack metadata")
                 .modified()
                 .expect("pack mtime")
@@ -1215,7 +1211,7 @@ fn eviction_caps_packs_dir() {
         keys.push(key);
     }
 
-    let kept_count = read_dir(packs_dir(&cache_dir))
+    let kept_count = fs::read_dir(writer::packs_dir(&cache_dir))
         .expect("packs dir exists")
         .flatten()
         .filter(|entry| {
@@ -1227,32 +1223,32 @@ fn eviction_caps_packs_dir() {
         .count();
     assert_eq!(kept_count, MAX_CACHED_PACKS);
     assert!(
-        !pack_file_path(&cache_dir, keys[0]).exists(),
+        !writer::pack_file_path(&cache_dir, keys[0]).exists(),
         "oldest pack should be evicted"
     );
     assert!(
-        pack_file_path(&cache_dir, keys[total - 1]).exists(),
+        writer::pack_file_path(&cache_dir, keys[total - 1]).exists(),
         "newest pack should be retained"
     );
 }
 
 #[test]
 fn rechecksummed_payload_truncations_and_mutations_never_panic() {
-    let dir = tempdir().expect("tempdir");
+    let dir = tempfile::tempdir().expect("tempdir");
     let cache_dir = PackCacheDirectory::from(dir.path().to_path_buf());
     let build = PackBuildIdentity::from(String::from("build-fuzz"));
     let (loader, calls) = counting_real_load(ryo_symbols::factory::new(Off));
-    let adapter = programs_with_blake3_cache(
+    let adapter = load_factory::programs_with_blake3_cache(
         loader,
         CatalogService,
-        snapshots_for(NoopInstruments),
+        fake::snapshots_for(NoopInstruments),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir.clone(),
             build: PackBuild::Explicit(build.clone()),
         }),
         NoopInstruments,
     );
-    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
+    let catalog = ryo_ql_syntax::query_module_catalog_try_new(Vec::new()).expect("empty catalog");
     let rule_id = RuleId::try_from(WrittenText::from(String::from("fuzz_r0"))).expect("rule id");
     let text = RuleText::Written(QueryText::from(String::from(
         "let items = select id, kind, text, file, span from \"syntax-tree\" where kind = \"entry\";\nemit items subject \"file\" key(\"span\");",
@@ -1270,11 +1266,11 @@ fn rechecksummed_payload_truncations_and_mutations_never_panic() {
     };
     let key = PackKeyService::new(CatalogService, CatalogService, Off)
         .compute_group_key(V1, &build, &group);
-    let path = pack_file_path(&cache_dir, key);
+    let path = writer::pack_file_path(&cache_dir, key);
 
     let initial = adapter.load(LoadGroups { groups: &[group] });
     assert!(initial[0].refused.is_empty());
-    let valid_bytes = read(&path).expect("initial pack written");
+    let valid_bytes = fs::read(&path).expect("initial pack written");
     let body = &valid_bytes[PACK_CHECKSUM_BYTES..];
 
     let reframe = |mutated_body: &[u8]| -> Vec<u8> {
@@ -1287,7 +1283,7 @@ fn rechecksummed_payload_truncations_and_mutations_never_panic() {
     let step = (body.len() / 24_usize).max(1_usize);
     let mut expected_calls = calls.load(Ordering::SeqCst);
     for len in (0..body.len()).step_by(step) {
-        write(&path, reframe(&body[..len])).expect("write truncated pack");
+        fs::write(&path, reframe(&body[..len])).expect("write truncated pack");
         let reloaded = adapter.load(LoadGroups { groups: &[group] });
         expected_calls += 1_usize;
         assert_eq!(calls.load(Ordering::SeqCst), expected_calls);
@@ -1299,7 +1295,7 @@ fn rechecksummed_payload_truncations_and_mutations_never_panic() {
     for offset in (0..body.len()).step_by(step) {
         let mut flipped = body.to_vec();
         flipped[offset] ^= 0xFF_u8;
-        write(&path, reframe(&flipped)).expect("write mutated pack");
+        fs::write(&path, reframe(&flipped)).expect("write mutated pack");
         let reloaded = adapter.load(LoadGroups { groups: &[group] });
         assert!(reloaded[0].refused.is_empty());
     }

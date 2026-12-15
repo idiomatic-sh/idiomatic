@@ -1,93 +1,88 @@
 //! Replay the `pipeline` application service across all four corpora.
-
 use crate::fake_store::{Store as ReplayStore, TestTable as ReplayAnswers};
-use crate::outbound::corpus::memory::{
-    CorpusFixture, InnerOff, build_request, expected_lines, format_report, load_corpus,
-    matches_rows, materialize_corpus, memory_corpus_files,
-};
+use crate::outbound::corpus::memory;
+use crate::outbound::corpus::memory::{CorpusFixture, InnerOff, format_report};
 use instrumentation::Instruments;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    AnswerWords, ClosedPopulations, CrossFileAnswer, CrossFileAnswers, CrossFileEnv,
-    CrossFileError, CrossFileParts, CrossFileRun, CrossFileServicePort, CrossFileSink, FileAnswers,
-    FileRead, Handover, Handovers, JobRules, MissingContribution, OpenCounters, ProjectInputs,
-    ProjectPopulation, RuleAnswer, RuleOutcome, ScanCounters, ScanFile, ScanInputs, ScanResult,
-    ScanServicePort, ScanWorkers, SerialSpread, WorkerState,
+    AbsentWord, AnswerWords, ClosedPopulations, CrossFileAnswer, CrossFileAnswers, CrossFileEnv,
+    CrossFileError, CrossFileParts, CrossFileRun, CrossFileServicePort, CrossFileSink,
+    CrossFileSource, FileAnswers, FileRead, Handover, Handovers, JobRules, MissingContribution,
+    OpenCounters, PopulationParts, ProjectInputs, ProjectPopulation, ProjectSourceParts,
+    RowKeeping, RuleAnswer, RuleOutcome, ScanCounters, ScanFile, ScanInputs, ScanResult,
+    ScanServicePort, ScanWorkers, SerialSpread, TransferVocabulary, WorkerState,
 };
-use ryo_language::FileTrees;
 use ryo_language::{
-    FilePath, FileProject, LanguagePortService, Languages, RootPath, SymbolTableService,
-    ToolMessage,
+    FilePath, FileProject, FileTrees, GivenProjectInventory, LanguagePortService, Languages,
+    RootPath, SymbolTableService, ToolMessage,
 };
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
-    PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+    CompareService, FunctionItems, KernelsService, OperatorCall, OperatorCatalogService,
+    OperatorItems, Prepare as _, PrepareService, RelationInput, RuleOrdinal, RunService,
+    StepNumber, StepScope, StopsService,
 };
-use ryo_operators::{
-    prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
+use ryo_plan::lower::interface::{
+    LowerServicePort as _, MergeServicePort, MergeSessionsServicePort,
 };
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, EmitSubject, LowerParts, Plan, PlanEmit, PlanRelation,
+    PlannedRule, RelationSource, RuleEmit, WorkerRule,
+};
+use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_plan::{
     ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
     PassesService, TextOpsService,
-    lower::interface::LowerServicePort as _,
-    lower::types::LowerParts,
-    lower::types::{
-        BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
-        RelationSource, RuleEmit, WorkerRule,
-    },
-    partition::types::{RuleCut, RuleSlice},
 };
+use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
     LoadRequest, LoadedRules, Programs, RefusedRule, RuleCoverage, RuleRefusal,
-    load::interface::LoadServicePort, programs,
 };
 use ryo_query::PipelineServicePort;
+use ryo_query::application::pipeline::types::UnclaimedPolicy;
 use ryo_query::domain::admit::types::SourceLanguage;
 use ryo_query::domain::route::types::RequestHosts;
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
-use ryo_query::inbound::use_cases::query::types::PipelineEnv;
-use ryo_query::inbound::use_cases::query::types::PipelineParts;
+use ryo_query::inbound::use_cases::query::types::{PipelineEnv, PipelineParts};
 use ryo_query::outbound::cache::errors::CacheError;
-use ryo_query::outbound::cache::factory::memory as memory_cache;
+use ryo_query::outbound::cache::factory as cache_factory;
 use ryo_query::outbound::cache::interface::CacheOutboundPort;
 use ryo_query::outbound::cache::types::{CachePersistence, Kept};
-use ryo_query::outbound::corpus::factory::{ignore as ignore_corpus, memory as memory_corpus};
+use ryo_query::outbound::corpus::factory as corpus_factory;
 use ryo_query::outbound::corpus::interface::CorpusOutboundPort;
 use ryo_query::outbound::corpus::types::SkippedDirectories;
-use ryo_query::outbound::load::factory::programs as programs_load;
+use ryo_query::outbound::load::factory as load_factory;
 use ryo_query::outbound::load::interface::LoadOutboundPort;
-use ryo_query::outbound::path_globs::factory::globset as globset_globs;
+use ryo_query::outbound::path_globs::factory as path_globs_factory;
 use ryo_query::outbound::path_globs::interface::PathGlobsOutboundPort;
-use ryo_query::outbound::refusal::factory::unspanned as unspanned_refusal;
+use ryo_query::outbound::refusal::factory as refusal_factory;
 use ryo_query::outbound::refusal::interface::RefusalOutboundPort;
-use ryo_query::outbound::scheduler::factory::sequential as sequential_scheduler;
+use ryo_query::outbound::scheduler::factory as scheduler_factory;
 use ryo_query::outbound::scheduler::interface::SchedulerOutboundPort;
-use ryo_query::outbound::session_report::factory::off as off_report;
+use ryo_query::outbound::session_report::factory as session_report_factory;
 use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
-use ryo_relations::{
-    CatalogService, DescriptionService, catalog::types::Relation, cells::service::RowEncoder,
-    description::types::RelationName, form::service::FormService,
-    row_writer::service::RowWriterService,
-};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::service::RowEncoder;
+use ryo_relations::description::types::RelationName;
+use ryo_relations::form::service::FormService;
+use ryo_relations::row_writer::service::RowWriterService;
+use ryo_relations::{CatalogService, DescriptionService};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
 };
 use ryo_ryoql::RuleText;
-use ryo_symbols::{
-    intern::interface::InternServicePort as Dictionaries,
-    lookup::types::{FrozenDictionary, TextBytes, TextId},
-};
-use ryo_table::{
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, ColumnName, Count, ShapeColumn},
-    },
-    tables::types::WorkerShare,
-};
+use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, ShapeColumn};
+use ryo_table::tables::types::WorkerShare;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::marker::PhantomData;
 use std::path::Path;
 use std::sync::Arc;
@@ -176,22 +171,22 @@ where
                 ryo_language::testing::trees::factory::new(kit.clone()),
             ),
             language: LanguagePortService::new(Languages::default(), kit.clone()),
-            load: programs_load(ReplayProgramsLoad, kit.clone()),
-            corpus: ignore_corpus(
+            load: load_factory::programs(ReplayProgramsLoad, kit.clone()),
+            corpus: corpus_factory::ignore(
                 RootPath::from(root_str),
                 Vec::new(),
                 SkippedDirectories::default(),
                 kit.clone(),
             ),
-            path_globs: globset_globs(kit.clone()),
-            cache: memory_cache(kit.clone()),
-            session_report: off_report(kit.clone()),
-            refusal: unspanned_refusal(kit.clone()),
-            scheduler: sequential_scheduler(kit.clone()),
+            path_globs: path_globs_factory::globset(kit.clone()),
+            cache: cache_factory::memory(kit.clone()),
+            session_report: session_report_factory::off(kit.clone()),
+            refusal: refusal_factory::unspanned(kit.clone()),
+            scheduler: scheduler_factory::sequential(kit.clone()),
             instruments: kit,
         },
-        ryo_engine::RowKeeping::OnePerKey,
-        ryo_query::application::pipeline::types::UnclaimedPolicy::Ignore,
+        RowKeeping::OnePerKey,
+        UnclaimedPolicy::Ignore,
     ))
     .pipeline()
 }
@@ -214,9 +209,9 @@ where
         capture: &Capture,
         (kit, bind): (I, Bind),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let expected = expected_lines(capture, "query.pipeline\t")?;
-        let repo_dir = materialize_corpus(&fixture)?;
+        let fixture = memory::load_corpus(capture)?;
+        let expected = memory::expected_lines(capture, "query.pipeline\t")?;
+        let repo_dir = memory::materialize_corpus(&fixture)?;
         let service = bind(repo_dir.path(), kit);
         Ok(Preparation {
             prepared: PipelineState {
@@ -237,7 +232,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "query.pipeline summary", expected, &rows),
+            Ok(rows) => memory::matches_rows(checks, "query.pipeline summary", expected, &rows),
             Err(err) => checks.check("query.pipeline summary", Err(err)),
         }
     }
@@ -412,8 +407,8 @@ where
     I: Instruments,
     D: Dictionaries<Instruments = I>,
 {
-    let items = ryo_operators::OperatorItems::all();
-    let functions = ryo_operators::FunctionItems::all();
+    let items = OperatorItems::all();
+    let functions = FunctionItems::all();
     let compare = CompareService::new(functions.clone(), kit.clone());
     let operators = OperatorCatalogService::new(items, kit.clone());
     let kernels = KernelsService::new(&operators, compare, dictionaries.clone(), kit.clone());
@@ -424,7 +419,7 @@ where
     );
     ReplayCrossFile(
         ryo_engine::factory::new({
-            let sources = ryo_engine::ProjectSourceParts {
+            let sources = ProjectSourceParts {
                 language: Arc::new(LanguagePortService::new(Languages::default(), kit.clone())),
                 stores: Arc::new(ReplayStore),
                 catalog: Arc::new(CatalogService),
@@ -440,7 +435,7 @@ where
                 budget,
                 missing: ReplayMissing,
                 trees,
-                population: ryo_engine::factory::new(ryo_engine::PopulationParts {
+                population: ryo_engine::factory::new(PopulationParts {
                     description: DescriptionService,
                     projector: FormService::new(
                         RowEncoder::new(sources.instruments.clone()),
@@ -458,7 +453,7 @@ where
 
 impl<I: Instruments, D, Backend> CrossFileServicePort for ReplayCrossFile<Backend>
 where
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: Dictionaries<Instruments = I>,
     Backend: CrossFileServicePort<
             Instruments = I,
             Stores = ReplayStore,
@@ -487,7 +482,7 @@ where
         O: FileProject,
     {
         let service = &self.0;
-        let empty = programs(
+        let empty = ryo_programs::programs(
             FrozenDictionary::default(),
             TextId::from(0_u32),
             Vec::new(),
@@ -499,8 +494,8 @@ where
     fn handover(
         &self,
         prefix: &FrozenDictionary,
-        absent: ryo_engine::AbsentWord,
-        vocabularies: &[ryo_engine::TransferVocabulary<'_>],
+        absent: AbsentWord,
+        vocabularies: &[TransferVocabulary<'_>],
     ) -> Handover<Self::Store> {
         self.0.handover(prefix, absent, vocabularies)
     }
@@ -521,7 +516,7 @@ where
         _retained: &mut ClosedPopulations<ReplayAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
-        O: FileProject + ryo_engine::CrossFileSource,
+        O: FileProject + CrossFileSource,
     {
         let mut rules = Vec::new();
         for req in run.requests {
@@ -561,8 +556,8 @@ struct ReplayLowerEnv {
     instruments: InnerOff,
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for ReplayLowerEnv {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl MergeSessionsServicePort for ReplayLowerEnv {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -603,11 +598,11 @@ fn build_replay_plan(planned_rules: Vec<PlannedRule>) -> Plan {
 fn admit_replay_rules(
     plan: &Plan,
     is_cross_file_by_ord: &BTreeMap<RuleOrdinal, bool>,
-    dictionary: &mut ryo_symbols::intern::types::Dictionary,
+    dictionary: &mut Dictionary,
     entries: &mut Vec<LoadEntry>,
 ) {
-    let items = ryo_operators::OperatorItems::all();
-    let functions = ryo_operators::FunctionItems::all();
+    let items = OperatorItems::all();
+    let functions = FunctionItems::all();
     let operators = OperatorCatalogService::new(items, InnerOff);
     let compare = CompareService::new(functions, InnerOff);
     let kernels = KernelsService::new(
@@ -748,7 +743,7 @@ impl LoadServicePort for ReplayProgramsLoad {
         admit_replay_rules(&plan, &is_cross_file_by_ord, &mut dictionary, &mut entries);
         let frozen = dictionary_service.freeze(dictionary);
         LoadedRules {
-            programs: programs(frozen, absent, vec![plan], entries),
+            programs: ryo_programs::programs(frozen, absent, vec![plan], entries),
             refused,
         }
     }
@@ -764,7 +759,7 @@ fn execute_pipeline(
     clean_fixture
         .rules
         .retain(|rule| !rule.query.contains("???"));
-    let req = build_request(&clean_fixture, root, SourceLanguage::Recognized)?;
+    let req = memory::build_request(&clean_fixture, root, SourceLanguage::Recognized)?;
     let results = service.execute(vec![req]);
     let [result] = results.as_slice() else {
         return Err(ReplayError::new("expected one pipeline result"));
@@ -804,7 +799,7 @@ pub(crate) fn bind_scope<I>(
 where
     I: Instruments,
 {
-    let cache = Arc::new(memory_cache(kit.clone()));
+    let cache = Arc::new(cache_factory::memory(kit.clone()));
     let service = ryo_query::factory::new((
         PipelineParts::<ReplayPipelineEnv<_, _, _, _, _, _, _, _, _, _>> {
             scan: ReplayScan::default(),
@@ -815,21 +810,21 @@ where
                 ryo_language::testing::trees::factory::new(kit.clone()),
             ),
             language: LanguagePortService::new(Languages::default(), kit.clone()),
-            load: programs_load(ReplayProgramsLoad, kit.clone()),
-            corpus: memory_corpus(
-                memory_corpus_files(fixture),
-                ryo_language::GivenProjectInventory::default(),
+            load: load_factory::programs(ReplayProgramsLoad, kit.clone()),
+            corpus: corpus_factory::memory(
+                memory::memory_corpus_files(fixture),
+                GivenProjectInventory::default(),
                 kit.clone(),
             ),
-            path_globs: globset_globs(kit.clone()),
+            path_globs: path_globs_factory::globset(kit.clone()),
             cache: ObservedStore(Arc::clone(&cache)),
-            session_report: off_report(kit.clone()),
-            refusal: unspanned_refusal(kit.clone()),
-            scheduler: sequential_scheduler(kit.clone()),
+            session_report: session_report_factory::off(kit.clone()),
+            refusal: refusal_factory::unspanned(kit.clone()),
+            scheduler: scheduler_factory::sequential(kit.clone()),
             instruments: kit,
         },
-        ryo_engine::RowKeeping::OnePerKey,
-        ryo_query::application::pipeline::types::UnclaimedPolicy::Ignore,
+        RowKeeping::OnePerKey,
+        UnclaimedPolicy::Ignore,
     ))
     .pipeline();
     (service, cache)
@@ -852,7 +847,6 @@ fn observed_scope(
     };
     let mut key = String::new();
     for byte in entry.key.0 {
-        use std::fmt::Write as _;
         write!(key, "{byte:02x}").map_err(|err| ReplayError::new(err.to_string()))?;
     }
     Ok((report, key))
@@ -881,9 +875,9 @@ where
         capture: &Capture,
         (kit, bind): (RecordingKit, Bind),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
-        let report = expected_lines(capture, "query.pipeline\t")?;
-        let key = crate::outbound::corpus::memory::text(capture, "scope-key.capture")?
+        let fixture = memory::load_corpus(capture)?;
+        let report = memory::expected_lines(capture, "query.pipeline\t")?;
+        let key = memory::text(capture, "scope-key.capture")?
             .trim_end()
             .to_owned();
         let (service, cache) = bind(
@@ -906,7 +900,7 @@ where
     {
         match actual {
             Ok((rows, key)) => {
-                matches_rows(checks, "query.pipeline summary", &expected.0, &rows);
+                memory::matches_rows(checks, "query.pipeline summary", &expected.0, &rows);
                 checks.check(
                     "query.persisted scope key",
                     if key == expected.1 {

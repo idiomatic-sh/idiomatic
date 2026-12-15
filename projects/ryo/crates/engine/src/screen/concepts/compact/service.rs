@@ -1,12 +1,12 @@
 //! Reachability compaction, associative need grouping, and lazy neighbor edge extraction.
-
 use super::interface::CompactServicePort;
 use crate::screen::concepts::compile::types::{
     ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId, NEED_ANY, NEED_EMPTY, NeedId, ReachMode,
     ScreenDomain, ScreenNeed, StepDirection, SyntaxOnlyFlag, WitnessEdge, WitnessProgram,
 };
-
 use crate::screen::concepts::patterns::types::{CompiledPattern, PatternValidity};
+use crate::screen::types::ScreenPoint;
+use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_table::table::types::Count;
 
@@ -484,7 +484,7 @@ pub(super) struct CompactService<I> {
 
 impl<I> CompactService<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Bind the recorder at screen construction.
     pub(super) const fn new(instruments: I) -> Self {
@@ -494,12 +494,12 @@ where
 
 impl<I> CompactServicePort for CompactService<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     fn compact(&self, program: &mut WitnessProgram, costs: &[Count]) {
-        self.instruments.measure(
-            crate::screen::types::ScreenPoint::PrepareCompact.into(),
-            || compact_and_optimize(program, costs),
-        );
+        self.instruments
+            .measure(ScreenPoint::PrepareCompact.into(), || {
+                compact_and_optimize(program, costs);
+            });
     }
 }

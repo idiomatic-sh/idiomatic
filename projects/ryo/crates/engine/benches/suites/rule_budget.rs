@@ -1,6 +1,7 @@
 //! Check the policy in a captured single-request run and verify its full joined answer.
-use super::cross_file::{CrossFileReplay, CrossFileSetup, cross_file_workers};
-use crate::corpus::check_ops;
+use super::cross_file;
+use super::cross_file::{CrossFileReplay, CrossFileSetup};
+use crate::corpus;
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
@@ -12,7 +13,7 @@ pub(crate) struct RuleBudgetReplay;
 impl RuleBudgetReplay {
     /// Give the budget the same recorder as its coordinator.
     pub(crate) fn bind(kit: &RecordingKit) -> impl CrossFileSetup<ComponentKit> + use<> {
-        cross_file_workers(kit.at_point("cross_file.budget.check"))
+        cross_file::cross_file_workers(kit.at_point("cross_file.budget.check"))
     }
 }
 
@@ -32,7 +33,7 @@ where
         capture: &Capture,
         kit: Setup,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_ops(
+        corpus::check_ops(
             capture,
             <Self as ReplayCase<RecordingKit, Setup>>::OPERATION,
             1,

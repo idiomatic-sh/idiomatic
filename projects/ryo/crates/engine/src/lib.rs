@@ -1,17 +1,6 @@
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
-/// Cross-file evaluation: handover transfer, project population joining, last-reader release,
-/// repeat memoization, rule budgets, and shard spreading.
-pub mod cross_file;
-pub mod factory;
-mod rule_budget;
-/// Per-file scanning: call preparation, worker setup, screening pass, lazy fills, answers, and carry.
-pub mod scan;
-/// File screening: owner-side screen preparation and two-pass per-file screening.
-pub mod screen;
-pub mod selection;
-
 pub use cross_file::concepts::carry::types::{FileHandover, Handover, TransferVocabulary};
 pub use cross_file::concepts::missing::interface::MissingContribution;
 pub use cross_file::concepts::population::interface::PopulationServicePort;
@@ -87,3 +76,14 @@ pub use screen::types::{
 };
 pub use selection::types::ScanParts;
 pub use selection::types::ScreeningPassInputs;
+
+/// Cross-file evaluation: handover transfer, project population joining, last-reader release,
+/// repeat memoization, rule budgets, and shard spreading.
+pub mod cross_file;
+pub mod factory;
+mod rule_budget;
+/// Per-file scanning: call preparation, worker setup, screening pass, lazy fills, answers, and carry.
+pub mod scan;
+/// File screening: owner-side screen preparation and two-pass per-file screening.
+pub mod screen;
+pub mod selection;

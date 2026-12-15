@@ -1,13 +1,14 @@
 //! Construct the component behind its contract.
-
-use super::{interface::FramingServicePort, service::FramingService};
-use crate::cross_file::concepts::{
-    joined::interface::JoinedServicePort, last_reader::interface::LastReaderServicePort,
-    readiness::interface::ReadinessServicePort,
-};
+use super::interface::FramingServicePort;
+use super::service::FramingService;
+use crate::cross_file::concepts::joined::interface::JoinedServicePort;
+use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
+use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
 use instrumentation::Instruments;
 use ryo_relations::catalog::interface::Catalog;
+use ryo_symbols::intern::interface::InternServicePort;
 use std::sync::Arc;
+
 /// Bind the selected collaborators for cross-file evaluation.
 pub(crate) fn new<Cat, J, Validation, Readers, I, D>(
     catalog: Arc<Cat>,
@@ -18,7 +19,7 @@ pub(crate) fn new<Cat, J, Validation, Readers, I, D>(
     instruments: I,
 ) -> impl FramingServicePort<I>
 where
-    D: ryo_symbols::intern::interface::InternServicePort,
+    D: InternServicePort,
     Cat: Catalog + Send + Sync,
     J: JoinedServicePort,
     Validation: ReadinessServicePort,

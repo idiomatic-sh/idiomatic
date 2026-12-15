@@ -1,5 +1,4 @@
 //! Last-reader reference counting and release of carried blocks and frontiers inside `cross_file`.
-
 use super::interface::LastReaderServicePort;
 use super::types::{ReaderItem, ReaderTracker, ReaderUsage, RepeatEligibility, WorkScope};
 use crate::cross_file::concepts::joined::types::{
@@ -11,8 +10,11 @@ use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
 use ryo_relations::cells::types::FileId;
-use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::table::types::Count;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::hash::Hash;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, PoisonError};
 
 impl ReaderTracker {
     /// Reports whether more than one distinct work item shares `scope`.
@@ -71,7 +73,7 @@ fn intern_path_list<'a>(
 /// Increments a [`Count`] entry in a map by one.
 fn bump_count<K>(map: &mut FxHashMap<K, Count>, key: K)
 where
-    K: Eq + std::hash::Hash,
+    K: Eq + Hash,
 {
     let entry = map.entry(key).or_insert_with(|| Count::from(0_usize));
     *entry = Count::from(usize::from(*entry).saturating_add(1_usize));
@@ -89,7 +91,7 @@ enum CounterInsertion {
 /// Increments an atomic reader counter in `map` by one, reporting whether `key` was newly added.
 fn bump_atomic<K>(map: &mut FxHashMap<K, AtomicUsize>, key: K) -> CounterInsertion
 where
-    K: Eq + std::hash::Hash,
+    K: Eq + Hash,
 {
     if let Some(counter) = map.get_mut(&key) {
         let next = (*counter.get_mut()).saturating_add(1_usize);
@@ -105,8 +107,8 @@ where
 fn record_file_frontier<P>(
     file: FileId,
     item: &ReaderItem<'_>,
-    frontiers: &FxHashMap<FrontierSlotKey, std::sync::Arc<OwnedCutFrontier>>,
-    blocks: &FxHashMap<BlockKey, std::sync::Arc<P>>,
+    frontiers: &FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>,
+    blocks: &FxHashMap<BlockKey, Arc<P>>,
     tracker: &mut ReaderTracker,
     usage: &mut ReaderUsage,
 ) {
@@ -167,11 +169,8 @@ where
             let frontiers_guard = joined
                 .frontiers
                 .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let blocks_guard = joined
-                .blocks
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                .unwrap_or_else(PoisonError::into_inner);
+            let blocks_guard = joined.blocks.read().unwrap_or_else(PoisonError::into_inner);
             for item in items {
                 let inv_id = intern_path_list(&mut path_lists, &mut next_list_id, item.inventory);
                 let files_id = intern_path_list(&mut path_lists, &mut next_list_id, item.files);

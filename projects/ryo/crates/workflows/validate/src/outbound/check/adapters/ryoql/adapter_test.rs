@@ -1,10 +1,10 @@
 //! Contract and forwarding proofs for the bound adapter.
-
-use crate::outbound::check::fixtures::contract::check as check_contract;
-use crate::outbound::check::fixtures::fake::{NoopInstruments, real_check_service};
+use crate::outbound::check::fixtures::fake::NoopInstruments;
+use crate::outbound::check::fixtures::{contract, fake};
 use crate::outbound::check::interface::CheckOutboundPort as _;
 use ryo_operators::OperatorName;
 use ryo_relations::description::types::RelationName;
+use ryo_replay::PointProbe;
 use ryo_ryoql::{
     Attribution, ByteOffset, Check, CheckError, CheckedQuery, NamedRelationSchema, ParsedModules,
     QueryOrigin, QueryRequest, QuerySourceId, QuerySpan, QuerySummary, QueryTrace, QueryView,
@@ -97,13 +97,13 @@ fn duplicate_named_declarations() -> Vec<NamedRelationSchema> {
 
 #[test]
 fn passes_contract() {
-    let adapter = super::factory::new(real_check_service(), NoopInstruments);
-    check_contract(&adapter);
+    let adapter = super::factory::new(fake::real_check_service(), NoopInstruments);
+    contract::check(&adapter);
     let built = crate::outbound::check::adapters::ryoql::factory::new(
-        real_check_service(),
+        fake::real_check_service(),
         NoopInstruments,
     );
-    check_contract(&built);
+    contract::check(&built);
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn check_adapter_forwards_request_and_attribution() {
         "let nodes = select id, kind from \"syntax-tree\";\nemit nodes subject id key(id);",
     ))
     .expect("valid query text");
-    let checked_fixture = real_check_service()
+    let checked_fixture = fake::real_check_service()
         .check(QueryRequest {
             text: valid_text.clone(),
             hosted: Vec::new(),
@@ -134,7 +134,7 @@ fn check_adapter_forwards_request_and_attribution() {
 
     let asked = Arc::new(Mutex::new(Vec::new()));
     let located_words = Arc::new(Mutex::new(Vec::new()));
-    let point = ryo_replay::PointProbe::new("validate.check.ryoql");
+    let point = PointProbe::new("validate.check.ryoql");
     let adapter = super::factory::new(
         MockCheck {
             answers: Mutex::new(

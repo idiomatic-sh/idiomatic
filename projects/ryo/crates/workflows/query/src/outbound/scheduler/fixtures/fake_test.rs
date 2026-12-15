@@ -1,15 +1,14 @@
 //! Runs the shared `SchedulerOutboundPort` contract and error proofs against [`SchedulerFake`] and
 //! [`FailingSchedulerFake`].
-
 use super::super::super::errors::SchedulerError;
 use super::super::super::interface::SchedulerOutboundPort as _;
 use super::super::super::types::WorkerCount;
-use super::super::contract::check;
+use super::super::contract;
 use super::{FailingSchedulerFake, SchedulerFake};
 
 #[test]
 fn passes_contract() {
-    check(&SchedulerFake::with_workers(WorkerCount::from(4_u32)));
+    contract::check(&SchedulerFake::with_workers(WorkerCount::from(4_u32)));
 }
 
 #[test]

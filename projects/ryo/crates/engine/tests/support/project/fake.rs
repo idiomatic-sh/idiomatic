@@ -1,5 +1,4 @@
 //! Shared `LanguagePort`, `MissingContribution`, and `CrossFileService` doubles.
-
 use crate::fake_store::Store;
 use crate::scan_builder::DemoHost;
 use crate::subject::selection::interface::SelectionServicePort as _;
@@ -8,23 +7,28 @@ use crate::subject::{
 };
 use instrumentation::{Instruments, Off};
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::{PopulationParts, ProjectSourceParts};
 use ryo_language::{
     ByteSlice, DependencyFingerprint, EntryObservation, FilePath, LanguageConnection,
     LanguageError, LanguagePort, LinkedNames, ManifestReading, ObservedEntryState, ProjectAnswer,
-    ProjectDependency, ProjectDependencyState, ProjectEntries, ProjectToRead, RootPath,
-    SymbolTable as _, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
+    ProjectDependency, ProjectDependencyState, ProjectEntries, ProjectFileRows, ProjectToRead,
+    RootPath, SymbolTable as _, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCatalogService, RunService, StopsService,
+    CompareService, FunctionItems, KernelsService, OperatorCatalogService, OperatorItems,
+    RunService, StopsService,
 };
-use ryo_relations::catalog::types::FilePackageRow;
-use ryo_relations::catalog::types::ModuleIdentityRow;
-use ryo_relations::{
-    CatalogService, DescriptionService, catalog::types::Relation, cells::types::FileId,
-    description::types::KindVocabularies, row_writer::interface::Rows,
-};
+use ryo_relations::catalog::types::{FilePackageRow, ModuleIdentityRow, Relation};
+use ryo_relations::cells::service::RowEncoder;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_relations::form::service::FormService;
+use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::row_writer::service::RowWriterService;
+use ryo_relations::{CatalogService, DescriptionService};
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::types::NameText;
 use ryo_tree::trees::interface::TreesServicePort;
 use std::marker::PhantomData;
@@ -78,7 +82,7 @@ impl<I: Instruments> LanguagePort for DemoWorkerLanguage<I> {
         &self,
         project: &ProjectToRead<'_>,
         symbols: &mut Symbols,
-        rows: &mut ryo_language::ProjectFileRows,
+        rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         let _prev = self.0.calls.fetch_add(1_usize, Ordering::Relaxed);
         let wants_file_package =
@@ -206,8 +210,8 @@ impl<
     Sp,
     B,
     I,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    D: InternServicePort<Instruments = I>,
+    O: InternServicePort<Instruments = Off>,
     Prefix: PrefixServicePort,
 > CrossFileEnv for DemoCrossFileEnv<Prefix, Sp, B, I, D, O, T>
 where
@@ -221,9 +225,9 @@ where
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
+    type Projector = FormService<
+        RowEncoder<Self::Instruments>,
+        RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
     type Run = ProjectRun<Prefix, O>;
@@ -256,7 +260,7 @@ where
     let trees = crate::fake_store::trees(instruments.clone());
     let prefix = ryo_operators::factory::new(instruments.clone(), trees.lookup().clone()).prefix();
     crate::subject::factory::new({
-        let sources = ryo_engine::ProjectSourceParts {
+        let sources = ProjectSourceParts {
             language: Arc::new(DemoWorkerLanguage(port, PhantomData)),
             stores: Arc::new(Store::default()),
             catalog: Arc::new(CatalogService),
@@ -267,27 +271,25 @@ where
         CrossFileParts::<DemoCrossFileEnv<_, Sp, B, I, _, _, _>, _> {
             locate: trees.locate(),
             trees,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
             run: RunService::new(
                 KernelsService::new(
-                    &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-                    CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                    &OperatorCatalogService::new(OperatorItems::all(), Off),
+                    CompareService::new(FunctionItems::all(), Off),
                     ryo_symbols::factory::new(Off),
                     Off,
                 ),
-                StopsService::new(ryo_operators::FunctionItems::all(), prefix, Off),
+                StopsService::new(FunctionItems::all(), prefix, Off),
                 Off,
             ),
             spread,
             budget,
             missing: DemoMissing,
-            population: ryo_engine::factory::new(ryo_engine::PopulationParts {
+            population: ryo_engine::factory::new(PopulationParts {
                 description: DescriptionService,
-                projector: ryo_relations::form::service::FormService::new(
-                    ryo_relations::cells::service::RowEncoder::new(sources.instruments.clone()),
-                    ryo_relations::row_writer::service::RowWriterService::new(
-                        sources.instruments.clone(),
-                    ),
+                projector: FormService::new(
+                    RowEncoder::new(sources.instruments.clone()),
+                    RowWriterService::new(sources.instruments.clone()),
                     sources.instruments.clone(),
                 ),
                 sources,

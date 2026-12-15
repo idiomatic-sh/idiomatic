@@ -1,6 +1,6 @@
 //! Construct a cost pass without selecting a compaction or price policy.
-
 use super::interface::CostServicePort;
+use super::service::CostService;
 use super::types::WitnessFamily;
 use crate::screen::concepts::compact::interface::CompactServicePort;
 use instrumentation::Instruments;
@@ -13,5 +13,5 @@ where
     P: Fn(WitnessFamily) -> Count + Send + Sync,
     I: Instruments,
 {
-    super::service::CostService::new(compactor, price, instruments)
+    CostService::new(compactor, price, instruments)
 }

@@ -2,7 +2,6 @@
 
 //! Constructed [`EvaluationService`] driving per-file screening, project layout population,
 //! rule dispatch, carry/frontier flushing, and scoped lazy-fill refusal propagation.
-
 use super::types::{DispatchedRules, EvalFileView};
 use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
@@ -11,20 +10,21 @@ use crate::scan::concepts::crossing_origins::types::{
 };
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, LazyFillState, RelationSlot};
-use crate::scan::concepts::file_relations::service::named_shape;
+use crate::scan::concepts::file_relations::service as file_relations;
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, ExtentBounds, GroupTableCopy, LanguageWalkSnapshot, NamedEntry,
     NamedReadBuffers, NamedReadContext, NamedReadResult,
 };
 use crate::scan::concepts::file_visit::types::{
-    FileDemand, FrozenScan, GroupKey, GroupWorkerState, ReleaseSchedule, ScanScratch,
+    FileDemand, FrozenScan, GroupKey, GroupWorkerState, ReleaseSchedule, ReleaseTurn, ScanScratch,
     ScanScratchCore,
 };
 use crate::scan::concepts::outcomes::types::{
     BindingPlace, FileAnswers, PartialRead, RuleAnswer, ScanCounters, ScanResult,
 };
 use crate::scan::concepts::rule_dispatch::interface::RuleDispatchServicePort as _;
-use crate::scan::concepts::rule_dispatch::service::{RuleDispatchService, flush_buffer_counts};
+use crate::scan::concepts::rule_dispatch::service as rule_dispatch;
+use crate::scan::concepts::rule_dispatch::service::RuleDispatchService;
 use crate::scan::concepts::rule_dispatch::types::{
     GroupLayoutKey, PopulatedLayouts, QueuedFrontier, QueuedFrontierKind, RuleDispatchState,
     RuleLoopContext,
@@ -42,24 +42,34 @@ use crate::scan::types::{
 };
 use crate::screen::concepts::screen_cleanup::interface::ScreenCleanup as _;
 use crate::screen::types::Verdict;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{Bytes, FileProject, ManifestText, SyntaxCompleteness};
+use ryo_language::{Bytes, FileProject, FileRelation, ManifestText, SyntaxCompleteness};
 use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{FileBuffers, NativeExtent, PrefixPassInput, RelationInput};
-use ryo_relations::{
-    catalog::types::{Expansions, FactForm, NodeExtent, Relation, RowScope, TreeReading},
-    cells::types::FileId,
-    description::types::{LanguageName, RelationName},
+use ryo_operators::{
+    FileBuffers, FrameColoring, NativeExtent, OpenFileBytes, PrefixPassInput, RelationInput,
 };
-
-use ryo_table::{
-    table::types::{Count, RowCount},
-    table_write::interface::TableWriteServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
+use ryo_plan::partition::types::RuleCut;
+use ryo_programs::{BoundPrograms, InputSource};
+use ryo_relations::catalog::types::{
+    Expansions, FactForm, NodeExtent, Relation, RowScope, TreeReading,
 };
-use ryo_tree::{locate::interface::LocateServicePort as Locate, tree_read::types::Presence};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::{LanguageName, RelationName};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::TextCount;
+use ryo_table::fill_writer::interface::FillWriterServicePort;
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{Count, RowCount};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::locate::interface::LocateServicePort as Locate;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
+use ryo_tree::tree_read::types::{FileSummary, Presence};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// Resolves the producing language name for `language` from the frozen scan state.
@@ -146,7 +156,7 @@ where
         let rel_name = catalog
             .name(rel)
             .unwrap_or_else(|| RelationName::from(String::new()));
-        match ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler) {
+        match FillWriterServicePort::filled(filler) {
             Ok(validated) => {
                 let table = buffers.as_ref().bound(&validated);
                 tables_list.push(NamedEntry {
@@ -434,12 +444,12 @@ impl<
     Pass,
     Nodes,
     I,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    Tab: ryo_table::table::interface::TableServicePort,
-    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-> core::fmt::Debug for EvaluationService<Pass, Nodes, I, D, Tab, Lookup>
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
+> Debug for EvaluationService<Pass, Nodes, I, D, Tab, Lookup>
 {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(EvaluationService))
             .finish_non_exhaustive()
     }
@@ -449,9 +459,9 @@ impl<
     Pass,
     Nodes,
     I,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    Tab: ryo_table::table::interface::TableServicePort,
-    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
 > EvaluationService<Pass, Nodes, I, D, Tab, Lookup>
 where
     I: Instruments,
@@ -488,9 +498,7 @@ where
             let raw_bytes: &[u8] = source_bytes.into();
             let bounds = ExtentBounds {
                 home: file.file,
-                elements: Count::from(usize::from(
-                    ryo_tree::tree_read::types::FileSummary::from(lent_file.tree).elements,
-                )),
+                elements: Count::from(usize::from(FileSummary::from(lent_file.tree).elements)),
                 bytes: Count::from(raw_bytes.len()),
             };
             let named_ctx = NamedReadContext {
@@ -533,7 +541,7 @@ where
                 if let Some(group) = core.groups.get_mut(&key) {
                     let entry = group_named.entry(key).or_default();
                     for schema in &demand.absent_named {
-                        let shape = named_shape(schema);
+                        let shape = file_relations::named_shape(schema);
                         let prepared = group.buffers.writes().prepare(&shape);
                         let empty = group
                             .buffers
@@ -556,7 +564,7 @@ where
         &self,
         first_key: GroupKey,
         peer_keys: &[GroupKey],
-        schemas: &[&ryo_language::FileRelation],
+        schemas: &[&FileRelation],
         core: &mut ScanScratchCore<'_, S, L, H>,
         group_named: &mut BTreeMap<GroupKey, NamedReadResult<S::Table>>,
     ) where
@@ -569,12 +577,12 @@ where
             .groups
             .get(&first_key)
             .map_or(AbsentWord::Missing, |group| group.absent);
-        let shapes: FxHashMap<RelationName, ryo_table::table::schema::Shape> = schemas
+        let shapes: FxHashMap<RelationName, Shape> = schemas
             .iter()
             .map(|schema| {
                 (
                     RelationName::from(<&str>::from(schema.name).to_owned()),
-                    named_shape(schema),
+                    file_relations::named_shape(schema),
                 )
             })
             .collect();
@@ -656,15 +664,13 @@ where
                     let _old = failed_by_group.insert(key, failed);
                 }
             }
-            flush_buffer_counts(&worker_group.buffers, counters);
+            rule_dispatch::flush_buffer_counts(&worker_group.buffers, counters);
             worker_group
                 .fact_cache
                 .release_all(&mut worker_group.buffers);
-            let base_count =
-                ryo_symbols::lookup::types::TextCount::from(worker_group.dictionary.as_ref());
+            let base_count = TextCount::from(worker_group.dictionary.as_ref());
             if worker_group.lines_interned == Presence::Present
-                || ryo_symbols::lookup::types::TextCount::from(&worker_group.dictionary)
-                    > base_count
+                || TextCount::from(&worker_group.dictionary) > base_count
             {
                 self.upfront
                     .catalog
@@ -689,7 +695,7 @@ where
             core.position_words
                 .shrink_to(crate::scan::constants::SOFT_CAP_POSITION_WORDS);
         }
-        if let std::borrow::Cow::Owned(words) = &mut core.file_field_words.0 {
+        if let Cow::Owned(words) = &mut core.file_field_words.0 {
             words.clear();
             if words.capacity() > crate::scan::constants::SOFT_CAP_FILE_FIELD_WORDS {
                 words.shrink_to(crate::scan::constants::SOFT_CAP_FILE_FIELD_WORDS);
@@ -767,9 +773,7 @@ where
                 plan,
                 &PrefixPassInput {
                     tree: lent_file.tree,
-                    source: ryo_operators::OpenFileBytes::from(<&[u8]>::from(
-                        loop_ctx.source_bytes,
-                    )),
+                    source: OpenFileBytes::from(<&[u8]>::from(loop_ctx.source_bytes)),
                     kind_words: group.kind_words.as_slice(),
                     field_words: group.fixed_field_words.as_slice(),
                     text_kinds: &group.text_kinds,
@@ -850,7 +854,7 @@ where
                 continue;
             };
             match ryo_programs::bound_cut(&group.bound, binding_num) {
-                ryo_plan::partition::types::RuleCut::FileLocal => {
+                RuleCut::FileLocal => {
                     if verdict == Verdict::ExactCandidate
                         && spec.layout == BindingLayout::NoneNeeded
                     {
@@ -859,13 +863,13 @@ where
                     let root = ryo_programs::bound_emit(&group.bound, binding_num).node;
                     prefix.activate_root(&mut worker_group.buffers, plan, root);
                 }
-                ryo_plan::partition::types::RuleCut::Split(cut) => {
+                RuleCut::Split(cut) => {
                     for crossing in &cut.crossing {
                         let root = ryo_programs::node(&group.bound, binding_num, crossing.step);
                         prefix.activate_root(&mut worker_group.buffers, plan, root);
                     }
                 }
-                ryo_plan::partition::types::RuleCut::ProjectOnly => {}
+                RuleCut::ProjectOnly => {}
             }
         }
     }
@@ -1174,7 +1178,7 @@ fn apply_group_coloring<S, H>(
         {
             group.release_schedule.coloring.clone()
         } else {
-            ryo_operators::FrameColoring::Identity
+            FrameColoring::Identity
         };
         ryo_operators::run::service::set_coloring(&mut worker_group.buffers, coloring);
     }
@@ -1219,7 +1223,7 @@ fn advance_group_release<S, H>(
         &group.release_schedule,
         &mut worker_group.buffers,
         key,
-        crate::scan::concepts::file_visit::types::ReleaseTurn(target),
+        ReleaseTurn(target),
         next_unreleased,
     );
 }
@@ -1239,7 +1243,7 @@ struct GroupTurnCursor {
     /// Target group tracked by this cursor.
     group: GroupKey,
     /// Next unreleased or last observed turn for `group`.
-    turn: crate::scan::concepts::file_visit::types::ReleaseTurn,
+    turn: ReleaseTurn,
 }
 
 /// Checks whether `rules` visits each prepared group's dense `BindingNumber`s in strictly ascending order.
@@ -1263,8 +1267,7 @@ fn is_canonical_binding_order<H>(
         let Some(&binding_num) = group.place_to_binding.get(&enabled.binding) else {
             continue;
         };
-        let turn =
-            crate::scan::concepts::file_visit::types::ReleaseTurn(usize::from(binding_num.0));
+        let turn = ReleaseTurn(usize::from(binding_num.0));
         if let Some(entry) = last_by_group.iter_mut().find(|cursor| cursor.group == key) {
             if turn <= entry.turn {
                 return BindingOrder::NonCanonical;
@@ -1282,7 +1285,7 @@ fn release_turns_through<S>(
     schedule: &ReleaseSchedule,
     buffers: &mut FileBuffers<S>,
     key: GroupKey,
-    turn: crate::scan::concepts::file_visit::types::ReleaseTurn,
+    turn: ReleaseTurn,
     next_unreleased: &mut Vec<GroupTurnCursor>,
 ) where
     S: Tables,
@@ -1298,12 +1301,12 @@ fn release_turns_through<S>(
         if turn.0 < prev {
             return;
         }
-        entry.turn = crate::scan::concepts::file_visit::types::ReleaseTurn(turn.0 + 1_usize);
+        entry.turn = ReleaseTurn(turn.0 + 1_usize);
         prev
     } else {
         next_unreleased.push(GroupTurnCursor {
             group: key,
-            turn: crate::scan::concepts::file_visit::types::ReleaseTurn(turn.0 + 1_usize),
+            turn: ReleaseTurn(turn.0 + 1_usize),
         });
         0_usize
     };
@@ -1322,7 +1325,7 @@ fn release_turns_through<S>(
 
 /// Resolves the active [`NativeExtent`] for `relation` using the same contract as `FileInputs::native_extent`.
 fn resolve_prefix_native_extent<S>(
-    bound: &ryo_programs::BoundPrograms,
+    bound: &BoundPrograms,
     walk: &LanguageWalkSnapshot,
     catalog: &CatalogSnapshot,
     cache: &FileFactCache<S>,
@@ -1351,7 +1354,7 @@ where
         TreeReading::Filled => NativeExtent::Filled,
     };
     match ryo_programs::input(bound, relation) {
-        ryo_programs::InputSource::Absent => match walk.input_relations.get(&relation).copied() {
+        InputSource::Absent => match walk.input_relations.get(&relation).copied() {
             Some(rel) => resolve_tree_extent(rel),
             None => {
                 if walk.expansions_included.iter().any(|&rel| {
@@ -1365,10 +1368,10 @@ where
                 }
             }
         },
-        ryo_programs::InputSource::Named(_)
-        | ryo_programs::InputSource::Project(_)
-        | ryo_programs::InputSource::Hosted(_) => NativeExtent::Filled,
-        ryo_programs::InputSource::Filled(rel) => {
+        InputSource::Named(_) | InputSource::Project(_) | InputSource::Hosted(_) => {
+            NativeExtent::Filled
+        }
+        InputSource::Filled(rel) => {
             let ordinal = catalog.number_of(rel);
             if matches!(
                 cache.slot(ordinal).and_then(std::cell::OnceCell::get),
