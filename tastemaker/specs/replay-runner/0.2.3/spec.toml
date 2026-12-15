@@ -38,7 +38,8 @@ templates = [
   { alias = "stock-process", template = "role", file = "src/benches/process.rs", description = "Bound native subprocess resources and retain complete stdout and diagnostics.", params = { declaration = "pub(super) fn invoke(program: &Path, args: &[&str], directory: &Path, tag: &str, input: Stdio) -> io::Result<String> {}" } },
   { alias = "stock-worker", template = "role", file = "src/benches/worker.rs", description = "Run registered native workloads at verified stack positions.", params = { declaration = "pub fn run(subjects: &[&str], size: u32, root: &str, input: impl io::BufRead) -> io::Result<()> {}" } },
   { alias = "stock-evidence-proof", template = "role", file = "src/benches/comparison/tests.rs", description = "Require complete native evidence and preserve frozen residence and registration order.", params = { declaration = "#[test] fn stock_order_and_resident_input_counts_come_from_the_frozen_table() -> io::Result<()> {}" } },
-  { alias = "stock-worker-proof", template = "role", file = "tests/stock_worker.rs", description = "Exercise the original registered workloads and reject invalid requests.", params = { declaration = "#[test] fn invalid_requests_do_not_launch_registrations() {}" } },
+  { alias = "stock-worker-proof", template = "role", file = "tests/stock_worker.rs", description = "Exercise the original registered workloads and reject invalid requests.", params = { declaration = "#[path = \"stock_worker/provider.rs\"] mod provider; #[test] fn invalid_requests_do_not_launch_registrations() {} #[test] fn paired_and_variant_runs_partition_the_native_registrations() {}" } },
+  { alias = "mixed-registrations", template = "role", file = "tests/stock_worker/provider.rs", description = "Register both argument-free and named workloads beside the stock input pairs.", params = { declaration = "#[divan::bench] fn fixed(bencher: divan::Bencher<'_, '_>) {} #[divan::bench(args = [\"named\"])] fn operation(bencher: divan::Bencher<'_, '_>, name: &str) {}" } },
   { alias = "report", template = "role", file = "src/report.rs", description = "Validate and format paired Divan observations.", params = { declaration = "pub fn write(required: &[&str], table: &str, size: u32, output: &mut impl io::Write) -> io::Result<()> {}" } },
   { alias = "checks", template = "role", file = "src/report/checks.rs", description = "Encode each independently evaluated replay and performance requirement.", params = { declaration = "pub struct OracleChecks {}" } },
   { alias = "reference-checks", template = "role", file = "src/report/reference.rs", description = "Render the independent captured point, count and outcome comparisons.", params = { declaration = "pub(crate) fn unavailable(capture: &Capture, operation: OperationId) -> OracleChecks {}" } },
@@ -91,7 +92,8 @@ given.files."runner/src/benches.rs" = "pub mod worker;"
 given.files."runner/src/benches/comparison.rs" = "pub fn qualify(names: &[&str], small: u32, reference: &Path, candidate: &Path, directory: &Path) -> io::Result<()> {}"
 given.files."runner/src/benches/process.rs" = "pub(super) fn invoke(program: &Path, args: &[&str], directory: &Path, tag: &str, input: Stdio) -> io::Result<String> {}"
 given.files."runner/src/benches/worker.rs" = "pub fn run(subjects: &[&str], size: u32, root: &str, input: impl io::BufRead) -> io::Result<()> {}"
-given.files."runner/tests/stock_worker.rs" = "#[test] fn invalid_requests_do_not_launch_registrations() {}"
+given.files."runner/tests/stock_worker.rs" = "#[path = \"stock_worker/provider.rs\"] mod provider; #[test] fn invalid_requests_do_not_launch_registrations() {} #[test] fn paired_and_variant_runs_partition_the_native_registrations() {}"
+given.files."runner/tests/stock_worker/provider.rs" = "#[divan::bench] fn fixed(bencher: divan::Bencher<'_, '_>) {} #[divan::bench(args = [\"named\"])] fn operation(bencher: divan::Bencher<'_, '_>, name: &str) {}"
 given.files."runner/src/benches/comparison/tests.rs" = "#[test] fn stock_order_and_resident_input_counts_come_from_the_frozen_table() -> io::Result<()> {}"
 given.files."runner/src/report.rs" = "pub fn write(required: &[&str], table: &str, size: u32, output: &mut impl io::Write) -> io::Result<()> {}"
 given.files."runner/src/report/checks.rs" = "pub struct OracleChecks {}"
@@ -128,4 +130,31 @@ given.files.'runner/src/registration_test.rs' = '#[test] fn binds_the_real_instr
 then.only = ["idiomatic.arch/replay-runner/role(proof)#template"]
 then.findings = [
   { rule = "idiomatic.arch/replay-runner/role(proof)#template", path = "runner/src/registration_test.rs" },
+]
+
+[[scenarios]]
+id = "missing-named-registration"
+scenario = "The isolation proof must exercise named arguments as well as a fixed operation."
+given.files."runner/tests/stock_worker/provider.rs" = "#[divan::bench] fn fixed(bencher: divan::Bencher<'_, '_>) {}"
+then.only = ["idiomatic.arch/replay-runner/role(mixed-registrations)#template"]
+then.findings = [
+  { rule = "idiomatic.arch/replay-runner/role(mixed-registrations)#template", path = "runner/tests/stock_worker/provider.rs" },
+]
+
+[[scenarios]]
+id = "detached-provider"
+scenario = "The test binary must include the nested registrations."
+given.files."runner/tests/stock_worker.rs" = "#[test] fn invalid_requests_do_not_launch_registrations() {} #[test] fn paired_and_variant_runs_partition_the_native_registrations() {}"
+then.only = ["idiomatic.arch/replay-runner/role(stock-worker-proof)#template"]
+then.findings = [
+  { rule = "idiomatic.arch/replay-runner/role(stock-worker-proof)#template", path = "runner/tests/stock_worker.rs" },
+]
+
+[[scenarios]]
+id = "missing-fixed-registration"
+scenario = "An argument-free operation is a separate regression case."
+given.files."runner/tests/stock_worker/provider.rs" = "#[divan::bench(args = [\"named\"])] fn operation(bencher: divan::Bencher<'_, '_>, name: &str) {}"
+then.only = ["idiomatic.arch/replay-runner/role(mixed-registrations)#template"]
+then.findings = [
+  { rule = "idiomatic.arch/replay-runner/role(mixed-registrations)#template", path = "runner/tests/stock_worker/provider.rs" },
 ]

@@ -1,3 +1,7 @@
+## 0.2.3
+
+Require fixed and named provider registrations in the native stock worker isolation test.
+
 ## 0.2.2
 
 Bind each service to a fresh recording session before measurement and again before the wrong-answer challenge. Require a regression for disconnected bindings.
