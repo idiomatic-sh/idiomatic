@@ -301,6 +301,24 @@ counts = {}
 
 [[points]]
 operation = "engine.scan.visit_and_publish"
+point = "tree.locate.line_starts"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "tree.locate.next_file"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "tree.trees.empty"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
 point = "execute.scan.next_file"
 calls = 12
 counts = {}
@@ -1103,6 +1121,18 @@ counts = {}
 [[points]]
 operation = "engine.cross_file.receive_and_evaluate"
 point = "execute.scan.named"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "tree.locate.next_file"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "tree.trees.empty"
 calls = 12
 counts = {}
 
