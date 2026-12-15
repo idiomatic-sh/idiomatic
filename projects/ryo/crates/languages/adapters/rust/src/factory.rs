@@ -35,11 +35,14 @@ use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::{Instruments, ProjectInputsServicePort as _, RootPath};
 
 /// Select preorder traversal for a Rust worker.
-pub(crate) fn file_view(
-    instruments: impl Instruments,
-    dictionaries: impl ryo_language::Dictionaries,
+pub(crate) fn file_view<I>(
+    instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     elements: impl ryo_language::ElementReads + Clone + Send + Sync,
-) -> impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync {
+) -> impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync
+where
+    I: Instruments,
+{
     crate::domain::file_view::factory::new(
         instruments,
         dictionaries,
