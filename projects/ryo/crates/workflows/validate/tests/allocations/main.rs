@@ -302,6 +302,7 @@ const fn build_alloc_syntax() -> RyoQlSyntaxService<AllocSyntaxEnv> {
 
 /// Validate distinct batches while measuring both retention and total heap traffic.
 fn assert_linear_validation(batch_size: usize) {
+    let _profiler = dhat::Profiler::builder().testing().build();
     let check_svc = CheckService::<AllocCheckEnv>::new(
         build_alloc_syntax(),
         CatalogService,
@@ -397,11 +398,10 @@ fn assert_linear_validation(batch_size: usize) {
 
 ryo_replay::allocation_cases! {
     fn validate_allocations_scale_linearly_n_vs_4n() {
-        let _profiler = dhat::Profiler::builder().testing().build();
         assert_linear_validation(8);
     }
 }
 
 fn main() -> std::io::Result<()> {
-    ryo_replay::run_allocations(ALLOCATION_CASES, std::env::args().skip(1))
+    ryo_replay::run_allocations(&[ALLOCATION_CASES])
 }

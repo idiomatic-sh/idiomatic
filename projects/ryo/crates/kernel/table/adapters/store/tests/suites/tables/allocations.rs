@@ -6,6 +6,7 @@ use instrumentation::Off;
 use ryo_table::column_pool::interface::ColumnPoolServicePort;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
+use ryo_table::pack_tables::interface::PackTablesServicePort as _;
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
@@ -200,7 +201,10 @@ where
 }
 
 /// Read empty and populated pieces through the selected worker.
-fn assert_populations(mut store: impl WorkerTablesServicePort) {
+fn assert_populations(workers: usize) {
+    let _profiler = dhat::Profiler::builder().testing().build();
+    let stores = stores(crate::pool::new(Off), Off);
+    let mut store = stores.worker(WorkerShare(Count::from(workers)));
     let shape = make_shape(&[("file", CellKind::File), ("val", CellKind::Number)]);
     let prepared = store.prepare(&shape);
 
@@ -265,7 +269,10 @@ fn assert_populations(mut store: impl WorkerTablesServicePort) {
 }
 
 /// Reading a population must borrow its source words.
-fn assert_borrowed_words(mut store: impl WorkerTablesServicePort) {
+fn assert_borrowed_words(workers: usize) {
+    let _profiler = dhat::Profiler::builder().testing().build();
+    let stores = stores(crate::pool::new(Off), Off);
+    let mut store = stores.worker(WorkerShare(Count::from(workers)));
     let shape = make_shape(&[("file", CellKind::File), ("word", CellKind::Number)]);
     let prepared = store.prepare(&shape);
 
@@ -342,7 +349,10 @@ fn assert_borrowed_words(mut store: impl WorkerTablesServicePort) {
 }
 
 /// Compare full write and gather cycles, including retained heap.
-fn assert_linear_cycles(mut store: impl WorkerTablesServicePort) {
+fn assert_linear_cycles(workers: usize) {
+    let _profiler = dhat::Profiler::builder().testing().build();
+    let stores = stores(crate::pool::new(Off), Off);
+    let mut store = stores.worker(WorkerShare(Count::from(workers)));
     let shape = make_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
     let prepared = store.prepare(&shape);
     let row_indices: Vec<RowNumber> = (0_u32..32).map(RowNumber::from).collect();
@@ -385,7 +395,10 @@ fn assert_linear_cycles(mut store: impl WorkerTablesServicePort) {
 }
 
 /// Read and clone warmed tables without allocating new storage.
-fn assert_reused_reads(mut store: impl WorkerTablesServicePort) {
+fn assert_reused_reads(workers: usize) {
+    let _profiler = dhat::Profiler::builder().testing().build();
+    let stores = stores(crate::pool::new(Off), Off);
+    let mut store = stores.worker(WorkerShare(Count::from(workers)));
     let shape = make_shape(&[
         ("c0", CellKind::Number),
         ("c1", CellKind::Number),
@@ -431,11 +444,13 @@ fn assert_reused_reads(mut store: impl WorkerTablesServicePort) {
 }
 
 /// Workers with different shares must keep independent storage.
-fn assert_separate_tables(stores: &impl TablesServicePort) {
+fn assert_separate_tables(first: usize, second: usize) {
+    let _profiler = dhat::Profiler::builder().testing().build();
+    let stores = stores(crate::pool::new(Off), Off);
     let shape = make_shape(&[("id", CellKind::Number)]);
 
-    let mut worker_a = stores.worker(WorkerShare(Count::from(1)));
-    let mut worker_b = stores.worker(WorkerShare(Count::from(4)));
+    let mut worker_a = stores.worker(WorkerShare(Count::from(first)));
+    let mut worker_b = stores.worker(WorkerShare(Count::from(second)));
     let prep_a = worker_a.prepare(&shape);
     let prep_b = worker_b.prepare(&shape);
 
@@ -472,36 +487,22 @@ fn assert_separate_tables(stores: &impl TablesServicePort) {
 
 ryo_replay::allocation_cases! {
     fn store_reads_empty_and_multi_piece_populations() {
-        let _profiler = dhat::Profiler::builder().testing().build();
-        let stores = stores(crate::pool::new(Off), Off);
-        let store = stores.worker(WorkerShare(Count::from(1)));
-        assert_populations(store);
+        assert_populations(1);
     }
 
     fn the_facts_finish_reads_a_stored_population_without_copying_its_words() {
-        let _profiler = dhat::Profiler::builder().testing().build();
-        let stores = stores(crate::pool::new(Off), Off);
-        let store = stores.worker(WorkerShare(Count::from(1)));
-        assert_borrowed_words(store);
+        assert_borrowed_words(1);
     }
 
     fn allocations_do_not_grow_with_rows_or_the_graph() {
-        let _profiler = dhat::Profiler::builder().testing().build();
-        let stores = stores(crate::pool::new(Off), Off);
-        let store = stores.worker(WorkerShare(Count::from(1)));
-        assert_linear_cycles(store);
+        assert_linear_cycles(1);
     }
 
     fn worker_reads_and_clones_reuse_storage() {
-        let _profiler = dhat::Profiler::builder().testing().build();
-        let stores = stores(crate::pool::new(Off), Off);
-        let store = stores.worker(WorkerShare(Count::from(1)));
-        assert_reused_reads(store);
+        assert_reused_reads(1);
     }
 
     fn workers_keep_separate_tables() {
-        let _profiler = dhat::Profiler::builder().testing().build();
-        let stores = stores(crate::pool::new(Off), Off);
-        assert_separate_tables(&stores);
+        assert_separate_tables(1, 4);
     }
 }

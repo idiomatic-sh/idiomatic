@@ -32,8 +32,5 @@ fn live_bytes() -> usize {
 mod pool;
 
 fn main() -> std::io::Result<()> {
-    ryo_replay::run_allocations(
-        suites::tables::allocations::ALLOCATION_CASES,
-        std::env::args().skip(1),
-    )
+    ryo_replay::run_allocations(&[suites::tables::allocations::ALLOCATION_CASES])
 }
