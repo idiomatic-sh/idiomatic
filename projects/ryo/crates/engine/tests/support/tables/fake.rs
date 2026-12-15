@@ -24,7 +24,6 @@ use ryo_table::{
 };
 use std::cell::{Cell, OnceCell};
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -179,8 +178,8 @@ pub(crate) fn slot_index(count: u32) -> usize {
     usize::try_from(count).unwrap_or(usize::MAX)
 }
 
-/// Equality postings retained by the fake for repeated reads in original row order.
-type ColumnIndex = BTreeMap<u64, Vec<RowNumber>>;
+/// A single posting list sorted by word, then by input position within each word.
+type ColumnIndex = Box<[RowNumber]>;
 
 /// Sendable packed table block shared cheaply across clones.
 #[derive(Clone, Debug)]
@@ -907,15 +906,13 @@ where
 
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
         let col_idx = slot_index(u32::from(column));
+        let word = |row: RowNumber| u64::from(self.word(slot_index(u32::from(row)), col_idx));
         let build = || {
-            let mut index = ColumnIndex::new();
-            for row in 0..usize::from(self.rows()) {
-                index
-                    .entry(u64::from(self.word(row, col_idx)))
-                    .or_default()
-                    .push(ordinal(row).into());
-            }
-            index
+            let mut rows: ColumnIndex = (0..usize::from(self.rows()))
+                .map(|row| RowNumber::from(ordinal(row)))
+                .collect();
+            rows.sort_unstable_by_key(|&row| (word(row), row));
+            rows
         };
         let index = match self.source {
             Source::Local(table, _) => table
@@ -928,11 +925,11 @@ where
                 .get(col_idx)
                 .map(|lock| lock.get_or_init(build)),
         };
-        MatchedRows(
-            index
-                .and_then(|idx| idx.get(&u64::from(key)))
-                .map_or(&[], Vec::as_slice),
-        )
+        let rows = index.map_or(&[][..], AsRef::as_ref);
+        let target = u64::from(key);
+        let start = rows.partition_point(|&row| word(row) < target);
+        let end = rows.partition_point(|&row| word(row) <= target);
+        MatchedRows(rows.get(start..end).unwrap_or_default())
     }
 
     fn find(&self, column: ColumnNumber, key: CellWord) -> impl Iterator<Item = RowNumber> + '_ {

@@ -1,0 +1,9 @@
+version = 1
+parents = ["d15c597498353ce6899b2a16303cd1bd4aed8c8565270c278eebd44dd64be5c5"]
+
+[[perf]]
+reasons = ["Seed zero allocations for the new isolated rule-budget/check measurement across 1024 checks"]
+records = [
+  { tool = "memory-allocation", benchmark = "rule-budget/check", measure = "max-bytes", best = 0.0 },
+  { tool = "memory-allocation", benchmark = "rule-budget/check", measure = "total-blocks", best = 0.0 },
+]

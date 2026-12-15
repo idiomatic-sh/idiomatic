@@ -1,0 +1,8 @@
+version = 1
+parents = ["6fbcc40a1117279091378b9a416b7ea5611b1f7a26044ddbd2b57602c6bae02f"]
+
+[[perf]]
+reasons = ["Shield B: seed deterministic DHAT BMF total-blocks and max-bytes baselines for idiomatic-sh-ryo-engine"]
+records = [
+  { tool = "memory-allocation", benchmark = "cross-file/repeat-memo", measure = "max-bytes", best = 22708.0 },
+]
