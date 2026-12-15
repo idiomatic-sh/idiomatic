@@ -1,11 +1,11 @@
 //! Check `entry` through the worker's production reader.
-use super::super::fixtures::contract as fixtures_contract;
+use super::super::fixtures::contract;
 use super::super::fixtures::contract::Source;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::EntryExpectedRow;
 use crate::fixtures::reading::SHOWN;
-use crate::fixtures::{contract, reading};
+use crate::fixtures::{contract as expected, reading};
 use ryo_language::{Entry, RelationsItem as _};
 use ryo_replay::PointProbe;
 
@@ -29,21 +29,21 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("missing_value_preserves_the_key_and_reports_partial_coverage"),
         word: Word::Succeeds,
         input: || {
-            let reference = contract::expected_rows(&[EntryExpectedRow {
-                decoded: contract::name(""),
-                key: contract::name("missing"),
-                kind: contract::name("string"),
-                occurrence: contract::node(3),
-                ordinal: contract::number(0),
-                owner: contract::node(0),
-                file: contract::file(SHOWN),
-                span: contract::span((1, 1), (1, 8)),
-                text: contract::name(""),
+            let reference = expected::expected_rows(&[EntryExpectedRow {
+                decoded: expected::name(""),
+                key: expected::name("missing"),
+                kind: expected::name("string"),
+                occurrence: expected::node(3),
+                ordinal: expected::number(0),
+                owner: expected::node(0),
+                file: expected::file(SHOWN),
+                span: expected::span((1, 1), (1, 8)),
+                text: expected::name(""),
                 boolean: false,
-                integer: contract::number(0),
-                float: contract::name(""),
-                datetime: contract::name(""),
-                radix: contract::number(0),
+                integer: expected::number(0),
+                float: expected::name(""),
+                datetime: expected::name(""),
+                radix: expected::number(0),
             }]);
             let reason = "the key has no value TOML reads: it is missing, or the library reads it only as a string it refuses";
             Source::sample(b"missing =\n", reference.rows).partial(reason)
@@ -61,7 +61,7 @@ fn subject(source: Input) -> Value {
         ".fill"
     ));
     let reader = reading::new(point.worker(), point.storage());
-    fixtures_contract::check_with(source, Entry::kinds(), |path, source| {
+    contract::check_with(source, Entry::kinds(), |path, source| {
         point
             .verify_once(|| reader.read_at::<Entry>(path, source))
             .expect("one worker fill")
@@ -90,7 +90,7 @@ fn worker_measures_entry_dependencies() {
             "entry/input.toml",
             include_bytes!("../../../../../../tests/fixtures/relations/entry/input.toml"),
         );
-        let count = fixtures_contract::check_with(source, Entry::kinds(), |path, bytes| {
+        let count = contract::check_with(source, Entry::kinds(), |path, bytes| {
             point
                 .verify_once(|| reader.read_at::<Entry>(path, bytes))
                 .expect("one worker measurement for this entry dependency")

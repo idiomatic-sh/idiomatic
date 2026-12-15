@@ -1,5 +1,4 @@
 //! Link or register this provider with caller-supplied dependencies.
-use crate::domain;
 use crate::domain::catalogs::interface::Catalogs;
 use crate::domain::catalogs::service::CatalogsService;
 use crate::domain::catalogs::types::{CatalogResolver, RequirementReader};
@@ -56,22 +55,22 @@ where
         dependencies,
         (
             crate::outbound::syntax::adapters::oxc_parser::factory::new,
-            domain::language::factory::new,
-            domain::syntax::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
             (
                 crate::outbound::embedded::adapters::vue::factory::new,
                 crate::outbound::embedded::adapters::svelte::factory::new,
             ),
             crate::outbound::notes::adapters::postcard::factory::new,
-            domain::file_view::factory::new,
-            domain::syntax_reading::factory::new,
-            domain::fields::factory::new,
-            domain::model::factory::new,
-            domain::field_placing::factory::new,
-            domain::field_holding::factory::new,
-            domain::numbered_fields::factory::new,
-            domain::fact_notes::factory::new,
+            crate::domain::file_view::factory::new,
+            crate::domain::syntax_reading::factory::new,
+            crate::domain::fields::factory::new,
+            crate::domain::model::factory::new,
+            crate::domain::field_placing::factory::new,
+            crate::domain::field_holding::factory::new,
+            crate::domain::numbered_fields::factory::new,
+            crate::domain::fact_notes::factory::new,
             build_readers,
         ),
     ));
@@ -97,15 +96,17 @@ where
     let kit = || instruments.clone();
     let view = || views.clone();
     let tree = || syntax.clone();
-    let assembly = domain::word_assembly::factory::new(kit(), dictionaries);
-    let names = domain::name_facts::factory::new(kit(), view(), tree(), assembly.clone());
+    let assembly = crate::domain::word_assembly::factory::new(kit(), dictionaries);
+    let names = crate::domain::name_facts::factory::new(kit(), view(), tree(), assembly.clone());
     let facts = || names.clone();
-    let scopes = domain::scopes::factory::new(kit(), view(), tree(), facts());
-    let bindings = domain::bindings::factory::new(kit(), tree(), facts(), scopes.clone());
-    let arguments = domain::call_argument_reader::factory::new(kit(), view(), tree(), facts());
-    let imports = domain::imports::factory::new(kit(), view(), tree(), facts(), scopes.clone());
-    let prologues = domain::prologues::factory::new(kit(), view(), tree(), facts());
-    let shapes = domain::expression_shapes::factory::new(
+    let scopes = crate::domain::scopes::factory::new(kit(), view(), tree(), facts());
+    let bindings = crate::domain::bindings::factory::new(kit(), tree(), facts(), scopes.clone());
+    let arguments =
+        crate::domain::call_argument_reader::factory::new(kit(), view(), tree(), facts());
+    let imports =
+        crate::domain::imports::factory::new(kit(), view(), tree(), facts(), scopes.clone());
+    let prologues = crate::domain::prologues::factory::new(kit(), view(), tree(), facts());
+    let shapes = crate::domain::expression_shapes::factory::new(
         kit(),
         view(),
         tree(),
@@ -114,11 +115,12 @@ where
         keys,
     );
     let decorations =
-        domain::decorations::factory::new(kit(), view(), tree(), facts(), assembly.clone());
-    let visibilities = domain::visibilities::factory::new(kit(), view(), tree(), facts(), assembly);
+        crate::domain::decorations::factory::new(kit(), view(), tree(), facts(), assembly.clone());
+    let visibilities =
+        crate::domain::visibilities::factory::new(kit(), view(), tree(), facts(), assembly);
     let resolutions =
-        domain::resolutions::factory::new(kit(), view(), tree(), facts(), bindings.clone());
-    let patterns = domain::patterns::factory::new(kit(), view(), tree());
+        crate::domain::resolutions::factory::new(kit(), view(), tree(), facts(), bindings.clone());
+    let patterns = crate::domain::patterns::factory::new(kit(), view(), tree());
     Readers {
         comment: rows::comment::factory::new(kit(), view(), facts()),
         numeric_literal: rows::numeric_literal::factory::new(kit(), tree()),
@@ -183,8 +185,8 @@ where
     F: FilesServicePort + Send + Sync + 'static,
     C: ProjectContextServicePort + Send + Sync + 'static,
 {
-    let manifests = domain::manifests::factory::new(instruments.clone());
-    let packages = domain::packages::factory::new(instruments.clone(), manifests.clone());
+    let manifests = crate::domain::manifests::factory::new(instruments.clone());
+    let packages = crate::domain::packages::factory::new(instruments.clone(), manifests.clone());
     project_reader(instruments, dependencies, manifests, packages)
 }
 

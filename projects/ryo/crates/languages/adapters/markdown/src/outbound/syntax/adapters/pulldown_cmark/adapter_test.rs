@@ -5,7 +5,6 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::ParserScratch;
 use crate::domain::syntax::types as syntax_types;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::fixtures::contract;
 use ryo_language::{
     Count, FileSummary, FileTrees as _, Instruments, LosslessTreesService, MeasurementCount,
     OutcomeName, PointName, Position, SourceTextService, TreeRead, Trees,
@@ -205,7 +204,7 @@ fn pinned(standard: &Path, fixtures: &Path) -> Result<Vec<(PathBuf, PathBuf)>, I
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Tree(text) => {
-            let shown = contract::elements_of(
+            let shown = crate::outbound::syntax::fixtures::contract::elements_of(
                 &crate::fixtures::contracts::build_syntax(
                     QuietKit,
                     crate::fixtures::contracts::build_view(
@@ -326,7 +325,7 @@ fn parse_with(reader: impl Trees + Send + Sync + 'static) -> impl TreeRead {
     );
     let mut tree = ryo_language::testing::trees::factory::new(parser.clone()).empty();
     let sink = TreeRead::writer(&mut tree, Count::from(64_usize));
-    contract::read(
+    crate::outbound::syntax::fixtures::contract::read(
         &adapter,
         b"# Heading\n\nSome *text*.\n",
         &mut *sink,
@@ -340,7 +339,7 @@ fn parse_with(reader: impl Trees + Send + Sync + 'static) -> impl TreeRead {
 #[test]
 fn succeeds() {
     check_source_reader();
-    contract::check(&super::factory::new(
+    crate::outbound::syntax::fixtures::contract::check(&super::factory::new(
         QuietKit,
         crate::fixtures::contracts::build_view(
             QuietKit,
@@ -348,7 +347,7 @@ fn succeeds() {
         ),
         LosslessTreesService,
     ));
-    contract::check(&crate::fixtures::contracts::build_syntax(
+    crate::outbound::syntax::fixtures::contract::check(&crate::fixtures::contracts::build_syntax(
         QuietKit,
         crate::fixtures::contracts::build_view(
             QuietKit,
