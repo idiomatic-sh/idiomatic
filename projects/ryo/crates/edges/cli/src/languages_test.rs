@@ -566,7 +566,7 @@ fn every_project_uses_the_selected_context_even_when_no_relation_matches() {
 
 /// Validate independently of the selected policy before committing any provider output.
 fn assert_incomplete_receipt_rejected(
-    languages: ryo_language::Languages<Off>,
+    languages: ryo_language::Languages,
     observed: &ryo_language::ObservedEntries,
 ) {
     use ryo_language::{
