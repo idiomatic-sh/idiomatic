@@ -341,7 +341,7 @@ relation-catalog = "0.1.2"
 relation-member = "0.1.5"
 sdk-crate = "0.4.25"
 workflow-crate = "0.4.33"
-workspace = "0.3.32"
+workspace = "0.3.33"
 
 [packages."idiomatic.ryo".templates]
 provider-test-entry = "0.1.0"
