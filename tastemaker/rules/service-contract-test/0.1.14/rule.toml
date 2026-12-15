@@ -352,7 +352,11 @@ let answers-at = select b.checker as checker,b.name as name,l.pos as pos from un
 let same-word = select e.checker as checker,e.site as site,e.operation as name from ends as e join tokens as t on e.site=t.site where t.pos=6 and t.kind="ident" and t.text=e.operation;
 let more-terms = select site from tokens where pos>6 and not glob_any(kind,"{comma,r-paren}");
 let bare-answer = antijoin(left=same-word,right=more-terms,left-on=["site"],right-on=["site"]);
-let sites-at = select a.checker as checker,a.site as id,a.name as name from bare-answer as a;
+let ordinary-bindings = select a.checker as checker,a.site as id,a.name as name from bare-answer as a;
+let cursor-answers = select t.owner as checker,t.site as id,t.text as name from tokens as t join tokens as e on t.site=e.site where t.pos=12 and t.kind="ident" and e.pos=11 and e.kind="comma";
+let extended-answers = select site from tokens where pos>12 and not glob_any(kind,"{comma,r-paren}");
+let plain-cursor-answers = antijoin(left=cursor-answers,right=extended-answers,left-on=["id"],right-on=["site"]);
+let sites-at = union(left=ordinary-bindings,right=plain-cursor-answers);
 let statement-ids = select stmt as id from lines;
 let located-answers = axis(from=sites-at,relation="syntax-child",direction=nearest-ancestor,domain=statement-ids);
 let answer-lines = select a.checker as checker,a.id as site,a.name as name,l.pos as pos from located-answers as a join lines as l on a.related=l.stmt;
@@ -362,8 +366,9 @@ let comparisons-at = select l.checker as owner,l.pos as pos from assertion-lines
 let replacements = antijoin(left=expansions,right=comparisons-at,left-on=["owner","pos"],right-on=["owner","pos"]);
 let previous = select a.checker as checker,a.site as site,a.name as name,a.pos as end,b.pos as start from answer-lines as a join answers-at as b on a.checker=b.checker and a.name=b.name where b.pos<a.pos;
 let expanded-answers = select a.site as site from previous as a join replacements as m on a.checker=m.owner and a.name=m.name where a.start<m.pos and m.pos<a.end;
-let earlier = antijoin(left=previous,right=expanded-answers,left-on=["site"],right-on=["site"]);
+let confirmed-answers = antijoin(left=previous,right=expanded-answers,left-on=["site"],right-on=["site"]);
 let operation-words = select e.site as site from ends as e join dependencies as d on e.site=d.site where d.text=e.operation;
+let earlier = select a.site as site from confirmed-answers as a join ordinary-bindings as b on a.site=b.id and a.name=b.name;
 let unproven = antijoin(left=operation-words,right=earlier,left-on=["site"],right-on=["site"]);
 let unsafe-words = select e.site as site from ends as e join dependencies as d on e.site=d.site where d.text=e.subject or glob_any(d.text,"{check,compile_error,todo,unimplemented}");
 let direct-cycle = union(left=unproven,right=unsafe-words);
@@ -1004,7 +1009,7 @@ let provider-paths = select b.impl as impl,b.variable as variable,p.target as ta
 let provider-owners = select p.impl as impl,p.variable as variable,p.target as target,i.path as path from provider-paths as p join primary-impls as i on p.impl=i.impl;
 let provider-links = select p.impl as impl,p.variable as variable,p.target as target,s.crate as package from provider-owners as p join sources as s on p.path=s.path;
 let member-readers = select c.path as path,c.port as port,c.member as member,t.target as target from assoc-bounds as c join exact-ports as t on c.bound=t.owner;
-let provider-locations = select a.port as port,a.member as member,a.target as target,s.crate as package,s.role as role from member-readers as a join sources as s on a.path=s.path;
+let provider-locations = select a.path as path,a.port as port,a.member as member,a.target as target,s.crate as package,s.role as role from member-readers as a join sources as s on a.path=s.path;
 let provider-directories = replace(from=provider-locations,text="role",pattern="/service[.]rs$",replacement="",output="directory");
 let provider-modules = replace(from=provider-directories,text="directory",pattern="/",replacement="::",output="module");
 let provider-members = select p.impl as impl,p.variable as variable,m.member as member,m.target as target from provider-links as p join provider-modules as m on p.package=m.package where p.target=concat("crate::",m.module,"::interface::",m.port);
@@ -1404,7 +1409,8 @@ let nonconsuming = select c.param as param from receiver-children as c join tree
 let publication-receivers = antijoin(left=publication-self,right=nonconsuming,left-on=["param"],right-on=["param"]);
 let owned-terminal-methods = select id,file from publication-receivers;
 let owned-proof = union(left=individual-proof,right=owned-terminal-methods);
-let incomplete-markers = select id from words where glob_any(text,"{todo,unimplemented,compile_error}");
+let stub-paths = select n.id as id,e.id as path from nodes as n join edges as e on n.id=e.parent where n.kind="macro-call" and e.kind="path";
+let incomplete-markers = select s.id as id from stub-paths as s join "reference" as r on s.path=r.occurrence where glob_any(r.target,"{todo,unimplemented,compile_error,std::todo,std::unimplemented,std::compile_error,core::todo,core::unimplemented,core::compile_error}");
 let unfinished-operations = axis(from=operations,relation="syntax-child",direction=descendant,domain=incomplete-markers);
 let output-transitions = antijoin(left=output-changes,right=multiple-outputs,left-on=["invocation"],right-on=["invocation"]);
 let chained-output-actions = select n.checker as checker,n.source as source,n.operation as method from nested-invocations as n join output-transitions as a on n.id=a.invocation;
@@ -1465,7 +1471,8 @@ let map-success = select id,file,field from map-variants where outcome="Ok";
 let map-refusal = select id,file,field from map-variants where outcome="Err";
 let map-contrast = intersection(left=map-success,right=map-refusal);
 let map-proof = select id,file from map-contrast;
-let chain-repeated = select c.site as site from chain-candidates as c join rhs-terms as t on c.site=t.site where c.step=t.text or c.terminal=t.text;
+let chain-repetitions = select c.site as site,t.text as name from chain-candidates as c join rhs-terms as t on c.site=t.site where c.step=t.text or c.terminal=t.text;
+let chain-repeated = antijoin(left=chain-repetitions,right=confirmed-answers,left-on=["site","name"],right-on=["site","name"]);
 let chain-independent = antijoin(left=chain-candidates,right=chain-repeated,left-on=["site"],right-on=["site"]);
 let chain-reads = select r.site as site,r.file as file,r.id as producer,c.step as step,c.terminal as terminal from readable-calls as r join chain-independent as c on r.site=c.site;
 let chain-roots = antijoin(left=chain-reads,right=unfinished-operations,left-on=["producer"],right-on=["id"]);
@@ -1499,14 +1506,18 @@ let chain-qualified = select a.impl as impl,a.member as member,a.source as sourc
 let chain-provider = select a.impl as impl,a.member as member,a.source as source,t.target as target from chain-qualified as a join exact-ports as t on a.anchor=t.owner and a.target=t.target where starts_with(t.target,"crate::");
 let chain-contracts = select c.member as member,c.source as source,c.target as target,p.path as path,p.service as service,p.port as port from chain-provider as c join primary-impls as p on c.impl=p.impl;
 let chain-contract-packages = select c.member as member,c.source as source,c.target as target,c.path as path,c.service as service,c.port as port,s.crate as package from chain-contracts as c join sources as s on c.path=s.path;
-let chain-bounds = select c.member as member,c.path as path,c.service as service,c.port as port,c.package as package,m.target as target from chain-contract-packages as c join provider-modules as m on c.package=m.package and c.source=m.member where c.target=concat("crate::",m.module,"::interface::",m.port);
-let chain-steps = select o.id as id,c.package as package,c.member as member,c.target as target from chain-bounds as c join operations as o on c.path=o.path and c.service=o.service and c.port=o.port;
-let chain-results = select c.id as id,c.package as package,c.target as target from chain-steps as c join handle-productions as h on c.id=h.id where h.spelling=concat("Self::",c.member);
-let chain-observations = select a.site as site,a.file as file,a.producer as producer,a.id as id,a.terminal as terminal,c.package as package,c.target as target from chain-active as a join chain-results as c on a.id=c.id;
-let chain-in-scope = select a.site as site,a.file as file,a.producer as producer,a.id as id,a.terminal as terminal,a.package as package,a.target as target from chain-observations as a join imports as i on a.file=i.file and a.target=i.target;
+let cursor-contracts = select d.path as path,d.port as port,d.member as member,d.name as name,d.definition as definition,d.target as target from direct-reader-members as d join primary-impls as p on d.path=p.path and d.port=p.port and d.service=p.service where p.target=concat("super::interface::",p.port);
+let cursor-choices = group-count(from=cursor-contracts,keys=["path","port","member","target"],count="n",distinct="definition");
+let cursor-unique = select c.path as path,c.port as port,c.member as member,c.name as name,c.target as target from cursor-contracts as c join cursor-choices as n on c.path=n.path and c.port=n.port and c.member=n.member and c.target=n.target where n.n=1;
+let cursor-assignments = select m.package as package,m.module as module,m.path as path,m.port as port,m.member as member,m.target as target,u.name as name from provider-modules as m join cursor-unique as u on m.path=u.path and m.port=u.port and m.member=u.member and m.target=u.target;
+let chain-bounds = select c.member as member,c.path as path,c.service as service,c.port as port,c.package as package,m.target as target,m.name as lens,m.path as owner from chain-contract-packages as c join cursor-assignments as m on c.package=m.package and c.source=m.member where c.target=concat("crate::",m.module,"::interface::",m.port);
+let chain-steps = select o.id as id,c.package as package,c.member as member,c.target as target,c.lens as lens,c.owner as owner from chain-bounds as c join operations as o on c.path=o.path and c.service=o.service and c.port=o.port;
+let chain-results = select c.id as id,c.package as package,c.target as target,c.lens as lens,c.owner as owner from chain-steps as c join handle-productions as h on c.id=h.id where h.spelling=concat("Self::",c.member);
+let chain-observations = select a.site as site,a.file as file,a.producer as producer,a.id as id,a.terminal as terminal,c.package as package,c.target as target,c.lens as lens,c.owner as owner from chain-active as a join chain-results as c on a.id=c.id;
+let chain-in-scope = select a.site as site,a.file as file,a.producer as producer,a.id as id,a.terminal as terminal,a.package as package,a.target as target,a.lens as lens,a.owner as owner from chain-observations as a join imports as i on a.file=i.file and a.target=i.target;
 let complete-values = antijoin(left=active-values,right=unfinished-operations,left-on=["id"],right-on=["id"]);
-let chain-terminals = select r.package as package,r.target as target,v.method as method from exact-readers as r join complete-values as v on r.path=v.path and r.service=v.service and r.port=v.port;
-let chain-observed = select a.site as site,a.file as file,a.producer as producer,a.id as id from chain-in-scope as a join chain-terminals as t on a.package=t.package and a.target=t.target and a.terminal=t.method;
+let chain-terminals = select r.package as package,r.target as target,v.method as method,r.service as lens,r.path as owner from exact-readers as r join complete-values as v on r.path=v.path and r.service=v.service and r.port=v.port;
+let chain-observed = select a.site as site,a.file as file,a.producer as producer,a.id as id from chain-in-scope as a join chain-terminals as t on a.package=t.package and a.target=t.target and a.terminal=t.method and a.lens=t.lens and a.owner=t.owner;
 let chain-issuers = select producer as id,file from chain-observed;
 let chain-tested-locals = select o.id as id,o.file as file from chain-observed as o join chain-local as l on o.site=l.site;
 let chain-proof = union(left=chain-issuers,right=chain-tested-locals);
@@ -8454,8 +8465,13 @@ scenario = "Observe an associated reader through its explicitly qualified cursor
 given.files.'src/access/interface.rs' = '''
 pub trait AccessServicePort { type Lens<'a>: domain::lens::interface::LensServicePort; }
 '''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
 given.files.'src/access/service.rs' = '''
-impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { self.0 } }
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
 '''
 given.files.'src/access/service_test.rs' = '''
 #[test] fn runs() { check(&super::factory::new(kit)); }
@@ -8497,8 +8513,13 @@ scenario = "A same-named projection from another module supplies no evidence."
 given.files.'src/access/interface.rs' = '''
 pub trait AccessServicePort { type Lens<'a>: domain::lens::interface::LensServicePort; }
 '''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
 given.files.'src/access/service.rs' = '''
-impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { self.0 } }
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
 '''
 given.files.'src/access/service_test.rs' = '''
 #[test] fn runs() { check(&super::factory::new(kit)); }
@@ -8540,8 +8561,13 @@ scenario = "The selected reader must implement the contract declaring its actual
 given.files.'src/access/interface.rs' = '''
 pub trait AccessServicePort { type Lens<'a>: domain::lens::interface::LensServicePort; }
 '''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
 given.files.'src/access/service.rs' = '''
-impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { self.0 } }
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
 '''
 given.files.'src/access/service_test.rs' = '''
 #[test] fn runs() { check(&super::factory::new(kit)); }
@@ -8583,8 +8609,13 @@ scenario = "The selected member must be the one with the declared contract."
 given.files.'src/access/interface.rs' = '''
 pub trait AccessServicePort { type Lens<'a>: domain::lens::interface::LensServicePort; }
 '''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
 given.files.'src/access/service.rs' = '''
-impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { self.0 } }
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
 '''
 given.files.'src/access/service_test.rs' = '''
 #[test] fn runs() { check(&super::factory::new(kit)); }
@@ -8626,8 +8657,13 @@ scenario = "A read through a different contract cannot close the chain."
 given.files.'src/access/interface.rs' = '''
 pub trait AccessServicePort { type Lens<'a>: other::lens::interface::LensServicePort; }
 '''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
 given.files.'src/access/service.rs' = '''
-impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { self.0 } }
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
 '''
 given.files.'src/access/service_test.rs' = '''
 #[test] fn runs() { check(&super::factory::new(kit)); }
@@ -8669,8 +8705,13 @@ scenario = "A placeholder cannot establish a link."
 given.files.'src/access/interface.rs' = '''
 pub trait AccessServicePort { type Lens<'a>: domain::lens::interface::LensServicePort; }
 '''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
 given.files.'src/access/service.rs' = '''
-impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { self.0 } }
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
 '''
 given.files.'src/access/service_test.rs' = '''
 #[test] fn runs() { check(&super::factory::new(kit)); }
@@ -8712,8 +8753,13 @@ scenario = "An expectation derived from the reader is circular."
 given.files.'src/access/interface.rs' = '''
 pub trait AccessServicePort { type Lens<'a>: domain::lens::interface::LensServicePort; }
 '''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
 given.files.'src/access/service.rs' = '''
-impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { self.0 } }
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
 '''
 given.files.'src/access/service_test.rs' = '''
 #[test] fn runs() { check(&super::factory::new(kit)); }
@@ -8755,8 +8801,13 @@ scenario = "Calls on an unrelated subject cannot prove either method."
 given.files.'src/access/interface.rs' = '''
 pub trait AccessServicePort { type Lens<'a>: domain::lens::interface::LensServicePort; }
 '''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
 given.files.'src/access/service.rs' = '''
-impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { self.0 } }
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
 '''
 given.files.'src/access/service_test.rs' = '''
 #[test] fn runs() { check(&super::factory::new(kit)); }
@@ -8798,8 +8849,13 @@ scenario = "Do not award a projection for an unchecked binding."
 given.files.'src/access/interface.rs' = '''
 pub trait AccessServicePort { type Lens<'a>: domain::lens::interface::LensServicePort; }
 '''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
 given.files.'src/access/service.rs' = '''
-impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { self.0 } }
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
 '''
 given.files.'src/access/service_test.rs' = '''
 #[test] fn runs() { check(&super::factory::new(kit)); }
@@ -8841,8 +8897,13 @@ scenario = "Observe the same operation through an opaque port and a declared typ
 given.files.'src/access/interface.rs' = '''
 pub trait AccessServicePort { type Lens<'a>: domain::lens::interface::LensServicePort; }
 '''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
 given.files.'src/access/service.rs' = '''
-impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { self.0 } }
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
 '''
 given.files.'src/access/service_test.rs' = '''
 #[test] fn runs() { check(&super::factory::new(kit)); }
@@ -8886,8 +8947,13 @@ scenario = "The opaque return bound must match the inspected implementation by f
 given.files.'src/access/interface.rs' = '''
 pub trait AccessServicePort { type Lens<'a>: domain::lens::interface::LensServicePort; }
 '''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
 given.files.'src/access/service.rs' = '''
-impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { self.0 } }
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
 '''
 given.files.'src/access/service_test.rs' = '''
 #[test] fn runs() { check(&super::factory::new(kit)); }
@@ -8931,8 +8997,13 @@ scenario = "A different observer cannot establish the value of the requested opa
 given.files.'src/access/interface.rs' = '''
 pub trait AccessServicePort { type Lens<'a>: domain::lens::interface::LensServicePort; }
 '''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
 given.files.'src/access/service.rs' = '''
-impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { self.0 } }
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
 '''
 given.files.'src/access/service_test.rs' = '''
 #[test] fn runs() { check(&super::factory::new(kit)); }
@@ -8976,8 +9047,13 @@ scenario = "A value that is never compared supplies no proof."
 given.files.'src/access/interface.rs' = '''
 pub trait AccessServicePort { type Lens<'a>: domain::lens::interface::LensServicePort; }
 '''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
 given.files.'src/access/service.rs' = '''
-impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { self.0 } }
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
 '''
 given.files.'src/access/service_test.rs' = '''
 #[test] fn runs() { check(&super::factory::new(kit)); }
@@ -9021,8 +9097,13 @@ scenario = "The inspection must start from the supplied role."
 given.files.'src/access/interface.rs' = '''
 pub trait AccessServicePort { type Lens<'a>: domain::lens::interface::LensServicePort; }
 '''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
 given.files.'src/access/service.rs' = '''
-impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { self.0 } }
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
 '''
 given.files.'src/access/service_test.rs' = '''
 #[test] fn runs() { check(&super::factory::new(kit)); }
@@ -9293,3 +9374,420 @@ fn check(service: &impl domain::read::interface::ReadServicePort) {
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "result-conversion-wrapped-cycle"
+scenario = "Repeating the actual read inside an expected success is circular."
+given.files.'src/population/service.rs' = '''
+use domain::types::Rows;
+use super::types::Population;
+impl From<&Population> for Rows {
+    fn from(value: &Population) -> Self { Self(value.size) }
+}
+'''
+given.files.'src/read/service.rs' = '''
+use crate::population::types::Population;
+impl ReadServicePort for ReadService {
+    fn open(&self, n: u32) -> Result<Population, Failure> {
+        if n == 0 { Err(Failure::Empty) } else { Ok(Population { size: n }) }
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::types::Rows;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.open(4).map(|item| Rows::from(&item)), Ok(Rows::from(&service.open(4).unwrap())));
+    assert_eq!(service.open(0).map(|item| Rows::from(&item)), Err(Failure::Empty));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "result-conversion-other-owner"
+scenario = "A conversion on another service cannot establish success."
+given.files.'src/population/service.rs' = '''
+use domain::types::Rows;
+use super::types::Population;
+impl From<&Population> for Rows {
+    fn from(value: &Population) -> Self { Self(value.size) }
+}
+'''
+given.files.'src/read/service.rs' = '''
+use crate::population::types::Population;
+impl ReadServicePort for ReadService {
+    fn open(&self, n: u32) -> Result<Population, Failure> {
+        if n == 0 { Err(Failure::Empty) } else { Ok(Population { size: n }) }
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::types::Rows;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(other.open(4).map(|item| Rows::from(&item)), Ok(Rows(4)));
+    assert_eq!(service.open(0).map(|item| Rows::from(&item)), Err(Failure::Empty));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "result-conversion-other-assertion"
+scenario = "An inequality cannot establish success."
+given.files.'src/population/service.rs' = '''
+use domain::types::Rows;
+use super::types::Population;
+impl From<&Population> for Rows {
+    fn from(value: &Population) -> Self { Self(value.size) }
+}
+'''
+given.files.'src/read/service.rs' = '''
+use crate::population::types::Population;
+impl ReadServicePort for ReadService {
+    fn open(&self, n: u32) -> Result<Population, Failure> {
+        if n == 0 { Err(Failure::Empty) } else { Ok(Population { size: n }) }
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::types::Rows;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_ne!(service.open(4).map(|item| Rows::from(&item)), Ok(Rows(4)));
+    assert_eq!(service.open(0).map(|item| Rows::from(&item)), Err(Failure::Empty));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "result-conversion-valid-name"
+scenario = "A field called todo is not a placeholder."
+given.files.'src/population/service.rs' = '''
+use domain::types::Rows;
+use super::types::Population;
+impl From<&Population> for Rows {
+    fn from(value: &Population) -> Self { Self(value.todo) }
+}
+'''
+given.files.'src/read/service.rs' = '''
+use crate::population::types::Population;
+impl ReadServicePort for ReadService {
+    fn open(&self, n: u32) -> Result<Population, Failure> {
+        if n == 0 { Err(Failure::Empty) } else { Ok(Population { size: n }) }
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::types::Rows;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.open(4).map(|item| Rows::from(&item)), Ok(Rows(4)));
+    assert_eq!(service.open(0).map(|item| Rows::from(&item)), Err(Failure::Empty));
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "result-conversion-transitive"
+scenario = "A derived success value remains dependent after two assignments."
+given.files.'src/population/service.rs' = '''
+use domain::types::Rows;
+use super::types::Population;
+impl From<&Population> for Rows {
+    fn from(value: &Population) -> Self { Self(value.size) }
+}
+'''
+given.files.'src/read/service.rs' = '''
+use crate::population::types::Population;
+impl ReadServicePort for ReadService {
+    fn open(&self, n: u32) -> Result<Population, Failure> {
+        if n == 0 { Err(Failure::Empty) } else { Ok(Population { size: n }) }
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::types::Rows;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let first = service.open(4).unwrap(); let alias = first;
+    assert_eq!(service.open(4).map(|item| Rows::from(&item)), Ok(Rows::from(&alias)));
+    assert_eq!(service.open(0).map(|item| Rows::from(&item)), Err(Failure::Empty));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "reader-chain-valid-name"
+scenario = "A property called todo is not a placeholder."
+given.files.'src/access/interface.rs' = '''
+pub trait AccessServicePort { type Lens<'a>: domain::lens::interface::LensServicePort; }
+'''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
+given.files.'src/access/service.rs' = '''
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
+'''
+given.files.'src/access/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(reader: &impl domain::lens::interface::LensServicePort) { assert_eq!(reader.at(), 5); }
+'''
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort { super::service::Host::new(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+pub trait ReadServicePort { type Cursor<'a>: domain::cursor::interface::CursorServicePort; fn open(&self) -> Self::Cursor<'_>; }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::access::interface::AccessServicePort;
+use domain::cursor::interface::CursorServicePort;
+pub(super) struct Host;
+pub(super) struct Cursor<'a, C>(&'a C);
+impl super::interface::ReadServicePort for Host {
+    type Cursor<'a> = Cursor<'a, Context>;
+    fn open(&self) -> Self::Cursor<'_> { Cursor(&self.todo) }
+}
+impl<C: ContextServicePort> CursorServicePort for Cursor<'_, C> {
+    type Lens<'a> = <C::Access as AccessServicePort>::Lens<'a>;
+    fn get(&self) -> Self::Lens<'_> { self.0.lens() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::cursor::interface::CursorServicePort as _;
+use domain::lens::interface::LensServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.open().get().at(), 5);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "reader-chain-valid-binding"
+scenario = "An earlier independent binding may share a name with its terminal operation."
+given.files.'src/access/interface.rs' = '''
+pub trait AccessServicePort { type Lens<'a>: domain::lens::interface::LensServicePort; }
+'''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
+given.files.'src/access/service.rs' = '''
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
+'''
+given.files.'src/access/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(reader: &impl domain::lens::interface::LensServicePort) { assert_eq!(reader.at(), 5); }
+'''
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort { super::service::Host::new(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+pub trait ReadServicePort { type Cursor<'a>: domain::cursor::interface::CursorServicePort; fn open(&self) -> Self::Cursor<'_>; }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::access::interface::AccessServicePort;
+use domain::cursor::interface::CursorServicePort;
+pub(super) struct Host;
+pub(super) struct Cursor<'a, C>(&'a C);
+impl super::interface::ReadServicePort for Host {
+    type Cursor<'a> = Cursor<'a, Context>;
+    fn open(&self) -> Self::Cursor<'_> { Cursor(&self.context) }
+}
+impl<C: ContextServicePort> CursorServicePort for Cursor<'_, C> {
+    type Lens<'a> = <C::Access as AccessServicePort>::Lens<'a>;
+    fn get(&self) -> Self::Lens<'_> { self.0.lens() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::cursor::interface::CursorServicePort as _;
+use domain::lens::interface::LensServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let at = 5; assert_eq!(service.open().get().at(), at);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "reader-chain-alias"
+scenario = "Two local bindings do not make a circular assertion independent."
+given.files.'src/access/interface.rs' = '''
+pub trait AccessServicePort { type Lens<'a>: domain::lens::interface::LensServicePort; }
+'''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
+given.files.'src/access/service.rs' = '''
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
+'''
+given.files.'src/access/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(reader: &impl domain::lens::interface::LensServicePort) { assert_eq!(reader.at(), 5); }
+'''
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort { super::service::Host::new(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+pub trait ReadServicePort { type Cursor<'a>: domain::cursor::interface::CursorServicePort; fn open(&self) -> Self::Cursor<'_>; }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::access::interface::AccessServicePort;
+use domain::cursor::interface::CursorServicePort;
+pub(super) struct Host;
+pub(super) struct Cursor<'a, C>(&'a C);
+impl super::interface::ReadServicePort for Host {
+    type Cursor<'a> = Cursor<'a, Context>;
+    fn open(&self) -> Self::Cursor<'_> { Cursor(&self.context) }
+}
+impl<C: ContextServicePort> CursorServicePort for Cursor<'_, C> {
+    type Lens<'a> = <C::Access as AccessServicePort>::Lens<'a>;
+    fn get(&self) -> Self::Lens<'_> { self.0.lens() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::cursor::interface::CursorServicePort as _;
+use domain::lens::interface::LensServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let first = service.open().get().at(); let alias = first; assert_eq!(service.open().get().at(), alias);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "reader-chain-sibling"
+scenario = "Another member with the same observer contract cannot stand in for the checked lens."
+given.files.'src/access/interface.rs' = '''
+pub trait AccessServicePort { type Shadow<'a>: domain::lens::interface::LensServicePort; type Lens<'a>: domain::lens::interface::LensServicePort; }
+'''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
+given.files.'src/access/service.rs' = '''
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Broken<'a>; type Shadow<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
+'''
+given.files.'src/access/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(reader: &impl domain::lens::interface::LensServicePort) { assert_eq!(reader.at(), 5); }
+'''
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort { super::service::Host::new(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+pub trait ReadServicePort { type Cursor<'a>: domain::cursor::interface::CursorServicePort; fn open(&self) -> Self::Cursor<'_>; }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::access::interface::AccessServicePort;
+use domain::cursor::interface::CursorServicePort;
+pub(super) struct Host;
+pub(super) struct Cursor<'a, C>(&'a C);
+impl super::interface::ReadServicePort for Host {
+    type Cursor<'a> = Cursor<'a, Context>;
+    fn open(&self) -> Self::Cursor<'_> { Cursor(&self.context) }
+}
+impl<C: ContextServicePort> CursorServicePort for Cursor<'_, C> {
+    type Lens<'a> = <C::Access as AccessServicePort>::Lens<'a>;
+    fn get(&self) -> Self::Lens<'_> { self.0.lens() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::cursor::interface::CursorServicePort as _;
+use domain::lens::interface::LensServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.open().get().at(), 5);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "reader-chain-circular-binding"
+scenario = "A repeated method cannot be hidden inside a same-named binding."
+given.files.'src/access/interface.rs' = '''
+pub trait AccessServicePort { type Lens<'a>: domain::lens::interface::LensServicePort; }
+'''
+given.files.'src/access/factory.rs' = '''
+fn new(kit: Kit) -> impl domain::lens::interface::LensServicePort { Lens(kit.value()) }
+'''
+given.files.'src/access/service.rs' = '''
+struct Lens<'a>(&'a u32);
+impl super::interface::AccessServicePort for Lens<'_> { type Lens<'a> = Lens<'a>; }
+impl domain::lens::interface::LensServicePort for Lens<'_> { fn at(&self) -> u32 { *self.0 } }
+'''
+given.files.'src/access/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(reader: &impl domain::lens::interface::LensServicePort) { assert_eq!(reader.at(), 5); }
+'''
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort { super::service::Host::new(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+pub trait ReadServicePort { type Cursor<'a>: domain::cursor::interface::CursorServicePort; fn open(&self) -> Self::Cursor<'_>; }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::access::interface::AccessServicePort;
+use domain::cursor::interface::CursorServicePort;
+pub(super) struct Host;
+pub(super) struct Cursor<'a, C>(&'a C);
+impl super::interface::ReadServicePort for Host {
+    type Cursor<'a> = Cursor<'a, Context>;
+    fn open(&self) -> Self::Cursor<'_> { Cursor(&self.context) }
+}
+impl<C: ContextServicePort> CursorServicePort for Cursor<'_, C> {
+    type Lens<'a> = <C::Access as AccessServicePort>::Lens<'a>;
+    fn get(&self) -> Self::Lens<'_> { self.0.lens() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::cursor::interface::CursorServicePort as _;
+use domain::lens::interface::LensServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let at = service.open().get().at(); assert_eq!(service.open().get().at(), at);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "issued-output-valid-name"
+scenario = "A field named todo still permits a checked transition."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort {
+    super::service::Host::new(kit)
+}
+'''
+given.files.'src/read/interface.rs' = '''
+pub(crate) trait ReadServicePort {
+    type Cursor<'a>: domain::cursor::interface::CursorServicePort;
+    fn cursor(&self) -> Self::Cursor<'_>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::cursor::interface::CursorServicePort;
+pub(super) struct Host(u32);
+pub(super) struct Cursor<'a>(&'a u32);
+impl super::interface::ReadServicePort for Host {
+    type Cursor<'a> = Cursor<'a>;
+    fn cursor(&self) -> Self::Cursor<'_> { Cursor(&self.todo) }
+}
+impl CursorServicePort for Cursor<'_> { fn copy(&self, out: &mut u32) { *out = *self.0; } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::cursor::interface::CursorServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let mut out = 1;
+    assert_ne!(out, 42);
+    service.cursor().copy(&mut out);
+    assert_eq!(out, 42);
+}
+'''
+then.findings = []
