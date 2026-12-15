@@ -1,4 +1,4 @@
-//! Bind the evaluator, kernels, and stop policy before opening a run.
+//! Bind the policies used for recursive producer requests.
 use super::interface::RunDriverServicePort;
 use super::service::RunDriverService;
 use crate::compare::collections::functions::interface::ScalarFamily;

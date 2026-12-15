@@ -2,11 +2,13 @@
 use super::factory;
 use super::interface::RunDriverServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
-use crate::run::interface::{FrameAccess as _, RunServicePort as _, WorkerFrameServicePort as _};
-use crate::test_dispatch::Proceed;
+use crate::run::interface::{RunServicePort as _, WorkerFrameServicePort as _};
+use crate::test_tables::Store;
+use crate::{FileBuffers, FunctionItems, StopsService};
 use crate::{NodeTable, OperatorFault, OperatorName, StopAnswer, test_operations, test_worker};
 use instrumentation::Off;
 use ryo_tree::tree_read::types::Presence;
+use std::sync::Arc;
 
 /// Refusing an inappropriate as-of request must leave a projection available to the driver.
 #[test]
@@ -15,11 +17,24 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
     let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
     let driver = factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        Proceed(work.worker.prefix().clone()),
+        StopsService::new(FunctionItems::all(), work.worker.prefix().clone(), Off),
         Off,
     );
     assert_eq!(driver.prefix().has_matchers(&work.plan), Presence::Absent);
-    let frame = work.worker.frame_mut();
+    let frame = &mut FileBuffers::from(Store::<false>::default());
+    driver.run(
+        &work.plan,
+        work.node,
+        frame,
+        &mut work.input,
+        &mut work.context,
+    )?;
+    let NodeTable::Materialized(original) = frame.table(work.node) else {
+        panic!("projected rows were not published")
+    };
+    assert_eq!(original.rows_as_words(), [[0, 0], [0, 1], [1, 2]]);
+    let counts = frame.counts();
+    let temporary_count = frame.scratch.temporaries.len();
     assert_eq!(
         driver.stopped(
             &work.plan,
@@ -41,6 +56,15 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
         ),
         Err(OperatorFault::WrongOperation)
     );
+    let NodeTable::Materialized(retained) = frame.table(work.node) else {
+        panic!("rejection cleared the existing projection")
+    };
+    assert!(Arc::ptr_eq(original.as_ref(), retained.as_ref()));
+    assert_eq!(counts.step_runs, frame.counts().step_runs);
+    assert_eq!(counts.nodes_made, frame.counts().nodes_made);
+    assert_eq!(temporary_count, frame.scratch.temporaries.len());
+    frame.ended();
+    frame.request_ended();
     assert!(matches!(frame.table(work.node), NodeTable::Absent));
     driver.run(
         &work.plan,
@@ -53,5 +77,7 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
         panic!("projected rows were not published")
     };
     assert_eq!(output.rows_as_words(), [[0, 0], [0, 1], [1, 2]]);
+    frame.ended();
+    frame.request_ended();
     Ok(())
 }
