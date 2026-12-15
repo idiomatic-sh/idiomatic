@@ -309,11 +309,23 @@ let receivers = select g.id as checker,g.file as file,g.port as port,g.subject a
 let dots = select r.checker as checker,r.file as file,r.port as port,r.subject as subject,r.site as site from receivers as r join tokens as t on r.site=t.site where t.pos=2 and t.kind="dot";
 let named = select d.checker as checker,d.file as file,d.port as port,d.subject as subject,d.site as site,t.text as operation from dots as d join tokens as t on d.site=t.site where t.pos=3 and t.kind="ident";
 let invocations = select n.checker as checker,n.file as file,n.port as port,n.subject as subject,n.site as site,n.operation as operation from named as n join tokens as t on n.site=t.site where t.pos=4 and t.kind="token-tree";
-let ends = select i.checker as checker,i.file as file,i.port as port,i.subject as subject,i.site as site,i.operation as operation from invocations as i join tokens as t on i.site=t.site where t.pos=5 and t.kind="comma";
-let rhs = select t.site as site,t.id as id from tokens as t where t.pos>5;
+let typed-read-syntax = select site,pos from tokens where (pos=4 or pos=5) and kind="colon" or pos=6 and kind="l-angle" or pos=7 and kind="ident" or pos=8 and kind="r-angle" or pos=9 and kind="token-tree" or pos=10 and kind="comma";
+let typed-read-count = group-count(from=typed-read-syntax,keys=["site"],count="n",distinct="pos");
+let typed-receivers = select n.site as site from named as n join generic as g on n.checker=g.id and n.subject=g.subject;
+let typed-comparisons = select r.site as site from typed-receivers as r join groups as g on r.site=g.id;
+let typed-reads = select r.site as site from typed-comparisons as r join typed-read-count as c on r.site=c.site where c.n=7;
+let plain-read-tokens = antijoin(left=tokens,right=typed-reads,left-on=["site"],right-on=["site"]);
+let typed-read-tokens = select t.owner as owner,t.site as site,t.id as id,t.pos as pos,t.kind as kind,t.text as text from tokens as t join typed-reads as r on t.site=r.site where t.pos<4 or t.pos>8;
+let read-order = select l.id as id,r.id as prior from typed-read-tokens as l join typed-read-tokens as r on l.site=r.site where r.pos<=l.pos;
+let read-rank = group-count(from=read-order,keys=["id"],count="pos",distinct="prior");
+let positioned-reads = select t.owner as owner,t.site as site,p.pos as pos,t.id as id,t.text as text,t.kind as kind from typed-read-tokens as t join read-rank as p on t.id=p.id;
+let read-tokens = union(left=plain-read-tokens,right=positioned-reads);
+let direct-calls = select n.checker as checker,n.file as file,n.port as port,n.subject as subject,n.site as site,n.operation as operation from named as n join read-tokens as t on n.site=t.site where t.pos=4 and t.kind="token-tree";
+let ends = select i.checker as checker,i.file as file,i.port as port,i.subject as subject,i.site as site,i.operation as operation from direct-calls as i join read-tokens as t on i.site=t.site where t.pos=5 and t.kind="comma";
+let rhs = select t.site as site,t.id as id from read-tokens as t where t.pos>5;
 let reads = axis(from=rhs,relation="syntax-child",direction=descendant,domain=words);
 let nested-words = select r.site as site,w.text as text from reads as r join words as w on r.related=w.id;
-let outer-words = select site,text from tokens where pos>5 and kind="ident";
+let outer-words = select site,text from read-tokens where pos>5 and kind="ident";
 let dependencies = union(left=nested-words,right=outer-words);
 let locals = select c.owner as checker,c.id as id from checked as c where c.kind="let-stmt";
 let local-patterns = select l.checker as checker,l.id as stmt,e.id as id from locals as l join edges as e on l.id=e.parent where glob_any(e.kind,"*-pat");
@@ -349,8 +361,8 @@ let initialized = select b.checker as checker,b.stmt as stmt from plain-bindings
 let bound-names = select s.checker as checker,s.stmt as stmt,s.name as name from initialized as b join stores as s on b.stmt=s.stmt;
 let unique-answers = antijoin(left=bound-names,right=duplicate-locals,left-on=["checker","name"],right-on=["checker","name"]);
 let answers-at = select b.checker as checker,b.name as name,l.pos as pos from unique-answers as b join lines as l on b.stmt=l.stmt;
-let same-word = select e.checker as checker,e.site as site,e.operation as name from ends as e join tokens as t on e.site=t.site where t.pos=6 and t.kind="ident" and t.text=e.operation;
-let more-terms = select site from tokens where pos>6 and not glob_any(kind,"{comma,r-paren}");
+let same-word = select e.checker as checker,e.site as site,e.operation as name from ends as e join read-tokens as t on e.site=t.site where t.pos=6 and t.kind="ident" and t.text=e.operation;
+let more-terms = select site from read-tokens where pos>6 and not glob_any(kind,"{comma,r-paren}");
 let bare-answer = antijoin(left=same-word,right=more-terms,left-on=["site"],right-on=["site"]);
 let ordinary-bindings = select a.checker as checker,a.site as id,a.name as name from bare-answer as a;
 let cursor-answers = select t.owner as checker,t.site as id,t.text as name from tokens as t join tokens as e on t.site=e.site where t.pos=12 and t.kind="ident" and e.pos=11 and e.kind="comma";
@@ -384,7 +396,7 @@ let self-derived = union(left=coupled,right=nested-subject);
 let observable = antijoin(left=independent,right=self-derived,left-on=["site"],right-on=["site"]);
 let equal-sites = select i.checker as checker,i.site as site,i.file as file,i.port as port,i.operation as operation,i.subject as subject from independent as i join groups as g on i.site=g.id;
 let methods-only = select i.checker as checker,i.file as file,i.port as port,i.operation as operation,i.site as site from equal-sites as i join generic as g on i.checker=g.id and i.file=g.file and i.subject=g.subject;
-let answers = select i.checker as checker,i.file as file,i.port as port,i.operation as operation,t.text as expected from methods-only as i join tokens as t on i.site=t.site where t.pos=6 and not glob_any(t.kind,"{r-paren,comma}");
+let answers = select i.checker as checker,i.file as file,i.port as port,i.operation as operation,t.text as expected from methods-only as i join read-tokens as t on i.site=t.site where t.pos=6 and not glob_any(t.kind,"{r-paren,comma}");
 let witnessed = select e.path as path,e.file as file,e.service as service,a.port as port,a.operation as operation,a.expected as expected from exercised as e join answers as a on e.file=a.file;
 let borrowed-measurements = select o.id as id,w.expected as expected,w.file as file from operations as o join witnessed as w on o.path=w.path and o.service=w.service and o.port=w.port and o.operation=w.operation;
 let tuples = select e.parent as ty,e.id as id from edges as e where e.kind="tuple-type";
@@ -1896,7 +1908,7 @@ proofs = { type = "list<table>", description = "Alternative test locations presc
 [diagnostic]
 primary = "path"
 message = "The shared checker does not prove {service} implements {port}::{operation}."
-help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test] or, for a single borrowed subject, bind the same factory result once with let service = super::factory::new(...) and call check(&service). In fn check(service: &impl {port}), compare service.method(...) directly with independent expected values using assert_eq!. Call a returned function directly and compare its result. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(). For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For a borrowing associated reader, name the worker type W in check(worker: &W) with a where bound on the local worker port. Initialize the buffer locally with its default constructor. Compare W::Reader::from((worker, &mut buffer)).method(input) or a direct field with an independent expectation. For an issued writer, finish an untouched control and assert a declared conversion of its output. Immediately repeat with identical named inputs and one mutable command. Compare both projections against distinct immutable bindings constructed from integer literals. For an issued fallible writer, compare the same two payload fields through map before and after a single command on a fresh handle. Assert the matching error type on a separate publication. For Result, check Ok and Err. If the operation consumes self, pass separate direct factory products of that port to check and assert each outcome on its own product. To compare a converted success value, map the first payload with |value| View::from(&value) in both assertions. Compare an issued reader’s cursor observation directly or surround one write through the reader with contrasting assertions on the same output. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
+help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test] or, for a single borrowed subject, bind the same factory result once with let service = super::factory::new(...) and call check(&service). In fn check(service: &impl {port}), compare service.method(...) or service.method::<Type>(...) directly with independent expected values using assert_eq!. Call a returned function directly and compare its result. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(). For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For a borrowing associated reader, name the worker type W in check(worker: &W) with a where bound on the local worker port. Initialize the buffer locally with its default constructor. Compare W::Reader::from((worker, &mut buffer)).method(input) or a direct field with an independent expectation. For an issued writer, finish an untouched control and assert a declared conversion of its output. Immediately repeat with identical named inputs and one mutable command. Compare both projections against distinct immutable bindings constructed from integer literals. For an issued fallible writer, compare the same two payload fields through map before and after a single command on a fresh handle. Assert the matching error type on a separate publication. For Result, check Ok and Err. If the operation consumes self, pass separate direct factory products of that port to check and assert each outcome on its own product. To compare a converted success value, map the first payload with |value| View::from(&value) in both assertions. Compare an issued reader’s cursor observation directly or surround one write through the reader with contrasting assertions on the same output. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
 
 [given]
 files.'src/reader/service.rs' = '''
@@ -14735,3 +14747,55 @@ fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
 }
 '''
 then.findings = []
+
+[[scenarios]]
+id = "typed-read"
+scenario = "An explicit type argument selects a read on the checked service."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn width<T>(&self) -> usize { core::mem::size_of::<T>() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn widths() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.width::<u8>(), 1);
+    assert_eq!(service.width::<u32>(), 4);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "typed-read-other-receiver"
+scenario = "The same generic operation on another receiver does not exercise the factory product."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn width<T>(&self) -> usize { core::mem::size_of::<T>() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn widths() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let other = ReadService;
+    assert_eq!(other.width::<u8>(), 1);
+    assert_eq!(other.width::<u32>(), 4);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "typed-read-self-comparison"
+scenario = "Selecting a type cannot make the same read an independent expectation."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn width<T>(&self) -> usize { core::mem::size_of::<T>() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn widths() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.width::<u8>(), service.width::<u8>());
+    assert_eq!(service.width::<u32>(), service.width::<u32>());
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]

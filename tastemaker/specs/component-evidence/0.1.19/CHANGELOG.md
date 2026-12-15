@@ -1,3 +1,7 @@
+## 0.1.19
+
+Accept service contract checks that select a read with an explicit type argument.
+
 ## 0.1.18
 
 Prove both outcomes of consuming service operations with separately constructed subjects from the declared factory.

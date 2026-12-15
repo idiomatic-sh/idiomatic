@@ -1,3 +1,7 @@
+## 0.1.18
+
+Recognize direct reads with one explicit type argument in a shared checker. Require the checked receiver and an independent expected value.
+
 ## 0.1.17
 
 Verify consuming Result operations on distinct fresh subjects of the same port, with independent fixture setup and the declared error type.
