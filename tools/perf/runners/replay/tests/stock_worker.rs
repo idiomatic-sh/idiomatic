@@ -24,6 +24,21 @@ fn prepared(bencher: divan::Bencher<'_, '_>, size: u32) {
         .bench_local_refs(|[value]| std::hint::black_box(*value));
 }
 
+/// A named variant shares the binary but must never run inside a stock pair.
+mod provider {
+    #[divan::bench]
+    fn fixed(bencher: divan::Bencher<'_, '_>) {
+        super::OBSERVED.with_borrow_mut(|items| items.push(("fixed", 0)));
+        bencher.bench_local(|| std::hint::black_box(0));
+    }
+
+    #[divan::bench(args = ["named"])]
+    fn operation(bencher: divan::Bencher<'_, '_>, name: &str) {
+        super::OBSERVED.with_borrow_mut(|items| items.push(("named", 0)));
+        bencher.bench_local(|| std::hint::black_box(name));
+    }
+}
+
 #[test]
 fn requested_registrations_run_in_order_on_the_calling_thread() -> std::io::Result<()> {
     let schedule = "prepared\t32\t1\t3\t4080\nordinary\t8\t3\t2\t0\nend\n";
@@ -64,4 +79,28 @@ fn invalid_requests_do_not_launch_registrations() {
         );
     }
     OBSERVED.with_borrow(|seen| assert_eq!(seen.len(), 0));
+}
+
+#[test]
+fn paired_and_variant_runs_partition_the_native_registrations() {
+    worker::paired_benches().test_benches();
+    OBSERVED.with_borrow_mut(|seen| {
+        seen.sort_unstable();
+        assert_eq!(
+            seen.as_slice(),
+            [
+                ("ordinary", 8),
+                ("ordinary", 32),
+                ("prepared", 8),
+                ("prepared", 32)
+            ]
+        );
+        seen.clear();
+    });
+    worker::variant_benches().test_benches();
+    OBSERVED.with_borrow_mut(|seen| {
+        seen.sort_unstable();
+        assert_eq!(seen.as_slice(), [("fixed", 0), ("named", 0)]);
+        seen.clear();
+    });
 }
