@@ -1,3 +1,7 @@
+## 0.4.40
+
+Verify issued reader and writer behavior through checked output changes, provider contracts and contrasting publication results.
+
 ## 0.4.39
 
 Require executable suite registration for ordinary and isolated domain tests.

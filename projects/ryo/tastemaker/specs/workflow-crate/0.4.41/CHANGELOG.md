@@ -1,3 +1,7 @@
+## 0.4.41
+
+Verify issued reader and writer behavior through checked output changes, provider contracts and contrasting publication results.
+
 ## 0.4.40
 
 Check the allocation target against its selected harness, including single-file workload dispatch.

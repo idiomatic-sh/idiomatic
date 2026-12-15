@@ -1,3 +1,7 @@
+## 0.1.28
+
+Verify issued reader and writer behavior through checked output changes, provider contracts and contrasting publication results.
+
 ## 0.1.27
 
 Apply domain test harness checks to kernel packages, interfaces and adapters.
