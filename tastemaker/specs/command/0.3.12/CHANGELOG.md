@@ -1,3 +1,7 @@
+## 0.3.12
+
+Require a crate-visible command contract so the dispatcher can call it without exposing internal CLI types.
+
 ## 0.3.11
 
 Require one build function forwarding every input to the command factory. Exercise that same function in substitution tests.

@@ -128,7 +128,7 @@ Both methods call `self.dispatch`. Allocate a fresh buffer per captured invocati
 
 ## How the command receives its operation
 
-The public `factory::new` accepts the caller’s choices. For each command, `composition.rs` has one function, `build`. It passes the selected operation, settings and output directly to the adjacent command’s `factory::new`. A substitution test calls that same `build` with a replacement workflow and checks the resulting command’s answer.
+The public `factory::new` accepts the caller’s choices and returns the runner contract. The dispatcher calls each `pub(crate)` command contract within the CLI. For each command, `composition.rs` has one function, `build`. It passes the selected operation, settings and output directly to the adjacent command’s `factory::new`. A substitution test calls that same `build` with a replacement workflow and checks the resulting command’s answer.
 
 This single-file example isolates the command contract below the binary runner. It groups the command files under the resource name. Save it as `lamp.rs` and run `rustc --edition=2024 lamp.rs && ./lamp`. The binary supplies the workflow, output and settings once. In a workspace, construct the workflow with `lighting::factory::new(client, kit)` before passing it to the CLI. Each invocation supplies only the parsed arguments.
 
@@ -155,14 +155,14 @@ pub mod lamp {
     }
 
     // interface.rs
-    mod interface {
+    pub(crate) mod interface {
         use super::{LightArguments, Outcome};
 
-        pub trait LightCommandServicePort {
+        pub(crate) trait LightCommandServicePort {
             fn run(&self, arguments: LightArguments) -> Outcome;
         }
     }
-    pub use interface::LightCommandServicePort;
+    use interface::LightCommandServicePort;
 
     mod command {
         use super::interface::LightCommandServicePort;
@@ -212,17 +212,34 @@ pub mod lamp {
     }
 }
 
+// The public runner dispatches to the private command.
+pub trait CliRunnerServicePort {
+    fn run(&self, arguments: lamp::LightArguments) -> lamp::Outcome;
+}
+
+struct CliRunnerService<C> {
+    command: C,
+}
+
+impl<C: lamp::interface::LightCommandServicePort> CliRunnerServicePort for CliRunnerService<C> {
+    fn run(&self, arguments: lamp::LightArguments) -> lamp::Outcome {
+        self.command.run(arguments)
+    }
+}
+
 // src/factory.rs
 pub mod factory {
+    use super::{CliRunnerService, CliRunnerServicePort};
     use super::lamp::*;
 
-    pub fn new(operation: impl LightUseCase, settings: Settings, output: impl OutputOutboundPort) -> impl LightCommandServicePort {
-        super::lamp::composition::build(operation, settings, output)
+    pub fn new(operation: impl LightUseCase, settings: Settings, output: impl OutputOutboundPort) -> impl CliRunnerServicePort {
+        let command = super::lamp::composition::build(operation, settings, output);
+        CliRunnerService { command }
     }
 }
 
 // Caller
-use lamp::{LightCommandServicePort, Brightness, LightArguments, LightError, LightReport, LightRequest,
+use lamp::{Brightness, LightArguments, LightError, LightReport, LightRequest,
            LightUseCase, Outcome, OutputOutboundPort, Settings};
 
 // Test doubles supplied by the caller.

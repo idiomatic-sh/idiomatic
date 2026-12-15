@@ -3,7 +3,7 @@ why = "Bundles the crate manifest/layout, required language-linking build script
 specs = [
   { spec = "idiomatic.ryo/collection-contracts@0.3.1", include = ["src/output/*/adapters"], count = { min = 0 }, params = { shape = "method", checker = "crate::output::{output}::contract::{Output}ContractCase::check", entry = "{output}_contract" }, description = "Each output adapter runs its output contract." },
   { spec = "idiomatic.ryo/injected-components@0.2.24", include = ["."], params = { declarations = [], proofs = [] }, description = "Apply dependency inversion (DIP) through service traits and dependency injection (DI) through constructors. The composition root chooses implementations." },
-  { spec = "idiomatic.ryo/cli-targets@0.1.6", include = ["."], params = { product = "ryo", library = "ryo_cli" }, description = "Use the same executable and library for the command tree and Cargo targets." },
+  { spec = "idiomatic.ryo/cli-targets@0.1.7", include = ["."], params = { product = "ryo", library = "ryo_cli" }, description = "Use the same executable and library for the command tree and Cargo targets." },
 ]
 templates = [
   { template = "languages-test", file = "src/languages_test.rs", description = "Check the directory exclusions of the generated provider registry." },

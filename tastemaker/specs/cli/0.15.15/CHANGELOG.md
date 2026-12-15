@@ -1,3 +1,7 @@
+## 0.15.15
+
+Use crate-visible command contracts throughout the command tree.
+
 ## 0.15.14
 
 Use the command contract with a single production build per operation.

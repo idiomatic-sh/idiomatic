@@ -1,3 +1,7 @@
+## 0.4.34
+
+Keep the CLI command contracts internal to the executable crate.
+
 ## 0.4.33
 
 Accept paired success and refusal checks through selected services and local payload views as evidence for the existing service contract.

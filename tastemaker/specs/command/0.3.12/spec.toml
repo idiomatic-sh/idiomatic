@@ -3,7 +3,7 @@ why = "A command checks its arguments through schemas, invokes an injected opera
 conditions = { connections = { description = "The operation opens clients.", rule = { rule = "opens-clients", include = ["connections.rs"] } } }
 templates = [
   { template = "connections-test", file = "connections_test.rs", count = { when = { condition = "connections" }, then = 1, else = 0 }, description = "Exercise the opened client and any failure to open it." },
-  { template = "interface", file = "interface.rs", description = "The parser arguments and operation contract exposed to callers." },
+  { template = "interface", file = "interface.rs", description = "The parser arguments and crate-visible operation contract used by the dispatcher." },
   { alias = "component-construction", template = "factory", file = "factory.rs", description = "Bind supplied dependencies to the private implementation." },
   { template = "command", file = "command.rs", imports = { default = "deny", allow = ["clap::*", "interface", "interface::*", "std::*", "core::*", "composition", "connections", "schemas", "crate::outcome", "crate::outcome::*", "crate::output", "crate::output::*", "crate::edge", "crate::edge::*", "crate::languages::*", "instrumentation::*", "*::interface", "*::interface::*", "*::types", "*::types::*", "*::errors", "*::errors::*"] }, description = "The command itself: runs the injected operation with checked arguments." },
   { template = "command-test", file = "command_test.rs", description = "The proof of what the command promises its caller, as rows of cases: the command line given and the answer printed or the outcome it ends with, the input it refuses included." },
@@ -49,7 +49,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 files.'src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 at = 'src/resources/{resource}/{command}'
@@ -4901,14 +4901,14 @@ then.findings = [
 [[scenarios]]
 id = "empty-operation-contract"
 scenario = "An empty trait cannot stand in for an injected operation."
-given.files.'src/resources/greeting/show/interface.rs' = 'pub trait ShowCommandServicePort {}'
+given.files.'src/resources/greeting/show/interface.rs' = 'pub(crate) trait ShowCommandServicePort {}'
 then.only = ["idiomatic.arch/interface-shape"]
 then.findings = [{ rule = "idiomatic.arch/interface-shape", path = "src/resources/greeting/show/interface.rs", line = 1 }]
 
 [[scenarios]]
 id = "static-operation-bypasses-injection"
 scenario = "An executable operation cannot bypass the injected instance with a static method."
-given.files.'src/resources/greeting/show/interface.rs' = 'pub trait ShowCommandServicePort { fn show(&self); fn preview(); }'
+given.files.'src/resources/greeting/show/interface.rs' = 'pub(crate) trait ShowCommandServicePort { fn show(&self); fn preview(); }'
 then.only = ["idiomatic.arch/contract-operation-receiver"]
 then.findings = [{ rule = "idiomatic.arch/contract-operation-receiver", path = "src/resources/greeting/show/interface.rs", line = 1 }]
 
@@ -5091,7 +5091,7 @@ id = "renamed-interface-operation"
 scenario = "A method with another name is not the operation exercised by the caller."
 given.files.'src/resources/greeting/show/interface.rs' = '''
 #[derive(clap::Args)] pub(crate) struct ShowArguments;
-pub trait ShowCommandServicePort { fn another(&self); }
+pub(crate) trait ShowCommandServicePort { fn another(&self); }
 '''
 then.only = ["idiomatic.arch/command/interface#template"]
 then.findings = [{ rule = "idiomatic.arch/command/interface#template", path = "src/resources/greeting/show/interface.rs" }]

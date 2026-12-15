@@ -1,3 +1,7 @@
+## 0.1.7
+
+Apply crate-visible command contracts to the CLI targets.
+
 ## 0.1.6
 
 Check each command through the production build and shared composition.

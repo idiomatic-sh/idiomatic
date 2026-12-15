@@ -3,7 +3,7 @@ why = "Keeps a command line crate a thin shell over its crates: one command per 
 conditions = { render = { description = "A dedicated render module owns presentation for a caller-driven CLI.", rule = { rule = "render-module", include = ["src/output/render.rs"] } }, output-schemas = { description = "The dedicated renderer and shared output rows each require a schema module and its proof.", rule = { rule = "render-module", include = ["src/output/render.rs", "src/output/schemas.rs", "src/output/schemas_test.rs"] } } }
 specs = [
   { spec = "idiomatic.arch/crate-factory@0.1.5", include = ["."], description = "Expose construction through src/factory.rs with dependencies chosen by the edge." },
-  { spec = "idiomatic.arch/command@0.3.11", include = ["src/resources/{resource}/{command}"], description = "The command line's commands, one part each." },
+  { spec = "idiomatic.arch/command@0.3.12", include = ["src/resources/{resource}/{command}"], description = "The command line's commands, one part each." },
 ]
 templates = [
   { template = "timings-phases", file = "src/timings/phases.rs", count = { when = { condition = "render" }, then = 0, else = 1 }, description = "The private diagnostic phase observer beneath the CLI timing owner, which every command line has." },
@@ -1087,7 +1087,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -1272,7 +1272,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -3666,7 +3666,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -3850,7 +3850,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -6224,7 +6224,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -6409,7 +6409,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -8782,7 +8782,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -8967,7 +8967,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -11344,7 +11344,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -11529,7 +11529,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -13900,7 +13900,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -14085,7 +14085,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -16526,7 +16526,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -16711,7 +16711,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -19091,7 +19091,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -19276,7 +19276,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -21655,7 +21655,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -21840,7 +21840,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -24224,7 +24224,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -24409,7 +24409,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -26802,7 +26802,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -26987,7 +26987,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -29382,7 +29382,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -29567,7 +29567,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -31941,7 +31941,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -32110,7 +32110,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -34493,7 +34493,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -34678,7 +34678,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -36373,7 +36373,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -36558,7 +36558,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -38744,7 +38744,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -38929,7 +38929,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -41301,7 +41301,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -41486,7 +41486,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -43860,7 +43860,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -44045,7 +44045,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -46392,7 +46392,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -46577,7 +46577,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -48952,7 +48952,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -49137,7 +49137,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -51132,7 +51132,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -51317,7 +51317,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -53519,7 +53519,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -53704,7 +53704,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -56069,7 +56069,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -56254,7 +56254,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -58628,7 +58628,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -58813,7 +58813,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -61188,7 +61188,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -61373,7 +61373,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -63737,7 +63737,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -63922,7 +63922,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -66263,7 +66263,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -66448,7 +66448,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -68814,7 +68814,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -68999,7 +68999,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -71371,7 +71371,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -71556,7 +71556,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -73936,7 +73936,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -74121,7 +74121,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -76496,7 +76496,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -76684,7 +76684,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -79067,7 +79067,7 @@ pub(crate) struct SayArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait SayCommandServicePort { fn run(&self, arguments: SayArguments) -> crate::outcome::Outcome; }
+pub(crate) trait SayCommandServicePort { fn run(&self, arguments: SayArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/farewell/say/factory.rs' = 'pub(crate) fn new(operation: impl SayUseCase) -> impl SayCommandServicePort { super::command::SayCommandService::new(operation) }'
 given.files.'cli/src/resources/farewell/say/command.rs' = '''
@@ -79303,7 +79303,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -79488,7 +79488,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -81866,7 +81866,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -82051,7 +82051,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -84431,7 +84431,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -84616,7 +84616,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -87032,7 +87032,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -87217,7 +87217,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''
@@ -89587,7 +89587,7 @@ pub(crate) struct ListArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ListCommandServicePort { fn run(&self, arguments: ListArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/list/factory.rs' = 'pub(crate) fn new(operation: impl ListUseCase) -> impl ListCommandServicePort { super::command::ListCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/list/command.rs' = '''
@@ -89772,7 +89772,7 @@ pub(crate) struct ShowArguments {
     #[command(flatten)]
     pub(super) output: crate::output::FormatSwitch,
 }
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> crate::outcome::Outcome; }
 '''
 given.files.'cli/src/resources/greeting/show/factory.rs' = 'pub(crate) fn new(operation: impl ShowUseCase) -> impl ShowCommandServicePort { super::command::ShowCommandService::new(operation) }'
 given.files.'cli/src/resources/greeting/show/command.rs' = '''

@@ -128,7 +128,7 @@ help = "Add a row to the `CASES` table of this command_test.rs with the case wor
 [given]
 include = ['**/interface.rs', '**/command_test.rs']
 files.'src/resources/greeting/show/interface.rs' = '''
-pub trait ShowCommandServicePort { fn run(&self, name: &str) -> bool; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, name: &str) -> bool; }
 '''
 files.'src/resources/greeting/show/command_test.rs' = '''
 use crate::cases::{Case, Expect, Word, run};
@@ -371,7 +371,7 @@ pub struct ShowArguments {
     pub format: Format,
 }
 
-pub trait ShowCommandServicePort { fn run(&self, arguments: &ShowArguments) -> bool; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: &ShowArguments) -> bool; }
 '''
 
 [[scenarios]]
@@ -381,7 +381,7 @@ given.files.'src/resources/greeting/show/interface.rs' = '''
 #[derive(Clone, Copy, Debug, clap::Args)]
 pub struct ShowArguments;
 
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> bool; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> bool; }
 '''
 
 [[scenarios]]
@@ -397,7 +397,7 @@ pub struct ShowArguments {
     pub name: String,
 }
 
-pub trait ShowCommandServicePort { fn run(&self, arguments: &ShowArguments) -> bool; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: &ShowArguments) -> bool; }
 '''
 then.findings = [
   { path = 'src/resources/greeting/show/command_test.rs' },
@@ -416,7 +416,7 @@ pub struct ShowArguments {
     pub name: String,
 }
 
-pub trait ShowCommandServicePort { fn run(&self, arguments: &ShowArguments) -> bool; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: &ShowArguments) -> bool; }
 '''
 then.findings = [
   { path = 'src/resources/greeting/show/command_test.rs' },
@@ -435,7 +435,7 @@ pub struct ListArguments {
     pub name: String,
 }
 
-pub trait ShowCommandServicePort { fn run(&self, arguments: &ListArguments) -> bool; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: &ListArguments) -> bool; }
 '''
 given.files.'src/resources/greeting/show/command_test.rs' = '''
 use crate::cases::{Case, Expect, Word, run};
@@ -488,7 +488,7 @@ pub struct ShowArguments {
     pub name: String,
 }
 
-pub trait ShowCommandServicePort { fn run(&self, arguments: &ShowArguments) -> bool; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: &ShowArguments) -> bool; }
 '''
 then.findings = [
   { path = 'src/resources/greeting/show/command_test.rs' },
@@ -514,7 +514,7 @@ pub struct OtherArguments {
     pub name: String,
 }
 
-pub trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> bool; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: ShowArguments) -> bool; }
 '''
 
 [[scenarios]]
@@ -534,7 +534,7 @@ pub struct OtherArguments {
     output: crate::output::FormatSwitch,
 }
 
-pub trait ShowCommandServicePort { fn run(&self, arguments: &ShowArguments) -> bool; }
+pub(crate) trait ShowCommandServicePort { fn run(&self, arguments: &ShowArguments) -> bool; }
 '''
 then.findings = [
   { path = 'src/resources/greeting/show/command_test.rs' },
