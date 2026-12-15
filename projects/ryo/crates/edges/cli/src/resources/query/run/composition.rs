@@ -44,7 +44,6 @@ use ryo_relations::{
 use ryo_ryoql::check::service::CheckEnv;
 use ryo_ryoql::syntax::service::SyntaxEnv;
 use ryo_ryoql::{CheckService, NamedRelationSchema, ParseService, SyntaxService};
-use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::types::{ColumnName, ShapeColumn};
@@ -76,13 +75,8 @@ type CliProjector<I> = ryo_relations::form::service::FormService<
     I,
 >;
 /// Concrete project population shared between scan and cross-file services.
-type CliProjectPopulation<I, Words, Stores> = ProjectPopulation<
-    <<Stores as TablesServicePort>::Store as PackTables>::Packed,
-    I,
-    SymbolTableService,
-    CliProjector<I>,
-    Words,
->;
+type CliProjectPopulation<I, Words, Stores> =
+    ProjectPopulation<Stores, I, SymbolTableService, CliProjector<I>, Words>;
 /// Concrete operator runner shared by scan and cross-file services.
 type CliRun<I, Words> = RunService<KernelsService<CompareService<I>, I, Words>, StopsService<I>, I>;
 /// Concrete operator preparer shared by load and bind services.

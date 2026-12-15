@@ -283,13 +283,8 @@ type SdkProjector<I> = ryo_relations::form::service::FormService<
     I,
 >;
 /// Concrete project population type shared by `ScanService` and `CrossFileService`.
-type SdkProjectPopulation<K, Words, Stores> = ProjectPopulation<
-    <<Stores as TablesServicePort>::Store as PackTables>::Packed,
-    K,
-    SymbolTableService,
-    SdkProjector<K>,
-    Words,
->;
+type SdkProjectPopulation<K, Words, Stores> =
+    ProjectPopulation<Stores, K, SymbolTableService, SdkProjector<K>, Words>;
 
 /// Concrete operator runner type wired into scan and cross-file services.
 type SdkRun<K, Words> = RunService<KernelsService<CompareService<K>, K, Words>, StopsService<K>, K>;
@@ -518,6 +513,7 @@ impl<T> Clone for SharedCrossFile<T> {
 
 impl<T: CrossFile> CrossFile for SharedCrossFile<T> {
     type Store = T::Store;
+    type Stores = T::Stores;
     type Host = T::Host;
     type Instruments = T::Instruments;
     type Symbols = T::Symbols;
@@ -530,7 +526,7 @@ impl<T: CrossFile> CrossFile for SharedCrossFile<T> {
         selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
     ) -> ProjectPopulation<
-        <Self::Store as PackTables>::Packed,
+        Self::Stores,
         Self::Instruments,
         Self::Symbols,
         Self::Projector,
