@@ -1,6 +1,6 @@
 //! Verify witness-dropping vs key-preserving multiplicity decisions for `Select`.
 use super::interface::SelectUniquenessServicePort;
-use super::service::Projection;
+use super::schema::BoundProjectionFacts;
 use super::types::{KeyUniqueness, ProjectionFacts, RowDelivery};
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
@@ -91,7 +91,7 @@ fn witness_keeping_enrichment_stays_all_while_node_or_witness_drop_is_distinct_w
     }
     assert_eq!(
         service.select_multiplicity(
-            Projection {
+            BoundProjectionFacts {
                 program: &work.plan,
                 node: work.node,
                 shapes: &[&enrich_left, &syntax_right],
@@ -105,7 +105,7 @@ fn witness_keeping_enrichment_stays_all_while_node_or_witness_drop_is_distinct_w
     );
     assert_eq!(
         service.select_multiplicity(
-            Projection {
+            BoundProjectionFacts {
                 program: &work.plan,
                 node: work.node,
                 shapes: &[&parent_left, &syntax_right],
@@ -119,7 +119,7 @@ fn witness_keeping_enrichment_stays_all_while_node_or_witness_drop_is_distinct_w
     );
     assert_eq!(
         service.select_multiplicity(
-            Projection {
+            BoundProjectionFacts {
                 program: &work.plan,
                 node: work.node,
                 shapes: &[&parent_left, &syntax_right],
@@ -490,11 +490,11 @@ fn check(service: &impl SelectUniquenessServicePort) {
         RowDelivery::Distinct
     );
     assert_eq!(
-        service.select_multiplicity(ProjectionFacts::Single(KeyUniqueness::NonUnique)),
+        service.select_multiplicity(ProjectionFacts::SingleSource(KeyUniqueness::NonUnique)),
         RowDelivery::Distinct
     );
     assert_eq!(
-        service.select_multiplicity(ProjectionFacts::Single(KeyUniqueness::Unique)),
+        service.select_multiplicity(ProjectionFacts::SingleSource(KeyUniqueness::Unique)),
         RowDelivery::All
     );
 }

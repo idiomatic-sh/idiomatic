@@ -15,7 +15,7 @@ pub enum ProjectionFacts {
     /// Computed, full-width or multiplicity-sensitive output must retain its row stream.
     Preserve,
     /// A single input loses columns during projection.
-    Single(KeyUniqueness),
+    SingleSource(KeyUniqueness),
     /// A per-file join loses columns and downstream consumers ignore multiplicity.
     Join {
         /// Whether the join retains its discriminating columns.

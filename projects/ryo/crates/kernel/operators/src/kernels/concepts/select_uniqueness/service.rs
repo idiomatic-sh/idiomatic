@@ -1,5 +1,6 @@
 //! Static per-file key-uniqueness and join-witness analysis for `Select` multiplicity elision.
 use super::interface::SelectUniquenessServicePort;
+use super::schema::BoundProjectionFacts;
 use super::types::{KeyUniqueness, ProjectionFacts, RowDelivery};
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
@@ -566,23 +567,9 @@ fn drops_join_witness(
     KeyUniqueness::Unique
 }
 
-/// Compiler inputs borrowed only while proving which keys survive.
-pub(crate) struct Projection<'a> {
-    /// Current execution graph.
-    pub program: &'a PreparedProgram,
-    /// Binding being analyzed.
-    pub node: PlanNodeId,
-    /// Schemas in source order.
-    pub shapes: &'a [&'a Shape],
-    /// Compiled predicate.
-    pub condition: &'a Scalar,
-    /// Projected expressions.
-    pub values: &'a [Scalar],
-}
-
-impl From<Projection<'_>> for ProjectionFacts {
-    fn from(input: Projection<'_>) -> Self {
-        let Projection {
+impl From<BoundProjectionFacts<'_>> for ProjectionFacts {
+    fn from(input: BoundProjectionFacts<'_>) -> Self {
+        let BoundProjectionFacts {
             program,
             node,
             shapes,
@@ -596,7 +583,7 @@ impl From<Projection<'_>> for ProjectionFacts {
             return Self::Preserve;
         }
         if matches!(shapes,[source] if values.len() < source.as_ref().len()) {
-            return Self::Single(preserves_unique_key(program, node, values));
+            return Self::SingleSource(preserves_unique_key(program, node, values));
         }
         if shapes.len() < 2
             || values.is_empty()
@@ -646,13 +633,13 @@ impl<I: Instruments> SelectUniquenessServicePort for SelectUniquenessService<I> 
         let point = concat!(module_path!(), stringify!(::select_multiplicity)).into();
         let start = kit.enter(point);
         let answer = match facts {
-            ProjectionFacts::Single(KeyUniqueness::NonUnique)
+            ProjectionFacts::SingleSource(KeyUniqueness::NonUnique)
             | ProjectionFacts::Join {
                 witness: KeyUniqueness::NonUnique,
                 pair: KeyUniqueness::NonUnique,
             } => RowDelivery::Distinct,
             ProjectionFacts::Preserve
-            | ProjectionFacts::Single(KeyUniqueness::Unique)
+            | ProjectionFacts::SingleSource(KeyUniqueness::Unique)
             | ProjectionFacts::Join { .. } => RowDelivery::All,
         };
         let outcome = match answer {

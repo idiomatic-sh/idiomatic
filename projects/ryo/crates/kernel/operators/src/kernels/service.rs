@@ -302,11 +302,11 @@ impl<
     ) -> Selection {
         use crate::kernels::concepts::select::types::{AccessPath, Admission};
         use crate::kernels::concepts::select_uniqueness::{
-            service::Projection, types::RowDelivery,
+            schema::BoundProjectionFacts, types::RowDelivery,
         };
         use crate::operator_catalog::collections::operators::select::types::Multiplicity;
         use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
-        let projection = Projection {
+        let projection = BoundProjectionFacts {
             program,
             node,
             shapes,
