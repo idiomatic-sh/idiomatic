@@ -532,6 +532,15 @@ impl ryo_language::WalkEngine for DummyWalkEngine {
     }
 }
 
+pub(crate) fn test_connection() -> LanguageConnection {
+    LanguageConnection::new(
+        LanguageName::from("unsupported-lang".to_owned()),
+        LanguageBuild::from("0.1.0".to_owned()),
+        DummyWalkEngine,
+        PanicOnPerFileProjectEngine,
+    )
+}
+
 #[test]
 fn unsupported_per_file_language_skips_file_entries_and_file_rows_without_counting_visit_projects()
 {
@@ -540,12 +549,7 @@ fn unsupported_per_file_language_skips_file_entries_and_file_rows_without_counti
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
     let prep = buffers.writes().prepare(&shape);
-    let conn = LanguageConnection::new(
-        LanguageName::from("unsupported-lang".to_owned()),
-        LanguageBuild::from("0.1.0".to_owned()),
-        DummyWalkEngine,
-        PanicOnPerFileProjectEngine,
-    );
+    let conn = test_connection();
     let mut visit = sample_visit(vec![FilePath::from("a.ts".to_owned())]);
     visit.connections.push(conn);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);

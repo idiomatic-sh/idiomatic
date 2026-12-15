@@ -20,17 +20,15 @@ use crate::store_recorder::Crossings;
 use crate::subject::{
     BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
     FileLanguage, FileRead, FileRefusal, InputReadFailure, JobRules, ManifestRole, ProjectNotes,
-    ProviderFault, RowKeeping, RuleAnswer, RuleCount, Scan as _, ScanInputs, ScanLanguage,
-    ScanLoad, ScanTarget, ScanWorkers, ScreenRequirements, SelectionNumber, SyntaxGate,
+    ProviderFault, RowKeeping, RuleAnswer, RuleCount, ScanInputs, ScanLanguage, ScanLoad,
+    ScanTarget, ScanWorkers as _, ScreenRequirements, SelectionNumber, SyntaxGate,
     WorkerState as _,
 };
 use crate::walk_fixture::{DemoFileProject, demo_connection};
 use instrumentation::Off;
 use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
 use ryo_operators::OperatorFault;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
-use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::{schema::ColumnNumber, types::RowNumber};
 use ryo_table::{
     stored_read::interface::StoredReadServicePort as _,
@@ -38,7 +36,6 @@ use ryo_table::{
     tables::types::WorkerShare,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-use ryo_tree::trees::interface::TreesServicePort;
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 
@@ -576,13 +573,9 @@ fn assert_crossing_snapshot(snap: crate::store_recorder::CrossingSnapshot, row_c
     );
 }
 
-type CrossingService<S, Prefix, D, O, T, A, B> = crate::subject::ScanService<
-    crate::scan_builder::DemoScanEnv<S, Prefix, Off, D, O, T, A, B, Crossings>,
->;
-
-fn scan_crossing_file<'a, Prefix, D, O, T, A, B, S>(
-    service: &'a CrossingService<S, Prefix, D, O, T, A, B>,
-    scratch: &mut <CrossingService<S, Prefix, D, O, T, A, B> as ScanWorkers>::Scratch<'a>,
+fn scan_crossing_file<'a, S>(
+    service: &'a S,
+    scratch: &mut S::Scratch<'a>,
     crossings: &Crossings,
     file_idx: u32,
     path: SourcePath<'_>,
@@ -590,13 +583,12 @@ fn scan_crossing_file<'a, Prefix, D, O, T, A, B, S>(
     enabled: &[EnabledRule],
 ) -> crate::store_recorder::CrossingSnapshot
 where
-    S: crate::subject::ScreenServicePort + 'static,
-    Prefix: PrefixServicePort,
-    B: ryo_programs::bind::interface::BindServicePort + 'static,
-    T: TreesServicePort,
-    A: TableServicePort + 'static,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    S: crate::subject::ScanServicePort<
+            Instruments = Off,
+            Host = DemoHost,
+            Project = DemoProjectTables,
+            Store = Store<Crossings>,
+        >,
 {
     let observe = DemoFileProject(ProjectSearchScope::Undeclared);
     let root = RootPath::from("/repo".to_owned());
@@ -1044,22 +1036,19 @@ struct HostJoinCase<'a> {
     msg: &'a str,
 }
 
-type HostScan<S, Prefix, D, T, A, B> =
-    crate::subject::ScanService<crate::scan_harness::HostScanEnv<S, Prefix, D, T, A, B>>;
-
-fn assert_host_join_case<'a, Prefix, D, T, A, B, S>(
-    service: &'a HostScan<S, Prefix, D, T, A, B>,
-    scratch: &mut <HostScan<S, Prefix, D, T, A, B> as ScanWorkers>::Scratch<'a>,
+fn assert_host_join_case<'a, S>(
+    service: &'a S,
+    scratch: &mut S::Scratch<'a>,
     sink: &mut RecordingSink,
     place: BindingPlace,
     case: HostJoinCase<'_>,
 ) where
-    S: crate::subject::ScreenServicePort + 'static,
-    Prefix: PrefixServicePort,
-    B: ryo_programs::bind::interface::BindServicePort,
-    T: TreesServicePort,
-    A: TableServicePort + 'static,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    S: crate::subject::ScanServicePort<
+            Instruments = Off,
+            Host = crate::scan_harness::LargeTextHost,
+            Project = DemoProjectTables,
+            Store = Store,
+        >,
 {
     let observe = DemoFileProject(ProjectSearchScope::Undeclared);
     let projects: [DemoProjectTables; 0] = [];

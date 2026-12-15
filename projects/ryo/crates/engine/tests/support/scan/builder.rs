@@ -3,10 +3,11 @@
 use crate::fake_store::{CrossingCounter, NoCount, Store, TestTable};
 use crate::program_builder::bind_with;
 use crate::screen_fixture::screen_with;
+use crate::subject::selection::interface::SelectionServicePort as _;
 use crate::subject::{
     BindingLayout, BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, FileLanguage,
     FileRefusal, FileTablesRequest, HostTables, ProjectFileRead, ProjectTables, RequestPlace,
-    RuleAnswer, ScanBinding, ScanEnv, ScanParts, ScanService, ScreeningPassEnv,
+    RuleAnswer, ScanBinding, ScanEnv, ScanParts, ScanServicePort, ScreeningPassEnv,
     ScreeningPassService, WholeFileOpeners, WitnessAvailability,
 };
 use crate::walk_fixture::DemoWalkFactory;
@@ -167,7 +168,7 @@ where
 }
 
 /// Concrete `ScanEnv` wiring every real `ryo_engine` and kernel service.
-pub(crate) struct DemoScanEnv<S, Prefix, I, D, O, T, A, B, C = NoCount>(
+struct DemoScanEnv<S, Prefix, I, D, O, T, A, B, C = NoCount>(
     std::marker::PhantomData<(I, D, O, T, A)>,
     std::marker::PhantomData<(S, Prefix, B, C)>,
 );
@@ -210,19 +211,7 @@ where
 pub(crate) fn scan_service_with<I, C>(
     instruments: I,
     stores: Store<C>,
-) -> ScanService<
-    DemoScanEnv<
-        impl crate::subject::ScreenServicePort + 'static,
-        impl PrefixServicePort,
-        I,
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-        impl TreesServicePort,
-        impl TableServicePort,
-        impl ryo_programs::bind::interface::BindServicePort,
-        C,
-    >,
->
+) -> impl ScanServicePort<Instruments = I, Host = DemoHost, Project = DemoProjectTables, Store = Store<C>>
 where
     I: Instruments + Clone + 'static,
     C: CrossingCounter + 'static,
@@ -254,7 +243,7 @@ where
         ),
         Off,
     );
-    ScanService::new(ScanParts {
+    crate::subject::factory::new(ScanParts::<DemoScanEnv<_, _, I, _, _, _, _, _, C>> {
         pass,
         run,
         stores,
@@ -282,24 +271,13 @@ where
         dictionaries: ryo_symbols::factory::new(instruments.clone()),
         instruments,
     })
+    .scan()
 }
 
 /// Builds a full real `ScanService` wired to `instruments`.
 pub(crate) fn scan_service<I>(
     instruments: I,
-) -> ScanService<
-    DemoScanEnv<
-        impl crate::subject::ScreenServicePort + 'static,
-        impl PrefixServicePort,
-        I,
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-        impl TreesServicePort,
-        impl TableServicePort,
-        impl ryo_programs::bind::interface::BindServicePort,
-        NoCount,
-    >,
->
+) -> impl ScanServicePort<Instruments = I, Host = DemoHost, Project = DemoProjectTables, Store = Store>
 where
     I: Instruments + Clone + 'static,
 {

@@ -5,15 +5,16 @@
 pub(crate) mod fake_store;
 
 use super::concepts::file_lend::service_test::TestReader;
+
 use crate::{
     BindingLayout, BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, EnabledRule,
     EnabledRules, ExecutablePermission, FactAccess, FileAnswers, FileBytes, FileLanguage, FileLend,
     FileRead, FileRefusal, FileTablesRequest, HostTables, JobRules, ManifestRole, ProjectFileRead,
-    ProjectNotes, ProjectTables, RequestPlace, RowKeeping, Scan as _, ScanBinding, ScanEnv,
-    ScanError, ScanFile, ScanInputs, ScanLoad, ScanParts, ScanScratch, ScanService, ScanTarget,
-    ScanWorkers as _, ScreenFile, ScreenRequirements, ScreenScratch, ScreenServicePort as Screen,
-    ScreenTarget, ScreenedFile, ScreeningPass, Screens, SelectionNumber, SyntaxGate, Verdict,
-    WholeFileOpeners, WitnessAvailability, WorkerState as _,
+    ProjectNotes, ProjectTables, RequestPlace, RowKeeping, ScanBinding, ScanEnv, ScanError,
+    ScanFile, ScanInputs, ScanLoad, ScanParts, ScanScratch, ScanServicePort, ScanTarget,
+    ScreenFile, ScreenRequirements, ScreenScratch, ScreenServicePort as Screen, ScreenTarget,
+    ScreenedFile, ScreeningPass, Screens, SelectionNumber, SyntaxGate, Verdict, WholeFileOpeners,
+    WitnessAvailability, WorkerState as _,
 };
 use fake_store::{Store, TestTable};
 use instrumentation::Off;
@@ -53,6 +54,10 @@ use ryo_table::{
 use ryo_tree::trees::interface::TreesServicePort as _;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 type TestStore = Store;
 
@@ -243,11 +248,13 @@ impl ryo_language::TypedReader for StubWorker {
         std::mem::replace(&mut self.0, TestReader::Deliver(1)).visit(visit, symbols, consume)
     }
 }
-impl WholeFileOpeners for TestStub {
+struct AbortOpeners(Arc<AtomicUsize>);
+impl WholeFileOpeners for AbortOpeners {
     type Instruments = Off;
     type Reader<'s> = StubWorker;
     fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
-        StubWorker(TestReader::Deliver(1))
+        assert_eq!(self.0.fetch_add(1, Ordering::Relaxed), 0);
+        StubWorker(TestReader::Abort)
     }
 }
 #[derive(Default)]
@@ -306,7 +313,7 @@ impl<
     type Dictionaries = D;
     type Host = TestStub;
     type Project = TestStub;
-    type Openers = TestStub;
+    type Openers = AbortOpeners;
     type Stores = Store;
     type ScreeningPass = TestStub;
     type Run = StubRun<Prefix>;
@@ -320,22 +327,14 @@ impl<
     type Instruments = Off;
 }
 
-fn make_service_and_programs() -> (
-    ScanService<
-        TestEnv<
-            impl PrefixServicePort,
-            impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-            impl ryo_table::table::interface::TableServicePort,
-            impl ryo_tree::trees::interface::TreesServicePort,
-        >,
-    >,
-    Programs,
-) {
+#[test]
+fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
+    let opens = Arc::new(AtomicUsize::new(0));
     let stub = TestStub::default();
     let stores = Store::default();
     let trees = fake_store::trees(Off);
     let locate = trees.locate();
-    let service = ScanService::new(ScanParts {
+    let service = super::factory::new(ScanParts::<TestEnv<_, _, _, _>> {
         pass: stub,
         run: StubRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
         stores,
@@ -346,25 +345,25 @@ fn make_service_and_programs() -> (
         terms: TermsService,
         operators: test_catalog(),
         symbols: SymbolTableService,
-        openers: stub,
+        openers: AbortOpeners(Arc::clone(&opens)),
         dictionaries: ryo_symbols::factory::new(Off),
         table: fake_store::table(Off),
         trees,
         instruments: Off,
     });
-    let dict_service = ryo_symbols::factory::new(Off);
-    let mut dict = dict_service.layer(&FrozenDictionary::default());
-    let absent = dict_service.reserve(&mut dict, TextBytes::from(&b""[..]));
-    let frozen = dict_service.freeze(dict);
-    (
-        service,
-        ryo_programs::programs(frozen, absent, Vec::new(), Vec::new()),
-    )
+    check(&service);
+    assert_eq!(opens.load(Ordering::Relaxed), 1);
 }
 
-#[test]
-fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
-    let (service, programs) = make_service_and_programs();
+fn check(
+    service: &impl ScanServicePort<
+        Instruments = Off,
+        Store = TestStore,
+        Host = TestStub,
+        Project = TestStub,
+    >,
+) {
+    let programs = test_programs();
     let reqs = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
         programs: &programs,
@@ -380,20 +379,24 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
     }];
     let places = [BindingPlace(Count::from(0_usize))];
     let targets = [
-        ScanTarget {
-            language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
-            bindings: &places,
-        },
-        ScanTarget {
-            language: FileLanguage::Unclaimed,
-            bindings: &places,
-        },
-    ];
+        FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+        FileLanguage::Unclaimed,
+    ]
+    .map(|language| ScanTarget {
+        language,
+        bindings: &places,
+    });
     let (hosts, paths) = ([], [SourcePath::from("project.manifest")]);
+    let language = make_language();
+    let languages = [crate::ScanLanguage {
+        connection: &language.connection,
+        linked: &language.linked,
+        screen: &language.screen,
+    }];
     let shared = service.share(ScanInputs {
         loads: &loads,
         bindings: &bindings,
-        languages: &[],
+        languages: &languages,
         targets: &targets,
         paths: &paths,
         hosted: &hosts,
@@ -407,43 +410,29 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
         scratch.open_counters().requirement_bindings,
         Count::from(2_usize)
     );
-    let (observe, root, empty_projects) = (TestStub(false), RootPath::from("/repo".to_owned()), []);
+    let (observe, root) = (TestStub(false), RootPath::from("/repo".to_owned()));
     let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());
-    let mut file = ScanFile {
-        file: FileId::from(0_u32),
-        path: SourcePath::from("project.manifest"),
-        language: FileLanguage::Unclaimed,
-        read: FileRead::Available {
-            bytes: FileBytes::from(&b"manifest=1"[..]),
-            executable: ExecutablePermission::NotExecutable,
-        },
-        rules: EnabledRules {
-            selection: SelectionNumber::from(0_u32),
-            rules: &[],
-        },
-        naming: LanguageNaming::Detected,
-        observe: &observe,
-        project_tables: &empty_projects,
-        project: ProjectNotes::Unwanted,
-        executable: Ok(ExecutablePermission::NotExecutable),
-        root: &root,
-    };
-    let r1 = service.scan(file, &mut scratch, &mut findings, &mut sink);
-    r1.status.expect("no work");
-    assert!(scratch.core_mut().expect("worker core").groups.is_empty());
+    let mut file = test_file(&observe, &root);
+    assert_eq!(
+        service
+            .scan(file, &mut scratch, &mut findings, &mut sink)
+            .status,
+        Ok(())
+    );
+    assert_eq!(scratch.opened_languages(), Vec::new());
     file.project = ProjectNotes::Wanted {
         manifest: ManifestRole::Manifest,
     };
-    let r2 = service.scan(file, &mut scratch, &mut findings, &mut sink);
-    r2.status.expect("manifest");
-    let groups = &scratch.core_mut().expect("returned worker core").groups;
-    assert_eq!(groups.len(), 1);
     assert_eq!(
-        groups.keys().next().expect("opened group").language,
-        FileLanguage::Unclaimed
+        service
+            .scan(file, &mut scratch, &mut findings, &mut sink)
+            .status,
+        Ok(())
     );
+    assert_eq!(scratch.opened_languages(), vec![FileLanguage::Unclaimed]);
     assert_eq!(sink.manifests.len(), 1_usize);
-    check_worker_recovery(&service, file, &mut scratch, &mut findings, &mut sink);
+    check_worker_recovery(service, file, &mut scratch, &mut findings, &mut sink);
+
     let failing = [TestStub(true)];
     let enabled = [EnabledRule {
         binding: places[0],
@@ -457,29 +446,24 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
         rules: &enabled,
     };
     file.project_tables = &failing;
-    let r3 = service.scan(file, &mut scratch, &mut findings, &mut sink);
-    assert!(matches!(r3.status, Err(ScanError::ProjectTables(_))));
+    assert_eq!(
+        service
+            .scan(file, &mut scratch, &mut findings, &mut sink)
+            .status,
+        Err(ScanError::ProjectTables(FileRefusal::OverBudget))
+    );
     scratch.close();
 }
 
-fn check_worker_recovery<'s, T>(
-    service: &'s ScanService<
-        TestEnv<
-            impl PrefixServicePort,
-            impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-            impl ryo_table::table::interface::TableServicePort,
-            T,
-        >,
-    >,
+fn check_worker_recovery<'s, S>(
+    service: &'s S,
     file: ScanFile<'_, TestStub, TestStub>,
-    scratch: &mut ScanScratch<'s, TestStore, T::Locate, TestStub, StubWorker, Off>,
+    scratch: &mut S::Scratch<'s>,
     findings: &mut FileAnswers<TestStore>,
     sink: &mut RecordingSink,
 ) where
-    T: ryo_tree::trees::interface::TreesServicePort,
+    S: ScanServicePort<Store = TestStore, Host = TestStub, Project = TestStub, Instruments = Off>,
 {
-    // Drive a real scan through the worker loan and an aborting language reader.
-    scratch.workers.push(Some(StubWorker(TestReader::Abort)));
     let claimed = ScanFile {
         language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
         ..file
@@ -488,11 +472,11 @@ fn check_worker_recovery<'s, T>(
         service.scan(claimed, scratch, findings, sink)
     }));
     let _payload = aborted.expect_err("the language reader aborted");
-    assert!(scratch.core_mut().is_some(), "returned worker core");
-    assert!(matches!(
-        scratch.workers.first(),
-        Some(Some(StubWorker(TestReader::Deliver(1))))
-    ));
+    assert!(
+        scratch
+            .opened_languages()
+            .contains(&FileLanguage::Unclaimed)
+    );
     let recovered = service.scan(claimed, scratch, findings, sink);
     recovered
         .status
@@ -567,4 +551,68 @@ fn scan_fixture_borrows_ordered_rows_from_a_single_posting_list() {
     assert_eq!(rows(8), &[]);
     assert_eq!(reader.rows_of(1.into(), 9.into()).0, &[]);
     assert!(std::ptr::eq(nine, rows(9)));
+}
+
+struct TestLanguage {
+    connection: ryo_language::LanguageConnection,
+    linked: ryo_programs::LinkedLanguage,
+    screen: crate::ScreenLanguage<'static>,
+}
+fn make_language() -> TestLanguage {
+    let connection = crate::cross_file::concepts::population::service_test::test_connection();
+    let linked = ryo_programs::LinkedLanguage {
+        vocabulary: ryo_relations::description::types::KindVocabulary {
+            language: ryo_relations::description::types::LanguageName::from(
+                "unsupported-lang".to_owned(),
+            ),
+            kinds: Vec::new(),
+            fields: Vec::new(),
+            fixed: Vec::new(),
+        },
+        supplies: Vec::new(),
+        declares: Vec::new(),
+    };
+    let screen = crate::ScreenLanguage {
+        language: LanguageNumber::from(0_u32),
+        kinds: &[],
+        fields: &[],
+        words: ryo_language::SourceWords::Undeclared,
+        relations: &[],
+    };
+
+    TestLanguage {
+        connection,
+        linked,
+        screen,
+    }
+}
+
+fn test_programs() -> Programs {
+    let dict_service = ryo_symbols::factory::new(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let absent = dict_service.reserve(&mut dict, TextBytes::from(&b""[..]));
+    let frozen = dict_service.freeze(dict);
+    ryo_programs::programs(frozen, absent, Vec::new(), Vec::new())
+}
+
+fn test_file<'a>(observe: &'a TestStub, root: &'a RootPath) -> ScanFile<'a, TestStub, TestStub> {
+    ScanFile {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("project.manifest"),
+        language: FileLanguage::Unclaimed,
+        read: FileRead::Available {
+            bytes: FileBytes::from(&b"manifest=1"[..]),
+            executable: ExecutablePermission::NotExecutable,
+        },
+        rules: EnabledRules {
+            selection: SelectionNumber::from(0_u32),
+            rules: &[],
+        },
+        naming: LanguageNaming::Detected,
+        observe,
+        project_tables: &[],
+        project: ProjectNotes::Unwanted,
+        executable: Ok(ExecutablePermission::NotExecutable),
+        root,
+    }
 }

@@ -4,14 +4,15 @@ use crate::fake_store::Store;
 use crate::program_builder::linked_language;
 use crate::recorder::PointLog;
 use crate::scan_builder::{
-    DemoHost, DemoProjectTables, DemoScanEnv, RecordingSink, make_scan_binding, make_scan_file,
+    DemoHost, DemoProjectTables, RecordingSink, make_scan_binding, make_scan_file,
 };
 use crate::screen_fixture::{available_offer, demo_fields, demo_kinds, screen_language};
+use crate::subject::selection::interface::SelectionServicePort as _;
 use crate::subject::{
     BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
     FileLanguage, FileRead, InputReadFailure, JobRules, ProjectNotes, RequestPlace, RowKeeping,
-    Scan as _, ScanInputs, ScanLanguage, ScanLoad, ScanResult, ScanService, ScanTarget,
-    ScanWorkers, ScreenRequirements, SelectionNumber, SyntaxGate, WorkerState as _,
+    ScanInputs, ScanLanguage, ScanLoad, ScanResult, ScanServicePort, ScanTarget,
+    ScreenRequirements, SelectionNumber, SyntaxGate, WorkerState as _,
 };
 use crate::walk_fixture::{DemoFileProject, demo_connection};
 use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
@@ -37,24 +38,19 @@ pub(crate) struct ScanHarnessSpec<'a> {
     pub paths: &'a [SourcePath<'a>],
 }
 
-/// Shared scan service underlying the borrowed worker scratch.
-type SessionService<S, Prefix, D, O, T, A, B> =
-    ScanService<DemoScanEnv<S, Prefix, PointLog, D, O, T, A, B>>;
-
-/// Active worker handle yielded by `with_scan_worker`.
+/// Active worker handle yielded by the scan harness.
 pub(crate) struct ScanSession<
     's,
     'a,
-    S: crate::subject::ScreenServicePort + 'static,
-    Prefix: PrefixServicePort,
-    T: TreesServicePort,
-    A: TableServicePort + 'static,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = PointLog>,
-    O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
-    B: ryo_programs::bind::interface::BindServicePort + 'static,
+    S: ScanServicePort<
+            Instruments = PointLog,
+            Host = DemoHost,
+            Project = DemoProjectTables,
+            Store = Store,
+        >,
 > {
-    pub service: &'s SessionService<S, Prefix, D, O, T, A, B>,
-    pub scratch: <SessionService<S, Prefix, D, O, T, A, B> as ScanWorkers>::Scratch<'s>,
+    pub service: &'s S,
+    pub scratch: S::Scratch<'s>,
     pub places: &'a [BindingPlace],
     pub sink: &'a mut RecordingSink,
     pub paths: &'a [SourcePath<'a>],
@@ -63,14 +59,13 @@ pub(crate) struct ScanSession<
 }
 
 impl<
-    T: TreesServicePort,
-    A: TableServicePort + 'static,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = PointLog>,
-    O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
-    Prefix: PrefixServicePort,
-    B: ryo_programs::bind::interface::BindServicePort + 'static,
-    S: crate::subject::ScreenServicePort + 'static,
-> ScanSession<'_, '_, S, Prefix, T, A, D, O, B>
+    S: ScanServicePort<
+            Instruments = PointLog,
+            Host = DemoHost,
+            Project = DemoProjectTables,
+            Store = Store,
+        >,
+> ScanSession<'_, '_, S>
 {
     /// Scans an available claimed file and returns `(outcome, answers)`.
     pub(crate) fn scan_claimed(
@@ -150,20 +145,19 @@ pub(crate) fn enabled_rule(
 }
 
 /// Runs `body` inside an opened `ScanService` worker for `spec`, closing the worker on exit.
-pub(crate) fn with_scan_worker<F, Prefix, D, O, T, A, B, S>(
-    service: &SessionService<S, Prefix, D, O, T, A, B>,
+pub(crate) fn with_scan_worker<F, S>(
+    service: &S,
     log: &PointLog,
     spec: &ScanHarnessSpec<'_>,
     body: F,
 ) where
-    S: crate::subject::ScreenServicePort + 'static,
-    Prefix: PrefixServicePort,
-    B: ryo_programs::bind::interface::BindServicePort + 'static,
-    T: TreesServicePort,
-    A: TableServicePort + 'static,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = PointLog>,
-    O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
-    F: FnOnce(&mut ScanSession<'_, '_, S, Prefix, T, A, D, O, B>),
+    S: ScanServicePort<
+            Instruments = PointLog,
+            Host = DemoHost,
+            Project = DemoProjectTables,
+            Store = Store,
+        >,
+    F: FnOnce(&mut ScanSession<'_, '_, S>),
 {
     let (reqs, conn) = (
         ScreenRequirements::for_programs(spec.programs),
@@ -300,9 +294,7 @@ impl<
 }
 
 /// `ScanEnv` wired to [`LargeTextHost`].
-pub(crate) struct HostScanEnv<S, Prefix, D, T, A, B>(
-    std::marker::PhantomData<(S, Prefix, D, T, A, B)>,
-);
+struct HostScanEnv<S, Prefix, D, T, A, B>(std::marker::PhantomData<(S, Prefix, D, T, A, B)>);
 impl<
     T: TreesServicePort,
     A: TableServicePort + 'static,
@@ -362,15 +354,11 @@ pub(crate) fn build_large_text_host() -> (ryo_table::table::schema::Shape, Large
 }
 
 /// Builds a `ScanService<HostScanEnv>` wired to `DemoWalkFactory`.
-pub(crate) fn build_host_scan_service() -> ScanService<
-    HostScanEnv<
-        impl crate::subject::ScreenServicePort + 'static,
-        impl PrefixServicePort,
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
-        impl TreesServicePort,
-        impl TableServicePort,
-        impl ryo_programs::bind::interface::BindServicePort,
-    >,
+pub(crate) fn build_host_scan_service() -> impl ScanServicePort<
+    Instruments = instrumentation::Off,
+    Host = LargeTextHost,
+    Project = DemoProjectTables,
+    Store = Store,
 > {
     use crate::program_builder::bind_with;
     use crate::screen_fixture::screen_with;
@@ -386,7 +374,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<
 
     let table = crate::fake_store::table(Off);
     let trees = ryo_tree::factory::new(Off, table.clone().row_lookup());
-    ScanService::new(ScanParts {
+    crate::subject::factory::new(ScanParts::<HostScanEnv<_, _, _, _, _, _>> {
         trees: trees.clone(),
         table: table.clone(),
         dictionaries: ryo_symbols::factory::new(Off),
@@ -438,6 +426,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<
         },
         instruments: Off,
     })
+    .scan()
 }
 
 /// Builds a `ScanBinding` referencing hosted supplier 0, table 0.

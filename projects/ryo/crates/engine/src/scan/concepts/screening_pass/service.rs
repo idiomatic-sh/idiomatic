@@ -244,7 +244,7 @@ where
         }
     }
     /// Builds the screening pass over `screen`, `symbols`, and `instruments`.
-    #[must_use = "Pass ScreeningPassService into ScanService::new."]
+    #[must_use = "Supply the screening pass in ScanParts."]
     pub fn new(
         screen: E::Screen,
         symbols: E::Symbols,

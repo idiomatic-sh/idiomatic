@@ -61,8 +61,8 @@ pub use scan::concepts::screening_pass::types::{FileLend, LentWalk, ScreenedFile
 pub use scan::errors::{
     BindingRefusal, FileRefusal, PartialCause, ProjectRefusal, ProviderFault, ScanError,
 };
-pub use scan::interface::{CrossFileSink, Scan, ScanWorkers, WorkerState};
-pub use scan::service::{ScanEnv, ScanParts, ScanService};
+pub use scan::interface::{CrossFileSink, ScanServicePort, ScanWorkers, WorkerState};
+pub use scan::service::ScanEnv;
 pub use scan::types::{
     BindingLayout, EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage,
     FileRead, HostSource, InputReadFailure, JobRules, ManifestRole, ProjectNotes, RequestPlace,
@@ -86,3 +86,4 @@ pub use screen::types::{
     ScreenLanguage, ScreenParts, ScreenRequirements, ScreenScratch, ScreenTarget, ScreenWord,
     Screens, Verdict, WordMatch, WordScan,
 };
+pub use selection::types::ScanParts;

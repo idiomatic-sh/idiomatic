@@ -2,6 +2,8 @@
 
 use crate::ProbeServicePort;
 use crate::cross_file::interface::RuleBudgetServicePort;
+use crate::scan::interface::ScanServicePort;
+use crate::scan::service::ScanEnv;
 use crate::screen::concepts::compact::interface::CompactServicePort;
 use crate::screen::concepts::cost::interface::CostServicePort;
 use crate::screen::concepts::{clauses, compact, cost, probe, witness_run};
@@ -9,6 +11,7 @@ use crate::screen::interface::ScreenServicePort;
 use crate::screen::types::CostInputs;
 use crate::screen::types::ExactInputs;
 use crate::screen::types::ScreenParts;
+use crate::selection::types::ScanParts;
 use crate::selection::types::WitnessRunInputs;
 use crate::{ClausesServicePort, ExactServicePort, WitnessFamily, WitnessRunServicePort};
 use instrumentation::Instruments;
@@ -17,6 +20,7 @@ use ryo_operators::OperatorCatalog;
 use ryo_relations::catalog::interface::Catalog;
 use ryo_relations::description::interface::Description;
 use ryo_table::table::types::Count;
+use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 
 use crate::selection::interface::SelectionServicePort;
 /// Bind explicit inputs before selecting one engine operation.
@@ -33,6 +37,21 @@ struct SelectionService<T> {
 
 impl<T> SelectionServicePort for SelectionService<T> {
     type Inputs = T;
+    fn scan<E>(
+        self,
+    ) -> impl ScanServicePort<
+        Instruments = E::Instruments,
+        Locate = E::Locate,
+        Store = <E::Stores as StoreFactory>::Store,
+        Host = E::Host,
+        Project = E::Project,
+    >
+    where
+        E: ScanEnv,
+        T: Into<ScanParts<E>>,
+    {
+        crate::scan::factory::new(self.inputs.into())
+    }
     fn budget(self) -> impl RuleBudgetServicePort
     where
         T: Instruments,

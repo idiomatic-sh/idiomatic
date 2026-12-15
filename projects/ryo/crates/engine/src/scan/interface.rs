@@ -5,6 +5,7 @@ use super::concepts::crossing_origins::types::{CarrySource, CarryTable, CutFront
 use super::concepts::file_relations::interface::HostTables;
 use super::concepts::outcomes::types::{BindingPlace, FileAnswers, OpenCounters, ScanResult};
 use super::types::{JobRules, RequestPlace, ScanFile, ScanInputs};
+use instrumentation::Instruments;
 use ryo_language::{Bytes, FileProject, LanguageNumber, ManifestText};
 use ryo_operators::FileBuffers;
 use ryo_relations::cells::types::FileId;
@@ -15,7 +16,7 @@ use ryo_table::{
 use ryo_tree::locate::interface::LocateServicePort as Locate;
 
 /// Scans one file version so a request's rules run over each file once and hand answers up once.
-pub trait Scan: ScanWorkers + Send + Sync {
+pub trait ScanServicePort: ScanWorkers + Send + Sync {
     /// Scans one file, appending outcomes in enabled-binding order and sending cut frontiers.
     fn scan<'s, X, O>(
         &'s self,
@@ -32,7 +33,7 @@ pub trait Scan: ScanWorkers + Send + Sync {
 /// Worker setup handle of the scan: owner preparation once per call, worker open once per worker.
 pub trait ScanWorkers {
     /// Instruments retained on dictionaries and trees throughout the scan.
-    type Instruments: instrumentation::Instruments;
+    type Instruments: Instruments;
     /// Concrete mutable placement cache retained on each worker.
     type Locate: Locate + Clone + Send + Sync;
     /// Worker table store fixed by the injected factory.
@@ -68,6 +69,10 @@ pub trait ScanWorkers {
 
 /// Lifecycle handle for a worker's scan scratch state.
 pub trait WorkerState {
+    /// Inspect the open groups only in unit tests, failing if the core is still on loan.
+    #[cfg(test)]
+    fn opened_languages(&self) -> Vec<crate::FileLanguage>;
+
     /// Returns preparation counters observed once after worker open.
     fn open_counters(&self) -> OpenCounters;
 
@@ -76,7 +81,7 @@ pub trait WorkerState {
 }
 
 /// Receives packed cross-file contributions, cut frontiers, project notes, and manifests.
-pub trait CrossFileSink<S: Tables, I: instrumentation::Instruments> {
+pub trait CrossFileSink<S: Tables, I: Instruments> {
     /// Consumes one source's lazy crossing tables in order, packing each completed block.
     ///
     /// # Errors

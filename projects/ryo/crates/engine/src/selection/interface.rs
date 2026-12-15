@@ -10,6 +10,10 @@
 //! `WitnessFamily` to its build 139 rank. Select `.compact()` for the engine's
 //! reachable-instruction compaction and syntax metadata.
 //!
+//! Pass `ScanParts` to the same factory and select `.scan()` to bind the worker graph.
+//! Accept `ScanServicePort` in place of the concrete scanner. Worker state stays
+//! opaque and must be opened, used and closed through that contract.
+//!
 //! Pattern memoization, witness compilation and root finalization consume private
 //! engine state. Their contracts are selectable inside the engine at its composition
 //! root. Callers supply comparison, exact analysis and description policies through
@@ -17,12 +21,15 @@
 
 use crate::ProbeServicePort;
 use crate::cross_file::interface::RuleBudgetServicePort;
+use crate::scan::interface::ScanServicePort;
+use crate::scan::service::ScanEnv;
 use crate::screen::concepts::compact::interface::CompactServicePort;
 use crate::screen::concepts::cost::interface::CostServicePort;
 use crate::screen::interface::ScreenServicePort;
 use crate::screen::types::CostInputs;
 use crate::screen::types::ExactInputs;
 use crate::screen::types::ScreenParts;
+use crate::selection::types::ScanParts;
 use crate::selection::types::WitnessRunInputs;
 use crate::{ClausesServicePort, ExactServicePort, WitnessFamily, WitnessRunServicePort};
 use instrumentation::Instruments;
@@ -31,11 +38,26 @@ use ryo_operators::OperatorCatalog;
 use ryo_relations::catalog::interface::Catalog;
 use ryo_relations::description::interface::Description;
 use ryo_table::table::types::Count;
+use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 
 /// A typed, single-use engine construction. Only products matching these inputs can be selected.
 pub trait SelectionServicePort {
     /// Dependencies supplied to the constructor.
     type Inputs;
+    /// Bind language readers, the selected screening pass and execution contracts once per request.
+    #[must_use = "Use the selected scan for the request."]
+    fn scan<E>(
+        self,
+    ) -> impl ScanServicePort<
+        Instruments = E::Instruments,
+        Locate = E::Locate,
+        Store = <E::Stores as StoreFactory>::Store,
+        Host = E::Host,
+        Project = E::Project,
+    >
+    where
+        E: ScanEnv,
+        Self::Inputs: Into<ScanParts<E>>;
     /// Select the unbounded budget with its own recorder.
     #[must_use = "use the selected budget component"]
     fn budget(self) -> impl RuleBudgetServicePort

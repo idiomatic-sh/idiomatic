@@ -1,4 +1,4 @@
-//! DHAT heap allocation suite proving `ScanService::scan` has O(1) steady-state per-cell allocations when scaling row/cell count N=64 vs 4N=256 within a file.
+//! DHAT heap allocation suite proving `ScanServicePort::scan` has O(1) steady-state per-cell allocations when scaling row/cell count N=64 vs 4N=256 within a file.
 
 use crate::program_builder::{
     base, build_programs, catalog_plan_relation, col_glob_any, linked_language, local_planned_rule,
@@ -11,26 +11,23 @@ use crate::scan_builder::{
 use crate::screen_fixture::{available_offer, demo_fields, demo_kinds, screen_language};
 use crate::subject::{
     BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
-    FileLanguage, FileRead, JobRules, ProjectNotes, RequestPlace, RowKeeping, Scan as _,
-    ScanInputs, ScanLanguage, ScanLoad, ScanTarget, ScanWorkers, ScreenRequirements,
+    FileLanguage, FileRead, JobRules, ProjectNotes, RequestPlace, RowKeeping, ScanInputs,
+    ScanLanguage, ScanLoad, ScanServicePort as _, ScanTarget, ScanWorkers as _, ScreenRequirements,
     SelectionNumber, SyntaxGate, WorkerState as _,
 };
 use crate::walk_fixture::{DemoFileProject, demo_connection};
 use crate::{blocks, isolated};
 use instrumentation::Off;
 use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
     Comparator, ExpressionColumn, OperatorCall, PlanConstant, PlanExpression, PlanNumber,
     ProjectArguments, RowComparison, SourceAlias, StepNumber, WholeNumber,
 };
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
-use ryo_table::table::interface::TableServicePort;
 use ryo_table::{
     table::types::{ColumnName, Count},
     tables::types::WorkerShare,
 };
-use ryo_tree::trees::interface::TreesServicePort;
 
 /// Base per-file fact row count `N` compared against `4N` rows.
 const BASE_ROWS: usize = 64;
@@ -61,25 +58,21 @@ fn build_source_with_rows(row_count: usize) -> Vec<u8> {
     out
 }
 
-type MeasuredService<S, Prefix, D, O, T, A, B> =
-    crate::subject::ScanService<crate::scan_builder::DemoScanEnv<S, Prefix, Off, D, O, T, A, B>>;
-
-fn measure_scan_file<'a, Prefix, D, O, T, A, B, S>(
-    service: &'a MeasuredService<S, Prefix, D, O, T, A, B>,
-    scratch: &mut <MeasuredService<S, Prefix, D, O, T, A, B> as ScanWorkers>::Scratch<'a>,
+fn measure_scan_file<'a, S>(
+    service: &'a S,
+    scratch: &mut S::Scratch<'a>,
     file_id: u32,
     path: SourcePath<'_>,
     source: &[u8],
     place: BindingPlace,
 ) -> u64
 where
-    S: crate::subject::ScreenServicePort + 'static,
-    Prefix: PrefixServicePort,
-    B: ryo_programs::bind::interface::BindServicePort + 'static,
-    T: TreesServicePort,
-    A: TableServicePort + 'static,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    S: crate::subject::ScanServicePort<
+            Instruments = Off,
+            Host = DemoHost,
+            Project = DemoProjectTables,
+            Store = crate::fake_store::Store,
+        >,
 {
     let (observe, root, projects) = (
         DemoFileProject(ProjectSearchScope::Undeclared),

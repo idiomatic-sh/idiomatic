@@ -45,7 +45,7 @@ use ryo_table::{
 
 impl<S: Tables> Handover<S> {
     /// Opens one worker's hand-over seeded with declared words and reserved unknown reasons.
-    #[must_use = "Pass FileHandover from Handover::file to Scan::scan and finalize with CrossFile::receive."]
+    #[must_use = "Pass FileHandover from Handover::file to ScanServicePort::scan and finalize with CrossFile::receive."]
     pub(crate) fn new(
         prefix: &FrozenDictionary,
         absent: AbsentWord,
@@ -489,11 +489,11 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instru
         }
     }
 
-    /// Opens the intake for the next file, handed to `Scan::scan` as its `CrossFileSink`.
+    /// Opens the intake for the next file, handed to `ScanServicePort::scan` as its `CrossFileSink`.
     ///
     /// If this handover has already been finalized by `CrossFile::receive`, the returned intake
     /// refuses `carry` calls and commits nothing on drop.
-    #[must_use = "Pass FileHandover to Scan::scan; a silent intake commits nothing on drop."]
+    #[must_use = "Pass FileHandover to ScanServicePort::scan; a silent intake commits nothing on drop."]
     pub(crate) fn file<'a, S>(&'a self, handover: &'a mut Handover<S>) -> FileHandover<'a, S, D>
     where
         S: Tables,

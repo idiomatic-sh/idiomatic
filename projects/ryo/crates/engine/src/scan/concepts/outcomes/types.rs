@@ -65,7 +65,7 @@ impl From<RuleCount> for u64 {
     }
 }
 
-/// Reusable per-file container into which `Scan::scan` appends one [`RuleOutcome`] per enabled rule.
+/// Reusable per-file container into which `ScanServicePort::scan` appends one [`RuleOutcome`] per enabled rule.
 pub struct FileAnswers<S>
 where
     S: Tables,
@@ -173,7 +173,7 @@ pub struct OpenCounters {
     pub bound_proofs: Count,
 }
 
-/// Accumulated per-file counters returned by `Scan::scan` on both `Ok` and `Err` statuses.
+/// Accumulated per-file counters returned by `ScanServicePort::scan` on both `Ok` and `Err` statuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScanCounters {
     /// Number of files lent from a language reader (0 or 1 per scan call).
@@ -221,7 +221,7 @@ impl Default for ScanCounters {
     }
 }
 
-/// Result returned by `Scan::scan`.
+/// Result returned by `ScanServicePort::scan`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScanResult {
     /// Counters accumulated before return (merged by caller on both `Ok` and `Err`).

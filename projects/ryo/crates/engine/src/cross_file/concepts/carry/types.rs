@@ -185,7 +185,7 @@ where
     }
 }
 
-/// The intake for one file passed to `Scan::scan` as its `CrossFileSink`; silent when untouched.
+/// The intake for one file passed to `ScanServicePort::scan` as its `CrossFileSink`; silent when untouched.
 pub struct FileHandover<'h, S, I>
 where
     S: Tables,

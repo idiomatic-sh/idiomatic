@@ -1,12 +1,10 @@
 //! Primary per-file scanning service (`ScanService`) and its `ScanEnv`.
 
-use super::concepts::crossing_origins::interface::ProjectTables;
 use super::concepts::crossing_origins::types::CutFrontier;
 use super::concepts::demand::service::FileDemandService;
 use super::concepts::file_lend::interface::WholeFileOpeners;
 use super::concepts::file_lend::service::FileLendService;
 use super::concepts::file_lend::types::WorkerFile;
-use super::concepts::file_relations::interface::HostTables;
 use super::concepts::file_visit::service::FileVisitService;
 use super::concepts::file_visit::types::{ScanScratch, ScanScratchCore, SharedScan};
 use super::concepts::outcomes::service::inc_rule;
@@ -14,26 +12,32 @@ use super::concepts::outcomes::types::{
     FileAnswers, OpenCounters, RuleAnswer, RuleOutcome, ScanCounters, ScanResult,
 };
 use super::concepts::rule_eval::service::RuleEvalService;
-use super::concepts::screening_pass::interface::ScreeningPass;
-use super::interface::{CrossFileSink, Scan, ScanWorkers, WorkerState};
+use super::interface::{CrossFileSink, ScanServicePort, ScanWorkers, WorkerState};
 use super::types::{
     FileLanguage, FileRead, JobRules, ProjectNotes, ScanFile, ScanInputs, ScanOutcome, ScanPoint,
 };
-use crate::screen::interface::ScreenServicePort as Screen;
 use instrumentation::Instruments;
-use ryo_language::{FileProject, LanguageNumber, SymbolTable};
-use ryo_operators::{OperatorCatalog, Run};
-use ryo_programs::bind::interface::BindServicePort;
-use ryo_relations::{catalog::interface::Catalog, terms::interface::Terms};
+use ryo_language::{FileProject, LanguageNumber};
 use ryo_table::{
     pack_tables::interface::PackTablesServicePort as PackTables,
     table::types::Count,
     tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-use ryo_tree::{locate::interface::LocateServicePort as Locate, tree_read::types::Presence};
+use ryo_tree::tree_read::types::Presence;
 
-/// Collaborator environment injected into [`ScanService`].
+use super::concepts::screening_pass::interface::ScreeningPass;
+use crate::screen::interface::ScreenServicePort as Screen;
+
+use ryo_language::SymbolTable;
+use ryo_operators::{OperatorCatalog, Run};
+use ryo_programs::bind::interface::BindServicePort;
+use ryo_relations::{catalog::interface::Catalog, terms::interface::Terms};
+
+use super::concepts::crossing_origins::interface::ProjectTables;
+use super::concepts::file_relations::interface::HostTables;
+use ryo_tree::locate::interface::LocateServicePort as Locate;
+/// Collaborator environment injected into the scan service.
 pub trait ScanEnv: Sized + Send + Sync {
     /// Host table provider fixed by the composing edge.
     type Host: HostTables;
@@ -77,53 +81,6 @@ pub trait ScanEnv: Sized + Send + Sync {
     type Trees: ryo_tree::trees::interface::TreesServicePort;
 }
 
-/// Collaborator bundle passed to [`ScanService::new`].
-pub struct ScanParts<E>
-where
-    E: ScanEnv,
-{
-    /// Two-pass file screening driver.
-    pub pass: E::ScreeningPass,
-    /// Operator graph runner.
-    pub run: E::Run,
-    /// Table store factory.
-    pub stores: E::Stores,
-    /// Program binder.
-    pub bind: E::Bind,
-    /// Shared screen preparer.
-    pub prepare_screens: E::PrepareScreens,
-    /// Line/column locator.
-    pub locate: E::Locate,
-    /// Static relation catalog metadata.
-    pub catalog: E::Catalog,
-    /// Static declared and unknown symbol terms.
-    pub terms: E::Terms,
-    /// Operator catalog metadata.
-    pub operators: E::Operators,
-    /// Language symbol table collaborator.
-    pub symbols: E::Symbols,
-    /// Typed per-language worker opener.
-    pub openers: E::Openers,
-    /// Measuring adapter.
-    pub instruments: E::Instruments,
-    /// Per-group dictionary factory.
-    pub dictionaries: E::Dictionaries,
-    /// Translate symbol columns for this worker.
-    pub table: E::Table,
-    /// Reusable tree factory.
-    pub trees: E::Trees,
-}
-
-impl<E> core::fmt::Debug for ScanParts<E>
-where
-    E: ScanEnv,
-{
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct(stringify!(ScanParts))
-            .finish_non_exhaustive()
-    }
-}
-
 /// Constructed [`FileVisitService`] specialized for [`ScanEnv`].
 type EnvFileVisitService<E> = FileVisitService<
     <E as ScanEnv>::Stores,
@@ -156,8 +113,8 @@ type EnvFileLendService<E> = FileLendService<
     <<E as ScanEnv>::Trees as ryo_tree::trees::interface::TreesServicePort>::Lookup,
 >;
 
-/// Concrete [`Scan`] service holding its constructed sub-services and openers.
-pub struct ScanService<E>
+/// Concrete [`ScanServicePort`] service holding its constructed sub-services and openers.
+pub(super) struct ScanService<E>
 where
     E: ScanEnv,
 {
@@ -187,60 +144,20 @@ impl<E> ScanService<E>
 where
     E: ScanEnv,
 {
-    /// Constructs the scan service from its injected collaborator bundle.
-    #[must_use = "Constructing ScanService has no effect unless Scan or ScanWorkers methods are called."]
-    pub fn new(
-        ScanParts {
-            pass,
-            run,
-            stores,
-            bind,
-            prepare_screens,
-            locate,
-            catalog,
-            terms,
-            operators,
-            symbols,
-            openers,
-            instruments,
-            dictionaries,
-            table,
-            trees,
-        }: ScanParts<E>,
-    ) -> Self {
-        let visit = FileVisitService::new(
-            crate::scan::concepts::file_visit::types::FilePreparation {
-                stores,
-                bind,
-                prepare_screens,
-            },
-            locate,
-            catalog,
-            terms,
-            dictionaries.clone(),
-            table.clone(),
-            instruments.clone(),
-        );
-        let reader = ryo_tree::trees::interface::TreesServicePort::lookup(&trees);
-        let nodes = RuleEvalService::new(
-            run,
-            operators,
-            dictionaries.clone(),
-            table.clone(),
-            reader.clone(),
-            instruments.clone(),
-        );
-        let lend = FileLendService::new(
-            pass,
-            nodes,
-            symbols,
-            dictionaries,
-            table,
-            reader.clone(),
-            instruments.clone(),
-        );
+    /// Keep a single worker graph for the request.
+    pub(super) fn new<I>(
+        demand: FileDemandService<E::Instruments>,
+        visit: EnvFileVisitService<E>,
+        lend: EnvFileLendService<E>,
+        openers: E::Openers,
+        instruments: I,
+    ) -> Self
+    where
+        E: ScanEnv<Instruments = I>,
+        I: Instruments,
+    {
         Self {
-            demand: FileDemandService::new(instruments.clone()),
+            demand,
             visit,
             lend,
             openers,
@@ -254,6 +171,17 @@ where
     S: Tables,
     I: Instruments,
 {
+    #[cfg(test)]
+    fn opened_languages(&self) -> Vec<FileLanguage> {
+        self.core
+            .as_ref()
+            .expect("returned worker core")
+            .groups
+            .keys()
+            .map(|key| key.language)
+            .collect()
+    }
+
     fn open_counters(&self) -> OpenCounters {
         self.counters_snapshot()
     }
@@ -327,7 +255,7 @@ where
     }
 }
 
-impl<E> Scan for ScanService<E>
+impl<E> ScanServicePort for ScanService<E>
 where
     E: ScanEnv,
 {

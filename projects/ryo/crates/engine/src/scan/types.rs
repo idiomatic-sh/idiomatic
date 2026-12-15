@@ -19,6 +19,7 @@ use super::constants::{
     WIRE_OUTCOME_NO_TABLE, WIRE_OUTCOME_PARTIAL, WIRE_OUTCOME_PRODUCTIVE, WIRE_OUTCOME_REFUSED,
     WIRE_OUTCOME_REUSED, WIRE_OUTCOME_SKIPPED,
 };
+
 use crate::screen::types::{ScreenLanguage, ScreenRequirements};
 use core::fmt;
 use instrumentation::{
@@ -261,7 +262,7 @@ impl fmt::Display for InputReadFailure {
     }
 }
 
-/// Pure in-memory file read outcome passed to `Scan::scan`.
+/// Pure in-memory file read outcome passed to `ScanServicePort::scan`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileRead<'f> {
     /// The file bytes and executable permission were read successfully.
@@ -418,7 +419,7 @@ pub enum ManifestRole {
     NotManifest,
 }
 
-/// One file version and its per-file enabled rules handed to `Scan::scan`.
+/// One file version and its per-file enabled rules handed to `ScanServicePort::scan`.
 pub struct ScanFile<'f, P, O> {
     /// Run-wide file identifier.
     pub file: FileId,

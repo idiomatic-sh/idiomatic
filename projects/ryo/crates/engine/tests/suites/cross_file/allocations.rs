@@ -14,8 +14,8 @@ use crate::subject::{
     AbsentWord, BindingPlace, ClosedPopulations, ClosedRule, CrossFile, CrossFileRequest,
     CrossFileRun, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
     FileLanguage, FileRead, Handover, Handovers, JobRules, ProjectAuthority, ProjectInputs,
-    ProjectNotes, ProjectRoot, RequestFile, RequestPlace, RowKeeping, Scan as _, ScanFile,
-    ScanInputs, ScanLanguage, ScanLoad, ScanTarget, ScanWorkers as _, ScreenRequirements,
+    ProjectNotes, ProjectRoot, RequestFile, RequestPlace, RowKeeping, ScanFile, ScanInputs,
+    ScanLanguage, ScanLoad, ScanServicePort as _, ScanTarget, ScanWorkers as _, ScreenRequirements,
     SelectionNumber, SerialSpread, SyntaxGate, WorkerState as _,
 };
 use crate::walk_fixture::{DemoFileProject, demo_connection};
