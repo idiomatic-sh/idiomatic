@@ -1,6 +1,6 @@
 //! Compact column word encodings and stable column identities for packed transport blocks.
 
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 /// Random 128-bit origin tag scoping monotonic sequence numbers without global state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

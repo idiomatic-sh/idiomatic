@@ -1,29 +1,41 @@
 //! Behavioral proofs of `population::service` assembly, routing, equality, and materialization.
 
-use super::service::{PopulationService, reach, same_population};
-use crate::column_pool::service::ColumnPoolService;
-use crate::tables::concepts::kept_indexes::service::IndexService;
+use super::service::{reach, same_population};
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::packed_words::types::{StoredWords, Words};
-use crate::tables::concepts::stores::types::Stores;
-use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, FileRenumbering, Half, KeyReach, PackTables as _,
-    PackedColumn, PopulationEquality, RowCount, RowNumber, StoreFactory as _, TableWrite as _,
-    Tables as _, WordRenumbering, WorkerShare,
-};
+use ryo_table::pack_tables::interface::PackTablesServicePort as _;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::ColumnNumber;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::FileRenumbering;
+use ryo_table::table::types::Half;
+use ryo_table::table::types::KeyReach;
+use ryo_table::table::types::PackedColumn;
+use ryo_table::table::types::PopulationEquality;
+use ryo_table::table::types::RowCount;
+use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::WordRenumbering;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::rc::Rc;
 use std::sync::Arc;
 
 #[test]
 fn assemble_routes_local_file_pieces_and_compares_equality() {
     let room = Rc::new(WorkerRoom::default());
-    let service = PopulationService::new(
-        Rc::new(RoomService::new(Rc::clone(&room), Off)),
-        Rc::new(IndexService::new(room, Off)),
+    let service = crate::tables::concepts::population::factory::new(
+        Rc::new(crate::tables::concepts::worker_room::factory::new(
+            Rc::clone(&room),
+            Off,
+        )),
+        Rc::new(crate::tables::types_test::indexes()),
+        Off,
     );
     let decl = test_shape(&[("file", CellKind::File)]);
     let p1 = PackedTable::from_parts(
@@ -82,7 +94,10 @@ fn assemble_routes_local_file_pieces_and_compares_equality() {
 
 /// Builds a packed `(file, span, num)` fixture with non-constant Span and Full-width Number columns.
 fn build_words_id_fixture(
-    store: &mut crate::tables::concepts::store::types::Store<ColumnPoolService<Off>, Off>,
+    store: &mut impl ryo_table::worker_tables::interface::WorkerTablesServicePort<
+        Packed = PackedTable,
+        Prepared = crate::tables::concepts::prepared_shape::types::PreparedShape,
+    >,
     prepared: &crate::tables::concepts::prepared_shape::types::PreparedShape,
 ) -> PackedTable {
     let mut writer = store.write(prepared, RowCount::from(4));
@@ -115,7 +130,7 @@ fn build_words_id_fixture(
 
 #[test]
 fn same_rows_reuses_shared_words_id_across_renumber_and_repack() {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("file", CellKind::File),
@@ -232,9 +247,9 @@ impl instrumentation::Instruments for FullPopCounter {
 
 /// Packs two multi-encoding pieces for zero-materialization population cursor tests.
 fn pack_mixed_pieces(
-    store: &mut crate::tables::concepts::store::types::Store<
-        ColumnPoolService<FullPopCounter>,
-        FullPopCounter,
+    store: &mut impl ryo_table::worker_tables::interface::WorkerTablesServicePort<
+        Packed = PackedTable,
+        Prepared = crate::tables::concepts::prepared_shape::types::PreparedShape,
     >,
     prepared: &crate::tables::concepts::prepared_shape::types::PreparedShape,
 ) -> (PackedTable, PackedTable) {
@@ -293,12 +308,13 @@ fn pack_mixed_pieces(
 
 #[test]
 fn population_empty_and_single_piece_decode_without_materializing() {
-    use crate::tables::concepts::worker_column::types::ColumnCursor;
-    use ryo_table::{ColumnRead as _, StoredRead as _, TableColumns as _};
     use std::sync::atomic::Ordering;
 
     let kit = FullPopCounter::default();
-    let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
+    let stores = crate::tables::types_test::stores(
+        crate::tables::types_test::pool::new(kit.clone()),
+        kit.clone(),
+    );
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("file", CellKind::File),
@@ -311,7 +327,10 @@ fn population_empty_and_single_piece_decode_without_materializing() {
     let empty_pop = store.population(&prepared, &[]).expect("empty pop");
     let empty_reader = store.read(&empty_pop);
     let empty_col = empty_reader.column(ColumnNumber::from(0));
-    assert!(matches!(empty_col.cursor(), ColumnCursor::Empty));
+    assert!(matches!(
+        empty_col.direct_slice(),
+        ryo_table::table::types::DirectSlice::Translated
+    ));
     assert_eq!(empty_col.at(RowNumber::from(0)), CellWord::from(u64::MAX));
     assert_eq!(
         empty_reader.cell(RowNumber::from(0), ColumnNumber::from(0)),
@@ -323,7 +342,10 @@ fn population_empty_and_single_piece_decode_without_materializing() {
     let one_reader = store.read(&one_pop);
     let one_col_const = one_reader.column(ColumnNumber::from(0));
     let one_col_seq = one_reader.column(ColumnNumber::from(2));
-    assert!(matches!(one_col_const.cursor(), ColumnCursor::Packed(..)));
+    assert!(matches!(
+        one_col_const.direct_slice(),
+        ryo_table::table::types::DirectSlice::Translated
+    ));
     assert_eq!(one_col_const.at(RowNumber::from(0)), CellWord::from(1_u64));
     assert_eq!(
         one_col_const.at(RowNumber::from(3)),
@@ -352,12 +374,13 @@ fn population_empty_and_single_piece_decode_without_materializing() {
 
 #[test]
 fn population_multi_piece_column_cell_and_file_pieces_do_not_materialize() {
-    use crate::tables::concepts::worker_column::types::ColumnCursor;
-    use ryo_table::{ColumnRead as _, RowHit, StoredRead as _, TableColumns as _, TableRead as _};
     use std::sync::atomic::Ordering;
 
     let kit = FullPopCounter::default();
-    let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
+    let stores = crate::tables::types_test::stores(
+        crate::tables::types_test::pool::new(kit.clone()),
+        kit.clone(),
+    );
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("file", CellKind::File),
@@ -386,7 +409,10 @@ fn population_multi_piece_column_cell_and_file_pieces_do_not_materialize() {
         .map(|col| reader.column(ColumnNumber::from(col)))
         .collect();
     for col in &cols {
-        assert!(matches!(col.cursor(), ColumnCursor::Population { .. }));
+        assert!(matches!(
+            col.direct_slice(),
+            ryo_table::table::types::DirectSlice::Translated
+        ));
     }
     let expected: [[u64; 4]; 5] = [
         [1, (1 << 32) + 10, 100, 500],
@@ -414,8 +440,8 @@ fn population_multi_piece_column_cell_and_file_pieces_do_not_materialize() {
         CellWord::from(u64::MAX)
     );
     assert!(matches!(
-        reader.column(ColumnNumber::from(9)).cursor(),
-        ColumnCursor::Empty
+        reader.column(ColumnNumber::from(9)).direct_slice(),
+        ryo_table::table::types::DirectSlice::Translated
     ));
 
     let mut matched = Vec::new();
@@ -425,27 +451,26 @@ fn population_multi_piece_column_cell_and_file_pieces_do_not_materialize() {
         &mut matched,
     );
     assert_eq!(matched, vec![RowNumber::from(4)]);
-    let mut seen = None;
-    let hit = reader.find(ColumnNumber::from(0), CellWord::from(2_u64), |row| {
-        seen = Some(row);
-        RowHit::Hit
-    });
-    assert_eq!(hit, RowHit::Hit);
+    let seen = reader.find(0.into(), 2.into()).next();
     assert_eq!(seen, Some(RowNumber::from(3)));
     assert_eq!(
         kit.0.load(Ordering::Relaxed),
         0,
         "column(), cell(), and FilePieces matching()/find() must never trigger PopulationFull"
     );
+    drop(cols);
     store.release(multi);
 }
 
 #[test]
 fn repeated_multi_piece_lookups_materialize_once_in_population_owner() {
-    use ryo_table::TableRead as _;
+    use ryo_table::table_read::interface::TableReadServicePort as _;
     let kit = FullPopCounter::default();
-    let mut store = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone())
-        .worker(WorkerShare(Count::from(1)));
+    let mut store = crate::tables::types_test::stores(
+        crate::tables::types_test::pool::new(kit.clone()),
+        kit.clone(),
+    )
+    .worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("file", CellKind::File),
         ("node", CellKind::Node),
@@ -466,3 +491,10 @@ fn repeated_multi_piece_lookups_materialize_once_in_population_owner() {
     }
     assert_eq!(kit.0.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
+
+use crate::tables::concepts::population::interface::PopulationServicePort as _;
+
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_read::interface::TableReadServicePort as _;

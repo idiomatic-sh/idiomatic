@@ -1,6 +1,8 @@
 //! Packed answer rows reported for one rule in one file.
 
-use ryo_table::{AnswerLocation, CellWord, Shape};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::AnswerLocation;
+use ryo_table::table::types::CellWord;
 
 /// One kept answer row with its typed cells and separate source location.
 #[derive(Clone, Debug)]
@@ -12,9 +14,9 @@ pub(crate) struct LocatedAnswer {
 }
 
 /// The packed rows a rule reports for a file (`Send + Sync`).
-/// Read through `StoredRead`, the last two `Number` columns are the row's line and column.
+/// Read through `StoredReadServicePort`, the last two `Number` columns are the row's line and column.
 #[derive(Debug)]
-pub struct AnswerRows {
+pub(crate) struct AnswerReader {
     /// Declared answer column shape (excluding trailing location columns).
     pub(super) shape: Shape,
     /// Sealed located answer rows.
@@ -23,7 +25,7 @@ pub struct AnswerRows {
 
 /// A writer of a rule's packed answer rows.
 #[derive(Debug)]
-pub struct AnswerRowsWriter {
+pub(crate) struct AnswerRowsWriter {
     /// Declared answer column shape.
     pub(super) shape: Shape,
     /// Accumulated located answer rows before sealing.

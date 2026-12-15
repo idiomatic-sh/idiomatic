@@ -4,7 +4,11 @@ use crate::tables::concepts::kept_indexes::types::KeptIndexes;
 use crate::tables::concepts::packed_table::types::HomeFile;
 use crate::tables::concepts::worker_room::types::{PieceBlock, RoomStamp};
 use rustc_hash::FxHashMap;
-use ryo_table::{CellWord, KeyReach, RowCount, RowNumber, Shape};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::KeyReach;
+use ryo_table::table::types::RowCount;
+use ryo_table::table::types::RowNumber;
 use std::cell::OnceCell;
 use std::rc::Rc;
 

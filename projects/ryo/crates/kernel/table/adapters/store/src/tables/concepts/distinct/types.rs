@@ -1,7 +1,8 @@
 //! `DistinctKeys` iterator and its shared `WorkerRoom`-backed key storage.
 
 use crate::tables::concepts::worker_room::types::WorkerRoom;
-use ryo_table::{CellWord, Count};
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::Count;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -46,7 +47,7 @@ impl Drop for SharedKeyVec {
 
 /// Owned sorted unique-key iterator with independent cursor position and shared backing.
 #[derive(Debug)]
-pub struct DistinctKeys {
+pub(crate) struct DistinctKeys {
     /// Shared or inline key backing.
     pub(super) storage: DistinctKeysStorage,
     /// Zero-based index of the next key to yield.

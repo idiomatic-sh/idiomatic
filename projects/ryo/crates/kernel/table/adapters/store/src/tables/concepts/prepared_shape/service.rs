@@ -3,7 +3,7 @@
 use crate::tables::types::StorePoint;
 
 use super::types::PreparedShape;
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 use std::marker::PhantomData;
 
 impl PreparedShape {
@@ -21,24 +21,32 @@ impl PreparedShape {
     }
 }
 
-/// Prepare worker-local handles retaining the supplied schema.
-#[derive(Debug)]
-pub(crate) struct ShapeService<I> {
-    /// Recorder retained for worker-local schema preparation.
+use instrumentation::Instruments;
+
+use super::interface::PreparedShapeServicePort;
+
+/// Intern table shapes for repeated writes.
+pub(super) struct PreparedShapeService<I>
+where
+    I: Instruments,
+{
+    /// Injected instruments.
     instruments: I,
 }
-
-impl<I> ShapeService<I>
+impl<I> PreparedShapeService<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
-    /// Bind the recorder when the worker opens.
-    pub(crate) const fn new(instruments: I) -> Self {
+    /// Retain this worker's configured inputs.
+    pub(super) fn new(instruments: I) -> Self {
         Self { instruments }
     }
-
-    /// Prepare worker-local handles retaining the supplied schema.
-    pub(crate) fn open(&self, shape: &Shape) -> PreparedShape {
+}
+impl<I> PreparedShapeServicePort for PreparedShapeService<I>
+where
+    I: Instruments,
+{
+    fn open(&self, shape: &Shape) -> PreparedShape {
         self.instruments
             .measure(StorePoint::TablesPrepare.into(), || {
                 PreparedShape::from_shape(shape.clone())

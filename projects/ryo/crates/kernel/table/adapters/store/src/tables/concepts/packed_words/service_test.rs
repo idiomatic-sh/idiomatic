@@ -2,16 +2,23 @@
 
 use super::service::{append, at, pack_owned, pack_slice, payload_bytes};
 use super::types::Words;
-use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::packed_table::types::PackedTable;
-use crate::tables::concepts::stores::types::Stores;
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, PackTables as _, PackedColumn, RowCount, RowNumber,
-    StoreFactory as _, StoredRead as _, TableWrite as _, Tables as _, WorkerShare,
-};
+use ryo_table::pack_tables::interface::PackTablesServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::ColumnNumber;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::PackedColumn;
+use ryo_table::table::types::RowCount;
+use ryo_table::table::types::RowNumber;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::sync::Arc;
 
 /// Returns the raw payload pointer for identity checks on retained allocations.
@@ -87,7 +94,7 @@ fn discriminating_columns() -> [Vec<CellWord>; 6] {
 
 #[test]
 fn every_packed_form_reads_back_the_word_written() {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("c_const", CellKind::Number),
@@ -137,11 +144,11 @@ fn every_packed_form_reads_back_the_word_written() {
         let col_num = ColumnNumber::from(u32::try_from(col_idx).expect("col fits u32"));
         for row in 0_u32..4 {
             let idx = usize::try_from(row).expect("row fits usize");
-            assert_eq!(packed.cell(RowNumber::from(row), col_num), expected[idx]);
+            assert_eq!((&packed).cell(RowNumber::from(row), col_num), expected[idx]);
         }
     }
     assert_eq!(
-        packed.cell(RowNumber::from(1), ColumnNumber::from(5)),
+        (&packed).cell(RowNumber::from(1), ColumnNumber::from(5)),
         NULL_WORD
     );
 
@@ -185,11 +192,11 @@ fn every_packed_form_reads_back_the_word_written() {
         assert_eq!(buf[5], NULL_WORD);
     }
     assert_eq!(
-        packed.cell(RowNumber::from(10), ColumnNumber::from(0)),
+        (&packed).cell(RowNumber::from(10), ColumnNumber::from(0)),
         NULL_WORD
     );
     assert_eq!(
-        packed.cell(RowNumber::from(10), ColumnNumber::from(1)),
+        (&packed).cell(RowNumber::from(10), ColumnNumber::from(1)),
         NULL_WORD
     );
 }

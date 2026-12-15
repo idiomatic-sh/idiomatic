@@ -1,34 +1,44 @@
-//! `StoredRead`, `TableColumns`, `TableRead` and `Iterator` implementations for `WorkerReader` and `WorkerPieces`.
+//! `StoredReadServicePort`, `TableColumnsServicePort`, `TableReadServicePort` and `Iterator` implementations for `WorkerReader` and `WorkerPieces`.
 
 use super::types::{PiecesCursor, RawFillReader, ReaderSource, WorkerPieces, WorkerReader};
-use crate::column_pool::interface::ColumnPool;
-use crate::tables::concepts::packed_words::service as words_service;
-use crate::tables::concepts::population::service::{matching_piece_indices, reach};
+use crate::tables::concepts::population::interface::PopulationServicePort as _;
+use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
+use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
+
+use crate::tables::concepts::packed_words as words_service;
 use crate::tables::concepts::population::types::PieceSelection;
-use crate::tables::concepts::worker_column::service as column_service;
+use crate::tables::concepts::population::{matching_piece_indices, reach};
+use crate::tables::concepts::worker_column as column_service;
 use crate::tables::concepts::worker_column::types::{ColumnCursor, WorkerColumn};
 use crate::tables::concepts::worker_table::types::{TableStorage, WorkerTable};
 use crate::tables::constants::NULL_WORD;
 use instrumentation::Instruments;
-use ryo_table::table::service::columns;
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, KeyReach, MatchedRows, RowCount, RowHit, RowNumber,
-    StoredRead, TableColumns, TableRead,
-};
+
+use ryo_table::stored_read::interface::StoredReadServicePort;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::ColumnNumber;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::KeyReach;
+use ryo_table::table::types::MatchedRows;
+use ryo_table::table::types::RowCount;
+use ryo_table::table::types::RowNumber;
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table_read::interface::TableReadServicePort;
 use std::marker::PhantomData;
 
-impl<'t, P: ColumnPool, I> WorkerReader<'t, P, I> {
+impl<'t, C: WorkerTableServicePort> WorkerReader<'t, C> {
     /// Wraps a borrowed `ReaderSource` in a `WorkerReader`.
     #[inline]
     #[must_use = "discarding the reader drops the table view"]
-    pub(crate) const fn from_source(source: ReaderSource<'t, P, I>) -> Self {
+    const fn from_source(source: ReaderSource<'t, C>) -> Self {
         Self(source)
     }
 
     /// Opens a `Copy` `WorkerReader` borrowing `table`.
     #[inline]
     #[must_use = "discarding the reader drops the borrowed table view"]
-    pub(crate) fn of_table(table: &'t WorkerTable<P, I>) -> Self {
+    fn of_table(table: &'t WorkerTable<C>) -> Self {
         match table.inner() {
             Some(inner) => Self::from_source(ReaderSource::Table(inner)),
             None => Self::from_source(ReaderSource::Empty),
@@ -38,25 +48,21 @@ impl<'t, P: ColumnPool, I> WorkerReader<'t, P, I> {
     /// Returns the underlying `ReaderSource`.
     #[inline]
     #[must_use = "discarding the source drops the reader backing"]
-    pub(crate) const fn source(&self) -> ReaderSource<'t, P, I> {
+    const fn source(&self) -> ReaderSource<'t, C> {
         self.0
     }
 }
 
-impl<'t, P: ColumnPool, I> WorkerPieces<'t, P, I> {
+impl<'t, C: WorkerTableServicePort> WorkerPieces<'t, C> {
     /// Wraps a `PiecesCursor` in a `WorkerPieces` iterator.
     #[must_use = "discarding the piece iterator skips all matching pieces"]
-    pub(crate) const fn from_cursor(cursor: PiecesCursor<'t, P, I>) -> Self {
+    const fn from_cursor(cursor: PiecesCursor<'t, C>) -> Self {
         Self(cursor)
     }
 
     /// Opens a `WorkerPieces` iterator for `table` on `(column, key)`.
     #[must_use = "discarding the piece iterator skips matching pieces"]
-    pub(crate) fn for_table(
-        table: &'t WorkerTable<P, I>,
-        column: ColumnNumber,
-        key: CellWord,
-    ) -> Self {
+    fn for_table(table: &'t WorkerTable<C>, column: ColumnNumber, key: CellWord) -> Self {
         let Some(inner) = table.inner() else {
             return Self::from_cursor(PiecesCursor::Single(None));
         };
@@ -67,7 +73,7 @@ impl<'t, P: ColumnPool, I> WorkerPieces<'t, P, I> {
                     population: pop,
                     selection,
                     index: Count::from(0),
-                    rooms: &inner.context.rooms,
+                    rooms: inner.context.rooms(),
                     _pool: PhantomData,
                 })
             }
@@ -78,13 +84,13 @@ impl<'t, P: ColumnPool, I> WorkerPieces<'t, P, I> {
     }
 
     /// Borrows the underlying iterator cursor mutably.
-    pub(crate) const fn cursor_mut(&mut self) -> &mut PiecesCursor<'t, P, I> {
+    const fn cursor_mut(&mut self) -> &mut PiecesCursor<'t, C> {
         &mut self.0
     }
 }
 
-impl<'t, P: ColumnPool, I: Instruments> Iterator for WorkerPieces<'t, P, I> {
-    type Item = WorkerReader<'t, P, I>;
+impl<'t, C: WorkerTableServicePort> Iterator for WorkerPieces<'t, C> {
+    type Item = WorkerReader<'t, C>;
 
     fn next(&mut self) -> Option<Self::Item> {
         match self.cursor_mut() {
@@ -115,12 +121,12 @@ impl<'t, P: ColumnPool, I: Instruments> Iterator for WorkerPieces<'t, P, I> {
     }
 }
 
-impl<P: ColumnPool, I: Instruments> StoredRead for WorkerReader<'_, P, I> {
+impl<C: WorkerTableServicePort> StoredReadServicePort for WorkerReader<'_, C> {
     fn width(&self) -> Count {
         match self.source() {
             ReaderSource::Empty => Count::from(0),
-            ReaderSource::Piece { block, .. } => Count::from(columns(&block.shape).len()),
-            ReaderSource::Table(inner) => Count::from(columns(inner.shape()).len()),
+            ReaderSource::Piece { block, .. } => Count::from(block.shape.as_ref().len()),
+            ReaderSource::Table(inner) => Count::from(inner.shape().as_ref().len()),
         }
     }
 
@@ -166,14 +172,15 @@ impl<P: ColumnPool, I: Instruments> StoredRead for WorkerReader<'_, P, I> {
 
 /// Returns the declared `CellKind` at `column` of `shape`, defaulting to `CellKind::Number`.
 #[inline]
-fn shape_kind(shape: &ryo_table::Shape, column: ColumnNumber) -> CellKind {
+fn shape_kind(shape: &ryo_table::table::schema::Shape, column: ColumnNumber) -> CellKind {
     let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-    columns(shape)
+    shape
+        .as_ref()
         .get(index)
         .map_or(CellKind::Number, |decl| decl.kind)
 }
 
-impl<P: ColumnPool, I: Instruments> TableColumns for WorkerReader<'_, P, I> {
+impl<C: WorkerTableServicePort> TableColumnsServicePort for WorkerReader<'_, C> {
     type Cursor<'c>
         = WorkerColumn<'c>
     where
@@ -194,29 +201,26 @@ impl<P: ColumnPool, I: Instruments> TableColumns for WorkerReader<'_, P, I> {
     }
 }
 
-impl<P: ColumnPool, I: Instruments> TableRead for WorkerReader<'_, P, I> {
+impl<C: WorkerTableServicePort> TableReadServicePort for WorkerReader<'_, C> {
     fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
         match self.source() {
             ReaderSource::Empty => into.clear(),
             ReaderSource::Piece { block, rooms, .. } => {
                 let start = rooms.enter(crate::tables::types::StorePoint::ReaderMatching);
                 into.clear();
-                let _hit: RowHit = rooms.find_in_piece(block, column, key, |row| {
-                    into.push(row);
-                    RowHit::Miss
-                });
+                into.extend_from_slice(rooms.rows_of_piece(block, column, key).0);
                 rooms.leave_matches(start, RowCount::from(into.len()));
             }
             ReaderSource::Table(inner) => {
                 let start = inner
                     .context
-                    .rooms
+                    .rooms()
                     .enter(crate::tables::types::StorePoint::ReaderMatching);
                 match &inner.storage {
                     TableStorage::Population(pop) if reach(pop, column) == KeyReach::FilePieces => {
                         inner
                             .context
-                            .population
+                            .population()
                             .matching_rows(pop, column, key, into);
                     }
                     TableStorage::Owned(_)
@@ -228,7 +232,7 @@ impl<P: ColumnPool, I: Instruments> TableRead for WorkerReader<'_, P, I> {
                 }
                 inner
                     .context
-                    .rooms
+                    .rooms()
                     .leave_matches(start, RowCount::from(into.len()));
             }
         }
@@ -246,40 +250,44 @@ impl<P: ColumnPool, I: Instruments> TableRead for WorkerReader<'_, P, I> {
         }
     }
 
-    fn find(
-        &self,
-        column: ColumnNumber,
-        key: CellWord,
-        mut hit: impl FnMut(RowNumber) -> RowHit,
-    ) -> RowHit {
-        match self.source() {
-            ReaderSource::Empty => RowHit::Miss,
-            ReaderSource::Piece { block, rooms, .. } => {
-                rooms.find_in_piece(block, column, key, hit)
-            }
+    fn find(&self, column: ColumnNumber, key: CellWord) -> impl Iterator<Item = RowNumber> + '_ {
+        let selected = match self.source() {
             ReaderSource::Table(inner) => match &inner.storage {
                 TableStorage::Population(pop) if reach(pop, column) == KeyReach::FilePieces => {
-                    inner
-                        .context
-                        .population
-                        .find_in_population(pop, column, key, hit)
+                    Some(
+                        inner
+                            .context
+                            .population()
+                            .find_in_population(pop, column, key),
+                    )
                 }
                 TableStorage::Owned(_) | TableStorage::Filled(_) | TableStorage::Population(_) => {
-                    for &row in self.rows_of(column, key).0 {
-                        if hit(row) == RowHit::Hit {
-                            return RowHit::Hit;
-                        }
-                    }
-                    RowHit::Miss
+                    None
                 }
             },
-        }
+            ReaderSource::Piece { .. } | ReaderSource::Empty => None,
+        };
+        let piece = match self.source() {
+            ReaderSource::Piece { rooms, block, .. } => {
+                Some(rooms.find_in_piece(block, column, key))
+            }
+            ReaderSource::Table(_) | ReaderSource::Empty => None,
+        };
+        let rows = if selected.is_some() || piece.is_some() {
+            &[][..]
+        } else {
+            self.rows_of(column, key).0
+        };
+        rows.iter()
+            .copied()
+            .chain(selected.into_iter().flatten())
+            .chain(piece.into_iter().flatten())
     }
 }
 
-impl StoredRead for RawFillReader<'_> {
+impl StoredReadServicePort for RawFillReader<'_> {
     fn width(&self) -> Count {
-        Count::from(columns(&self.filled.shape).len())
+        Count::from(self.filled.shape.as_ref().len())
     }
     fn kind(&self, column: ColumnNumber) -> CellKind {
         shape_kind(&self.filled.shape, column)
@@ -299,7 +307,7 @@ impl StoredRead for RawFillReader<'_> {
     }
 }
 
-impl TableColumns for RawFillReader<'_> {
+impl TableColumnsServicePort for RawFillReader<'_> {
     type Cursor<'c>
         = WorkerColumn<'c>
     where
@@ -310,5 +318,50 @@ impl TableColumns for RawFillReader<'_> {
             || column_service::wrap(ColumnCursor::Empty),
             |col| column_service::wrap(ColumnCursor::Numbers(col.as_slice())),
         )
+    }
+}
+
+use super::interface::WorkerReaderServicePort;
+
+/// Open views over tables and file pieces.
+pub(super) struct WorkerReaderService<I>
+where
+    I: Instruments,
+{
+    /// Injected instruments.
+    instruments: I,
+}
+impl<I> WorkerReaderService<I>
+where
+    I: Instruments,
+{
+    /// Retain this worker's configured inputs.
+    pub(super) fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+impl<I> WorkerReaderServicePort<I> for WorkerReaderService<I>
+where
+    I: Instruments,
+{
+    fn open<'t, C>(&self, table: &'t WorkerTable<C>) -> WorkerReader<'t, C>
+    where
+        C: WorkerTableServicePort<Kit = I> + 't,
+    {
+        self.instruments
+            .measure_leaf(crate::tables::types::StorePoint::ReaderOpen.into(), || {
+                WorkerReader::of_table(table)
+            })
+    }
+    fn pieces<'t, C>(
+        &self,
+        table: &'t WorkerTable<C>,
+        column: ColumnNumber,
+        key: CellWord,
+    ) -> WorkerPieces<'t, C>
+    where
+        C: WorkerTableServicePort<Kit = I> + 't,
+    {
+        WorkerPieces::for_table(table, column, key)
     }
 }

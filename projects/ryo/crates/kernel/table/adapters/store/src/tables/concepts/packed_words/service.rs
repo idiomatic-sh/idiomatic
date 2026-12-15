@@ -5,9 +5,11 @@ use super::types::SequenceNumber;
 use super::types::{ByteDelta, IntDelta, OriginId, ShortDelta, StoredWords, Words, WordsId};
 use crate::tables::constants::{NULL, NULL_WORD};
 use core::hash::BuildHasher as _;
+use ryo_table::table::types::CellWord;
 #[cfg(test)]
-use ryo_table::Count;
-use ryo_table::{CellWord, RowCount, RowNumber};
+use ryo_table::table::types::Count;
+use ryo_table::table::types::RowCount;
+use ryo_table::table::types::RowNumber;
 use std::collections::hash_map::RandomState;
 
 /// Mints a fresh 128-bit random origin tag without process-global state.
@@ -217,23 +219,32 @@ pub(crate) fn payload_bytes(words: &Words) -> Count {
     Count::from(bytes)
 }
 
-/// Encode a slice of column words during transfer out of a worker.
-#[derive(Debug)]
-pub(crate) struct WordEncoder<I> {
-    /// Worker-local measurement adapter.
+use instrumentation::Instruments;
+
+use super::interface::PackedWordsServicePort;
+
+/// Choose a compact encoding for one immutable column.
+pub(super) struct PackedWordsService<I>
+where
+    I: Instruments,
+{
+    /// Injected instruments.
     instruments: I,
 }
-
-impl<I> WordEncoder<I>
+impl<I> PackedWordsService<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
-    /// Bind before packing any columns.
-    pub(crate) const fn new(instruments: I) -> Self {
+    /// Retain this worker's configured inputs.
+    pub(super) fn new(instruments: I) -> Self {
         Self { instruments }
     }
-    /// Preserve source order and nulls in the narrowest lossless representation.
-    pub(crate) fn encode(&self, values: &[CellWord]) -> Words {
+}
+impl<I> PackedWordsServicePort for PackedWordsService<I>
+where
+    I: Instruments,
+{
+    fn encode(&self, values: &[CellWord]) -> Words {
         self.instruments
             .measure(crate::tables::types::StorePoint::PackSlice.into(), || {
                 pack_slice(values)

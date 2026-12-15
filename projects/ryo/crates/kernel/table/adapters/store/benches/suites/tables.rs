@@ -1,24 +1,40 @@
 //! Replay workloads for the table service.
 
 use crate::builder::{
-    PopulationInput, PopulationOracle, SourceRows, TablesFixture, captured_table,
-    check_operation_count, decode_capture, file_word_shape, pack_file, postings,
-    prepare_population, source_rows, verify_file_rows, verify_rows, write_rows,
+    Packed, PopulationInput, PopulationOracle, PreparedShape, SourceRows, Table, TablesFixture,
+    Worker, WrittenRows, captured_table, check_operation_count, decode_capture, file_word_shape,
+    pack_file, postings, prepare_population, source_rows, verify_file_rows, verify_rows,
+    write_rows,
 };
 
-use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_store::{ColumnPoolService, Stores};
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, PackTables as _, PackedColumn, RowCount, RowNumber,
-    Shape, ShapeColumn, StoreFactory as _, TableRead as _, TableWrite as _, Tables as _,
-    WorkerShare,
-};
+use ryo_table::answer_write::interface::AnswerWriteServicePort as _;
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
+use ryo_table::table::types::AnswerLocation;
+use ryo_table::table::types::FileRenumbering;
+use ryo_table::table::types::Half;
+use ryo_table::table::types::WordRenumbering;
+use ryo_table::tables::interface::TablesServicePort;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+
+use ryo_table::pack_tables::interface::PackTablesServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::ColumnNumber;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::PackedColumn;
+use ryo_table::table::types::RowCount;
+use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::ShapeColumn;
+use ryo_table::table_read::interface::TableReadServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::types::WorkerShare;
 
 /// Prepared state for `TablesReplay`.
-pub(crate) struct TablesPrepared<I> {
+pub(crate) struct TablesPrepared<F> {
     /// Store factory parameterized by the replay's measuring adapter.
-    stores: Stores<ColumnPoolService<I>, I>,
+    stores: F,
     /// Two-column `(file: File, key: Number)` shape.
     shape: Shape,
     /// Captured key words for each row.
@@ -33,7 +49,7 @@ pub(crate) struct TablesObserved {
     rows: RowCount,
     /// Matched row lists for each probe in capture order.
     replies: Vec<Vec<RowNumber>>,
-    /// Count of distinct sorted keys produced by `Tables::each_key`.
+    /// Count of distinct sorted keys produced by `WorkerTablesServicePort::each_key`.
     distinct_keys: usize,
 }
 
@@ -51,20 +67,24 @@ pub(crate) struct TablesExpected {
 /// Replay `Store` write, pack, population assembly, keyed lookup, and distinct keys on corpus captures.
 pub(crate) struct TablesReplay;
 
-impl<I: Instruments> ReplayCase<I> for TablesReplay {
+impl<F> ReplayCase<RecordingKit, F> for TablesReplay
+where
+    F: TablesServicePort + Clone + Send + 'static,
+    F::Store: 'static,
+{
     const OPERATION: OperationId = OperationId::new("store.tables.pack_and_probe");
-    type Prepared = TablesPrepared<I>;
+    type Prepared = TablesPrepared<F>;
     type Expected = TablesExpected;
     type Output<'a> = TablesObserved;
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let fixture: TablesFixture = decode_capture(capture)?;
         check_operation_count(
             capture,
-            <Self as ReplayCase<I>>::OPERATION,
+            <Self as ReplayCase<RecordingKit, F>>::OPERATION,
             fixture.index.probes.len(),
         )?;
         let keys: Vec<CellWord> = fixture.index.keys.into_iter().map(CellWord::from).collect();
@@ -86,7 +106,7 @@ impl<I: Instruments> ReplayCase<I> for TablesReplay {
             .unzip();
         let rows = RowCount::from(keys.len());
         let shape = file_word_shape();
-        let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit);
+        let stores = kit;
         Ok(Preparation {
             prepared: TablesPrepared {
                 stores,
@@ -190,11 +210,11 @@ impl<I: Instruments> ReplayCase<I> for TablesReplay {
 }
 
 /// A filled table with unbuilt per-column indexes. Construction is outside the timed interval.
-pub(crate) struct IndexPrepared<I: Instruments> {
+pub(crate) struct IndexPrepared<F: TablesServicePort> {
     /// Owns the pooled buffers and the injected measuring adapter.
-    store: Store<ColumnPoolService<I>, I>,
+    store: Worker<F>,
     /// Owned table populated with the captured keys during preparation.
-    table: WorkerTable<ColumnPoolService<I>, I>,
+    table: Table<F>,
     /// Probe keys in reference order.
     probes: Vec<CellWord>,
 }
@@ -202,23 +222,27 @@ pub(crate) struct IndexPrepared<I: Instruments> {
 /// Build one lazy postings index and answer the original probes over that same index.
 pub(crate) struct KeptIndexReplay;
 
-impl<I: Instruments> ReplayCase<I> for KeptIndexReplay {
+impl<F> ReplayCase<RecordingKit, F> for KeptIndexReplay
+where
+    F: TablesServicePort + Clone + Send + 'static,
+    F::Store: 'static,
+{
     const OPERATION: OperationId = OperationId::new("store.kept_indexes.build");
-    type Prepared = IndexPrepared<I>;
+    type Prepared = IndexPrepared<F>;
     type Expected = Vec<Vec<RowNumber>>;
     type Output<'a> = Vec<Vec<RowNumber>>;
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let fixture: TablesFixture = decode_capture(capture)?;
         check_operation_count(
             capture,
-            <Self as ReplayCase<I>>::OPERATION,
+            <Self as ReplayCase<RecordingKit, F>>::OPERATION,
             fixture.index.probes.len(),
         )?;
-        let factory = Stores::new(ColumnPoolService::new(kit.clone()), kit);
+        let factory = kit;
         let mut store = factory.worker(WorkerShare(Count::from(1)));
         let step = store.prepare(&file_word_shape());
         let mut writer = store.write(&step, RowCount::from(fixture.index.keys.len()));
@@ -265,30 +289,35 @@ impl<I: Instruments> ReplayCase<I> for KeptIndexReplay {
     }
 }
 
-use ryo_replay::{ComponentKit, RecordingKit};
-use ryo_store::{PackedTable, Store, WorkerTable};
-use ryo_table::{StoredRead as _, TableError, TableFill as _};
+use ryo_replay::RecordingKit;
 
-/// One worker and its measured production collaborators.
-type MeasuredStore = Store<ColumnPoolService<ComponentKit>, ComponentKit>;
-/// Worker-owned handle to captured rows.
-type MeasuredTable = WorkerTable<ColumnPoolService<ComponentKit>, ComponentKit>;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::errors::TableError;
+use ryo_table::table_fill::interface::TableFillServicePort as _;
 
 /// Select exactly one lifecycle call, with every finished row checked after recording.
 macro_rules! write_case {
     ($name:ident,$point:literal) => {
         #[doc=concat!("Replay one production ",$point," call with captured worker rows.")]
         pub(crate) struct $name;
-        impl ReplayCase<RecordingKit> for $name {
+        impl<F> ReplayCase<RecordingKit, F> for $name
+        where
+            F: TablesServicePort + Clone + Send + 'static,
+            F::Store: 'static,
+        {
             const OPERATION: OperationId = OperationId::new($point);
-            type Prepared = SourceRows;
+            type Prepared = SourceRows<F>;
             type Expected = Vec<u64>;
-            type Output<'a> = (MeasuredStore, MeasuredTable);
+            type Output<'a> = WrittenRows<F>;
             fn prepare(
                 capture: &Capture,
-                kit: RecordingKit,
+                kit: F,
             ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-                let prepared = source_rows(capture, Self::OPERATION, kit.at_point($point))?;
+                let prepared = source_rows(
+                    capture,
+                    <Self as ReplayCase<RecordingKit, F>>::OPERATION,
+                    kit,
+                )?;
                 Ok(Preparation {
                     expected: prepared.1.clone(),
                     prepared,
@@ -319,19 +348,28 @@ macro_rules! pack_case {
     ($case:ident,$point:literal) => {
         #[doc=concat!("Verify packed file and key cells after ",$point,".")]
         pub(crate) struct $case;
-        impl ReplayCase<RecordingKit> for $case {
+        impl<F> ReplayCase<RecordingKit, F> for $case
+        where
+            F: TablesServicePort + Clone + Send + 'static,
+            F::Store: 'static,
+        {
             const OPERATION: OperationId = OperationId::new($point);
-            type Prepared = (MeasuredStore, MeasuredTable);
+            type Prepared = WrittenRows<F>;
             type Expected = Vec<u64>;
-            type Output<'a> = Result<PackedTable, TableError>;
+            type Output<'a> = (&'a Worker<F>, Result<Packed<F>, TableError>);
             fn prepare(
                 capture: &Capture,
-                kit: RecordingKit,
+                kit: F,
             ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-                captured_table(capture, Self::OPERATION, kit.at_point($point))
+                captured_table(
+                    capture,
+                    <Self as ReplayCase<RecordingKit, F>>::OPERATION,
+                    kit,
+                )
             }
             fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-                pack_file(state, 3_u64)
+                let packed = pack_file(state, 3_u64);
+                (&state.0, packed)
             }
             fn verify<'a>(
                 expected: &Self::Expected,
@@ -340,7 +378,8 @@ macro_rules! pack_case {
             ) where
                 Self::Prepared: 'a,
             {
-                verify_file_rows(3_u64, expected, actual.as_ref().ok(), checks);
+                let reader = actual.1.as_ref().map(|block| actual.0.packed(block));
+                verify_file_rows(3_u64, expected, reader.as_ref().ok(), checks);
             }
         }
     };
@@ -350,16 +389,24 @@ pack_case!(EncoderReplay, "store.pack.slice");
 
 /// Omit the second descriptor on a populated two-column table.
 pub(crate) struct ShortPackReplay;
-impl ReplayCase<RecordingKit> for ShortPackReplay {
+impl<F> ReplayCase<RecordingKit, F> for ShortPackReplay
+where
+    F: TablesServicePort + Clone + Send + 'static,
+    F::Store: 'static,
+{
     const OPERATION: OperationId = OperationId::new("store.tables.pack_short");
-    type Prepared = (MeasuredStore, MeasuredTable);
+    type Prepared = WrittenRows<F>;
     type Expected = TableError;
-    type Output<'a> = Result<PackedTable, TableError>;
+    type Output<'a> = (&'a Worker<F>, Result<Packed<F>, TableError>);
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let table = captured_table(capture, Self::OPERATION, kit.at_point("store.tables.pack"))?;
+        let table = captured_table(
+            capture,
+            <Self as ReplayCase<RecordingKit, F>>::OPERATION,
+            kit,
+        )?;
         Ok(Preparation {
             prepared: table.prepared,
             expected: TableError::WrongColumnCount {
@@ -369,9 +416,10 @@ impl ReplayCase<RecordingKit> for ShortPackReplay {
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        state
+        let packed = state
             .0
-            .pack(&state.1, CellWord::from(1_u64), [PackedColumn::Original])
+            .pack(&state.1, CellWord::from(1_u64), [PackedColumn::Original]);
+        (&state.0, packed)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -379,7 +427,7 @@ impl ReplayCase<RecordingKit> for ShortPackReplay {
     {
         checks.check(
             "descriptor-width-refusal",
-            (actual.as_ref().err() == Some(expected))
+            (actual.1.as_ref().err() == Some(expected))
                 .then_some(())
                 .ok_or_else(|| {
                     ReplayError::new("missing descriptor must report actual and declared widths")
@@ -393,16 +441,24 @@ macro_rules! population_case {
     ($name:ident,$point:literal,$piece:literal) => {
         #[doc=concat!("Measure one ",$point," call using an initially unindexed packed file.")]
         pub(crate) struct $name;
-        impl ReplayCase<RecordingKit> for $name {
+        impl<F> ReplayCase<RecordingKit, F> for $name
+        where
+            F: TablesServicePort + Clone + Send + 'static,
+            F::Store: 'static,
+        {
             const OPERATION: OperationId = OperationId::new($point);
-            type Prepared = PopulationInput;
+            type Prepared = PopulationInput<F>;
             type Expected = PopulationOracle;
-            type Output<'a> = Option<(&'a MeasuredStore, MeasuredTable, Vec<Vec<RowNumber>>)>;
+            type Output<'a> = Option<(&'a Worker<F>, Table<F>, Vec<Vec<RowNumber>>)>;
             fn prepare(
                 capture: &Capture,
-                kit: RecordingKit,
+                kit: F,
             ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-                prepare_population(capture, Self::OPERATION, kit.at_point($point))
+                prepare_population(
+                    capture,
+                    <Self as ReplayCase<RecordingKit, F>>::OPERATION,
+                    kit,
+                )
             }
             fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
                 let (store, step, packed, probes) = state;
@@ -447,19 +503,23 @@ population_case!(PostingsReplay, "store.population.postings", true);
 
 /// Drop duplicate rows, checking the first occurrence order, including all-distinct inputs.
 pub(crate) struct DistinctReplay;
-impl ReplayCase<RecordingKit> for DistinctReplay {
+impl<F> ReplayCase<RecordingKit, F> for DistinctReplay
+where
+    F: TablesServicePort + Clone + Send + 'static,
+    F::Store: 'static,
+{
     const OPERATION: OperationId = OperationId::new("store.tables.distinct");
-    type Prepared = (MeasuredStore, Option<MeasuredTable>);
+    type Prepared = (Worker<F>, Option<Table<F>>);
     type Expected = Vec<u64>;
-    type Output<'a> = Option<(&'a MeasuredStore, MeasuredTable)>;
+    type Output<'a> = Option<(&'a Worker<F>, Table<F>)>;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let source = captured_table(
             capture,
-            Self::OPERATION,
-            kit.at_point("store.tables.distinct"),
+            <Self as ReplayCase<RecordingKit, F>>::OPERATION,
+            kit,
         )?;
         let mut seen = std::collections::BTreeSet::new();
         let mut expected = source.expected;
@@ -485,19 +545,23 @@ impl ReplayCase<RecordingKit> for DistinctReplay {
 
 /// Encode captured numeric keys as file-local node ordinals and exercise lazy provider translation.
 pub(crate) struct TranslateReplay;
-impl ReplayCase<RecordingKit> for TranslateReplay {
+impl<F> ReplayCase<RecordingKit, F> for TranslateReplay
+where
+    F: TablesServicePort + Clone + Send + 'static,
+    F::Store: 'static,
+{
     const OPERATION: OperationId = OperationId::new("store.reader.translate");
-    type Prepared = (MeasuredStore, MeasuredTable);
+    type Prepared = WrittenRows<F>;
     type Expected = Vec<u64>;
     type Output<'a> = [Vec<u64>; 2];
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (factory, keys) = source_rows(
             capture,
-            Self::OPERATION,
-            kit.at_point("store.reader.translate"),
+            <Self as ReplayCase<RecordingKit, F>>::OPERATION,
+            kit,
         )?;
         let mut store = factory.worker(WorkerShare(Count::from(1)));
         let shape = Shape::from(vec![ShapeColumn {
@@ -515,8 +579,8 @@ impl ReplayCase<RecordingKit> for TranslateReplay {
             })
             .collect::<Result<_, _>>()?;
         filler.column(column);
-        let slot = store
-            .filled(filler)
+        let slot = filler
+            .filled()
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let table = store.bound(&slot);
         Ok(Preparation {
@@ -553,19 +617,23 @@ impl ReplayCase<RecordingKit> for TranslateReplay {
 
 /// Exercise the allocated answer writer by publishing the captured key and its one-based row.
 pub(crate) struct AnswersReplay;
-impl ReplayCase<RecordingKit> for AnswersReplay {
+impl<F> ReplayCase<RecordingKit, F> for AnswersReplay
+where
+    F: TablesServicePort + Clone + Send + 'static,
+    F::Store: 'static,
+{
     const OPERATION: OperationId = OperationId::new("store.tables.answers");
-    type Prepared = (MeasuredStore, ryo_store::PreparedShape, Vec<u64>);
+    type Prepared = (Worker<F>, PreparedShape<F>, Vec<u64>);
     type Expected = Vec<u64>;
-    type Output<'a> = ryo_store::AnswerRows;
+    type Output<'a> = <F::Store as WorkerTablesServicePort>::Answers;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (factory, keys) = source_rows(
             capture,
-            Self::OPERATION,
-            kit.at_point("store.tables.answers"),
+            <Self as ReplayCase<RecordingKit, F>>::OPERATION,
+            kit,
         )?;
         let mut store = factory.worker(WorkerShare(Count::from(1)));
         let step = store.prepare(&file_word_shape());
@@ -575,7 +643,6 @@ impl ReplayCase<RecordingKit> for AnswersReplay {
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_table::{AnswerLocation, AnswerWrite as _, Half};
         let mut writer = state
             .0
             .write_answers(&state.1, RowCount::from(state.2.len()));
@@ -624,19 +691,23 @@ impl ReplayCase<RecordingKit> for AnswersReplay {
 
 /// Receive a packed file from a worker whose file one is coordinator file two.
 pub(crate) struct ReceiveReplay;
-impl ReplayCase<RecordingKit> for ReceiveReplay {
+impl<F> ReplayCase<RecordingKit, F> for ReceiveReplay
+where
+    F: TablesServicePort + Clone + Send + 'static,
+    F::Store: 'static,
+{
     const OPERATION: OperationId = OperationId::new("store.tables.renumber");
-    type Prepared = (MeasuredStore, Option<PackedTable>);
+    type Prepared = (Worker<F>, Option<Packed<F>>);
     type Expected = Vec<u64>;
-    type Output<'a> = Option<(PackedTable, ryo_table::KeyReach)>;
+    type Output<'a> = Option<(&'a Worker<F>, Packed<F>, ryo_table::table::types::KeyReach)>;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let source = source_rows(
             capture,
-            Self::OPERATION,
-            kit.at_point("store.tables.renumber"),
+            <Self as ReplayCase<RecordingKit, F>>::OPERATION,
+            kit,
         )?;
         let mut sender = write_rows(&source);
         let packed =
@@ -650,7 +721,6 @@ impl ReplayCase<RecordingKit> for ReceiveReplay {
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_table::{FileRenumbering, Half, WordRenumbering};
         let received = state.0.renumber(
             state.1.take()?,
             FileRenumbering(&[Half::from(0), Half::from(2)]),
@@ -658,7 +728,11 @@ impl ReplayCase<RecordingKit> for ReceiveReplay {
         );
         let step = state.0.prepare(&file_word_shape());
         let table = state.0.population(&step, &[&received]).ok()?;
-        Some((received, state.0.reach(&table, ColumnNumber::from(0))))
+        Some((
+            &state.0,
+            received,
+            state.0.reach(&table, ColumnNumber::from(0)),
+        ))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -667,33 +741,43 @@ impl ReplayCase<RecordingKit> for ReceiveReplay {
         verify_file_rows(
             2_u64,
             expected,
-            actual.as_ref().map(|(table, _)| table),
+            actual
+                .as_ref()
+                .map(|(store, table, _)| store.packed(table))
+                .as_ref(),
             checks,
         );
         checks.check(
             "remapped-home",
-            matches!(actual, Some((_, ryo_table::KeyReach::FilePieces)))
-                .then_some(())
-                .ok_or_else(|| ReplayError::new("remapped file no longer routes to its own piece")),
+            matches!(
+                actual,
+                Some((_, _, ryo_table::table::types::KeyReach::FilePieces))
+            )
+            .then_some(())
+            .ok_or_else(|| ReplayError::new("remapped file no longer routes to its own piece")),
         );
     }
 }
 
 /// Probe a known captured key on a fresh worker, replacing a stale caller buffer.
 pub(crate) struct MatchReplay;
-impl ReplayCase<RecordingKit> for MatchReplay {
+impl<F> ReplayCase<RecordingKit, F> for MatchReplay
+where
+    F: TablesServicePort + Clone + Send + 'static,
+    F::Store: 'static,
+{
     const OPERATION: OperationId = OperationId::new("store.reader.matching");
-    type Prepared = (MeasuredStore, MeasuredTable, CellWord, Vec<RowNumber>);
+    type Prepared = (Worker<F>, Table<F>, CellWord, Vec<RowNumber>);
     type Expected = Vec<RowNumber>;
     type Output<'a> = &'a [RowNumber];
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let source = captured_table(
             capture,
-            Self::OPERATION,
-            kit.at_point("store.reader.matching"),
+            <Self as ReplayCase<RecordingKit, F>>::OPERATION,
+            kit,
         )?;
         let key = *source
             .expected
@@ -717,7 +801,6 @@ impl ReplayCase<RecordingKit> for MatchReplay {
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_table::TableRead as _;
         state
             .0
             .read(&state.1)

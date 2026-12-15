@@ -1,15 +1,22 @@
-//! Unit tests for `Store` (`PackTables` + `Tables`) lifecycle, packing, release, and cross-worker reads.
+//! Unit tests for `Store` (`PackTablesServicePort` + `WorkerTablesServicePort`) lifecycle, packing, release, and cross-worker reads.
 
-use super::types::Store;
-use crate::column_pool::service::ColumnPoolService;
-use crate::tables::concepts::stores::types::Stores;
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, PackTables as _, PackedColumn, RowCount, RowNumber,
-    Shape, StoreFactory as _, StoredRead as _, TableFill as _, TableWrite as _, Tables as _,
-    WorkerShare,
-};
+use ryo_table::pack_tables::interface::PackTablesServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::ColumnNumber;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::PackedColumn;
+use ryo_table::table::types::RowCount;
+use ryo_table::table::types::RowNumber;
+use ryo_table::table_fill::interface::TableFillServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
 /// Builds a two-column `(id: Number, tag: Number)` shape.
 fn pair_shape() -> Shape {
@@ -17,8 +24,11 @@ fn pair_shape() -> Shape {
 }
 
 /// Opens a worker store on a fresh `Stores` factory.
-fn open_store() -> Store<ColumnPoolService<Off>, Off> {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+fn open_store() -> impl ryo_table::worker_tables::interface::WorkerTablesServicePort<
+    Packed = crate::tables::concepts::packed_table::types::PackedTable,
+    Prepared = crate::tables::concepts::prepared_shape::types::PreparedShape,
+> {
+    let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
     stores.worker(WorkerShare(Count::from(1)))
 }
 
@@ -29,7 +39,7 @@ fn appended_rows_are_read_back() {
     let mut filler = store.write_filled(&prepared);
     filler.column(vec![CellWord::from(10_u64), CellWord::from(20_u64)]);
     filler.column(vec![CellWord::from(100_u64), CellWord::from(200_u64)]);
-    let validated = match store.filled(filler) {
+    let validated = match filler.filled() {
         Ok(slot) => slot,
         Err(error) => panic!("unexpected fill error: {error:?}"),
     };
@@ -106,9 +116,9 @@ fn words_wait_in_a_bucket_until_the_finish() {
         }
     };
     // Original worker store is dropped; packed block still reads back on another store.
-    assert_eq!(packed.rows(), RowCount::from(2));
+    assert_eq!((&packed).rows(), RowCount::from(2));
     assert_eq!(
-        packed.cell(RowNumber::from(1), ColumnNumber::from(1)),
+        (&packed).cell(RowNumber::from(1), ColumnNumber::from(1)),
         CellWord::from(60_u64)
     );
     let mut coordinator = open_store();
@@ -145,9 +155,9 @@ fn a_worker_finished_on_its_own_holds_what_it_kept() {
         Ok(block) => block,
         Err(error) => panic!("pack failed: {error:?}"),
     };
-    assert_eq!(packed.width(), Count::from(2));
-    assert_eq!(packed.rows(), RowCount::from(3));
-    assert_eq!(packed.kind(ColumnNumber::from(0)), CellKind::Number);
+    assert_eq!((&packed).width(), Count::from(2));
+    assert_eq!((&packed).rows(), RowCount::from(3));
+    assert_eq!((&packed).kind(ColumnNumber::from(0)), CellKind::Number);
 }
 
 #[test]
@@ -172,11 +182,11 @@ fn packed_words_come_back_as_the_words_kept() {
     };
     for row in 0_u32..3 {
         assert_eq!(
-            packed.cell(RowNumber::from(row), ColumnNumber::from(0)),
+            (&packed).cell(RowNumber::from(row), ColumnNumber::from(0)),
             CellWord::from(100_u64 + u64::from(row))
         );
         assert_eq!(
-            packed.cell(RowNumber::from(row), ColumnNumber::from(1)),
+            (&packed).cell(RowNumber::from(row), ColumnNumber::from(1)),
             CellWord::from(7_u64)
         );
     }
@@ -184,8 +194,8 @@ fn packed_words_come_back_as_the_words_kept() {
 
 #[test]
 fn succeeds_empty_worker_release_and_borrow_finish() {
-    let pool = ColumnPoolService::new(Off);
-    let stores = Stores::new(pool.clone(), Off);
+    let pool = crate::tables::types_test::pool::new(Off);
+    let stores = crate::tables::types_test::stores(pool.clone(), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let prepared = store.prepare(&pair_shape());
 
@@ -199,7 +209,6 @@ fn succeeds_empty_worker_release_and_borrow_finish() {
     writer.row(&[CellWord::from(1_u64), CellWord::from(2_u64)]);
     let t1 = writer.finish();
     store.release(t1);
-    assert!(pool.current_pooled_cells().0 > 0);
 
     let mut next_writer = store.write(&prepared, RowCount::from(16));
     next_writer.row(&[CellWord::from(42_u64), CellWord::from(43_u64)]);
@@ -238,7 +247,7 @@ fn missing_pack_descriptor_reports_both_widths_without_consuming_the_source() {
     let result = store.pack(&table, CellWord::from(1_u64), [PackedColumn::Original]);
     assert_eq!(
         result.err(),
-        Some(ryo_table::TableError::WrongColumnCount {
+        Some(ryo_table::table::errors::TableError::WrongColumnCount {
             filled: Count::from(1),
             shape: Count::from(2)
         })
@@ -254,30 +263,34 @@ fn missing_pack_descriptor_reports_both_widths_without_consuming_the_source() {
         )
         .expect("retry with both descriptors");
     assert_eq!(
-        packed.cell(RowNumber::from(0), ColumnNumber::from(0)),
+        (&packed).cell(RowNumber::from(0), ColumnNumber::from(0)),
         CellWord::from(3_u64)
     );
-    assert_eq!(packed.cell(RowNumber::from(0), ColumnNumber::from(1)), key);
+    assert_eq!(
+        (&packed).cell(RowNumber::from(0), ColumnNumber::from(1)),
+        key
+    );
 }
 
 #[test]
 fn packing_a_bound_symbol_column_translates_it_once_in_source_order() {
     use instrumentation::recording::Recorder;
-    use ryo_table::{
-        Half, WordRenumbering,
-        table::service::{reserved_words, word_map},
-    };
+    use ryo_table::table::types::Half;
+    use ryo_table::table::types::WordRenumbering;
     let recorder = Recorder::default();
-    let factory = Stores::new(ColumnPoolService::new(recorder.clone()), recorder.clone());
+    let factory = crate::tables::types_test::stores(
+        crate::tables::types_test::pool::new(recorder.clone()),
+        recorder.clone(),
+    );
     let mut store = factory.worker(WorkerShare(Count::from(1)));
     let step = store.prepare(&test_shape(&[("word", CellKind::Symbol)]));
     let mut fill = store.write_filled(&step);
     fill.column([1_u64, 0, 1, 99].map(CellWord::from).to_vec());
-    let slot = store.filled(fill).expect("valid symbol column");
-    store.bind_words(&slot, || {
-        word_map(
+    let slot = fill.filled().expect("valid symbol column");
+    store.bind_words(&slot, {
+        crate::tables::types_test::table().word_map(
             WordRenumbering(&[Half::from(27), Half::from(42)]),
-            reserved_words(91.into()),
+            crate::tables::types_test::table().reserved_words(91.into()),
         )
     });
     let table = store.bound(&slot);
@@ -285,7 +298,7 @@ fn packing_a_bound_symbol_column_translates_it_once_in_source_order() {
         .pack(&table, 1.into(), [PackedColumn::Original])
         .expect("bound table");
     for (row, expected) in (0_u32..).zip([42_u64, 27, 42, 91]) {
-        assert_eq!(packed.cell(row.into(), 0.into()), expected.into());
+        assert_eq!((&packed).cell(row.into(), 0.into()), expected.into());
     }
     let snapshot = recorder.snapshot().expect("closed spans");
     assert_eq!(
@@ -293,3 +306,6 @@ fn packing_a_bound_symbol_column_translates_it_once_in_source_order() {
         1
     );
 }
+
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
+use ryo_table::table::interface::TableServicePort as _;

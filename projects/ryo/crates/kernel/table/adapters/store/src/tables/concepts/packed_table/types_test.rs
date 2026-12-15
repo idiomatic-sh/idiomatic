@@ -3,7 +3,9 @@
 use super::types::{HomeFile, PackedTable};
 use crate::tables::concepts::packed_words::types::{StoredWords, Words};
 use crate::tables::types_test::test_shape;
-use ryo_table::{CellKind, CellWord, RowCount};
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::RowCount;
 use std::sync::Arc;
 
 #[test]

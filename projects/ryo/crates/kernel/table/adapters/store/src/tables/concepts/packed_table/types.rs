@@ -2,7 +2,8 @@
 
 use super::super::packed_words::types::{OriginId, SequenceNumber, StoredWords};
 use rustc_hash::FxHashMap;
-use ryo_table::{RowCount, Shape};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::RowCount;
 use std::sync::Arc;
 
 /// Stable domain identifier distinguishing packed table blocks without pointer comparisons.
@@ -25,7 +26,7 @@ pub(crate) struct HomeFile(pub u32);
 /// A table's sendable form (`Send + Sync`): holds the canonical `Shape`, row count,
 /// home file ordinal, and shared compact columns (`Arc<[Arc<StoredWords>]>`).
 #[derive(Debug)]
-pub struct PackedTable {
+pub(crate) struct PackedTable {
     /// Stable domain identifier for cache lookup and piece equality.
     pub(super) id: PackedId,
     /// Interned canonical shape shared across packed blocks.

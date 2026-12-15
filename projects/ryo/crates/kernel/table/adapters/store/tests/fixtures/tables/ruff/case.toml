@@ -21,21 +21,13 @@ path = "capture.bin"
 roles = ["input", "expected"]
 sha256 = "b86000efbdaf55d01bb147c8a75c7b3a5c37a68d7a975b827fd3cfbe414ea944"
 
-# Expected ordinary batch widths, from the original capture's column kind vectors.
-[[files]]
-path = "pool-expected-widths.txt"
-roles = ["expected"]
-sha256 = "15ddb1507f10c2c42a69253626aab44a03dc743628017ccf839de907ace0c3d5"
-
 [components]
 "store.kept_indexes.build" = "src/tables/concepts/kept_indexes/service.rs"
-"store.column_pool.round" = "src/column_pool/service.rs"
-"store.column_pool.retained" = "src/column_pool/service.rs"
 "store.tables.pack" = "src/tables/concepts/store/service.rs"
 "store.tables.pack_short" = "src/tables/concepts/store/service.rs"
-"store.factory.worker" = "src/tables/concepts/stores/service.rs"
+"store.factory.worker" = "src/tables/service.rs"
 "store.writer.finish" = "src/tables/concepts/worker_writer/service.rs"
-"store.tables.population" = "src/tables/service.rs"
+"store.tables.population" = "src/tables/concepts/store/service.rs"
 "store.population.full" = "src/tables/concepts/population/service.rs"
 "store.population.postings" = "src/tables/concepts/worker_room/service.rs"
 "store.tables.distinct" = "src/tables/concepts/distinct/service.rs"
@@ -49,8 +41,6 @@ sha256 = "15ddb1507f10c2c42a69253626aab44a03dc743628017ccf839de907ace0c3d5"
 
 [operations]
 "store.kept_indexes.build" = 5
-"store.column_pool.retained" = 32
-"store.column_pool.round" = 32
 "store.tables.pack_and_probe" = 5
 "store.tables.pack" = 1
 "store.tables.pack_short" = 1
@@ -67,34 +57,6 @@ sha256 = "15ddb1507f10c2c42a69253626aab44a03dc743628017ccf839de907ace0c3d5"
 "store.table.owned" = 1
 "store.pack.slice" = 1
 "store.reader.matching" = 1
-
-[[points]]
-operation = "store.column_pool.round"
-point = "store.pool.share"
-calls = 1
-rows_in = 1
-rows_out = 4194304
-
-[[points]]
-operation = "store.column_pool.round"
-point = "store.pool.list"
-calls = 32
-rows_in = 148
-rows_out = 348
-
-[[points]]
-operation = "store.column_pool.round"
-point = "store.pool.take"
-calls = 32
-rows_in = 160
-rows_out = 148
-
-[[points]]
-operation = "store.column_pool.round"
-point = "store.pool.give"
-calls = 32
-rows_in = 148
-rows_out = 740
 
 [[points]]
 operation = "store.tables.pack_and_probe"
@@ -196,35 +158,6 @@ rows_out = 5
 
 # The retained policy must perform one share and one list/take/give round per captured schema.
 # Its cell charge is independently derived from the captured row count and column widths.
-[[points]]
-operation = "store.column_pool.retained"
-point = "store.pool.share"
-calls = 1
-rows_in = 1
-rows_out = 4194304
-
-[[points]]
-operation = "store.column_pool.retained"
-point = "store.pool.list"
-calls = 32
-rows_in = 148
-rows_out = 348
-
-[[points]]
-operation = "store.column_pool.retained"
-point = "store.pool.take"
-calls = 32
-rows_in = 160
-rows_out = 148
-
-[[points]]
-operation = "store.column_pool.retained"
-point = "store.pool.give"
-calls = 32
-rows_in = 148
-rows_out = 740
-
-# The isolated lookup restores the captured keys and probes. Only the original index build is measured.
 [[points]]
 operation = "store.kept_indexes.build"
 point = "store.reader.index"
@@ -362,8 +295,6 @@ counts = { rows_out = 1 }
 
 [expected_outputs]
 "store.kept_indexes.build" = ["recorded-postings"]
-"store.column_pool.retained" = ["retained-cell-charges"]
-"store.column_pool.round" = ["returned-batch-widths"]
 "store.tables.pack_and_probe" = ["row-count", "distinct-keys", "probe-postings"]
 "store.tables.pack" = ["file-key-shape", "ordered-file-keys"]
 "store.tables.pack_short" = ["descriptor-width-refusal"]

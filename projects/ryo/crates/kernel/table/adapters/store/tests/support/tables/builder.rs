@@ -1,17 +1,33 @@
 //! Pinned store capture, worker setup and independent row verification.
-use ryo_replay::{Capture, ComponentKit, OperationId, OracleChecks, Preparation, ReplayError};
-use ryo_store::{ColumnPoolService, PackedTable, Store, Stores, WorkerTable};
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, PackTables as _, PackedColumn, RowCount, RowNumber,
-    Shape, ShapeColumn, StoreFactory as _, StoredRead, TableError, TableWrite as _, Tables as _,
-    WorkerShare,
-};
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayError};
 
+use ryo_table::stored_read::interface::StoredReadServicePort;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::ColumnNumber;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::PackedColumn;
+use ryo_table::table::types::RowCount;
+use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::ShapeColumn;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+
+use ryo_table::pack_tables::interface::PackTablesServicePort;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+
+/// Worker created by the caller's selected factory.
+pub(crate) type Worker<F> = <F as TablesServicePort>::Store;
+/// Worker-owned table retained for the operation.
+pub(crate) type Table<F> = <Worker<F> as PackTablesServicePort>::Table;
+/// Packed table that can leave its worker.
+pub(crate) type Packed<F> = <Worker<F> as PackTablesServicePort>::Packed;
+/// Prepared shape bound to a worker.
+pub(crate) type PreparedShape<F> = <Worker<F> as WorkerTablesServicePort>::Prepared;
 /// A worker together with its independently readable table.
-type WrittenRows = (
-    Store<ColumnPoolService<ComponentKit>, ComponentKit>,
-    WorkerTable<ColumnPoolService<ComponentKit>, ComponentKit>,
-);
+pub(crate) type WrittenRows<F> = (Worker<F>, Table<F>);
 
 /// Magic prefix guarding `RYOREPL1` capture payloads.
 const MAGIC: &[u8; 8] = b"RYOREPL1";
@@ -76,20 +92,19 @@ pub(crate) fn file_word_shape() -> Shape {
 }
 
 /// Worker factory and the captured input sequence, before any thread-local storage is opened.
-pub(crate) type SourceRows = (
-    Stores<ColumnPoolService<ComponentKit>, ComponentKit>,
-    Vec<u64>,
-);
-
+pub(crate) type SourceRows<F> = (F, Vec<u64>);
 /// Probed key words paired with the captured row ordinals.
 type ReferenceProbes = Vec<(u64, Vec<u32>)>;
 
 /// Decode once, retaining the original keys separately from the rows written to the worker.
-fn source_with_probes(
+fn source_with_probes<F>(
     capture: &Capture,
     operation: OperationId,
-    kit: ComponentKit,
-) -> Result<(SourceRows, ReferenceProbes), ReplayError> {
+    factory: F,
+) -> Result<(SourceRows<F>, ReferenceProbes), ReplayError>
+where
+    F: TablesServicePort,
+{
     check_operation_count(capture, operation, 1)?;
     let fixture: TablesFixture = decode_capture(capture)?;
     let keys = fixture.index.keys;
@@ -98,23 +113,26 @@ fn source_with_probes(
             "expected a nonempty addressable key column",
         ));
     }
-    Ok((
-        (Stores::new(ColumnPoolService::new(kit.clone()), kit), keys),
-        fixture.index.probes,
-    ))
+    Ok(((factory, keys), fixture.index.probes))
 }
 
 /// Restore the rows alone for operations that do not read indexes.
-pub(crate) fn source_rows(
+pub(crate) fn source_rows<F>(
     capture: &Capture,
     operation: OperationId,
-    kit: ComponentKit,
-) -> Result<SourceRows, ReplayError> {
-    source_with_probes(capture, operation, kit).map(|(source, _)| source)
+    factory: F,
+) -> Result<SourceRows<F>, ReplayError>
+where
+    F: TablesServicePort,
+{
+    source_with_probes(capture, operation, factory).map(|(source, _)| source)
 }
 
 /// Exercise the production worker lifecycle and retain its finished table for independent reading.
-pub(crate) fn write_rows((factory, keys): &SourceRows) -> WrittenRows {
+pub(crate) fn write_rows<F>((factory, keys): &SourceRows<F>) -> WrittenRows<F>
+where
+    F: TablesServicePort,
+{
     let mut store = factory.worker(WorkerShare(Count::from(1)));
     let step = store.prepare(&file_word_shape());
     let mut writer = store.write(&step, RowCount::from(keys.len()));
@@ -125,12 +143,15 @@ pub(crate) fn write_rows((factory, keys): &SourceRows) -> WrittenRows {
 }
 
 /// Prepare a fresh worker with the captured row sequence outside the selected operation.
-pub(crate) fn captured_table(
+pub(crate) fn captured_table<F>(
     capture: &Capture,
     operation: OperationId,
-    kit: ComponentKit,
-) -> Result<Preparation<WrittenRows, Vec<u64>>, ReplayError> {
-    let source = source_rows(capture, operation, kit)?;
+    factory: F,
+) -> Result<Preparation<WrittenRows<F>, Vec<u64>>, ReplayError>
+where
+    F: TablesServicePort,
+{
+    let source = source_rows(capture, operation, factory)?;
     Ok(Preparation {
         prepared: write_rows(&source),
         expected: source.1,
@@ -140,7 +161,7 @@ pub(crate) fn captured_table(
 /// Check every row of both columns against the capture, independently of its selected probes.
 pub(crate) fn verify_rows<R>(expected: &[u64], actual: Option<&R>, checks: &mut OracleChecks)
 where
-    R: StoredRead,
+    R: StoredReadServicePort,
 {
     verify_file_rows(1_u64, expected, actual, checks);
 }
@@ -152,7 +173,7 @@ pub(crate) fn verify_file_rows<R>(
     actual: Option<&R>,
     checks: &mut OracleChecks,
 ) where
-    R: StoredRead,
+    R: StoredReadServicePort,
 {
     checks.check(
         "file-key-shape",
@@ -184,7 +205,7 @@ pub(crate) fn verify_file_rows<R>(
 /// Return ordered row lists for the requested keys, preserving repeated and missing probes.
 pub(crate) fn postings<R>(reader: &R, probes: &[CellWord]) -> Vec<Vec<RowNumber>>
 where
-    R: ryo_table::TableRead,
+    R: ryo_table::table_read::interface::TableReadServicePort,
 {
     probes
         .iter()
@@ -193,7 +214,10 @@ where
 }
 
 /// Use the stored file for population fixtures and a distinct constant for pack verification.
-pub(crate) fn pack_file(state: &mut WrittenRows, file: u64) -> Result<PackedTable, TableError> {
+pub(crate) fn pack_file<S>(state: &mut (S, S::Table), file: u64) -> Result<S::Packed, TableError>
+where
+    S: PackTablesServicePort,
+{
     state.0.pack(
         &state.1,
         CellWord::from(1_u64),
@@ -205,23 +229,21 @@ pub(crate) fn pack_file(state: &mut WrittenRows, file: u64) -> Result<PackedTabl
 }
 
 /// One populated file with independent keys for hits, misses and repeated lookups.
-pub(crate) type PopulationInput = (
-    Store<ColumnPoolService<ComponentKit>, ComponentKit>,
-    ryo_store::PreparedShape,
-    PackedTable,
-    Vec<CellWord>,
-);
+pub(crate) type PopulationInput<F> = (Worker<F>, PreparedShape<F>, Packed<F>, Vec<CellWord>);
 /// Original file order and independently recorded or enumerated postings.
 pub(crate) type PopulationOracle = (Vec<u64>, Vec<Vec<RowNumber>>);
 
 /// Restore a packed file and extend the recorded probes with every populated key.
 /// The Ruff and VS Code traces only recorded misses.
-pub(crate) fn prepare_population(
+pub(crate) fn prepare_population<F>(
     capture: &Capture,
     operation: OperationId,
-    kit: ComponentKit,
-) -> Result<Preparation<PopulationInput, PopulationOracle>, ReplayError> {
-    let (source, probes) = source_with_probes(capture, operation, kit)?;
+    factory: F,
+) -> Result<Preparation<PopulationInput<F>, PopulationOracle>, ReplayError>
+where
+    F: TablesServicePort,
+{
+    let (source, probes) = source_with_probes(capture, operation, factory)?;
     let mut table = write_rows(&source);
     let packed = pack_file(&mut table, 1_u64).map_err(|err| ReplayError::new(err.to_string()))?;
     let (mut store, original) = table;
@@ -245,4 +267,21 @@ pub(crate) fn prepare_population(
         prepared: (store, step, packed, keys),
         expected: (source.1, replies),
     })
+}
+
+use instrumentation::Instruments;
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::tables::interface::TablesServicePort;
+
+/// Keep these timings independent of a particular production pooling policy.
+pub(crate) fn stores(kit: impl Instruments) -> impl TablesServicePort + Clone + Send {
+    let table = ryo_table::factory::new(kit.clone(), IndexSpare::default());
+    ryo_store::factory::new(
+        crate::pool::new(kit.clone()),
+        table.clone().row_key(),
+        table.clone().row_lookup(),
+        table,
+        kit,
+    )
 }

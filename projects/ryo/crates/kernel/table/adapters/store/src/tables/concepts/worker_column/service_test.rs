@@ -1,10 +1,15 @@
-//! Unit tests for `worker_column` lent translation and `ColumnRead`.
+//! Unit tests for `worker_column` lent translation and `ColumnReadServicePort`.
 
-use super::service::{ColumnService, new_cache, translate_node};
+use super::service::{new_cache, translate_node};
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types_test::test_node;
 use instrumentation::Off;
-use ryo_table::{CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, RowNumber};
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::ColumnNumber;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::RowNumber;
 
 #[test]
 fn translate_node_strips_high_half_and_keeps_null() {
@@ -15,7 +20,7 @@ fn translate_node_strips_high_half_and_keeps_null() {
 
 #[test]
 fn lent_column_installs_cache_at_threshold() {
-    let columns = ColumnService::new(Off);
+    let columns = super::factory::new(Off);
     let cache = new_cache(Count::from(1));
     let slice: Vec<CellWord> = (0_u64..8).map(|row| test_node(3, row)).collect();
     let first = columns.lent_column(&cache, ColumnNumber::from(0), &slice, CellKind::Node, None);
@@ -36,3 +41,5 @@ fn lent_column_installs_cache_at_threshold() {
     );
     assert_eq!(cell, CellWord::from(7_u64));
 }
+
+use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort as _;

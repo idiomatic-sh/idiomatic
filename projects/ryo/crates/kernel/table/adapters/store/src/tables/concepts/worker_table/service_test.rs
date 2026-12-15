@@ -1,20 +1,19 @@
 //! Unit tests for `worker_table` `TableService` constructors and metadata accessors.
 
-use super::service::TableService;
-use super::types::WorkerContext;
-use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
-use ryo_table::{CellKind, CellWord, RowCount};
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::RowCount;
 use std::rc::Rc;
 
 #[test]
 fn table_rows_and_shape_report_owned_metadata() {
     let shape = test_shape(&[("n", CellKind::Number)]);
-    let pool = ColumnPoolService::new(Off);
+    let pool = crate::tables::types_test::pool::new(Off);
     let room = Rc::new(WorkerRoom::default());
-    let tables = TableService::new(Rc::new(WorkerContext::new(pool, Off, room)));
+    let tables = crate::tables::types_test::context(pool, room);
     let table = tables.wrap_owned(
         shape.clone(),
         RowCount::from(2),
@@ -23,3 +22,5 @@ fn table_rows_and_shape_report_owned_metadata() {
     assert_eq!(table.row_count(), RowCount::from(2));
     assert_eq!(table.shape(), Some(&shape));
 }
+
+use crate::tables::concepts::worker_table::interface::WorkerTableServicePort as _;

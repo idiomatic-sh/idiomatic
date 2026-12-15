@@ -14,10 +14,8 @@ pub(crate) mod packed_words;
 pub(crate) mod population;
 /// Worker-local prepared step shapes and fill spares.
 pub(crate) mod prepared_shape;
-/// Worker-local store and `PackTables` implementation.
+/// Worker-local store and `PackTablesServicePort` implementation.
 pub(crate) mod store;
-/// Run-wide store factory and `StoreFactory` implementation.
-pub(crate) mod stores;
 /// `Copy` column cursors and lent-column translation cache.
 pub(crate) mod worker_column;
 /// `Copy` table readers, piece iterators, and raw fill readers.

@@ -2,14 +2,21 @@
 
 #[path = "../tests/support/tables/builder.rs"]
 mod builder;
-/// Replay cases and growth workloads for `column_pool` and `tables`.
+/// Replay cases and growth workloads for `tables`.
 mod suites;
 use builder::file_word_shape;
-use ryo_store::{ColumnPoolService, Stores};
-use ryo_table::{
-    CellWord, Count, PackTables as _, PackedColumn, RowCount, StoreFactory as _, StoredRead as _,
-    TableWrite as _, Tables as _, WorkerShare,
-};
+
+use ryo_table::pack_tables::interface::PackTablesServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::PackedColumn;
+use ryo_table::table::types::RowCount;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::hint::black_box;
 
 use divan::Bencher;
@@ -17,49 +24,69 @@ use ryo_replay::benches as paired;
 use ryo_replay::{ReplayError, Suite};
 use std::io::{self, Write as _};
 use std::process::{Command, Stdio};
-use suites::{column_pool, tables};
-
+use suites::tables;
+#[path = "../tests/support/pool/measured.rs"]
+mod pool;
+use builder::stores;
 /// The measurement operations present in a complete growth run.
-const OPERATIONS: [&str; 3] = [
-    "column_pool/round",
-    "tables/write_and_release",
-    "tables/read_keep_and_finish",
-];
+const OPERATIONS: [&str; 2] = ["tables/write_and_release", "tables/read_keep_and_finish"];
 
 /// Base size for synthetic growth arms (`SIZE` and `4 * SIZE`); `64` matches `tests.tsv:31`.
 const SIZE: u32 = 64;
 
-/// Replay both store services across the standard four-corpus matrix.
+/// Replay the store service across the standard four-corpus matrix.
 fn replay() -> Result<(), ReplayError> {
     let subject_dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tables");
     let mut suite = Suite::from_env(io::stdout())?;
-    suite.run_corpus_matrix::<column_pool::ColumnPoolReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<column_pool::RetainedPoolReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::KeptIndexReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::TablesReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::PackReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::ShortPackReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::WorkerReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::FinishReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::AssembleReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::MaterializeReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::PostingsReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::DistinctReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::TranslateReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::PrepareReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::AnswersReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::ReceiveReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::OwnedReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::EncoderReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::MatchReplay>(&subject_dir)?;
+    suite.run_corpus_matrix_with::<tables::KeptIndexReplay, _>(&subject_dir, stores)?;
+    suite.run_corpus_matrix_with::<tables::TablesReplay, _>(&subject_dir, stores)?;
+    suite.run_corpus_matrix_with::<tables::PackReplay, _>(&subject_dir, |kit| {
+        stores(kit.at_point("store.tables.pack"))
+    })?;
+    suite.run_corpus_matrix_with::<tables::ShortPackReplay, _>(&subject_dir, |kit| {
+        stores(kit.at_point("store.tables.pack"))
+    })?;
+    suite.run_corpus_matrix_with::<tables::WorkerReplay, _>(&subject_dir, |kit| {
+        stores(kit.at_point("store.factory.worker"))
+    })?;
+    suite.run_corpus_matrix_with::<tables::FinishReplay, _>(&subject_dir, |kit| {
+        stores(kit.at_point("store.writer.finish"))
+    })?;
+    suite.run_corpus_matrix_with::<tables::AssembleReplay, _>(&subject_dir, |kit| {
+        stores(kit.at_point("store.tables.population"))
+    })?;
+    suite.run_corpus_matrix_with::<tables::MaterializeReplay, _>(&subject_dir, |kit| {
+        stores(kit.at_point("store.population.full"))
+    })?;
+    suite.run_corpus_matrix_with::<tables::PostingsReplay, _>(&subject_dir, |kit| {
+        stores(kit.at_point("store.population.postings"))
+    })?;
+    suite.run_corpus_matrix_with::<tables::DistinctReplay, _>(&subject_dir, |kit| {
+        stores(kit.at_point("store.tables.distinct"))
+    })?;
+    suite.run_corpus_matrix_with::<tables::TranslateReplay, _>(&subject_dir, |kit| {
+        stores(kit.at_point("store.reader.translate"))
+    })?;
+    suite.run_corpus_matrix_with::<tables::PrepareReplay, _>(&subject_dir, |kit| {
+        stores(kit.at_point("store.tables.prepare"))
+    })?;
+    suite.run_corpus_matrix_with::<tables::AnswersReplay, _>(&subject_dir, |kit| {
+        stores(kit.at_point("store.tables.answers"))
+    })?;
+    suite.run_corpus_matrix_with::<tables::ReceiveReplay, _>(&subject_dir, |kit| {
+        stores(kit.at_point("store.tables.renumber"))
+    })?;
+    suite.run_corpus_matrix_with::<tables::OwnedReplay, _>(&subject_dir, |kit| {
+        stores(kit.at_point("store.table.owned"))
+    })?;
+    suite.run_corpus_matrix_with::<tables::EncoderReplay, _>(&subject_dir, |kit| {
+        stores(kit.at_point("store.pack.slice"))
+    })?;
+    suite.run_corpus_matrix_with::<tables::MatchReplay, _>(&subject_dir, |kit| {
+        stores(kit.at_point("store.reader.matching"))
+    })?;
     suite.finish()
-}
-
-/// Time thread-local size-class column pool list/take/give reuse.
-#[divan::bench(name = "column_pool/round", args = [SIZE, 4 * SIZE])]
-fn bench_pool_round(bencher: Bencher<'_, '_>, count: u32) {
-    column_pool::pool_round(bencher, count);
 }
 
 /// Number of parallel worker threads in `read_keep_and_finish` (`tests.tsv:31`).
@@ -71,10 +98,7 @@ const BENCH_FILES: usize = 50;
 /// Retains, packs, assembles, and consumes the joined bucket length inside the timed closure.
 #[divan::bench(name = "tables/read_keep_and_finish", args = [SIZE, 4 * SIZE])]
 fn bench_read_keep_and_finish(bencher: Bencher<'_, '_>, words: u32) {
-    let stores = Stores::new(
-        ColumnPoolService::new(instrumentation::Off),
-        instrumentation::Off,
-    );
+    let stores = stores(instrumentation::Off);
     let shape = file_word_shape();
     let word_count = usize::try_from(words).unwrap_or(usize::MAX);
     bencher.bench_local(|| {
@@ -134,10 +158,7 @@ fn bench_read_keep_and_finish(bencher: Bencher<'_, '_>, words: u32) {
 /// Growth benchmark timing steady pooled `write` + `finish` + `release` at `count` rows.
 #[divan::bench(name = "tables/write_and_release", args = [SIZE, 4 * SIZE])]
 fn bench_write_and_release(bencher: Bencher<'_, '_>, count: u32) {
-    let stores = Stores::new(
-        ColumnPoolService::new(instrumentation::Off),
-        instrumentation::Off,
-    );
+    let stores = stores(instrumentation::Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = file_word_shape();
     let step = store.prepare(&shape);

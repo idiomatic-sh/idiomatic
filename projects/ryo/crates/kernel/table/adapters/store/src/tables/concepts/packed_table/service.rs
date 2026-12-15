@@ -1,18 +1,24 @@
-//! `StoredRead`, schema interning, and coordinator renumbering for `PackedTable`.
+//! `StoredReadServicePort`, schema interning, and coordinator renumbering for `PackedTable`.
 
 use super::types::{HomeFile, PackedId, PackedTable, SchemaHash, SchemaInterner};
-use crate::tables::concepts::packed_words::service as words_service;
+use crate::tables::concepts::packed_words as words_service;
 use crate::tables::concepts::packed_words::types::{SequenceNumber, StoredWords, Words, WordsId};
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::constants::{NODE_FILE_SHIFT, NODE_LOW_MASK, NULL, NULL_WORD};
 use crate::tables::types::{StoreCount, StorePoint};
 use core::hash::{Hash as _, Hasher as _};
 use rustc_hash::FxHasher;
-use ryo_table::table::service::columns;
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, FileRenumbering, RowCount, RowNumber, Shape,
-    StoredRead, WordRenumbering,
-};
+
+use ryo_table::stored_read::interface::StoredReadServicePort;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::ColumnNumber;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::FileRenumbering;
+use ryo_table::table::types::RowCount;
+use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::WordRenumbering;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -110,7 +116,7 @@ impl PackedTable {
 #[must_use = "discarding the schema hash loses the interning bucket key"]
 pub(crate) fn shape_hash(shape: &Shape) -> SchemaHash {
     let mut hasher = FxHasher::default();
-    for column in columns(shape) {
+    for column in shape.as_ref() {
         column.name.as_ref().hash(&mut hasher);
         column.kind.hash(&mut hasher);
     }
@@ -156,7 +162,7 @@ pub(crate) fn renumber(
             Arc::clone(packed.columns()),
         );
     }
-    let declared = columns(&shape);
+    let declared = shape.as_ref();
     debug_assert_eq!(
         packed.columns().len(),
         declared.len(),
@@ -242,14 +248,15 @@ fn remap_word(
     }
 }
 
-impl StoredRead for PackedTable {
+impl StoredReadServicePort for &PackedTable {
     fn width(&self) -> Count {
-        Count::from(columns(self.shape()).len())
+        Count::from(self.shape().as_ref().len())
     }
 
     fn kind(&self, column: ColumnNumber) -> CellKind {
         let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        columns(self.shape())
+        self.shape()
+            .as_ref()
             .get(index)
             .map_or(CellKind::Number, |decl| decl.kind)
     }
@@ -269,26 +276,34 @@ impl StoredRead for PackedTable {
     }
 }
 
-/// Apply file and word maps while receiving a packed block.
-#[derive(Debug)]
-pub(crate) struct ReceiveService<I> {
-    /// Worker-local resources and measurements.
+use instrumentation::Instruments;
+
+use super::interface::PackedTableServicePort;
+
+/// Remap carried tables into a worker’s file and symbol namespaces.
+pub(super) struct PackedTableService<I>
+where
+    I: Instruments,
+{
+    /// Injected room.
     room: Rc<WorkerRoom>,
-    /// Worker measurements.
+    /// Injected instruments.
     instruments: I,
 }
-
-impl<I> ReceiveService<I>
+impl<I> PackedTableService<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
-    /// Bind the worker's shared room once when the store opens.
-    pub(crate) const fn new(room: Rc<WorkerRoom>, instruments: I) -> Self {
+    /// Retain this worker's configured inputs.
+    pub(super) fn new(room: Rc<WorkerRoom>, instruments: I) -> Self {
         Self { room, instruments }
     }
-
-    /// Apply file and word maps while receiving a packed block.
-    pub(crate) fn receive(
+}
+impl<I> PackedTableServicePort for PackedTableService<I>
+where
+    I: Instruments,
+{
+    fn receive(
         &self,
         packed: &PackedTable,
         files: FileRenumbering<'_>,

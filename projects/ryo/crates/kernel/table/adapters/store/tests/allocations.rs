@@ -53,3 +53,6 @@ fn isolated(qualified: &str) -> bool {
     }
     false
 }
+
+#[path = "support/pool/measured.rs"]
+mod pool;

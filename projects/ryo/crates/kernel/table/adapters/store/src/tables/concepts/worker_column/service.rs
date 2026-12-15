@@ -1,17 +1,22 @@
-//! `ColumnRead` implementation and `ColumnService` lent-column translation.
+//! `ColumnReadServicePort` implementation and `ColumnService` lent-column translation.
 
 use super::types::{ColumnCache, ColumnCursor, ReadAsks, WorkerColumn};
-use crate::tables::concepts::packed_words::service as words_service;
+use crate::tables::concepts::packed_words as words_service;
 use crate::tables::concepts::worker_room::types::PieceBlock;
 use crate::tables::constants::{
     CELL_TRANSLATE_FACTOR, COLUMN_TRANSLATE_FACTOR, NODE_LOW_MASK, NULL, NULL_WORD,
 };
 use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
-use ryo_table::table::service::run_word;
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead, Count, RowCount, RowNumber, WordMap,
-};
+
+use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::ColumnNumber;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::RowCount;
+use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::WordMap;
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 
@@ -104,10 +109,9 @@ pub(crate) fn cursor_at(cursor: ColumnCursor<'_>, row: RowNumber) -> CellWord {
             .get(row_idx)
             .copied()
             .map_or(NULL_WORD, translate_node),
-        ColumnCursor::Words(slice, map) => slice
-            .get(row_idx)
-            .copied()
-            .map_or(NULL_WORD, |word| run_word(map, word)),
+        ColumnCursor::Words(slice, map) => slice.get(row_idx).copied().map_or(NULL_WORD, |word| {
+            CellWord::from(u64::from(u32::from(map[word])))
+        }),
         ColumnCursor::Packed(packed, rows) => {
             if row_idx < usize::from(rows) {
                 words_service::at(packed, row)
@@ -124,23 +128,25 @@ pub(crate) fn cursor_at(cursor: ColumnCursor<'_>, row: RowNumber) -> CellWord {
     }
 }
 
-/// Translates lent columns and manages threshold-triggered per-column caches.
-#[derive(Debug)]
-pub(crate) struct ColumnService<I> {
-    /// Measuring adapter recording full-column translation points.
+use super::interface::WorkerColumnServicePort;
+
+/// Read and lazily translate borrowed provider data.
+pub(super) struct WorkerColumnService<I>
+where
+    I: Instruments,
+{
+    /// Injected instruments.
     instruments: I,
 }
-
-impl<I> ColumnService<I> {
-    /// Constructs a column service backed by `instruments`.
-    #[must_use = "discarding the column service drops its measuring adapter"]
-    pub(crate) const fn new(instruments: I) -> Self {
+impl<I> WorkerColumnService<I>
+where
+    I: Instruments,
+{
+    /// Retain this worker's configured inputs.
+    pub(super) fn new(instruments: I) -> Self {
         Self { instruments }
     }
-}
-
-impl<I: Instruments> ColumnService<I> {
-    /// Translates an entire lent column into owned run-namespace words in one typed pass.
+    /// Translate an entire column once its probe threshold has been reached.
     fn translate_all(&self, cursor: ColumnCursor<'_>, rows: RowCount) -> Vec<CellWord> {
         let row_len = usize::from(rows);
         let start = self.instruments.enter(StorePoint::ReaderTranslate.into());
@@ -155,7 +161,7 @@ impl<I: Instruments> ColumnService<I> {
                         .iter()
                         .take(row_len)
                         .copied()
-                        .map(|word| run_word(map, word)),
+                        .map(|word| CellWord::from(u64::from(u32::from(map[word])))),
                 );
             }
             ColumnCursor::Owned(slice) | ColumnCursor::Numbers(slice) => {
@@ -200,10 +206,14 @@ impl<I: Instruments> ColumnService<I> {
         );
         translated
     }
-
+}
+impl<I> WorkerColumnServicePort for WorkerColumnService<I>
+where
+    I: Instruments,
+{
     /// Reads one cell of a lent column, installing a full translation once `asked * 8 >= rows`.
     #[inline]
-    pub(crate) fn lent_cell(
+    fn lent_cell(
         &self,
         cache: &ColumnCache,
         column: ColumnNumber,
@@ -237,7 +247,7 @@ impl<I: Instruments> ColumnService<I> {
 
     /// Opens a cursor on a lent column, installing a full translation once `asked * 4 >= rows`.
     #[inline]
-    pub(crate) fn lent_column<'c>(
+    fn lent_column<'c>(
         &self,
         cache: &'c ColumnCache,
         column: ColumnNumber,
@@ -267,7 +277,6 @@ impl<I: Instruments> ColumnService<I> {
         wrap(cursor)
     }
 }
-
 /// Constructs the untranslated lent cursor for a filled column.
 #[inline]
 #[must_use = "discarding the lent cursor drops the column view"]
@@ -288,23 +297,23 @@ pub(crate) fn lent_cursor<'c>(
     }
 }
 
-impl ColumnRead for WorkerColumn<'_> {
+impl ColumnReadServicePort for WorkerColumn<'_> {
     #[inline]
     fn at(&self, row: RowNumber) -> CellWord {
         cursor_at(self.cursor(), row)
     }
 
     #[inline]
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
         match self.cursor() {
             ColumnCursor::Owned(slice) | ColumnCursor::Numbers(slice) => {
-                ryo_table::DirectSlice::Contiguous(slice)
+                ryo_table::table::types::DirectSlice::Contiguous(slice)
             }
             ColumnCursor::Nodes(_)
             | ColumnCursor::Words(_, _)
             | ColumnCursor::Packed(_, _)
             | ColumnCursor::Population { .. }
-            | ColumnCursor::Empty => ryo_table::DirectSlice::Translated,
+            | ColumnCursor::Empty => ryo_table::table::types::DirectSlice::Translated,
         }
     }
 }

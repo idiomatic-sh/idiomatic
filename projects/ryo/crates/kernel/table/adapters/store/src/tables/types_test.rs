@@ -2,7 +2,10 @@
 
 use super::types::StorePoint;
 use instrumentation::{PointName, point_literal};
-use ryo_table::{CellKind, CellWord, Shape, ShapeColumn};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::ShapeColumn;
 
 /// Constructs a `Shape` from `(name, kind)` pairs for unit tests.
 pub(crate) fn test_shape(columns: &[(&str, CellKind)]) -> Shape {
@@ -33,3 +36,59 @@ fn store_point_converts_to_stable_point_names() {
         point_literal(b"store.tables.filled")
     );
 }
+
+use super::concepts::{kept_indexes, population, worker_column, worker_room, worker_table};
+use instrumentation::Off;
+use std::rc::Rc;
+pub(crate) fn table() -> impl ryo_table::table::interface::TableServicePort {
+    ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default())
+}
+pub(crate) fn indexes() -> impl kept_indexes::interface::KeptIndexesServicePort {
+    kept_indexes::factory::new(std::cell::RefCell::new(table().row_lookup()), Off)
+}
+pub(crate) fn context(
+    pool: impl ryo_table::column_pool::interface::ColumnPoolServicePort,
+    room: Rc<worker_room::types::WorkerRoom>,
+) -> Rc<impl worker_table::interface::WorkerTableServicePort<Kit = Off>> {
+    let rooms = Rc::new(worker_room::factory::new(room, Off));
+    let indexes = Rc::new(indexes());
+    let populations = population::factory::new(Rc::clone(&rooms), Rc::clone(&indexes), Off);
+    Rc::new(worker_table::factory::new(
+        pool,
+        Off,
+        rooms,
+        indexes,
+        worker_column::factory::new(Off),
+        populations,
+    ))
+}
+pub(crate) fn stores(
+    pool: impl ryo_table::column_pool::interface::ColumnPoolServicePort,
+    kit: impl instrumentation::Instruments,
+) -> impl ryo_table::tables::interface::TablesServicePort<
+    Store: ryo_table::worker_tables::interface::WorkerTablesServicePort<
+        Packed = crate::tables::concepts::packed_table::types::PackedTable,
+        Prepared = crate::tables::concepts::prepared_shape::types::PreparedShape,
+        Table = worker_table::types::WorkerTable<
+            impl worker_table::interface::WorkerTableServicePort,
+        >,
+    >,
+> + Clone
++ Send {
+    let table = ryo_table::factory::new(
+        kit.clone(),
+        ryo_table::row_lookup::types::IndexSpare::default(),
+    );
+    crate::factory::bind(
+        pool,
+        table.clone().row_key(),
+        table.clone().row_lookup(),
+        table,
+        kit,
+    )
+}
+
+use ryo_table::table::interface::TableServicePort as _;
+
+#[path = "../../tests/support/pool/measured.rs"]
+pub(crate) mod pool;
