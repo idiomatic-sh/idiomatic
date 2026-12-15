@@ -49,7 +49,6 @@ use crate::outbound::manifest_reading::adapters::{pep621, pip, pipenv, poetry, u
 use crate::outbound::manifest_reading::interface::{ManifestReadingOutboundPort, RequirementPorts};
 use crate::outbound::manifest_reading::types::{AvailableManifests, Claim, ManifestRead};
 use crate::outbound::module_context::adapters::filesystem;
-use crate::outbound::notes::adapters::postcard;
 use fills::interface::{FillsServicePort, Readers, RelationReadersServicePort};
 use relations::annotation_evaluation;
 use ryo_language::project::interface::ProjectUseCase;
@@ -491,7 +490,7 @@ where
         builder,
         notes: WalkNotes {
             facts: crate::domain::fact_notes::factory::new(nodes, instruments.clone()),
-            codec: postcard::factory::new(instruments.clone()),
+            codec: crate::outbound::notes::adapters::postcard::factory::new(instruments.clone()),
         },
         instruments: instruments.clone(),
         brace_format: ruff_literal_braceformat::factory::new(instruments.clone()),
@@ -544,7 +543,7 @@ where
             },
         },
         module_context: filesystem::factory::new(context, inventory, instruments.clone()),
-        notes: postcard::factory::new(instruments.clone()),
+        notes: crate::outbound::notes::adapters::postcard::factory::new(instruments.clone()),
         instruments,
     })
 }
