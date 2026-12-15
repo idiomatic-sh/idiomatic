@@ -59,7 +59,7 @@ where
 
     fn decorates_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::DecoratesRow>,
     ) {
@@ -102,7 +102,7 @@ where
 
     fn arguments(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {

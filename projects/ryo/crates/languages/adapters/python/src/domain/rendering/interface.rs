@@ -14,7 +14,7 @@ pub(crate) trait Rendering {
     #[must_use = "return the rendering to the caller"]
     fn render_file(
         &self,
-        syntax: &SyntaxFile<'_, Self::Instruments>,
+        syntax: &SyntaxFile<'_>,
         request: &RenderRequest<'_>,
         words: &mut Dictionary,
     ) -> RenderOutcome;

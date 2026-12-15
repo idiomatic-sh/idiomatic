@@ -88,11 +88,7 @@ impl<
 
     /// The node of the file's own tree a key cell names, by its place; none for a cell that names no node of it. The relations
     /// that state the file's own names have no row on a node of an embedded expression.
-    fn own_place(
-        &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
-        key: CellWord,
-    ) -> Option<Position> {
+    fn own_place(&self, read: ModelRead<'_>, key: CellWord) -> Option<Position> {
         self.nodes
             .keyed_place(read.file, read.tree, key)
             .filter(|at| *at < self.facts.own_count(read))

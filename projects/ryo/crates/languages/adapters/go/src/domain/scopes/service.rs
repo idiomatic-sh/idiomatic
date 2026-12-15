@@ -6,7 +6,6 @@ use crate::domain::nodes::types::Node;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
 use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
 use crate::domain::syntax::types::Kind;
-use ryo_language::TreeRead as _;
 
 /// Project rows using the worker's chosen reader.
 pub(super) struct ScopesService<I, R> {
@@ -29,7 +28,7 @@ impl<I: ryo_language::Instruments, R: ScopeLookupServicePort> super::interface::
 {
     fn scope_rows<'a>(
         &'a self,
-        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &'a WalkedTree<'_>,
     ) -> impl Iterator<Item = ryo_language::ScopeRow> + 'a {
         let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
             module_path!(),
@@ -43,7 +42,7 @@ impl<I: ryo_language::Instruments, R: ScopeLookupServicePort> super::interface::
             Kind::Node(Node::FuncLit),
         ]
         .into_iter()
-        .flat_map(move |wanted| tree.table.ids_of_kind(kind_bits(wanted)))
+        .flat_map(move |wanted| &tree.table[kind_bits(wanted)])
         .map(move |&at| {
             let _span = &measurement;
             ryo_language::ScopeRow {

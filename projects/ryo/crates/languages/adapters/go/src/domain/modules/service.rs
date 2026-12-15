@@ -60,15 +60,12 @@ fn module_in<'a>(modules: &'a GoModules, directory: Directory<'_>) -> Option<&'a
 }
 
 /// The words of the `go.mod` element at `at`, in order: its children that are words.
-fn words<'a>(
-    tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
-    at: Position,
-) -> impl Iterator<Item = Position> + 'a {
+fn words<'a>(tree: &'a WalkedTree<'_>, at: Position) -> impl Iterator<Item = Position> + 'a {
     children(tree, at).filter(move |each| kind(tree, *each) == Kind::Extra(Extra::ModWord))
 }
 
 /// Whether the `go.mod` element at `at` starts with the verb that requires a module.
-fn verb_of(tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> Verb {
+fn verb_of(tree: &WalkedTree<'_>, at: Position) -> Verb {
     if words(tree, at)
         .next()
         .is_some_and(|verb| ModulesService.word_text(tree, verb).0 == REQUIRE_VERB)
@@ -284,11 +281,7 @@ impl Modules for ModulesService {
         }
     }
 
-    fn word_text<'a>(
-        &self,
-        tree: &WalkedTree<'a, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Unquoted<'a> {
+    fn word_text<'a>(&self, tree: &WalkedTree<'a>, at: Position) -> Unquoted<'a> {
         let spelled = written(tree, at).0;
         if spelled.starts_with(QUOTES) {
             LiteralsService
@@ -299,11 +292,7 @@ impl Modules for ModulesService {
         }
     }
 
-    fn required_at(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<RequiredLine> {
+    fn required_at(&self, tree: &WalkedTree<'_>, at: Position) -> Option<RequiredLine> {
         if kind(tree, at) != Kind::Extra(Extra::ModLine) {
             return None;
         }
@@ -334,11 +323,7 @@ impl Modules for ModulesService {
         })
     }
 
-    fn mapping_of(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<ModuleMapping> {
+    fn mapping_of(&self, tree: &WalkedTree<'_>, at: Position) -> Option<ModuleMapping> {
         let found = kind(tree, at);
         if found == Kind::Extra(Extra::ModFile) {
             Some(ModuleMapping {

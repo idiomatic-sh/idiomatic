@@ -9,7 +9,7 @@ use crate::domain::walked_model::interface::WalkedModelServicePort;
 /// Bind the worker's recorder and selected dependencies.
 pub(crate) fn new<I>(
     instruments: I,
-    view: impl FileViewServicePort<I>,
+    view: impl FileViewServicePort<Instruments = I>,
     model: impl WalkedModelServicePort<I>,
     inline: impl InlineProseServicePort<I>,
     labels: impl LabelsServicePort,

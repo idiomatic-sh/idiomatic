@@ -19,7 +19,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use ruff_python_ast::{AnyNodeRef, ArgOrKeyword, Expr, Parameter};
 use ruff_text_size::Ranged as _;
-use ryo_language::{Integer, NameText, Offset, ParameterKind, Position, TreeRead as _};
+use ryo_language::{Integer, NameText, Offset, ParameterKind, Position};
 
 /// The place of a parameter that takes its argument one way.
 const fn place(
@@ -124,14 +124,17 @@ impl<
 {
     fn imported<'b>(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         id: Position,
         names: &'b mut TextBuffer,
     ) -> Option<ImportedName<'b>> {
         let AnyNodeRef::Alias(alias) = self.nodes.node_at(file, id)? else {
             return None;
         };
-        let from = match self.nodes.node_at(file, (file.table).parent_of(id)) {
+        let from = match self
+            .nodes
+            .node_at(file, ryo_language::Element::from((file.table, id)).parent)
+        {
             Some(AnyNodeRef::StmtImportFrom(statement)) => Some(statement),
             Some(_) | None => None,
         };
@@ -172,7 +175,7 @@ impl<
 
     fn decoration<'b>(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         id: Position,
         names: &'b mut TextBuffer,
     ) -> Option<Decoration<'b>> {
@@ -208,22 +211,18 @@ impl<
         })
     }
 
-    fn parameter_place(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> Option<ParameterPlace> {
-        let mut holder = (file.table).parent_of(id);
+    fn parameter_place(&self, file: &SyntaxFile<'_>, id: Position) -> Option<ParameterPlace> {
+        let mut holder = ryo_language::Element::from((file.table, id)).parent;
         if matches!(
             self.nodes.node_at(file, holder),
             Some(AnyNodeRef::ParameterWithDefault(_))
         ) {
-            holder = (file.table).parent_of(holder);
+            holder = ryo_language::Element::from((file.table, holder)).parent;
         }
         let AnyNodeRef::Parameters(parameters) = self.nodes.node_at(file, holder)? else {
             return None;
         };
-        let callable = (file.table).parent_of(holder);
+        let callable = ryo_language::Element::from((file.table, holder)).parent;
         let is = |parameter: &Parameter| self.nodes.id_of(parameter) == Some(id);
         let mut ordinal = 0_i64;
         for each in &parameters.posonlyargs {
@@ -286,12 +285,11 @@ impl<
             })
     }
 
-    fn decorator_ordinal(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> Integer {
-        let decorators = match self.nodes.node_at(file, (file.table).parent_of(id)) {
+    fn decorator_ordinal(&self, file: &SyntaxFile<'_>, id: Position) -> Integer {
+        let decorators = match self
+            .nodes
+            .node_at(file, ryo_language::Element::from((file.table, id)).parent)
+        {
             Some(AnyNodeRef::StmtFunctionDef(function)) => function.decorator_list.as_slice(),
             Some(AnyNodeRef::StmtClassDef(class)) => class.decorator_list.as_slice(),
             Some(_) | None => &[],
@@ -305,7 +303,7 @@ impl<
 
     fn call_argument_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
     ) {

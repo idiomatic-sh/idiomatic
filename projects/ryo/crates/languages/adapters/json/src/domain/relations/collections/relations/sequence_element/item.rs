@@ -8,7 +8,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
-use ryo_language::{NO_SYMBOL, SequenceElement, TreeRead as _};
+use ryo_language::{NO_SYMBOL, SequenceElement};
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct SequenceElementItem<I, V, W> {
@@ -34,12 +34,12 @@ impl<I, V, W> SequenceElementItem<I, V, W> {
 impl<I, V, W> FillItem for SequenceElementItem<I, V, W>
 where
     I: Instruments,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
     W: WalkedValuesServicePort<I>,
 {
     type Instruments = I;
     type Relation = SequenceElement;
-    type File<'a> = JsonFile<'a, I>;
+    type File<'a> = JsonFile<'a>;
 
     ryo_language::fills! {
         method SequenceElementItem, self, kit = &self.instruments;
@@ -60,7 +60,7 @@ where
                 Kind::Node(Node::Object),
                 Kind::Node(Node::Array),
             ] {
-                for &at in syntax.table.ids_of_kind(ryo_language::KindBits::from(element)) {
+                for &at in &syntax.table[ryo_language::KindBits::from(element)] {
                     let container = self.view.parent(&syntax, at);
                     if self.view.kind(&syntax, container) != Kind::Node(Node::Array) {
                         continue;

@@ -7,8 +7,8 @@ use crate::domain::file_view::types::{JsonFile, ModelledFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
+use ryo_language::Mapping;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
-use ryo_language::{Mapping, TreeRead as _};
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct MappingItem<I, V, W> {
@@ -34,12 +34,12 @@ impl<I, V, W> MappingItem<I, V, W> {
 impl<I, V, W> FillItem for MappingItem<I, V, W>
 where
     I: Instruments,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
     W: WalkedValuesServicePort<I>,
 {
     type Instruments = I;
     type Relation = Mapping;
-    type File<'a> = JsonFile<'a, I>;
+    type File<'a> = JsonFile<'a>;
 
     ryo_language::fills! {
         method MappingItem, self, kit = &self.instruments;
@@ -51,7 +51,7 @@ where
             /// One row of the relation.
             type Row = <Mapping as RelationsItem>::Row;
             let ModelledFile { model, syntax } = self.values.modelled(file);
-            for &id in syntax.table.ids_of_kind(ryo_language::KindBits::from(Kind::Node(Node::Object))) {
+            for &id in &syntax.table[ryo_language::KindBits::from(Kind::Node(Node::Object))] {
                 rows.write(Row {
                     id: self.view.node_cell(&syntax, self.values.mapping_id(&syntax, id)),
                     kind: self.values.mapping_kind(&syntax, id),

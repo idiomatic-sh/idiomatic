@@ -2,9 +2,7 @@
 
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::MarkdownFile;
-use ryo_language::{
-    ByteSlice, Integer, Offset, Position, SourceLocation, SourceLocationRow, TreeRead as _,
-};
+use ryo_language::{ByteSlice, Integer, Offset, Position, SourceLocation, SourceLocationRow};
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Fills the `source_location` rows of one Markdown file from its file tree.
@@ -62,11 +60,11 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
 impl<I, V> FillItem for SourceLocationItem<I, V>
 where
     I: Instruments,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
 {
     type Instruments = I;
     type Relation = SourceLocation;
-    type File<'a> = MarkdownFile<'a, I>;
+    type File<'a> = MarkdownFile<'a>;
 
     ryo_language::fills! {
         method SourceLocationItem, self, kit = &self.instruments;
@@ -77,7 +75,7 @@ where
         ) {
             let syntax = file.syntax;
             fill_line_starts(syntax.text, file.line_starts);
-            let count = u32::try_from(usize::from(syntax.table.element_count())).unwrap_or(u32::MAX);
+            let count = u32::try_from(usize::from(ryo_language::FileSummary::from(syntax.table).elements)).unwrap_or(u32::MAX);
             for id in (0..count).map(Position::from) {
                 let span = self.view.span_at(&syntax, id);
                 let start = place(file.line_starts, span.start);

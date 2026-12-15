@@ -30,9 +30,7 @@ use jsonc_parser::{
     CollectOptions, CommentCollectionStrategy, ParseOptions, ParseResult, Scanner, ScannerOptions,
     parse_to_ast,
 };
-use ryo_language::{
-    Count, FileTreeWriter, NameText, Offset, SyntaxAcceptance, TreeWrite as _, Trees,
-};
+use ryo_language::{Count, NameText, Offset, SyntaxAcceptance, Trees};
 
 /// The `jsonc_parser` syntax adapter.
 #[derive(Debug)]
@@ -99,34 +97,37 @@ const fn scanning() -> ScannerOptions {
     }
 }
 
-impl<I: ryo_language::Instruments, T: Trees + Send + Sync + 'static, V: FileViewServicePort<I>>
-    SyntaxOutboundPort<I> for SyntaxJsoncParserAdapter<I, T, V>
+impl<
+    I: ryo_language::Instruments,
+    T: Trees + Send + Sync + 'static,
+    V: FileViewServicePort<Instruments = I>,
+> SyntaxOutboundPort<I> for SyntaxJsoncParserAdapter<I, T, V>
 {
     type Scratch = ParserScratch;
-    type Reader<'a, 'tree: 'a> = SyntaxJsoncParserReader<'a, 'tree, I, T, V>;
+    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxJsoncParserReader<'a, Tree, I, T, V>;
 }
 
 /// The worker and output writer for this visit.
-pub(super) struct SyntaxJsoncParserReader<'a, 'tree, I, T, V> {
+pub(super) struct SyntaxJsoncParserReader<'a, Tree, I, T, V> {
     /// Shared parser configuration.
     parser: &'a SyntaxJsoncParserAdapter<I, T, V>,
     /// Engine destination for this visit.
-    builder: &'a mut FileTreeWriter<'tree, I>,
+    builder: &'a mut Tree,
     /// Only the parser owns these buffers during this visit.
     scratch: &'a mut ParserScratch,
 }
 
-impl<'a, 'tree, I, T, V>
+impl<'a, Tree, I, T, V>
     From<(
         &'a SyntaxJsoncParserAdapter<I, T, V>,
-        &'a mut FileTreeWriter<'tree, I>,
+        &'a mut Tree,
         &'a mut ParserScratch,
-    )> for SyntaxJsoncParserReader<'a, 'tree, I, T, V>
+    )> for SyntaxJsoncParserReader<'a, Tree, I, T, V>
 {
     fn from(
         (parser, builder, scratch): (
             &'a SyntaxJsoncParserAdapter<I, T, V>,
-            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut Tree,
             &'a mut ParserScratch,
         ),
     ) -> Self {
@@ -138,8 +139,12 @@ impl<'a, 'tree, I, T, V>
     }
 }
 
-impl<I: ryo_language::Instruments, T: Trees + Send + Sync, V: FileViewServicePort<I>>
-    SyntaxReadServicePort for SyntaxJsoncParserReader<'_, '_, I, T, V>
+impl<
+    Tree: ryo_language::TreeRead,
+    I: ryo_language::Instruments,
+    T: Trees + Send + Sync,
+    V: FileViewServicePort<Instruments = I>,
+> SyntaxReadServicePort for SyntaxJsoncParserReader<'_, Tree, I, T, V>
 {
     fn read(
         &mut self,
@@ -209,10 +214,10 @@ const fn reporting_of(outcome: &Result<ParseResult<'_>, ParseError>) -> Reportin
     }
 }
 
-impl<I, V> Numbered<'_, '_, '_, '_, '_, I, V>
+impl<I, V, Tree: ryo_language::TreeRead> Numbered<'_, '_, '_, '_, Tree, V>
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
 {
     /// Writes the tokens that start before `before`, in the order of the file: the ones between the constructs.
     fn drain(&mut self, tokens: &[TokenAndRange<'_>], next: &mut TokenCursor, before: Offset) {

@@ -6,11 +6,8 @@ use ryo_language::FillItem;
 pub(crate) fn new<I>(
     instruments: I,
     diagnostics: impl ryo_language::DiagnosticRows + Send + Sync + 'static,
-) -> impl for<'a> FillItem<
-    Instruments = I,
-    Relation = ryo_language::SyntaxError,
-    File<'a> = GoFile<'a, I>,
-> + Send
+) -> impl for<'a> FillItem<Instruments = I, Relation = ryo_language::SyntaxError, File<'a> = GoFile<'a>>
++ Send
 + Sync
 + 'static
 where

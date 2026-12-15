@@ -11,7 +11,7 @@ pub(crate) fn new<I, V, T, S>(
 ) -> impl super::interface::WalkedTargetsServicePort<I> + Clone
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort<I> + Clone,
+    V: FileViewServicePort<Instruments = I> + Clone,
     T: ryo_language::Targets + Clone + Send + Sync + 'static,
     S: Fn(ryo_language::UnknownReason) -> ryo_language::Symbol + Clone + Send + Sync + 'static,
 {

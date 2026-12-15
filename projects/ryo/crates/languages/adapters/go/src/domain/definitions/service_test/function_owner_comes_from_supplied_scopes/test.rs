@@ -27,26 +27,14 @@ impl crate::domain::scope_lookup::interface::ScopeLookupServicePort for SelfOwne
     fn scopeness(&self, _kind: Kind) -> crate::domain::scope_lookup::types::Scopeness {
         crate::domain::scope_lookup::types::Scopeness::Scope
     }
-    fn enclosing(
-        &self,
-        _tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Position {
+    fn enclosing(&self, _tree: &WalkedTree<'_>, at: Position) -> Position {
         at
     }
-    fn owner(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> ryo_language::NodeId {
+    fn owner(&self, tree: &WalkedTree<'_>, at: Position) -> ryo_language::NodeId {
         use ryo_language::Cells as _;
         ryo_language::CellsService.node_id(tree.file, at)
     }
-    fn scope_owner(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> ryo_language::NodeId {
+    fn scope_owner(&self, tree: &WalkedTree<'_>, at: Position) -> ryo_language::NodeId {
         self.owner(tree, at)
     }
 }

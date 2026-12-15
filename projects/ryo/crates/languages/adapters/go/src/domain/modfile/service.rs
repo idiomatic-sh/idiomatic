@@ -8,9 +8,9 @@ use crate::domain::grammar::types::ByteIndex;
 use crate::domain::syntax::interface::Output;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{ByteSlice, Count, FieldCode, NameText, Offset, TreeWrite as _};
+use ryo_language::{ByteSlice, Count, FieldCode, NameText, Offset};
 
-impl<I: ryo_language::Instruments> Output for GoTreeWriter<'_, '_, I> {
+impl<Tree: ryo_language::TreeRead> Output for GoTreeWriter<'_, Tree> {
     fn enter(&mut self, kind: Kind, start: Offset) {
         self.builder
             .enter_node(kind_bits(kind), FieldCode::from(0_u16), start);

@@ -17,10 +17,10 @@ use crate::domain::nodes::types::Node;
 use crate::domain::standard_library::types::TargetVersion;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{Count, FieldCode, FileTree, Flag, Position, TreeRead as _};
+use ryo_language::{Count, FieldCode, FileColumns, Flag, Position};
 
 /// Sentinel position indicating no enclosing annotation root.
-const NO_ROOT: Position = ryo_language::position_from_le_bytes(u32::MAX.to_le_bytes());
+const NO_ROOT: Position = Position(u32::MAX);
 
 /// Whether `kind` denotes a Python function definition.
 #[inline]
@@ -34,8 +34,8 @@ const fn is_function(kind: Kind) -> Flag {
 
 /// Strictly enclosing parent of `pos`, or `None` at the root.
 #[inline]
-fn parent_of(tree: &FileTree<impl ryo_language::Instruments>, pos: Position) -> Option<Position> {
-    let parent = tree.parent_of(pos);
+fn parent_of(tree: &FileColumns, pos: Position) -> Option<Position> {
+    let parent = ryo_language::Element::from((tree, pos)).parent;
     (u32::from(pos) != 0_u32 && parent != pos).then_some(parent)
 }
 
@@ -67,7 +67,7 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
     /// Marks annotation roots and excluded subtrees in `scratch`.
     fn mark_roots_and_bodies(
         &self,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileColumns,
         target: Target,
         count: Count,
         scratch: &mut AnnotationScratch,
@@ -91,32 +91,54 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
         let limit = u32::try_from(total).unwrap_or(u32::MAX);
         for raw in 0..limit {
             let pos = Position::from(raw);
-            let kind = kind_of(tree.kind_of(pos));
+            let kind = kind_of(ryo_language::Element::from((tree, pos)).kind);
             if kind == Kind::Node(Node::Arg) || is_function(kind) == Flag::Raised {
                 self.mark_signature_annotations(tree, target, pos, kind, count, class);
             } else if kind == Kind::Node(Node::AnnAssign) {
                 self.mark_ann_assign(tree, target, pos, count, class);
             } else if kind == Kind::Node(Node::Lambda) {
-                bodies.extend(tree.children_of(pos).iter().copied().filter(|&child| {
-                    self.within(child, count) == Flag::Raised && tree.field_of(child) == body_field
-                }));
+                bodies.extend(
+                    ryo_language::Element::from((tree, pos))
+                        .children
+                        .iter()
+                        .copied()
+                        .filter(|&child| {
+                            self.within(child, count) == Flag::Raised
+                                && ryo_language::Element::from((tree, child)).field == body_field
+                        }),
+                );
             } else if kind == Kind::Node(Node::GeneratorExp) {
-                bodies.extend(tree.children_of(pos).iter().copied().filter(|&child| {
-                    self.within(child, count) == Flag::Raised && tree.field_of(child) == elt_field
-                }));
+                bodies.extend(
+                    ryo_language::Element::from((tree, pos))
+                        .children
+                        .iter()
+                        .copied()
+                        .filter(|&child| {
+                            self.within(child, count) == Flag::Raised
+                                && ryo_language::Element::from((tree, child)).field == elt_field
+                        }),
+                );
                 clauses.clear();
-                clauses.extend(tree.children_of(pos).iter().copied().filter(|&child| {
-                    self.within(child, count) == Flag::Raised && tree.field_of(child) == gens_field
-                }));
+                clauses.extend(
+                    ryo_language::Element::from((tree, pos))
+                        .children
+                        .iter()
+                        .copied()
+                        .filter(|&child| {
+                            self.within(child, count) == Flag::Raised
+                                && ryo_language::Element::from((tree, child)).field == gens_field
+                        }),
+                );
                 let first = clauses
                     .iter()
-                    .map(|&clause| tree.span_of(clause).start)
+                    .map(|&clause| ryo_language::Element::from((tree, clause)).span.start)
                     .min();
                 for &clause in clauses.iter() {
-                    let clause_start = tree.span_of(clause).start;
-                    for &sub in tree.children_of(clause) {
+                    let clause_start = ryo_language::Element::from((tree, clause)).span.start;
+                    for &sub in ryo_language::Element::from((tree, clause)).children {
                         if self.within(sub, count) == Flag::Raised
-                            && !(Some(clause_start) == first && tree.field_of(sub) == iter_field)
+                            && !(Some(clause_start) == first
+                                && ryo_language::Element::from((tree, sub)).field == iter_field)
                         {
                             bodies.push(sub);
                         }
@@ -131,7 +153,7 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
     /// Marks parameter and return annotations on `arg` / `function-def` nodes.
     fn mark_signature_annotations(
         &self,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileColumns,
         target: Target,
         pos: Position,
         kind: Kind,
@@ -140,16 +162,18 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
     ) {
         let ann_field = self.nodes.field_code(Field::Annotation);
         let ret_field = self.nodes.field_code(Field::Returns);
-        for &child in tree.children_of(pos) {
+        for &child in ryo_language::Element::from((tree, pos)).children {
             if self.within(child, count) != Flag::Raised {
                 continue;
             }
-            let field = tree.field_of(child);
+            let field = ryo_language::Element::from((tree, child)).field;
             let signature = if kind == Kind::Node(Node::Arg) {
                 field == ann_field && {
                     let mut cursor = parent_of(tree, pos);
                     while let Some(ancestor) = cursor {
-                        if is_function(kind_of(tree.kind_of(ancestor))) == Flag::Raised {
+                        if is_function(kind_of(ryo_language::Element::from((tree, ancestor)).kind))
+                            == Flag::Raised
+                        {
                             break;
                         }
                         cursor = parent_of(tree, ancestor);
@@ -185,7 +209,7 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
     /// Marks variable annotations on `ann-assign` statements.
     fn mark_ann_assign(
         &self,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileColumns,
         target: Target,
         pos: Position,
         count: Count,
@@ -195,7 +219,7 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
         let ann_field = self.nodes.field_code(Field::Annotation);
         let mut scope = parent_of(tree, pos);
         while let Some(ancestor) = scope {
-            let sk = kind_of(tree.kind_of(ancestor));
+            let sk = kind_of(ryo_language::Element::from((tree, ancestor)).kind);
             if matches!(sk, Kind::Node(Node::Module | Node::ClassDef | Node::Lambda))
                 || is_function(sk) == Flag::Raised
             {
@@ -203,22 +227,30 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
             }
             scope = parent_of(tree, ancestor);
         }
-        let scope_kind = scope.map(|ancestor| kind_of(tree.kind_of(ancestor)));
+        let scope_kind =
+            scope.map(|ancestor| kind_of(ryo_language::Element::from((tree, ancestor)).kind));
         let local = scope_kind
             .is_some_and(|sk| sk == Kind::Node(Node::Lambda) || is_function(sk) == Flag::Raised);
         let outer =
             scope_kind.is_some_and(|sk| matches!(sk, Kind::Node(Node::Module | Node::ClassDef)));
-        let stmt_start = tree.span_of(pos).start;
-        let simple = tree.children_of(pos).iter().copied().any(|child| {
-            self.within(child, count) == Flag::Raised
-                && tree.field_of(child) == target_field
-                && kind_of(tree.kind_of(child)) == Kind::Node(Node::Name)
-                && tree.span_of(child).start == stmt_start
-        });
+        let stmt_start = ryo_language::Element::from((tree, pos)).span.start;
+        let simple = ryo_language::Element::from((tree, pos))
+            .children
+            .iter()
+            .copied()
+            .any(|child| {
+                self.within(child, count) == Flag::Raised
+                    && ryo_language::Element::from((tree, child)).field == target_field
+                    && kind_of(ryo_language::Element::from((tree, child)).kind)
+                        == Kind::Node(Node::Name)
+                    && ryo_language::Element::from((tree, child)).span.start == stmt_start
+            });
         let lazy_mode = target.future == PostponeFuture::Enabled
             || (target.future == PostponeFuture::Disabled && target.timing == TargetTiming::Native);
-        for &child in tree.children_of(pos) {
-            if self.within(child, count) != Flag::Raised || tree.field_of(child) != ann_field {
+        for &child in ryo_language::Element::from((tree, pos)).children {
+            if self.within(child, count) != Flag::Raised
+                || ryo_language::Element::from((tree, child)).field != ann_field
+            {
                 continue;
             }
             let mut bits = 0_u8;
@@ -260,7 +292,7 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
     /// Finds and caches the nearest enclosing annotation root for `element` using `scratch`.
     fn resolve_nearest_root(
         &self,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileColumns,
         element: Position,
         scratch: &mut AnnotationScratch,
     ) -> Position {
@@ -330,7 +362,7 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
     /// Prepare the traversal and return its exclusive upper bound.
     fn prepare(
         &self,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileColumns,
         target: Target,
         embedded: impl IntoIterator<Item = Position>,
         scratch: &mut AnnotationScratch,
@@ -338,7 +370,7 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
         if target.future == PostponeFuture::Unknown {
             return Count::from(0_usize);
         }
-        let count = tree.element_count();
+        let count = ryo_language::FileSummary::from(tree).elements;
         let total = usize::from(count);
         self.mark_roots_and_bodies(tree, target, count, scratch);
         scratch.bodies.extend(embedded);
@@ -370,10 +402,10 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
 impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluationServicePort
     for AnnotationEvaluationService<I, G>
 {
-    fn has_annotation(&self, tree: &FileTree<impl ryo_language::Instruments>) -> Flag {
+    fn has_annotation(&self, tree: &FileColumns) -> Flag {
         let ann_code: FieldCode = self.nodes.field_code(Field::Annotation);
         let ret_code: FieldCode = self.nodes.field_code(Field::Returns);
-        if !tree.ids_of_field(ann_code).is_empty() || !tree.ids_of_field(ret_code).is_empty() {
+        if !tree[ann_code].is_empty() || !tree[ret_code].is_empty() {
             Flag::Raised
         } else {
             Flag::Lowered
@@ -401,7 +433,7 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
 
     fn rows(
         &self,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileColumns,
         target: Target,
         embedded: impl IntoIterator<Item = Position>,
         scratch: &mut AnnotationScratch,

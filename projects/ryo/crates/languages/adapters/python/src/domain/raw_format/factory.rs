@@ -5,6 +5,7 @@ use crate::domain::node::interface::NodeServicePort;
 
 /// Bind syntax access and recording once per worker.
 pub(crate) fn new<N>(
+    lookup: impl ryo_language::TreeLookup,
     spelling: impl crate::domain::model_names::interface::NameBatchServicePort,
     nodes: N,
     instruments: impl ryo_language::Instruments,
@@ -12,5 +13,5 @@ pub(crate) fn new<N>(
 where
     N: NodeServicePort + Send + Sync + 'static,
 {
-    super::service::RawFormatService::new(spelling, nodes, instruments)
+    super::service::RawFormatService::new(lookup, spelling, nodes, instruments)
 }

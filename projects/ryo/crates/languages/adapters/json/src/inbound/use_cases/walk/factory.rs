@@ -24,7 +24,7 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
     M: ModelServicePort,
     G: SyntaxServicePort + Send + Sync + 'static,
-    F: crate::domain::file_view::interface::FileViewServicePort<I>,
+    F: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     R: FillsServicePort<I>,
 {
     WalkProviderService::new(WalkPorts {

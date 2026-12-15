@@ -12,7 +12,6 @@ use crate::domain::unresolved_names::types::Unresolved;
 use crate::domain::node::types::Numbered;
 
 use crate::domain::syntax::types::Kind;
-use ryo_language::TreeRead as _;
 
 /// Reads the `decorates` rows of one Python file from its syntax tree.
 pub(super) struct DecoratesItem<I, G, W, Voc> {
@@ -65,7 +64,7 @@ impl<
                 if let Some(found) = self.writer.decoration(&file.syntax, id, names) {
                     rows.write(Row {
                         occurrence: self.nodes.node_cell(&file.syntax, id),
-                        declaration: self.nodes.node_cell(&file.syntax, (file.syntax.table).parent_of(id)),
+                        declaration: self.nodes.node_cell(&file.syntax, ryo_language::Element::from((file.syntax.table,id)).parent),
                         ordinal,
                         target: found
                             .target

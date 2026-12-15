@@ -17,7 +17,6 @@ use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::Position;
-use ryo_language::TreeRead as _;
 
 /// Worker-bound reader for slots.
 #[derive(Debug)]
@@ -57,11 +56,7 @@ impl<
     }
 
     /// The name of the function whose function type is at `function_type`.
-    fn signature_name(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        function_type: Position,
-    ) -> Option<Position> {
+    fn signature_name(&self, tree: &WalkedTree<'_>, function_type: Position) -> Option<Position> {
         self.readers
             .signatures
             .signature(tree, parent(tree, function_type))
@@ -70,10 +65,7 @@ impl<
 }
 
 /// The selection at `at` when it is the longest dotted name there: it is no operand of another selection.
-fn longest(
-    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-    at: Position,
-) -> Option<Position> {
+fn longest(tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
     let above = parent(tree, at);
     (!(kind(tree, above) == Kind::Node(Node::SelectorExpr)
         && nodes(tree, above).next() == Some(at)))
@@ -90,11 +82,7 @@ impl<
     P: SpecLookupServicePort,
 > SlotsServicePort for SlotsService<I, N, A, R, C, H, P>
 {
-    fn slot_of(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        ident: Position,
-    ) -> FieldSlot {
+    fn slot_of(&self, tree: &WalkedTree<'_>, ident: Position) -> FieldSlot {
         let holder = parent(tree, ident);
         let first = || nodes(tree, holder).next() == Some(ident);
         match kind(tree, holder) {
@@ -152,11 +140,7 @@ impl<
         }
     }
 
-    fn referencing(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Referencing {
+    fn referencing(&self, tree: &WalkedTree<'_>, at: Position) -> Referencing {
         if kind(tree, at) == Kind::Node(Node::SelectorExpr) {
             return if self.names.dottedness(tree, at) == Dottedness::Dotted
                 && longest(tree, at).is_some()
@@ -175,7 +159,7 @@ impl<
 
     fn reference_rows<'a>(
         &'a self,
-        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &'a WalkedTree<'_>,
         words: &'a WalkWords<'_>,
     ) -> impl Iterator<Item = ryo_language::ReferenceRow> + 'a {
         let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
@@ -185,7 +169,7 @@ impl<
         )));
         [Kind::Node(Node::Ident), Kind::Node(Node::SelectorExpr)]
             .into_iter()
-            .flat_map(move |wanted| tree.table.ids_of_kind(kind_bits(wanted)))
+            .flat_map(move |wanted| &tree.table[kind_bits(wanted)])
             .filter_map(move |&at| {
                 let _span = &measurement;
                 let target = match self.referencing(tree, at) {

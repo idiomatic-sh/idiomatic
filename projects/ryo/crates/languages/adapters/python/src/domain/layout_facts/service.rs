@@ -10,7 +10,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::token_links::interface::TokenLinksServicePort;
 use crate::domain::token_links::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSpan, Count, Integer, Offset, Position, SyntaxCompleteness, TreeRead as _};
+use ryo_language::{ByteSpan, Count, Integer, Offset, Position, SyntaxCompleteness};
 
 /// Python token layout and indentation services.
 #[derive(Debug)]
@@ -39,7 +39,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, L: TokenLinksServicePort>
     /// Collects all indentation regions, stopping on a broken token pair.
     fn scan(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         regions: &mut Vec<IndentationRegion>,
         open: &mut Vec<IndentationRegion>,
     ) -> SyntaxCompleteness {
@@ -61,7 +61,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, L: TokenLinksServicePort>
             indentation_end: Offset::from(0_u32),
         });
         for TokenAt { id, token } in self.tokens(file) {
-            let span = file.table.span_of(id);
+            let span = ryo_language::Element::from((file.table, id)).span;
             if token == Token::Indent {
                 if span.start > span.end || u32::from(span.end) > length {
                     return SyntaxCompleteness::Incomplete;
@@ -115,19 +115,17 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, L: TokenLinksServicePort>
 impl<I: ryo_language::Instruments, G: NodeServicePort, L: TokenLinksServicePort>
     LayoutFactsServicePort for LayoutFactsService<I, G, L>
 {
-    fn tokens<'f, K>(
+    fn tokens<'f>(
         &self,
-        file: &SyntaxFile<'f, K>,
-    ) -> impl Iterator<Item = TokenAt> + use<'f, K, I, G, L>
-    where
-        K: ryo_language::Instruments,
-    {
+        file: &SyntaxFile<'f>,
+    ) -> impl Iterator<Item = TokenAt> + use<'f, I, G, L> {
         let table = file.table;
-        let from = u32::try_from(usize::from(table.node_count())).unwrap_or(u32::MAX);
+        let from = u32::try_from(usize::from(ryo_language::FileSummary::from(table).nodes))
+            .unwrap_or(u32::MAX);
         let to = u32::from(self.nodes.own_end(file));
         (from..to).filter_map(move |id| {
             let pos = Position::from(id);
-            match kind_of(table.kind_of(pos)) {
+            match kind_of(ryo_language::Element::from((table, pos)).kind) {
                 Kind::Token(token) => Some(TokenAt { id: pos, token }),
                 Kind::Node(_) | Kind::Extra(_) => None,
             }
@@ -136,7 +134,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, L: TokenLinksServicePort>
 
     fn token_links<F>(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         stack: &mut Vec<Opener>,
         each: &mut F,
     ) -> Pairing
@@ -146,13 +144,11 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, L: TokenLinksServicePort>
         self.links.scan(self.tokens(file), stack, each)
     }
 
-    fn link_index(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        stack: &mut Vec<Opener>,
-        index: &mut LinkIndex,
-    ) {
-        let first = u32::try_from(usize::from(file.table.node_count())).unwrap_or(u32::MAX);
+    fn link_index(&self, file: &SyntaxFile<'_>, stack: &mut Vec<Opener>, index: &mut LinkIndex) {
+        let first = u32::try_from(usize::from(
+            ryo_language::FileSummary::from(file.table).nodes,
+        ))
+        .unwrap_or(u32::MAX);
         let places = usize::from(self.nodes.index_of(Position::from(
             u32::from(self.nodes.own_end(file)).saturating_sub(first),
         )));
@@ -247,11 +243,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, L: TokenLinksServicePort>
         direct.into_iter().chain(enclosed.flatten()).flatten()
     }
 
-    fn line_starts(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        lines: &mut FileLines,
-    ) {
+    fn line_starts(&self, file: &SyntaxFile<'_>, lines: &mut FileLines) {
         lines.0.clear();
         lines.0.push(Offset::from(0_u32));
         let bytes = <&str>::from(file.text).as_bytes();
@@ -322,7 +314,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, L: TokenLinksServicePort>
 
     fn indent_regions(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         regions: &mut Vec<IndentationRegion>,
         open: &mut Vec<IndentationRegion>,
     ) -> SyntaxCompleteness {

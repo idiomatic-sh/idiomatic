@@ -7,5 +7,5 @@ pub(crate) trait WalkedDocumentsServicePort<I: ryo_language::Instruments>:
     Clone + Send + Sync + 'static
 {
     /// The model of the file, worked out on first use and cached for the rest of the file's fills.
-    fn modelled<'a>(&self, file: &'a mut TomlFile<'_, I>) -> ModelledFile<'a, I>;
+    fn modelled<'a>(&self, file: &'a mut TomlFile<'_>) -> ModelledFile<'a>;
 }

@@ -32,7 +32,7 @@ where
 {
     type Instruments = I;
     type Relation = StaticImport;
-    type File<'a> = CssFile<'a, I>;
+    type File<'a> = CssFile<'a>;
 
     ryo_language::fills! {
         method StaticImportItem, self, kit = &self.instruments;

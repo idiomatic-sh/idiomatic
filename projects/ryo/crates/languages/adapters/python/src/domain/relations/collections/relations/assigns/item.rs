@@ -8,7 +8,6 @@ use crate::domain::model_view::interface::BuildModel as _;
 use crate::domain::node_categories::interface::NodeCategoriesServicePort;
 
 use crate::domain::nodes::types::Node;
-use ryo_language::TreeRead as _;
 
 use crate::domain::syntax::types::Kind;
 use crate::types::IndexedFile;
@@ -89,7 +88,7 @@ impl<
                     }
                     let owner = self.function_owner(&file.syntax, scope_of, id);
                     for &binding in expressions.iter().take(targets) {
-                        if crate::domain::syntax::service::kind_of((file.syntax.table).kind_of(binding)) != Kind::Node(Node::Name) {
+                        if crate::domain::syntax::service::kind_of(ryo_language::Element::from((file.syntax.table,binding)).kind) != Kind::Node(Node::Name) {
                             continue;
                         }
                         rows.write(Row {
@@ -116,7 +115,7 @@ impl<
     /// The nearest function or lambda the node `id` is in, or the module, as a table id.
     fn function_owner(
         &self,
-        file: &crate::domain::node::types::SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &crate::domain::node::types::SyntaxFile<'_>,
         scope_of: &[ryo_language::Position],
         id: ryo_language::Position,
     ) -> ryo_language::Position {

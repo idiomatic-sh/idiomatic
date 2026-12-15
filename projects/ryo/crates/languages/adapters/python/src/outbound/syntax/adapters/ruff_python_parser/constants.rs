@@ -44,62 +44,62 @@ pub(super) const NOT_DEFINED: &str = " is not defined";
 /// Stable provider-owned codes for parser and validation diagnostics.
 /// Parser syntax diagnostics normalized to the provider-owned `parser-error` code.
 pub(super) const PARSER_ERROR: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"parser-error");
+    ryo_language::DiagnosticCode("parser-error");
 /// Target-version syntax unsupported by the selected Python version.
 pub(super) const UNSUPPORTED_SYNTAX: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"unsupported-syntax");
+    ryo_language::DiagnosticCode("unsupported-syntax");
 /// Invalid UTF-8 rejected before the parser receives source text.
 pub(super) const INVALID_UTF8: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"invalid-utf8");
+    ryo_language::DiagnosticCode("invalid-utf8");
 /// An `else` clause without a matching `except` clause.
 pub(super) const ELSE_WITHOUT_EXCEPT_CODE: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"else-without-except");
+    ryo_language::DiagnosticCode("else-without-except");
 /// A future feature name not present in the parser's supported feature set.
 pub(super) const FUTURE_FEATURE_NOT_DEFINED: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"future-feature-not-defined");
+    ryo_language::DiagnosticCode("future-feature-not-defined");
 /// A compiler directive with an invalid location or form, after successful grammar parsing.
 pub(super) const FUTURE_DIRECTIVE_INVALID: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"future-directive-invalid");
+    ryo_language::DiagnosticCode("future-directive-invalid");
 /// A future statement cannot be a lazy import, independent of directive placement.
 pub(super) const FUTURE_LAZY_INVALID: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"future-lazy-invalid");
+    ryo_language::DiagnosticCode("future-lazy-invalid");
 /// Alternatives of one OR pattern must bind the same names.
 pub(super) const PATTERN_BINDINGS_MISMATCH: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"pattern-bindings-mismatch");
+    ryo_language::DiagnosticCode("pattern-bindings-mismatch");
 /// A repeated parameter name in one function or lambda signature.
 pub(super) const DUPLICATE_PARAMETER: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"duplicate-parameter");
+    ryo_language::DiagnosticCode("duplicate-parameter");
 /// A repeated type-parameter name in one generic declaration.
 pub(super) const DUPLICATE_TYPE_PARAMETER: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"duplicate-type-parameter");
+    ryo_language::DiagnosticCode("duplicate-type-parameter");
 /// A required type parameter follows one with a default.
 pub(super) const TYPE_PARAMETER_DEFAULT_ORDER: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"type-parameter-default-order");
+    ryo_language::DiagnosticCode("type-parameter-default-order");
 /// A call or class keyword argument is specified more than once.
 pub(super) const DUPLICATE_KEYWORD_ARGUMENT: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"duplicate-keyword-argument");
+    ryo_language::DiagnosticCode("duplicate-keyword-argument");
 /// A `nonlocal` declaration occurs at module scope.
 pub(super) const NONLOCAL_AT_MODULE: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"nonlocal-at-module");
+    ryo_language::DiagnosticCode("nonlocal-at-module");
 /// A `nonlocal` declaration names a current function parameter.
 pub(super) const NONLOCAL_PARAMETER: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"nonlocal-parameter");
+    ryo_language::DiagnosticCode("nonlocal-parameter");
 /// One lexical scope declares the same name both global and nonlocal.
 pub(super) const NONLOCAL_GLOBAL_CONFLICT: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"nonlocal-global-conflict");
+    ryo_language::DiagnosticCode("nonlocal-global-conflict");
 /// A `global` declaration names a current function parameter.
 pub(super) const GLOBAL_PARAMETER: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"global-parameter");
+    ryo_language::DiagnosticCode("global-parameter");
 /// An annotation targets a name already declared global in its scope.
 pub(super) const ANNOTATED_GLOBAL: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"annotated-global");
+    ryo_language::DiagnosticCode("annotated-global");
 /// A named expression rebinds an enclosing comprehension's iteration variable.
 pub(super) const COMPREHENSION_REBIND: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"comprehension-rebind");
+    ryo_language::DiagnosticCode("comprehension-rebind");
 
 /// A starred target has no enclosing tuple or list unpacking target.
 pub(super) const BARE_STARRED_TARGET: ryo_language::DiagnosticCode =
-    ryo_language::diagnostic_code_literal(b"starred-assignment-target");
+    ryo_language::DiagnosticCode("starred-assignment-target");
 
 /// The text `named expression cannot be used within a type annotation`.
 pub(super) const NAMED_EXPRESSION_IN_ANNOTATION_MESSAGE: &str =
@@ -135,5 +135,5 @@ pub(super) const BARE_STARRED_TARGET_MESSAGE: &str =
 pub(super) const DUPLICATE_TYPE_PARAMETER_MESSAGE: &str = "duplicate type parameter";
 
 /// Maximum retained capacity of reusable per-file walk buffers before releasing them prior to
-/// `FileTree` finalization so giant files do not keep temporary walk columns live during finish.
+/// `FileColumns` finalization so giant files do not keep temporary walk columns live during finish.
 pub(super) const RETAINED_WALK_NODE_CAP: usize = 8_192;

@@ -129,6 +129,7 @@ where
 
 /// Bind the selected inputs once and construct a walk for each reader.
 fn build_walk<I, L>(
+    lookup: impl ryo_language::TreeLookup,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     instruments: I,
     language: impl Fn(I) -> L + Send + Sync + 'static,
@@ -143,6 +144,7 @@ where
 {
     move || {
         crate::inbound::use_cases::walk::factory::new(worker_ports(
+            lookup.clone(),
             crate::domain::model_names::factory::new(
                 ModelNamesService,
                 dictionaries.clone(),
@@ -168,7 +170,8 @@ const fn cells() -> impl ryo_language::Cells + Send + Sync + 'static {
 }
 
 /// Assemble relation readers for an indexed file.
-pub(crate) fn direct_walk<I, L, S, Voc, Diag>(
+pub(crate) fn direct_walk<Q, I, L, S, Voc, Diag>(
+    lookup: Q,
     spelling: Voc,
     diagnostics: Diag,
     model: &ModelLookups<I, S>,
@@ -176,12 +179,12 @@ pub(crate) fn direct_walk<I, L, S, Voc, Diag>(
     lexical: Arc<L>,
 ) -> crate::types::PythonWalk<
     I,
-    impl FillsServicePort<I> + use<Diag, Voc, I, L, S>,
+    impl FillsServicePort<I> + use<Q, Diag, Voc, I, L, S>,
     impl crate::domain::indent_region::interface::IndentRegionServicePort
     + Send
     + Sync
     + 'static
-    + use<Diag, Voc, I, L, S>,
+    + use<Q, Diag, Voc, I, L, S>,
     Voc,
 >
 where
@@ -190,10 +193,12 @@ where
     I: Instruments,
     S: ModelLexical + Clone + Send + Sync + 'static,
     L: LexicalFactsServicePort + Send + Sync + 'static,
+    Q: ryo_language::TreeLookup,
 {
     let instruments = model.instruments.clone();
     let literals = LiteralWriter::new(spelling.clone(), nodes, instruments.clone());
     let readers = relation_readers(
+        lookup,
         spelling.clone(),
         diagnostics,
         model,
@@ -318,20 +323,22 @@ where
 }
 
 /// Bind every catalog reader once to the worker's instruments and projections.
-pub(crate) fn relation_readers<I, L, S, Voc, Diag>(
+pub(crate) fn relation_readers<Q, I, L, S, Voc, Diag>(
+    lookup: Q,
     spelling: Voc,
     diagnostics: Diag,
     model: &ModelLookups<I, S>,
     nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
     literals: <PythonSemantics as SemanticProvider<I>>::Literals<Voc>,
     lexical: Arc<L>,
-) -> impl RelationReadersServicePort<I> + use<Diag, Voc, I, L, S>
+) -> impl RelationReadersServicePort<I> + use<Q, Diag, Voc, I, L, S>
 where
     Diag: ryo_language::DiagnosticRows + Send + Sync + 'static,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: Instruments,
     S: ModelLexical + Clone + Send + Sync + 'static,
     L: LexicalFactsServicePort + Send + Sync + 'static,
+    Q: ryo_language::TreeLookup,
 {
     let kit = model.instruments.clone();
     let (bindings, keyed) = semantic_rows(
@@ -358,12 +365,20 @@ where
     let binding = || Arc::clone(&bindings);
     let key = || Arc::clone(&keyed);
     let names = || Arc::clone(&lexical);
+    let shape_facts = crate::domain::shape_facts::service::ShapeFactsService::new(
+        lookup.clone(),
+        words(),
+        nodes,
+        kit_copy(),
+    );
+    let features = rows::compiler_feature::factory::new(lookup.clone(), words(), kit_copy());
+    let annotations = annotation_evaluation::factory::new(lookup, words(), kit_copy(), evaluation);
     Readers {
         binding_event: rows::binding_event::factory::new(kit_copy(), binding()),
         binding_resolution: rows::binding_resolution::factory::new(kit_copy(), binding()),
         binding_use: rows::binding_use::factory::new(kit_copy(), binding()),
-        annotation_evaluation: annotation_evaluation::factory::new(words(), kit_copy(), evaluation),
-        compiler_feature: rows::compiler_feature::factory::new(words(), kit_copy()),
+        annotation_evaluation: annotations,
+        compiler_feature: features,
         defines: rows::defines::factory::new(kit_copy(), names()),
         embedded_expression: rows::embedded_expression::factory::new(kit_copy(), syntax),
         function_terminal: rows::function_terminal::factory::new(
@@ -378,11 +393,7 @@ where
         binding_read: rows::binding_read::factory::new(kit_copy(), binding(), key()),
         binding_shadow: rows::binding_shadow::factory::new(kit_copy(), binding(), key()),
         constant_key: rows::constant_key::factory::new(kit_copy(), nodes, keys),
-        expression_shape: rows::expression_shape::factory::new(
-            crate::domain::shape_facts::service::ShapeFactsService::new(words(), nodes, kit_copy()),
-            kit_copy(),
-            shapes,
-        ),
+        expression_shape: rows::expression_shape::factory::new(shape_facts, kit_copy(), shapes),
         expression_type: rows::expression_type::factory::new(kit_copy(), types),
         function: rows::function::factory::new(words(), kit_copy(), nodes),
         inherits: rows::inherits::factory::new(words(), kit_copy(), nodes),
@@ -451,6 +462,7 @@ where
 
 /// Bind the syntax worker and its semantic passes for both entry points.
 pub(crate) fn worker_ports<I, A, G, S, Voc>(
+    lookup: impl ryo_language::TreeLookup,
     spelling: Voc,
     diagnostics: impl ryo_language::DiagnosticRows + Send + Sync + 'static,
     model: ModelLookups<I, S>,
@@ -496,17 +508,20 @@ where
             instruments.clone(),
         ),
         raw_fields: crate::domain::raw_format::factory::new(
+            lookup.clone(),
             spelling.clone(),
             nodes,
             instruments.clone(),
         ),
         literal_parses: crate::domain::literal_expression_parsing::factory::new(
+            lookup.clone(),
             spelling.clone(),
             nodes,
             instruments.clone(),
         ),
         fstrings: fstrings(spelling.clone(), nodes, instruments.clone()),
         direct: direct_walk(
+            lookup,
             spelling.clone(),
             diagnostics,
             &model,
@@ -781,6 +796,7 @@ where
     R: ryo_language::LanguageRegistration<I>,
 {
     let walk = build_walk(
+        ryo_language::FileTrees::lookup(registrar.trees()).clone(),
         dictionaries.clone(),
         instruments.clone(),
         crate::domain::language::factory::new,

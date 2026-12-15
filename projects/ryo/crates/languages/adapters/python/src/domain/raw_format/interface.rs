@@ -10,6 +10,12 @@ use ryo_language::{Dictionary, RawFormatFieldRow, Rows};
 
 /// Write a complete raw field request.
 pub(crate) trait RawFormatServicePort {
+    /// Resolve the decoded spelling of a parser token.
+    fn decoded<'f>(
+        &self,
+        columns: &'f ryo_language::FileColumns,
+        at: ryo_language::Position,
+    ) -> ryo_language::TokenText<'f>;
     /// Node coordinates shared with the traversing reader.
     type Nodes: crate::domain::node::interface::NodeServicePort;
 
@@ -27,7 +33,7 @@ pub(crate) trait RawFormatServicePort {
     fn field_rows(
         &self,
         segments: impl Iterator<Item = Option<RawSegment>>,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         words: &mut Dictionary,
         memo: &mut FixedWords,
         rows: &mut impl Rows<RawFormatFieldRow>,

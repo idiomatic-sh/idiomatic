@@ -58,7 +58,7 @@ impl<I, G: crate::domain::node::interface::NodeServicePort, K: KeyFactsServicePo
     /// The row of the constant `id`, whose value's class is `class`.
     fn key_row(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         id: ryo_language::Position,
         class: KeyClass,
     ) -> ryo_language::ConstantKeyRow {

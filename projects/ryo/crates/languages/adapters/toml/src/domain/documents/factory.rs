@@ -4,7 +4,7 @@
 pub(crate) fn new<I, V>(instruments: I, view: V) -> impl super::interface::DocumentsServicePort<I>
 where
     I: ryo_language::Instruments,
-    V: crate::domain::file_view::interface::FileViewServicePort<I>,
+    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
 {
     super::service::DocumentsService::new(instruments, view)
 }

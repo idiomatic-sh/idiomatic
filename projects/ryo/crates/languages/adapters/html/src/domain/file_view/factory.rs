@@ -7,10 +7,11 @@ use ryo_language::{FileId, NodeId, Position};
 pub(crate) fn new<I>(
     instruments: I,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    lookup: impl ryo_language::TreeLookup,
     node_id: impl Fn(FileId, Position) -> NodeId + Clone + Send + Sync + 'static,
 ) -> impl FileViewServicePort<I> + Clone + Send + Sync + 'static
 where
     I: ryo_language::Instruments,
 {
-    super::service::FileViewService::new(instruments, dictionaries, node_id)
+    super::service::FileViewService::new(instruments, dictionaries, lookup, node_id)
 }

@@ -53,7 +53,7 @@ where
 
     fn resolves_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::ResolvesRow>,
     ) {
@@ -93,11 +93,7 @@ where
         self.instruments.leave(start, &[]);
     }
 
-    fn plain_type_name(
-        &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<Position> {
+    fn plain_type_name(&self, tree: &TypeScriptFile<'_>, at: Position) -> Option<Position> {
         if self.syntax.kind(tree, at) != Kind::Node(Node::TSTypeReference) {
             return None;
         }
@@ -107,11 +103,7 @@ where
             .filter(|name| self.syntax.kind(tree, *name) == Kind::Node(Node::Identifier))
     }
 
-    fn holder(
-        &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> NodeId {
+    fn holder(&self, tree: &TypeScriptFile<'_>, at: Position) -> NodeId {
         let mut above = at;
         while self.syntax.parent(tree, above) != above {
             above = self.syntax.parent(tree, above);

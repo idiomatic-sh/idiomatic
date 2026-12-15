@@ -587,7 +587,7 @@ fn push_numeric_properties(
 fn collect_raw_leaves(
     parsed: &ParserReturn<'_>,
     decoded: &[OxcDecoded],
-    out: &mut NumberedWriter<'_, '_, '_, impl ryo_language::Instruments>,
+    out: &mut NumberedWriter<'_, '_, impl ryo_language::TreeRead>,
     leaves: &mut Vec<RawLeaf>,
 ) {
     leaves.clear();
@@ -661,7 +661,7 @@ pub(in super::super) trait LeafProjection {
         length: Offset,
         root: NodeIndex,
         scratch: &mut OxcWalkScratch,
-        out: &mut NumberedWriter<'_, '_, '_, impl ryo_language::Instruments>,
+        out: &mut NumberedWriter<'_, '_, impl ryo_language::TreeRead>,
     );
 }
 impl<I: ryo_language::Instruments, R> LeafProjection for OxcPasses<I, R> {
@@ -672,7 +672,7 @@ impl<I: ryo_language::Instruments, R> LeafProjection for OxcPasses<I, R> {
         length: Offset,
         root: NodeIndex,
         scratch: &mut OxcWalkScratch,
-        out: &mut NumberedWriter<'_, '_, '_, impl ryo_language::Instruments>,
+        out: &mut NumberedWriter<'_, '_, impl ryo_language::TreeRead>,
     ) {
         let mark = self
             .instruments

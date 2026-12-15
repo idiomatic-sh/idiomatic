@@ -18,8 +18,6 @@ use crate::domain::model::types::TextBuffer;
 
 use crate::domain::node::interface::NodeServicePort;
 
-use ryo_language::TreeRead as _;
-
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::raw_format::types::{RawFormatBody, RawFormatToken};
 use crate::domain::syntax::constants::{
@@ -278,7 +276,7 @@ impl<
 
     fn string_tokens(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         node: AnyNodeRef<'_>,
         tokens: &mut Vec<Position>,
     ) {
@@ -291,27 +289,27 @@ impl<
                 continue;
             };
             tokens.extend(
-                file.table
-                    .children_of(self.nodes.table_id(file.tree.segments, part_id))
-                    .iter()
-                    .copied()
-                    .filter(|token| {
-                        kind_of((file.table).kind_of(*token)) == Kind::Token(Token::String)
-                    }),
+                ryo_language::Element::from((
+                    file.table,
+                    self.nodes.table_id(file.tree.segments, part_id),
+                ))
+                .children
+                .iter()
+                .copied()
+                .filter(|token| {
+                    kind_of(ryo_language::Element::from((file.table, *token)).kind)
+                        == Kind::Token(Token::String)
+                }),
             );
         }
     }
 
-    fn specifier(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> Flag {
-        let arguments = (file.table).parent_of(id);
+    fn specifier(&self, file: &SyntaxFile<'_>, id: Position) -> Flag {
+        let arguments = ryo_language::Element::from((file.table, id)).parent;
         let Some(AnyNodeRef::Arguments(typed)) = self.nodes.semantic_node(file, arguments) else {
             return Flag::Lowered;
         };
-        let call = (file.table).parent_of(arguments);
+        let call = ryo_language::Element::from((file.table, arguments)).parent;
         let Some(AnyNodeRef::ExprCall(calling)) = self.nodes.semantic_node(file, call) else {
             return Flag::Lowered;
         };
@@ -370,7 +368,7 @@ impl<
 
     fn bytes_literal_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         owned: &[Position],
         hex: &mut TextBuffer,
         words: &mut ryo_language::Dictionary,
@@ -404,7 +402,7 @@ impl<
     }
     fn string_literal_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         owned: &[Position],
         joined: &mut TextBuffer,
         words: &mut ryo_language::Dictionary,
@@ -450,7 +448,7 @@ impl<
     }
     fn interpolated_string_literal_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::InterpolatedStringLiteralRow>,
     ) {
@@ -479,7 +477,7 @@ impl<
     }
     fn literal_properties_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         memo: &mut crate::domain::model_names::types::FixedWords,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::LiteralPropertiesRow>,
@@ -493,7 +491,7 @@ impl<
             )));
         let tree = syntax.tree;
         let kind = kind_bits(Kind::Node(Node::Constant));
-        for &id in (syntax.table).ids_of_kind(kind) {
+        for &id in &(syntax.table)[kind] {
             let Some(place) = self.nodes.place_of_id(tree, id) else {
                 continue;
             };

@@ -30,11 +30,7 @@ impl<S: SyntaxReadingServicePort<Instruments = I>, I: ryo_language::Instruments>
     }
 
     /// Decoded string value of a string literal node at `at`, if any.
-    fn string_at<'a>(
-        &self,
-        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<NameText<'a>> {
+    fn string_at<'a>(&self, tree: &'a TypeScriptFile<'_>, at: Position) -> Option<NameText<'a>> {
         let token = self
             .syntax
             .children(tree, at)
@@ -43,11 +39,7 @@ impl<S: SyntaxReadingServicePort<Instruments = I>, I: ryo_language::Instruments>
     }
 
     /// Extracts an `ImportNote` if `at` is an import/export declaration carrying a string module specifier.
-    fn import_of(
-        &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<ImportNote> {
+    fn import_of(&self, tree: &TypeScriptFile<'_>, at: Position) -> Option<ImportNote> {
         let element_kind = self.syntax.kind(tree, at);
         let holder = if matches!(
             element_kind,
@@ -81,11 +73,7 @@ impl<S: SyntaxReadingServicePort<Instruments = I>, I: ryo_language::Instruments>
 }
 
 /// Source text in `start..end` with all whitespace stripped.
-fn spelled(
-    tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-    start: Offset,
-    end: Offset,
-) -> ImportSpelling {
+fn spelled(tree: &TypeScriptFile<'_>, start: Offset, end: Offset) -> ImportSpelling {
     let text = <&[u8]>::from(tree.source)
         .get(
             usize::try_from(u32::from(start)).unwrap_or(usize::MAX)
@@ -99,7 +87,7 @@ fn spelled(
 impl<S: SyntaxReadingServicePort<Instruments = I>, I: ryo_language::Instruments>
     FactNotesServicePort for FactNotesService<S, I>
 {
-    fn noted(&self, tree: &TypeScriptFile<'_, impl ryo_language::Instruments>) -> Note {
+    fn noted(&self, tree: &TypeScriptFile<'_>) -> Note {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

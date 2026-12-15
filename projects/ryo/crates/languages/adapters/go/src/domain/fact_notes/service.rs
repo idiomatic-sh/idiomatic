@@ -8,7 +8,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::string_token::interface::StringTokenServicePort;
 use crate::domain::syntax::service::{decoded_at, end_at, kind_bits, nodes, start_at};
 use crate::domain::syntax::types::Kind;
-use ryo_language::{Offset, Position, TreeRead as _};
+use ryo_language::{Offset, Position};
 
 /// Extracts file import facts with the provider's measuring kit.
 #[derive(Debug)]
@@ -26,11 +26,7 @@ impl<N: StringTokenServicePort, I: ryo_language::Instruments> FactNotesService<N
     }
 
     /// The package the import spec at `at` names: the decoded text of its path, the last node of the spec.
-    fn import_of(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<ImportNote> {
+    fn import_of(&self, tree: &WalkedTree<'_>, at: Position) -> Option<ImportNote> {
         let path = nodes(tree, at).last()?;
         let decoded = decoded_at(tree, self.names.string_token(tree, path)?)?;
         if decoded.0.contains(LINE_END) {
@@ -47,11 +43,7 @@ impl<N: StringTokenServicePort, I: ryo_language::Instruments> FactNotesService<N
 }
 
 /// The text from `start` to `end` as the file writes it, its whitespace left out.
-fn spelled(
-    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-    start: Offset,
-    end: Offset,
-) -> ImportSpelling {
+fn spelled(tree: &WalkedTree<'_>, start: Offset, end: Offset) -> ImportSpelling {
     let source = <&[u8]>::from(tree.source);
     let text = source
         .get(
@@ -66,7 +58,7 @@ fn spelled(
 impl<N: StringTokenServicePort + Send + Sync + 'static, I: ryo_language::Instruments>
     FactNotesServicePort for FactNotesService<N, I>
 {
-    fn noted(&self, tree: &WalkedTree<'_, impl ryo_language::Instruments>) -> Note {
+    fn noted(&self, tree: &WalkedTree<'_>) -> Note {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -74,9 +66,7 @@ impl<N: StringTokenServicePort + Send + Sync + 'static, I: ryo_language::Instrum
                 stringify!(::),
                 stringify!(FactNotesService.noted)
             )));
-        let imports = tree
-            .table
-            .ids_of_kind(kind_bits(Kind::Node(Node::ImportSpec)))
+        let imports = tree.table[kind_bits(Kind::Node(Node::ImportSpec))]
             .iter()
             .filter_map(|at| self.import_of(tree, *at))
             .collect();

@@ -18,10 +18,7 @@ use ryo_language::{DeclarationKind, NameText, Offset, ParameterKind, Position, S
 use std::cell::{Ref, RefCell};
 
 /// Looks up the lazily computed semantic reference fact at `at`, if any.
-fn reference_fact<'a>(
-    tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
-    at: Position,
-) -> Option<&'a ReferenceFact> {
+fn reference_fact<'a>(tree: &'a TypeScriptFile<'_>, at: Position) -> Option<&'a ReferenceFact> {
     let refs = &tree.semantics?.references;
     match refs.binary_search_by_key(&at, |entry| entry.at) {
         Ok(idx) => refs.get(idx),
@@ -30,10 +27,7 @@ fn reference_fact<'a>(
 }
 
 /// Looks up the primary declaration offset for a redeclared binding identifier at `at`, if any.
-fn redeclaration_of(
-    tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-    at: Position,
-) -> Option<Offset> {
+fn redeclaration_of(tree: &TypeScriptFile<'_>, at: Position) -> Option<Offset> {
     let redecls = &tree.semantics?.redeclarations;
     match redecls.binary_search_by_key(&at, |entry| entry.at) {
         Ok(idx) => redecls.get(idx).map(|entry| entry.first),
@@ -80,7 +74,7 @@ where
 
     fn definitions<'a>(
         &'a self,
-        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Definition> + 'a {
         let element_kind = self.syntax.kind(tree, at);
@@ -142,7 +136,7 @@ where
 
     fn indexed<'m>(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         cell: &'m RefCell<BindingIndex>,
     ) -> Ref<'m, BindingIndex> {
         if cell.borrow().state == IndexState::Pending {
@@ -175,7 +169,7 @@ where
 
     fn candidates<'i>(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         index: &'i BindingIndex,
         at: Position,
     ) -> &'i [BoundName] {
@@ -190,7 +184,7 @@ where
 
     fn declaration(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         index: &BindingIndex,
         at: Position,
     ) -> Option<Position> {
@@ -203,7 +197,7 @@ where
 
     fn context(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Option<Symbol> {
@@ -213,7 +207,7 @@ where
 
     fn state(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         index: &BindingIndex,
         at: Position,
@@ -237,11 +231,7 @@ where
         self.syntax.derived(symbols, NameText::from(word))
     }
 
-    fn phase(
-        &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Position {
+    fn phase(&self, tree: &TypeScriptFile<'_>, at: Position) -> Position {
         let mut above = self.syntax.parent(tree, at);
         while above != self.syntax.parent(tree, above)
             && !matches!(

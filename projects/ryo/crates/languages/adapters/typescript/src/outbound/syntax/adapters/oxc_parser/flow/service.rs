@@ -25,8 +25,8 @@ use oxc_cfg::{
 };
 use oxc_semantic::{AstNodes, Semantic};
 use ryo_language::{
-    BlockNumber, Count, EdgeOrdinal, FileTree, Flag, FlowBlockFact, FlowEdgeFact, FlowEdgeKind,
-    FlowMemberFact, FlowStepFact, FlowStepKind, Position, StepOrdinal, TreeRead as _,
+    BlockNumber, Count, EdgeOrdinal, FileColumns, Flag, FlowBlockFact, FlowEdgeFact, FlowEdgeKind,
+    FlowMemberFact, FlowStepFact, FlowStepKind, Position, StepOrdinal,
 };
 
 /// Populates CFG blocks and edges directly onto `out` without node-position remapping or
@@ -89,7 +89,7 @@ fn collect_flow_graph(semantic: &Semantic<'_>, out: &mut FlowFacts) {
 }
 
 /// Drafts node-keyed CFG steps and per-node block memberships by parser `NodeId` prior to
-/// `FileTree` position translation.
+/// `FileColumns` position translation.
 pub(in super::super) fn draft_flow_nodes(semantic: &Semantic<'_>, draft: &mut FlowDraft) {
     let Some(cfg) = semantic.cfg() else {
         return;
@@ -252,11 +252,11 @@ fn number(block: BlockNodeId) -> BlockNumber {
     BlockNumber::from(u32::try_from(block.index()).unwrap_or(u32::MAX))
 }
 
-/// Assigns `FileTree` preorder positions from `scratch.arena`, releases arena scratch, remaps
+/// Assigns `FileColumns` preorder positions from `scratch.arena`, releases arena scratch, remaps
 /// drafted flow/semantic records onto `out` / `semantics_target`, and clears lazy scratch.
 pub(in super::super) fn finalize_flow_positions(
     input: FlowInput<'_>,
-    tree: &FileTree<impl ryo_language::Instruments>,
+    tree: &FileColumns,
     root: NodeIndex,
     node_count: Count,
     scratch: &mut OxcWalkScratch,
@@ -279,10 +279,10 @@ pub(in super::super) fn finalize_flow_positions(
     );
     clear_and_shrink_arena_scratch(scratch);
     let walked_nodes = usize::try_from(u32::from(next_node)).unwrap_or(usize::MAX);
-    let expected_nodes = usize::from(tree.node_count());
+    let expected_nodes = usize::from(ryo_language::FileSummary::from(tree).nodes);
     debug_assert_eq!(
         walked_nodes, expected_nodes,
-        "lazy CFG projection node count diverged from FileTree node_count"
+        "lazy CFG projection node count diverged from FileColumns node_count"
     );
     if walked_nodes != expected_nodes {
         if input.scope == crate::domain::file_view::types::FlowScope::Full {
@@ -312,7 +312,7 @@ pub(in super::super) fn finalize_flow_positions(
     clear_and_shrink_lazy_scratch(scratch);
 }
 
-/// Assigns exact `FileTree` preorder node positions onto `positions[sem_id]` by walking `arena` in
+/// Assigns exact `FileColumns` preorder node positions onto `positions[sem_id]` by walking `arena` in
 /// the identical `(span.start, Reverse(span.end))` child order used by `NumberedWriter`.
 fn assign_flow_positions(
     arena: &FlatArena,
@@ -358,7 +358,7 @@ fn assign_flow_positions(
     sibling_buf.truncate(base);
 }
 
-/// Remaps drafted node-keyed CFG steps, memberships, and semantic facts onto finalized `FileTree`
+/// Remaps drafted node-keyed CFG steps, memberships, and semantic facts onto finalized `FileColumns`
 /// positions (`out.blocks` and `out.edges` are written directly during graph collection).
 fn remap_flow_and_semantics(
     positions: &[WrittenNodePosition],

@@ -15,16 +15,12 @@ pub(crate) trait ConstraintsServicePort {
     /// Extracts the trimmed constraint expression following the directive prefix.
     fn argument<'a>(&self, line: NameText<'a>) -> NameText<'a>;
     /// Classifies the comment token at `at` in `tree`.
-    fn constraint_at(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Constraint;
+    fn constraint_at(&self, tree: &WalkedTree<'_>, at: Position) -> Constraint;
     /// Stream recognized header constraints in file order.
     /// The iterator holds the measurement span until the caller drops it.
     fn directive_rows<'a>(
         &'a self,
-        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &'a WalkedTree<'_>,
         words: &'a WalkWords<'_>,
     ) -> impl Iterator<Item = ryo_language::DirectiveRow> + 'a;
 }

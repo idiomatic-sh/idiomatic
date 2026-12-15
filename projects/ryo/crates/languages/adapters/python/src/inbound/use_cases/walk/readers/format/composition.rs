@@ -51,7 +51,7 @@ where
     /// Preserve the ordinary-then-interpolated traversal, releasing each parse before reading another.
     fn parsed_strings(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         joined: &mut TextBuffer,
     ) -> impl Iterator<Item = PercentOutcome> {
         [Node::Constant, Node::JoinedStr]

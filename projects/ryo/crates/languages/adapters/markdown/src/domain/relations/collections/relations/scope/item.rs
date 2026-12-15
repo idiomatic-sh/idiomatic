@@ -9,7 +9,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::walked_model::interface::WalkedModelServicePort;
-use ryo_language::{ByteSpan, Scope, ScopeRow, TreeRead as _};
+use ryo_language::{ByteSpan, Scope, ScopeRow};
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The item the engine's fill of the relation is registered on.
@@ -39,13 +39,13 @@ impl<I, V, M, S> ScopeItem<I, V, M, S> {
 impl<I, V, M, S> FillItem for ScopeItem<I, V, M, S>
 where
     I: Instruments,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
     M: WalkedModelServicePort<I>,
     S: ModelServicePort,
 {
     type Instruments = I;
     type Relation = Scope;
-    type File<'a> = MarkdownFile<'a, I>;
+    type File<'a> = MarkdownFile<'a>;
 
     ryo_language::fills! {
         method ScopeItem, self, kit = &self.instruments;
@@ -59,8 +59,8 @@ where
                 syntax,
                 ..
             } = self.model.sectioned(file);
-            let roots = syntax.table.ids_of_kind(kind_bits(Kind::Node(Node::Root)));
-            let headings = syntax.table.ids_of_kind(kind_bits(Kind::Node(Node::Heading)));
+            let roots = &syntax.table[kind_bits(Kind::Node(Node::Root))];
+            let headings = &syntax.table[kind_bits(Kind::Node(Node::Heading))];
             self.scopes.visit_scopes(sections, roots, headings, rows, |rows, id, scope| match scope {
                 Scoped::Document => rows.write(ScopeRow {
                     parent: self.view.node_cell(&syntax, id),

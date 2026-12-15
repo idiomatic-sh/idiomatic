@@ -9,7 +9,7 @@ use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::TokenBitWord;
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, Position, TreeRead as _, field_code_from_le_bytes};
+use ryo_language::{FieldCode, Position};
 
 /// Bind the grammar and recorder once per worker.
 pub(super) struct FieldsService<I, L> {
@@ -34,7 +34,7 @@ macro_rules! field_codes {
     ($( $variant:ident = $number:expr, )*) => {
         const fn field_code_of(field: Field) -> FieldCode {
             match field {
-                $( Field::$variant => field_code_from_le_bytes(u16::to_le_bytes($number)), )*
+                $( Field::$variant => ryo_language::FieldCode($number), )*
             }
         }
     };
@@ -109,23 +109,24 @@ field_codes! {
 }
 
 /// Direct children of the recorded parent, in source order.
-fn siblings<'a>(
-    view: &WrittenFieldTree<'a, impl ryo_language::Instruments>,
-) -> impl Iterator<Item = Position> + 'a {
-    view.tree
-        .children_of(view.tree.parent_of(view.at))
-        .iter()
-        .copied()
+fn siblings<'a>(view: &WrittenFieldTree<'a>) -> impl Iterator<Item = Position> + 'a {
+    ryo_language::Element::from((
+        view.tree,
+        ryo_language::Element::from((view.tree, view.at)).parent,
+    ))
+    .children
+    .iter()
+    .copied()
 }
 
 /// Whether `view.at` comes after the first token of kind `marker` among the children of its parent.
-fn after(view: &WrittenFieldTree<'_, impl ryo_language::Instruments>, marker: Kind) -> Following {
+fn after(view: &WrittenFieldTree<'_>, marker: Kind) -> Following {
     for each in siblings(view) {
         if each == view.at {
             return Following::Before;
         }
         if is_token_bit(view.token_bits, each) == Leaf::Token
-            && kind_of(view.tree.kind_of(each)) == marker
+            && kind_of(ryo_language::Element::from((view.tree, each)).kind) == marker
         {
             return Following::After;
         }
@@ -134,7 +135,7 @@ fn after(view: &WrittenFieldTree<'_, impl ryo_language::Instruments>, marker: Ki
 }
 
 /// Whether the parent of the current element has no node after it.
-fn closing(view: &WrittenFieldTree<'_, impl ryo_language::Instruments>) -> Closing {
+fn closing(view: &WrittenFieldTree<'_>) -> Closing {
     let followed = siblings(view)
         .skip_while(|each| *each != view.at)
         .skip(1)
@@ -147,12 +148,13 @@ fn closing(view: &WrittenFieldTree<'_, impl ryo_language::Instruments>) -> Closi
 }
 
 /// Whether a node other than an attribute stands before `view.at` under its parent.
-fn nodes_before(view: &WrittenFieldTree<'_, impl ryo_language::Instruments>) -> Precedence {
+fn nodes_before(view: &WrittenFieldTree<'_>) -> Precedence {
     let before = siblings(view)
         .take_while(|each| *each != view.at)
         .filter(|each| {
             is_token_bit(view.token_bits, *each) == Leaf::Node
-                && kind_of(view.tree.kind_of(*each)) != Kind::Node(Node::Attr)
+                && kind_of(ryo_language::Element::from((view.tree, *each)).kind)
+                    != Kind::Node(Node::Attr)
         })
         .count();
     if before == 0 {
@@ -163,13 +165,10 @@ fn nodes_before(view: &WrittenFieldTree<'_, impl ryo_language::Instruments>) -> 
 }
 
 /// Whether a node of kind `wanted` stands before `view.at` under its parent.
-fn nodes_before_of_kind(
-    view: &WrittenFieldTree<'_, impl ryo_language::Instruments>,
-    wanted: Kind,
-) -> Precedence {
+fn nodes_before_of_kind(view: &WrittenFieldTree<'_>, wanted: Kind) -> Precedence {
     let before = siblings(view)
         .take_while(|each| *each != view.at)
-        .filter(|each| kind_of(view.tree.kind_of(*each)) == wanted)
+        .filter(|each| kind_of(ryo_language::Element::from((view.tree, *each)).kind) == wanted)
         .count();
     if before == 0 {
         Precedence::Alone
@@ -180,7 +179,7 @@ fn nodes_before_of_kind(
 
 /// The role of a node distinguished by position or category under its parent.
 fn positional_role(
-    view: &WrittenFieldTree<'_, impl ryo_language::Instruments>,
+    view: &WrittenFieldTree<'_>,
     parent_kind: Kind,
     element: Kind,
     what: Category,
@@ -250,7 +249,7 @@ fn positional_role(
 
 /// The role of an element under a branch or loop construct.
 fn branch_role(
-    view: &WrittenFieldTree<'_, impl ryo_language::Instruments>,
+    view: &WrittenFieldTree<'_>,
     parent_node: Node,
     element: Kind,
     what: Category,
@@ -314,7 +313,7 @@ fn branch_role(
 
 /// The role of an element under a construct that lists members.
 fn member_role(
-    view: &WrittenFieldTree<'_, impl ryo_language::Instruments>,
+    view: &WrittenFieldTree<'_>,
     parent_node: Node,
     element: Kind,
     what: Category,
@@ -353,7 +352,7 @@ fn member_role(
 
 /// The role of an element under an argument, parameter, generic list, or declaration.
 fn declaration_role(
-    view: &WrittenFieldTree<'_, impl ryo_language::Instruments>,
+    view: &WrittenFieldTree<'_>,
     parent_node: Node,
     element: Kind,
     what: Category,
@@ -415,9 +414,10 @@ fn declaration_role(
     }
     if parent_node == Node::Impl && what == Category::Type {
         return if after(view, Kind::Token(Token::ForKw)) == Following::After
-            || !siblings(view)
-                .any(|each| kind_of(view.tree.kind_of(each)) == Kind::Token(Token::ForKw))
-        {
+            || !siblings(view).any(|each| {
+                kind_of(ryo_language::Element::from((view.tree, each)).kind)
+                    == Kind::Token(Token::ForKw)
+            }) {
             Field::SelfTy
         } else {
             Field::Trait
@@ -536,7 +536,7 @@ where
     fn classify<'a>(
         &'a self,
         token_bits: &'a [TokenBitWord],
-    ) -> impl Fn(&ryo_language::FileTree<I>, Position) -> FieldCode + 'a {
+    ) -> impl Fn(&ryo_language::FileColumns, Position) -> FieldCode + 'a {
         let pass = self.instruments.span(ryo_language::PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -545,12 +545,14 @@ where
         move |table, at| {
             // The tree owner drops this callback after the last field is written.
             let _scope = &pass;
-            let parent = table.parent_of(at);
+            let parent = ryo_language::Element::from((table, at)).parent;
             if parent == at {
                 return self.field_bits(Field::None);
             }
-            let (parent_kind, element) =
-                (kind_of(table.kind_of(parent)), kind_of(table.kind_of(at)));
+            let (parent_kind, element) = (
+                kind_of(ryo_language::Element::from((table, parent)).kind),
+                kind_of(ryo_language::Element::from((table, at)).kind),
+            );
             if is_token_bit(token_bits, at) == Leaf::Token {
                 return self.field_bits(self.labels.token_role(parent_kind, element));
             }

@@ -2,7 +2,7 @@
 
 use super::types::AstField;
 
-use ryo_language::{ByteSlice, Count, FieldCode, FileId, FileTreeWriter, NameText};
+use ryo_language::{ByteSlice, Count, FieldCode, FileId, NameText};
 
 /// Operations for Go `go/ast` field roles.
 pub(crate) trait RolesServicePort {
@@ -16,7 +16,7 @@ pub(crate) trait RolesServicePort {
     /// Populate the written tree's field column in place.
     fn classify(
         &self,
-        tree: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
+        tree: &mut impl ryo_language::TreeRead,
         source: ByteSlice<'_>,
         file: FileId,
     ) -> Count;

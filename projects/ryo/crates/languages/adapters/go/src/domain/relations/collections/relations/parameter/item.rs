@@ -35,7 +35,7 @@ impl<
 > FillItem for ParameterItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
     type Relation = Parameter;
     ryo_language::fills! {
         method ParameterItem, self, kit = &self.instruments;

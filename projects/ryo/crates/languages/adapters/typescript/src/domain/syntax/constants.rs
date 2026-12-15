@@ -1,6 +1,6 @@
 //! The scope of specialized readers beside the structural syntax relation.
 
-use ryo_language::{PropertyId, property_id_from_le_bytes};
+use ryo_language::PropertyId;
 
 /// What opens a documentation comment, as `JSDoc` and TypeScript read it.
 pub(crate) const DOC_OPEN: &str = "/**";
@@ -15,16 +15,15 @@ pub(crate) const RECEIVER: &str = "this";
 pub(crate) const NO_CONFIGURATION: &str = "";
 
 /// The numeric kind the parser gives a numeric literal: [`FLOAT_NUMBER`] for a Number, [`INTEGER_NUMBER`] for a `BigInt`.
-pub(crate) const NUMERIC_KIND: PropertyId = property_id_from_le_bytes(1_u16.to_le_bytes());
+pub(crate) const NUMERIC_KIND: PropertyId = PropertyId(1_u16);
 /// The value the parser decoded for a numeric literal: a Number's one binary64 spelling, a `BigInt`'s base-10 digits.
-pub(crate) const NUMERIC_VALUE: PropertyId = property_id_from_le_bytes(2_u16.to_le_bytes());
+pub(crate) const NUMERIC_VALUE: PropertyId = PropertyId(2_u16);
 /// The numeric kind of a Number literal, a binary64 value.
 pub(crate) const FLOAT_NUMBER: &str = "float";
 /// The numeric kind of a `BigInt` literal, an integer of any size.
 pub(crate) const INTEGER_NUMBER: &str = "integer";
 /// The property a file's `Program` holds: [`RAISED_FLAG`] when read as TypeScript, [`LOWERED_FLAG`] for JavaScript.
-pub(crate) const TYPESCRIPT_SYNTAX_FLAG: PropertyId =
-    property_id_from_le_bytes(12_u16.to_le_bytes());
+pub(crate) const TYPESCRIPT_SYNTAX_FLAG: PropertyId = PropertyId(12_u16);
 /// The text of a raised flag property.
 pub(crate) const RAISED_FLAG: &str = "1";
 /// The text of a lowered flag property.

@@ -2,13 +2,13 @@
 
 use super::types::{AnnotationScratch, EvaluationRow, Target};
 use crate::domain::standard_library::types::TargetVersion;
-use ryo_language::{FileTree, Flag, Position};
+use ryo_language::{FileColumns, Flag, Position};
 
 /// The `annotation_evaluation` concept interface.
 pub(crate) trait AnnotationEvaluationServicePort {
     /// Returns whether `tree` contains any annotation or return-annotation element.
     #[must_use = "returns whether any annotation element is present in the tree"]
-    fn has_annotation(&self, tree: &FileTree<impl ryo_language::Instruments>) -> Flag;
+    fn has_annotation(&self, tree: &FileColumns) -> Flag;
 
     /// Classifies annotation evaluation policy from the module's `__future__` annotations flag
     /// and configured Python target version.
@@ -19,7 +19,7 @@ pub(crate) trait AnnotationEvaluationServicePort {
     #[must_use = "consume the annotation rows before releasing the worker scratch"]
     fn rows(
         &self,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileColumns,
         target: Target,
         embedded: impl IntoIterator<Item = Position>,
         scratch: &mut AnnotationScratch,

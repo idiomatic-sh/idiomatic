@@ -26,7 +26,7 @@ impl<I: ryo_language::Instruments, R: Definitions + Send + Sync + 'static> FillI
     for AssignsItem<I, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
     type Relation = Assigns;
     ryo_language::fills! {
         method AssignsItem, self, kit = &self.instruments;

@@ -30,7 +30,7 @@ pub(crate) enum Leaf {
 
 impl From<ryo_language::Flags> for Leaf {
     fn from(flags: ryo_language::Flags) -> Self {
-        if u16::from(flags) & u16::from(ryo_language::TOKEN) == 0 {
+        if u16::from(flags) & u16::from(ryo_language::Flags::TOKEN) == 0 {
             Self::Node
         } else {
             Self::Token
@@ -97,7 +97,7 @@ pub(crate) struct OpaqueMacros<'a>(pub &'a [&'a str]);
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TapeTexts(pub(crate) String);
 
-/// One 64-element bitmask word recording which written `FileTree` elements are token leaves.
+/// One 64-element bitmask word recording which written `FileColumns` elements are token leaves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TokenBitWord(pub(crate) u64);
 

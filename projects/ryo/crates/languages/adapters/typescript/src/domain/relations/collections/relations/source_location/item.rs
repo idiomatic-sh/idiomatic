@@ -5,7 +5,6 @@ use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::interface::ModelServicePort;
 use ryo_language::{
     Dictionary, FillItem, Instruments, Integer, Offset, Position, RelationsItem, Rows,
-    TreeRead as _,
 };
 
 /// Fills the `source-location` rows of one TypeScript file from its file tree.
@@ -59,7 +58,7 @@ where
 {
     type Instruments = I;
     type Relation = ryo_language::SourceLocation;
-    type File<'f> = TypeScriptFile<'f, I>;
+    type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
         method SourceLocationItem, self, kit = &self.instruments;
@@ -73,7 +72,7 @@ where
             let bytes = <&[u8]>::from(file.source);
             let mut starts = file.model.lines.borrow_mut();
             self.model.line_starts(file.source, &mut starts);
-            let count = u32::try_from(usize::from(file.table.element_count())).unwrap_or(u32::MAX);
+            let count = u32::try_from(usize::from(ryo_language::FileSummary::from(file.table).elements)).unwrap_or(u32::MAX);
             for id in (0..count).map(Position::from) {
                 let span = self.views.span_at(file, id);
                 let start_u32 = u32::from(span.start);

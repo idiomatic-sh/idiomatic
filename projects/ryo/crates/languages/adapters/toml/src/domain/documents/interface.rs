@@ -15,7 +15,7 @@ pub(crate) trait DocumentsServicePort<I: ryo_language::Instruments>:
     /// A header establishes the owner of subsequent entries, or refuses the block.
     fn visit_document<D>(
         &self,
-        tree: &TomlSyntax<'_, I>,
+        tree: &TomlSyntax<'_>,
         root: Position,
         document: &mut D,
         open: impl FnMut(&mut D, Header) -> Option<Position>,

@@ -9,10 +9,10 @@ pub(crate) trait FileViewServicePort<I: ryo_language::Instruments> {
     /// Borrow the completed tree and this file's reusable buffers.
     fn open<'f>(
         &self,
-        tree: super::types::WalkedTree<'f, I>,
+        tree: super::types::WalkedTree<'f>,
         scratch: &'f mut GoFillScratch,
         file_kind: GoFileKind,
-    ) -> GoFile<'f, I>;
+    ) -> GoFile<'f>;
 
     /// Wraps a file dictionary and reusable scratch buffer into a shared `WalkWords` view.
     fn words<'w>(
@@ -24,7 +24,7 @@ pub(crate) trait FileViewServicePort<I: ryo_language::Instruments> {
     /// Stream source locations while borrowing the worker's line buffer.
     fn source_location_rows<'a>(
         &'a self,
-        tree: &'a super::types::WalkedTree<'_, I>,
+        tree: &'a super::types::WalkedTree<'_>,
         starts: &'a mut Vec<ryo_language::Offset>,
     ) -> impl Iterator<Item = ryo_language::SourceLocationRow> + 'a;
 }

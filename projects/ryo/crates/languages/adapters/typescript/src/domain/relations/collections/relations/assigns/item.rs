@@ -42,7 +42,7 @@ where
 {
     type Instruments = I;
     type Relation = ryo_language::Assigns;
-    type File<'f> = TypeScriptFile<'f, I>;
+    type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
         method AssignsItem, self, kit = &self.instruments;

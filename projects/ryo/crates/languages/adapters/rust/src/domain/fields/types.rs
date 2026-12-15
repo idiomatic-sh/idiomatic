@@ -1,12 +1,12 @@
 //! Data for assigning grammar roles across a written file.
 
 use crate::domain::syntax::types::TokenBitWord;
-use ryo_language::FileTree;
+use ryo_language::FileColumns;
 
 /// Borrowed input to the grammar rules for one element. No worker state is copied.
-pub(crate) struct WrittenFieldTree<'a, I> {
+pub(crate) struct WrittenFieldTree<'a> {
     /// Completed file tree structure.
-    pub(crate) tree: &'a FileTree<I>,
+    pub(crate) tree: &'a FileColumns,
     /// Position of the element being classified.
     pub(crate) at: ryo_language::Position,
     /// Bitset distinguishing token leaves from nodes (including `ERROR` nodes).

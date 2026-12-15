@@ -28,7 +28,7 @@ macro_rules! declare_reader {
             type $relation: for<'f> FillItem<
                 Instruments = I,
                 Relation = ryo_language::$relation,
-                File<'f> = JsonFile<'f, I>,
+                File<'f> = JsonFile<'f>,
             > + Send + Sync + 'static;
             /// Borrow the reader bound to this worker.
             fn $method(&self) -> &Self::$relation;
@@ -62,7 +62,7 @@ macro_rules! bundle {
                 $relation: for<'f> FillItem<
                     Instruments = I,
                     Relation = ryo_language::$relation,
-                    File<'f> = JsonFile<'f, I>,
+                    File<'f> = JsonFile<'f>,
                 > + Send + Sync + 'static,
             )*
         {
@@ -85,7 +85,7 @@ macro_rules! declare_fill {
             /// Fill the requested rows for one open file.
             fn $method(
                 &self,
-                file: &mut JsonFile<'_, I>,
+                file: &mut JsonFile<'_>,
                 words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,

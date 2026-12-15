@@ -26,7 +26,7 @@ pub(crate) trait SemanticSyntaxServicePort {
     /// Emit the complete result of one file request.
     fn embedded_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         memo: &mut FixedWords,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::EmbeddedExpressionRow>,

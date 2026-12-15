@@ -18,7 +18,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{Count, FileTreeWriter, Offset, TreeWrite as _, WalkError};
+use ryo_language::{Count, Offset, WalkError};
 
 /// The `toml_parser` syntax adapter.
 #[derive(Debug)]
@@ -45,34 +45,34 @@ impl<I, S, V> SyntaxTomlParserAdapter<I, S, V> {
 impl<
     I: ryo_language::Instruments,
     S: ryo_language::Trees + Send + Sync + 'static,
-    V: crate::domain::file_view::interface::FileViewServicePort<I>,
+    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
 > SyntaxOutboundPort<I> for SyntaxTomlParserAdapter<I, S, V>
 {
     type Scratch = ParserScratch;
-    type Reader<'a, 'tree: 'a> = SyntaxTomlParserReader<'a, 'tree, I, S, V>;
+    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxTomlParserReader<'a, Tree, I, S, V>;
 }
 
 /// The worker and output writer for this visit.
-pub(super) struct SyntaxTomlParserReader<'a, 'tree, I, S, V> {
+pub(super) struct SyntaxTomlParserReader<'a, Tree, I, S, V> {
     /// Shared parser configuration.
     parser: &'a SyntaxTomlParserAdapter<I, S, V>,
     /// Engine destination for this visit.
-    builder: &'a mut FileTreeWriter<'tree, I>,
+    builder: &'a mut Tree,
     /// Only the parser owns these buffers during this visit.
     scratch: &'a mut ParserScratch,
 }
 
-impl<'a, 'tree, I, S, V>
+impl<'a, Tree, I, S, V>
     From<(
         &'a SyntaxTomlParserAdapter<I, S, V>,
-        &'a mut FileTreeWriter<'tree, I>,
+        &'a mut Tree,
         &'a mut ParserScratch,
-    )> for SyntaxTomlParserReader<'a, 'tree, I, S, V>
+    )> for SyntaxTomlParserReader<'a, Tree, I, S, V>
 {
     fn from(
         (parser, builder, scratch): (
             &'a SyntaxTomlParserAdapter<I, S, V>,
-            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut Tree,
             &'a mut ParserScratch,
         ),
     ) -> Self {
@@ -85,10 +85,11 @@ impl<'a, 'tree, I, S, V>
 }
 
 impl<
+    Tree: ryo_language::TreeRead,
     I: ryo_language::Instruments,
     S: ryo_language::Trees + Send + Sync,
-    V: crate::domain::file_view::interface::FileViewServicePort<I>,
-> SyntaxReadServicePort for SyntaxTomlParserReader<'_, '_, I, S, V>
+    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+> SyntaxReadServicePort for SyntaxTomlParserReader<'_, Tree, I, S, V>
 {
     fn read(&mut self, request: &ryo_language::WalkRequest<'_>) -> Result<(), WalkError> {
         let scratch = &mut *self.scratch;

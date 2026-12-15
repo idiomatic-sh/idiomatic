@@ -40,7 +40,7 @@ impl<
     /// The row of the function definition `node` at `id`; none for any other node and for a definition the parser gave no name.
     fn function_row(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         words: &mut ryo_language::Dictionary,
         Numbered { id, node }: Numbered<'_>,
     ) -> Option<ryo_language::FunctionRow> {

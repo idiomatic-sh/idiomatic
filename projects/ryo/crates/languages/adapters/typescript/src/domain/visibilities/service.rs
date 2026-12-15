@@ -55,11 +55,7 @@ where
     N: NameFactsServicePort<Instruments = I>,
 {
     /// Whether node `at` produces a `defines` row of its own.
-    fn defined(
-        &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Declaring {
+    fn defined(&self, tree: &TypeScriptFile<'_>, at: Position) -> Declaring {
         if self.names.declared(tree, at).next().is_some() {
             Declaring::Declares
         } else {
@@ -68,11 +64,7 @@ where
     }
 
     /// Whether node `at` is a declaration an export can hold with its own `defines` row.
-    fn declaration(
-        &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Declaring {
+    fn declaration(&self, tree: &TypeScriptFile<'_>, at: Position) -> Declaring {
         let is_decl = matches!(
             self.syntax.kind(tree, at),
             Kind::Node(
@@ -95,7 +87,7 @@ where
     /// Declarations held by an export statement.
     fn exported<'a>(
         &'a self,
-        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let held = self
@@ -119,7 +111,7 @@ where
     /// Keyword tokens forming the visibility modifier(s) of `at`.
     fn keywords<'a>(
         &'a self,
-        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let export = matches!(
@@ -156,7 +148,7 @@ where
 
     fn visibility_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::VisibilityRow>,
     ) {
@@ -196,7 +188,7 @@ where
 
     fn visible<'a>(
         &'a self,
-        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Visible> + 'a {
         let first = self.keywords(tree, at).next();
@@ -232,7 +224,7 @@ where
 
     fn written(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         visible: &Visible,
     ) -> Symbol {

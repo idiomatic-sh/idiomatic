@@ -37,7 +37,7 @@ where
 {
     type Instruments = I;
     type Relation = ryo_language::FlowStep;
-    type File<'f> = TypeScriptFile<'f, I>;
+    type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
         method FlowStepItem, self, worker = &self.instruments;

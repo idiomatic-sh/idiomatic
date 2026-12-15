@@ -50,7 +50,7 @@ impl<
     /// The row of the base `expression` of the class at `class`; none for an expression the walk gave no id.
     fn base_row(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         words: &mut ryo_language::Dictionary,
         name: &mut TextBuffer,
         class: ryo_language::Position,
@@ -76,7 +76,7 @@ impl<
     /// else.
     fn bases_above<'f>(
         &self,
-        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'f>,
         at: ryo_language::Position,
     ) -> Option<Numbered<'f>> {
         let arguments = ModelLexicalService.parent_of(file.tree, at);

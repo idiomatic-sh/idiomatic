@@ -11,7 +11,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{PointName, Position, TreeRead as _};
+use ryo_language::{PointName, Position};
 
 /// Inline prose operations for the current worker.
 #[derive(Clone, Debug)]
@@ -22,7 +22,9 @@ pub(super) struct InlineProseService<I, V> {
     view: V,
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> InlineProseService<I, V> {
+impl<I: ryo_language::Instruments, V: FileViewServicePort<Instruments = I>>
+    InlineProseService<I, V>
+{
     /// Retain the selected inputs across files.
     pub(super) const fn new(instruments: I, view: V) -> Self {
         Self { instruments, view }
@@ -30,7 +32,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> InlineProseService
     /// Appends the words of the run at `at` to `out`, one space apart.
     fn gather(
         &self,
-        syntax: &MarkdownSyntax<'_, I>,
+        syntax: &MarkdownSyntax<'_>,
         at: Position,
         spoken: &mut Spoken,
         code: Code,
@@ -83,8 +85,8 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> InlineProseService
         }
     }
 }
-impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> InlineProseServicePort<I>
-    for InlineProseService<I, V>
+impl<I: ryo_language::Instruments, V: FileViewServicePort<Instruments = I>>
+    InlineProseServicePort<I> for InlineProseService<I, V>
 {
     fn inline_of(&self, of: Kind) -> Inline {
         if of == Kind::Node(Node::Text) {
@@ -113,7 +115,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> InlineProseService
             Inline::Nothing
         }
     }
-    fn has_words(&self, syntax: &MarkdownSyntax<'_, I>, at: Position) -> Wording {
+    fn has_words(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Wording {
         let spoken = self.view.children(syntax, at).any(|child| {
             match self.inline_of(self.view.kind(syntax, child)) {
                 Inline::Words => !<&str>::from(self.view.written(syntax, child))
@@ -130,7 +132,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> InlineProseService
         }
     }
 
-    fn run_text(&self, syntax: &MarkdownSyntax<'_, I>, at: Position, out: &mut RowText) {
+    fn run_text(&self, syntax: &MarkdownSyntax<'_>, at: Position, out: &mut RowText) {
         out.0.clear();
         let mut spoken = Spoken {
             any: Wording::Silent,
@@ -139,7 +141,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> InlineProseService
         self.gather(syntax, at, &mut spoken, Code::Masked, out);
     }
 
-    fn section_text(&self, syntax: &MarkdownSyntax<'_, I>, at: Position, out: &mut RowText) {
+    fn section_text(&self, syntax: &MarkdownSyntax<'_>, at: Position, out: &mut RowText) {
         out.0.clear();
         let mut spoken = Spoken {
             any: Wording::Silent,
@@ -150,7 +152,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> InlineProseService
 
     fn visit_runs(
         &self,
-        syntax: &MarkdownSyntax<'_, I>,
+        syntax: &MarkdownSyntax<'_>,
         text: &mut RowText,
         mut visit: impl FnMut(Position, &RowText),
     ) {
@@ -165,7 +167,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> InlineProseService
             Node::ListItem,
             Node::TableCell,
         ] {
-            for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(held))) {
+            for &id in &syntax.table[kind_bits(Kind::Node(held))] {
                 if self.has_words(syntax, id) != Wording::Words {
                     continue;
                 }

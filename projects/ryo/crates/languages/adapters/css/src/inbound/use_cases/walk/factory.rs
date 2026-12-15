@@ -21,7 +21,7 @@ where
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
-    F: FileViewServicePort<I>,
+    F: FileViewServicePort<Instruments = I>,
 {
     WalkProviderService::new(WalkPorts {
         language,

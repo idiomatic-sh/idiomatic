@@ -8,7 +8,7 @@ use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::walked_model::interface::WalkedModelServicePort;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
-use ryo_language::{NameText, Reference, ReferenceRow, TreeRead as _};
+use ryo_language::{NameText, Reference, ReferenceRow};
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct ReferenceItem<I, V, M> {
@@ -34,12 +34,12 @@ impl<I, V, M> ReferenceItem<I, V, M> {
 impl<I, V, M> FillItem for ReferenceItem<I, V, M>
 where
     I: Instruments,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
     M: WalkedModelServicePort<I>,
 {
     type Instruments = I;
     type Relation = Reference;
-    type File<'a> = MarkdownFile<'a, I>;
+    type File<'a> = MarkdownFile<'a>;
 
     ryo_language::fills! {
         method ReferenceItem, self, kit = &self.instruments;
@@ -56,7 +56,7 @@ where
                 target_parts,
             } = self.model.sectioned(file);
             for held in [Node::Link, Node::LinkReference, Node::Image, Node::ImageReference] {
-                for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(held))) {
+                for &id in &syntax.table[kind_bits(Kind::Node(held))] {
                     let Some(destination) = self.view.named_by(&syntax, id) else {
                         continue;
                     };

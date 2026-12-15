@@ -14,12 +14,14 @@ use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::domain::syntax::types::{Kind, Leaf};
 use ryo_language::{
     Dictionary, Flag, KindBits, NameText, Offset, ParameterKind, Position, PropertyId,
-    PropertyText, Symbol, TextBytes, TextId, TreeRead as _, TreeText as _,
+    PropertyText, Symbol, TextBytes, TextId,
 };
 
 /// Reads syntax reading with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
-pub(super) struct SyntaxReadingService<I, V, D> {
+pub(super) struct SyntaxReadingService<I, V, D, L> {
+    /// Resolves the selected parser properties.
+    lookup: L,
     /// Resolve worker-local spellings.
     dictionaries: D,
     /// Recorder selected when constructing the worker.
@@ -28,13 +30,15 @@ pub(super) struct SyntaxReadingService<I, V, D> {
     views: V,
 }
 
-impl<D: ryo_language::Dictionaries, I, V> SyntaxReadingService<I, V, D>
+impl<D: ryo_language::Dictionaries, I, V, L: ryo_language::TreeLookup>
+    SyntaxReadingService<I, V, D, L>
 where
     I: ryo_language::Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
-    pub(super) const fn new(instruments: I, dictionaries: D, views: V) -> Self {
+    pub(super) const fn new(instruments: I, dictionaries: D, lookup: L, views: V) -> Self {
         Self {
+            lookup,
             dictionaries,
             instruments,
             views,
@@ -42,7 +46,8 @@ where
     }
 }
 
-impl<D: ryo_language::Dictionaries, I, V> SyntaxReadingServicePort for SyntaxReadingService<I, V, D>
+impl<D: ryo_language::Dictionaries, I, V, L: ryo_language::TreeLookup> SyntaxReadingServicePort
+    for SyntaxReadingService<I, V, D, L>
 where
     I: ryo_language::Instruments,
     V: FileViewServicePort<Instruments = I>,
@@ -54,66 +59,49 @@ where
         WordSink { words, built }
     }
 
-    fn kind_bits(
-        &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> KindBits {
-        file.table.kind_of(at)
+    fn kind_bits(&self, file: &TypeScriptFile<'_>, at: Position) -> KindBits {
+        ryo_language::Element::from((file.table, at)).kind
     }
 
-    fn kind(
-        &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Kind {
-        kind_of(file.table.kind_of(at))
+    fn kind(&self, file: &TypeScriptFile<'_>, at: Position) -> Kind {
+        kind_of(ryo_language::Element::from((file.table, at)).kind)
     }
 
-    fn is_token(
-        &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Leaf {
-        if usize::try_from(u32::from(at))
-            .is_ok_and(|index| index >= usize::from(file.table.node_count()))
-        {
+    fn is_token(&self, file: &TypeScriptFile<'_>, at: Position) -> Leaf {
+        if usize::try_from(u32::from(at)).is_ok_and(|index| {
+            index >= usize::from(ryo_language::FileSummary::from(file.table).nodes)
+        }) {
             Leaf::Token
         } else {
             Leaf::Node
         }
     }
 
-    fn parent(
-        &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Position {
-        file.table.parent_of(at)
+    fn parent(&self, file: &TypeScriptFile<'_>, at: Position) -> Position {
+        ryo_language::Element::from((file.table, at)).parent
     }
 
     fn children<'a>(
         &'a self,
-        file: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        file.table.children_of(at).iter().copied()
+        ryo_language::Element::from((file.table, at))
+            .children
+            .iter()
+            .copied()
     }
 
     fn nodes<'a>(
         &'a self,
-        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         self.children(tree, at)
             .filter(|child| matches!(self.kind(tree, *child), Kind::Node(_)))
     }
 
-    fn specifier(
-        &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Flag {
+    fn specifier(&self, tree: &TypeScriptFile<'_>, at: Position) -> Flag {
         let enclosing = self.parent(tree, at);
         let enclosing_kind = self.kind(tree, enclosing);
         let imports = if matches!(
@@ -142,31 +130,21 @@ where
         if imports { Flag::Raised } else { Flag::Lowered }
     }
 
-    fn start_of(
-        &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Offset {
-        file.table.span_of(at).start
+    fn start_of(&self, file: &TypeScriptFile<'_>, at: Position) -> Offset {
+        ryo_language::Element::from((file.table, at)).span.start
     }
 
-    fn end_of(
-        &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Offset {
-        file.table.span_of(at).end
+    fn end_of(&self, file: &TypeScriptFile<'_>, at: Position) -> Offset {
+        ryo_language::Element::from((file.table, at)).span.end
     }
 
-    fn decoded_of<'a>(
-        &self,
-        file: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<NameText<'a>> {
+    fn decoded_of<'a>(&self, file: &'a TypeScriptFile<'_>, at: Position) -> Option<NameText<'a>> {
         let Ok(index) = usize::try_from(u32::from(at)) else {
             return None;
         };
-        let token = index.checked_sub(usize::from(file.table.node_count()))?;
+        let token = index.checked_sub(usize::from(
+            ryo_language::FileSummary::from(file.table).nodes,
+        ))?;
         let Ok(token_u32) = u32::try_from(token) else {
             return None;
         };
@@ -189,23 +167,19 @@ where
 
     fn property_of<'a>(
         &self,
-        file: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &'a TypeScriptFile<'_>,
         at: Position,
         property: PropertyId,
     ) -> Option<NameText<'a>> {
-        match file.table.property_of(at, property) {
+        match self.lookup.property_of(file.table, at, property) {
             PropertyText::Recorded(value) => Some(value),
             PropertyText::Unrecorded => None,
         }
     }
 
-    fn last(
-        &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Position {
+    fn last(&self, file: &TypeScriptFile<'_>, at: Position) -> Position {
         Position::from(
-            u32::from(file.table.subtree_end_of(at))
+            u32::from(ryo_language::Element::from((file.table, at)).subtree_end)
                 .saturating_sub(1)
                 .max(u32::from(at)),
         )
@@ -213,24 +187,20 @@ where
 
     fn positions<'a>(
         &'a self,
-        file: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &'a TypeScriptFile<'_>,
     ) -> impl Iterator<Item = Position> + 'a {
-        (0..usize::from(file.table.element_count()))
+        (0..usize::from(ryo_language::FileSummary::from(file.table).elements))
             .map(|index| Position::from(u32::try_from(index).unwrap_or(u32::MAX)))
     }
 
-    fn written<'a>(
-        &self,
-        file: &TypeScriptFile<'a, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> NameText<'a> {
+    fn written<'a>(&self, file: &TypeScriptFile<'a>, at: Position) -> NameText<'a> {
         file.source
             .row_text(self.start_of(file, at), self.end_of(file, at))
     }
 
     fn spelling(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
@@ -240,7 +210,7 @@ where
 
     fn kind_symbol(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
@@ -248,11 +218,7 @@ where
         self.derived(words, kind_name(element))
     }
 
-    fn parameter_kind(
-        &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> ParameterKind {
+    fn parameter_kind(&self, file: &TypeScriptFile<'_>, at: Position) -> ParameterKind {
         match self.kind(file, at) {
             Kind::Node(Node::RestElement) => ParameterKind::VariadicPositional,
             Kind::Node(Node::Identifier)
@@ -289,7 +255,7 @@ where
 
     fn numeric_literal_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
     ) {
@@ -302,8 +268,8 @@ where
             )));
         for at in self.views.of_kinds(file, &[Kind::Node(Node::Literal)]) {
             let (PropertyText::Recorded(kind), PropertyText::Recorded(value)) = (
-                file.table.property_of(at, NUMERIC_KIND),
-                file.table.property_of(at, NUMERIC_VALUE),
+                self.lookup.property_of(file.table, at, NUMERIC_KIND),
+                self.lookup.property_of(file.table, at, NUMERIC_VALUE),
             ) else {
                 continue;
             };

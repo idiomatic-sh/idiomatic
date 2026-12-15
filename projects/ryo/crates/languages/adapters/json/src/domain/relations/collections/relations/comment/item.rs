@@ -6,7 +6,7 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::JsonFile;
 use crate::domain::syntax::types::Kind;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
-use ryo_language::{Comment, Flag, TreeRead as _};
+use ryo_language::{Comment, Flag};
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The item the engine's fill of the relation is registered on.
@@ -33,12 +33,12 @@ impl<I, V, W> CommentItem<I, V, W> {
 impl<I, V, W> FillItem for CommentItem<I, V, W>
 where
     I: Instruments,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
     W: WalkedValuesServicePort<I>,
 {
     type Instruments = I;
     type Relation = Comment;
-    type File<'a> = JsonFile<'a, I>;
+    type File<'a> = JsonFile<'a>;
 
     ryo_language::fills! {
         method CommentItem, self, kit = &self.instruments;
@@ -51,7 +51,7 @@ where
             type Row = <Comment as RelationsItem>::Row;
             let syntax = file.syntax;
             for extra in [Extra::LineComment, Extra::BlockComment] {
-                for &id in syntax.table.ids_of_kind(ryo_language::KindBits::from(Kind::Extra(extra))) {
+                for &id in &syntax.table[ryo_language::KindBits::from(Kind::Extra(extra))] {
                     rows.write(Row {
                         id: self.view.node_cell(&syntax, id),
                         text: self.values.comment_text(&syntax, words, id),
