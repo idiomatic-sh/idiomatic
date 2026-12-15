@@ -415,7 +415,9 @@ impl<L: LoadServicePort> LoadServicePort for Counted<L> {
 }
 
 /// Materialized request and cache location.
-struct Request<I> {
+struct Request<I, P> {
+    /// The caller selects the worker before the load clock starts.
+    plans: P,
     /// Temporary cache kept alive until verification completes.
     root: TempDir,
     /// Captured query.
@@ -445,7 +447,7 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Expected {
 
 impl Expected {
     /// Verify the persisted effect even when a load returns the correct in-memory program.
-    fn persisted<I>(&self, start: Start, request: &Request<I>) -> Result<(), ReplayError> {
+    fn persisted<I, P>(&self, start: Start, request: &Request<I, P>) -> Result<(), ReplayError> {
         let expected_calls = match start {
             Start::Cold => 1,
             Start::Warm => 0,
@@ -555,9 +557,10 @@ fn check_program(groups: &[LoadedRules]) -> Result<(), ReplayError> {
 }
 
 /// Run a single load from the materialized request.
-fn load<I>(state: &Request<I>) -> Result<Vec<LoadedRules>, ReplayError>
+fn load<I, P>(state: &Request<I, P>) -> Result<Vec<LoadedRules>, ReplayError>
 where
     I: Instruments,
+    P: ryo_operators::SnapshotServicePort + Clone + Send + Sync,
 {
     let adapter = programs_with_blake3_cache(
         Counted {
@@ -566,7 +569,7 @@ where
         },
         ryo_relations::CatalogService,
         ryo_programs::ProgramSnapshotService::new(
-            crate::fixtures::plan_snapshots(state.kit.clone()),
+            state.plans.clone(),
             ryo_symbols::factory::new(state.kit.clone()),
             state.kit.clone(),
         ),
@@ -618,16 +621,23 @@ where
 }
 
 /// Reuse one historical pack across separately timed owners.
-struct PackReplay<T>(PhantomData<T>);
-impl<T: Target> ReplayCase<RecordingKit> for PackReplay<T> {
+struct PackReplay<T, P>(PhantomData<(T, P)>);
+impl<T, P> ReplayCase<RecordingKit, (T::Kit, P)> for PackReplay<T, P>
+where
+    T: Target,
+    P: ryo_operators::SnapshotServicePort + Clone + Send + Sync + 'static,
+{
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = Request<T::Kit>;
+    type Prepared = Request<T::Kit, P>;
     type Expected = Expected;
-    type Output<'a> = (Result<Vec<LoadedRules>, ReplayError>, &'a Request<T::Kit>);
+    type Output<'a> = (
+        Result<Vec<LoadedRules>, ReplayError>,
+        &'a Request<T::Kit, P>,
+    );
 
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        (kit, plans): (T::Kit, P),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let line = |name: &str| {
             std::str::from_utf8(capture.file(name)?)
@@ -652,7 +662,8 @@ impl<T: Target> ReplayCase<RecordingKit> for PackReplay<T> {
                 directory: PackCacheDirectory::from(root.path().to_path_buf()),
                 root,
                 calls: Arc::new(AtomicUsize::new(0)),
-                kit: T::kit(kit),
+                kit,
+                plans,
             },
             expected: Expected { filename, frame },
         })
@@ -675,6 +686,21 @@ impl<T: Target> ReplayCase<RecordingKit> for PackReplay<T> {
     }
 }
 
+/// Bind the selected codec before measuring the load or an inner encoder.
+fn register<T>(
+    suite: &mut ryo_replay::Suite<impl std::io::Write>,
+    persisted: &std::path::Path,
+) -> Result<(), ReplayError>
+where
+    T: Target + 'static,
+{
+    suite.run_with::<PackReplay<T, _>, _>(persisted, |root| {
+        let kit = T::kit(root);
+        let plans = crate::fixtures::plan_snapshots(kit.clone());
+        (kit, plans)
+    })
+}
+
 /// Register the persisted cache cases and each participating encoder.
 pub(crate) fn run_persisted(
     suite: &mut ryo_replay::Suite<impl std::io::Write>,
@@ -682,21 +708,21 @@ pub(crate) fn run_persisted(
     let persisted = Capture::manifest(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/load/persisted"),
     );
-    suite.run::<PackReplay<LoadMiss>>(&persisted)?;
-    suite.run::<PackReplay<LoadHit>>(&persisted)?;
-    suite.run::<PackReplay<FrameWrite>>(&persisted)?;
-    suite.run::<PackReplay<FrameRead>>(&persisted)?;
-    suite.run::<PackReplay<GroupKey>>(&persisted)?;
-    suite.run::<PackReplay<ProgramPayload>>(&persisted)?;
-    suite.run::<PackReplay<PreparedPlan>>(&persisted)?;
-    suite.run::<PackReplay<BytePool>>(&persisted)?;
-    suite.run::<PackReplay<SyntaxPrefix>>(&persisted)?;
-    suite.run::<PackReplay<NodeFilter>>(&persisted)?;
-    suite.run::<PackReplay<ShapePool>>(&persisted)?;
-    suite.run::<PackReplay<BoundSelection>>(&persisted)?;
-    suite.run::<PackReplay<PreparedCalls>>(&persisted)?;
-    suite.run::<PackReplay<PreparedSelect>>(&persisted)?;
-    suite.run::<PackReplay<CatalogCalls>>(&persisted)?;
-    suite.run::<PackReplay<CatalogSelect>>(&persisted)?;
+    register::<LoadMiss>(suite, &persisted)?;
+    register::<LoadHit>(suite, &persisted)?;
+    register::<FrameWrite>(suite, &persisted)?;
+    register::<FrameRead>(suite, &persisted)?;
+    register::<GroupKey>(suite, &persisted)?;
+    register::<ProgramPayload>(suite, &persisted)?;
+    register::<PreparedPlan>(suite, &persisted)?;
+    register::<BytePool>(suite, &persisted)?;
+    register::<SyntaxPrefix>(suite, &persisted)?;
+    register::<NodeFilter>(suite, &persisted)?;
+    register::<ShapePool>(suite, &persisted)?;
+    register::<BoundSelection>(suite, &persisted)?;
+    register::<PreparedCalls>(suite, &persisted)?;
+    register::<PreparedSelect>(suite, &persisted)?;
+    register::<CatalogCalls>(suite, &persisted)?;
+    register::<CatalogSelect>(suite, &persisted)?;
     Ok(())
 }

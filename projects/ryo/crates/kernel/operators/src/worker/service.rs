@@ -31,13 +31,13 @@ where
 {
     fn snapshots(self) -> impl SnapshotServicePort + Clone + Send + Sync {
         self.kit.clone().measure(
-            concat!(module_path!(), "::", stringify!(snapshots)).into(),
+            concat!(module_path!(), stringify!(::), stringify!(snapshots)).into(),
             || (self.codec)(self.kit),
         )
     }
     fn prefix(self) -> impl PrefixServicePort {
         self.kit.clone().measure(
-            concat!(module_path!(), "::", stringify!(prefix)).into(),
+            concat!(module_path!(), stringify!(::), stringify!(prefix)).into(),
             || (self.prefix)(self.kit),
         )
     }
