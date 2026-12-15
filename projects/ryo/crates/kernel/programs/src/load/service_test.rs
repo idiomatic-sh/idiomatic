@@ -41,7 +41,10 @@ use ryo_ryoql::syntax::service::{query_module_catalog_try_new, query_module_sour
 use ryo_ryoql::{ObservationName, QueryText, QueryView, RuleText};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextLookup};
-use ryo_table::table::{types::{CellKind, ColumnName, Count, ShapeColumn}, schema::Shape};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ColumnName, Count, ShapeColumn},
+};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
@@ -742,7 +745,8 @@ fn assert_shared_emit_shapes(programs: &Programs, ordinals: &[RuleOrdinal]) {
         let em = emit(programs, ord);
         let emit_node = PlanNodeId::from(u32::try_from(usize::from(em.step)).unwrap_or(u32::MAX));
         let shape = ryo_operators::prepare::service::shape(first_plan, emit_node);
-        let columns = ryo_table::table::schema::Shape::as_ref(shape)
+        let columns = shape
+            .as_ref()
             .iter()
             .map(|column| (column.name.as_ref(), column.kind))
             .collect::<Vec<_>>();
@@ -988,11 +992,9 @@ fn shared_prepared_program_preserves_observed_producer_consumer_and_split_rules(
     let cons_node =
         PlanNodeId::from(u32::try_from(usize::from(cons_emit.step)).unwrap_or(u32::MAX));
     assert_eq!(
-        ryo_table::table::schema::Shape::as_ref(ryo_operators::prepare::service::shape(
-            shared_plan,
-            cons_node
-        ))
-        .len(),
+        ryo_operators::prepare::service::shape(shared_plan, cons_node)
+            .as_ref()
+            .len(),
         2
     );
     assert!(matches!(cut(&loaded.programs, r_cons), RuleCut::FileLocal));

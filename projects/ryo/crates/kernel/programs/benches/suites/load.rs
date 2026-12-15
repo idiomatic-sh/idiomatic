@@ -149,7 +149,8 @@ fn verify_load(expected: &LoadExpected, actual: &LoadedRules, checks: &mut Oracl
         let plan = ryo_programs::load::service::plan(&actual.programs, ordinal);
         let shape =
             ryo_operators::prepare::service::shape(plan, ryo_operators::PlanNodeId::from(step));
-        let columns = ryo_table::table::schema::Shape::as_ref(shape)
+        let columns = shape
+            .as_ref()
             .iter()
             .map(|column| format!("{}={:?}", column.name.as_ref(), column.kind))
             .collect::<Vec<_>>()

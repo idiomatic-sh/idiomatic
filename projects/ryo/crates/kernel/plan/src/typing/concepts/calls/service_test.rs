@@ -103,7 +103,7 @@ fn calls_contract() {
 
 fn check(service: &impl CallsServicePort) {
     use crate::typing::service_test::{local_step, missing_input, operator_input, operator_query};
-    use ryo_table::CellKind::{File, Node};
+    use ryo_table::table::types::CellKind::{File, Node};
 
     let query = operator_query(r#"project(from=n, columns=["file"])"#);
     let (state, name, call) = operator_input(&query, &[("id", Node), ("file", File)]);

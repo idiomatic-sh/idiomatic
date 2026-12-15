@@ -51,7 +51,7 @@ fn graph_contract() {
 fn check(service: &impl GraphServicePort) {
     use crate::typing::service_test::{local_step, missing_input, operator_input, operator_query};
     use crate::typing::types::OpName;
-    use ryo_table::CellKind::{File, Node, Number, Symbol};
+    use ryo_table::table::types::CellKind::{File, Node, Number, Symbol};
 
     let axis_query =
         operator_query(r#"axis(from=n, relation="syntax-child", direction=ancestor, domain=n)"#);

@@ -11,7 +11,7 @@ use crate::lower::types::{
     MergeKeys, PreparedLogical, ProjectedColumns, RuleEmit, SharedPlanData, SplitRuleSteps,
 };
 use ryo_operators::{PlanExpression, RuleOrdinal, SelectArguments, SourceAlias, StepNumber};
-use ryo_table::table::{types::ColumnName, schema::Shape};
+use ryo_table::table::{schema::Shape, types::ColumnName};
 use ryo_tree::tree_read::types::Presence;
 
 /// The one plan interface: lower a load's packs, merge a worker's rule plans, judge one query.

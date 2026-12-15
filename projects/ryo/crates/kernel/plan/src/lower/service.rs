@@ -156,7 +156,8 @@ impl<E: LowerEnv> LowerService<E> {
         };
         for failed in &expanded.unplanned {
             if failed.role != RuleRole::Emits
-                || (skip_observing == ryo_tree::tree_read::types::Presence::Present && is_observing(failed.ordinal))
+                || (skip_observing == ryo_tree::tree_read::types::Presence::Present
+                    && is_observing(failed.ordinal))
             {
                 continue;
             }
@@ -173,7 +174,8 @@ impl<E: LowerEnv> LowerService<E> {
 
         for rule in &expanded.rules {
             if rule.role != RuleRole::Emits
-                || (skip_observing == ryo_tree::tree_read::types::Presence::Present && is_observing(rule.ordinal))
+                || (skip_observing == ryo_tree::tree_read::types::Presence::Present
+                    && is_observing(rule.ordinal))
             {
                 continue;
             }

@@ -61,7 +61,11 @@ fn interning_uses_the_injected_normalizer_and_its_recorder() {
 
     struct MarkSelect;
     impl SelectNormalizationServicePort for MarkSelect {
-        fn normalize_select(&self, select: &mut SelectArguments, shapes: &[ryo_table::table::schema::Shape]) {
+        fn normalize_select(
+            &self,
+            select: &mut SelectArguments,
+            shapes: &[ryo_table::table::schema::Shape],
+        ) {
             assert_eq!(shapes, []);
             select.sources[0].alias =
                 SourceAlias::Written(ryo_operators::AliasName::from("marked".to_owned()));

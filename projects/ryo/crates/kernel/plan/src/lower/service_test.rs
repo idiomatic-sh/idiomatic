@@ -170,10 +170,7 @@ fn lower_enters_its_points_and_exposes_logical_columns() {
         kinds: &sample_kinds(),
     });
     assert_eq!(plan.rules.len(), 2);
-    assert_ne!(
-        ryo_table::table::schema::Shape::as_ref(&plan.relations[0].shape),
-        []
-    );
+    assert_ne!(plan.relations[0].shape.as_ref(), []);
     let events = log.events();
     let [first, .., last] = events.as_slice() else {
         panic!("expected an enclosing lower call");
@@ -353,10 +350,7 @@ emit j subject \"file\" key(\"span\");";
     assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
     if let RuleCut::Split(cut) = &plan.rules[0].cut {
         assert!(!cut.crossing.is_empty());
-        assert_ne!(
-            ryo_table::table::schema::Shape::as_ref(&cut.crossing[0].shape),
-            []
-        );
+        assert_ne!(cut.crossing[0].shape.as_ref(), []);
     }
 
     let slice_q = "\

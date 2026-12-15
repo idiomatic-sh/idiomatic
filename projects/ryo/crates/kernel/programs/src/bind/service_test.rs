@@ -24,7 +24,10 @@ use ryo_plan::{
 use ryo_relations::{CatalogService, catalog::types::Relation, description::types::RelationName};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
-use ryo_table::table::{types::{CellWord, Count}, schema::ColumnNumber};
+use ryo_table::table::{
+    schema::ColumnNumber,
+    types::{CellWord, Count},
+};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 

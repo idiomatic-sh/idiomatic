@@ -1,7 +1,7 @@
 //! Internal helper types for predicate canonicalization.
 
 use ryo_operators::{ExpressionColumn, LiteralText, SourceAlias};
-use ryo_table::table::{types::Count, schema::Shape};
+use ryo_table::table::{schema::Shape, types::Count};
 
 /// Policy governing how [`ryo_operators::SourceAlias::Unwritten`] column references are handled
 /// during single-source `Select` canonicalization.
@@ -42,7 +42,10 @@ pub(super) enum ColumnScope<'a> {
     /// A column exported by a helper projection.
     Projection(
         &'a SourceAlias,
-        &'a rustc_hash::FxHashMap<ryo_table::table::types::ColumnName, ryo_table::table::types::ColumnName>,
+        &'a rustc_hash::FxHashMap<
+            ryo_table::table::types::ColumnName,
+            ryo_table::table::types::ColumnName,
+        >,
     ),
     /// Original scan columns visible to a consumer.
     Scan(
@@ -55,7 +58,12 @@ pub(super) enum ColumnScope<'a> {
 /// Substitution applied to each column in an expression.
 pub(super) enum ColumnRewrite<'a> {
     /// Map projected column names back to the base.
-    Names(&'a rustc_hash::FxHashMap<ryo_table::table::types::ColumnName, ryo_table::table::types::ColumnName>),
+    Names(
+        &'a rustc_hash::FxHashMap<
+            ryo_table::table::types::ColumnName,
+            ryo_table::table::types::ColumnName,
+        >,
+    ),
     /// Rename a single source while preserving literal fallbacks.
     Single(&'a SourceAlias, &'a SourceAlias, UnwrittenMode<'a>),
     /// Rename distinct explicit sources in a join.

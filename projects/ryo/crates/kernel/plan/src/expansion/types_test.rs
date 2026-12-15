@@ -83,7 +83,9 @@ fn steps_round_trips_inner_and_exposes_fallbacks() {
         "out-of-range step should return empty base slice"
     );
     assert!(
-        ryo_table::table::schema::Shape::as_ref(shape(&steps, StepNumber::from(99_usize))).is_empty(),
+        shape(&steps, StepNumber::from(99_usize))
+            .as_ref()
+            .is_empty(),
         "out-of-range step should fall back to empty shape"
     );
     assert!(

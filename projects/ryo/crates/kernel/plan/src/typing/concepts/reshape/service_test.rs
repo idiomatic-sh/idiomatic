@@ -61,7 +61,7 @@ fn reshape_contract() {
 
 fn check(service: &impl ReshapeServicePort) {
     use crate::typing::service_test::{local_step, missing_input, operator_input, operator_query};
-    use ryo_table::CellKind::{File, Node, Span};
+    use ryo_table::table::types::CellKind::{File, Node, Span};
 
     let query = operator_query(r#"project(from=n, columns=["span","file"])"#);
     let (state, name, call) =

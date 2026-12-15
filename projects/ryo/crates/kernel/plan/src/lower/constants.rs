@@ -1,6 +1,6 @@
 //! Constants and instrumentation identities owned by plan lowering.
 
-use ryo_table::table::types::{NameText};
+use ryo_table::table::types::NameText;
 
 /// Path separator passed to `CaptureArguments` when none is written in a query.
 pub(crate) const CAPTURE_SEPARATOR: &str = "/";
@@ -116,8 +116,7 @@ pub(crate) const PLACES_COLUMNS: &[NameText<'static>] = &[
 ];
 
 /// Native column names of `Edges` tree readings in native column order.
-pub(crate) const EDGES_COLUMNS: &[NameText<'static>] =
-    &[NameText("parent"), NameText("child")];
+pub(crate) const EDGES_COLUMNS: &[NameText<'static>] = &[NameText("parent"), NameText("child")];
 
 /// Native column names of `TokenLinks` tree readings in native column order.
 pub(crate) const TOKEN_LINKS_COLUMNS: &[NameText<'static>] = &[

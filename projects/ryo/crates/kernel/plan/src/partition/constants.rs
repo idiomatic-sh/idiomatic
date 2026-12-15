@@ -1,6 +1,6 @@
 //! Column names owned by rule partitioning.
 
-use ryo_table::table::types::{NameText};
+use ryo_table::table::types::NameText;
 
 /// Canonical relation name of the file inventory relation (`filesystem.file`).
 pub(crate) const FILE_INVENTORY_NAME: &str = "filesystem.file";

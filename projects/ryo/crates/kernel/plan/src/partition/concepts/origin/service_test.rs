@@ -20,7 +20,10 @@ use ryo_operators::{
     SelectSource, SelectedColumns, SourceAlias, StepNumber,
 };
 use ryo_relations::CatalogService;
-use ryo_table::table::{types::{CellKind, ColumnName, ShapeColumn}, schema::{ColumnNumber, Shape}};
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{CellKind, ColumnName, ShapeColumn},
+};
 
 #[test]
 fn node_origin_and_axis_orientation_classify_directions_and_demands() {
@@ -101,7 +104,7 @@ emit desc subject \"file\" key(\"span\");";
         .iter()
         .find(|cross| {
             matches!(
-                ryo_table::table::schema::Shape::as_ref(&cross.shape),
+                cross.shape.as_ref(),
                 [first, second, ..]
                     if first.name.as_ref() == "parent" && second.name.as_ref() == "child"
             )

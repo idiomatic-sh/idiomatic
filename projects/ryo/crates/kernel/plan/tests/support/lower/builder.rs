@@ -211,13 +211,15 @@ pub(crate) fn verify_widening(
         ryo_operators::KernelsService::new(
             &ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             ryo_operators::CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            ryo_symbols::factory::new(Off),
             Off,
         ),
+        ryo_symbols::factory::new(Off),
         Off,
     );
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &ryo_symbols::FrozenDictionary::default(),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
+        &ryo_symbols::lookup::types::FrozenDictionary::default(),
     );
     let mut found = Vec::new();
     if let Ok(prepared) = prepare.prepare(&program, &[], &mut dict) {
@@ -227,7 +229,8 @@ pub(crate) fn verify_widening(
                 && scan.sources.len() == 1
                 && matches!(scan.condition, RowCondition::Tested(_))
             {
-                let names = ryo_table::table::schema::Shape::as_ref(shape(&prepared, id))
+                let names = shape(&prepared, id)
+                    .as_ref()
                     .iter()
                     .map(|column| column.name.as_ref())
                     .collect::<Vec<_>>()

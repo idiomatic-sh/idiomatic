@@ -105,7 +105,8 @@ fn check(service: &impl MergeServicePort) {
     };
     let authored = expanded.steps.as_ref().calls.clone();
     let mut shared = SharedPlanData::default();
-    let keys = crate::lower::types::MergeKeys(vec![Some(ryo_table::table::types::NameText::from("id"))]);
+    let keys =
+        crate::lower::types::MergeKeys(vec![Some(ryo_table::table::types::NameText::from("id"))]);
     assert_eq!(
         service.normalize_pack(&mut expanded.steps, &plan, &mut shared),
         keys

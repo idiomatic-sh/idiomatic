@@ -85,7 +85,7 @@ impl Passes for InspectingPasses {
             RuleEmit::Unwritten => StepNumber::from(0_usize),
         };
         let is_emitted = matches!(emitted(steps, emit_step), Presence::Present);
-        let has_shape = !ryo_table::table::schema::Shape::as_ref(shape(steps, emit_step)).is_empty();
+        let has_shape = !shape(steps, emit_step).as_ref().is_empty();
         let reader_count = readers(steps, emit_step).len();
         let mut guard = self.snapshot.lock().expect("lock");
         *guard = Some(PassSnapshot {

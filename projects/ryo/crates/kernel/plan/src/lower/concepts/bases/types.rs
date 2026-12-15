@@ -5,7 +5,10 @@ use ryo_operators::{
     RuleOrdinal, StepScope, SubjectScope, TreeForm,
 };
 use ryo_relations::catalog::types::{NameRef, Relation, TreeReading};
-use ryo_table::table::{schema::{ColumnNumber, Shape}, types::Count};
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::Count,
+};
 
 /// Catalog metadata needed to resolve a catalog base relation into a logical input.
 pub(crate) struct CatalogBaseInfo {

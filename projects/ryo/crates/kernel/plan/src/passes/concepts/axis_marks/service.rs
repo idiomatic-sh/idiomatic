@@ -127,7 +127,8 @@ fn find_narrow_axis_domain(
     {
         return None;
     }
-    let other_has_node_id = ryo_table::table::schema::Shape::as_ref(shape(steps, other.step))
+    let other_has_node_id = shape(steps, other.step)
+        .as_ref()
         .iter()
         .any(|col| col.name.as_ref() == ARG_ID && col.kind == CellKind::Node);
     if !other_has_node_id {

@@ -19,7 +19,7 @@ use ryo_operators::{
     RowCondition, RuleOrdinal, SelectedColumns, WholeNumber,
 };
 use ryo_ryoql::ParameterType;
-use ryo_table::table::{types::Count, schema::Shape};
+use ryo_table::table::{schema::Shape, types::Count};
 
 /// Intern literals and normalize select aliases for a batch of steps.
 #[derive(Debug)]

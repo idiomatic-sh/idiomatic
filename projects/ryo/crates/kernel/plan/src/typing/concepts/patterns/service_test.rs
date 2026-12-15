@@ -64,7 +64,7 @@ fn patterns_contract() {
 
 fn check(service: &impl PatternsServicePort) {
     use crate::typing::service_test::{local_step, missing_input, operator_input, operator_query};
-    use ryo_table::CellKind::{File, Span, Symbol};
+    use ryo_table::table::types::CellKind::{File, Span, Symbol};
 
     let replace_query = operator_query(
         r#"replace(from=n, text="text", pattern="a", replacement="b", output="out")"#,

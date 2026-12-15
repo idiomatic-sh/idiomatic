@@ -154,7 +154,8 @@ impl<I: Instruments> PackOutputs<I> {
                 .get(usize::from(emit_step))
                 .unwrap_or(&inner.empty_shape);
             let subject_str = program.emit.subject.as_ref();
-            let subject_column = ryo_table::table::schema::Shape::as_ref(emit_shape)
+            let subject_column = emit_shape
+                .as_ref()
                 .iter()
                 .position(|col| col.name.as_ref() == subject_str)
                 .map_or_else(
