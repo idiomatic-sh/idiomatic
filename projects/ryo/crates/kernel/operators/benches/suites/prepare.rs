@@ -7,12 +7,13 @@ use instrumentation::{Instruments, Off};
 use ops::StopDepsSnapshot::{None, One};
 use ops::prepare::service as plan;
 use ryo_operators as ops;
+use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort as _;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
-    CompareService, Demand, FunctionItems, KernelPrepare as _, KernelsService, LogicalNode,
-    NodeTable, OperatorCall, OperatorCatalogService, OperatorFault, OperatorItems, OperatorName,
-    PartitionSubgraphSnapshot, PlanInput, PlanInputList, PlanNodeId, Prepare as _, PrepareService,
-    PreparedProgram, PreparedSnapshot, ProjectArguments, SnapshotServicePort, StepScope,
+    CompareService, Demand, FunctionItems, KernelsService, LogicalNode, NodeTable, OperatorCall,
+    OperatorCatalogService, OperatorFault, OperatorItems, OperatorName, PartitionSubgraphSnapshot,
+    PlanInput, PlanInputList, PlanNodeId, Prepare as _, PrepareService, PreparedProgram,
+    PreparedSnapshot, ProjectArguments, SnapshotServicePort, StepScope,
 };
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::Relation;

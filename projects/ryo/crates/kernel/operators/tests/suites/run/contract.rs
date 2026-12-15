@@ -5,11 +5,9 @@ use crate::projection::{ProjectionKit, SELECT};
 use crate::tables::TestTable;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
-use ops::{
-    CompareServicePort as _, Function, KernelPrepare as _, OperatorCatalog as _, Prepare as _,
-    Stops as _,
-};
+use ops::{CompareServicePort as _, Function, OperatorCatalog as _, Prepare as _, Stops as _};
 use ryo_operators as ops;
+use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort as _;
 use ryo_operators::operator_catalog::types::SelectedRecipe;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{

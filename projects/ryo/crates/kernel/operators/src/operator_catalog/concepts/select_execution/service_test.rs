@@ -7,7 +7,7 @@ use crate::compare::types::{
     Comparator, ExpressionColumn, LiteralWord, Membership, PlanExpression, RowComparison, Scalar,
     SourceAlias, SymbolSet,
 };
-use crate::kernels::concepts::binding::interface::KernelPrepare as _;
+use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::service::KernelsService;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};

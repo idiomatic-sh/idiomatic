@@ -8,10 +8,11 @@ use crate::{builder, fixtures};
 use ops::prepare::service as plan;
 use ryo_operators as ops;
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     FileBuffers, FunctionItems, LogicalNode, NativeExtent, NodeTable, OperatorFault, PlanInput,
-    PlanInputList, PrefixPassInput, Prepare as _, PrepareService, PreparedRestoreFault, Run,
-    RunService, SnapshotServicePort, StepScope, StopsService, TreeForm, TreeInput,
+    PlanInputList, PrefixPassInput, Prepare as _, PrepareService, PreparedRestoreFault,
+    SnapshotServicePort, StepScope, StopsService, TreeForm, TreeInput,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
@@ -93,7 +94,7 @@ where
     let worker = FileBuffers::from(Store::<false>::default());
     let text_policy = input.text_policy();
     Ok(Work {
-        driver: RunService::new(
+        driver: ryo_operators::run::factory::new::<Store, Store, _, _, _>(
             kernels,
             StopsService::new(FunctionItems::all(), prefix, kit.clone()),
             kit,
@@ -131,7 +132,7 @@ pub(super) fn activate_prefix(
         impl PrefixServicePort,
     >,
 ) {
-    let scan = <_ as Run<Store>>::prefix(&work.driver);
+    let scan = <_ as RunServicePort<Store>>::prefix(&work.driver);
     scan.begin_active_selection(&mut work.worker);
     scan.activate_root(&mut work.worker, &work.plan, work.node);
     scan.execute_active_pass(
@@ -278,7 +279,7 @@ impl<
         let file_tree = (file, prefix);
         let mut work =
             compile_prefix(file_tree, dictionaries, &input, observer).map_err(fixtures::err)?;
-        let scan = <_ as Run<Store>>::prefix(&work.driver);
+        let scan = <_ as RunServicePort<Store>>::prefix(&work.driver);
         if matches!(input.query, SyntaxQuery::Single { .. }) {
             if scan.has_matchers(&work.plan) != Presence::Present
                 || scan.compiled_matcher_count(&work.plan) != 1_usize.into()
@@ -320,7 +321,7 @@ impl<
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let scan = <_ as Run<Store>>::prefix(&state.driver);
+        let scan = <_ as RunServicePort<Store>>::prefix(&state.driver);
         scan.try_materialize(
             &state.plan,
             state.node,

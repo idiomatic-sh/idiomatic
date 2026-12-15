@@ -15,9 +15,8 @@ pub use compare::types::{
     PlanExpression, PlanNumber, PredicateOutcome, RegexReason, RowComparison, SharedExpression,
     SourceAlias, WholeNumber,
 };
-pub use kernels::interface::{KernelPrepare, Kernels};
 pub use kernels::service::KernelsService;
-pub use kernels::types::{KernelRun, PreparedStep, Swapped};
+pub use kernels::types::{KernelRun, PreparedStep};
 pub use operands::types::{
     AsOfBound, CaptureSeparator, CapturedText, ConstantRow, CountMark, CountedRows, Direction,
     EdgeKeys, ExistsMark, ExtendedValue, OptionalColumn, OrderComparison, OrderKind, OutputColumn,
@@ -79,8 +78,7 @@ pub use prepare::types::{
     RuleOrdinal, StepScope, StepSummary, StepTest, SubjectScope, TreeForm, TreeInput,
 };
 pub use run::concepts::resources::service::{bytes, capture_path};
-pub use run::interface::{PlanInputs, RenderRows, Resources, Run};
-pub use run::service::RunService;
+pub use run::interface::{PlanInputs, RenderRows, Resources};
 #[cfg(test)]
 use run::service_test::{
     test_admission, test_dispatch, test_feeds, test_observed, test_operations, test_probes,
@@ -103,6 +101,7 @@ pub mod compare;
 pub mod completeness;
 pub mod factory;
 /// Bind and execute operator kernels.
+pub mod kernel_prepare;
 pub mod kernels;
 /// Bind scalar cell matching to one worker file.
 pub mod match_binding;

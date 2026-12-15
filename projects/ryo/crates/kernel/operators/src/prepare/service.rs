@@ -1,7 +1,7 @@
 //! Assemble logical graphs and read the immutable results of binding.
 use super::concepts::demands::service as demands_service;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
-use crate::kernels::concepts::binding::interface::KernelPrepare;
+use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep};
 use crate::operator_catalog::collections::operators::interface::OperatorShape;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
@@ -378,7 +378,9 @@ pub struct PrepareService<K, I, Words, C> {
     /// Observer supplied by the composition root.
     instruments: I,
 }
-impl<K: KernelPrepare, I, Words, C> OperatorShape<OperatorCall> for PrepareService<K, I, Words, C> {
+impl<K: KernelPrepareServicePort, I, Words, C> OperatorShape<OperatorCall>
+    for PrepareService<K, I, Words, C>
+{
     fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         self.kernels.shape_of(call, inputs)
     }
@@ -392,8 +394,12 @@ impl<K, I: Instruments, Words, C> ObservationServicePort for PrepareService<K, I
     }
 }
 
-impl<K: KernelPrepare, I: Instruments, Words: InternServicePort, C: CatalogServicePort + Sync>
-    PrepareService<K, I, Words, C>
+impl<
+    K: KernelPrepareServicePort,
+    I: Instruments,
+    Words: InternServicePort,
+    C: CatalogServicePort + Sync,
+> PrepareService<K, I, Words, C>
 {
     /// Install one kernel owner for both schema derivation and recipe binding.
     pub fn new(kernels: K, dictionaries: Words, catalog: C, instruments: I) -> Self {
@@ -480,8 +486,12 @@ impl<K: KernelPrepare, I: Instruments, Words: InternServicePort, C: CatalogServi
         Ok(faults)
     }
 }
-impl<K: KernelPrepare, I: Instruments, Words: InternServicePort, C: CatalogServicePort + Sync>
-    Prepare for PrepareService<K, I, Words, C>
+impl<
+    K: KernelPrepareServicePort,
+    I: Instruments,
+    Words: InternServicePort,
+    C: CatalogServicePort + Sync,
+> Prepare for PrepareService<K, I, Words, C>
 {
     fn prepare(
         &self,

@@ -4,13 +4,13 @@ use super::super::worker::test;
 use crate::compare::service as compare;
 use crate::compare::service::CompareService;
 use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::run::interface::RunServicePort as _;
 use crate::test_tables::TestTable;
 use crate::{
     AxisArguments, CompareServicePort as _, CountMark, Direction, ExistsMark, ExpressionColumn,
     Function, FunctionCall, FunctionItems, NodeTable, OperatorCall, OperatorFault, PlanConstant,
     PlanExpression, PlanInput, PredicateOutcome, ProbeMark, ReplaceArguments, Resources as _,
-    RowCondition, Run as _, SelectArguments, SelectSource, SelectedColumns, SourceAlias,
-    test_worker,
+    RowCondition, SelectArguments, SelectSource, SelectedColumns, SourceAlias, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

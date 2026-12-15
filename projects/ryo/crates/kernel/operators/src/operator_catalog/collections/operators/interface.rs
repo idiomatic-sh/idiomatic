@@ -13,20 +13,20 @@ use ryo_table::table::schema::Shape;
 /// preparation to another kernel.
 ///
 /// ```compile_fail,E0046
-/// # use ryo_operators::{KernelPrepare, Kernels, OperatorFault, PlanNodeId, PreparedProgram, PreparedStep};
+/// # use ryo_operators::{KernelPrepareServicePort, KernelsServicePort, OperatorFault, PlanNodeId, PreparedProgram, PreparedStep};
 /// # #[derive(Clone)]
 /// # struct MissingKernel<K>(K);
-/// # impl<K: KernelPrepare> ryo_operators::OperatorShape<ryo_operators::OperatorCall> for MissingKernel<K> {
+/// # impl<K: KernelPrepareServicePort> ryo_operators::OperatorShape<ryo_operators::OperatorCall> for MissingKernel<K> {
 /// #     fn shape_of(&self, call: &ryo_operators::OperatorCall, shapes: &[&ryo_table::table::schema::Shape]) -> Result<ryo_table::table::schema::Shape, OperatorFault> { self.0.shape_of(call,shapes) }
 /// # }
-/// # impl<K: KernelPrepare> KernelPrepare for MissingKernel<K> {
+/// # impl<K: KernelPrepareServicePort> KernelPrepareServicePort for MissingKernel<K> {
 /// #     fn prepare(&self, p: &PreparedProgram, n: PlanNodeId, shapes: &[&ryo_table::table::schema::Shape],
 /// #         kinds: &[ryo_table::table::types::CellWord], words: &mut ryo_symbols::intern::types::Dictionary)
 /// #         -> Result<PreparedStep, OperatorFault> {
 /// #         self.0.prepare(p, n, shapes, kinds, words)
 /// #     }
 /// # }
-/// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort, K: KernelPrepare> Kernels<S> for MissingKernel<K> {}
+/// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort, K: KernelPrepareServicePort> KernelsServicePort<S> for MissingKernel<K> {}
 /// ```
 ///
 /// The preparation port requires a recipe even for an operator that never sees input rows.
@@ -37,7 +37,7 @@ use ryo_table::table::schema::Shape;
 /// # impl ryo_operators::OperatorShape<ryo_operators::OperatorCall> for MissingRecipe {
 /// #     fn shape_of(&self, _: &ryo_operators::OperatorCall, _: &[&ryo_table::table::schema::Shape]) -> Result<ryo_table::table::schema::Shape, ryo_operators::OperatorFault> { todo!() }
 /// # }
-/// impl ryo_operators::KernelPrepare for MissingRecipe {}
+/// impl ryo_operators::kernel_prepare::interface::KernelPrepareServicePort for MissingRecipe {}
 /// ```
 ///
 /// A stored row view must expose its cells. Reporting its dimensions alone leaves a method missing.

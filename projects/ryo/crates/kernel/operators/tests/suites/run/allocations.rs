@@ -337,7 +337,7 @@ fn build_declared_work<'plan>(
     .expect("declared allocation graph prepares cleanly");
     let tree = builder::empty_tree();
     Work {
-        driver: RunService::new(
+        driver: ryo_operators::run::factory::new::<Store, Store, _, _, _>(
             kernels,
             StopsService::new(FunctionItems::all(), builder::prefix(Off, &tree), Off),
             Off,

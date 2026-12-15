@@ -64,11 +64,11 @@ pub(crate) enum FunctionKind {
 ///
 /// ```compile_fail,E0271
 /// use instrumentation::Off;
-/// use ryo_operators::{FunctionItems, KernelPrepare, RunService, ScalarFamily, StopsService};
+/// use ryo_operators::{FunctionItems, KernelPrepareServicePort, ScalarFamily, StopsService};
 /// struct OtherSelection;
-/// fn mismatched<K: KernelPrepare + ScalarFamily<Selection = OtherSelection>>(kernels: K,prefix:impl ryo_operators::prefix::interface::PrefixServicePort) {
+/// fn mismatched<K: KernelPrepareServicePort + ScalarFamily<Selection = OtherSelection>>(kernels: K,prefix:impl ryo_operators::prefix::interface::PrefixServicePort) {
 ///     let stops = StopsService::new(FunctionItems::all(),prefix, Off);
-///     let _ = RunService::new(kernels, stops, Off);
+///     let _ = ryo_operators::run::factory::new::<Store,Store,_,_,_>(kernels, stops, Off);
 /// }
 /// ```
 pub trait ScalarFamily {

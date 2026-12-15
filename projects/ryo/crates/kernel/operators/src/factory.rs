@@ -13,12 +13,12 @@ use crate::compare::concepts::{glob_matching, glob_pattern};
 use crate::compare::schema::ScalarCell;
 use crate::compare::service::CompareService;
 use crate::compare::types::Scalar;
+use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::axis::interface::AxisServicePort;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::band::interface::BandServicePort;
 use crate::kernels::concepts::band::schema::PairContext;
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
-use crate::kernels::concepts::binding::interface::KernelPrepare;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
@@ -47,7 +47,7 @@ use crate::run::concepts::{
     prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
     prefix_union,
 };
-use crate::run::interface::{PlanInputs, Resources, Run};
+use crate::run::interface::{PlanInputs, Resources, RunServicePort};
 use crate::scalar_match::interface::ScalarMatchServicePort;
 use crate::worker::interface::WorkerServicePort;
 use instrumentation::Instruments;
@@ -255,7 +255,7 @@ impl<Owner: ObservationServicePort + EvaluationBindingServicePort> SelectionBind
 impl<O> ExecutionBindingServicePort for O
 where
     O: ObservationServicePort
-        + KernelPrepare
+        + KernelPrepareServicePort
         + UnaryBindingServicePort
         + PairedBindingServicePort
         + SelectionBindingServicePort,
@@ -266,7 +266,7 @@ where
     ) -> impl KernelExecutionServicePort<'scope, 'r, Store = Store> + 'scope
     where
         Store: Tables + 'r,
-        D: Run<Store>,
+        D: RunServicePort<Store>,
         P: PlanInputs<Store>,
         R: Resources,
     {

@@ -3,6 +3,7 @@ use crate::prepare::concepts::stop_meta::service::has_stop_flag;
 use crate::prepare::constants::{STOP_FLAG_FILE, STOP_FLAG_KIND};
 use crate::prepare::types::{StopDeps, StopFlags, TreeForm};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
+use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::types::TableHandle;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
@@ -471,7 +472,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     .unwrap();
 
     // Install an empty table into producer node 0 (simulating an empty first worklist seed).
-    work.driver.install(
+    crate::run::concepts::evaluate::factory::new(Off).install(
         &mut work.worker,
         0.into(),
         NodeTable::Materialized(TableHandle::Owned(empty_seed)),
@@ -484,7 +485,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     );
 
     // Overwrite producer node 0 with a non-empty table without clearing `known` manually.
-    work.driver.install(
+    crate::run::concepts::evaluate::factory::new(Off).install(
         &mut work.worker,
         0.into(),
         NodeTable::Materialized(TableHandle::Owned(populated_seed)),

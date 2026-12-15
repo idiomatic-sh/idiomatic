@@ -20,8 +20,8 @@ use ryo_table::table::types::CellWord;
 ///
 /// ```compile_fail,E0061
 /// use instrumentation::Off;
-/// use ryo_operators::{KernelPrepare, OperatorItems, PrepareService};
-/// fn mismatched<K: KernelPrepare>(kernel: K) {
+/// use ryo_operators::{KernelPrepareServicePort, OperatorItems, PrepareService};
+/// fn mismatched<K: KernelPrepareServicePort>(kernel: K) {
 ///     let _ = PrepareService::<K, Off, _>::new(OperatorItems::all(), kernel, ryo_symbols::factory::new(Off), Off);
 /// }
 /// ```

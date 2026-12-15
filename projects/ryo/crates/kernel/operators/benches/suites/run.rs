@@ -9,12 +9,13 @@ use op::OperatorCatalog as _;
 use ryo_operators as op;
 use ryo_operators as ops;
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::run::interface::RunServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     CountMark, ExpressionPair, FileBuffers, FunctionItems, NativeExtent, NodeTable, OperatorCall,
     OperatorCatalogService, OperatorFault, OperatorItems, OperatorName, PlanConstant,
-    PlanExpression, PlanInput, ProbeMark, RowCondition, Run as _, RunService, SelectArguments,
-    SelectedColumns, SourceAlias, StopsService, TreeForm, TreeInput,
+    PlanExpression, PlanInput, ProbeMark, RowCondition, SelectArguments, SelectedColumns,
+    SourceAlias, StopsService, TreeForm, TreeInput,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
@@ -55,10 +56,14 @@ pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
         })
         .bench_local_refs(|inputs| {
             for (items, stop_policy) in inputs.drain(..) {
-                drop(std::hint::black_box(RunService::new(
-                    items,
-                    stop_policy,
-                    Off,
+                drop(std::hint::black_box(ryo_operators::run::factory::new::<
+                    Store,
+                    Store,
+                    _,
+                    _,
+                    _,
+                >(
+                    items, stop_policy, Off
                 )));
             }
         });

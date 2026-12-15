@@ -1,12 +1,13 @@
 //! Compare native join answers and actual source reads on the original four-element file.
 #![cfg(test)]
+use crate::run::interface::RunServicePort as _;
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
     Comparator, ExpressionPair, NativeExtent, NodeTable, OperatorCall, OperatorFault,
-    PlanExpression, PlanInput, RowComparison, RowCondition, Run as _, SelectedColumns, TreeForm,
-    TreeInput, test_probes, test_streams, test_worker,
+    PlanExpression, PlanInput, RowComparison, RowCondition, SelectedColumns, TreeForm, TreeInput,
+    test_probes, test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_operators::prefix::interface::PrefixServicePort;

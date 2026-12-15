@@ -7,12 +7,13 @@ use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_operators as op;
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     AntijoinArguments, AxisArguments, CaptureArguments, CaptureSeparator, Comparator, CountMark,
     Direction, ExistsMark, FileBuffers, FunctionItems, LogicalNode, NativeExtent, NodeTable,
     OperatorCall, OperatorFault, OperatorName, PlanInput, PlanInputList, Prepare, PrepareService,
-    ProbeMark, Resources, RowCondition, Run, RunService, SelectArguments, SelectedColumns,
-    SharedExpression, SharedItems, SourceAlias, StepScope, StopsService,
+    ProbeMark, Resources, RowCondition, SelectArguments, SelectedColumns, SharedExpression,
+    SharedItems, SourceAlias, StepScope, StopsService,
 };
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -238,7 +239,7 @@ impl SelectGraph {
         let (file_tree, prefix) = file_tree;
         let stops = StopsService::new(FunctionItems::all(), prefix, kit.clone());
         let prepared = Work {
-            driver: RunService::new(kernels, stops, kit),
+            driver: ryo_operators::run::factory::new::<Store, Store, _, _, _>(kernels, stops, kit),
             plan,
             worker: FileBuffers::from(Store::<false>::default()),
             input: Inputs {
@@ -822,7 +823,7 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
     );
     drop(check);
     op::run::service::ended(&mut work.worker);
-    let wrapped = RunService::new(
+    let wrapped = ryo_operators::run::factory::new::<Store, Store, _, _, _>(
         DirectKernel(builder::kernels(ryo_symbols::factory::new(Off), Off)),
         StopsService::new(
             FunctionItems::all(),
@@ -832,7 +833,7 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
         Off,
     );
     fixtures::checked(
-        Run::run(
+        RunServicePort::run(
             &wrapped,
             &work.plan,
             work.node,

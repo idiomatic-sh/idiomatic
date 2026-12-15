@@ -7,17 +7,20 @@ use op::PlanInput::Node;
 use op::Prepare as _;
 use op::prepare::service as plan;
 use ryo_operators as op;
+use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::kernels::types::{KernelRun, PreparedStep};
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::stops::interface::Stops;
 use ryo_operators::{
     AntijoinArguments, Comparator, CompareService, CountMark, ExpressionColumn, ExpressionPair,
-    FileBuffers, FunctionItems, KernelPrepare, Kernels, KernelsService, LogicalNode, NativeExtent,
-    NodeTable, OperatorCall, OperatorCatalogService, OperatorFault, OperatorItems, OperatorShape,
-    OrderArguments, PlanExpression, PlanInput, PlanInputList, PlanInputs, PlanNodeId, PlanNumber,
-    PrepareService, PreparedProgram, ProbeMark, ProjectArguments, Resources, RowComparison,
-    RowCondition, RunService, ScalarBindingsServicePort as _, ScalarFamily, SelectArguments,
-    SelectItem, SelectedColumns, SourceAlias, StepScope, StopsService, UnionArguments, WholeNumber,
+    FileBuffers, FunctionItems, KernelsService, LogicalNode, NativeExtent, NodeTable, OperatorCall,
+    OperatorCatalogService, OperatorFault, OperatorItems, OperatorShape, OrderArguments,
+    PlanExpression, PlanInput, PlanInputList, PlanInputs, PlanNodeId, PlanNumber, PrepareService,
+    PreparedProgram, ProbeMark, ProjectArguments, Resources, RowComparison, RowCondition,
+    ScalarBindingsServicePort as _, ScalarFamily, SelectArguments, SelectItem, SelectedColumns,
+    SourceAlias, StepScope, StopsService, UnionArguments, WholeNumber,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
@@ -703,7 +706,11 @@ where
     .prepare(&graph, &[], &mut dictionary)
     .map_err(err)?;
     Ok(Work {
-        driver: RunService::new(kernels, stop_policy, kit),
+        driver: ryo_operators::run::factory::new::<Store, Store, _, _, _>(
+            kernels,
+            stop_policy,
+            kit,
+        ),
         plan,
         worker: FileBuffers::from(Store::<false>::default()),
         input: Inputs {
@@ -735,10 +742,10 @@ impl<Owner: ?Sized> Counterexample<Owner> for Oracle {
     }
 }
 
-/// Pass-through wrapper exercising the `Kernels::kernel` trait boundary directly in benches.
+/// Pass-through wrapper exercising the `KernelsServicePort::kernel` trait boundary directly in benches.
 #[derive(Clone, Debug)]
 pub(crate) struct DirectKernel<K>(pub(crate) K);
-impl<K: KernelPrepare> OperatorShape<OperatorCall> for DirectKernel<K> {
+impl<K: KernelPrepareServicePort> OperatorShape<OperatorCall> for DirectKernel<K> {
     fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         self.0.shape_of(call, inputs)
     }
@@ -746,7 +753,7 @@ impl<K: KernelPrepare> OperatorShape<OperatorCall> for DirectKernel<K> {
 impl<K: ScalarFamily> ScalarFamily for DirectKernel<K> {
     type Selection = K::Selection;
 }
-impl<K: KernelPrepare> KernelPrepare for DirectKernel<K> {
+impl<K: KernelPrepareServicePort> KernelPrepareServicePort for DirectKernel<K> {
     fn prepare(
         &self,
         program: &PreparedProgram,
@@ -758,16 +765,16 @@ impl<K: KernelPrepare> KernelPrepare for DirectKernel<K> {
         self.0.prepare(program, node, inputs, kind_words, symbols)
     }
 }
-impl<S: WorkerTablesServicePort, K: Kernels<S>> Kernels<S> for DirectKernel<K> {
-    fn kernel<N, T, M, P, R>(
+impl<S: WorkerTablesServicePort, K: KernelsServicePort<S>> KernelsServicePort<S>
+    for DirectKernel<K>
+{
+    fn kernel<D, P, R>(
         &self,
         step: &PreparedStep,
-        run: &mut KernelRun<'_, RunService<N, T, M>, S, P, R>,
+        run: &mut KernelRun<'_, D, S, P, R>,
     ) -> Result<(), OperatorFault>
     where
-        N: Kernels<S>,
-        T: Stops<S>,
-        M: Instruments,
+        D: RunServicePort<S>,
         P: PlanInputs<S>,
         R: Resources,
     {
