@@ -86,7 +86,10 @@ pub(crate) struct RunSettings {
 impl RunSettings {
     /// Derives composition settings from the process `edge` and `--memory-budget`.
     #[must_use = "pass RunSettings into query run composition"]
-    pub(crate) fn from_edge<I, R>(edge: &crate::edge::Edge<I, R>, memory: MemoryBudget) -> Self {
+    pub(crate) fn from_edge<I, R, Words>(
+        edge: &crate::edge::Edge<I, R, Words>,
+        memory: MemoryBudget,
+    ) -> Self {
         Self {
             start: edge.start.clone(),
             skipped: edge.skipped.clone(),
@@ -685,15 +688,12 @@ where
     let kit = registered.kit.clone();
     let named = collect_named_declarations(&registered.languages.0)
         .map_err(|reason| RowsError::Query { reason })?;
-    let ProbedMemory {
-        shared: shared_memory,
-        budget: captured_budget,
-    } = build_memory(settings.memory, kit.clone())?;
+    let memory = build_memory(settings.memory, kit.clone())?;
     let resident_budget =
-        ryo_query::factory::new((shared_memory.clone(), captured_budget, kit.clone())).budget();
+        ryo_query::factory::new((memory.shared.clone(), memory.budget, kit.clone())).budget();
     let fixed_memory = FixedBudgetMemory {
-        inner: shared_memory,
-        captured: captured_budget,
+        inner: memory.shared,
+        captured: memory.budget,
     };
 
     let languages = registered.languages.clone();
