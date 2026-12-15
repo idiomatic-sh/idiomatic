@@ -1,6 +1,7 @@
 //! Original query spelling examples through the destination implementation.
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem as _};
-use crate::compare::service_test::{self, ScalarCase};
+use crate::FunctionItems;
+use crate::cases::ScalarCase;
 use crate::compare::types::Function;
 use crate::compare::types::MadeText;
 use instrumentation::recording::Recorder;
@@ -52,8 +53,9 @@ fn domain_functions_service_test_succeeds() {
 #[test]
 fn function_contract() {
     let kit = Recorder::default();
-    service_test::check_function(
+    crate::cases::check_function(
         &super::factory::new(kit.clone()),
+        &crate::compare::factory::new(FunctionItems::all(), kit.clone()),
         &kit,
         Function::Snake,
         &ScalarCase::Text {

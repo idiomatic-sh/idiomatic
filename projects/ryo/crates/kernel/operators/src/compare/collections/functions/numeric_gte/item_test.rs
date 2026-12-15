@@ -1,7 +1,7 @@
 //! Historical scalar inputs retained against the selected build-139 executor.
 use super::super::interface::{FunctionInput, FunctionsItem as _};
+use crate::cases::ScalarCase;
 use crate::compare::service as compare;
-use crate::compare::service_test::{self, ScalarCase};
 use crate::compare::types::MadeText;
 use crate::{
     FunctionItems, compare::interface::CompareServicePort as _, compare::types::Function,
@@ -75,8 +75,9 @@ fn function_contract() {
         Err(crate::operator_catalog::errors::OperatorFault::WrongBinding)
     ));
     assert_eq!(output.0, b"unchanged");
-    service_test::check_function(
+    crate::cases::check_function(
         &item,
+        &crate::compare::factory::new(FunctionItems::all(), kit.clone()),
         &kit,
         Function::NumericGreaterOrEqual,
         &ScalarCase::Predicate {

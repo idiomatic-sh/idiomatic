@@ -5,7 +5,7 @@ use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServiceP
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::schema::ScalarCell;
-use crate::compare::service::{read_row_cell, spelling_id, verdict};
+use crate::compare::service;
 use crate::compare::types::Membership;
 use crate::compare::types::{AnswerBank, Function, PredicateOutcome, Scalar};
 use crate::operator_catalog::errors::InvalidPatternFault;
@@ -99,24 +99,25 @@ impl<B: ScalarDispatchServicePort + EvaluationBindingServicePort> PureComparison
         C: ColumnRead,
     {
         Ok(match term {
-            Scalar::Column(source, column, kind) => {
-                ScalarCell(*kind, read_row_cell(columns, rows, *source, *column)?)
-            }
+            Scalar::Column(source, column, kind) => ScalarCell(
+                *kind,
+                service::read_row_cell(columns, rows, *source, *column)?,
+            ),
             Scalar::Value(kind, w) => ScalarCell(*kind, *w),
             Scalar::And(left, right) => ScalarCell::from(
-                (verdict(self.evaluate_row_pure(left, columns, rows, res)?)
+                (service::verdict(self.evaluate_row_pure(left, columns, rows, res)?)
                     == PredicateOutcome::Holds)
-                    && (verdict(self.evaluate_row_pure(right, columns, rows, res)?)
+                    && (service::verdict(self.evaluate_row_pure(right, columns, rows, res)?)
                         == PredicateOutcome::Holds),
             ),
             Scalar::Or(left, right) => ScalarCell::from(
-                (verdict(self.evaluate_row_pure(left, columns, rows, res)?)
+                (service::verdict(self.evaluate_row_pure(left, columns, rows, res)?)
                     == PredicateOutcome::Holds)
-                    || (verdict(self.evaluate_row_pure(right, columns, rows, res)?)
+                    || (service::verdict(self.evaluate_row_pure(right, columns, rows, res)?)
                         == PredicateOutcome::Holds),
             ),
             Scalar::Not(value) => ScalarCell::from(
-                verdict(self.evaluate_row_pure(value, columns, rows, res)?)
+                service::verdict(self.evaluate_row_pure(value, columns, rows, res)?)
                     == PredicateOutcome::Fails,
             ),
             Scalar::Compare(op, left, right) => {
@@ -168,7 +169,7 @@ impl<B: ScalarDispatchServicePort + EvaluationBindingServicePort> PureComparison
                             return Err(OperatorFault::WrongBinding);
                         };
                         if PredicateMode::from(item) == PredicateMode::TextOnly
-                            && spelling_id(right).is_none()
+                            && service::spelling_id(right).is_none()
                         {
                             return Ok(ScalarCell::from(false));
                         }
@@ -192,7 +193,7 @@ impl<B: ScalarDispatchServicePort + EvaluationBindingServicePort> PureComparison
     where
         C: ColumnRead,
     {
-        Ok(verdict(self.evaluate_row_pure(
+        Ok(service::verdict(self.evaluate_row_pure(
             predicate,
             columns,
             rows,

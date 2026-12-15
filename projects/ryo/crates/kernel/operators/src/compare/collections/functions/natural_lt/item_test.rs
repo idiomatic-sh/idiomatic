@@ -1,5 +1,6 @@
 //! Historical natural-order boundaries and corpus laws at the shipped expression boundary.
-use crate::compare::service_test::{self, ScalarCase};
+use crate::FunctionItems;
+use crate::cases::ScalarCase;
 use crate::compare::types::Function;
 use crate::compare::types::NaturalKey;
 use instrumentation::recording::Recorder;
@@ -106,8 +107,9 @@ fn natural_order_corpus_and_laws() {
 #[test]
 fn function_contract() {
     let kit = Recorder::default();
-    service_test::check_function(
+    crate::cases::check_function(
         &super::factory::new(kit.clone()),
+        &crate::compare::factory::new(FunctionItems::all(), kit.clone()),
         &kit,
         Function::NaturalLess,
         &ScalarCase::Predicate {

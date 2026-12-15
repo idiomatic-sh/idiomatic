@@ -1,9 +1,9 @@
 //! Historical scalar inputs retained against the selected build-139 executor.
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem as _, PredicateInput};
+use crate::cases::ScalarCase;
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
 use crate::compare::concepts::glob_pattern::types::{GlobText, TextGlobProgram};
 use crate::compare::service as compare;
-use crate::compare::service_test::{self, ScalarCase};
 use crate::compare::types::LiteralText;
 use crate::{
     FunctionItems, compare::interface::CompareServicePort as _, compare::types::Function,
@@ -244,7 +244,7 @@ fn domain_comparing_collections_comparisons_glob_item_test_rows() {
 #[test]
 fn function_contract() {
     let kit = Recorder::default();
-    service_test::check_function(
+    crate::cases::check_function(
         &super::factory::new(
             kit.clone(),
             crate::compare::concepts::glob_matching::factory::new(
@@ -252,6 +252,7 @@ fn function_contract() {
                 crate::compare::concepts::glob_pattern::factory::new(&kit),
             ),
         ),
+        &crate::compare::factory::new(FunctionItems::all(), kit.clone()),
         &kit,
         Function::GlobAny,
         &ScalarCase::Predicate {
