@@ -78,8 +78,13 @@ fn subject(asked: Input) -> &'static str {
         let annotations = super::factory::new(
             crate::factory::model_builder(&lookups),
             ModelLexicalService,
-            crate::factory::lexical_facts(NodeService, &lookups),
+            crate::factory::lexical_facts(
+                crate::fixtures::contracts::spelling(),
+                NodeService,
+                &lookups,
+            ),
             crate::domain::semantic_syntax::factory::new(
+                crate::fixtures::contracts::spelling(),
                 NodeService,
                 crate::fixtures::contract::QuietKit,
             ),
@@ -170,8 +175,16 @@ fn succeeds() {
     check(&super::factory::new(
         crate::factory::model_builder(&lookups),
         ModelLexicalService,
-        crate::factory::lexical_facts(NodeService, &lookups),
-        crate::domain::semantic_syntax::factory::new(NodeService, QuietKit),
+        crate::factory::lexical_facts(
+            crate::fixtures::contracts::spelling(),
+            NodeService,
+            &lookups,
+        ),
+        crate::domain::semantic_syntax::factory::new(
+            crate::fixtures::contracts::spelling(),
+            NodeService,
+            QuietKit,
+        ),
         QuietKit,
     ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));

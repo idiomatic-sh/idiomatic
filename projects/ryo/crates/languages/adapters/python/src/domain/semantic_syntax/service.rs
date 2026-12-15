@@ -5,8 +5,6 @@ use super::constants::{
 use super::constants::{DEFERRED_CONTEXT, EXACT_MAPPING, HOST_MAPPING};
 
 use super::types::{TypeContext, TypingForm};
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::NodeServicePort;
 use ryo_language::TreeRead as _;
 
@@ -167,22 +165,36 @@ fn generic_subscription_operands(path: ryo_language::NameText<'_>) -> TypeContex
 }
 
 /// Write rows with the syntax reader and recorder selected for this worker.
-pub(super) struct SemanticSyntaxService<I, N> {
+pub(super) struct SemanticSyntaxService<I, N, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Worker recorder.
     instruments: I,
     /// Syntax reader selected at composition.
     nodes: N,
 }
 
-impl<I: ryo_language::Instruments, N: NodeServicePort> SemanticSyntaxService<I, N> {
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    N: NodeServicePort,
+> SemanticSyntaxService<I, N, Voc>
+{
     /// Bind the node reader and recorder for this worker.
-    pub(super) const fn new(nodes: N, instruments: I) -> Self {
-        Self { instruments, nodes }
+    pub(super) const fn new(spelling: Voc, nodes: N, instruments: I) -> Self {
+        Self {
+            spelling,
+            instruments,
+            nodes,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::SemanticSyntaxServicePort
-    for SemanticSyntaxService<I, N>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    N: NodeServicePort,
+> super::interface::SemanticSyntaxServicePort for SemanticSyntaxService<I, N, Voc>
 {
     fn typing_form(&self, path: ryo_language::NameText<'_>) -> TypingForm {
         if generic_subscription_operands(path) == TypeContext::Type {
@@ -233,7 +245,7 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::Semanti
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         memo: &mut FixedWords,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::EmbeddedExpressionRow>,
     ) {
         /// One row of the relation.
@@ -259,12 +271,12 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::Semanti
                     syntax.file,
                     self.nodes.table_id(segments, segment.host),
                 ),
-                context: ModelNamesService.fixed_word(
+                context: self.spelling.fixed_word(
                     words,
                     memo,
                     ryo_language::NameText::from(DEFERRED_CONTEXT),
                 ),
-                mapping: ModelNamesService.fixed_word(
+                mapping: self.spelling.fixed_word(
                     words,
                     memo,
                     ryo_language::NameText::from(match segment.mapping {

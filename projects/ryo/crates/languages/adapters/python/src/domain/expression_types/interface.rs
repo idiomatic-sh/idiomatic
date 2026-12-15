@@ -12,7 +12,7 @@ pub(crate) trait ExpressionTypesServicePort {
     fn type_rows(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,
         id: ryo_language::Position,
         found: &Resolution,
@@ -25,7 +25,7 @@ pub(crate) trait ExpressionTypesServicePort {
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         key: ryo_language::CellWord,
         types: &[Resolution],
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
     );
@@ -35,7 +35,7 @@ pub(crate) trait ExpressionTypesServicePort {
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         types: &[Resolution],
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
     );

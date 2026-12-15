@@ -10,9 +10,9 @@ use super::tables_fake::ColumnSink;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, Cells as _, CellsService, Coverage, Expansions,
     FactAnswer, FieldRequest, FileId, FileTree, Integer, LanguageConnection, LanguageNaming,
-    Lookup as _, NO_SYMBOL, NameText, NodeId, NoteRequest, Position, Recognition, Relation,
-    SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TextId,
-    TreeRead as _, VisitRequest, WalkRequest, WordRequest,
+    NO_SYMBOL, NameText, NodeId, NoteRequest, Position, Recognition, Relation, SourcePath, Symbol,
+    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TextId, TreeRead as _, VisitRequest,
+    WalkRequest, WordRequest,
 };
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -458,7 +458,7 @@ fn collect_pattern_keys(
     if !matches!(answer, FactAnswer::Answered(_)) {
         return map;
     }
-    let lookup = ryo_language::share(file.fact_words);
+    let lookup = &*file.fact_words;
     let (Some(id_col), Some(kind_col), Some(span_col)) = (
         sink.columns.first(),
         sink.columns.get(2),
@@ -471,8 +471,10 @@ fn collect_pattern_keys(
     {
         let pos = u32::from(CellsService.node_position(NodeId::from(u64::from(id_word))));
         let sym = u32::try_from(u64::from(kind_word)).unwrap_or(u32::MAX);
-        let kind_text =
-            std::str::from_utf8(<&[u8]>::from(lookup.text(TextId::from(sym)))).unwrap_or_default();
+        let kind_text = std::str::from_utf8(<&[u8]>::from(ryo_language::TextBytes::from(
+            &lookup[TextId::from(sym)],
+        )))
+        .unwrap_or_default();
         let kind_code = vocab_kinds
             .iter()
             .position(|name| <&str>::from(*name) == kind_text)
@@ -524,8 +526,8 @@ fn check_sample_relations(
             refused.is_none(),
             "frozen route relation {sample_rel} {rel_name} unexpectedly refused: {refused:?}"
         );
-        let lookup = ryo_language::share(file.fact_words);
-        let decoded = reading(&sink.columns, kinds, &lookup, bytes, sample_rel, unknowns);
+        let lookup = &*file.fact_words;
+        let decoded = reading(&sink.columns, kinds, lookup, bytes, sample_rel, unknowns);
         let rendered = canonicalize_rows(Some(rel), file.tree, &pattern_keys, decoded);
         let (got_count, got_hex) = digest_with_refusal(rendered, &causes, refused.as_deref());
         assert_eq!(

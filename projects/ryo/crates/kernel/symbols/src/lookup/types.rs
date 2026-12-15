@@ -29,9 +29,10 @@ pub(super) type EncodedTextCount = [u8; 8];
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TextCount(TextCountStorage);
 
-/// Wrap the storage used by the exclusive symbol count.
-pub(super) const fn wrap_text_count(value: TextCountStorage) -> TextCount {
-    TextCount(value)
+impl From<EncodedTextCount> for TextCount {
+    fn from(bytes: EncodedTextCount) -> Self {
+        Self(u64::from_le_bytes(bytes))
+    }
 }
 
 impl From<u64> for TextCount {
@@ -93,7 +94,7 @@ pub(crate) struct WriterFamily(pub u128);
 /// `the_layout_cannot_be_reached`
 ///
 /// ```compile_fail,E0616
-/// use ryo_symbols::FrozenDictionary;
+/// use ryo_symbols::lookup::types::FrozenDictionary;
 /// let _ = FrozenDictionary::default().0;
 /// ```
 #[derive(Debug, Default, Clone)]
@@ -385,3 +386,14 @@ pub(crate) struct CollisionId {
 pub(crate) struct PublishedView(
     pub std::sync::OnceLock<std::sync::Mutex<Option<FrozenDictionary>>>,
 );
+
+/// Borrowed readable range of a frozen or writable dictionary.
+#[derive(Clone, Copy, Debug)]
+pub struct DictionaryView<'a> {
+    /// Immutable prefix, including a worker seed when present.
+    pub(crate) prefix: &'a FrozenDictionary,
+    /// Packed, writable suffix if any.
+    pub(crate) own: Option<&'a SymbolSlots>,
+    /// Exclusive ID limit when reading a live dictionary.
+    pub(crate) next: Option<TextCount>,
+}

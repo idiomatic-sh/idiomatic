@@ -25,9 +25,9 @@ use ryo_relations::{
     CatalogService, catalog::types::Relation, cells::types::FileId,
     description::types::KindVocabularies,
 };
-use ryo_symbols::Dictionaries as _;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::DictionaryFactory;
-use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
+use ryo_symbols::{lookup::{types::{FrozenDictionary, TextBytes, TextId}, interface::LookupServicePort as _}, intern::interface::InternServicePort as _};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, PackTables, RowCount, RowNumber, Shape,
     ShapeColumn, StoreFactory as _, StoredRead as _, TableWrite as _, Tables as _, WorkerShare,
@@ -114,7 +114,7 @@ fn write_packed_slice_replaces_file_and_interns_symbols() {
             kind: CellKind::Symbol,
         },
     ]);
-    let mut src_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut src_dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let sym = src_dict.intern(TextBytes::from(&b"pkg"[..]));
     let frozen = ryo_symbols::intern::service::freeze(src_dict);
 
@@ -131,7 +131,7 @@ fn write_packed_slice_replaces_file_and_interns_symbols() {
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let buf_prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
     let mut filler = ryo_operators::run::service::write_filled(&mut buffers, &buf_prep);
-    let mut dst_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dst_dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let rows = write_packed_slice(
         Some(&packed),
         &[CellKind::File, CellKind::Symbol],
@@ -259,9 +259,9 @@ impl MissingContribution for StubMissing {
     }
 }
 
-fn empty_joined() -> JoinedHandovers<TestStore, Off> {
+fn empty_joined() -> JoinedHandovers<TestStore> {
     JoinedHandovers {
-        words: DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
+        words: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),
@@ -285,7 +285,7 @@ fn closed_population_caches_and_preserves_unread_vs_missing_contribution() {
         Arc::new(SymbolTableService),
         StubMissing(Arc::clone(&missing_calls)),
         Off,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
     );
     let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let root = RootPath::from("/repo".to_owned());
@@ -355,7 +355,7 @@ fn mismatched_observation_receipt_refuses_and_is_not_cached() {
         Arc::new(SymbolTableService),
         StubMissing(Arc::new(AtomicUsize::new(0_usize))),
         Off,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
     );
     let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let root = RootPath::from("/repo".to_owned());
@@ -403,7 +403,7 @@ fn collect_once<O>(
     store: &mut TestStore,
     inputs: &ProjectInputs<'_, O>,
     inv_files: &[RequestFile<'_>],
-    joined: &JoinedHandovers<TestStore, Off>,
+    joined: &JoinedHandovers<TestStore>,
     retained: &mut ClosedPopulations<<TestStore as PackTables>::Packed>,
 ) -> Result<Arc<CollectedPopulation<<TestStore as PackTables>::Packed>>, FileRefusal>
 where
@@ -431,7 +431,7 @@ fn changed_notes_root_check_and_stale_observations_miss_closed_cache() {
         Arc::new(SymbolTableService),
         StubMissing(Arc::new(AtomicUsize::new(0_usize))),
         Off,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
     );
     let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let root = RootPath::from("/repo".to_owned());

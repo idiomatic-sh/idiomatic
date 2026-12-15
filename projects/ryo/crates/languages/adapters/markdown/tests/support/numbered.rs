@@ -70,7 +70,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             files: ryo_language::factory::new(QuietKit).files(),
             context: ryo_language::factory::new(QuietKit).context(),
         },
-        ryo_language::DictionaryFactory::new(QuietKit),
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
         &mut registrar,
     )
     .map_err(|err| format!("ryo_markdown::factory::new failed: {err}"))?;

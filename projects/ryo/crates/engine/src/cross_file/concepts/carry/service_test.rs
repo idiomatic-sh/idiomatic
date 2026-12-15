@@ -19,9 +19,9 @@ use ryo_relations::{
     cells::types::FileId,
     terms::types::{ReasonName, UnknownName, UnknownReason},
 };
-use ryo_symbols::Dictionaries as _;
-use ryo_symbols::DictionaryFactory;
-use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
+use ryo_symbols::intern::interface::InternServicePort as _;
+
+use ryo_symbols::{lookup::{types::{FrozenDictionary, TextBytes, TextId}, interface::LookupServicePort as _}, intern::interface::InternServicePort as _};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
     StoreFactory as _, StoredRead as _, TableError, TableWrite as _, Tables as _, WorkerShare,
@@ -222,10 +222,10 @@ fn send_worker_file(
     frozen: &FrozenDictionary,
     absent_id: TextId,
     paths: &[SourcePath<'_>],
-    handover: &mut Handover<TestStore, Off>,
+    handover: &mut Handover<TestStore>,
     input: &WorkerFileInput<'_>,
 ) {
-    let mut dict = DictionaryFactory::new(Off).layer(frozen);
+    let mut dict = ryo_symbols::factory::new(Off).layer(frozen);
     let reserved_id = dict.reserve(TextBytes::from(&b"unresolved"[..]));
     let sym = dict.intern(TextBytes::from(input.word));
     let prep = ryo_operators::run::service::prepare(buf, &carry_shape());
@@ -288,9 +288,9 @@ fn file_handover_keeps_packed_rows_notes_manifest_and_joins_deterministically() 
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut buf_b =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let carry_svc = CarryService::new(Off, DictionaryFactory::new(Off));
+    let carry_svc = CarryService::new(Off, ryo_symbols::factory::new(Off));
 
-    let mut base_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut base_dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let absent_id = base_dict.reserve(TextBytes::from(&b""[..]));
     let frozen = ryo_symbols::intern::service::freeze(base_dict);
     let reason = UnknownName {
@@ -392,8 +392,8 @@ fn file_handover_keeps_packed_rows_notes_manifest_and_joins_deterministically() 
 #[test]
 fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped() {
     let factory = Store::default();
-    let carry_svc = CarryService::new(Off, DictionaryFactory::new(Off));
-    let mut base_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let carry_svc = CarryService::new(Off, ryo_symbols::factory::new(Off));
+    let mut base_dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let absent_id = base_dict.reserve(TextBytes::from(&b""[..]));
     let frozen = ryo_symbols::intern::service::freeze(base_dict);
     let paths = [
@@ -402,10 +402,10 @@ fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped()
         SourcePath::from("common.rs"),
     ];
 
-    let write_file = |handover: &mut Handover<TestStore, Off>, file_raw: u32, words: &[&[u8]]| {
+    let write_file = |handover: &mut Handover<TestStore>, file_raw: u32, words: &[&[u8]]| {
         let mut buf =
             ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-        let mut dict = DictionaryFactory::new(Off).layer(&frozen);
+        let mut dict = ryo_symbols::factory::new(Off).layer(&frozen);
         let prep = ryo_operators::run::service::prepare(&mut buf, &carry_shape());
         let mut wr =
             ryo_operators::run::service::write(&mut buf, &prep, RowCount::from(words.len()));
@@ -495,17 +495,17 @@ fn missing_destination_absent_returns_missing_public_null() {
     let factory = Store::default();
     let mut buf =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let mut base_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut base_dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let src_absent = base_dict.reserve(TextBytes::from(&b""[..]));
     let frozen = ryo_symbols::intern::service::freeze(base_dict);
 
-    let mut handover = Handover::<TestStore, Off>::new(
+    let mut handover = Handover::<TestStore>::new(
         &frozen,
         AbsentWord::Missing,
         &[],
-        &DictionaryFactory::new(Off),
+        &ryo_symbols::factory::new(Off),
     );
-    let dict = DictionaryFactory::new(Off).layer(&frozen);
+    let dict = ryo_symbols::factory::new(Off).layer(&frozen);
     let prep = ryo_operators::run::service::prepare(&mut buf, &carry_shape());
     let mut wr = ryo_operators::run::service::write(&mut buf, &prep, RowCount::from(1_usize));
     wr.row(&[
@@ -538,8 +538,8 @@ fn missing_destination_absent_returns_missing_public_null() {
 }
 
 fn assert_joined_equivalent(
-    baseline: &crate::cross_file::concepts::joined::types::JoinedHandovers<TestStore, Off>,
-    candidate: &crate::cross_file::concepts::joined::types::JoinedHandovers<TestStore, Off>,
+    baseline: &crate::cross_file::concepts::joined::types::JoinedHandovers<TestStore>,
+    candidate: &crate::cross_file::concepts::joined::types::JoinedHandovers<TestStore>,
     workers: usize,
 ) {
     assert_eq!(
@@ -590,8 +590,8 @@ fn assert_joined_equivalent(
 #[test]
 fn consuming_handover_join_is_identical_across_worker_counts_and_drops_transfer_maps() {
     let factory = Store::default();
-    let carry_svc = CarryService::new(Off, DictionaryFactory::new(Off));
-    let mut base_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let carry_svc = CarryService::new(Off, ryo_symbols::factory::new(Off));
+    let mut base_dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let absent_id = base_dict.reserve(TextBytes::from(&b""[..]));
     let frozen = ryo_symbols::intern::service::freeze(base_dict);
     let reason = UnknownName {
@@ -617,12 +617,12 @@ fn consuming_handover_join_is_identical_across_worker_counts_and_drops_transfer_
     ];
 
     let build_joined = |worker_count: usize, reverse_workers: bool| {
-        let mut workers: Vec<Handover<TestStore, Off>> = std::iter::repeat_with(|| {
-            Handover::<TestStore, Off>::new(
+        let mut workers: Vec<Handover<TestStore>> = std::iter::repeat_with(|| {
+            Handover::<TestStore>::new(
                 &frozen,
                 AbsentWord::Known(absent_id),
                 &vocabs,
-                &DictionaryFactory::new(Off),
+                &ryo_symbols::factory::new(Off),
             )
         })
         .take(worker_count)
@@ -673,16 +673,16 @@ fn consuming_handover_join_is_identical_across_worker_counts_and_drops_transfer_
     }
 }
 
-fn build_mixed_frontier_handover(b0: BindingPlace, req0: RequestPlace) -> Handover<TestStore, Off> {
+fn build_mixed_frontier_handover(b0: BindingPlace, req0: RequestPlace) -> Handover<TestStore> {
     use crate::scan::concepts::outcomes::types::PartialRead;
     use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
     use ryo_relations::{description::types::RelationName, row_writer::types::Missing};
 
-    let mut handover = Handover::<TestStore, Off>::new(
+    let mut handover = Handover::<TestStore>::new(
         &FrozenDictionary::default(),
         AbsentWord::Missing,
         &[],
-        &DictionaryFactory::new(Off),
+        &ryo_symbols::factory::new(Off),
     );
     // File 0: partial-free empty frontier must be completely omitted (silent intake).
     {
@@ -742,7 +742,7 @@ fn partial_free_empty_cut_frontiers_are_implicit_while_partials_rejected_and_ref
     use ryo_plan::partition::types::{Crossing, CrossingBound, Cut};
 
     let factory = Store::default();
-    let carry_svc = CarryService::new(Off, DictionaryFactory::new(Off));
+    let carry_svc = CarryService::new(Off, ryo_symbols::factory::new(Off));
     let b0 = BindingPlace(Count::from(0_usize));
     let req0 = RequestPlace::from(0_u32);
     let handover = build_mixed_frontier_handover(b0, req0);
@@ -841,11 +841,11 @@ fn worker_handover(
     frozen: &FrozenDictionary,
     absent_id: TextId,
     vocabulary: &[TransferVocabulary<'_>],
-) -> Handover<TestStore, Off> {
+) -> Handover<TestStore> {
     Handover::new(
         frozen,
         AbsentWord::Known(absent_id),
         vocabulary,
-        &DictionaryFactory::new(Off),
+        &ryo_symbols::factory::new(Off),
     )
 }

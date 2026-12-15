@@ -60,7 +60,7 @@ where
     fn decorates_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::DecoratesRow>,
     ) {
         let start = self
@@ -103,7 +103,7 @@ where
     fn arguments(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
         let call = self

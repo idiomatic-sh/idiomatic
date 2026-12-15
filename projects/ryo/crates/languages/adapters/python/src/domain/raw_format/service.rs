@@ -4,8 +4,6 @@ use super::constants::INCOMPLETE;
 use super::types::{RawSegment, SegmentOrdinal};
 use crate::domain::format_syntax::types::FormatParseResult;
 use crate::domain::format_syntax::types::{ArgumentSelection, FlagSpelling};
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
@@ -13,22 +11,36 @@ use ryo_language::{Dictionary, RawFormatFieldRow, Rows, SyntaxCompleteness};
 use ryo_language::{Missing, ReportText};
 
 /// Write rows with the syntax reader and recorder selected for this worker.
-pub(super) struct RawFormatService<I, N> {
+pub(super) struct RawFormatService<I, N, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Worker recorder.
     instruments: I,
     /// Syntax reader selected at composition.
     nodes: N,
 }
 
-impl<I: ryo_language::Instruments, N: NodeServicePort> RawFormatService<I, N> {
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    N: NodeServicePort,
+> RawFormatService<I, N, Voc>
+{
     /// Bind the node reader and recorder for this worker.
-    pub(super) const fn new(nodes: N, instruments: I) -> Self {
-        Self { instruments, nodes }
+    pub(super) const fn new(spelling: Voc, nodes: N, instruments: I) -> Self {
+        Self {
+            spelling,
+            instruments,
+            nodes,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::RawFormatServicePort
-    for RawFormatService<I, N>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    N: NodeServicePort,
+> super::interface::RawFormatServicePort for RawFormatService<I, N, Voc>
 {
     type Nodes = N;
 
@@ -60,7 +72,7 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::RawForm
         &self,
         segments: impl Iterator<Item = Option<RawSegment>>,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         memo: &mut FixedWords,
         rows: &mut impl Rows<RawFormatFieldRow>,
     ) {
@@ -109,24 +121,24 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::RawForm
                     segment_field_ordinal: ryo_language::Integer::from(
                         i64::try_from(field.ordinal.0).unwrap_or(i64::MAX),
                     ),
-                    argument_kind: ModelNamesService.fixed_word(words, memo, selection.kind),
-                    mapping_key: self.nodes.word(words, selection.key),
+                    argument_kind: self.spelling.fixed_word(words, memo, selection.kind),
+                    mapping_key: self.spelling.word(words, selection.key),
                     conversion: self
-                        .nodes
+                        .spelling
                         .word(words, ryo_language::NameText::from(conversion)),
-                    width_mode: ModelNamesService.fixed_word(
+                    width_mode: self.spelling.fixed_word(
                         words,
                         memo,
                         ryo_language::NameText::from(field.width),
                     ),
-                    precision_mode: ModelNamesService.fixed_word(
+                    precision_mode: self.spelling.fixed_word(
                         words,
                         memo,
                         ryo_language::NameText::from(field.precision),
                     ),
                     file: syntax.file,
                     span: self.nodes.span_at(syntax, token),
-                    flags: ModelNamesService.fixed_word(
+                    flags: self.spelling.fixed_word(
                         words,
                         memo,
                         ryo_language::NameText::from(FlagSpelling::from(field.flags).0),

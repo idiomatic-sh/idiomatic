@@ -6,7 +6,7 @@ use ryo_language::{
 };
 use ryo_operators::{Demand, RenderOutcome, RenderRequest};
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::Dictionary;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::TableFill;
 use ryo_tree::FileTree;
 
@@ -23,7 +23,7 @@ pub trait FactAccess<I> {
         &mut self,
         relation: Relation,
         demand: &Demand,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         out: &mut W,
     ) -> FactAnswer
     where
@@ -35,7 +35,7 @@ pub trait FactAccess<I> {
     /// Writes each requested named relation into its matching typed filler.
     fn named<W>(
         &mut self,
-        request: NamedRequest<'_, '_, I>,
+        request: NamedRequest<'_, '_>,
         fillers: &mut [W],
     ) -> Vec<Result<FileRows, WalkError>>
     where
@@ -52,6 +52,6 @@ pub trait FactAccess<I> {
     fn render(
         &mut self,
         request: RenderRequest<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError>;
 }

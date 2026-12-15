@@ -1,9 +1,9 @@
 //! Cell decoding helpers shared by `crate::fixtures::contract`.
 
 use ryo_language::{
-    ByteSlice, CellKind, CellWord, Cells as _, CellsService, Flag, FrozenDictionary, Integer,
-    Lookup as _, NO_FILE, NO_SPAN, NO_SYMBOL, Offset, Symbol, SymbolTable as _, SymbolTableService,
-    SymbolText, Symbols, Terms as _, TermsService, TextId, UnknownName, Value,
+    ByteSlice, CellKind, CellWord, Cells as _, CellsService, Dictionary, Flag, Integer, NO_FILE,
+    NO_SPAN, NO_SYMBOL, Offset, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
+    Terms as _, TermsService, TextId, UnknownName, Value,
 };
 
 /// One-based line and column coordinate in source text.
@@ -41,7 +41,7 @@ pub(super) struct DecodeContext<'a> {
     /// Optional per-file symbol arena.
     pub(super) symbols: Option<&'a Symbols>,
     /// Optional frozen dictionary snapshot.
-    pub(super) lookup: Option<&'a FrozenDictionary>,
+    pub(super) lookup: Option<&'a Dictionary>,
     /// Source bytes for span-to-point conversion and source symbol decoding.
     pub(super) bytes: &'a [u8],
     /// File path table for multi-file project reads.
@@ -120,7 +120,7 @@ pub(super) fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContex
 fn decode_symbol(
     symbol: Symbol,
     symbols: Option<&Symbols>,
-    lookup: Option<&FrozenDictionary>,
+    lookup: Option<&Dictionary>,
     bytes: &[u8],
     unknowns: &[UnknownName],
 ) -> Cell {
@@ -139,7 +139,9 @@ fn decode_symbol(
         }
     }
     if let Some(table) = lookup {
-        let raw = <&[u8]>::from(table.text(TextId::from(u32::from(symbol))));
+        let raw = <&[u8]>::from(ryo_language::TextBytes::from(
+            &table[TextId::from(u32::from(symbol))],
+        ));
         let text = String::from_utf8_lossy(raw).into_owned();
         Cell::Name(text)
     } else if let Some(table) = symbols {

@@ -12,8 +12,8 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::Written;
 use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, Flag, FrozenDictionary, Intern as _, NameText, Offset,
-    Position, Symbol, TextBytes, TreeWrite as _, finished, writer,
+    ByteSlice, Count, FieldCode, FileId, Flag, FrozenDictionary, NameText, Offset, Position,
+    Symbol, TextBytes, TreeWrite as _, finished, writer,
 };
 use ryo_language::{FileTrees as _, NodeId};
 use strum::EnumCount as _;
@@ -63,7 +63,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     check(
-        &super::factory::new(QuietKit, crate::domain::file_view::factory::new(QuietKit)),
+        &super::factory::new(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            crate::domain::file_view::factory::new(
+                QuietKit,
+                ryo_language::testing::dictionaries::factory::new(QuietKit),
+                ryo_language::DiagnosticRowsService::new(
+                    QuietKit,
+                    ryo_language::testing::dictionaries::factory::new(QuietKit),
+                ),
+            ),
+        ),
         QuietKit,
     );
     let point = ryo_replay::PointProbe::new(concat!(
@@ -75,21 +86,42 @@ fn succeeds() {
             check(
                 &super::factory::new(
                     point.worker(),
-                    crate::domain::file_view::factory::new(point.worker()),
+                    ryo_language::testing::dictionaries::factory::new(point.worker()),
+                    crate::domain::file_view::factory::new(
+                        point.worker(),
+                        ryo_language::testing::dictionaries::factory::new(point.worker()),
+                        ryo_language::DiagnosticRowsService::new(
+                            point.worker(),
+                            ryo_language::testing::dictionaries::factory::new(point.worker()),
+                        ),
+                    ),
                 ),
                 point.storage(),
             );
         })
         .expect("one projection recorded by the worker");
-    let service = super::factory::new(QuietKit, crate::domain::file_view::factory::new(QuietKit));
+    let service = super::factory::new(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        crate::domain::file_view::factory::new(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_language::DiagnosticRowsService::new(
+                QuietKit,
+                ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ),
+        ),
+    );
     run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
     );
-    let bad = Symbol::from(u32::from(
-        words.intern(TextBytes::from(b"part\xff".as_slice())),
-    ));
+    let bad = Symbol::from(u32::from(ryo_language::Dictionaries::intern(
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &mut words,
+        TextBytes::from(b"part\xff".as_slice()),
+    )));
     let mut buf = WordBuffer::default();
     let mut sink = service.word_sink(&mut words, &mut buf);
     let empty = service.derived(&mut sink, NameText::from(""));

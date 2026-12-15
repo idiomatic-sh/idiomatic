@@ -94,22 +94,33 @@ impl NameFacts for NameFactsService {
 
 /// Projects name facts with the worker's node reader and instruments.
 #[derive(Debug)]
-pub(crate) struct CallArgumentWriter<I, G> {
+pub(crate) struct CallArgumentWriter<I, G, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Worker-selected node access.
     nodes: G,
     /// Worker-selected recorder.
     instruments: I,
 }
 
-impl<I, G> CallArgumentWriter<I, G> {
+impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G>
+    CallArgumentWriter<I, G, Voc>
+{
     /// Bind the projection at worker construction.
-    pub(crate) const fn new(nodes: G, instruments: I) -> Self {
-        Self { nodes, instruments }
+    pub(crate) const fn new(spelling: Voc, nodes: G, instruments: I) -> Self {
+        Self {
+            spelling,
+            nodes,
+            instruments,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort> super::interface::WriteNameFacts
-    for CallArgumentWriter<I, G>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    G: NodeServicePort,
+> super::interface::WriteNameFacts for CallArgumentWriter<I, G, Voc>
 {
     fn imported<'b>(
         &self,
@@ -295,7 +306,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> super::interface::WriteNa
     fn call_argument_rows(
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
     ) {
         /// One row of the relation.
@@ -329,7 +340,9 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> super::interface::WriteNa
                     expression: self.nodes.node_cell(syntax, at),
                     passes: NameFactsService
                         .passed(expression)
-                        .map_or(ryo_language::NO_SYMBOL, |name| self.nodes.word(words, name)),
+                        .map_or(ryo_language::NO_SYMBOL, |name| {
+                            self.spelling.word(words, name)
+                        }),
                     file: syntax.file,
                     span: self.nodes.span_at(syntax, at),
                 });

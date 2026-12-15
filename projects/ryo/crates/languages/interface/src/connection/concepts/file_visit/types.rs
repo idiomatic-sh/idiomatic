@@ -6,7 +6,7 @@ use crate::connection::types::{NoteRequest, WalkRequest, WordRequest};
 use core::fmt;
 use instrumentation::CountAmount;
 use ryo_relations::terms::types::Symbol;
-use ryo_symbols::Dictionary;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::Count;
 use ryo_tree::FileTree;
 
@@ -30,7 +30,7 @@ impl<I, M> fmt::Debug for ParsedFile<'_, I, M> {
 }
 
 /// Demand and buffers for this file, plus the counts checked after the walk.
-pub(crate) struct NumberedVisitState<'a, I> {
+pub(crate) struct NumberedVisitState<'a> {
     /// Project note demand for this file.
     pub(crate) notes_request: NoteRequest,
     /// Per-element spelling demand for this file.
@@ -38,9 +38,9 @@ pub(crate) struct NumberedVisitState<'a, I> {
     /// Reusable token words for syntax screening.
     pub(crate) words: &'a mut Vec<Symbol>,
     /// Catalog fills and rendering use this dictionary.
-    pub(crate) fact_words: &'a mut Dictionary<I>,
+    pub(crate) fact_words: &'a mut Dictionary,
     /// Named relations have an independent dictionary.
-    pub(crate) named_words: &'a mut Dictionary<I>,
+    pub(crate) named_words: &'a mut Dictionary,
     /// Per-file notes for the project phase.
     pub(crate) notes: &'a mut Bytes,
     /// Symbol arena borrowed from the reader's caller.

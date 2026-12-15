@@ -11,11 +11,18 @@ use ryo_language::{ByteSlice, FileId, FileTree, Position, TreeRead as _};
 use ryo_language::{CatalogMembership, RelationsItem};
 
 /// Build the production reader with separately measured worker and storage.
-pub(crate) fn new<I>(worker: I, storage: I) -> Reader<impl WalkProviderServicePort<Instruments = I>>
+pub(crate) fn new<I>(
+    worker: I,
+    storage: I,
+) -> Reader<impl WalkProviderServicePort<Instruments = I>, impl ryo_language::Dictionaries>
 where
     I: ryo_language::Instruments,
 {
-    Reader::new(walk_with(worker), storage)
+    Reader::new(
+        ryo_language::testing::dictionaries::factory::new(storage.clone()),
+        walk_with(worker),
+        storage,
+    )
 }
 
 /// Decode a completed answer in the same traversal order as the typed reference.
@@ -83,9 +90,9 @@ pub(crate) fn position(tree: &WalkedTree<'_, QuietKit>, kind: Kind, ordinal: usi
 
 /// Use the real dictionary and scratch space for a row projection.
 pub(crate) fn words<'a>(
-    dictionary: &'a mut ryo_language::Dictionary<QuietKit>,
+    dictionary: &'a mut ryo_language::Dictionary,
     scratch: &'a mut crate::domain::file_view::types::GoFillScratch,
-) -> crate::domain::file_view::types::WalkWords<'a, QuietKit> {
+) -> crate::domain::file_view::types::WalkWords<'a> {
     use crate::domain::file_view::interface::FileViewServicePort as _;
     use ryo_language::Cells as _;
     crate::domain::file_view::factory::new(QuietKit, |file, at| {
@@ -97,19 +104,17 @@ pub(crate) fn words<'a>(
 /// Seed the projection dictionary so expected symbols are independent of lookup order.
 pub(crate) fn seeded<const N: usize>(
     names: [&str; N],
-) -> (
-    ryo_language::Dictionary<QuietKit>,
-    [ryo_language::Symbol; N],
-) {
-    use ryo_language::Intern as _;
+) -> (ryo_language::Dictionary, [ryo_language::Symbol; N]) {
     let mut dictionary = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &ryo_language::FrozenDictionary::default(),
     );
     let symbols = names.map(|name| {
-        ryo_language::Symbol::from(u32::from(
-            dictionary.intern(ryo_language::TextBytes::from(name.as_bytes())),
-        ))
+        ryo_language::Symbol::from(u32::from(ryo_language::Dictionaries::intern(
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &mut dictionary,
+            ryo_language::TextBytes::from(name.as_bytes()),
+        )))
     });
     (dictionary, symbols)
 }

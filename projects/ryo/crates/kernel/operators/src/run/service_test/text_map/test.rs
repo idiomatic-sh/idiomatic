@@ -4,8 +4,7 @@ use crate::test_tables::TestTable;
 use crate::test_worker::{self, Work};
 use crate::{NodeTable, OperatorCall, OperatorFault, OptionalColumn, PlanInput, Resources as _};
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{Intern as _, Lookup as _};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 const ORIGINAL: &str =
@@ -44,7 +43,11 @@ fn replace(column: &str, pattern: &str) -> OperatorCall {
     })
 }
 /// The original fixture seeded its vocabulary from the six slices of its source file.
-fn work(steps: &[(&OperatorCall, &[PlanInput<'_>])], input: &[(&str, u64)]) -> Work<Off> {
+fn work(
+    steps: &[(&OperatorCall, &[PlanInput<'_>])],
+    input: &[(&str, u64)],
+) -> Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
+    let fixture_words = ryo_symbols::factory::new(Off);
     let shape: Shape = [
         ("text", CellKind::Symbol),
         ("span", CellKind::Span),
@@ -56,14 +59,14 @@ fn work(steps: &[(&OperatorCall, &[PlanInput<'_>])], input: &[(&str, u64)]) -> W
     })
     .to_vec()
     .into();
-    let mut dict = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     for spelling in ORIGINAL_WORDS {
-        let _id = dict.intern(spelling.as_bytes().into());
+        let _id = fixture_words.intern(&mut dict, spelling.as_bytes().into());
     }
     let rows = input
         .iter()
         .map(|(text, at)| {
-            let id = u32::from(dict.intern(text.as_bytes().into()));
+            let id = u32::from(fixture_words.intern(&mut dict, text.as_bytes().into()));
             [u64::from(id), *at, 1]
         })
         .collect::<Vec<_>>();
@@ -71,23 +74,42 @@ fn work(steps: &[(&OperatorCall, &[PlanInput<'_>])], input: &[(&str, u64)]) -> W
         &shape,
         &rows.iter().map(<[_; 3]>::as_slice).collect::<Vec<_>>(),
     );
-    let mut work = test_worker::using_dictionary(steps, &[shape], vec![table], Off, dict).unwrap();
+    let mut work = test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
+        steps,
+        &[shape],
+        vec![table],
+        Off,
+        dict,
+    )
+    .unwrap();
     work.context.bytes = ORIGINAL_WORDS.concat().into_bytes();
     work
 }
-fn single(call: &OperatorCall, input: &[(&str, u64)]) -> Work<Off> {
+fn single(
+    call: &OperatorCall,
+    input: &[(&str, u64)],
+) -> Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
     work(&[(call, &[PlanInput::Relation(0.into())])], input)
 }
-fn rows(work: &mut Work<Off>) -> Result<Vec<Vec<u64>>, OperatorFault> {
+fn rows(
+    work: &mut Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+) -> Result<Vec<Vec<u64>>, OperatorFault> {
     match test_worker::execute(work)? {
         NodeTable::Materialized(table) => Ok(table.rows_as_words()),
         NodeTable::Empty => Ok(Vec::new()),
         NodeTable::Absent => Err(OperatorFault::NotRun),
     }
 }
-fn spelling(id: u64, work: &mut Work<Off>) -> Vec<u8> {
+fn spelling(
+    id: u64,
+    work: &mut Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+) -> Vec<u8> {
     let id = u32::try_from(id).unwrap().into();
-    <&[u8]>::from(work.context.symbols().text(id)).to_vec()
+    <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
+        &work.context.symbols()[id],
+    ))
+    .to_vec()
 }
 fn check<T>(label: &str, expect: &T, actual: &T)
 where
@@ -165,7 +187,9 @@ fn capture_and_rewrite_dictionary() {
     let mut outputs = Vec::new();
     let mut ids = Vec::new();
     for (i, added) in [1_u64, 1, 0, 1].into_iter().enumerate() {
-        let before = u64::from(w.context.symbols().count());
+        let before = u64::from(ryo_symbols::lookup::types::TextCount::from(
+            &*w.context.symbols(),
+        ));
         let NodeTable::Materialized(table) =
             test_worker::at(&mut w, u32::try_from(i).unwrap().into()).unwrap()
         else {
@@ -177,11 +201,16 @@ fn capture_and_rewrite_dictionary() {
             assert_eq!(&actual[0][3..5], &[span(6, 7), span(6, 7)]);
         }
         let id = *actual[0].last().unwrap();
-        assert_eq!(u64::from(w.context.symbols().count()) - before, added);
+        assert_eq!(
+            u64::from(ryo_symbols::lookup::types::TextCount::from(
+                &*w.context.symbols()
+            )) - before,
+            added
+        );
         ids.push(id);
         outputs.push(spelling(id, &mut w));
     }
-    let original = w.context.symbols().intern(b"const".as_slice().into());
+    let original = w.context.intern_word(b"const".as_slice().into());
     assert_eq!(ids[2], u64::from(u32::from(original)));
     check(
         "captured_text_is_interned_and_replaced_text_minted",

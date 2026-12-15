@@ -11,7 +11,7 @@ use crate::prepare::types::{
 };
 use crate::steps::types::PlanNodeId;
 use rustc_hash::FxHashMap;
-use ryo_symbols::Intern;
+
 use ryo_table::Shape;
 use std::sync::Arc;
 
@@ -366,13 +366,16 @@ fn compute_node_profile(
     }
 }
 
-impl<Owner: OperationInstruments + OperatorShape<OperatorCall>> super::interface::GraphBinding
-    for Owner
+impl<
+    Owner: OperationInstruments
+        + OperatorShape<OperatorCall>
+        + crate::prepare::concepts::demands::interface::DemandSummary,
+> super::interface::GraphBinding for Owner
 {
     fn build_graph(
         &self,
         logical: &LogicalProgram<'_>,
-        symbols: &mut impl Intern,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer().measure_result(
@@ -413,13 +416,8 @@ impl<Owner: OperationInstruments + OperatorShape<OperatorCall>> super::interface
                         Err(fault) => (empty_shape.clone(), Some(fault)),
                     };
                     let source_shapes = sources.unwrap_or_default();
-                    let summary = crate::prepare::concepts::demands::service::describe(
-                        node.call,
-                        &source_shapes,
-                        &output,
-                        node.scope,
-                        symbols,
-                    );
+                    let summary =
+                        self.describe(node.call, &source_shapes, &output, node.scope, symbols);
                     let profile = compute_node_profile(
                         node.call,
                         node.inputs.0,

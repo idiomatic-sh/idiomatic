@@ -5,6 +5,7 @@ use super::interface::FileViewServicePort;
 /// Bind the worker's recorder and selected dependencies.
 pub(crate) fn new<I>(
     instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     node_id: impl Fn(ryo_language::FileId, ryo_language::Position) -> ryo_language::NodeId
     + Clone
     + Send
@@ -15,5 +16,5 @@ pub(crate) fn new<I>(
 where
     I: ryo_language::Instruments,
 {
-    super::service::FileViewService::new(instruments, node_id, targets)
+    super::service::FileViewService::new(instruments, dictionaries, node_id, targets)
 }

@@ -76,7 +76,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 use crate::operator_catalog::concepts::columns::service::{
                     all_columns, cursors, ordinal, ordinals, row_numbers,
                 };
-                use ryo_symbols::Lookup as _;
+
                 use ryo_table::ColumnRead as _;
                 let raw = <&[u8]>::from(resources.source());
                 let _source =
@@ -102,10 +102,12 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                         rendered.push_str(lit.as_ref());
                         let id = u32::try_from(u64::from(col.at(at)))
                             .map_err(|_invalid| OperatorFault::ShapeMismatch)?;
-                        if u64::from(id) >= u64::from(symbols.count()) {
+                        if u64::from(id)
+                            >= u64::from(ryo_symbols::lookup::types::TextCount::from(&*symbols))
+                        {
                             return Err(OperatorFault::ShapeMismatch);
                         }
-                        let text = symbols.text(id.into());
+                        let text = ryo_symbols::lookup::types::TextBytes::from(&symbols[id.into()]);
                         rendered.push_str(&String::from_utf8_lossy(text.into()));
                     }
                     if let Some(lit) = arguments.literals.last() {

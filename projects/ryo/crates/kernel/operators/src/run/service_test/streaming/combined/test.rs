@@ -166,6 +166,7 @@ fn large_file_then_small_file() {
         (extend(vec![("one", number(1))]), vec![node(1)]),
     ];
     let mut w = file(
+        ryo_symbols::factory::new(instrumentation::Off),
         &calls,
         &names,
         (0..100_000).map(|i| (names[i % 10], 1)),
@@ -173,6 +174,7 @@ fn large_file_then_small_file() {
     )
     .unwrap();
     let mut next = file(
+        ryo_symbols::factory::new(instrumentation::Off),
         &calls,
         &names,
         (0..3).map(|i| (names[i], 1)),

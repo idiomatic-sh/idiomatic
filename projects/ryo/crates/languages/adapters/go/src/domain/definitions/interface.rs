@@ -8,11 +8,7 @@ use ryo_language::{Position, Rows, Symbol};
 /// Operations for extracting Go declarations, type annotations, and string-literal assignments.
 pub(crate) trait Definitions {
     /// Interns a Go refinement word into `symbols`.
-    fn word(
-        &self,
-        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
-        text: SignatureRefinement,
-    ) -> Symbol;
+    fn word(&self, symbols: &WalkWords<'_>, text: SignatureRefinement) -> Symbol;
     /// Classifies the declaration shape of `at`.
     fn shape(
         &self,
@@ -65,7 +61,7 @@ pub(crate) trait Definitions {
     fn declared_name(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_>,
         declaration: &Declaration,
     ) -> Option<Symbol>;
     /// Iterates type annotations attached to declarations at `at`.
@@ -91,7 +87,7 @@ pub(crate) trait Definitions {
     fn defines_rows(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
+        words: &WalkWords<'_>,
         rows: &mut impl Rows<ryo_language::DefinesRow>,
     );
 
@@ -106,7 +102,7 @@ pub(crate) trait Definitions {
     fn annotates_rows(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
+        words: &WalkWords<'_>,
         rows: &mut impl Rows<ryo_language::AnnotatesRow>,
     );
 }

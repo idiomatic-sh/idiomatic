@@ -10,7 +10,10 @@ use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText};
 use ryo_relations::{cells::types::FileId, terms::types::UnknownName};
-use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
+use ryo_symbols::{
+    intern::types::Dictionary,
+    lookup::types::{FrozenDictionary, TextId},
+};
 use ryo_table::{CellWord, ColumnNumber, Count, Tables};
 use std::fmt;
 
@@ -82,9 +85,11 @@ where
     S: Tables,
 {
     /// Source file paths, dictionary, reserved reasons, and absent identity.
-    pub source: CarrySource<'a, I>,
+    pub source: CarrySource<'a>,
+    /// Resolve the destination spelling.
+    pub dictionaries: &'a I,
     /// Destination worker handover owning transfer-world paths and words.
-    pub handover: &'a mut Handover<S, I>,
+    pub handover: &'a mut Handover<S>,
     /// Per-source memoized file ID translations.
     pub files: FxHashMap<FileId, CellWord>,
     /// Per-source memoized word ID translations (pre-seeded with reserved reasons).
@@ -131,14 +136,14 @@ where
 }
 
 /// One worker's held hand-overs, packed blocks only (`S::Packed`), with suffix texts past prefix.
-pub struct Handover<S, I>
+pub struct Handover<S>
 where
     S: Tables,
 {
     /// Frozen program prefix retained cheaply so coordinator join seeds the exact same words.
     pub(crate) prefix: FrozenDictionary,
     /// Transfer-world dictionary seeded from the frozen prefix plus reserved vocabularies.
-    pub(crate) words: Dictionary<I>,
+    pub(crate) words: Dictionary,
     /// Exclusive end of the shared prefix (frozen dictionary + reserved vocabulary reasons).
     pub(crate) prefix_count: WordSlot,
     /// Destination reserved absent word identity.
@@ -161,7 +166,7 @@ where
     pub(crate) finalized: FinalizeState,
 }
 
-impl<S, I> fmt::Debug for Handover<S, I>
+impl<S> fmt::Debug for Handover<S>
 where
     S: Tables,
 {
@@ -179,8 +184,10 @@ pub struct FileHandover<'h, S, I>
 where
     S: Tables,
 {
+    /// Service selected at worker construction.
+    pub(crate) dictionaries: &'h I,
     /// Owning worker handover.
-    pub(crate) handover: &'h mut Handover<S, I>,
+    pub(crate) handover: &'h mut Handover<S>,
     /// Whether the owning handover was open when this intake was created.
     pub(crate) intake: IntakeState,
     /// File identifier recorded by the first sink call on this file.

@@ -88,6 +88,7 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
     use crate::prepare::concepts::prefix::types::{PrefixOutCol, PrefixPhysicalCol, PrefixReg};
     use crate::{NativeExtent, NodeTable, OperatorFault};
     let mut work = crate::test_worker::restore_graph(
+        ryo_symbols::factory::new(instrumentation::Off),
         &[(
             &crate::OperatorCall::Base(0.into()),
             &[crate::PlanInput::Relation(0.into())],
@@ -117,9 +118,10 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
         ..Default::default()
     });
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::test_worker::kernels(kit.clone());
+    let owner =
+        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
     let run = |worker: &mut crate::FileBuffers<crate::test_tables::Store>,
-               context: &mut crate::test_worker::Context,
+               context: &mut crate::test_worker::Context<_>,
                register| {
         let branches = [UnionBranch {
             matcher: PrefixMatcherId(0),

@@ -31,23 +31,18 @@ pub(crate) trait WalkedValuesServicePort<I: ryo_language::Instruments>:
     fn mapping_kind(&self, syntax: &JsonSyntax<'_, I>, object: Position) -> MappingKind;
 
     /// The text the element at `at` spans, interned as a symbol.
-    fn spanned(
-        &self,
-        syntax: &JsonSyntax<'_, I>,
-        words: &mut Dictionary<I>,
-        at: Position,
-    ) -> Symbol;
+    fn spanned(&self, syntax: &JsonSyntax<'_, I>, words: &mut Dictionary, at: Position) -> Symbol;
 
     /// What the library decoded of the string at `at`; falls back to written text when undecoded.
     fn decoded_name(
         &self,
         syntax: &JsonSyntax<'_, I>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         at: Position,
     ) -> Symbol;
 
     /// What the string value at `at` says, as decoded; `NO_SYMBOL` for any other value.
-    fn said(&self, syntax: &JsonSyntax<'_, I>, words: &mut Dictionary<I>, at: Position) -> Symbol;
+    fn said(&self, syntax: &JsonSyntax<'_, I>, words: &mut Dictionary, at: Position) -> Symbol;
 
     /// The value at `at` as a boolean flag: raised for `true`.
     fn boolean(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Flag;
@@ -56,7 +51,7 @@ pub(crate) trait WalkedValuesServicePort<I: ryo_language::Instruments>:
     fn integer(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Integer;
 
     /// The value at `at` as a binary64 float string; `NO_SYMBOL` for every other.
-    fn float(&self, syntax: &JsonSyntax<'_, I>, words: &mut Dictionary<I>, at: Position) -> Symbol;
+    fn float(&self, syntax: &JsonSyntax<'_, I>, words: &mut Dictionary, at: Position) -> Symbol;
 
     /// The numeric base of an integer (`10`); zero for every other.
     fn radix(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Integer;
@@ -65,7 +60,7 @@ pub(crate) trait WalkedValuesServicePort<I: ryo_language::Instruments>:
     fn comment_text(
         &self,
         syntax: &JsonSyntax<'_, I>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         at: Position,
     ) -> Symbol;
 

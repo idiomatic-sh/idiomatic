@@ -9,8 +9,8 @@ use ryo_engine::{FileRefusal, HostTables};
 use ryo_language::{FilePath, ToolMessage};
 use ryo_operators::HostedNumber;
 use ryo_relations::{NO_FILE, NO_SYMBOL, cells::types::FileId, description::types::HostKind};
-use ryo_symbols::{Dictionary, Intern as _, TextBytes};
-use ryo_table::{CellKind, CellWord, ColumnName, Shape, ShapeColumn, TableFill};
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::{CellKind, CellWord, ColumnName, Shape, ShapeColumn};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Computes the scheduling weight of one file version:
@@ -122,16 +122,13 @@ impl HostTables for RequestHosts {
         self.shapes.as_slice()
     }
 
-    fn fill<W, K>(
+    fn columns(
         &self,
         relation: HostedNumber,
-        words: &mut Dictionary<K>,
-        fill: &mut W,
-    ) -> Result<(), FileRefusal>
-    where
-        W: TableFill,
-        K: instrumentation::Instruments,
-    {
+    ) -> Result<
+        impl Iterator<Item = impl ExactSizeIterator<Item = ryo_engine::HostValue<'_>>>,
+        FileRefusal,
+    > {
         let idx = usize::try_from(u32::from(relation)).unwrap_or(usize::MAX);
         let Some(table) = self.relations.get(idx) else {
             return Err(FileRefusal::Answer(ToolMessage::from(format!(
@@ -139,12 +136,8 @@ impl HostTables for RequestHosts {
             ))));
         };
 
-        for (col_idx, col) in table.columns.iter().enumerate() {
-            let mut column_cells = fill.take();
-            column_cells.clear();
-            column_cells.reserve(table.rows.len());
-
-            for row in &table.rows {
+        Ok(table.columns.iter().enumerate().map(move |(col_idx, col)| {
+            table.rows.iter().map(move |row| {
                 let word = match (row.cells.get(col_idx), col.kind) {
                     (Some(HostCell::File(path)), HostKind::File) => {
                         let file_id = self.path_index.get(path).copied().unwrap_or(NO_FILE);
@@ -154,19 +147,17 @@ impl HostTables for RequestHosts {
                         CellWord::from(number.0.cast_unsigned())
                     }
                     (Some(HostCell::Text(text)), HostKind::Text) => {
-                        let text_id = words.intern(TextBytes::from(text.as_ref().as_bytes()));
-                        CellWord::from(u64::from(u32::from(text_id)))
+                        return ryo_engine::HostValue::Text(TextBytes::from(
+                            text.as_ref().as_bytes(),
+                        ));
                     }
                     (_, HostKind::File) => CellWord::from(u64::from(u32::from(NO_FILE))),
                     (_, HostKind::Text) => CellWord::from(u64::from(u32::from(NO_SYMBOL))),
                     (_, HostKind::Number) => CellWord::from(0_u64),
                 };
-                column_cells.push(word);
-            }
-            fill.column(column_cells);
-        }
-
-        Ok(())
+                ryo_engine::HostValue::Word(word)
+            })
+        }))
     }
 }
 

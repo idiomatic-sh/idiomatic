@@ -30,14 +30,14 @@ use crate::prepare::concepts::prefix_probes::service::{
 use crate::prepare::types::{BoundGraph, BoundNode, Producer};
 use crate::steps::types::RelationInput;
 use crate::steps::types::SourceOrdinal;
-use ryo_symbols::{Lookup, TextLookup};
+use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::{CellKind, CellWord, ColumnNumber, Shape};
 use ryo_tree::Presence;
 
 /// Intern or reuse a constant UTF-8 text literal in `compiler.texts` for lazy materialization.
 pub(crate) fn intern_text(
     compiler: &mut PrefixCompiler,
-    bytes: ryo_symbols::TextBytes<'_>,
+    bytes: ryo_symbols::lookup::types::TextBytes<'_>,
 ) -> Option<PrefixTextId> {
     let key = PrefixPatternBytes(<&[u8]>::from(bytes).into());
     if let Some(&existing) = compiler.text_index.get(&key) {
@@ -50,93 +50,6 @@ pub(crate) fn intern_text(
     compiler.texts.push(key.clone());
     let _old = compiler.text_index.insert(key, id);
     Some(id)
-}
-
-/// Compile the constant columns appended by an `Extend` operator, returning `None` for any fault-prone
-/// constant (preserving `OperatorFault::WrongBinding` parity even on 0-row inputs).
-pub(crate) fn compile_extend_values(
-    args: &ExtendArguments,
-    symbols: &impl Lookup,
-    compiler: &mut PrefixCompiler,
-) -> Option<Vec<PrefixOutCol>> {
-    let mut added = Vec::with_capacity(args.values.len());
-    for entry in &args.values {
-        match &entry.value {
-            PlanConstant::Number(PlanNumber::Whole(n)) => {
-                added.push(PrefixOutCol::Const(
-                    CellKind::Number,
-                    CellWord::from(i64::from(*n).cast_unsigned()),
-                ));
-            }
-            PlanConstant::Text(text) => {
-                if let Ok(flag) = text.as_ref().parse::<bool>() {
-                    added.push(PrefixOutCol::Const(
-                        CellKind::Flag,
-                        CellWord::from(u64::from(flag)),
-                    ));
-                } else {
-                    let bytes = text.as_ref().as_bytes();
-                    match symbols.find(bytes.into()) {
-                        TextLookup::Found(id) => added.push(PrefixOutCol::Const(
-                            CellKind::Symbol,
-                            CellWord::from(u64::from(u32::from(id))),
-                        )),
-                        TextLookup::Missing => {
-                            let text_id = intern_text(compiler, bytes.into())?;
-                            added.push(PrefixOutCol::ConstText(text_id));
-                        }
-                    }
-                }
-            }
-            PlanConstant::Number(_)
-            | PlanConstant::List(_)
-            | PlanConstant::Map(_)
-            | PlanConstant::Absent => return None,
-        }
-    }
-    Some(added)
-}
-
-/// Compile one `Extend` step on top of a `Direct` [`ChainState`].
-pub(crate) fn compile_extend(
-    prev: &ChainState,
-    args: &ExtendArguments,
-    symbols: &impl Lookup,
-    compiler: &mut PrefixCompiler,
-) -> Option<ChainState> {
-    if prev.mode != PrefixMaterializeMode::Direct {
-        return None;
-    }
-    let added = compile_extend_values(args, symbols, compiler)?;
-    let mut next = prev.clone();
-    let mut output_cols = Vec::with_capacity(prev.output_cols.len() + added.len());
-    output_cols.extend_from_slice(&prev.output_cols);
-    output_cols.extend(added);
-    next.output_cols = output_cols.into_boxed_slice();
-    Some(next)
-}
-
-/// Compile one `Extend` step across every branch of a fused `Union`.
-pub(crate) fn compile_union_extend(
-    branches: &[ChainState],
-    args: &ExtendArguments,
-    symbols: &impl Lookup,
-    compiler: &mut PrefixCompiler,
-) -> Option<Vec<ChainState>> {
-    let added = compile_extend_values(args, symbols, compiler)?;
-    let mut out = Vec::with_capacity(branches.len());
-    for branch in branches {
-        if branch.mode != PrefixMaterializeMode::Direct {
-            return None;
-        }
-        let mut next = branch.clone();
-        let mut output_cols = Vec::with_capacity(branch.output_cols.len() + added.len());
-        output_cols.extend_from_slice(&branch.output_cols);
-        output_cols.extend_from_slice(&added);
-        next.output_cols = output_cols.into_boxed_slice();
-        out.push(next);
-    }
-    Some(out)
 }
 
 /// Extract parent-bound key columns and validate parent `Id` presence for child-count `GroupCount`.
@@ -420,16 +333,20 @@ pub(crate) fn compile_union_project(
 
 /// Push a single-source `Select(Distinct)` across every branch of a fused `Union`.
 /// `Select(All)` is declined because `Union` deduplicates rows before downstream projection.
-pub(crate) fn compile_union_select_with<L, F>(
+pub(crate) fn compile_union_select_with<F>(
     branches: &[ChainState],
     selection: &Selection,
-    symbols: &L,
+    symbols: &ryo_symbols::intern::types::Dictionary,
     compiler: &mut PrefixCompiler,
     mut compile_branch: F,
 ) -> Option<Vec<ChainState>>
 where
-    L: Lookup,
-    F: FnMut(&ChainState, &Selection, &L, &mut PrefixCompiler) -> Option<ChainState>,
+    F: FnMut(
+        &ChainState,
+        &Selection,
+        &ryo_symbols::intern::types::Dictionary,
+        &mut PrefixCompiler,
+    ) -> Option<ChainState>,
 {
     if selection.multiplicity != Multiplicity::Distinct || selection.admission.is_some() {
         return None;
@@ -685,88 +602,179 @@ pub(crate) fn compile_project(
     Some(next)
 }
 
-/// Compile unary single-source post-processing steps (`SourceMatches`, `Project`, `Extend`, `GroupCount`).
-pub(crate) fn compile_unary_step(
-    bound: &BoundNode,
-    src_id: crate::steps::types::PlanNodeId,
-    chains: &[Option<ChainState>],
-    unions: &[Option<Vec<ChainState>>],
-    symbols: &impl Lookup,
-    compiler: &mut PrefixCompiler,
-) -> Option<StepResult> {
-    use crate::operator_catalog::types::OperatorCall;
-    use crate::prepare::types::FaultRisk;
-    let src_idx = plan_index(src_id).0;
-    match &bound.call {
-        OperatorCall::SourceMatches(_) => chains
-            .get(src_idx)
-            .and_then(Option::as_ref)
-            .and_then(|prev| compile_source_matches(prev, bound, compiler))
-            .map(|chain| StepResult::Single(Box::new(chain))),
-        OperatorCall::Project(_) => {
-            let BoundOperation::Columns(col_ordinals) =
-                &bound.binding.as_ref()?.as_ref().as_ref().data
-            else {
+use super::interface::PrefixExpansion;
+impl<Owner: crate::compare::concepts::binding::interface::LiteralBinding> PrefixExpansion
+    for Owner
+{
+    fn compile_extend_values(
+        &self,
+        args: &ExtendArguments,
+        symbols: &ryo_symbols::intern::types::Dictionary,
+        compiler: &mut PrefixCompiler,
+    ) -> Option<Vec<PrefixOutCol>> {
+        let mut added = Vec::with_capacity(args.values.len());
+        for entry in &args.values {
+            match &entry.value {
+                PlanConstant::Number(PlanNumber::Whole(n)) => {
+                    added.push(PrefixOutCol::Const(
+                        CellKind::Number,
+                        CellWord::from(i64::from(*n).cast_unsigned()),
+                    ));
+                }
+                PlanConstant::Text(text) => {
+                    if let Ok(flag) = text.as_ref().parse::<bool>() {
+                        added.push(PrefixOutCol::Const(
+                            CellKind::Flag,
+                            CellWord::from(u64::from(flag)),
+                        ));
+                    } else {
+                        let bytes = text.as_ref().as_bytes();
+                        match self.literals().find(symbols, bytes.into()) {
+                            TextLookup::Found(id) => added.push(PrefixOutCol::Const(
+                                CellKind::Symbol,
+                                CellWord::from(u64::from(u32::from(id))),
+                            )),
+                            TextLookup::Missing => {
+                                let text_id = intern_text(compiler, bytes.into())?;
+                                added.push(PrefixOutCol::ConstText(text_id));
+                            }
+                        }
+                    }
+                }
+                PlanConstant::Number(_)
+                | PlanConstant::List(_)
+                | PlanConstant::Map(_)
+                | PlanConstant::Absent => return None,
+            }
+        }
+        Some(added)
+    }
+    fn compile_extend(
+        &self,
+        prev: &ChainState,
+        args: &ExtendArguments,
+        symbols: &ryo_symbols::intern::types::Dictionary,
+        compiler: &mut PrefixCompiler,
+    ) -> Option<ChainState> {
+        if prev.mode != PrefixMaterializeMode::Direct {
+            return None;
+        }
+        let added = self.compile_extend_values(args, symbols, compiler)?;
+        let mut next = prev.clone();
+        let mut output_cols = Vec::with_capacity(prev.output_cols.len() + added.len());
+        output_cols.extend_from_slice(&prev.output_cols);
+        output_cols.extend(added);
+        next.output_cols = output_cols.into_boxed_slice();
+        Some(next)
+    }
+    fn compile_union_extend(
+        &self,
+        branches: &[ChainState],
+        args: &ExtendArguments,
+        symbols: &ryo_symbols::intern::types::Dictionary,
+        compiler: &mut PrefixCompiler,
+    ) -> Option<Vec<ChainState>> {
+        let added = self.compile_extend_values(args, symbols, compiler)?;
+        let mut out = Vec::with_capacity(branches.len());
+        for branch in branches {
+            if branch.mode != PrefixMaterializeMode::Direct {
                 return None;
-            };
-            if let Some(branches) = unions.get(src_idx).and_then(Option::as_ref) {
-                return compile_union_project(branches, col_ordinals, compile_project)
-                    .map(StepResult::Union);
             }
-            chains
+            let mut next = branch.clone();
+            let mut output_cols = Vec::with_capacity(branch.output_cols.len() + added.len());
+            output_cols.extend_from_slice(&branch.output_cols);
+            output_cols.extend_from_slice(&added);
+            next.output_cols = output_cols.into_boxed_slice();
+            out.push(next);
+        }
+        Some(out)
+    }
+    fn compile_unary_step(
+        &self,
+        bound: &BoundNode,
+        src_id: crate::steps::types::PlanNodeId,
+        chains: &[Option<ChainState>],
+        unions: &[Option<Vec<ChainState>>],
+        symbols: &ryo_symbols::intern::types::Dictionary,
+        compiler: &mut PrefixCompiler,
+    ) -> Option<StepResult> {
+        use crate::operator_catalog::types::OperatorCall;
+        use crate::prepare::types::FaultRisk;
+        let src_idx = plan_index(src_id).0;
+        match &bound.call {
+            OperatorCall::SourceMatches(_) => chains
                 .get(src_idx)
                 .and_then(Option::as_ref)
-                .and_then(|prev| compile_project(prev, col_ordinals))
-                .map(|chain| StepResult::Single(Box::new(chain)))
-        }
-        OperatorCall::Extend(args) => {
-            if let Some(branches) = unions.get(src_idx).and_then(Option::as_ref) {
-                return compile_union_extend(branches, args, symbols, compiler)
-                    .map(StepResult::Union);
+                .and_then(|prev| compile_source_matches(prev, bound, compiler))
+                .map(|chain| StepResult::Single(Box::new(chain))),
+            OperatorCall::Project(_) => {
+                let BoundOperation::Columns(col_ordinals) =
+                    &bound.binding.as_ref()?.as_ref().as_ref().data
+                else {
+                    return None;
+                };
+                if let Some(branches) = unions.get(src_idx).and_then(Option::as_ref) {
+                    return compile_union_project(branches, col_ordinals, compile_project)
+                        .map(StepResult::Union);
+                }
+                chains
+                    .get(src_idx)
+                    .and_then(Option::as_ref)
+                    .and_then(|prev| compile_project(prev, col_ordinals))
+                    .map(|chain| StepResult::Single(Box::new(chain)))
             }
-            chains
-                .get(src_idx)
-                .and_then(Option::as_ref)
-                .and_then(|prev| compile_extend(prev, args, symbols, compiler))
-                .map(|chain| StepResult::Single(Box::new(chain)))
+            OperatorCall::Extend(args) => {
+                if let Some(branches) = unions.get(src_idx).and_then(Option::as_ref) {
+                    return self
+                        .compile_union_extend(branches, args, symbols, compiler)
+                        .map(StepResult::Union);
+                }
+                chains
+                    .get(src_idx)
+                    .and_then(Option::as_ref)
+                    .and_then(|prev| self.compile_extend(prev, args, symbols, compiler))
+                    .map(|chain| StepResult::Single(Box::new(chain)))
+            }
+            OperatorCall::GroupCount(_) if bound.profile.subgraph_may_fault == FaultRisk::Clean => {
+                chains
+                    .get(src_idx)
+                    .and_then(Option::as_ref)
+                    .and_then(|prev| compile_group_count(prev, bound))
+                    .map(|chain| StepResult::Single(Box::new(chain)))
+            }
+            OperatorCall::Antijoin(_)
+            | OperatorCall::AsOf(_)
+            | OperatorCall::Axis(_)
+            | OperatorCall::Base(_)
+            | OperatorCall::Capture(_)
+            | OperatorCall::Closure(_)
+            | OperatorCall::Cycles(_)
+            | OperatorCall::Difference(_)
+            | OperatorCall::FitsRendered(_)
+            | OperatorCall::Follow(_)
+            | OperatorCall::GroupCount(_)
+            | OperatorCall::GroupDigest(_)
+            | OperatorCall::GroupMax(_)
+            | OperatorCall::GroupMin(_)
+            | OperatorCall::GroupOrdinal(_)
+            | OperatorCall::Intersection(_)
+            | OperatorCall::Order(_)
+            | OperatorCall::OrderedDfs(_)
+            | OperatorCall::OrderedMatch(_)
+            | OperatorCall::Prefixes(_)
+            | OperatorCall::Rank(_)
+            | OperatorCall::RenderSyntax(_)
+            | OperatorCall::Replace(_)
+            | OperatorCall::Rows(_)
+            | OperatorCall::Select(_)
+            | OperatorCall::SpanBetween(_)
+            | OperatorCall::SpanBounds(_)
+            | OperatorCall::SubtreeClass(_)
+            | OperatorCall::Union(_)
+            | OperatorCall::Words(_)
+            | OperatorCall::Worklist(_) => None,
         }
-        OperatorCall::GroupCount(_) if bound.profile.subgraph_may_fault == FaultRisk::Clean => {
-            chains
-                .get(src_idx)
-                .and_then(Option::as_ref)
-                .and_then(|prev| compile_group_count(prev, bound))
-                .map(|chain| StepResult::Single(Box::new(chain)))
-        }
-        OperatorCall::Antijoin(_)
-        | OperatorCall::AsOf(_)
-        | OperatorCall::Axis(_)
-        | OperatorCall::Base(_)
-        | OperatorCall::Capture(_)
-        | OperatorCall::Closure(_)
-        | OperatorCall::Cycles(_)
-        | OperatorCall::Difference(_)
-        | OperatorCall::FitsRendered(_)
-        | OperatorCall::Follow(_)
-        | OperatorCall::GroupCount(_)
-        | OperatorCall::GroupDigest(_)
-        | OperatorCall::GroupMax(_)
-        | OperatorCall::GroupMin(_)
-        | OperatorCall::GroupOrdinal(_)
-        | OperatorCall::Intersection(_)
-        | OperatorCall::Order(_)
-        | OperatorCall::OrderedDfs(_)
-        | OperatorCall::OrderedMatch(_)
-        | OperatorCall::Prefixes(_)
-        | OperatorCall::Rank(_)
-        | OperatorCall::RenderSyntax(_)
-        | OperatorCall::Replace(_)
-        | OperatorCall::Rows(_)
-        | OperatorCall::Select(_)
-        | OperatorCall::SpanBetween(_)
-        | OperatorCall::SpanBounds(_)
-        | OperatorCall::SubtreeClass(_)
-        | OperatorCall::Union(_)
-        | OperatorCall::Words(_)
-        | OperatorCall::Worklist(_) => None,
     }
 }
+
+use ryo_symbols::lookup::interface::LookupServicePort as _;

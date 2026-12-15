@@ -25,6 +25,7 @@ use ryo_language::Instruments;
 /// Bind the selected inputs once and construct a walk for each reader.
 pub(crate) fn build_walk<I, L, S, V>(
     instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     language: impl Fn(I) -> L + Send + Sync + 'static,
     tree_readers: impl Fn(I) -> (V, S) + Send + Sync + 'static,
 ) -> impl ryo_language::WalkFactoryServicePort<
@@ -39,6 +40,7 @@ where
     move || {
         build_worker(
             instruments.clone(),
+            dictionaries.clone(),
             language(instruments.clone()),
             tree_readers(instruments.clone()),
         )
@@ -48,6 +50,7 @@ where
 /// Bind a single file view for both opening the tree and reading it.
 pub(crate) fn tree_readers<I>(
     instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
 ) -> (
     impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
@@ -55,31 +58,38 @@ pub(crate) fn tree_readers<I>(
 where
     I: Instruments,
 {
-    let views = crate::domain::file_view::factory::new(instruments.clone());
-    let syntax = crate::domain::syntax_reading::factory::new(instruments, views.clone());
+    let views = crate::domain::file_view::factory::new(
+        instruments.clone(),
+        dictionaries.clone(),
+        ryo_language::DiagnosticRowsService::new(instruments.clone(), dictionaries.clone()),
+    );
+    let syntax =
+        crate::domain::syntax_reading::factory::new(instruments, dictionaries, views.clone());
     (views, syntax)
 }
 
 /// Bind the readers shared by every file visited on this worker.
-pub(crate) fn relation_readers<I, V, S, M, K>(
+pub(crate) fn relation_readers<I, Words, V, S, M, K>(
     instruments: &I,
+    dictionaries: Words,
     (views, syntax): (V, S),
     model: M,
     keys: K,
-) -> impl RelationReadersServicePort<I> + use<I, V, S, M, K>
+) -> impl RelationReadersServicePort<I> + use<I, Words, V, S, M, K>
 where
     I: Instruments,
     K: ryo_language::Keys + Clone + Send + Sync + 'static,
     M: crate::domain::model::interface::ModelServicePort<Instruments = I>,
     V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     S: crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
+    Words: ryo_language::Dictionaries<Instruments = I>,
 {
     use crate::domain;
     use crate::domain::relations::collections::relations as rows;
     let kit = || instruments.clone();
     let view = || views.clone();
     let tree = || syntax.clone();
-    let assembly = domain::word_assembly::factory::new(kit());
+    let assembly = domain::word_assembly::factory::new(kit(), dictionaries);
     let names = domain::name_facts::factory::new(kit(), view(), tree(), assembly.clone());
     let facts = || names.clone();
     let scopes = domain::scopes::factory::new(kit(), view(), tree(), facts());
@@ -158,6 +168,7 @@ where
 /// Builds the concrete TypeScript walk wired with Oxc, embedded adapters, notes codec, and kit.
 pub(crate) fn build_worker<I>(
     instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     (views, syntax_reader): (
         impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
@@ -177,6 +188,7 @@ where
             instruments.clone(),
             relation_readers(
                 &instruments,
+                dictionaries,
                 (views.clone(), syntax_reader.clone()),
                 indexes,
                 keys,
@@ -289,8 +301,12 @@ where
 {
     let walk = build_walk(
         instruments.clone(),
+        dictionaries.clone(),
         crate::domain::language::factory::new,
-        tree_readers,
+        {
+            let words = dictionaries.clone();
+            move |kit| tree_readers(kit, words.clone())
+        },
     );
     let project = build_project(instruments.clone(), dependencies);
     ryo_language::link!(

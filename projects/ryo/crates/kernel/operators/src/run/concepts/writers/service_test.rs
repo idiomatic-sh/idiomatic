@@ -64,7 +64,8 @@ fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
     use crate::OperatorFault;
     use crate::test_tables::{PORTS, PortCall};
     let kit = instrumentation::recording::Recorder::default();
-    let kernels = crate::test_worker::kernels(kit.clone());
+    let kernels =
+        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
     let mut store = Store::<true>::default();
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("id").into(),

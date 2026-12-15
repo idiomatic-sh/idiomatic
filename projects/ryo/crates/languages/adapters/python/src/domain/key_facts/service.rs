@@ -30,10 +30,7 @@ const fn real(value: RealKey) -> NumberKey {
 }
 
 /// Stages one word into the pending key buffer.
-fn push_pending(
-    build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
-    word: KeyWord,
-) -> Option<()> {
+fn push_pending(build: &mut KeyBuild<'_>, word: KeyWord) -> Option<()> {
     if ModelService.reserve_pending(build.index, Count::from(1_usize)) == KeyTableState::Partial {
         return None;
     }
@@ -42,10 +39,7 @@ fn push_pending(
 }
 
 /// Writes the key of a number and answers it.
-fn numbered(
-    build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
-    number: NumberKey,
-) -> KeyOutcome {
+fn numbered(build: &mut KeyBuild<'_>, number: NumberKey) -> KeyOutcome {
     if push_pending(build, KeyWord::Number(number)).is_none() {
         return KeyOutcome::NotConstant;
     }
@@ -54,7 +48,9 @@ fn numbered(
 
 /// The `key_facts` concept's implementation.
 #[derive(Debug)]
-pub(super) struct KeyFactsService<I, G, N> {
+pub(super) struct KeyFactsService<I, G, N, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Syntax node access selected by the provider.
     nodes: G,
     /// Python numeric equivalence selected by the worker.
@@ -62,13 +58,18 @@ pub(super) struct KeyFactsService<I, G, N> {
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I: ryo_language::Instruments, G: NodeServicePort, N: ConstantNumbersServicePort>
-    KeyFactsService<I, G, N>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    G: NodeServicePort,
+    N: ConstantNumbersServicePort,
+> KeyFactsService<I, G, N, Voc>
 {
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
-    pub(super) const fn new(nodes: G, numbers: N, instruments: I) -> Self {
+    pub(super) const fn new(spelling: Voc, nodes: G, numbers: N, instruments: I) -> Self {
         Self {
+            spelling,
             nodes,
             numbers,
             instruments,
@@ -95,11 +96,11 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, N: ConstantNumbersService
     /// Writes the key of a literal that is equal only to itself: its category and its value as a word of the file.
     fn literal(
         &self,
-        build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
+        build: &mut KeyBuild<'_>,
         kind: LiteralKind,
         value: Option<NameText<'_>>,
     ) -> KeyOutcome {
-        let value = value.map(|text| self.nodes.word(build.words, text));
+        let value = value.map(|text| self.spelling.word(build.words, text));
         if push_pending(build, KeyWord::Literal(kind, value)).is_none() {
             KeyOutcome::NotConstant
         } else {
@@ -108,11 +109,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, N: ConstantNumbersService
     }
 
     /// Fold a unary sign into a numeric key.
-    fn signed(
-        &self,
-        build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
-        operation: &ExprUnaryOp,
-    ) -> KeyOutcome {
+    fn signed(&self, build: &mut KeyBuild<'_>, operation: &ExprUnaryOp) -> KeyOutcome {
         let numbers = &self.numbers;
         let Some(mut number) = self.number_of(build.index, &operation.operand) else {
             return KeyOutcome::NotConstant;
@@ -135,11 +132,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, N: ConstantNumbersService
     }
 
     /// Writes the key of `real ± imaginary`: a real number and an imaginary literal folded into one complex number.
-    fn folded(
-        &self,
-        build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
-        operation: &ExprBinOp,
-    ) -> KeyOutcome {
+    fn folded(&self, build: &mut KeyBuild<'_>, operation: &ExprBinOp) -> KeyOutcome {
         let numbers = &self.numbers;
         let Expr::NumberLiteral(right_literal) = &*operation.right else {
             return KeyOutcome::NotConstant;
@@ -184,11 +177,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, N: ConstantNumbersService
 
     /// Writes the key of `node` into the key in hand and answers the number it stands for, if any;
     /// `KeyOutcome::NotConstant` for a node that is no constant Python compares by value.
-    fn key_words(
-        &self,
-        build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
-        node: AnyNodeRef<'_>,
-    ) -> KeyOutcome {
+    fn key_words(&self, build: &mut KeyBuild<'_>, node: AnyNodeRef<'_>) -> KeyOutcome {
         let numbers = &self.numbers;
         if let AnyNodeRef::ExprNumberLiteral(literal_number) = node {
             match &literal_number.value {
@@ -202,7 +191,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, N: ConstantNumbersService
                         build.text.0.clear();
                         let _written: std::fmt::Result = write!(build.text.0, "{integer}");
                         let value = self
-                            .nodes
+                            .spelling
                             .word(build.words, NameText::from(build.text.0.as_str()));
                         if push_pending(build, KeyWord::Literal(LiteralKind::Integer, Some(value)))
                             .is_none()
@@ -233,7 +222,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, N: ConstantNumbersService
                 build.text.0.push_str(&part.value);
             }
             let value = self
-                .nodes
+                .spelling
                 .word(build.words, NameText::from(build.text.0.as_str()));
             if push_pending(build, KeyWord::Literal(LiteralKind::String, Some(value))).is_none() {
                 KeyOutcome::NotConstant
@@ -246,7 +235,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, N: ConstantNumbersService
                 let _written: std::fmt::Result = write!(build.text.0, "{byte:02x}");
             }
             let value = self
-                .nodes
+                .spelling
                 .word(build.words, NameText::from(build.text.0.as_str()));
             if push_pending(build, KeyWord::Literal(LiteralKind::Bytes, Some(value))).is_none() {
                 KeyOutcome::NotConstant
@@ -284,13 +273,17 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, N: ConstantNumbersService
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort, N: ConstantNumbersServicePort>
-    KeyFactsServicePort for KeyFactsService<I, G, N>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    G: NodeServicePort,
+    N: ConstantNumbersServicePort,
+> KeyFactsServicePort for KeyFactsService<I, G, N, Voc>
 {
     fn keyed(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
+        build: &mut KeyBuild<'_>,
     ) -> KeyTableState {
         let mark = self
             .instruments

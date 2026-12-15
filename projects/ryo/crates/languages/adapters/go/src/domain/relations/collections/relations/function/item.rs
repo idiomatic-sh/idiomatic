@@ -39,7 +39,7 @@ impl<
         method FunctionItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary<I>,
+            words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<ryo_language::FunctionRow>,
         ) {
             let words = self.views.words(words, file.scratch);

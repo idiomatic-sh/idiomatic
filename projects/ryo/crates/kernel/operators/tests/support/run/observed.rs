@@ -32,7 +32,7 @@ impl crate::PlanInputs<crate::test_tables::Store> for Observed<'_> {
         relation: crate::RelationInput,
         demand: &crate::Demand,
         buffers: &mut crate::FileBuffers<crate::test_tables::Store>,
-        symbols: &mut ryo_symbols::Dictionary<instrumentation::Off>,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<(), OperatorFault> {
         self.fills.push(relation.into());
         self.input.fill(relation, demand, buffers, symbols)

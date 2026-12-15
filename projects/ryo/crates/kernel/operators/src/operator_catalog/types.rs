@@ -595,3 +595,12 @@ pub struct SelectArguments {
     /// Whether to retain counts for a counted select.
     pub count: CountMark,
 }
+
+/// The selected recipe before assigning worker-specific literal IDs.
+#[derive(Debug)]
+pub enum SelectedRecipe {
+    /// No literal table is required.
+    Ready(crate::kernels::concepts::recipe::types::PreparedStep),
+    /// Resolve each cell in row order against this worker's dictionary.
+    Rows(SharedRows),
+}

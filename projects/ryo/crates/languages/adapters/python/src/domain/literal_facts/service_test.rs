@@ -44,9 +44,16 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let (mut buffer, mut pieces) = (TextBuffer::default(), Vec::new());
-        let numbers = NumericLiteralWriter::new(NodeService, crate::fixtures::contract::QuietKit);
-        let literals =
-            super::service::LiteralWriter::new(NodeService, crate::fixtures::contract::QuietKit);
+        let numbers = NumericLiteralWriter::new(
+            crate::fixtures::contracts::spelling(),
+            NodeService,
+            crate::fixtures::contract::QuietKit,
+        );
+        let literals = super::service::LiteralWriter::new(
+            crate::fixtures::contracts::spelling(),
+            NodeService,
+            crate::fixtures::contract::QuietKit,
+        );
         for Numbered { id, node } in NodeService.typed_nodes(file) {
             if let Some(found) = numbers.number(file, id, &mut buffer) {
                 let exact = found.exact == Flag::Raised;

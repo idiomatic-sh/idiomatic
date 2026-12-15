@@ -51,7 +51,9 @@ impl<'i, I: instrumentation::Instruments> FillKeyService<'i, I> {
 /// `Item<I> => Relation, file<'f>(Model<'f, I>)` and supply a row-writing body.
 /// A fourth body binding borrows that kit for nested measurements. The measured
 /// point is independent of generic types. Key clauses are checked against the catalog.
-/// Use the `method` arm inside an explicit implementation with extra ports.
+/// Declare extra ports as bounded parameters, for example `Item<I, D: Dictionaries>`.
+/// A fifth binding borrows the constructed item to use its injected ports.
+/// Use the `method` arm inside an explicit implementation.
 /// Inside `KeyedFillItem`, follow the receiver with `keys(Relation);` and the key
 /// clauses. This retains the catalog and duplicate-key checks of the whole-item form.
 #[macro_export]
@@ -73,8 +75,8 @@ macro_rules! fills {
         )
     };
     (
-        $item:ident<$($borrow:lifetime,)? $kit:ident> => $relation:ty, file<$lt:lifetime>($view:ty)
-        |$file:ident, $words:ident, $rows:ident $(, $worker:ident)?|
+        $item:ident<$($borrow:lifetime,)? $kit:ident $(, $port:ident : $bound:path)*> => $relation:ty, file<$lt:lifetime>($view:ty)
+        |$file:ident, $words:ident, $rows:ident $(, $worker:ident $(, $owner:ident)?)?|
         { $($body:tt)* }
         $(
             key ($column:expr)
@@ -82,7 +84,7 @@ macro_rules! fills {
             { $($key_body:tt)* }
         )*
     ) => {
-        impl<$kit: $crate::Instruments> $crate::FillItem for $item<$($borrow,)? $kit> {
+        impl<$kit: $crate::Instruments $(, $port: $bound)*> $crate::FillItem for $item<$($borrow,)? $kit $(, $port)*> {
             type Instruments = $kit;
             type File<$lt> = $view;
             type Relation = $relation;
@@ -90,28 +92,28 @@ macro_rules! fills {
             fn fill(
                 &self,
                 $file: &mut Self::File<'_>,
-                $words: &mut $crate::Dictionary<Self::Instruments>,
+                $words: &mut $crate::Dictionary,
                 $rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
             ) {
                 let instruments: &$kit = &self.instruments;
                 $crate::fills!(@measure instruments, $item.fill, {
-                    $(let $worker = instruments;)?
+                    $(let $worker = instruments; $(let $owner = self;)?)?
                     $($body)*
                 })
             }
         }
 
         $crate::fills! {
-            @keyed $item<$($borrow,)? $kit>, $relation;
+            @keyed $item<$($borrow,)? $kit $(, $port: $bound)*>, $relation;
             $( ($column) |$key_file, $key_words, $key, $key_rows| { $($key_body)* } )*
         }
     };
-    (@keyed $item:ident<$($borrow:lifetime,)? $kit:ident>, $relation:ty;) => {};
+    (@keyed $item:ident<$($borrow:lifetime,)? $kit:ident $(, $port:ident : $bound:path)*>, $relation:ty;) => {};
     (
-        @keyed $item:ident<$($borrow:lifetime,)? $kit:ident>, $relation:ty;
+        @keyed $item:ident<$($borrow:lifetime,)? $kit:ident $(, $port:ident : $bound:path)*>, $relation:ty;
         $( ($column:expr) |$file:ident, $words:ident, $key:ident, $rows:ident| { $($body:tt)* } )+
     ) => {
-        impl<$kit: $crate::Instruments> $crate::KeyedFillItem for $item<$($borrow,)? $kit> {
+        impl<$kit: $crate::Instruments $(, $port: $bound)*> $crate::KeyedFillItem for $item<$($borrow,)? $kit $(, $port)*> {
             $crate::fills! {
                 method $item, self, kit = &self.instruments;
                 keys($relation);
@@ -152,7 +154,7 @@ macro_rules! fills {
         fn fill_key(
             &$this,
             file: &mut Self::File<'_>,
-            words: &mut $crate::Dictionary<Self::Instruments>,
+            words: &mut $crate::Dictionary,
             column: $crate::Column,
             key: $crate::CellWord,
             rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
@@ -232,7 +234,7 @@ macro_rules! filler_method {
         fn $module(
             &self,
             file: &mut Self::File<'_>,
-            words: &mut $crate::Dictionary<Self::Instruments>,
+            words: &mut $crate::Dictionary,
             demand: &$crate::Demand,
             rows: &mut impl $crate::Rows<$crate::$row>,
         ) -> $crate::Fill;
@@ -254,7 +256,7 @@ macro_rules! no_fillers {
         fn $module(
             &self,
             _file: &mut Self::File<'_>,
-            _words: &mut $crate::Dictionary<Self::Instruments>,
+            _words: &mut $crate::Dictionary,
             _demand: &$crate::Demand,
             _rows: &mut impl $crate::Rows<$crate::$row>,
         ) -> $crate::Fill {
@@ -280,7 +282,7 @@ macro_rules! no_filler {
         fn $module(
             &self,
             _file: &mut Self::File<'_>,
-            _words: &mut $crate::Dictionary<Self::Instruments>,
+            _words: &mut $crate::Dictionary,
             _demand: &$crate::Demand,
             _rows: &mut impl $crate::Rows<$crate::$row>,
         ) -> $crate::Fill {

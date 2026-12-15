@@ -32,7 +32,7 @@ impl<
         method StandardLibraryImportItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary<I>,
+            words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<ryo_language::StandardLibraryImportRow>,
         ) {
             self.writer.standard_library_import_rows(&file.syntax, file.target, &mut file.buffers.text, words, rows);

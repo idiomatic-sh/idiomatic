@@ -62,7 +62,7 @@ use ryo_relations::{
     description::types::{KindVocabularies, LanguageName, RelationName},
 };
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
-use ryo_symbols::{FrozenDictionary, TextId};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use ryo_tree::{FieldCode, LocateService};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -319,7 +319,7 @@ impl Fillers for ExtWalk {
     fn function(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<Off>,
+        words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
@@ -566,7 +566,7 @@ impl ExtLanguagePort {
     pub(crate) fn new() -> Self {
         let walk = NumberedWalk::try_from((
             ExtWalkFactory,
-            ryo_symbols::DictionaryFactory::new(Off),
+            ryo_symbols::factory::new(Off),
             || SymbolTableService,
             Off,
         ))
@@ -683,7 +683,7 @@ impl Bind for FullBind {
         &self,
         programs: &Programs,
         request: BindRequest<'_>,
-        words: &mut impl ryo_symbols::Intern,
+        words: &mut impl ryo_symbols::intern::interface::InternServicePort,
     ) -> BoundPrograms {
         let mut entries = Vec::with_capacity(request.bindings.len());
         let mut logical = LogicalProgram::default();
@@ -819,7 +819,7 @@ impl FullOpeners {
             walk: Arc::new(
                 NumberedWalk::try_from((
                     ExtWalkFactory,
-                    ryo_symbols::DictionaryFactory::new(Off),
+                    ryo_symbols::factory::new(Off),
                     || SymbolTableService,
                     Off,
                 ))
@@ -968,7 +968,7 @@ pub(crate) fn build_scan_service() -> ScanService<FullScanEnv> {
         Off,
     );
     ScanService::new(ScanParts {
-        dictionaries: ryo_symbols::DictionaryFactory::new(Off),
+        dictionaries: ryo_symbols::factory::new(Off),
         trees: ryo_tree::FileTreeFactory::new(Off),
         pass: ScreeningPassService::new(build_screen_service(), SymbolTableService, Off),
         run,
@@ -988,7 +988,7 @@ pub(crate) fn build_scan_service() -> ScanService<FullScanEnv> {
 pub(crate) fn build_cross_file_service() -> CrossFileService<FullCfEnv> {
     CrossFileService::new(CrossFileParts {
         populations: ryo_engine::ProjectPopulationFactory::default(),
-        dictionaries: ryo_symbols::DictionaryFactory::new(Off),
+        dictionaries: ryo_symbols::factory::new(Off),
         trees: ryo_tree::FileTreeFactory::new(Off),
         language: ExtLanguagePort::new(),
         stores: FakeStore,
@@ -1018,7 +1018,7 @@ pub(crate) fn build_cross_file_service() -> CrossFileService<FullCfEnv> {
     })
 }
 
-fn admit_full_planned_rules(plan: &Plan, dict: &mut Dictionary<Off>) -> Vec<LoadEntry> {
+fn admit_full_planned_rules(plan: &Plan, dict: &mut Dictionary) -> Vec<LoadEntry> {
     let lower = build_lower_service();
     let prepare = PrepareService::new(
         KernelsService::new(
@@ -1096,8 +1096,8 @@ pub(crate) struct FullProgramsLoad;
 
 impl Load for FullProgramsLoad {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
-        let mut dict = ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(Off),
+        let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+            &ryo_symbols::factory::new(Off),
             &FrozenDictionary::default(),
         );
         let absent = dict.reserve(TextBytes::from(&b""[..]));

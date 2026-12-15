@@ -4,7 +4,7 @@ use crate::test_admission::{Kind, ORIGINAL, REFUSALS, Supply, admit, call, held_
 use crate::{self as ops, OperatorCall, OperatorFault, PlanInput, Prepare as _, test_worker};
 use instrumentation::Off;
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{Shape, ShapeColumn};
 /// The actual Function and Resolves schema from the same catalog used by the compiler.
 fn shape(relation: Relation) -> Shape {
@@ -79,6 +79,7 @@ fn admission_order_succeeds() {
 fn a_refused_population_on_a_valid_plan_reaches_the_worker() {
     let operation = call(Kind::Project, false);
     let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &operation,
         [PlanInput::Relation(0.into())],
         &[shape(Relation::Function)],
@@ -188,8 +189,10 @@ fn a_bad_admitted_select_preserves_its_own_step_and_authored_sources_without_any
     for (rule, node) in [(0, good_node), (1, bad_node), (2, child)] {
         service::emit(&mut logical, rule.into(), node, 0.into());
     }
-    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let plan = service::PrepareService::new(test_worker::kernels(Off), Off)
+    let symbols = ryo_symbols::factory::new(Off);
+    let mut words = symbols.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let kernels = test_worker::kernels(symbols.clone(), Off);
+    let plan = service::PrepareService::new(kernels, symbols, Off)
         .prepare(&logical, &[], &mut words)
         .unwrap();
     original_rule_faults(&plan);

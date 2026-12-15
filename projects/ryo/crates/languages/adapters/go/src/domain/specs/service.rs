@@ -34,7 +34,7 @@ impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePo
     fn name_of_spec(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_>,
         spec: Position,
     ) -> Option<Symbol> {
         self.names
@@ -45,7 +45,7 @@ impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePo
     fn spec_named(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_>,
         declaration: Position,
         name: Symbol,
     ) -> Option<Position> {
@@ -59,7 +59,7 @@ impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePo
     fn declares_type(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_>,
         scope: Position,
         name: Symbol,
     ) -> Option<Position> {
@@ -76,7 +76,7 @@ impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePo
     fn binding_of(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_>,
         at: Position,
         name: Symbol,
     ) -> Option<Position> {
@@ -99,7 +99,7 @@ impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePo
     fn resolves_rows<'a>(
         &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_>,
     ) -> impl Iterator<Item = ryo_language::ResolvesRow> + 'a {
         let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
             module_path!(),

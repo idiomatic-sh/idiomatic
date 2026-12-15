@@ -41,7 +41,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 use crate::operator_catalog::concepts::columns::service::{
                     all_columns, ordinal, row_numbers,
                 };
-                use ryo_symbols::Lookup as _;
+
                 use ryo_table::ColumnRead as _;
                 let output_columns = all_columns(input)?;
                 let id = ordinal(shape, &arguments.column)?;
@@ -55,10 +55,10 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     }
                     let bytes = match kind {
                         CellKind::File => resources.path(cell),
-                        CellKind::Symbol => resources.symbols().text(
-                            u32::try_from(u64::from(cell))
+                        CellKind::Symbol => ryo_symbols::lookup::types::TextBytes::from(
+                            &resources.symbols()[u32::try_from(u64::from(cell))
                                 .map_err(|_cause| OperatorFault::ShapeMismatch)?
-                                .into(),
+                                .into()],
                         ),
                         CellKind::Span | CellKind::Node | CellKind::Number | CellKind::Flag => {
                             continue;
@@ -84,7 +84,7 @@ item!(
     RankItem,
     Rank,
     RankArguments,
-    |arguments: &RankArguments, _, _| {
+    |arguments: &RankArguments, _| {
         Ok(crate::kernels::concepts::recipe::types::BoundOperation::Ranks(ranks(&arguments.sets)))
     }
 );

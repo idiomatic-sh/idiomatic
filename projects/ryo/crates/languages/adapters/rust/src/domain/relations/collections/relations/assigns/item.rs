@@ -31,7 +31,7 @@ impl<I: ryo_language::Instruments, W: WriteBindings> FillItem for AssignsItem<I,
         method AssignsItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            _words: &mut Dictionary<I>,
+            _words: &mut Dictionary,
             rows: &mut impl Rows<AssignsRow>,
         ) {
             self.writer.assigns_rows(file.into(), rows);

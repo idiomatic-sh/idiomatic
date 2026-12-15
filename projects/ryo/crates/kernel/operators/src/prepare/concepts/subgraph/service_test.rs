@@ -14,14 +14,18 @@ use crate::{
     OperatorCall, OrderArguments, SelectArguments, SourceAlias, SpanBetweenArguments, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 #[test]
 fn empty_program_has_no_precomputed_partition_subgraphs() {
     let program = PreparedProgram::default();
     let kit = instrumentation::recording::Recorder::default();
-    let planner = PrepareService::new(test_worker::kernels(kit.clone()), kit.clone());
+    let planner = PrepareService::new(
+        test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
+        kit.clone(),
+    );
     assert!(planner.precompute_partition_subgraphs(&program).is_empty());
     let snapshot = kit.snapshot().expect("empty plan closes");
     let points = &snapshot.threads[&std::thread::current().id()].points;
@@ -96,11 +100,15 @@ fn order_partition_entry_allows_key_column_and_rejects_passthrough_column() {
         },
     );
     preparing::emit(&mut logical, 0.into(), order_id, 0.into());
-    let mut dictionary =
-        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let plan = PrepareService::new(test_worker::kernels(Off), Off)
-        .prepare(&logical, &[], &mut dictionary)
-        .expect("prepare order graph");
+    let mut dictionary = ryo_symbols::factory::new(Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let plan = PrepareService::new(
+        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
+    )
+    .prepare(&logical, &[], &mut dictionary)
+    .expect("prepare order graph");
     assert!(
         compute_static_partition_entry(&plan, order_id, 0.into()).is_some(),
         "Order partition key column must be admitted into static partition entry"
@@ -164,11 +172,15 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
         },
     );
     preparing::emit(&mut logical, 0.into(), span_id, 0.into());
-    let mut dictionary =
-        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let plan = PrepareService::new(test_worker::kernels(Off), Off)
-        .prepare(&logical, &[], &mut dictionary)
-        .expect("prepare span-between graph");
+    let mut dictionary = ryo_symbols::factory::new(Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let plan = PrepareService::new(
+        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
+    )
+    .prepare(&logical, &[], &mut dictionary)
+    .expect("prepare span-between graph");
     assert_eq!(
         bound_node(&plan, span_id).profile.subgraph_may_fault,
         FaultRisk::MayFault,

@@ -5,9 +5,9 @@ use ryo_language::Dictionary;
 
 /// The words of a file the fillers write cells into, and the reusable buffer for names built from parts.
 #[derive(Debug)]
-pub(crate) struct WordSink<'w, I> {
+pub(crate) struct WordSink<'w> {
     /// The file's dictionary layer.
-    pub words: &'w mut Dictionary<I>,
+    pub words: &'w mut Dictionary,
     /// Scratch buffer for assembling composite names without reallocating.
     pub built: &'w mut WordBuffer,
 }

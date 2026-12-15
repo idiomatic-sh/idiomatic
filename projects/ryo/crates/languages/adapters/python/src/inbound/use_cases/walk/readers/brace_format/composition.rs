@@ -8,8 +8,6 @@ use super::constants::{
 use super::types::{FieldCounts, OutcomeLabels};
 use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::NodeServicePort;
 
 use crate::domain::raw_format::constants::BRACE_INCOMPLETE as INCOMPLETE;
@@ -29,9 +27,11 @@ use crate::domain::{nodes::types::Node, syntax::types::Kind};
 use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
 
 /// Fills `brace-format-parse` and `brace-format-field` rows through an injected `BraceFormatOutboundPort`.
-pub(crate) struct BraceFormatReader<'p, B, G> {
+pub(crate) struct BraceFormatReader<'p, B, G, Voc> {
     /// Selected syntax reader.
     pub(crate) nodes: &'p G,
+    /// Worker name encoder.
+    pub(crate) spelling: &'p Voc,
 
     /// Injected brace-format parser port.
     pub(crate) port: &'p B,
@@ -161,7 +161,8 @@ fn selector_name(selector: &BraceSelector) -> ryo_language::NameText<'_> {
     })
 }
 
-impl<B, G: NodeServicePort> BraceFormatReader<'_, B, G>
+impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, B, G: NodeServicePort>
+    BraceFormatReader<'_, B, G, Voc>
 where
     B: BraceFormatOutboundPort,
 {
@@ -201,7 +202,7 @@ where
             impl crate::domain::model_view::interface::BuildModel,
             impl NodeServicePort,
         >,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::BraceFormatParseRow>,
     ) {
         let memo = &mut file.model.words.get_mut().fixed;
@@ -215,13 +216,13 @@ where
                 let found = counts(parsed);
                 rows.write(ryo_language::BraceFormatParseRow {
                     id: self.nodes.node_cell(&syntax, id),
-                    representation: ModelNamesService.fixed_word(
+                    representation: self.spelling.fixed_word(
                         words,
                         memo,
                         ryo_language::NameText::from(DECODED_STRING),
                     ),
-                    outcome: ModelNamesService.fixed_word(words, memo, labels.outcome),
-                    error_category: ModelNamesService.fixed_word(words, memo, labels.error),
+                    outcome: self.spelling.fixed_word(words, memo, labels.outcome),
+                    error_category: self.spelling.fixed_word(words, memo, labels.error),
                     automatic_count: found.automatic,
                     indexed_count: found.indexed,
                     keyword_count: found.keyword,
@@ -248,7 +249,7 @@ where
             impl crate::domain::model_view::interface::BuildModel,
             impl NodeServicePort,
         >,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::BraceFormatFieldRow>,
     ) {
         let memo = &mut file.model.words.get_mut().fixed;
@@ -267,20 +268,20 @@ where
                         ordinal: ryo_language::Integer::from(
                             i64::try_from(field.ordinal.0).unwrap_or(i64::MAX),
                         ),
-                        context: ModelNamesService.fixed_word(
+                        context: self.spelling.fixed_word(
                             words,
                             memo,
                             context_name(&field.context),
                         ),
                         parent_ordinal: parent_ordinal(&field.context),
-                        selector_kind: ModelNamesService.fixed_word(
+                        selector_kind: self.spelling.fixed_word(
                             words,
                             memo,
                             selector_kind(&field.selector),
                         ),
                         selector_index: selector_index(&field.selector),
                         index_overflow: selector_overflow(&field.selector),
-                        selector_name: self.nodes.word(words, selector_name(&field.selector)),
+                        selector_name: self.spelling.word(words, selector_name(&field.selector)),
                         file: syntax.file,
                         span: self.nodes.span_at(&syntax, id),
                     });

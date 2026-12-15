@@ -69,9 +69,7 @@ use ryo_replay::{
     ReplayError,
 };
 use ryo_ryoql::RuleText;
-use ryo_symbols::{
-    Dictionaries, DictionaryFactory, FrozenDictionary, Intern as _, TextBytes, TextId,
-};
+use ryo_symbols::{DictionaryFactory, intern::interface::{InternServicePort as Dictionaries, InternServicePort as _}, lookup::types::{FrozenDictionary, TextBytes, TextId}};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, WorkerShare,
 };
@@ -383,7 +381,7 @@ impl<I: Instruments> ReplayCrossFile<I> {
                 self.0.clone(),
             ),
             trees: ryo_tree::FileTreeFactory::new(self.0.clone()),
-            dictionaries: DictionaryFactory::new(self.0.clone()),
+            dictionaries: ryo_symbols::factory::new(self.0.clone()),
             instruments: self.0.clone(),
         })
     }
@@ -420,16 +418,16 @@ impl<I: Instruments> CrossFile for ReplayCrossFile<I> {
         prefix: &FrozenDictionary,
         absent: ryo_engine::AbsentWord,
         vocabularies: &[ryo_engine::TransferVocabulary<'_>],
-    ) -> Handover<Self::Store, I> {
+    ) -> Handover<Self::Store> {
         self.backend().handover(prefix, absent, vocabularies)
     }
 
-    fn receive(&self, _handover: &mut Handover<Self::Store, I>) {}
+    fn receive(&self, _handover: &mut Handover<Self::Store>) {}
 
     fn cross_file<O>(
         &self,
         run: CrossFileRun<'_, Self::Host, O>,
-        _handed: Handovers<Self::Store, I>,
+        _handed: Handovers<Self::Store>,
         _retained: &mut ClosedPopulations<ReplayAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
@@ -539,7 +537,7 @@ fn build_replay_plan(planned_rules: Vec<PlannedRule>) -> Plan {
 fn admit_replay_rules(
     plan: &Plan,
     is_cross_file_by_ord: &BTreeMap<RuleOrdinal, bool>,
-    dictionary: &mut ryo_symbols::Dictionary<InnerOff>,
+    dictionary: &mut ryo_symbols::intern::types::Dictionary,
     entries: &mut Vec<LoadEntry>,
 ) {
     let items = ryo_operators::OperatorItems::all();
@@ -626,7 +624,7 @@ fn admit_replay_rules(
 impl Load for ReplayProgramsLoad {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
         let mut dictionary = Dictionaries::layer(
-            &DictionaryFactory::new(InnerOff),
+            &ryo_symbols::factory::new(InnerOff),
             &FrozenDictionary::default(),
         );
         let _empty = dictionary.intern(TextBytes::from(&[][..]));

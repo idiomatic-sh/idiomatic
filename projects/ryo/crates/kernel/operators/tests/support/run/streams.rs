@@ -4,11 +4,10 @@ use crate::test_tables::TestTable;
 use crate::test_worker::{self, Work};
 use crate::{
     Comparator, ExpressionColumn, ExtendedValue, OperatorCall, OperatorFault, PlanConstant,
-    PlanExpression, PlanInput, Resources as _, RowComparison, RowCondition, SourceAlias,
+    PlanExpression, PlanInput, RowComparison, RowCondition, SourceAlias,
 };
 use instrumentation::Instruments;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{Intern as _, Lookup as _};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 /// The first relation and a dependency on a prior node in the restored graph.
@@ -20,40 +19,46 @@ pub(crate) fn node(ordinal: u32) -> PlanInput<'static> {
 }
 
 /// Original Defines rows have node, three copies of the name, node, file and span.
-pub(crate) fn file<'a, I>(
+pub(crate) fn file<'a, I, Words>(
+    fixture_words: Words,
     calls: &[(OperatorCall, Vec<PlanInput<'static>>)],
     vocabulary: &[&str],
     rows: impl IntoIterator<Item = (&'a str, u64)>,
     kit: I,
-) -> Result<Work<I>, OperatorFault>
+) -> Result<Work<I, Words>, OperatorFault>
 where
     I: Instruments,
+    Words: ryo_symbols::intern::interface::InternServicePort,
 {
-    let mut dictionary = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dictionary = ryo_symbols::factory::new(instrumentation::Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     for word in vocabulary {
-        let _id = dictionary.intern(word.as_bytes().into());
+        let _id = fixture_words.intern(&mut dictionary, word.as_bytes().into());
     }
     let physical = rows
         .into_iter()
         .enumerate()
         .map(|(i, (text, span))| {
             let at = u64::try_from(i).unwrap();
-            let id = u64::from(u32::from(dictionary.intern(text.as_bytes().into())));
+            let id = u64::from(u32::from(
+                fixture_words.intern(&mut dictionary, text.as_bytes().into()),
+            ));
             [at, id, id, id, at, 0, span]
         })
         .collect::<Vec<_>>();
-    with_definitions(calls, &physical, kit, dictionary)
+    with_definitions(fixture_words, calls, &physical, kit, dictionary)
 }
 
-pub(crate) fn with_definitions<I>(
+pub(crate) fn with_definitions<I, Words>(
+    dictionaries: Words,
     calls: &[(OperatorCall, Vec<PlanInput<'static>>)],
     physical: &[[u64; 7]],
     kit: I,
-    dictionary: ryo_symbols::Dictionary<instrumentation::Off>,
-) -> Result<Work<I>, OperatorFault>
+    dictionary: ryo_symbols::intern::types::Dictionary,
+) -> Result<Work<I, Words>, OperatorFault>
 where
     I: Instruments,
+    Words: ryo_symbols::intern::interface::InternServicePort,
 {
     let shape = defines_shape();
     let table = TestTable::from_rows(
@@ -64,7 +69,7 @@ where
         .iter()
         .map(|(call, inputs)| (call, inputs.as_slice()))
         .collect::<Vec<_>>();
-    test_worker::using_dictionary(&steps, &[shape], vec![table], kit, dictionary)
+    test_worker::using_dictionary(dictionaries, &steps, &[shape], vec![table], kit, dictionary)
 }
 
 /// Declared layout of each original Defines row.
@@ -152,7 +157,10 @@ pub(crate) fn faulting(
     total: usize,
     map_fault: usize,
     filter_fault: usize,
-) -> Work<instrumentation::recording::Recorder> {
+) -> Work<
+    instrumentation::recording::Recorder,
+    impl ryo_symbols::intern::interface::InternServicePort,
+> {
     fault_program(total, map_fault, filter_fault, false)
 }
 
@@ -161,7 +169,10 @@ pub(crate) fn fault_program(
     map_fault: usize,
     filter_fault: usize,
     has_tail: bool,
-) -> Work<instrumentation::recording::Recorder> {
+) -> Work<
+    instrumentation::recording::Recorder,
+    impl ryo_symbols::intern::interface::InternServicePort,
+> {
     let filter = select(PlanExpression::Call(crate::FunctionCall {
         function: crate::Function::Matches,
         arguments: vec![column("name"), column("name")],
@@ -171,6 +182,7 @@ pub(crate) fn fault_program(
         calls.push((extend(vec![("one", number(1))]), vec![node(1)]));
     }
     file(
+        ryo_symbols::factory::new(instrumentation::Off),
         &calls,
         &["a", "["],
         (0..total).map(|i| {
@@ -187,7 +199,10 @@ pub(crate) fn fault_program(
     )
     .unwrap()
 }
-pub(crate) fn output<I>(work: &mut Work<I>, ordinal: u32) -> Result<Vec<Vec<u64>>, OperatorFault>
+pub(crate) fn output<I>(
+    work: &mut Work<I, impl ryo_symbols::intern::interface::InternServicePort>,
+    ordinal: u32,
+) -> Result<Vec<Vec<u64>>, OperatorFault>
 where
     I: Instruments,
 {
@@ -197,14 +212,16 @@ where
         crate::NodeTable::Absent => Err(OperatorFault::NotRun),
     }
 }
-pub(crate) fn text<I>(work: &mut Work<I>, id: u64) -> Vec<u8>
+pub(crate) fn text<I>(
+    work: &mut Work<I, impl ryo_symbols::intern::interface::InternServicePort>,
+    id: u64,
+) -> Vec<u8>
 where
     I: Instruments,
 {
-    let bytes = work
-        .context
-        .symbols()
-        .text(u32::try_from(id).unwrap().into());
+    let bytes = ryo_symbols::lookup::types::TextBytes::from(
+        &work.context.dictionary[u32::try_from(id).unwrap().into()],
+    );
     <&[u8]>::from(bytes).to_vec()
 }
 
@@ -217,6 +234,7 @@ pub(crate) fn three_stages(size: usize) -> (u64, Vec<Vec<u64>>) {
         (project(&["name", "seven"]), vec![node(1)]),
     ];
     let mut work = file(
+        ryo_symbols::factory::new(instrumentation::Off),
         &calls,
         &names,
         (0..size).map(|i| (names[i % 3], 1)),
@@ -305,11 +323,16 @@ pub(crate) fn relational(
     steps: &[(OperatorCall, Vec<PlanInput<'static>>)],
     input: &[(&str, &str)],
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
-    use ryo_symbols::Intern as _;
-    let mut dictionary = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
-    let mut identifier =
-        |text: &str| u64::from(u32::from(dictionary.intern(text.as_bytes().into())));
+    use ryo_symbols::intern::interface::InternServicePort as _;
+
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
+    let mut dictionary =
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut identifier = |text: &str| {
+        u64::from(u32::from(
+            fixture_words.intern(&mut dictionary, text.as_bytes().into()),
+        ))
+    };
     for text in ["r1", "r2", "a", "b"] {
         let _id = identifier(text);
     }
@@ -345,6 +368,7 @@ pub(crate) fn relational(
         .map(|(call, inputs)| (call, inputs.as_slice()))
         .collect::<Vec<_>>();
     let mut work = test_worker::using_dictionary(
+        ryo_symbols::factory::new(instrumentation::Off),
         &calls,
         &[shape],
         vec![table],

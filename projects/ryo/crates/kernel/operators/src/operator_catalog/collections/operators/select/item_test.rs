@@ -3,12 +3,12 @@ use crate::test_streams::{all_selected, equals, file, join, node, output, projec
 use crate::test_tables::TestTable;
 use crate::{OperatorCall, OperatorFault, PlanInput, test_worker};
 use instrumentation::{Off, recording::Recorder};
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 
 /// Count actual opened column postings independently of the recorded kernel event.
 fn selected(call: OperatorCall, expected_rows: &[u64]) -> Result<(bool, usize), OperatorFault> {
     let recorder = Recorder::default();
     let mut work = file(
+        ryo_symbols::factory::new(Off),
         &[(call, vec![relation()])],
         &["alpha", "beta"],
         [("alpha", 2), ("beta", 3), ("alpha", 7)],
@@ -92,6 +92,7 @@ fn domain_equality_join_service_test_succeeds() -> Result<(), OperatorFault> {
     let view = project(&["2", "5"]);
     let joined = join("0", "2", &[("origin", "l", "0"), ("value", "r", "5")]);
     let mut work = test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (&view, &[PlanInput::Relation(1.into())]),
             (&joined, &[relation(), node(0)]),
@@ -107,6 +108,7 @@ fn domain_equality_join_service_test_succeeds() -> Result<(), OperatorFault> {
         &output(&mut work, 1)?,
     );
     let mut unprojected = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &join("1", "3", &[("ref", "r", "0")]),
         [relation(), PlanInput::Relation(1.into())],
         &shapes,
@@ -121,6 +123,7 @@ fn domain_equality_join_service_test_succeeds() -> Result<(), OperatorFault> {
     );
     let recorder = Recorder::default();
     let mut unseeded = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &join("0", "1", &[("origin", "l", "0"), ("right", "r", "0")]),
         [relation(), PlanInput::Relation(1.into())],
         &shapes,
@@ -193,6 +196,7 @@ fn numeric_selection(
     let width = values.first().expect("original number table").len();
     let shape = crate::test_dispatch::numeric_shape(width);
     let mut worker = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &OperatorCall::Select(select),
         [PlanInput::Hosted(0.into())],
         std::slice::from_ref(&shape),
@@ -234,6 +238,8 @@ fn select_succeeds() -> Result<(), OperatorFault> {
 
 fn text_selections() -> Result<(), OperatorFault> {
     use crate::test_streams::{column, literal};
+
+    let fixture_words = ryo_symbols::factory::new(Off);
     let class = column("class");
     let pascal = function(crate::Function::Pascal, vec![column("package")]);
     let suffix = literal("Service");
@@ -273,9 +279,9 @@ fn text_selections() -> Result<(), OperatorFault> {
             &all[..2],
         ),
     ] {
-        use ryo_symbols::Intern as _;
+        use ryo_symbols::intern::interface::InternServicePort as _;
         let mut dictionary =
-            DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
+            fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
         let shape = ryo_table::Shape::from(
             ["class", "package"]
                 .map(|spelling| ryo_table::ShapeColumn {
@@ -285,10 +291,15 @@ fn text_selections() -> Result<(), OperatorFault> {
                 .to_vec(),
         );
         let rows = all.map(|row| {
-            row.map(|text| u64::from(u32::from(dictionary.intern(text.as_bytes().into()))))
+            row.map(|text| {
+                u64::from(u32::from(
+                    fixture_words.intern(&mut dictionary, text.as_bytes().into()),
+                ))
+            })
         });
         let table = TestTable::from_rows(&shape, &rows.each_ref().map(<[_; 2]>::as_slice));
         let mut worker = test_worker::using_dictionary(
+            ryo_symbols::factory::new(Off),
             &[(
                 &crate::test_streams::select(expression),
                 &[PlanInput::Hosted(0.into())],

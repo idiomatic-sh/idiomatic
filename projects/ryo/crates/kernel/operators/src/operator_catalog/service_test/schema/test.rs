@@ -142,6 +142,7 @@ fn missing_hosted_source() {
     let call = crate::test_streams::project(&["key"]);
     let shape = test_operations::schema();
     let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &call,
         [crate::PlanInput::Hosted(0.into())],
         &[shape],

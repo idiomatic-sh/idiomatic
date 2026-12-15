@@ -48,7 +48,7 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, D: Decod
     fn numeric_literal_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary<impl Instruments>,
+        words: &mut Dictionary,
     ) -> impl Iterator<Item = Result<NumericLiteralRow, ReportText<'static>>> {
         // Keep the established replay point across the service rename.
         let scope = self.instruments.span(ryo_language::PointName::from(concat!(

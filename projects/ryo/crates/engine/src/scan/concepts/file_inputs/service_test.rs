@@ -33,7 +33,7 @@ use ryo_relations::{
     cells::types::FileId, description::types::LanguageName, row_writer::types::Missing,
     terms::types::AbsenceCause,
 };
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
+use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as _}, lookup::{types::{FrozenDictionary, TextBytes, TextId}, interface::LookupServicePort as _}};
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, Position, RowCount, RowNumber,
     StoreFactory as _, StoredRead as _, TableColumns as _, TableFill, Tables as _, WorkerShare,
@@ -59,7 +59,7 @@ impl FactSource for CountingFacts {
         &mut self,
         relation: Relation,
         _demand: &Demand,
-        words: &mut Dictionary<Off>,
+        words: &mut Dictionary,
         out: &mut dyn TableFill,
     ) -> FactAnswer {
         self.fills += 1_usize;
@@ -86,7 +86,7 @@ impl FactSource for CountingFacts {
     }
     fn named(
         &mut self,
-        _request: NamedRequest<'_, '_, Off>,
+        _request: NamedRequest<'_, '_>,
         _out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>> {
         Vec::new()
@@ -95,7 +95,7 @@ impl FactSource for CountingFacts {
     fn render(
         &mut self,
         _request: RenderRequest<'_>,
-        words: &mut Dictionary<Off>,
+        words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
         let id = words.intern(TextBytes::from(self.rendered_text));
         Ok(RenderOutcome::Rendered(id))
@@ -118,7 +118,7 @@ impl FactSource for ModeFacts {
         &mut self,
         relation: Relation,
         _demand: &Demand,
-        _words: &mut Dictionary<Off>,
+        _words: &mut Dictionary,
         out: &mut dyn TableFill,
     ) -> FactAnswer {
         match self.mode {
@@ -149,7 +149,7 @@ impl FactSource for ModeFacts {
     }
     fn named(
         &mut self,
-        _request: NamedRequest<'_, '_, Off>,
+        _request: NamedRequest<'_, '_>,
         _out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>> {
         Vec::new()
@@ -158,7 +158,7 @@ impl FactSource for ModeFacts {
     fn render(
         &mut self,
         _request: RenderRequest<'_>,
-        _words: &mut Dictionary<Off>,
+        _words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
         Ok(RenderOutcome::NotApplicable)
     }
@@ -478,7 +478,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
 
 fn prepare_supply_tree_plan(
     snapshot: &CatalogSnapshot,
-    dict: &mut Dictionary<Off>,
+    dict: &mut Dictionary,
 ) -> (ryo_programs::BoundPrograms, ryo_operators::PlanNodeId) {
     let st_shape = snapshot
         .shape(Relation::SyntaxTree)
@@ -627,7 +627,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
 }
 
 fn build_embedded_expansion_tree_and_bound(
-    dict: &mut Dictionary<Off>,
+    dict: &mut Dictionary,
     snapshot: &CatalogSnapshot,
 ) -> (
     FileTree<Off>,
@@ -811,7 +811,7 @@ impl FactSource for KeySensitiveFacts {
         &mut self,
         relation: Relation,
         demand: &Demand,
-        words: &mut Dictionary<Off>,
+        words: &mut Dictionary,
         out: &mut dyn TableFill,
     ) -> FactAnswer {
         let count = match demand {
@@ -843,7 +843,7 @@ impl FactSource for KeySensitiveFacts {
 
     fn named(
         &mut self,
-        _request: NamedRequest<'_, '_, Off>,
+        _request: NamedRequest<'_, '_>,
         _out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>> {
         Vec::new()
@@ -854,7 +854,7 @@ impl FactSource for KeySensitiveFacts {
     fn render(
         &mut self,
         _request: RenderRequest<'_>,
-        _words: &mut Dictionary<Off>,
+        _words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
         Ok(RenderOutcome::NotApplicable)
     }
@@ -1043,7 +1043,7 @@ impl FactSource for ColumnAwareFacts {
         &mut self,
         relation: Relation,
         demand: &Demand,
-        words: &mut Dictionary<Off>,
+        words: &mut Dictionary,
         out: &mut dyn TableFill,
     ) -> FactAnswer {
         self.seen_demands.push(demand.clone());
@@ -1082,7 +1082,7 @@ impl FactSource for ColumnAwareFacts {
 
     fn named(
         &mut self,
-        _request: NamedRequest<'_, '_, Off>,
+        _request: NamedRequest<'_, '_>,
         _out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>> {
         Vec::new()
@@ -1093,7 +1093,7 @@ impl FactSource for ColumnAwareFacts {
     fn render(
         &mut self,
         _request: RenderRequest<'_>,
-        _words: &mut Dictionary<Off>,
+        _words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
         Ok(RenderOutcome::NotApplicable)
     }
@@ -1356,9 +1356,9 @@ fn reset_clears_unavailable_relations_and_lazy_failures_before_reusing_a_worker(
     assert_eq!(points["execute.scan.reset_facts"].calls, 1);
 }
 
-fn fresh_words() -> Dictionary<Off> {
-    ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+fn fresh_words() -> Dictionary {
+    ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     )
 }

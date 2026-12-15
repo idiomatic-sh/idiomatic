@@ -148,6 +148,7 @@ fn cycles_succeeds() {
     for &(name, edges, expected) in examples {
         let shape = shape();
         let mut work = restore(
+            ryo_symbols::factory::new(instrumentation::Off),
             &crate::OperatorCall::Cycles(arguments()),
             [crate::PlanInput::Hosted(0.into())],
             std::slice::from_ref(&shape),
@@ -174,6 +175,7 @@ fn cycles_succeeds() {
 fn cycles_refuses() {
     use crate::test_worker::{execute, restore};
     let mut work = restore(
+        ryo_symbols::factory::new(instrumentation::Off),
         &crate::OperatorCall::Cycles(arguments()),
         [crate::PlanInput::Relation(0.into())],
         &[shape()],

@@ -2,7 +2,7 @@
 
 use super::types::{AnswerText, AnswerWord, AnswerWords};
 use ryo_language::SourcePath;
-use ryo_symbols::TextBytes;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::CellWord;
 
 #[test]

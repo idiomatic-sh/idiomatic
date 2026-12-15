@@ -3,15 +3,15 @@
 use super::super::interface::LoadOutboundPort;
 use super::super::types::LoadGroups;
 use ryo_programs::{LoadedRules, programs};
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
+use ryo_symbols::{lookup::types::{FrozenDictionary, TextBytes}, intern::interface::InternServicePort as _};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Builds an empty [`LoadedRules`] backed by a valid frozen dictionary and reserved absent word.
 #[must_use = "use the constructed empty LoadedRules in load tests"]
 pub(crate) fn empty_loaded_rules() -> LoadedRules {
-    let mut dictionary = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+    let mut dictionary = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(instrumentation::Off),
         &FrozenDictionary::default(),
     );
     let _empty = dictionary.intern(TextBytes::from(&b""[..]));

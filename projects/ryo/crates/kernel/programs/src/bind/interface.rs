@@ -2,7 +2,6 @@
 
 use crate::bind::types::{BindRequest, BoundPrograms};
 use crate::load::types::Programs;
-use ryo_symbols::Intern;
 
 /// Prepares the actual bindings of one compatible load and language on the owner.
 pub trait Bind: Send + Sync {
@@ -11,6 +10,6 @@ pub trait Bind: Send + Sync {
         &self,
         programs: &Programs,
         request: BindRequest<'_>,
-        words: &mut impl Intern,
+        words: &mut ryo_symbols::intern::types::Dictionary,
     ) -> BoundPrograms;
 }

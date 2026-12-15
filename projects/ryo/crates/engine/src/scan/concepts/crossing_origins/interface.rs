@@ -4,7 +4,7 @@ use super::types::{FileTablesRequest, ProjectFileRead, WitnessAvailability};
 use crate::scan::errors::FileRefusal;
 use ryo_language::{FileProject, NoteRequest, SourcePath};
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
-use ryo_symbols::Dictionary;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::TableFill;
 
 /// A file's share of cross-file project data, built once per selected layout.
@@ -18,7 +18,7 @@ pub trait ProjectTables<K>: Sync {
         part: Relation,
         path: SourcePath<'_>,
         file: FileId,
-        words: &mut Dictionary<K>,
+        words: &mut Dictionary,
         output: &mut W,
     ) -> WitnessAvailability
     where
@@ -31,7 +31,7 @@ pub trait ProjectTables<K>: Sync {
     /// Returns [`FileRefusal::Project`] or a table refusal when the layout read fails.
     fn file_tables<O, W>(
         &self,
-        request: FileTablesRequest<'_, O, W, K>,
+        request: FileTablesRequest<'_, O, W>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,

@@ -83,18 +83,26 @@ use std::cell::OnceCell;
 pub struct KernelsService<
     C,
     I,
+    Words,
     Ops = crate::operator_catalog::service::OperatorItems,
     Fns = crate::compare::service::FunctionItems,
 > {
     /// Scalar evaluation supplied by the composition root.
     compare: C,
+    /// Resolve literals for this worker.
+    dictionaries: Words,
     /// Operator recipes selected with the worker.
     operators: Ops,
     /// Scalar operations bound to the worker's selected instrumentation.
     functions: ScalarFunctions<I, Fns>,
 }
-impl<C, I, Ops: OperatorBindings<OperatorCall>, Fns>
-    operators::interface::OperatorShape<OperatorCall> for KernelsService<C, I, Ops, Fns>
+impl<
+    C,
+    I,
+    Words: ryo_symbols::intern::interface::InternServicePort,
+    Ops: OperatorBindings<OperatorCall>,
+    Fns,
+> operators::interface::OperatorShape<OperatorCall> for KernelsService<C, I, Words, Ops, Fns>
 {
     fn shape_of(
         &self,
@@ -105,21 +113,51 @@ impl<C, I, Ops: OperatorBindings<OperatorCall>, Fns>
     }
 }
 
-impl<C, I, Ops: OperatorBindings<OperatorCall>, Fns> OperatorRecipe<OperatorCall>
-    for KernelsService<C, I, Ops, Fns>
+impl<
+    C,
+    I,
+    Words: ryo_symbols::intern::interface::InternServicePort,
+    Ops: OperatorBindings<OperatorCall>,
+    Fns,
+> OperatorRecipe<OperatorCall> for KernelsService<C, I, Words, Ops, Fns>
 {
     fn bind_item(
         &self,
         call: &OperatorCall,
         inputs: &[&ryo_table::Shape],
-        symbols: &mut impl ryo_symbols::Intern,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
-        self.operators.bind_item(call, inputs, symbols)
+        match self.operators.bind_item(call, inputs)? {
+            crate::operator_catalog::types::SelectedRecipe::Ready(step) => Ok(step),
+            crate::operator_catalog::types::SelectedRecipe::Rows(shared) => {
+                let arguments = crate::operator_catalog::service::arguments(&shared);
+                let mut rows = Vec::with_capacity(arguments.rows.len());
+                for row in &arguments.rows {
+                    if row.cells.len() != arguments.columns.len() {
+                        return Err(OperatorFault::LiteralRowWidth);
+                    }
+                    rows.push(
+                        row.cells
+                            .iter()
+                            .map(|text| {
+                                self.dictionaries
+                                    .intern(symbols, text.as_ref().as_bytes().into())
+                            })
+                            .collect(),
+                    );
+                }
+
+                Ok(crate::kernels::concepts::select::service::wrap_step(
+                    OperatorName::Rows,
+                    BoundOperation::Rows(rows.into()),
+                ))
+            }
+        }
     }
 }
-impl<C, I: Instruments, Ops, Fns: ScalarSelectionServicePort>
+impl<C, I: Instruments, Words, Ops, Fns: ScalarSelectionServicePort>
     crate::operator_catalog::concepts::observation::interface::OperationInstruments
-    for KernelsService<C, I, Ops, Fns>
+    for KernelsService<C, I, Words, Ops, Fns>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
@@ -409,15 +447,15 @@ where
     }
 }
 
-impl<C, I, Ops, Fns> ScalarFamily for KernelsService<C, I, Ops, Fns> {
+impl<C, I, Words, Ops, Fns> ScalarFamily for KernelsService<C, I, Words, Ops, Fns> {
     type Selection = Fns;
 }
 
-impl<C: Compare, I, Ops, Fns> KernelBinding for KernelsService<C, I, Ops, Fns> {
+impl<C: Compare, I, Words, Ops, Fns> KernelBinding for KernelsService<C, I, Words, Ops, Fns> {
     fn bind(
         &self,
         function: Function,
-        right: ryo_symbols::TextBytes<'_>,
+        right: ryo_symbols::lookup::types::TextBytes<'_>,
     ) -> Result<BoundComparison, OperatorFault> {
         self.compare.bind(function, right)
     }
@@ -429,14 +467,16 @@ impl<C: Compare, I, Ops, Fns> KernelBinding for KernelsService<C, I, Ops, Fns> {
 impl<
     C: Compare + Clone + Send + Sync,
     I: Instruments,
+    Words: ryo_symbols::intern::interface::InternServicePort,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
-> KernelsService<C, I, Ops, Fns>
+> KernelsService<C, I, Words, Ops, Fns>
 {
     /// Use the catalog's operator definitions and the binder's scalar selection for this worker.
     pub fn new(
         catalog: &impl operators::interface::OperatorSelection<Items = Ops>,
         compare: C,
+        dictionaries: Words,
         instruments: I,
     ) -> Self
     where
@@ -445,6 +485,7 @@ impl<
         let items = compare.selected_functions().clone();
         Self {
             compare,
+            dictionaries,
             operators: catalog.selected_operators().clone(),
             functions: ScalarFunctions::new(items, instruments),
         }
@@ -697,7 +738,7 @@ impl<
         if slot.state == crate::compare::service::DynamicPatternState::Missing {
             let compiled = self.compare.bind(
                 function,
-                ryo_symbols::Lookup::text(res.symbols(), slot.key.symbol),
+                ryo_symbols::lookup::types::TextBytes::from(&res.symbols()[slot.key.symbol]),
             )?;
             crate::compare::service::store_dynamic_pattern(answers, slot.key, slot.scope, compiled);
         }
@@ -708,7 +749,7 @@ impl<
         }
         let test = self.compare.bind(
             function,
-            ryo_symbols::Lookup::text(res.symbols(), slot.key.symbol),
+            ryo_symbols::lookup::types::TextBytes::from(&res.symbols()[slot.key.symbol]),
         )?;
         Ok(ScalarCell::from(matched(left, &test, res)))
     }
@@ -2759,7 +2800,7 @@ impl<
     }
 }
 
-impl<C, I, Ops, Fns> KernelsService<C, I, Ops, Fns> {
+impl<C, I, Words, Ops, Fns> KernelsService<C, I, Words, Ops, Fns> {
     /// Replace precisely one operator's preparation and execution.
     pub fn with<X>(self, name: OperatorName, replacement: X) -> Swapped<Self, X>
     where
@@ -2777,9 +2818,10 @@ impl<
     Store: Tables,
     C: Compare + Clone + Send + Sync,
     I: Instruments,
+    Words: ryo_symbols::intern::interface::InternServicePort,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
-> Kernels<Store> for KernelsService<C, I, Ops, Fns>
+> Kernels<Store> for KernelsService<C, I, Words, Ops, Fns>
 {
     fn kernel<N, T, M, P, R>(
         &self,
@@ -2847,4 +2889,14 @@ where
         name,
         replacement,
     })
+}
+
+impl<C, I, Ops, Fns, Words: ryo_symbols::intern::interface::InternServicePort>
+    crate::compare::concepts::binding::interface::LiteralBinding
+    for KernelsService<C, I, Words, Ops, Fns>
+{
+    type Words = Words;
+    fn literals(&self) -> &Words {
+        &self.dictionaries
+    }
 }

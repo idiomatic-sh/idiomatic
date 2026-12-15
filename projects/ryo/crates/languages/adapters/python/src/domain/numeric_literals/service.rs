@@ -3,8 +3,6 @@
 use super::interface::NumericLiterals;
 use super::types::NumberFacts;
 use crate::domain::model::types::TextBuffer;
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
 
@@ -100,22 +98,33 @@ impl NumericLiterals for NumericLiteralsService {
 
 /// Projects numeric literals with the worker's node reader and instruments.
 #[derive(Debug)]
-pub(crate) struct NumericLiteralWriter<I, G> {
+pub(crate) struct NumericLiteralWriter<I, G, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Worker-selected node access.
     nodes: G,
     /// Worker-selected recorder.
     instruments: I,
 }
 
-impl<I, G> NumericLiteralWriter<I, G> {
+impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G>
+    NumericLiteralWriter<I, G, Voc>
+{
     /// Bind the projection at worker construction.
-    pub(crate) const fn new(nodes: G, instruments: I) -> Self {
-        Self { nodes, instruments }
+    pub(crate) const fn new(spelling: Voc, nodes: G, instruments: I) -> Self {
+        Self {
+            spelling,
+            nodes,
+            instruments,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort> super::interface::WriteNumericLiterals
-    for NumericLiteralWriter<I, G>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    G: NodeServicePort,
+> super::interface::WriteNumericLiterals for NumericLiteralWriter<I, G, Voc>
 {
     fn number(
         &self,
@@ -158,7 +167,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> super::interface::WriteNu
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         memo: &mut FixedWords,
         value: &mut TextBuffer,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
     ) {
         /// One row of the relation.
@@ -177,8 +186,8 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> super::interface::WriteNu
             if let Some(found) = self.number(syntax, id, value) {
                 rows.write(Row {
                     id: self.nodes.node_cell(syntax, id),
-                    kind: ModelNamesService.fixed_word(words, memo, found.kind),
-                    value: self.nodes.word(words, NameText::from(value.0.as_ref())),
+                    kind: self.spelling.fixed_word(words, memo, found.kind),
+                    value: self.spelling.word(words, NameText::from(value.0.as_ref())),
                     exact_digits: found.exact,
                     file: syntax.file,
                     span: self.nodes.span_at(syntax, id),

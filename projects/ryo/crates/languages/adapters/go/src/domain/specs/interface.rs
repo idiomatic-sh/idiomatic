@@ -7,6 +7,6 @@ pub(crate) trait SpecsServicePort {
     fn resolves_rows<'a>(
         &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_>,
     ) -> impl Iterator<Item = ryo_language::ResolvesRow> + 'a;
 }

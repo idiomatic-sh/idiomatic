@@ -1,7 +1,7 @@
 //! Contract for reading stored Rust numeric literals.
 
 use crate::domain::file_view::types::FileParts;
-use ryo_language::{Dictionary, Instruments, NumericLiteralRow, ReportText};
+use ryo_language::{Dictionary, NumericLiteralRow, ReportText};
 
 /// Stream numeric facts and unread literal notices in syntax order.
 pub(crate) trait NumericLiteralsServicePort {
@@ -9,6 +9,6 @@ pub(crate) trait NumericLiteralsServicePort {
     fn numeric_literal_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary<impl Instruments>,
+        words: &mut Dictionary,
     ) -> impl Iterator<Item = Result<NumericLiteralRow, ReportText<'static>>>;
 }

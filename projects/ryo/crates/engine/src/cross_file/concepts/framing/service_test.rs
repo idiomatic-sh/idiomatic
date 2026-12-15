@@ -30,9 +30,9 @@ use ryo_programs::{
     ProgramBase, Programs,
 };
 use ryo_relations::{CatalogService, cells::types::FileId, description::types::RelationName};
-use ryo_symbols::Dictionaries as _;
-use ryo_symbols::DictionaryFactory;
-use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
+use ryo_symbols::intern::interface::InternServicePort as _;
+
+use ryo_symbols::{intern::types::Dictionary, lookup::types::{FrozenDictionary, TextId}};
 use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowNumber, Shape, ShapeColumn,
@@ -57,7 +57,7 @@ impl HostTables for MockHost {
     fn fill<W, K>(
         &self,
         _relation: HostedNumber,
-        _words: &mut Dictionary<K>,
+        _words: &mut Dictionary,
         fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
@@ -84,7 +84,7 @@ fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
     let factory = Store::default();
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("n".to_owned()),
         kind: CellKind::Number,
@@ -149,7 +149,7 @@ impl HostTables for FileAndNumberHost {
     fn fill<W, K>(
         &self,
         _relation: HostedNumber,
-        _words: &mut Dictionary<K>,
+        _words: &mut Dictionary,
         fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
@@ -178,7 +178,7 @@ fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
     let factory = Store::default();
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("path".to_owned()),
@@ -264,7 +264,7 @@ impl HostTables for EmptyHost {
     fn fill<W, K>(
         &self,
         _relation: HostedNumber,
-        _words: &mut Dictionary<K>,
+        _words: &mut Dictionary,
         _fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
@@ -291,9 +291,9 @@ impl FileProject for StubObs {
     }
 }
 
-fn empty_joined() -> JoinedHandovers<TestStore, Off> {
+fn empty_joined() -> JoinedHandovers<TestStore> {
     JoinedHandovers {
-        words: DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
+        words: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),
@@ -532,7 +532,7 @@ fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
     let missing_ids = BTreeSet::new();
     let base_ids = FxHashMap::default();
     let mut shard_paths = ShardPaths::borrowing(&[], &base_ids);
-    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let factory = TestStore::default();
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));

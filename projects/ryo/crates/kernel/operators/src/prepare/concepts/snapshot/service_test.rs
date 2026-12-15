@@ -40,8 +40,8 @@ use crate::prepare::types::{
 use crate::steps::types::{RelationInput, StepNumber};
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::{CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use ryo_tree::Presence;
 
@@ -132,16 +132,19 @@ fn sample_filter_call() -> OperatorCall {
 
 #[test]
 fn prepared_program_round_trips_pools_and_select_recipes() {
+    let fixture_words = ryo_symbols::factory::new(Off);
     let prepare = PrepareService::new(
         KernelsService::new(
             &crate::OperatorCatalogService::new(crate::OperatorItems::all(), Off),
             CompareService::new(crate::FunctionItems::all(), Off),
+            ryo_symbols::factory::new(Off),
             Off,
         ),
+        ryo_symbols::factory::new(Off),
         Off,
     );
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
-    let fn_kind = dict.intern(b"fn_item".as_slice().into());
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
+    let fn_kind = fixture_words.intern(&mut dict, b"fn_item".as_slice().into());
     let base_call = OperatorCall::Base(RelationInput::from(0_u32));
     let filter_call = sample_filter_call();
 
@@ -190,7 +193,7 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
         .prepare(&logical, &kind_words, &mut dict)
         .expect("prepare succeeds");
     let kit = instrumentation::recording::Recorder::default();
-    let initial_words = dict.count();
+    let initial_words = ryo_symbols::lookup::types::TextCount::from(&dict);
     let snapshots = prepared_snapshots(kit.clone());
     let snap = snapshots.snapshot_prepared(&prepared);
     assert_eq!(snap.regexes.len(), 1_usize, "regex deduplicated in pool");
@@ -219,7 +222,10 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
         restored.as_ref().prefix.kind_entries.as_ref(),
         prepared.as_ref().prefix.kind_entries.as_ref()
     );
-    assert_eq!(dict.count(), initial_words);
+    assert_eq!(
+        ryo_symbols::lookup::types::TextCount::from(&dict),
+        initial_words
+    );
 }
 
 /// Builds a 6-register Wave D3 `TreePattern` matcher with `ChildCountSpec`, `ChildCountLit`, and `seed`.

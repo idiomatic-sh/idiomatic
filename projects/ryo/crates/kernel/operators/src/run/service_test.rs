@@ -38,7 +38,9 @@ use test_tables as tables;
 use test_worker as builder;
 
 /// Project a second node from the first over the given source rows.
-fn projections(source_rows: &[&[u64]]) -> builder::Work<Off> {
+fn projections(
+    source_rows: &[&[u64]],
+) -> builder::Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("entity").into(),
         kind: CellKind::Node,
@@ -51,6 +53,7 @@ fn projections(source_rows: &[&[u64]]) -> builder::Work<Off> {
     let external = [PlanInput::Relation(0.into())];
     let producer = [PlanInput::Node(0.into())];
     builder::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[(&call, &external), (&call, &producer)],
         &[shape],
         vec![table],
@@ -150,6 +153,7 @@ fn a_direct_projection_preserves_the_first_occurrence_of_each_row() {
         columns: vec![String::from("entity").into()],
     });
     let mut work = builder::restore(
+        ryo_symbols::factory::new(Off),
         &project,
         [PlanInput::Relation(0.into())],
         &[shape],
@@ -178,6 +182,7 @@ fn fill_once_per_relation_per_file() {
         extra: Vec::new(),
     });
     let mut work = builder::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[(&union, &relation)],
         &[shape],
         vec![source],
@@ -237,6 +242,7 @@ fn view_lent_unmade_then_made_once() {
         columns: vec![String::from("id").into()],
     });
     let mut work = builder::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (&base, &[PlanInput::Relation(0.into())]),
             (&project, &[PlanInput::Node(0.into())]),
@@ -602,6 +608,7 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
         columns: vec![String::from("a").into(), String::from("b").into()],
     });
     let mut work_one = builder::restore(
+        ryo_symbols::factory::new(Off),
         &project_one,
         [PlanInput::Relation(0.into())],
         std::slice::from_ref(&shape_one),
@@ -610,6 +617,7 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
     )
     .unwrap();
     let mut work_two = builder::restore(
+        ryo_symbols::factory::new(Off),
         &project_two,
         [PlanInput::Relation(0.into())],
         std::slice::from_ref(&shape_two),

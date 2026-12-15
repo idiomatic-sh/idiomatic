@@ -7,8 +7,8 @@ use crate::operator_catalog::service::identity;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::RowsArguments;
-use ryo_symbols::FrozenDictionary;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 
 #[test]
 fn maps_identity_binds_items_and_reports_invalid_patterns() {
@@ -21,8 +21,11 @@ fn maps_identity_binds_items_and_reports_invalid_patterns() {
     );
     assert_eq!(identity(&call), OperatorName::Rows);
     let mut symbols =
-        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
-    let kernels = crate::test_worker::kernels(instrumentation::Off);
+        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let kernels = crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
     let bound = kernels
         .bind_item(&call, &[], &mut symbols)
         .expect("empty rows bind");
@@ -45,7 +48,8 @@ fn prepare_reports_missing_input_and_unknown_column_before_recovering() {
     let mut work =
         crate::test_operations::workload(OperatorName::Project, 1, instrumentation::Off).unwrap();
     let kit = instrumentation::recording::Recorder::default();
-    let kernels = crate::test_worker::kernels(kit.clone());
+    let kernels =
+        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
     let shapes = &crate::prepare::service::bound_node(&work.plan, work.node).source_shapes;
     let mut bind = |inputs: &[&ryo_table::Shape]| {
         kernels.prepare(

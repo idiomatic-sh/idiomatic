@@ -56,9 +56,9 @@ pub(crate) struct GoWalkFile<'f, N, I> {
 
 /// The names of a walked file: a text becomes a word of the file, the cell a row holds. Shared, so a lazy answer that holds the file's
 /// names does not stop another from naming a text.
-pub(crate) struct WalkWords<'w, I> {
+pub(crate) struct WalkWords<'w> {
     /// Per-file dictionary for interning names.
-    pub(crate) dictionary: RefCell<&'w mut Dictionary<I>>,
+    pub(crate) dictionary: RefCell<&'w mut Dictionary>,
     /// Reusable buffer for assembling dotted names without per-call heap allocation.
     pub(crate) dotted: RefCell<&'w mut DottedBuffer>,
 }

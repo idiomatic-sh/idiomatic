@@ -8,11 +8,14 @@ use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::{Cells as _, Instruments, Terms as _};
 
 /// Select the worker's file view.
-pub(crate) fn build_view<I>(instruments: I) -> impl FileViewServicePort<I> + Clone
+pub(crate) fn build_view<I>(
+    instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+) -> impl FileViewServicePort<I> + Clone
 where
     I: Instruments,
 {
-    file_view::factory::new(instruments, |file, at| {
+    file_view::factory::new(instruments, dictionaries, |file, at| {
         ryo_language::CellsService.node_id(file, at)
     })
 }
@@ -50,6 +53,7 @@ where
 /// Bind the selected inputs once and construct a walk for each reader.
 fn build_walk<I, L>(
     instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     language: impl Fn(I) -> L + Send + Sync + 'static,
 ) -> impl ryo_language::WalkFactoryServicePort<
     Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
@@ -58,12 +62,19 @@ where
     I: Instruments,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 {
-    move || build_worker(instruments.clone(), language(instruments.clone()))
+    move || {
+        build_worker(
+            instruments.clone(),
+            dictionaries.clone(),
+            language(instruments.clone()),
+        )
+    }
 }
 
 /// Bind every reader to the worker's measuring kit.
 pub(crate) fn build_readers<I>(
     instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     view: impl FileViewServicePort<I> + Clone,
     targets: impl WalkedTargetsServicePort<I> + Clone,
 ) -> impl fills::interface::RelationReadersServicePort<I>
@@ -77,21 +88,30 @@ where
         source_location: relations::source_location::factory::new(instruments.clone(), view),
         static_import: relations::static_import::factory::new(instruments.clone(), targets.clone()),
         string_literal: relations::string_literal::factory::new(instruments.clone(), targets),
-        syntax_error: relations::syntax_error::factory::new(instruments),
+        syntax_error: relations::syntax_error::factory::new(
+            instruments.clone(),
+            ryo_language::DiagnosticRowsService::new(instruments, dictionaries),
+        ),
     }
 }
 
 /// Builds the concrete CSS walk wired with its `cssparser` adapter and measuring kit.
 pub(crate) fn build_worker<I>(
     instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I, Scratch = CssScratch>
 where
     I: Instruments,
 {
-    let views = build_view(instruments.clone());
+    let views = build_view(instruments.clone(), dictionaries.clone());
     let targets = build_targets(instruments.clone(), views.clone());
-    let readers = build_readers(instruments.clone(), views.clone(), targets.clone());
+    let readers = build_readers(
+        instruments.clone(),
+        dictionaries,
+        views.clone(),
+        targets.clone(),
+    );
     let fills = fills::factory::new(instruments.clone(), readers);
     let syntax = build_syntax(instruments.clone(), views.clone(), targets);
     walk::factory::new(instruments, syntax, language, views, fills)
@@ -130,7 +150,11 @@ where
     C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(instruments.clone(), crate::domain::language::factory::new);
+    let walk = build_walk(
+        instruments.clone(),
+        dictionaries.clone(),
+        crate::domain::language::factory::new,
+    );
     let project = build_project(instruments.clone(), dependencies);
     ryo_language::link!(
         crate::domain::language::constants::NAME,

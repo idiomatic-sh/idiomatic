@@ -42,11 +42,7 @@ pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
     ) -> ByteSpan;
 
     /// Interns `text` in the per-file `words` dictionary as a `Symbol`.
-    fn word(
-        &self,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        text: NameText<'_>,
-    ) -> Symbol;
+    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol;
 
     /// Commit the writer and report the final size of the view.
     fn open<'f>(
@@ -58,7 +54,7 @@ pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
     fn syntax_error_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::SyntaxErrorRow>,
     );
 }

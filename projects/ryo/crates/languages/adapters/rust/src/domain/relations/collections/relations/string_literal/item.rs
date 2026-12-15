@@ -35,7 +35,7 @@ impl<I: ryo_language::Instruments, W: StringLiteralsServicePort> FillItem
         method StringLiteralItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut Dictionary<I>,
+            words: &mut Dictionary,
             rows: &mut impl Rows<StringLiteralRow>,
         ) {
             self.writer.string_literal_rows(file.into(), words, rows);

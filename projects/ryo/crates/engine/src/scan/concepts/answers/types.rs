@@ -7,7 +7,7 @@ use ryo_language::SourcePath;
 use ryo_operators::{FileBuffers, PreparedProgram};
 use ryo_programs::BoundEmit;
 use ryo_relations::cells::types::FileId;
-use ryo_symbols::TextId;
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::{ByteSpan, RowNumber, Tables};
 use ryo_tree::{Line, LineColumn};
 use std::sync::{Arc, RwLock, RwLockReadGuard};

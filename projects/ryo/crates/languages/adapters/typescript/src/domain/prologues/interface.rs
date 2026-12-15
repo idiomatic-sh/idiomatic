@@ -13,7 +13,7 @@ pub(crate) trait ProloguesServicePort: Clone + Send + Sync + 'static {
     fn directive_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::DirectiveRow>,
     );
 
@@ -21,10 +21,10 @@ pub(crate) trait ProloguesServicePort: Clone + Send + Sync + 'static {
     fn directive(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Option<Symbol>;
 
     /// Empty argument symbol for a prologue directive.
-    fn argument(&self, symbols: &mut WordSink<'_, impl ryo_language::Instruments>) -> Symbol;
+    fn argument(&self, symbols: &mut WordSink<'_>) -> Symbol;
 }

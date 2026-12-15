@@ -49,7 +49,9 @@ impl StandardLibrary for StandardLibraryService {
 
 /// Projects standard library with the worker's node reader and instruments.
 #[derive(Debug)]
-pub(crate) struct StandardImportWriter<I, G, N> {
+pub(crate) struct StandardImportWriter<I, G, N, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Worker-selected node access.
     nodes: G,
     /// Worker-selected recorder.
@@ -58,10 +60,13 @@ pub(crate) struct StandardImportWriter<I, G, N> {
     names: N,
 }
 
-impl<I, G, N> StandardImportWriter<I, G, N> {
+impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G, N>
+    StandardImportWriter<I, G, N, Voc>
+{
     /// Bind the projection at worker construction.
-    pub(crate) const fn new(nodes: G, instruments: I, names: N) -> Self {
+    pub(crate) const fn new(spelling: Voc, nodes: G, instruments: I, names: N) -> Self {
         Self {
+            spelling,
             nodes,
             instruments,
             names,
@@ -69,15 +74,19 @@ impl<I, G, N> StandardImportWriter<I, G, N> {
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort, N: WriteNameFacts>
-    super::interface::WriteStandardLibrary for StandardImportWriter<I, G, N>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    G: NodeServicePort,
+    N: WriteNameFacts,
+> super::interface::WriteStandardLibrary for StandardImportWriter<I, G, N, Voc>
 {
     fn standard_library_import_rows(
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         target: TargetVersion,
         names: &mut TextBuffer,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::StandardLibraryImportRow>,
     ) {
         /// One row of the relation.
@@ -96,7 +105,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, N: WriteNameFacts>
             match StandardLibraryService.contains(target, ModulePath(<&str>::from(found.target))) {
                 StandardLibraryMembership::Standard => rows.write(Row {
                     occurrence: self.nodes.node_cell(syntax, id),
-                    target: self.nodes.word(words, found.target),
+                    target: self.spelling.word(words, found.target),
                     file: syntax.file,
                 }),
                 StandardLibraryMembership::Other => {}

@@ -1,6 +1,4 @@
 //! Project the frontend-owned module flag; no linter visitation or source-order snapshots.
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::types::IndexedFile;
 
 use crate::domain::syntax::constants::{
@@ -9,15 +7,22 @@ use crate::domain::syntax::constants::{
 };
 use ryo_language::{PropertyText, TreeText as _};
 /// Read one explicit Python future-annotations flag, independent of native deferred annotations.
-pub(super) struct CompilerFeatureItem<I> {
+pub(super) struct CompilerFeatureItem<I, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Recorder selected by the worker.
     instruments: I,
 }
 
-impl<I> CompilerFeatureItem<I> {
+impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I>
+    CompilerFeatureItem<I, Voc>
+{
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(spelling: Voc, instruments: I) -> Self {
+        Self {
+            spelling,
+            instruments,
+        }
     }
 }
 /// Decode only the centralized syntax property vocabulary; missing/invalid remains unknown.
@@ -33,7 +38,9 @@ pub(crate) fn feature_flag(mode: PropertyText<'_>) -> Option<ryo_language::Flag>
 }
 
 // The engine fills `compiler-feature` from the walked file: every row of the file, once.
-impl<I: ryo_language::Instruments> ryo_language::FillItem for CompilerFeatureItem<I> {
+impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I: ryo_language::Instruments>
+    ryo_language::FillItem for CompilerFeatureItem<I, Voc>
+{
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
     type Relation = ryo_language::CompilerFeature;
@@ -42,7 +49,7 @@ impl<I: ryo_language::Instruments> ryo_language::FillItem for CompilerFeatureIte
         method CompilerFeatureItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary<I>,
+            words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
         ) {
             /// One row of the relation.
@@ -55,7 +62,7 @@ impl<I: ryo_language::Instruments> ryo_language::FillItem for CompilerFeatureIte
             match feature_flag(mode) {
                 Some(enabled) => rows.write(Row {
                     file: file.syntax.file,
-                    feature: ModelNamesService.fixed_word(words, memo, ryo_language::NameText::from(super::constants::FUTURE_ANNOTATIONS)),
+                    feature: self.spelling.fixed_word(words, memo, ryo_language::NameText::from(super::constants::FUTURE_ANNOTATIONS)),
                     enabled,
                 }),
                 None => rows.partial(

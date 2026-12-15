@@ -3,8 +3,6 @@
 
 use super::interface::LiteralFacts;
 
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::types::Numbered;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
@@ -220,22 +218,33 @@ impl LiteralFacts for LiteralFactsService {
 
 /// Projects literal facts with the worker's node reader and instruments.
 #[derive(Clone, Debug)]
-pub(crate) struct LiteralWriter<I, G> {
+pub(crate) struct LiteralWriter<I, G, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Worker-selected node access.
     nodes: G,
     /// Worker-selected recorder.
     instruments: I,
 }
 
-impl<I, G> LiteralWriter<I, G> {
+impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G>
+    LiteralWriter<I, G, Voc>
+{
     /// Bind the projection at worker construction.
-    pub(crate) const fn new(nodes: G, instruments: I) -> Self {
-        Self { nodes, instruments }
+    pub(crate) const fn new(spelling: Voc, nodes: G, instruments: I) -> Self {
+        Self {
+            spelling,
+            nodes,
+            instruments,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort> super::interface::WriteLiteralFacts
-    for LiteralWriter<I, G>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    G: NodeServicePort,
+> super::interface::WriteLiteralFacts for LiteralWriter<I, G, Voc>
 {
     fn raw_body<'a>(&self, RawFormatToken(token): RawFormatToken<'a>) -> Option<RawFormatBody<'a>> {
         let bytes = token.as_bytes();
@@ -364,7 +373,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> super::interface::WriteLi
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         owned: &[Position],
         hex: &mut TextBuffer,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::BytesLiteralRow>,
     ) {
         let start = self
@@ -385,7 +394,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> super::interface::WriteLi
                             None => crate::domain::model_lexical::constants::MODULE,
                         },
                     ),
-                    hex_value: self.nodes.word(words, NameText::from(hex.0.as_ref())),
+                    hex_value: self.spelling.word(words, NameText::from(hex.0.as_ref())),
                     file: syntax.file,
                     span: self.nodes.span_at(syntax, id),
                 });
@@ -398,7 +407,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> super::interface::WriteLi
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         owned: &[Position],
         joined: &mut TextBuffer,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::StringLiteralRow>,
     ) {
         let start = self
@@ -413,7 +422,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> super::interface::WriteLi
             for Numbered { id, node } in self.nodes.semantic_nodes_of_kind(syntax, Kind::Node(kind))
             {
                 let value = match LiteralFactsService.string_value(node, joined) {
-                    Some(StringValue::Known(text)) => self.nodes.word(words, text),
+                    Some(StringValue::Known(text)) => self.spelling.word(words, text),
                     Some(StringValue::Interpolated) => {
                         UnresolvedNamesService.unknown(Unresolved::InterpolatedString)
                     }
@@ -442,7 +451,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> super::interface::WriteLi
     fn interpolated_string_literal_rows(
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::InterpolatedStringLiteralRow>,
     ) {
         let start = self
@@ -460,7 +469,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> super::interface::WriteLi
                 rows.write(ryo_language::InterpolatedStringLiteralRow {
                     id: self.nodes.node_cell(syntax, piece.id),
                     owner: self.nodes.node_cell(syntax, id),
-                    value: self.nodes.word(words, piece.value),
+                    value: self.spelling.word(words, piece.value),
                     file: syntax.file,
                     span: self.nodes.span_at(syntax, piece.id),
                 });
@@ -472,7 +481,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> super::interface::WriteLi
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         memo: &mut crate::domain::model_names::types::FixedWords,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::LiteralPropertiesRow>,
     ) {
         let start = self
@@ -493,7 +502,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> super::interface::WriteLi
             {
                 rows.write(ryo_language::LiteralPropertiesRow {
                     id: self.nodes.node_cell(syntax, id),
-                    kind: ModelNamesService.fixed_word(words, memo, found.kind),
+                    kind: self.spelling.fixed_word(words, memo, found.kind),
                     zero: found.zero,
                     empty: found.empty,
                     boolean: found.boolean,

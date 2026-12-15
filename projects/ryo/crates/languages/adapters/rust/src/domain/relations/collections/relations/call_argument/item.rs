@@ -32,7 +32,7 @@ impl<I: ryo_language::Instruments, W: ReferencesServicePort> FillItem for CallAr
         method CallArgumentItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut Dictionary<I>,
+            words: &mut Dictionary,
             rows: &mut impl Rows<CallArgumentRow>,
         ) {
             for row in self.writer.call_argument_rows(file.into(), words) { rows.write(row); }

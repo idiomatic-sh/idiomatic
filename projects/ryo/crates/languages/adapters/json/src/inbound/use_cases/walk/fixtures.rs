@@ -16,7 +16,7 @@ pub(crate) struct FillSummary {
     /// Columns in catalog order, before decoding.
     pub(crate) sink: ColumnSink,
     /// Dictionary containing the symbols written during this fill.
-    pub(crate) lookup: FrozenDictionary,
+    pub(crate) lookup: ryo_language::Dictionary,
     /// Answer returned by `FactSource::fill`.
     pub(crate) answer: FactAnswer,
     /// Number of columns pushed into the sink.
@@ -59,7 +59,7 @@ impl<I: ryo_language::Instruments, W: ryo_language::Fillers<Instruments = I>>
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(self.storage.clone()),
+            &ryo_language::testing::dictionaries::factory::new(self.storage.clone()),
             &FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();
@@ -72,7 +72,7 @@ impl<I: ryo_language::Instruments, W: ryo_language::Fillers<Instruments = I>>
             rows,
             sink,
             preorder: fixture_nodes(file.tree),
-            lookup: ryo_language::freeze(words),
+            lookup: words,
         });
     }
 }
@@ -147,7 +147,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();
@@ -200,7 +200,7 @@ impl<W: ryo_language::Fillers<Instruments = OrdinalPasses>> ryo_language::Parsed
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(self.probe.clone()),
+            &ryo_language::testing::dictionaries::factory::new(self.probe.clone()),
             &FrozenDictionary::default(),
         );
         let before = self.probe.0.load(std::sync::atomic::Ordering::Relaxed);

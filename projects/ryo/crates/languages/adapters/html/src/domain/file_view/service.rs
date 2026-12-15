@@ -7,8 +7,8 @@ use crate::domain::syntax::constants::{EMPTY, TARGET_PROPERTY};
 use crate::domain::syntax::service::{kind_of, property_id};
 use crate::domain::syntax::types::{Kind, Property};
 use ryo_language::{
-    ByteSpan, Dictionary, FileId, FileTree, Intern as _, NameText, NodeId, Position, PropertyText,
-    Symbol, TextBytes, TreeRead as _, TreeText as _,
+    ByteSpan, Dictionary, FileId, FileTree, NameText, NodeId, Position, PropertyText, Symbol,
+    TextBytes, TreeRead as _, TreeText as _,
 };
 
 /// Reads the completed tree and converts node positions for a worker.
@@ -20,18 +20,26 @@ pub(super) struct FileViewService<I, State> {
     state: State,
 }
 
-impl<I: ryo_language::Instruments, C> FileViewService<I, ViewPorts<C>> {
+impl<D: ryo_language::Dictionaries<Instruments = I>, I: ryo_language::Instruments, C>
+    FileViewService<I, ViewPorts<C, D>>
+{
     /// Bind the worker's recorder and cell codec.
-    pub(super) const fn new(instruments: I, node_id: C) -> Self {
+    pub(super) const fn new(instruments: I, dictionaries: D, node_id: C) -> Self {
         Self {
             instruments,
-            state: ViewPorts { node_id },
+            state: ViewPorts {
+                dictionaries,
+                node_id,
+            },
         }
     }
 }
 
-impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId> FileViewServicePort<I>
-    for FileViewService<I, ViewPorts<C>>
+impl<
+    D: ryo_language::Dictionaries<Instruments = I>,
+    I: ryo_language::Instruments,
+    C: Fn(FileId, Position) -> NodeId,
+> FileViewServicePort<I> for FileViewService<I, ViewPorts<C, D>>
 {
     type Reader<'worker, 'f>
         = FileViewService<&'worker I, &'f mut HtmlScratch>
@@ -46,7 +54,7 @@ impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId> FileViewSe
         &self,
         tree: &'t FileTree<I>,
         at: Position,
-    ) -> impl Iterator<Item = Position> + use<'t, I, C> {
+    ) -> impl Iterator<Item = Position> + use<'t, I, C, D> {
         tree.children_of(at).iter().copied()
     }
 
@@ -86,21 +94,24 @@ impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId> FileViewSe
         (self.state.node_id)(file, at)
     }
 
-    fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol {
-        let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
+    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
+        let id = self
+            .state
+            .dictionaries
+            .intern(words, TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
     }
 }
 
-impl<'worker, 'f, I, C>
+impl<'worker, 'f, I, D, C>
     From<(
-        &'worker FileViewService<I, ViewPorts<C>>,
+        &'worker FileViewService<I, ViewPorts<C, D>>,
         &'f mut HtmlScratch,
     )> for FileViewService<&'worker I, &'f mut HtmlScratch>
 {
     fn from(
         (worker, scratch): (
-            &'worker FileViewService<I, ViewPorts<C>>,
+            &'worker FileViewService<I, ViewPorts<C, D>>,
             &'f mut HtmlScratch,
         ),
     ) -> Self {

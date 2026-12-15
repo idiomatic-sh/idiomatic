@@ -1,7 +1,7 @@
 //! Incremental index of literal occurrences.
 
 use crate::screen::concepts::evaluate::types::WitnessBitMask;
-use ryo_symbols::TextId;
+use ryo_symbols::lookup::types::TextId;
 
 /// Incremental index of literal occurrences.
 pub(crate) trait LiteralPositions {

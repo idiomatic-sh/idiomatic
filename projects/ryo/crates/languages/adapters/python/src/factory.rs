@@ -26,7 +26,7 @@ use crate::domain::module_context::interface::ModuleContextServicePort as _;
 use crate::domain::name_facts::service::CallArgumentWriter;
 use crate::domain::numeric_literals::service::NumericLiteralWriter;
 use crate::domain::raw_format::interface::RawFormatServicePort;
-use crate::domain::relations::collections::relations;
+use crate::domain::relations::collections::relations as rows;
 use crate::domain::standard_library::service::StandardImportWriter;
 use crate::domain::unresolved_names::interface::UnresolvedNames;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
@@ -37,6 +37,7 @@ use std::sync::Arc;
 use crate::types::{PythonSemantics, SemanticProvider};
 
 use crate::domain::packages::types::MetadataDemand;
+use crate::domain::terminal_facts::service::TerminalFactsService;
 use crate::inbound::use_cases::project::factory as project_factory;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
 use crate::inbound::use_cases::walk::readers::fills;
@@ -50,7 +51,7 @@ use crate::outbound::manifest_reading::interface::{ManifestReadingOutboundPort, 
 use crate::outbound::manifest_reading::types::{AvailableManifests, Claim, ManifestRead};
 use crate::outbound::module_context::adapters::filesystem;
 use fills::interface::{FillsServicePort, Readers, RelationReadersServicePort};
-use relations::annotation_evaluation;
+use rows::annotation_evaluation;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{Instruments, ManifestFile, ManifestName};
 
@@ -128,6 +129,7 @@ where
 
 /// Bind the selected inputs once and construct a walk for each reader.
 fn build_walk<I, L>(
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     instruments: I,
     language: impl Fn(I) -> L + Send + Sync + 'static,
     nodes: impl Fn() -> <PythonSemantics as SemanticProvider<I>>::Nodes + Send + Sync + 'static,
@@ -141,6 +143,12 @@ where
 {
     move || {
         crate::inbound::use_cases::walk::factory::new(worker_ports(
+            crate::domain::model_names::factory::new(
+                ModelNamesService,
+                dictionaries.clone(),
+                instruments.clone(),
+            ),
+            ryo_language::DiagnosticRowsService::new(instruments.clone(), dictionaries.clone()),
             model_lookups(ModelLexicalService, instruments.clone()),
             language(instruments.clone()),
             nodes(),
@@ -160,30 +168,47 @@ const fn cells() -> impl ryo_language::Cells + Send + Sync + 'static {
 }
 
 /// Assemble relation readers for an indexed file.
-pub(crate) fn direct_walk<I, L, S>(
+pub(crate) fn direct_walk<I, L, S, Voc, Diag>(
+    spelling: Voc,
+    diagnostics: Diag,
     model: &ModelLookups<I, S>,
     nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
     lexical: Arc<L>,
 ) -> crate::types::PythonWalk<
     I,
-    impl FillsServicePort<I> + use<I, L, S>,
+    impl FillsServicePort<I> + use<Diag, Voc, I, L, S>,
     impl crate::domain::indent_region::interface::IndentRegionServicePort
     + Send
     + Sync
     + 'static
-    + use<I, L, S>,
+    + use<Diag, Voc, I, L, S>,
+    Voc,
 >
 where
+    Diag: ryo_language::DiagnosticRows + Send + Sync + 'static,
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: Instruments,
     S: ModelLexical + Clone + Send + Sync + 'static,
     L: LexicalFactsServicePort + Send + Sync + 'static,
 {
     let instruments = model.instruments.clone();
-    let literals = LiteralWriter::new(nodes, instruments.clone());
-    let readers = relation_readers(model, nodes, literals.clone(), lexical);
+    let literals = LiteralWriter::new(spelling.clone(), nodes, instruments.clone());
+    let readers = relation_readers(
+        spelling.clone(),
+        diagnostics,
+        model,
+        nodes,
+        literals.clone(),
+        lexical,
+    );
     crate::types::PythonWalk {
+        renderer: crate::domain::rendering::service::RenderingService::new(
+            spelling.clone(),
+            instruments.clone(),
+        ),
         nodes,
         indentation: crate::domain::indent_region::factory::new(
+            spelling,
             nodes,
             crate::domain::layout_facts::factory::new(
                 nodes,
@@ -200,11 +225,13 @@ where
 }
 
 /// Select lexical projections for both the relation readers and typing forms.
-pub(crate) fn lexical_facts<I, G, S>(
+pub(crate) fn lexical_facts<I, G, S, Voc>(
+    spelling: Voc,
     nodes: G,
     model: &ModelLookups<I, S>,
-) -> Arc<impl LexicalFactsServicePort + Send + Sync + 'static + use<I, G, S>>
+) -> Arc<impl LexicalFactsServicePort + Send + Sync + 'static + use<Voc, I, G, S>>
 where
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: Instruments,
     S: ModelLexical + Clone + Send + Sync + 'static,
     G: crate::domain::node::interface::NodeServicePort + Clone + Send + Sync + 'static,
@@ -217,7 +244,7 @@ where
         cells(),
         model.resolution.clone(),
         crate::domain::lexical_facts::interface::LexicalVocabulary {
-            batch: crate::domain::model_names::factory::new(model.names, instruments.clone()),
+            batch: spelling,
             origins: crate::domain::unresolved_names::factory::new(
                 unresolved_names(),
                 instruments.clone(),
@@ -232,7 +259,8 @@ where
 }
 
 /// Share the same lexical and binding choices between whole-file and keyed reads.
-pub(crate) fn semantic_rows<I, G, L, N, S>(
+pub(crate) fn semantic_rows<I, G, L, N, S, Voc>(
+    spelling: Voc,
     nodes: G,
     lexical: Arc<L>,
     names: N,
@@ -243,17 +271,18 @@ pub(crate) fn semantic_rows<I, G, L, N, S>(
         + Send
         + Sync
         + 'static
-        + use<I, G, L, N, S>,
+        + use<Voc, I, G, L, N, S>,
     >,
     Arc<
         impl crate::domain::keyed_rows::interface::KeyedRowsServicePort
         + Send
         + Sync
         + 'static
-        + use<I, G, L, N, S>,
+        + use<Voc, I, G, L, N, S>,
     >,
 )
 where
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: Instruments,
     S: ModelLexical + Clone + Send + Sync + 'static,
     G: crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static,
@@ -262,16 +291,16 @@ where
 {
     let instruments = model.instruments.clone();
     let lookup = Arc::new(crate::domain::lookup_path::factory::new(
+        spelling.clone(),
         model.lexical.clone(),
-        model.names,
         Arc::clone(&lexical),
         model.declarations.clone(),
         model.definitions.clone(),
         instruments.clone(),
     ));
     let bindings = Arc::new(crate::domain::binding_facts::factory::new(
+        spelling,
         model.lexical.clone(),
-        model.names,
         Arc::clone(&lexical),
         Arc::clone(&lookup),
         instruments.clone(),
@@ -289,126 +318,131 @@ where
 }
 
 /// Bind every catalog reader once to the worker's instruments and projections.
-pub(crate) fn relation_readers<I, L, S>(
+pub(crate) fn relation_readers<I, L, S, Voc, Diag>(
+    spelling: Voc,
+    diagnostics: Diag,
     model: &ModelLookups<I, S>,
     nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
-    literals: <PythonSemantics as SemanticProvider<I>>::Literals,
+    literals: <PythonSemantics as SemanticProvider<I>>::Literals<Voc>,
     lexical: Arc<L>,
-) -> impl RelationReadersServicePort<I> + use<I, L, S>
+) -> impl RelationReadersServicePort<I> + use<Diag, Voc, I, L, S>
 where
+    Diag: ryo_language::DiagnosticRows + Send + Sync + 'static,
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: Instruments,
     S: ModelLexical + Clone + Send + Sync + 'static,
     L: LexicalFactsServicePort + Send + Sync + 'static,
 {
     let kit = model.instruments.clone();
-    let (bindings, keyed) = semantic_rows(nodes, Arc::clone(&lexical), model.names, model);
+    let (bindings, keyed) = semantic_rows(
+        spelling.clone(),
+        nodes,
+        Arc::clone(&lexical),
+        model.names,
+        model,
+    );
     let links = crate::domain::token_links::factory::new(kit.clone());
     let layout = || crate::domain::layout_facts::factory::new(nodes, links.clone(), kit.clone());
     let children = || crate::domain::node_categories::factory::new(kit.clone());
-    let arguments = || CallArgumentWriter::new(nodes, kit.clone());
+    let vocabulary = spelling.clone();
+    let arguments = || CallArgumentWriter::new(vocabulary.clone(), nodes, kit.clone());
     let evaluation = crate::domain::annotation_evaluation::factory::new(nodes, kit.clone());
-    let syntax = crate::domain::semantic_syntax::factory::new(nodes, kit.clone());
+    let syntax = crate::domain::semantic_syntax::factory::new(spelling.clone(), nodes, kit.clone());
     let shapes = crate::domain::expression_shapes::factory::new(nodes, kit.clone());
-    let types = crate::domain::expression_types::factory::new(nodes, kit.clone());
+    let types = crate::domain::expression_types::factory::new(spelling.clone(), nodes, kit.clone());
     let numbers = crate::domain::constant_numbers::factory::new(kit.clone());
-    let keys = crate::domain::key_facts::factory::new(nodes, numbers, kit.clone());
+    let keys =
+        crate::domain::key_facts::factory::new(spelling.clone(), nodes, numbers, kit.clone());
+    let words = || spelling.clone();
+    let kit_copy = || kit.clone();
+    let binding = || Arc::clone(&bindings);
+    let key = || Arc::clone(&keyed);
+    let names = || Arc::clone(&lexical);
     Readers {
-        binding_event: relations::binding_event::factory::new(kit.clone(), Arc::clone(&bindings)),
-        binding_resolution: relations::binding_resolution::factory::new(
-            kit.clone(),
-            Arc::clone(&bindings),
+        binding_event: rows::binding_event::factory::new(kit_copy(), binding()),
+        binding_resolution: rows::binding_resolution::factory::new(kit_copy(), binding()),
+        binding_use: rows::binding_use::factory::new(kit_copy(), binding()),
+        annotation_evaluation: annotation_evaluation::factory::new(words(), kit_copy(), evaluation),
+        compiler_feature: rows::compiler_feature::factory::new(words(), kit_copy()),
+        defines: rows::defines::factory::new(kit_copy(), names()),
+        embedded_expression: rows::embedded_expression::factory::new(kit_copy(), syntax),
+        function_terminal: rows::function_terminal::factory::new(
+            TerminalFactsService::new(words(), nodes, kit_copy()),
+            kit_copy(),
         ),
-        binding_use: relations::binding_use::factory::new(kit.clone(), Arc::clone(&bindings)),
-        annotation_evaluation: annotation_evaluation::factory::new(kit.clone(), evaluation),
-        compiler_feature: relations::compiler_feature::factory::new(kit.clone()),
-        defines: relations::defines::factory::new(kit.clone(), Arc::clone(&lexical)),
-        embedded_expression: relations::embedded_expression::factory::new(kit.clone(), syntax),
-        function_terminal: relations::function_terminal::factory::new(kit.clone()),
-        implicit_symbol: relations::implicit_symbol::factory::new(
-            kit.clone(),
-            Arc::clone(&lexical),
+        implicit_symbol: rows::implicit_symbol::factory::new(kit_copy(), names()),
+        language_target: rows::language_target::factory::new(kit_copy()),
+        qualified_name: rows::qualified_name::factory::new(kit_copy(), names()),
+        source_location: rows::source_location::factory::new(kit_copy(), nodes, layout()),
+        syntax_error: rows::syntax_error::factory::new(kit_copy(), diagnostics),
+        binding_read: rows::binding_read::factory::new(kit_copy(), binding(), key()),
+        binding_shadow: rows::binding_shadow::factory::new(kit_copy(), binding(), key()),
+        constant_key: rows::constant_key::factory::new(kit_copy(), nodes, keys),
+        expression_shape: rows::expression_shape::factory::new(
+            crate::domain::shape_facts::service::ShapeFactsService::new(words(), nodes, kit_copy()),
+            kit_copy(),
+            shapes,
         ),
-        language_target: relations::language_target::factory::new(kit.clone()),
-        qualified_name: relations::qualified_name::factory::new(kit.clone(), Arc::clone(&lexical)),
-        source_location: relations::source_location::factory::new(kit.clone(), nodes, layout()),
-        syntax_error: relations::syntax_error::factory::new(kit.clone()),
-        binding_read: relations::binding_read::factory::new(
-            kit.clone(),
-            Arc::clone(&bindings),
-            Arc::clone(&keyed),
-        ),
-        binding_shadow: relations::binding_shadow::factory::new(
-            kit.clone(),
-            Arc::clone(&bindings),
-            Arc::clone(&keyed),
-        ),
-        constant_key: relations::constant_key::factory::new(kit.clone(), nodes, keys),
-        expression_shape: relations::expression_shape::factory::new(kit.clone(), shapes),
-        expression_type: relations::expression_type::factory::new(kit.clone(), types),
-        function: relations::function::factory::new(kit.clone(), nodes),
-        inherits: relations::inherits::factory::new(kit.clone(), nodes),
-        lookup_scope: relations::lookup_scope::factory::new(
-            kit.clone(),
-            bindings,
-            Arc::clone(&keyed),
-        ),
-        reference: relations::reference::factory::new(
-            kit.clone(),
-            Arc::clone(&lexical),
-            Arc::clone(&keyed),
-        ),
-        resolves: relations::resolves::factory::new(
-            kit.clone(),
-            Arc::clone(&lexical),
-            Arc::clone(&keyed),
-        ),
-        scope: relations::scope::factory::new(kit.clone(), lexical, keyed),
-        token_link: relations::token_link::factory::new(
-            kit.clone(),
+        expression_type: rows::expression_type::factory::new(kit_copy(), types),
+        function: rows::function::factory::new(words(), kit_copy(), nodes),
+        inherits: rows::inherits::factory::new(words(), kit_copy(), nodes),
+        lookup_scope: rows::lookup_scope::factory::new(kit_copy(), bindings, key()),
+        reference: rows::reference::factory::new(kit_copy(), names(), key()),
+        resolves: rows::resolves::factory::new(kit_copy(), names(), key()),
+        scope: rows::scope::factory::new(kit_copy(), lexical, keyed),
+        token_link: rows::token_link::factory::new(
+            words(),
+            kit_copy(),
             nodes,
-            model.names,
             links.clone(),
             layout(),
         ),
-        annotates: relations::annotates::factory::new(kit.clone(), nodes, children()),
-        assigns: relations::assigns::factory::new(kit.clone(), nodes, children()),
-        static_call: relations::static_call::factory::new(kit.clone(), nodes, children()),
-        bytes_literal: relations::bytes_literal::factory::new(kit.clone(), literals.clone()),
-        call_argument: relations::call_argument::factory::new(kit.clone(), arguments()),
-        comment: relations::comment::factory::new(kit.clone(), nodes, layout()),
-        decorates: relations::decorates::factory::new(kit.clone(), nodes, arguments()),
-        identifier: relations::identifier::factory::new(kit.clone(), nodes),
-        interpolated_string_literal: relations::interpolated_string_literal::factory::new(
-            kit.clone(),
+        annotates: rows::annotates::factory::new(words(), kit_copy(), nodes, children()),
+        assigns: rows::assigns::factory::new(kit_copy(), nodes, children()),
+        static_call: rows::static_call::factory::new(words(), kit_copy(), nodes, children()),
+        bytes_literal: rows::bytes_literal::factory::new(kit_copy(), literals.clone()),
+        call_argument: rows::call_argument::factory::new(kit_copy(), arguments()),
+        comment: rows::comment::factory::new(words(), kit_copy(), nodes, layout()),
+        decorates: rows::decorates::factory::new(words(), kit_copy(), nodes, arguments()),
+        identifier: rows::identifier::factory::new(
+            kit_copy(),
+            crate::domain::node::types::IdentifierWriter {
+                nodes,
+                instruments: kit_copy(),
+                spelling: words(),
+            },
+        ),
+        interpolated_string_literal: rows::interpolated_string_literal::factory::new(
+            kit_copy(),
             literals.clone(),
         ),
-        literal_properties: relations::literal_properties::factory::new(
-            kit.clone(),
-            literals.clone(),
+        literal_properties: rows::literal_properties::factory::new(kit_copy(), literals.clone()),
+        numeric_literal: rows::numeric_literal::factory::new(
+            kit_copy(),
+            NumericLiteralWriter::new(words(), nodes, kit_copy()),
         ),
-        numeric_literal: relations::numeric_literal::factory::new(
-            kit.clone(),
-            NumericLiteralWriter::new(nodes, kit.clone()),
+        parameter: rows::parameter::factory::new(words(), kit_copy(), nodes, arguments()),
+        standard_library_import: rows::standard_library_import::factory::new(
+            kit_copy(),
+            StandardImportWriter::new(words(), nodes, kit_copy(), arguments()),
         ),
-        parameter: relations::parameter::factory::new(kit.clone(), nodes, arguments()),
-        standard_library_import: relations::standard_library_import::factory::new(
-            kit.clone(),
-            StandardImportWriter::new(nodes, kit.clone(), arguments()),
-        ),
-        static_import: relations::static_import::factory::new(kit.clone(), nodes, arguments()),
-        string_literal: relations::string_literal::factory::new(kit, literals),
+        static_import: rows::static_import::factory::new(spelling, kit_copy(), nodes, arguments()),
+        string_literal: rows::string_literal::factory::new(kit, literals),
     }
 }
 
 /// Build the standard format writer using the linked provider's node selection.
-fn fstrings<I>(
+fn fstrings<I, Voc>(
+    spelling: Voc,
     nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
     instruments: I,
-) -> <PythonSemantics as SemanticProvider<I>>::FStrings
+) -> <PythonSemantics as SemanticProvider<I>>::FStrings<Voc>
 where
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: Instruments,
 {
     crate::domain::standard_format_spec::service::FStringWriter::new(
+        spelling,
         nodes,
         crate::domain::spec_facts::service::SpecFactsService::new(nodes, instruments.clone()),
         instruments,
@@ -416,7 +450,9 @@ where
 }
 
 /// Bind the syntax worker and its semantic passes for both entry points.
-pub(crate) fn worker_ports<I, A, G, S>(
+pub(crate) fn worker_ports<I, A, G, S, Voc>(
+    spelling: Voc,
+    diagnostics: impl ryo_language::DiagnosticRows + Send + Sync + 'static,
     model: ModelLookups<I, S>,
     language: A,
     nodes: G,
@@ -435,8 +471,10 @@ pub(crate) fn worker_ports<I, A, G, S>(
     impl RawFormatServicePort<Nodes = G> + Send + Sync + 'static,
     impl LiteralExpressionParsingServicePort<Nodes = G> + Send + Sync + 'static,
     impl crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
+    Voc,
 >
 where
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: Instruments,
     G: crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static,
     S: ModelLexical<Builder<I, ModelNamesService> = LexicalBuilder<I, S, ModelNamesService>>
@@ -449,25 +487,32 @@ where
 {
     let instruments = model.instruments.clone();
     let builder = model_builder(&model);
-    let lexical = lexical_facts(nodes, &model);
+    let lexical = lexical_facts(spelling.clone(), nodes, &model);
     WalkPorts {
-        formats: crate::domain::format_syntax::factory::new(nodes, instruments.clone()),
-        raw_fields: crate::domain::raw_format::factory::new(nodes, instruments.clone()),
+        spelling: spelling.clone(),
+        formats: crate::domain::format_syntax::factory::new(
+            spelling.clone(),
+            nodes,
+            instruments.clone(),
+        ),
+        raw_fields: crate::domain::raw_format::factory::new(
+            spelling.clone(),
+            nodes,
+            instruments.clone(),
+        ),
         literal_parses: crate::domain::literal_expression_parsing::factory::new(
+            spelling.clone(),
             nodes,
             instruments.clone(),
         ),
-        fstrings: fstrings(nodes, instruments.clone()),
-        direct: direct_walk(&model, nodes, Arc::clone(&lexical)),
-        terminals: crate::domain::terminal_facts::service::TerminalFactsService::new(
+        fstrings: fstrings(spelling.clone(), nodes, instruments.clone()),
+        direct: direct_walk(
+            spelling.clone(),
+            diagnostics,
+            &model,
             nodes,
-            instruments.clone(),
+            Arc::clone(&lexical),
         ),
-        shapes: crate::domain::shape_facts::service::ShapeFactsService::new(
-            nodes,
-            instruments.clone(),
-        ),
-        renderer: crate::domain::rendering::service::RenderingService::new(instruments.clone()),
         types: crate::domain::type_facts::service::TypeFactsService::new(
             nodes,
             instruments.clone(),
@@ -483,7 +528,7 @@ where
                 builder.clone(),
                 model.lexical,
                 lexical,
-                crate::domain::semantic_syntax::factory::new(nodes, instruments.clone()),
+                crate::domain::semantic_syntax::factory::new(spelling, nodes, instruments.clone()),
                 instruments.clone(),
             ),
         ),
@@ -610,12 +655,15 @@ where
 }
 
 impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
-    type FStrings = crate::domain::standard_format_spec::service::FStringWriter<
-        I,
-        Self::Nodes,
-        crate::domain::spec_facts::service::SpecFactsService<I, Self::Nodes>,
-    >;
-    type Literals = LiteralWriter<I, Self::Nodes>;
+    type FStrings<Voc: crate::domain::model_names::interface::NameBatchServicePort> =
+        crate::domain::standard_format_spec::service::FStringWriter<
+            I,
+            Self::Nodes,
+            crate::domain::spec_facts::service::SpecFactsService<I, Self::Nodes>,
+            Voc,
+        >;
+    type Literals<Voc: crate::domain::model_names::interface::NameBatchServicePort> =
+        LiteralWriter<I, Self::Nodes, Voc>;
     type Nodes = crate::domain::node::service::NodeService;
     type Builder = WorkerModel<I, ModelLexicalService>;
 }
@@ -733,6 +781,7 @@ where
     R: ryo_language::LanguageRegistration<I>,
 {
     let walk = build_walk(
+        dictionaries.clone(),
         instruments.clone(),
         crate::domain::language::factory::new,
         crate::domain::node::factory::new,

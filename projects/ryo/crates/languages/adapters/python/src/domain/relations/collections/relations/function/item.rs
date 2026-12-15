@@ -9,26 +9,39 @@ use crate::domain::syntax::types::Kind;
 use ruff_python_ast::AnyNodeRef;
 
 /// Reads the `function` rows of one Python file from its syntax tree.
-pub(super) struct FunctionItem<I, G> {
+pub(super) struct FunctionItem<I, G, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Recorder selected by the worker.
     instruments: I,
     /// Worker-selected nodes.
     nodes: G,
 }
 
-impl<I, G> FunctionItem<I, G> {
+impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G>
+    FunctionItem<I, G, Voc>
+{
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, nodes: G) -> Self {
-        Self { instruments, nodes }
+    pub(super) const fn new(spelling: Voc, instruments: I, nodes: G) -> Self {
+        Self {
+            spelling,
+            instruments,
+            nodes,
+        }
     }
 }
 
-impl<I, G: crate::domain::node::interface::NodeServicePort> FunctionItem<I, G> {
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I,
+    G: crate::domain::node::interface::NodeServicePort,
+> FunctionItem<I, G, Voc>
+{
     /// The row of the function definition `node` at `id`; none for any other node and for a definition the parser gave no name.
     fn function_row(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         Numbered { id, node }: Numbered<'_>,
     ) -> Option<ryo_language::FunctionRow> {
         let AnyNodeRef::StmtFunctionDef(function) = node else {
@@ -36,7 +49,7 @@ impl<I, G: crate::domain::node::interface::NodeServicePort> FunctionItem<I, G> {
         };
         (!function.name.id.is_empty()).then(|| ryo_language::FunctionRow {
             id: self.nodes.node_cell(file, id),
-            name: self.nodes.word(
+            name: self.spelling.word(
                 words,
                 ryo_language::NameText::from(function.name.id.as_str()),
             ),
@@ -47,8 +60,11 @@ impl<I, G: crate::domain::node::interface::NodeServicePort> FunctionItem<I, G> {
 }
 
 // The engine fills `function` from the walked file: every row of the file, or the row of one definition, read from its node.
-impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServicePort>
-    ryo_language::FillItem for FunctionItem<I, G>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    G: crate::domain::node::interface::NodeServicePort,
+> ryo_language::FillItem for FunctionItem<I, G, Voc>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
@@ -58,7 +74,7 @@ impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServic
         method FunctionItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary<I>,
+            words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
         ) {
             for kind in [Node::FunctionDef, Node::AsyncFunctionDef] {
@@ -72,8 +88,11 @@ impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServic
     }
 }
 
-impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServicePort>
-    ryo_language::KeyedFillItem for FunctionItem<I, G>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    G: crate::domain::node::interface::NodeServicePort,
+> ryo_language::KeyedFillItem for FunctionItem<I, G, Voc>
 {
     ryo_language::fills! {
         method FunctionItem, self, kit = &self.instruments;

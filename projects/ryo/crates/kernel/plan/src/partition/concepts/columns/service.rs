@@ -121,7 +121,9 @@ pub(crate) fn symbol_literal_equality(
             let resolved = resolve_select_column(steps, select, col_ref)?;
             (resolved.source == target && resolved.kind == CellKind::Symbol).then(|| CrossingKey {
                 column: resolved.column,
-                text: KeyBytes::from(ryo_symbols::TextBytes::from(lit.as_ref().as_bytes())),
+                text: KeyBytes::from(ryo_symbols::lookup::types::TextBytes::from(
+                    lit.as_ref().as_bytes(),
+                )),
             })
         }
         _ => None,

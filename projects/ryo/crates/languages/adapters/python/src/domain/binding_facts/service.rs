@@ -9,7 +9,6 @@ use crate::domain::binding_facts::constants as vocabulary;
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::domain::lookup_path::interface::LookupPathServicePort;
 use crate::domain::model_lexical::interface::ModelLexical;
-use crate::domain::model_names::interface::ModelNames;
 use std::sync::Arc;
 
 use crate::domain::model_flow::types::{
@@ -31,11 +30,11 @@ use ryo_language::{
 };
 
 /// Worker-bound binding facts.
-pub(super) struct BindingFactsService<I, L, N, P, T> {
+pub(super) struct BindingFactsService<I, L, P, T, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Read syntax positions and lexical scopes.
     lexical: L,
-    /// Look up file names and their vocabulary.
-    names: N,
     /// Project lexical rows and source positions.
     facts: Arc<P>,
     /// Traverse the namespaces visible to each read.
@@ -45,24 +44,24 @@ pub(super) struct BindingFactsService<I, L, N, P, T> {
 }
 
 impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: ryo_language::Instruments,
     L: ModelLexical,
-    N: ModelNames,
     P: LexicalFactsServicePort,
     T: LookupPathServicePort,
-> BindingFactsService<I, L, N, P, T>
+> BindingFactsService<I, L, P, T, Voc>
 {
     /// Bind the selected collaborators and recorder for this worker.
     pub(super) const fn new(
+        spelling: Voc,
         lexical: L,
-        names: N,
         facts: Arc<P>,
         lookup: Arc<T>,
         instruments: I,
     ) -> Self {
         Self {
+            spelling,
             lexical,
-            names,
             facts,
             lookup,
             instruments,
@@ -73,19 +72,19 @@ impl<
     fn event_row(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         known: &mut FactWords,
         event: &FlowEvent,
     ) -> BindingEventRow {
         BindingEventRow {
             occurrence: self.facts.node(read, event.at),
             name: self
-                .names
+                .spelling
                 .name_word(&read.model.names, words, &mut known.names, event.name),
             scope: self.facts.node(read, event.scope),
             phase: self.facts.node(read, event.phase),
             kind: self
-                .names
+                .spelling
                 .fixed_word(words, &mut known.fixed, self.event_word(event.kind)),
             ordinal: event.ordinal,
             file: read.file,
@@ -98,7 +97,7 @@ impl<
     fn use_row(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         known: &mut FactWords,
         each: &FlowUse,
     ) -> BindingUseRow {
@@ -111,13 +110,13 @@ impl<
             binding: self.facts.node(read, each.binding),
             scope: self.facts.node(read, each.scope),
             phase: self.facts.node(read, each.phase),
-            context: self.names.fixed_word(
+            context: self.spelling.fixed_word(
                 words,
                 &mut known.fixed,
                 self.lookup.context_word(each.context),
             ),
             certainty: self
-                .names
+                .spelling
                 .fixed_word(words, &mut known.fixed, NameText::from(certainty)),
             file: read.file,
             span: self.facts.span_at(read, each.at),
@@ -165,14 +164,14 @@ impl<
     fn resolution_rows_of(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         known: &mut FactWords,
         order: &mut ScheduleOrder,
         ordinal: Integer,
         each: &FlowRead,
     ) {
         let reference = self.facts.node(read, each.at);
-        let context = self.names.fixed_word(
+        let context = self.spelling.fixed_word(
             words,
             &mut known.fixed,
             self.lookup.context_word(each.context),
@@ -183,7 +182,7 @@ impl<
         self.lookup.stepped(read, each, &mut |scope, depth| {
             if self.type_parameter(read, scope) == ryo_language::Flag::Raised {
                 let id = self.facts.node(read, scope);
-                let kind = self.names.fixed_word(
+                let kind = self.spelling.fixed_word(
                     words,
                     &mut known.fixed,
                     self.event_word(FlowEventKind::Bind),
@@ -211,7 +210,7 @@ impl<
                 .and_then(|at| events.get(usize::from(*at)))
             {
                 let kind =
-                    self.names
+                    self.spelling
                         .fixed_word(words, &mut known.fixed, self.event_word(found.kind));
                 rows.push(OrderedResolutionRow {
                     ordinal,
@@ -255,7 +254,7 @@ impl<
     fn write_resolutions(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<BindingResolutionRow>,
     ) {
         let mut known = read.model.words.borrow_mut();
@@ -354,12 +353,12 @@ impl<
 }
 
 impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: ryo_language::Instruments,
     L: ModelLexical,
-    N: ModelNames,
     P: LexicalFactsServicePort,
     T: LookupPathServicePort,
-> BindingFactsServicePort for BindingFactsService<I, L, N, P, T>
+> BindingFactsServicePort for BindingFactsService<I, L, P, T, Voc>
 {
     fn event_word(&self, kind: FlowEventKind) -> NameText<'static> {
         NameText::from(match kind {
@@ -408,7 +407,7 @@ impl<
     fn read_row(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         known: &mut FactWords,
         each: &FlowRead,
     ) -> BindingReadRow {
@@ -423,17 +422,17 @@ impl<
         BindingReadRow {
             reference: self.facts.node(read, each.at),
             name: self
-                .names
+                .spelling
                 .name_word(&read.model.names, words, &mut known.names, each.name),
             scope: self.facts.node(read, each.scope),
             phase: self.facts.node(read, each.phase),
-            context: self.names.fixed_word(
+            context: self.spelling.fixed_word(
                 words,
                 &mut known.fixed,
                 self.lookup.context_word(each.context),
             ),
             state: self
-                .names
+                .spelling
                 .fixed_word(words, &mut known.fixed, self.state_word(each.state)),
             since_major: since.major,
             since_minor: since.minor,
@@ -445,7 +444,7 @@ impl<
     fn shadow_row(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         known: &mut FactWords,
         each: &FlowShadow,
     ) -> BindingShadowRow {
@@ -459,7 +458,7 @@ impl<
             scope: self.facts.node(read, each.scope),
             previous_scope: self.facts.node(read, each.previous_scope),
             phase: self.facts.node(read, each.phase),
-            relationship: self.names.fixed_word(
+            relationship: self.spelling.fixed_word(
                 words,
                 &mut known.fixed,
                 NameText::from(relationship),
@@ -470,7 +469,7 @@ impl<
     fn binding_event_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<BindingEventRow>,
     ) where
         V: SemanticsAccess,
@@ -493,7 +492,7 @@ impl<
     fn binding_read_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<BindingReadRow>,
     ) where
         V: SemanticsAccess,
@@ -516,7 +515,7 @@ impl<
     fn binding_use_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<BindingUseRow>,
     ) where
         V: SemanticsAccess,
@@ -539,7 +538,7 @@ impl<
     fn binding_shadow_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<BindingShadowRow>,
     ) where
         V: SemanticsAccess,
@@ -562,7 +561,7 @@ impl<
     fn lookup_scope_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<LookupScopeRow>,
     ) where
         V: SemanticsAccess,
@@ -582,7 +581,7 @@ impl<
     fn binding_resolution_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<BindingResolutionRow>,
     ) where
         V: SemanticsAccess,

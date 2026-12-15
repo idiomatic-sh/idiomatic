@@ -1,7 +1,9 @@
 //! Shared worker fixture for comparator unit tests.
 use crate::{OperatorFault, RenderOutcome, RenderRequest, RenderRows, Resources};
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{Dictionary, FrozenDictionary, TextBytes, TextId};
+use ryo_symbols::{
+    intern::types::Dictionary,
+    lookup::types::{FrozenDictionary, TextBytes, TextId},
+};
 use ryo_table::{CellWord, ColumnRead, RowNumber};
 
 /// Literal expressions never request a table cursor or a rendered document.
@@ -25,14 +27,27 @@ impl RenderRows for Unread {
     }
 }
 /// A worker that supplies the real symbol spelling for every interned word.
-pub(super) struct Worker(Dictionary<instrumentation::Off>);
-impl Worker {
+pub(super) struct Worker<Words>(Dictionary, Words);
+impl<Words: ryo_symbols::intern::interface::InternServicePort> Worker<Words> {
     /// Start with the standard reserved IDs and no ordinary words.
-    pub(super) fn empty() -> Self {
-        Self(DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default()))
+    pub(super) fn empty(dictionaries: Words) -> Self {
+        Self(
+            dictionaries.layer(&FrozenDictionary::default()),
+            dictionaries,
+        )
     }
 }
-impl Resources for Worker {
+impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for Worker<Words> {
+    fn find_word(&self, text: TextBytes<'_>) -> ryo_symbols::lookup::types::TextLookup {
+        self.1.find(&self.0, text)
+    }
+    fn intern_word(&mut self, text: TextBytes<'_>) -> TextId {
+        self.1.intern(&mut self.0, text)
+    }
+    fn words(&self) -> &Dictionary {
+        &self.0
+    }
+
     type Instruments = instrumentation::Off;
     type Render<'a> = Unread;
     fn path(&self, _file: CellWord) -> TextBytes<'_> {
@@ -50,7 +65,7 @@ impl Resources for Worker {
     fn source(&self) -> crate::OpenFileBytes<'_> {
         panic!("scalar comparison cannot read the source file")
     }
-    fn symbols(&mut self) -> &mut Dictionary<Self::Instruments> {
+    fn symbols(&mut self) -> &mut Dictionary {
         &mut self.0
     }
 }

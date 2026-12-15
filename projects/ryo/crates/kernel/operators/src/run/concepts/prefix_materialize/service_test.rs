@@ -8,7 +8,7 @@ use crate::run::types::NativeExtent;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 
@@ -30,20 +30,24 @@ fn try_materialize_returns_none_when_suspended_or_unbound() {
         extent: NativeExtent::Own,
     };
     let mut resources = builder::Context {
+        dictionaries: ryo_symbols::factory::new(instrumentation::Off),
         rendered: std::collections::BTreeMap::new(),
-        dictionary: DictionaryFactory::new(instrumentation::Off)
-            .layer(&ryo_symbols::FrozenDictionary::default()),
+        dictionary: ryo_symbols::factory::new(instrumentation::Off)
+            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
         bytes: Vec::new(),
     };
-    let answer = crate::test_worker::kernels(instrumentation::Off)
-        .materialize_prefix(
-            &program,
-            PlanNodeId::from(0_u32),
-            &mut buffers,
-            &inputs,
-            &mut resources,
-        )
-        .expect("no fault");
+    let answer = crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .materialize_prefix(
+        &program,
+        PlanNodeId::from(0_u32),
+        &mut buffers,
+        &inputs,
+        &mut resources,
+    )
+    .expect("no fault");
     assert!(answer.is_none());
 }
 
@@ -56,8 +60,9 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
     use crate::{NodeTable, OperatorFault, TextCarriage};
     use ryo_tree::{Presence, TreeWrite as _};
     let kit = instrumentation::recording::Recorder::default();
-    let owner = builder::kernels(kit.clone());
+    let owner = builder::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
     let mut work = builder::restore_graph(
+        ryo_symbols::factory::new(instrumentation::Off),
         &[(
             &crate::OperatorCall::Base(0.into()),
             &[crate::PlanInput::Relation(0.into())],
@@ -90,7 +95,7 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
         file: 0.into(),
     };
     let positions = [1.into(), 2.into()];
-    let mut write = |context: &mut builder::Context| {
+    let mut write = |context: &mut builder::Context<_>| {
         owner.write_hit_tuples(&mut work.worker, &work.input, context, &spec, &positions)
     };
     assert!(matches!(

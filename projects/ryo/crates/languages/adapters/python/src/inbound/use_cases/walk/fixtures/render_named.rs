@@ -5,9 +5,9 @@ use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::fixtures::contracts::walk as python_walk;
 use ryo_language::walk::interface::WalkProviderServicePort as _;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, FileTree, LanguageNaming, Lookup as _, NoteRequest, Offset,
-    ProjectUse, Relation, RenderContext, RenderOutcome, RenderRequest, SourcePath, TableFill,
-    TreeRead as _, VisitRequest, WalkError, WalkRequest, WordRequest, name_ref_literal,
+    ByteSlice, FieldRequest, FileId, FileTree, LanguageNaming, NoteRequest, Offset, ProjectUse,
+    Relation, RenderContext, RenderOutcome, RenderRequest, SourcePath, TableFill, TreeRead as _,
+    VisitRequest, WalkError, WalkRequest, WordRequest, name_ref_literal,
     unknown_reason_from_le_bytes,
 };
 
@@ -60,7 +60,7 @@ fn check_unsupported_render_reason(
             })
             .unwrap_or(ryo_language::Position::from(0_u32));
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &ryo_language::FrozenDictionary::default(),
         );
         match file.facts.render(
@@ -131,7 +131,7 @@ pub(in super::super) fn check_render_in_request_order() -> Result<String, WalkEr
                 },
             ];
             let mut render_words = ryo_language::Dictionaries::layer(
-                &ryo_language::DictionaryFactory::new(QuietKit),
+                &ryo_language::testing::dictionaries::factory::new(QuietKit),
                 &ryo_language::FrozenDictionary::default(),
             );
             let mut outcomes = Vec::with_capacity(requests.len());
@@ -164,7 +164,7 @@ pub(in super::super) fn check_render_in_request_order() -> Result<String, WalkEr
                 ));
             }
             if let RenderOutcome::Rendered(text_id) = outcomes[0]
-                && <&[u8]>::from(render_words.text(text_id)).is_empty()
+                && <&[u8]>::from(ryo_language::TextBytes::from(&render_words[text_id])).is_empty()
             {
                 faults.push("rendered text was empty".to_owned());
             }
@@ -176,7 +176,7 @@ pub(in super::super) fn check_render_in_request_order() -> Result<String, WalkEr
                 matches!(
                     file.facts.render(req, &mut render_words),
                     Ok(RenderOutcome::Rendered(text_id))
-                        if !<&[u8]>::from(render_words.text(text_id)).is_empty()
+                        if !<&[u8]>::from(ryo_language::TextBytes::from(&render_words[text_id])).is_empty()
                 )
             });
             if !rendered_any {
@@ -192,7 +192,7 @@ pub(in super::super) fn check_render_in_request_order() -> Result<String, WalkEr
 /// requested relation without truncating.
 fn check_named_schema_mismatch(
     file: &mut ryo_language::NumberedFile<'_, QuietKit>,
-    named_words: &mut ryo_language::Dictionary<QuietKit>,
+    named_words: &mut ryo_language::Dictionary,
     path: &str,
     faults: &mut Vec<String>,
 ) {
@@ -267,7 +267,7 @@ pub(in super::super) fn check_ordered_named_results() -> Result<String, WalkErro
                     faults.push(format!("missing Function rows for {path}"));
                 }
                 let mut named_words = ryo_language::Dictionaries::layer(
-                    &ryo_language::DictionaryFactory::new(QuietKit),
+                    &ryo_language::testing::dictionaries::factory::new(QuietKit),
                     &ryo_language::FrozenDictionary::default(),
                 );
                 let mut indent_sink = ColumnSink::default();

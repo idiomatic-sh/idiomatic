@@ -7,8 +7,8 @@ use crate::domain::unresolved_names::service::UnresolvedNamesService;
 use crate::domain::unresolved_names::types::Unresolved;
 use ryo_language::{
     ByteSlice, CatalogMembership, CellWord, Cells, Demand, FactAnswer, FileId, Instruments,
-    Intern as _, KindBits, LanguageConnection, MeasurementCount, OutcomeName, PointName, Position,
-    Relation, RelationsItem, SourcePath, TextBytes,
+    KindBits, LanguageConnection, MeasurementCount, OutcomeName, PointName, Position, Relation,
+    RelationsItem, SourcePath, TextBytes,
 };
 
 /// Quiet `Instruments` implementation for unit tests.
@@ -190,7 +190,9 @@ pub(crate) struct Key<'a> {
 }
 
 /// Run a relation on an already linked worker with separately instrumented tree storage.
-pub(crate) struct RelationProbe<I, C> {
+pub(crate) struct RelationProbe<I, C, D> {
+    /// Storage for fixture key spellings.
+    dictionaries: D,
     /// Cell encoder chosen by the test edge.
     cells: C,
     /// The worker chosen at the test edge.
@@ -199,14 +201,16 @@ pub(crate) struct RelationProbe<I, C> {
     trees: ryo_language::FileTreeFactory<I>,
 }
 
-impl<I: Instruments, C: Cells> RelationProbe<I, C> {
+impl<I: Instruments, C: Cells, D: ryo_language::Dictionaries> RelationProbe<I, C, D> {
     /// Bind worker and storage before selecting any input.
     pub(crate) fn new(
+        dictionaries: D,
         language: LanguageConnection<I>,
         trees: ryo_language::FileTreeFactory<I>,
         cells: C,
     ) -> Self {
         Self {
+            dictionaries,
             cells,
             language,
             trees,
@@ -219,7 +223,7 @@ impl<I: Instruments, C: Cells> RelationProbe<I, C> {
         selector: Key<'_>,
         file: FileId,
         dfs: &[u32],
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
     ) -> Demand {
         let value = match selector.value {
             Cell::Node(node) => {
@@ -230,9 +234,10 @@ impl<I: Instruments, C: Cells> RelationProbe<I, C> {
                     .expect("fixture key outside the visited tree");
                 u64::from(self.cells.node_id(file, Position::from(position)))
             }
-            Cell::Name(text) => {
-                u64::from(u32::from(words.intern(TextBytes::from(text.as_bytes()))))
-            }
+            Cell::Name(text) => u64::from(u32::from(
+                self.dictionaries
+                    .intern(words, TextBytes::from(text.as_bytes())),
+            )),
             Cell::Unlocated
             | Cell::Unknown(_)
             | Cell::File(_)
@@ -315,7 +320,7 @@ impl<I: Instruments, C: Cells> RelationProbe<I, C> {
                 let decoded = reading(
                     &sink.columns,
                     kinds,
-                    &ryo_language::share(file.fact_words),
+                    &*file.fact_words,
                     source.as_bytes(),
                     shown,
                     walk.unknown_reasons(),

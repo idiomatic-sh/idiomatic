@@ -4,13 +4,18 @@ use crate::compare::types::{
 };
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::SelectArguments;
-use crate::prepare::concepts::demands::service::{read_column, source, tests};
-use ryo_symbols::FrozenDictionary;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use crate::prepare::concepts::demands::interface::DemandSummary as _;
+use crate::prepare::concepts::demands::service::{read_column, source};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 #[test]
 fn extracts_literal_glob_and_prefix_tests_from_select() {
+    let binder = crate::compare::concepts::binding::service::PureBinder::new(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("path").into(),
         kind: CellKind::Symbol,
@@ -45,9 +50,9 @@ fn extracts_literal_glob_and_prefix_tests_from_select() {
         ],
     });
     let mut symbols =
-        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let mut out = Vec::new();
-    tests(&select, &[&shape], &expr, &mut symbols, &mut out);
+    binder.tests(&select, &[&shape], &expr, &mut symbols, &mut out);
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].function, Function::StartsWith);
 }

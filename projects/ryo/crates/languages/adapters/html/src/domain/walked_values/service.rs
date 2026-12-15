@@ -39,7 +39,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> WalkedValuesServic
     fn defines_rows(
         &self,
         file: &mut HtmlFile<'_, I>,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<DefinesRow>,
     ) {
         let start = self
@@ -87,7 +87,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> WalkedValuesServic
     fn prose_rows(
         &self,
         file: &mut HtmlFile<'_, I>,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ProseRow>,
     ) {
         let start = self
@@ -144,7 +144,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> WalkedValuesServic
     fn reference_rows(
         &self,
         file: &HtmlFile<'_, I>,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ReferenceRow>,
     ) {
         let start = self

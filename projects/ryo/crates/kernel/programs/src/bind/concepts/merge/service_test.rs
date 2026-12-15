@@ -1,12 +1,12 @@
 //! Unit tests for step-phase classification, crossing interning, merging, and prepare faults.
 
-use super::service::{effective_cut, engine_supply, intern_crossings, step_phase};
+use super::service::{effective_cut, engine_supply, step_phase};
 use super::types::{EngineSupply, StepPhase};
 use crate::bind::interface::Bind as _;
 use crate::bind::service::{BindService, bindings, crossings, cut, emit, node, reads};
 use crate::bind::types::{BindLanguage, BindRequest};
 use crate::cases::{
-    MockLower, MockPrepare, TestEnv, base, bind_with, build_programs, catalog_rel, file_span_shape,
+    MockLower, MockPrepare, base, bind_with, build_programs, catalog_rel, file_span_shape,
     load_plan, local_rule, lock, make_plan, ordinary_worker, sample_language, simple_emit,
 };
 use crate::load::types::RuleRefusal;
@@ -27,8 +27,8 @@ use ryo_plan::{
     },
 };
 use ryo_relations::{CatalogService, catalog::types::Relation};
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{FrozenDictionary, Lookup as _, TextBytes, TextLookup};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextLookup};
 use ryo_table::{ColumnNumber, Count};
 
 /// Build a single-crossing `RuleCut::Split`.
@@ -53,8 +53,10 @@ fn prepared_with_partial_fault_on_second() -> PreparedProgram {
         KernelsService::new(
             &ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            ryo_symbols::factory::new(Off),
             Off,
         ),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let mut graph = ryo_operators::prepare::service::logical_program();
@@ -94,7 +96,7 @@ fn prepared_with_partial_fault_on_second() -> PreparedProgram {
         n1,
         ColumnNumber::from(0_u32),
     );
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     real.prepare(&graph, &[], &mut dict)
         .unwrap_or_else(|err| panic!("{err}"))
 }
@@ -150,12 +152,12 @@ fn crossings_equal_tip() {
     let [b0, b1] = [0_usize, 1].map(|i| BindingNumber(Count::from(i)));
     let lang = sample_language();
     let workers = [ordinary_worker(ord0, b0), ordinary_worker(ord1, b1)];
-    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
-    let bound = BindService::<TestEnv>::new(
+    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let bound = BindService::<crate::cases::ServiceEnv<_>>::new(
         MockLower::empty(),
-        MockPrepare::default(),
+        MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
         CatalogService,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         Off,
     )
     .bind(
@@ -167,11 +169,24 @@ fn crossings_equal_tip() {
         },
         &mut words,
     );
-    let direct = intern_crossings(&cut0, &mut words);
-    let TextLookup::Found(alpha_id) = words.find(TextBytes::from(&b"alpha-key"[..])) else {
+    let classifier = crate::bind::concepts::classification::service::BindingClassifier::new(
+        CatalogService,
+        ryo_symbols::factory::new(Off),
+        Off,
+    );
+    let direct = classifier.intern_crossings(&cut0, &mut words);
+    let TextLookup::Found(alpha_id) = ryo_symbols::lookup::interface::LookupServicePort::find(
+        &ryo_symbols::factory::new(Off),
+        &words,
+        TextBytes::from(&b"alpha-key"[..]),
+    ) else {
         panic!("alpha-key")
     };
-    let TextLookup::Found(beta_id) = words.find(TextBytes::from(&b"beta-key"[..])) else {
+    let TextLookup::Found(beta_id) = ryo_symbols::lookup::interface::LookupServicePort::find(
+        &ryo_symbols::factory::new(Off),
+        &words,
+        TextBytes::from(&b"beta-key"[..]),
+    ) else {
         panic!("beta-key")
     };
     assert_eq!(crossings(&bound, b0), direct.as_ref());
@@ -360,12 +375,12 @@ fn bound_plan_shares_equal_steps() {
             slice: BindingSlice::FileSlice,
         },
     ];
-    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
-    let binder = BindService::<TestEnv>::new(
+    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let binder = BindService::<crate::cases::ServiceEnv<_>>::new(
         lower.clone(),
-        MockPrepare::default(),
+        MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
         CatalogService,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let req = BindRequest {

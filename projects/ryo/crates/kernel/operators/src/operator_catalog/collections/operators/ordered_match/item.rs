@@ -20,7 +20,7 @@ fn shape(arguments: &OrderedMatchArguments, shapes: &[&Shape]) -> Result<Shape, 
 use super::types::{Input, Pairing};
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
-use ryo_symbols::Dictionary;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::TableColumns;
 item!(OrderedMatchItem, OrderedMatch, OrderedMatchArguments);
 
@@ -34,7 +34,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         arguments: &OrderedMatchArguments,
         left: ShapedInput<'_, T>,
         right: ShapedInput<'_, T>,
-        dictionary: &Dictionary<impl instrumentation::Instruments>,
+        dictionary: &Dictionary,
         out: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>
     where

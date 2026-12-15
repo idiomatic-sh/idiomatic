@@ -34,7 +34,7 @@ impl<I: ryo_language::Instruments, W: NumericLiteralsServicePort> FillItem
         method NumericLiteralItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut Dictionary<I>,
+            words: &mut Dictionary,
             rows: &mut impl Rows<NumericLiteralRow>,
         ) {
             for number in self.writer.numeric_literal_rows(file.into(), words) {

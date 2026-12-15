@@ -16,8 +16,14 @@ pub(crate) fn hosted_rowset(
         .collect();
     let sources =
         (0..u32::try_from(populations.len()).unwrap()).map(|n| crate::PlanInput::Hosted(n.into()));
-    let mut work =
-        crate::test_worker::restore(call, sources, &shapes, vec![], instrumentation::Off)?;
+    let mut work = crate::test_worker::restore(
+        ryo_symbols::factory::new(instrumentation::Off),
+        call,
+        sources,
+        &shapes,
+        vec![],
+        instrumentation::Off,
+    )?;
     work.input.hosted = tables;
     match crate::test_worker::execute(&mut work)? {
         crate::NodeTable::Materialized(table) => Ok(table.rows_as_words()),
@@ -56,7 +62,14 @@ pub(crate) fn entered_kernel(
         .collect::<Vec<_>>();
     let sources = (0..u32::try_from(populations.len()).expect("fixture relation count"))
         .map(|id| crate::PlanInput::Relation(id.into()));
-    let mut worker = crate::test_worker::restore(call, sources, &shapes, tables, recorder.clone())?;
+    let mut worker = crate::test_worker::restore(
+        ryo_symbols::factory::new(instrumentation::Off),
+        call,
+        sources,
+        &shapes,
+        tables,
+        recorder.clone(),
+    )?;
     match crate::test_worker::execute(&mut worker)? {
         crate::NodeTable::Materialized(table) => assert_eq!(
             table.rows_as_words(),
@@ -166,7 +179,7 @@ pub(crate) fn verify_worker_switches(qualification: &str) {
 /// Run the restored public plan with physical table tracing enabled. The driver
 /// must be opened through the table port and read through its borrowed cursors.
 pub(crate) fn execute_with_driver_cursors<I>(
-    work: crate::test_worker::Work<I>,
+    work: crate::test_worker::Work<I, impl ryo_symbols::intern::interface::InternServicePort>,
 ) -> Result<crate::NodeTable<crate::test_tables::TestTable>, crate::OperatorFault>
 where
     I: instrumentation::Instruments,

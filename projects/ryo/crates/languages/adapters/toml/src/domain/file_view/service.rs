@@ -10,8 +10,8 @@ use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSpan, Count, Dictionary, Intern as _, NameText, NodeId, Offset, Position, Symbol,
-    TextBytes, TreeRead as _,
+    ByteSpan, Count, Dictionary, NameText, NodeId, Offset, Position, Symbol, TextBytes,
+    TreeRead as _,
 };
 
 /// Opens the finished syntax tree and resolves its source text and relation cells.
@@ -23,17 +23,23 @@ pub(super) struct FileViewService<I, State> {
     state: State,
 }
 
-impl<I: ryo_language::Instruments, C> FileViewService<I, ViewPorts<C>> {
+impl<D: ryo_language::Dictionaries<Instruments = I>, I: ryo_language::Instruments, C>
+    FileViewService<I, ViewPorts<C, D>>
+{
     /// Bind the collaborators selected by the provider.
-    pub(super) const fn new(instruments: I, cells: C) -> Self {
+    pub(super) const fn new(instruments: I, dictionaries: D, cells: C) -> Self {
         Self {
             instruments,
-            state: ViewPorts { cells },
+            state: ViewPorts {
+                dictionaries,
+                cells,
+            },
         }
     }
 }
 
-impl<I, C> FileViewServicePort<I> for FileViewService<I, ViewPorts<C>>
+impl<D: ryo_language::Dictionaries<Instruments = I>, I, C> FileViewServicePort<I>
+    for FileViewService<I, ViewPorts<C, D>>
 where
     I: ryo_language::Instruments,
     C: ryo_language::Cells + Clone + Send + Sync + 'static,
@@ -97,9 +103,12 @@ where
         self.state.cells.node_id(syntax.file, at)
     }
 
-    fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol {
+    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
         let raw: &str = text.into();
-        let id = words.intern(TextBytes::from(raw.as_bytes()));
+        let id = self
+            .state
+            .dictionaries
+            .intern(words, TextBytes::from(raw.as_bytes()));
         Symbol::from(u32::from(id))
     }
 
@@ -123,15 +132,15 @@ where
     }
 }
 
-impl<'worker, 'f, I, C>
+impl<'worker, 'f, I, D, C>
     From<(
-        &'worker FileViewService<I, ViewPorts<C>>,
+        &'worker FileViewService<I, ViewPorts<C, D>>,
         &'f mut TomlScratch,
     )> for FileViewService<&'worker I, &'f mut TomlScratch>
 {
     fn from(
         (worker, scratch): (
-            &'worker FileViewService<I, ViewPorts<C>>,
+            &'worker FileViewService<I, ViewPorts<C, D>>,
             &'f mut TomlScratch,
         ),
     ) -> Self {

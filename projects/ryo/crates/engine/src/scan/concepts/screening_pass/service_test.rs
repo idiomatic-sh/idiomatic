@@ -57,7 +57,7 @@ use ryo_relations::{
     CatalogService, TermsService, catalog::interface::Catalog as _, catalog::types::Relation,
     cells::types::FileId, description::types::LanguageName,
 };
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern, TextBytes};
+use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as Intern}, lookup::types::{FrozenDictionary, TextBytes}};
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, Count, RowCount, Shape, StoreFactory as _, StoredRead as _,
     TableFill, WorkerShare,
@@ -75,7 +75,7 @@ impl HostTables for TestHost {
     fn fill<W, K>(
         &self,
         _relation: HostedNumber,
-        _words: &mut Dictionary<K>,
+        _words: &mut Dictionary,
         _fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
@@ -96,7 +96,7 @@ impl<K: instrumentation::Instruments> ProjectTables<K> for TestProject {
         _part: Relation,
         _path: SourcePath<'_>,
         _file: FileId,
-        _words: &mut Dictionary<K>,
+        _words: &mut Dictionary,
         _output: &mut W,
     ) -> WitnessAvailability
     where
@@ -106,7 +106,7 @@ impl<K: instrumentation::Instruments> ProjectTables<K> for TestProject {
     }
     fn file_tables<O, W>(
         &self,
-        _request: FileTablesRequest<'_, O, W, K>,
+        _request: FileTablesRequest<'_, O, W>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
@@ -238,7 +238,7 @@ impl FactSource for LazyCheckFacts {
         &mut self,
         relation: Relation,
         _: &Demand,
-        _: &mut Dictionary<Off>,
+        _: &mut Dictionary,
         out: &mut dyn TableFill,
     ) -> FactAnswer {
         self.fills += 1_usize;
@@ -254,7 +254,7 @@ impl FactSource for LazyCheckFacts {
     }
     fn named(
         &mut self,
-        _: NamedRequest<'_, '_, Off>,
+        _: NamedRequest<'_, '_>,
         _: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>> {
         Vec::new()
@@ -263,7 +263,7 @@ impl FactSource for LazyCheckFacts {
     fn render(
         &mut self,
         _: RenderRequest<'_>,
-        _: &mut Dictionary<Off>,
+        _: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
         Ok(RenderOutcome::NotApplicable)
     }
@@ -272,7 +272,7 @@ impl FactSource for LazyCheckFacts {
 fn make_lazy_check_group_and_worker(
     rel: Relation,
     factory: &Store,
-) -> (PreparedGroup, GroupWorkerState<Store, Off>) {
+) -> (PreparedGroup, GroupWorkerState<Store>) {
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
         ryo_plan::lower::service::step_nodes(BTreeMap::new()),
@@ -299,12 +299,12 @@ fn make_lazy_check_group_and_worker(
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
     };
-    let worker_group = GroupWorkerState::<Store, Off> {
+    let worker_group = GroupWorkerState::<Store> {
         buffers: ryo_operators::FileBuffers::from(
             factory.worker(WorkerShare(Count::from(1_usize))),
         ),
-        dictionary: ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(Off),
+        dictionary: ryo_symbols::intern::interface::InternServicePort::layer(
+            &ryo_symbols::factory::new(Off),
             &FrozenDictionary::default(),
         ),
         fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
@@ -334,12 +334,12 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
     let empty_tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
     let mut facts = LazyCheckFacts { fills: 0_usize };
     let (mut fact_words, mut named_words) = (
-        ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(Off),
+        ryo_symbols::intern::interface::InternServicePort::layer(
+            &ryo_symbols::factory::new(Off),
             &FrozenDictionary::default(),
         ),
-        ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(Off),
+        ryo_symbols::intern::interface::InternServicePort::layer(
+            &ryo_symbols::factory::new(Off),
             &FrozenDictionary::default(),
         ),
     );
@@ -439,7 +439,7 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
         LocateService::new(Off),
         CatalogService,
         TermsService,
-        ryo_symbols::DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         ryo_tree::FileTreeFactory::new(Off),
         Off,
     );
@@ -507,7 +507,7 @@ fn with_checks_view_for_test<S, F, R>(
     language_name: &LanguageName,
     empty_tree: &FileTree<Off>,
     lend: &mut FileLend<'_, '_, F, Off>,
-    worker_group: &mut GroupWorkerState<S, Off>,
+    worker_group: &mut GroupWorkerState<S>,
     visit: impl FnOnce(&FileInputs<'_, '_, S, F, Off>, &mut ScreenScratch) -> R,
 ) -> R
 where
@@ -567,10 +567,10 @@ where
 fn run_word_projection(
     tokens: &[Option<&str>],
     mode: WordProjectionMode,
-    dict: &mut Dictionary<Off>,
+    dict: &mut Dictionary,
 ) -> (
     crate::screen::types::NonAsciiBareWord,
-    Vec<ryo_symbols::TextId>,
+    Vec<ryo_symbols::lookup::types::TextId>,
 ) {
     use ryo_language::{FieldNames, NO_SYMBOL, NameText, SymbolTable as _};
 
@@ -631,7 +631,7 @@ fn run_word_projection(
 #[test]
 fn project_position_words_find_only_avoids_interning_and_flags_non_ascii_bare_words() {
     use crate::screen::types::NonAsciiBareWord;
-    use ryo_symbols::{Lookup as _, TextId};
+    use ryo_symbols::lookup::{interface::LookupServicePort as _, types::TextId};
 
     let mut dict = fresh_words();
     let _absent = dict.reserve(TextBytes::from(&b""[..]));
@@ -716,9 +716,9 @@ fn project_position_words_find_only_avoids_interning_and_flags_non_ascii_bare_wo
     );
 }
 
-fn fresh_words() -> Dictionary<Off> {
-    ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+fn fresh_words() -> Dictionary {
+    ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     )
 }

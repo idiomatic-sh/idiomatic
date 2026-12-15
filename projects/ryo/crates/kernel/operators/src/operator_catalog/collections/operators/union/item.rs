@@ -67,7 +67,6 @@ item!(UnionItem, Union, UnionArguments, bind_recipe);
 fn bind_recipe(
     _arguments: &UnionArguments,
     inputs: &[&Shape],
-    _symbols: &mut impl ryo_symbols::Intern,
 ) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault> {
     let Some((&left, rest)) = inputs.split_first() else {
         return Err(OperatorFault::MissingInput);

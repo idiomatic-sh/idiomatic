@@ -354,26 +354,28 @@ pub fn subject_scope(program: &PreparedProgram, node: PlanNodeId) -> SubjectScop
 }
 
 use instrumentation::Instruments;
-use ryo_symbols::Intern;
+
 use ryo_table::CellWord;
 
 /// Bind an entire logical graph before asking the selected kernels for reusable records.
 #[derive(Clone, Debug)]
-pub struct PrepareService<K, I> {
+pub struct PrepareService<K, I, Words> {
     /// Kernels used to bind or execute the prepared call.
     kernels: K,
+    /// Resolve literals during planning.
+    dictionaries: Words,
     /// Observer supplied by the composition root.
     instruments: I,
 }
-impl<K: KernelPrepare, I> OperatorShape<OperatorCall> for PrepareService<K, I> {
+impl<K: KernelPrepare, I, Words> OperatorShape<OperatorCall> for PrepareService<K, I, Words> {
     fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         self.kernels.shape_of(call, inputs)
     }
 }
 
-impl<K, I: Instruments>
+impl<K, I: Instruments, Words>
     crate::operator_catalog::concepts::observation::interface::OperationInstruments
-    for PrepareService<K, I>
+    for PrepareService<K, I, Words>
 {
     type Kit = I;
 
@@ -382,25 +384,25 @@ impl<K, I: Instruments>
     }
 }
 
-impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
+impl<K: KernelPrepare, I: Instruments, Words: ryo_symbols::intern::interface::InternServicePort>
+    PrepareService<K, I, Words>
+{
     /// Install one kernel owner for both schema derivation and recipe binding.
-    pub fn new(kernels: K, instruments: I) -> Self {
+    pub fn new(kernels: K, dictionaries: Words, instruments: I) -> Self {
         Self {
             kernels,
+            dictionaries,
             instruments,
         }
     }
 
     /// Validate the execution graph, bind row recipes, then collect the physical demands of each emitted rule.
-    fn bind_program<Sym>(
+    fn bind_program(
         &self,
         logical: &LogicalProgram<'_>,
         kind_words: &[CellWord],
-        symbols: &mut Sym,
-    ) -> Result<PreparedProgram, OperatorFault>
-    where
-        Sym: Intern,
-    {
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
+    ) -> Result<PreparedProgram, OperatorFault> {
         use crate::prepare::concepts::binding::interface::GraphBinding as _;
         use crate::prepare::concepts::demands::interface::DemandCollection as _;
         use crate::prepare::concepts::subgraph::interface::PartitionPlanning as _;
@@ -416,15 +418,12 @@ impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
     }
 
     /// Compile each viable kernel once while preserving row-dependent failure for the worker.
-    fn bind_steps<Sym>(
+    fn bind_steps(
         &self,
         graph: &mut PreparedProgram,
         kind_words: &[CellWord],
-        symbols: &mut Sym,
-    ) -> Result<rustc_hash::FxHashMap<PlanNodeId, OperatorFault>, OperatorFault>
-    where
-        Sym: Intern,
-    {
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
+    ) -> Result<rustc_hash::FxHashMap<PlanNodeId, OperatorFault>, OperatorFault> {
         use crate::prepare::concepts::stop_meta::interface::StopMetadata as _;
         graph.as_mut().compile_cache = Some(std::sync::Mutex::default());
         let mut faults = rustc_hash::FxHashMap::default();
@@ -484,12 +483,14 @@ impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
         Ok(faults)
     }
 }
-impl<K: KernelPrepare, I: Instruments> Prepare for PrepareService<K, I> {
+impl<K: KernelPrepare, I: Instruments, Words: ryo_symbols::intern::interface::InternServicePort>
+    Prepare for PrepareService<K, I, Words>
+{
     fn prepare(
         &self,
         program: &LogicalProgram<'_>,
         kind_words: &[CellWord],
-        symbols: &mut impl Intern,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
         let start = self
             .instruments
@@ -514,5 +515,14 @@ impl<K: KernelPrepare, I: Instruments> Prepare for PrepareService<K, I> {
             ],
         );
         answer
+    }
+}
+
+impl<K, I, Words: ryo_symbols::intern::interface::InternServicePort>
+    crate::compare::concepts::binding::interface::LiteralBinding for PrepareService<K, I, Words>
+{
+    type Words = Words;
+    fn literals(&self) -> &Words {
+        &self.dictionaries
     }
 }

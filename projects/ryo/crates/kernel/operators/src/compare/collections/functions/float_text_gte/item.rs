@@ -1,6 +1,6 @@
 //! The float text gte comparison.
 /// Parse trimmed finite floating-point text, rejecting infinities and NaNs.
-fn number(text: ryo_symbols::TextBytes<'_>) -> Option<NumericValue> {
+fn number(text: ryo_symbols::lookup::types::TextBytes<'_>) -> Option<NumericValue> {
     let Ok(value) = std::str::from_utf8(text.into()) else {
         return None;
     };
@@ -40,8 +40,8 @@ impl<Owner: OperationInstruments> FunctionsItem for FloatTextGreaterOrEqualItem<
 }
 
 use crate::compare::types::BoundFinite;
-impl From<ryo_symbols::TextBytes<'_>> for BoundFinite {
-    fn from(text: ryo_symbols::TextBytes<'_>) -> Self {
+impl From<ryo_symbols::lookup::types::TextBytes<'_>> for BoundFinite {
+    fn from(text: ryo_symbols::lookup::types::TextBytes<'_>) -> Self {
         Self(number(text))
     }
 }

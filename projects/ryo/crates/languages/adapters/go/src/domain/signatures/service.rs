@@ -7,7 +7,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::signature_lookup::constants::{PARAMETER, RECEIVER, RESULT, VARIADIC};
 use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
 use crate::domain::signature_lookup::types::{Listing, SignatureParam};
-use crate::domain::syntax::service::word;
+
 use crate::domain::syntax::service::{child, first_token_text, kind, nodes, parent};
 use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
 use crate::domain::syntax::types::Kind;
@@ -60,7 +60,7 @@ impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNamesServ
     fn parameters<'a>(
         &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
-        symbols: &'a WalkWords<'_, impl ryo_language::Instruments>,
+        symbols: &'a WalkWords<'_>,
         field: Position,
     ) -> impl Iterator<Item = SignatureParam> + 'a {
         let list = parent(tree, field);
@@ -103,7 +103,10 @@ impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNamesServ
                 )
             } else {
                 let element = nodes(tree, field).nth(offset)?;
-                (element, first_token_text(tree, symbols, element)?)
+                (
+                    element,
+                    self.names.named(symbols, first_token_text(tree, element)?),
+                )
             };
             Some(SignatureParam {
                 kind,
@@ -123,7 +126,7 @@ impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNamesServ
     fn function_rows<'a>(
         &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_>,
     ) -> impl Iterator<Item = ryo_language::FunctionRow> + 'a {
         let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
             module_path!(),
@@ -148,7 +151,7 @@ impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNamesServ
     fn parameter_rows<'a>(
         &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_>,
     ) -> impl Iterator<Item = ryo_language::ParameterRow> + 'a {
         let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
             module_path!(),
@@ -161,7 +164,7 @@ impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNamesServ
             .flat_map(move |&at| self.parameters(tree, words, at))
             .map(move |parameter| {
                 let _span = &measurement;
-                let refinement = word(words, NameText::from(parameter.word.0));
+                let refinement = self.names.named(words, NameText::from(parameter.word.0));
                 ryo_language::ParameterRow {
                     id: node_cell(tree, parameter.named),
                     kind: parameter.kind,

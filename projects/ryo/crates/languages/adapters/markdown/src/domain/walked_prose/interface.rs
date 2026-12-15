@@ -11,14 +11,14 @@ pub(crate) trait WalkedProseServicePort<I: ryo_language::Instruments>:
     fn defines_rows(
         &self,
         document: SectionedFile<'_, I>,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::DefinesRow>,
     );
     /// Write prose rows for one Markdown document.
     fn prose_rows(
         &self,
         document: SectionedFile<'_, I>,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::ProseRow>,
     );
     /// Write string literal rows for one Markdown document.
@@ -26,7 +26,7 @@ pub(crate) trait WalkedProseServicePort<I: ryo_language::Instruments>:
         &self,
         syntax: MarkdownSyntax<'_, I>,
         text: &mut RowText,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::StringLiteralRow>,
     );
     /// Writes the decoded code of the block or span at `at` into `out`.

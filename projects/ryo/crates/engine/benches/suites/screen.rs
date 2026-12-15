@@ -40,7 +40,7 @@ use ryo_relations::{
     cells::types::FileId,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup};
+use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as _}, lookup::{interface::LookupServicePort as _, types::{TextBytes, TextId, TextLookup}}};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead as _, Count, Position, RowNumber,
     Shape, StoreFactory as _, StoredRead as _, TableColumns as _, Tables as _, WorkerShare,
@@ -67,7 +67,7 @@ struct PreparedFile(
 struct CorpusScreenFile<'a>(
     &'a PreparedFile,
     &'a BenchStore,
-    &'a Dictionary<Off>,
+    &'a Dictionary,
     &'a BenchTable,
 );
 
@@ -173,7 +173,7 @@ fn prepare_file(
     store: &mut BenchStore,
     fn_shape: &Shape,
     link_shape: &Shape,
-    dict: &mut Dictionary<Off>,
+    dict: &mut Dictionary,
 ) -> Result<PreparedFile, ReplayError> {
     let mut tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
     let mut writer = tree_write::service::writer(&mut tree, Count::from(512));
@@ -251,7 +251,7 @@ pub(crate) struct ScreenPrepared<I>(
     Programs,
     BoundPrograms,
     BenchStore,
-    Dictionary<Off>,
+    Dictionary,
     BenchTable,
     Vec<PreparedFile>,
 )
@@ -408,8 +408,8 @@ where
     I: Instruments,
 {
     let programs = build_engine_programs(present);
-    let mut dict = ryo_symbols::Dictionaries::seeded(
-        &ryo_symbols::DictionaryFactory::new(Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::seeded(
+        &ryo_symbols::factory::new(Off),
         ryo_programs::load::service::symbols(&programs),
     );
     let linked = bench_linked_language();

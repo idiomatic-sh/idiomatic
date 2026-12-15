@@ -65,7 +65,7 @@ impl<
     fn defines_rows(
         &self,
         document: SectionedFile<'_, I>,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<DefinesRow>,
     ) {
         let start = self
@@ -141,7 +141,7 @@ impl<
     fn prose_rows(
         &self,
         document: SectionedFile<'_, I>,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ProseRow>,
     ) {
         let start = self
@@ -174,7 +174,7 @@ impl<
         &self,
         syntax: MarkdownSyntax<'_, I>,
         text: &mut RowText,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<StringLiteralRow>,
     ) {
         let start = self

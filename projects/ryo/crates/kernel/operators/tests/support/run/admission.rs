@@ -4,7 +4,7 @@ use crate::{builder as test_worker, tables::TestTable};
 use instrumentation::Off;
 use ryo_operators::{self as ops, OperatorCall, OperatorFault, PlanInput, Prepare as _};
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, table::service::columns};
 
 pub(crate) const ORIGINAL: &str = "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/admission_order/test.rs";
@@ -121,10 +121,16 @@ pub(crate) fn admit(
         },
     );
     service::emit(&mut logical, 7.into(), node, 0.into());
-    service::PrepareService::new(test_worker::kernels(Off), Off).prepare(
+    service::PrepareService::new(
+        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
+    )
+    .prepare(
         &logical,
         &[],
-        &mut DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default()),
+        &mut ryo_symbols::factory::new(Off)
+            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
     )
 }
 
@@ -150,7 +156,13 @@ pub(crate) fn held_rows(
         })
         .collect();
     let inputs = sources(&relations);
-    let mut work = test_worker::restore_graph(&[(&operation, &inputs)], &shapes, tables, Off)?;
+    let mut work = test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
+        &[(&operation, &inputs)],
+        &shapes,
+        tables,
+        Off,
+    )?;
     let result = test_worker::execute(&mut work)?;
     match result {
         ops::NodeTable::Materialized(table) => Ok(table.rows_as_words()),

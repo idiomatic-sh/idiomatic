@@ -38,14 +38,14 @@ where
 
 /// Concrete `NumberedConsumer` driving `EvaluationService::evaluate_file_body` inside a
 /// `TypedReader::visit` lend.
-pub(super) struct VisitConsumer<'a, 's, Pass, Nodes, I, S, L, H, P, O, X>
+pub(super) struct VisitConsumer<'a, 's, Pass, Nodes, I, S, L, H, P, O, X, D>
 where
     S: Tables,
 {
     /// Recorder bound to the lent fact source.
     pub(super) instruments: &'a I,
     /// Borrowed per-file evaluation service.
-    pub(super) eval: &'a EvaluationService<Pass, Nodes, L, I>,
+    pub(super) eval: &'a EvaluationService<Pass, Nodes, L, I, D>,
     /// File request being scanned.
     pub(super) file: &'a ScanFile<'a, P, O>,
     /// Resolved file demand.

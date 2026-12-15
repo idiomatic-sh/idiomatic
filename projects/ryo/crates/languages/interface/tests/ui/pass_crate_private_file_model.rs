@@ -188,7 +188,7 @@ mod private_language {
             "private-model",
             walk: || HiddenWalk,
             project: HiddenProject,
-            dictionaries: ryo_language::DictionaryFactory::new(Off),
+            dictionaries: ryo_symbols::factory::new(Off),
             instruments: Off,
             register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         )

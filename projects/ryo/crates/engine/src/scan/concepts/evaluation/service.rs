@@ -11,9 +11,7 @@ use crate::scan::concepts::crossing_origins::types::{
 };
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, LazyFillState, RelationSlot};
-use crate::scan::concepts::file_relations::service::{
-    copy_table_across_groups, named_shape, read_named_tables,
-};
+use crate::scan::concepts::file_relations::service::named_shape;
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, ExtentBounds, GroupTableCopy, LanguageWalkSnapshot, NamedEntry,
     NamedReadBuffers, NamedReadContext, NamedReadResult,
@@ -35,7 +33,7 @@ use crate::scan::concepts::rule_eval::interface::NodeFactoryServicePort;
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::concepts::screening_pass::interface::ScreeningPass;
 use crate::scan::concepts::screening_pass::types::FileLend;
-use crate::scan::concepts::upfront_fill::service::sync_group_fact_cache;
+use crate::scan::concepts::upfront_fill::service::UpfrontWords;
 use crate::scan::errors::{FileRefusal, ScanError};
 use crate::scan::interface::CrossFileSink;
 use crate::scan::types::{
@@ -53,7 +51,7 @@ use ryo_relations::{
     cells::types::FileId,
     description::types::{LanguageName, RelationName},
 };
-use ryo_symbols::Lookup as _;
+
 use ryo_table::{Count, RowCount, TableWrite as _, Tables};
 use ryo_tree::{Locate, Presence, TreeRead as _};
 use std::collections::BTreeMap;
@@ -419,236 +417,10 @@ fn emit_requested_notes<S, P, O, F, I>(
     }
 }
 
-/// Reads all surviving language-declared named tables for every active group matching `file.language`.
-fn read_group_named_tables<S, L, H, P, O, F, I>(
-    file: &ScanFile<'_, P, O>,
-    demand: &FileDemand,
-    source_bytes: FileBytes<'_>,
-    language_name: &LanguageName,
-    lent: &mut Option<LentFile<'_, F, I>>,
-    core: &mut ScanScratchCore<'_, S, L, H, I>,
-) -> BTreeMap<GroupKey, NamedReadResult<S::Table>>
-where
-    I: Instruments,
-    S: Tables,
-    O: FileProject,
-    F: FactAccess<I>,
-{
-    let mut group_named: BTreeMap<GroupKey, NamedReadResult<S::Table>> = BTreeMap::new();
-    if demand.named.is_empty() && demand.absent_named.is_empty() {
-        return group_named;
-    }
-    let matching_keys: Vec<GroupKey> = core
-        .groups
-        .keys()
-        .copied()
-        .filter(|key| key.language == file.language)
-        .collect();
-    if !demand.named.is_empty()
-        && let Some(lent_file) = lent
-    {
-        let raw_bytes: &[u8] = source_bytes.into();
-        let bounds = ExtentBounds {
-            home: file.file,
-            elements: Count::from(usize::from(lent_file.tree.element_count())),
-            bytes: Count::from(raw_bytes.len()),
-        };
-        let named_ctx = NamedReadContext {
-            language: language_name,
-            schemas: &demand.named,
-            bounds,
-        };
-        if let Some(&first_key) = matching_keys.first()
-            && let Some(first_group) = core.groups.get_mut(&first_key)
-        {
-            let mut buffers = NamedReadBuffers {
-                named_words: lent_file.named_words,
-                run_words: &mut first_group.dictionary,
-                reserved: &first_group.reserved,
-                named_cache: &mut first_group.named_word_cache,
-                buffers: &mut first_group.buffers,
-            };
-            let first_res = read_named_tables(lent_file.facts, &named_ctx, &mut buffers);
-            let _old = group_named.insert(first_key, first_res);
-
-            if let Some(peer_keys) = matching_keys.get(1_usize..)
-                && !peer_keys.is_empty()
-            {
-                copy_named_results_to_peers(
-                    first_key,
-                    peer_keys,
-                    &demand.named,
-                    core,
-                    &mut group_named,
-                );
-            }
-        }
-    }
-    if !demand.absent_named.is_empty() {
-        for &key in &matching_keys {
-            if let Some(group) = core.groups.get_mut(&key) {
-                let entry = group_named.entry(key).or_default();
-                for schema in &demand.absent_named {
-                    let shape = named_shape(schema);
-                    let prepared = ryo_operators::run::service::prepare(&mut group.buffers, &shape);
-                    let empty = ryo_operators::run::service::write(
-                        &mut group.buffers,
-                        &prepared,
-                        RowCount::from(0_usize),
-                    )
-                    .finish();
-                    entry.tables.push(NamedEntry {
-                        relation: RelationName::from(<&str>::from(schema.name).to_owned()),
-                        value: empty,
-                    });
-                }
-            }
-        }
-    }
-    group_named
-}
-
-/// Copies read named tables, errors, and partials from `first_key` into peer groups sharing the same language.
-fn copy_named_results_to_peers<S, L, H, I>(
-    first_key: GroupKey,
-    peer_keys: &[GroupKey],
-    schemas: &[&ryo_language::FileRelation],
-    core: &mut ScanScratchCore<'_, S, L, H, I>,
-    group_named: &mut BTreeMap<GroupKey, NamedReadResult<S::Table>>,
-) where
-    I: Instruments,
-    S: Tables,
-{
-    let src_absent = core
-        .shared
-        .state()
-        .groups
-        .get(&first_key)
-        .map_or(AbsentWord::Missing, |group| group.absent);
-    let shapes: FxHashMap<RelationName, ryo_table::Shape> = schemas
-        .iter()
-        .map(|schema| {
-            (
-                RelationName::from(<&str>::from(schema.name).to_owned()),
-                named_shape(schema),
-            )
-        })
-        .collect();
-    for &peer_key in peer_keys {
-        let Some(mut peer_group) = core.groups.remove(&peer_key) else {
-            continue;
-        };
-        if let (Some(src_group), Some(src_res)) =
-            (core.groups.get(&first_key), group_named.get(&first_key))
-        {
-            let dst_absent = core
-                .shared
-                .state()
-                .groups
-                .get(&peer_key)
-                .map_or(AbsentWord::Missing, |group| group.absent);
-            let mut copied = NamedReadResult {
-                tables: Vec::with_capacity(src_res.tables.len()),
-                errors: src_res
-                    .errors
-                    .iter()
-                    .map(|entry| NamedEntry {
-                        relation: entry.relation.clone(),
-                        value: entry.value.clone(),
-                    })
-                    .collect(),
-                partials: src_res
-                    .partials
-                    .iter()
-                    .map(|entry| NamedEntry {
-                        relation: entry.relation.clone(),
-                        value: entry.value.clone(),
-                    })
-                    .collect(),
-            };
-            for entry in &src_res.tables {
-                if let Some(shape) = shapes.get(&entry.relation) {
-                    let copy = GroupTableCopy {
-                        reader_store: &core.reader_store,
-                        src_table: &entry.value,
-                        shape,
-                        src_dict: &src_group.dictionary,
-                        src_absent,
-                        dst_absent,
-                    };
-                    let table = copy_table_across_groups(
-                        &copy,
-                        &mut peer_group.buffers,
-                        &mut peer_group.dictionary,
-                    );
-                    copied.tables.push(NamedEntry {
-                        relation: entry.relation.clone(),
-                        value: table,
-                    });
-                }
-            }
-            let _old_peer = group_named.insert(peer_key, copied);
-        }
-        let _restored = core.groups.insert(peer_key, peer_group);
-    }
-}
-
-/// Releases all per-file tables, resets word translation caches and operator buffers, and
-/// accumulates remaining step/node counters. Returns any hard lazy fill failures per group.
-fn reset_group_file_state<S, L, H, I>(
-    core: &mut ScanScratchCore<'_, S, L, H, I>,
-    counters: &mut ScanCounters,
-) -> FxHashMap<GroupKey, Vec<Relation>>
-where
-    I: Instruments,
-    S: Tables,
-{
-    let mut failed_by_group: FxHashMap<GroupKey, Vec<Relation>> = FxHashMap::default();
-    for (&key, worker_group) in &mut core.groups {
-        if worker_group.fact_cache.lazy_state() == LazyFillState::Failed {
-            let failed = worker_group.fact_cache.lazy_failed_snapshot();
-            if !failed.is_empty() {
-                let _old = failed_by_group.insert(key, failed);
-            }
-        }
-        flush_buffer_counts(&worker_group.buffers, counters);
-        worker_group
-            .fact_cache
-            .release_all(&mut worker_group.buffers);
-        let base_count = ryo_symbols::intern::service::base(&worker_group.dictionary).count();
-        if worker_group.lines_interned == Presence::Present
-            || worker_group.dictionary.count() > base_count
-        {
-            ryo_symbols::intern::service::clear(&mut worker_group.dictionary);
-            worker_group.file_word_cache.clear_all();
-            worker_group.named_word_cache.clear_all();
-            worker_group
-                .screen_scratch
-                .clear_ephemeral_words(base_count);
-            worker_group.lines_interned = Presence::Absent;
-        } else {
-            worker_group.file_word_cache.clear_file();
-            worker_group.named_word_cache.clear_file();
-        }
-        worker_group.screen_scratch.end_file_and_shrink();
-        ryo_operators::run::service::ended(&mut worker_group.buffers);
-    }
-    core.position_words.clear();
-    if core.position_words.capacity() > crate::scan::constants::SOFT_CAP_POSITION_WORDS {
-        core.position_words
-            .shrink_to(crate::scan::constants::SOFT_CAP_POSITION_WORDS);
-    }
-    if let std::borrow::Cow::Owned(words) = &mut core.file_field_words.0 {
-        words.clear();
-        if words.capacity() > crate::scan::constants::SOFT_CAP_FILE_FIELD_WORDS {
-            words.shrink_to(crate::scan::constants::SOFT_CAP_FILE_FIELD_WORDS);
-        }
-    }
-    failed_by_group
-}
-
 /// Constructed sub-service owning per-file screening, evaluation, and rule dispatch.
-pub(crate) struct EvaluationService<Pass, Nodes, L, I> {
+pub(crate) struct EvaluationService<Pass, Nodes, L, I, D> {
+    /// Resolve and propagate file relations.
+    upfront: UpfrontWords<D>,
     /// Two-pass per-file screening collaborator.
     pass: Pass,
     /// Per-rule dispatch child service.
@@ -661,24 +433,266 @@ pub(crate) struct EvaluationService<Pass, Nodes, L, I> {
     _locate: core::marker::PhantomData<fn() -> L>,
 }
 
-impl<Pass, Nodes, L, I> core::fmt::Debug for EvaluationService<Pass, Nodes, L, I> {
+impl<Pass, Nodes, L, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
+    core::fmt::Debug for EvaluationService<Pass, Nodes, L, I, D>
+{
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(EvaluationService))
             .finish_non_exhaustive()
     }
 }
 
-impl<Pass, Nodes, L, I> EvaluationService<Pass, Nodes, L, I>
+impl<Pass, Nodes, L, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
+    EvaluationService<Pass, Nodes, L, I, D>
 where
     L: Locate,
     I: Instruments,
 {
+    /// Reads all surviving language-declared named tables for every active group matching `file.language`.
+    fn read_group_named_tables<S, H, P, O, F>(
+        &self,
+        file: &ScanFile<'_, P, O>,
+        demand: &FileDemand,
+        source_bytes: FileBytes<'_>,
+        language_name: &LanguageName,
+        lent: &mut Option<LentFile<'_, F, I>>,
+        core: &mut ScanScratchCore<'_, S, L, H, I>,
+    ) -> BTreeMap<GroupKey, NamedReadResult<S::Table>>
+    where
+        S: Tables,
+        O: FileProject,
+        F: FactAccess<I>,
+    {
+        let mut group_named: BTreeMap<GroupKey, NamedReadResult<S::Table>> = BTreeMap::new();
+        if demand.named.is_empty() && demand.absent_named.is_empty() {
+            return group_named;
+        }
+        let matching_keys: Vec<GroupKey> = core
+            .groups
+            .keys()
+            .copied()
+            .filter(|key| key.language == file.language)
+            .collect();
+        if !demand.named.is_empty()
+            && let Some(lent_file) = lent
+        {
+            let raw_bytes: &[u8] = source_bytes.into();
+            let bounds = ExtentBounds {
+                home: file.file,
+                elements: Count::from(usize::from(lent_file.tree.element_count())),
+                bytes: Count::from(raw_bytes.len()),
+            };
+            let named_ctx = NamedReadContext {
+                language: language_name,
+                schemas: &demand.named,
+                bounds,
+            };
+            if let Some(&first_key) = matching_keys.first()
+                && let Some(first_group) = core.groups.get_mut(&first_key)
+            {
+                let mut buffers = NamedReadBuffers {
+                    named_words: lent_file.named_words,
+                    run_words: &mut first_group.dictionary,
+                    reserved: &first_group.reserved,
+                    named_cache: &mut first_group.named_word_cache,
+                    buffers: &mut first_group.buffers,
+                };
+                let first_res = self.upfront.catalog.relations.read_named_tables(
+                    lent_file.facts,
+                    &named_ctx,
+                    &mut buffers,
+                );
+                let _old = group_named.insert(first_key, first_res);
+
+                if let Some(peer_keys) = matching_keys.get(1_usize..)
+                    && !peer_keys.is_empty()
+                {
+                    self.copy_named_results_to_peers(
+                        first_key,
+                        peer_keys,
+                        &demand.named,
+                        core,
+                        &mut group_named,
+                    );
+                }
+            }
+        }
+        if !demand.absent_named.is_empty() {
+            for &key in &matching_keys {
+                if let Some(group) = core.groups.get_mut(&key) {
+                    let entry = group_named.entry(key).or_default();
+                    for schema in &demand.absent_named {
+                        let shape = named_shape(schema);
+                        let prepared =
+                            ryo_operators::run::service::prepare(&mut group.buffers, &shape);
+                        let empty = ryo_operators::run::service::write(
+                            &mut group.buffers,
+                            &prepared,
+                            RowCount::from(0_usize),
+                        )
+                        .finish();
+                        entry.tables.push(NamedEntry {
+                            relation: RelationName::from(<&str>::from(schema.name).to_owned()),
+                            value: empty,
+                        });
+                    }
+                }
+            }
+        }
+        group_named
+    }
+
+    /// Copies read named tables, errors, and partials from `first_key` into peer groups sharing the same language.
+    fn copy_named_results_to_peers<S, H>(
+        &self,
+        first_key: GroupKey,
+        peer_keys: &[GroupKey],
+        schemas: &[&ryo_language::FileRelation],
+        core: &mut ScanScratchCore<'_, S, L, H, I>,
+        group_named: &mut BTreeMap<GroupKey, NamedReadResult<S::Table>>,
+    ) where
+        S: Tables,
+    {
+        let src_absent = core
+            .shared
+            .state()
+            .groups
+            .get(&first_key)
+            .map_or(AbsentWord::Missing, |group| group.absent);
+        let shapes: FxHashMap<RelationName, ryo_table::Shape> = schemas
+            .iter()
+            .map(|schema| {
+                (
+                    RelationName::from(<&str>::from(schema.name).to_owned()),
+                    named_shape(schema),
+                )
+            })
+            .collect();
+        for &peer_key in peer_keys {
+            let Some(mut peer_group) = core.groups.remove(&peer_key) else {
+                continue;
+            };
+            if let (Some(src_group), Some(src_res)) =
+                (core.groups.get(&first_key), group_named.get(&first_key))
+            {
+                let dst_absent = core
+                    .shared
+                    .state()
+                    .groups
+                    .get(&peer_key)
+                    .map_or(AbsentWord::Missing, |group| group.absent);
+                let mut copied = NamedReadResult {
+                    tables: Vec::with_capacity(src_res.tables.len()),
+                    errors: src_res
+                        .errors
+                        .iter()
+                        .map(|entry| NamedEntry {
+                            relation: entry.relation.clone(),
+                            value: entry.value.clone(),
+                        })
+                        .collect(),
+                    partials: src_res
+                        .partials
+                        .iter()
+                        .map(|entry| NamedEntry {
+                            relation: entry.relation.clone(),
+                            value: entry.value.clone(),
+                        })
+                        .collect(),
+                };
+                for entry in &src_res.tables {
+                    if let Some(shape) = shapes.get(&entry.relation) {
+                        let copy = GroupTableCopy {
+                            reader_store: &core.reader_store,
+                            src_table: &entry.value,
+                            shape,
+                            src_dict: &src_group.dictionary,
+                            src_absent,
+                            dst_absent,
+                        };
+                        let table = self.upfront.catalog.relations.copy_table_across_groups(
+                            &copy,
+                            &mut peer_group.buffers,
+                            &mut peer_group.dictionary,
+                        );
+                        copied.tables.push(NamedEntry {
+                            relation: entry.relation.clone(),
+                            value: table,
+                        });
+                    }
+                }
+                let _old_peer = group_named.insert(peer_key, copied);
+            }
+            let _restored = core.groups.insert(peer_key, peer_group);
+        }
+    }
+
+    /// Releases all per-file tables, resets word translation caches and operator buffers, and
+    /// accumulates remaining step/node counters. Returns any hard lazy fill failures per group.
+    fn reset_group_file_state<S, H>(
+        &self,
+        core: &mut ScanScratchCore<'_, S, L, H, I>,
+        counters: &mut ScanCounters,
+    ) -> FxHashMap<GroupKey, Vec<Relation>>
+    where
+        S: Tables,
+    {
+        let mut failed_by_group: FxHashMap<GroupKey, Vec<Relation>> = FxHashMap::default();
+        for (&key, worker_group) in &mut core.groups {
+            if worker_group.fact_cache.lazy_state() == LazyFillState::Failed {
+                let failed = worker_group.fact_cache.lazy_failed_snapshot();
+                if !failed.is_empty() {
+                    let _old = failed_by_group.insert(key, failed);
+                }
+            }
+            flush_buffer_counts(&worker_group.buffers, counters);
+            worker_group
+                .fact_cache
+                .release_all(&mut worker_group.buffers);
+            let base_count =
+                ryo_symbols::lookup::types::TextCount::from(worker_group.dictionary.as_ref());
+            if worker_group.lines_interned == Presence::Present
+                || ryo_symbols::lookup::types::TextCount::from(&worker_group.dictionary)
+                    > base_count
+            {
+                self.upfront
+                    .catalog
+                    .relations
+                    .dictionaries
+                    .clear(&mut worker_group.dictionary);
+                worker_group.file_word_cache.clear_all();
+                worker_group.named_word_cache.clear_all();
+                worker_group
+                    .screen_scratch
+                    .clear_ephemeral_words(base_count);
+                worker_group.lines_interned = Presence::Absent;
+            } else {
+                worker_group.file_word_cache.clear_file();
+                worker_group.named_word_cache.clear_file();
+            }
+            worker_group.screen_scratch.end_file_and_shrink();
+            ryo_operators::run::service::ended(&mut worker_group.buffers);
+        }
+        core.position_words.clear();
+        if core.position_words.capacity() > crate::scan::constants::SOFT_CAP_POSITION_WORDS {
+            core.position_words
+                .shrink_to(crate::scan::constants::SOFT_CAP_POSITION_WORDS);
+        }
+        if let std::borrow::Cow::Owned(words) = &mut core.file_field_words.0 {
+            words.clear();
+            if words.capacity() > crate::scan::constants::SOFT_CAP_FILE_FIELD_WORDS {
+                words.shrink_to(crate::scan::constants::SOFT_CAP_FILE_FIELD_WORDS);
+            }
+        }
+        failed_by_group
+    }
     /// Constructs an [`EvaluationService`] owning `pass`, `nodes`, and `instruments`.
     #[must_use = "Store EvaluationService inside FileLendService."]
-    pub(crate) fn new(pass: Pass, nodes: Nodes, instruments: I) -> Self {
+    pub(crate) fn new(pass: Pass, nodes: Nodes, dictionaries: D, instruments: I) -> Self {
         let dispatch = RuleDispatchService::new(nodes, instruments.clone());
         Self {
             pass,
+            upfront: UpfrontWords::new(dictionaries),
             dispatch,
             prefix: ryo_operators::prefix::PrefixService::new(instruments.clone()),
             instruments,
@@ -860,7 +874,7 @@ where
             Ok(res) => res,
             Err(refusal) => {
                 self.instruments.leave(proj_start, &[]);
-                let _failed = reset_group_file_state(core, counters);
+                let _failed = self.reset_group_file_state(core, counters);
                 return Err(ScanError::ProjectTables(refusal));
             }
         };
@@ -872,7 +886,7 @@ where
         self.instruments.leave(next_start, &[]);
 
         let named_start = self.instruments.enter(ScanPoint::ScanNamed.into());
-        let group_named = read_group_named_tables(
+        let group_named = self.read_group_named_tables(
             view.file,
             view.demand,
             view.source_bytes,
@@ -905,7 +919,7 @@ where
         release_carried_tables(dispatched.group_batches, core);
         release_populated_tables(populated.tables, core);
         release_named_tables(group_named, core);
-        let failed_by_group = reset_group_file_state(core, counters);
+        let failed_by_group = self.reset_group_file_state(core, counters);
         apply_scoped_lazy_failures(
             &failed_by_group,
             view.file.language,
@@ -982,7 +996,12 @@ where
                     load: spec.load,
                     language: loop_ctx.file.language,
                 };
-                sync_group_fact_cache(key, state.shared, state.reader_store, state.groups);
+                self.upfront.sync_group_fact_cache(
+                    key,
+                    state.shared,
+                    state.reader_store,
+                    state.groups,
+                );
             }
             let is_skipped = loop_ctx.verdicts.get(rule_idx).copied() == Some(Verdict::Skip);
             if canonical_order == BindingOrder::Canonical && !is_skipped {
@@ -1037,7 +1056,7 @@ enum ReleasePhase {
 
 /// Configures the active frame slot coloring on every prepared group matching `language`.
 fn apply_group_coloring<S, H, I>(
-    groups: &mut BTreeMap<GroupKey, GroupWorkerState<S, I>>,
+    groups: &mut BTreeMap<GroupKey, GroupWorkerState<S>>,
     shared: &FrozenScan<'_, H, I>,
     language: FileLanguage,
     canonical_order: BindingOrder,
@@ -1063,7 +1082,7 @@ fn apply_group_coloring<S, H, I>(
 /// Releases expired frame slots for `binding`'s prepared group at `phase`.
 fn advance_group_release<S, H, I>(
     shared: &FrozenScan<'_, H, I>,
-    groups: &mut BTreeMap<GroupKey, GroupWorkerState<S, I>>,
+    groups: &mut BTreeMap<GroupKey, GroupWorkerState<S>>,
     language: FileLanguage,
     binding: BindingPlace,
     phase: ReleasePhase,

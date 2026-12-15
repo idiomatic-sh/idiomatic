@@ -15,9 +15,8 @@ use crate::outbound::syntax::fixtures::contract;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use ryo_language::{ByteSpan, Dictionary, NodeId, Offset, Symbol};
 use ryo_language::{
-    Connection as _, ConnectionService, Count, FileId, FileTree, FrozenDictionary, Lookup as _,
-    Missing, Position, ReportText, Rows, SourcePath, SyntaxErrorRow, TextId, TreeRead as _,
-    TreeText as _, finished, share, writer,
+    Count, FileId, FileTree, FrozenDictionary, Missing, Position, ReportText, Rows, SourcePath,
+    SyntaxErrorRow, TextId, TreeRead as _, TreeText as _, finished, writer,
 };
 use std::path::{Path, PathBuf};
 
@@ -235,16 +234,27 @@ impl Rows<SyntaxErrorRow> for Kept {
 fn reports(text: &str, dialect: Dialect) -> String {
     let table = read(text.as_bytes(), dialect);
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
         &FrozenDictionary::default(),
     );
     let mut kept = Kept(Vec::new());
-    ConnectionService.syntax_error_rows(&table, FileId::from(0_u32), &mut words, &mut kept);
-    let lookup = share(&words);
+    ryo_language::DiagnosticRows::write_diagnostics(
+        &ryo_language::DiagnosticRowsService::new(
+            crate::fixtures::contract::QuietKit,
+            ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
+        ),
+        &table,
+        FileId::from(0_u32),
+        &mut words,
+        &mut kept,
+    );
+    let lookup = &words;
     kept.0
         .iter()
         .map(|each| {
-            let raw = <&[u8]>::from(lookup.text(TextId::from(u32::from(each.message))));
+            let raw = <&[u8]>::from(ryo_language::TextBytes::from(
+                &lookup[TextId::from(u32::from(each.message))],
+            ));
             let msg = std::str::from_utf8(raw).unwrap_or_default();
             format!(
                 "{msg} {}-{}",
@@ -350,6 +360,7 @@ fn check_source_reader() {
     let source = r#"{"café":[true,1]}"#;
     let view = crate::domain::file_view::factory::new(
         parser.clone(),
+        ryo_language::testing::dictionaries::factory::new(parser.clone()),
         crate::domain::syntax::factory::new(parser.clone(), ryo_language::CellsService),
     );
     let plain = super::factory::new(parser.clone(), view.clone(), ryo_language::TreesService);
@@ -425,7 +436,7 @@ where
     fn node_cell(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> NodeId {
         self.inner.node_cell(syntax, at)
     }
-    fn word(&self, words: &mut Dictionary<I>, text: ElementText<'_>) -> Symbol {
+    fn word(&self, words: &mut Dictionary, text: ElementText<'_>) -> Symbol {
         self.inner.word(words, text)
     }
     fn record(
@@ -478,6 +489,7 @@ fn check_recording_view() {
     let source = r#"{"k":"a\nb","n":7}"#;
     let view = crate::domain::file_view::factory::new(
         kit,
+        ryo_language::testing::dictionaries::factory::new(kit),
         crate::domain::syntax::factory::new(kit, ryo_language::CellsService),
     );
     let plain = super::factory::new(kit, view.clone(), ryo_language::TreesService);
