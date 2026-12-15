@@ -951,7 +951,7 @@ impl<
 > ReplayCase<ryo_replay::RecordingKit, (ryo_replay::ComponentKit, Words, Tree)>
     for WorkerWriteReplay
 {
-    const OPERATION: OperationId = OperationId::new("worker.transfer");
+    const OPERATION: OperationId = OperationId::new("worker.pack");
     type Prepared = Transfer;
     type Expected = PackedAnswer;
     type Output<'a> = (&'a mut Transfer, Result<TestTable, TableError>);
@@ -1050,7 +1050,9 @@ impl<
                     .then_some(())
                     .ok_or_else(|| err("packed columns differ from the recorded union")),
             );
-            state.worker.writes().population(&state.layout, &[&piece])
+            let result = state.worker.writes().population(&state.layout, &[&piece]);
+            state.worker.writes().release(piece);
+            result
         });
         match joined {
             Ok(table) => {
@@ -1080,7 +1082,11 @@ pub(crate) fn worker_write_answers(bencher: divan::Bencher<'_, '_>, size: u32) {
     for ordinal in 0..size {
         TableWrite::row(
             &mut plain,
-            &[u64::from(ordinal).into(), 17.into(), 9.into()],
+            &[
+                u64::from(ordinal).into(),
+                (u64::from(ordinal) + 1).into(),
+                u64::from(size - ordinal).into(),
+            ],
         );
     }
     let expected = TableWrite::finish(plain);
@@ -1090,8 +1096,8 @@ pub(crate) fn worker_write_answers(bencher: divan::Bencher<'_, '_>, size: u32) {
             answers.answer(
                 vec![u64::from(ordinal).into()].into_boxed_slice(),
                 AnswerLocation {
-                    line: 17.into(),
-                    column: 9.into(),
+                    line: (ordinal + 1).into(),
+                    column: (size - ordinal).into(),
                 },
             );
         }

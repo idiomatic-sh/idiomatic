@@ -351,10 +351,9 @@ fn worker_shape(fields: &[(&str, CellKind)]) -> Shape {
 fn worker_storage_retains_column_order_and_bind_identity() {
     use crate::run::service as worker;
     use ryo_table::{
-        answer_write::interface::AnswerWriteServicePort as AnswerWrite,
         table::{
             interface::TableServicePort as _,
-            types::{AnswerLocation, CellWord, PopulationEquality, WordRenumbering},
+            types::{CellWord, PopulationEquality, WordRenumbering},
         },
         table_fill::interface::TableFillServicePort as TableFill,
         table_write::interface::TableWriteServicePort as TableWrite,
@@ -396,9 +395,10 @@ fn worker_storage_retains_column_order_and_bind_identity() {
     let mut normal = buffers.writes().write(&one, 1.into());
     normal.row(&[73.into()]);
     let suffix = TableWrite::finish(normal);
+    let empty = TableWrite::finish(buffers.writes().write(&one, 0.into()));
     let combined = buffers
         .writes()
-        .population(&one, &[&mapped, &suffix])
+        .population(&one, &[&empty, &mapped, &suffix])
         .expect("same schema");
     assert_eq!(combined.rows_as_words(), [vec![31], vec![47], vec![73]]);
     assert_eq!(
@@ -428,12 +428,25 @@ fn worker_storage_retains_column_order_and_bind_identity() {
     let extended = TableWrite::finish(prefix);
     assert_eq!(extended.rows_as_words(), [vec![31, 11], vec![47, 13]]);
     let _mismatch = buffers.writes().population(&one, &[&extended]).unwrap_err();
+    for table in [extended, combined, empty, suffix, mapped] {
+        buffers.writes().release(table);
+    }
+}
+
+#[test]
+fn answer_writer_preserves_each_rows_location() {
+    use ryo_table::{
+        answer_write::interface::AnswerWriteServicePort as AnswerWrite,
+        table::types::AnswerLocation,
+    };
+    let mut work = projections(&[]);
+    let buffers = &mut work.worker;
     let three = buffers.writes().prepare(&worker_shape(&[
         ("rule", CellKind::Number),
         ("line", CellKind::Number),
         ("column", CellKind::Number),
     ]));
-    let mut answers = buffers.writes().write_answers(&three, 1.into());
+    let mut answers = buffers.writes().write_answers(&three, 2.into());
     answers.answer(
         vec![19.into()].into_boxed_slice(),
         AnswerLocation {
@@ -441,11 +454,16 @@ fn worker_storage_retains_column_order_and_bind_identity() {
             column: 23.into(),
         },
     );
+    answers.answer(
+        vec![29.into()].into_boxed_slice(),
+        AnswerLocation {
+            line: 37.into(),
+            column: 31.into(),
+        },
+    );
     let answer = AnswerWrite::finish(answers);
-    assert_eq!(answer.rows_as_words(), [vec![19, 21, 23]]);
-    for table in [answer, extended, combined, suffix, mapped] {
-        buffers.writes().release(table);
-    }
+    assert_eq!(answer.rows_as_words(), [vec![19, 21, 23], vec![29, 37, 31]]);
+    buffers.writes().release(answer);
 }
 
 mod binding_schema;

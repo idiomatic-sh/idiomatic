@@ -42,7 +42,7 @@ stop-project = "src/stops/service.rs"
 [operations]
 # Derived workload. Prepare the recorded union first, then time one identity pack.
 # Only the original union cells and schema are the reference answer.
-"worker.transfer" = 1
+"worker.pack" = 1
 "run.install" = 1
 "prepare.collect-demands" = 1
 "run.resolve-input" = 1
@@ -294,13 +294,13 @@ calls = 1
 counts = { rows_in = 1, rows_out = 0 }
 
 [[points]]
-operation = "worker.transfer"
+operation = "worker.pack"
 point = "operators.worker.loan.pack"
 calls = 1
 counts = { rows_in = 116 }
 
 [expected_outputs]
-"worker.transfer" = ["packed-column-words", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"worker.pack" = ["packed-column-words", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.install" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "prepare.collect-demands" = ["ordered-output-names", "global-columns", "rule-columns"]
 "run.resolve-input" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
