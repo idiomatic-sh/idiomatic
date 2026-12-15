@@ -1,6 +1,7 @@
 //! Unit tests for `run::concepts::prefix_union::service` prescreening and short-circuiting.
 
 use super::service::prescreen_union_matchers;
+use crate::PlanInputs as _;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PatternKindDispatch, PrefixCondition, PrefixDedup, PrefixFingerprint,
@@ -9,7 +10,6 @@ use crate::prepare::concepts::prefix::types::{
 use crate::run::concepts::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
 };
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::Presence;
 
 #[test]
@@ -122,8 +122,18 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
     let kit = instrumentation::recording::Recorder::default();
     let owner = crate::run::concepts::prefix_match::service::PrefixPass::new(
         &kit,
-        work.input.tree.lookup(),
+        work.input.tree_reader(),
     );
+    let columns = crate::run::concepts::prefix_materialize::types::HitColumns {
+        tree: work.input.tree(),
+        kind_words: work.input.kind_words(),
+        text_kinds: work.input.text_kinds(),
+        field_words: match work.input.field_words() {
+            crate::run::types::FieldWords::Fixed(words)
+            | crate::run::types::FieldWords::File(words) => words,
+        },
+    };
+
     let run = |worker: &mut crate::FileBuffers<crate::test_tables::Store>,
                context: &mut crate::test_worker::Context<_>,
                register| {
@@ -144,7 +154,7 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
                 file: 0.into(),
             },
             worker,
-            &work.input,
+            &columns,
             context,
         )
     };

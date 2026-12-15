@@ -19,10 +19,8 @@ use crate::run::concepts::prefix_materialize::interface::PrefixTables;
 use crate::run::concepts::prefix_materialize::types::{HitColumns, ProjectedWord};
 use crate::run::concepts::prefix_pattern_eval::interface::PatternEvaluation as _;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::interface::PlanInputs;
 use crate::run::types::{
-    FieldWords, FileBuffers, NativeExtent, NodeTable, RunPhase, TableHandle, TextCarriage,
-    WriterSlot,
+    FileBuffers, NativeExtent, NodeTable, TableHandle, TextCarriage, WriterSlot,
 };
 use crate::steps::types::PlanNodeId;
 use ryo_tree::tree_read::types::Element;
@@ -229,7 +227,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
         extent: NativeExtent,
         mut state: MatcherFileState,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &HitColumns<'_>,
         resources: &mut impl Resources,
     ) -> Option<MatcherFileState>
     where
@@ -244,15 +242,13 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
             (MatcherEvalStatus::PendingOwn, NativeExtent::Own)
                 | (MatcherEvalStatus::PendingWhole, NativeExtent::Whole)
         ) {
-            let field_words = match inputs.field_words() {
-                FieldWords::Fixed(words) | FieldWords::File(words) => words,
-            };
+            let field_words = inputs.field_words;
             let pass_in = crate::run::types::PrefixPassInput {
-                tree: inputs.tree(),
+                tree: inputs.tree,
                 source: resources.source(),
-                kind_words: inputs.kind_words(),
+                kind_words: inputs.kind_words,
                 field_words,
-                text_kinds: inputs.text_kinds(),
+                text_kinds: inputs.text_kinds,
             };
             self.eval_pending_matcher(
                 program,
@@ -315,7 +311,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
     fn write_hit_tuples<S>(
         &self,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &HitColumns<'_>,
         resources: &mut impl Resources,
         spec: &WriteSpec<'_>,
         positions: &[Position],
@@ -352,16 +348,8 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
                 .take(spec.output.len())
                 .collect();
                 let written = (|| -> Result<(), OperatorFault> {
-                    let columns = HitColumns {
-                        tree: inputs.tree(),
-                        kind_words: inputs.kind_words(),
-                        text_kinds: inputs.text_kinds(),
-                        field_words: match inputs.field_words() {
-                            FieldWords::Fixed(words) | FieldWords::File(words) => words,
-                        },
-                    };
                     for tuple in positions.chunks_exact(stride) {
-                        self.validate_hit(spec, tuple, &columns, resources.source())?;
+                        self.validate_hit(spec, tuple, inputs, resources.source())?;
                         if fields.is_empty() {
                             out.row(&[]);
                             continue;
@@ -371,7 +359,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
                                 spec,
                                 col,
                                 tuple,
-                                &columns,
+                                inputs,
                                 resources.source(),
                                 &mut buffers.scratch.spelling,
                             )? {
@@ -407,7 +395,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
     fn materialize_all_kinds<S>(
         &self,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &HitColumns<'_>,
         resources: &mut impl Resources,
         required_kinds: &[LiteralWord],
         extent: NativeExtent,
@@ -416,8 +404,8 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
     where
         S: Tables,
     {
-        let tree = inputs.tree();
-        let kind_words = inputs.kind_words();
+        let tree = inputs.tree;
+        let kind_words = inputs.kind_words;
         let own_end = FileSummary::from(tree).own_end;
         let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
             < usize::from(FileSummary::from(tree).elements)
@@ -466,7 +454,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
         state: MatcherFileState,
         spec: &WriteSpec<'_>,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &HitColumns<'_>,
         resources: &mut impl Resources,
     ) -> Result<Option<NodeTable<TableHandle<S::Table>>>, OperatorFault>
     where
@@ -527,21 +515,19 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
         program: &PreparedProgram,
         node: PlanNodeId,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        source: super::types::MatchSource<'_>,
         resources: &mut impl Resources,
     ) -> Result<Option<NodeTable<TableHandle<S::Table>>>, OperatorFault>
     where
         S: Tables,
     {
-        let RunPhase::File(file) = inputs.phase() else {
-            return Ok(None);
-        };
-        let Some(scratch) = buffers.scratch.prefix_ref() else {
-            return Ok(None);
-        };
-        if scratch.suspended_depth.0 > 0 {
-            return Ok(None);
-        }
+        let super::types::MatchSource {
+            file,
+            extent,
+            initial,
+            columns,
+        } = source;
+        let inputs = &columns;
         let prefix = &program.as_ref().prefix;
         let Some(binding) = prefix
             .node_to_binding
@@ -557,35 +543,13 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
         if matches!(matcher.plan, MatcherPlan::Union(_)) {
             return Ok(None);
         }
-        let initial_state = {
-            let Some(&entry) = scratch.states.get(mid) else {
-                return Ok(None);
-            };
-            if entry.epoch != scratch.file_epoch
-                || scratch.evaluated_fingerprint != prefix.fingerprint
-            {
-                return Ok(None);
-            }
-            entry
-        };
-        let extent = match (
-            inputs.native_extent(matcher.relation),
-            matcher.edges_relation.map(|rel| inputs.native_extent(rel)),
-        ) {
-            (NativeExtent::Own, None | Some(NativeExtent::Own)) => NativeExtent::Own,
-            (NativeExtent::Whole, None | Some(NativeExtent::Whole)) => NativeExtent::Whole,
-            (
-                NativeExtent::Filled | NativeExtent::Own | NativeExtent::Whole,
-                None | Some(NativeExtent::Filled | NativeExtent::Own | NativeExtent::Whole),
-            ) => return Ok(None),
-        };
         let Some(state) = self.resolve_pending_state(
             super::types::PendingMatcher {
                 program: prefix,
                 matcher_id: binding.matcher,
             },
             extent,
-            initial_state,
+            initial,
             buffers,
             inputs,
             resources,
