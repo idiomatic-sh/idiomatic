@@ -26,11 +26,14 @@ use ryo_programs::{
     ProgramBase, Programs, RuleCoverage,
 };
 use ryo_relations::{catalog::types::Relation, description::types::RelationName};
-use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as _}, lookup::types::{FrozenDictionary, TextBytes}};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::{ColumnName, ColumnNumber, Count};
 
 /// Concrete operator prepare service alias used by program construction.
-type BenchPrepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+type BenchPrepare<O> = PrepareService<KernelsService<CompareService<Off>, Off, O>, Off, O>;
 
 /// Builds a column expression with optional source alias.
 fn col_expr(name: &str, alias: Option<&str>) -> PlanExpression {
@@ -129,7 +132,9 @@ fn split_join_call() -> OperatorCall {
 
 /// Builds the prepared [`LoadEntry`] for split Rule 2 over `token-link` frontier + `workspace-member`.
 fn build_split_entry(
-    prepare: &BenchPrepare,
+    prepare: &BenchPrepare<
+        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    >,
     dict: &mut Dictionary,
     base_l: &OperatorCall,
     base_w: &OperatorCall,
@@ -199,7 +204,9 @@ fn build_split_entry(
 
 /// Builds split Rule 2 `(PlannedRule, LoadEntry)`.
 fn build_split_rule(
-    prepare: &BenchPrepare,
+    prepare: &BenchPrepare<
+        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    >,
     dict: &mut Dictionary,
 ) -> (PlannedRule, LoadEntry) {
     let (base_l, base_w, join_call) = (
@@ -245,7 +252,9 @@ fn build_split_rule(
 /// Lowers and admits one file-local rule from `plan`.
 fn admit_local_rule(
     lower: &LowerService<BenchLowerEnv>,
-    prepare: &BenchPrepare,
+    prepare: &BenchPrepare<
+        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    >,
     plan: &Plan,
     dict: &mut Dictionary,
     ord: u32,
@@ -315,16 +324,16 @@ fn programs_with_filter(present_word: &str, filter_name: PlanExpression) -> Prog
                     Off,
                 ),
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                ryo_symbols::factory::new(Off),
                 Off,
             ),
+            ryo_symbols::factory::new(Off),
             Off,
         ),
     );
-    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &FrozenDictionary::default(),
-    );
-    let absent = dict.reserve(TextBytes::from(b"".as_slice()));
+    let dict_service = ryo_symbols::factory::new(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let (split_rule, split_entry) = build_split_rule(&prepare, &mut dict);
     let mk_local = |ord: u32, rel_in: u32, op: OperatorCall, subj: &str| PlannedRule {
         rule: RuleOrdinal::from(ord),
@@ -375,10 +384,5 @@ fn programs_with_filter(present_word: &str, filter_name: PlanExpression) -> Prog
         admit_local_rule(&lower, &prepare, &plan, &mut dict, 1, "function"),
         split_entry,
     ];
-    ryo_programs::load::service::programs(
-        ryo_symbols::intern::service::freeze(dict),
-        absent,
-        vec![plan],
-        entries,
-    )
+    ryo_programs::load::service::programs(dict_service.freeze(dict), absent, vec![plan], entries)
 }

@@ -114,6 +114,7 @@ fn project_population_defaults_unknown_rules_to_whole_project() {
             ryo_relations::row_writer::service::RowWriterService<Off>,
             Off,
         >,
+        _,
     > {
         projector: ryo_relations::form::service::FormService::new(
             ryo_relations::cells::service::RowEncoder::new(Off),
@@ -125,7 +126,10 @@ fn project_population_defaults_unknown_rules_to_whole_project() {
         words: FrozenDictionary::default(),
         visit: None,
         catalog: PopulationCatalog::default(),
-        symbols: Arc::new(SymbolTableService),
+        interner: crate::cross_file::concepts::project_collect::service::SymbolInterner::new(
+            Arc::new(SymbolTableService),
+            ryo_symbols::factory::new(Off),
+        ),
         instruments: Off,
     };
     assert_eq!(

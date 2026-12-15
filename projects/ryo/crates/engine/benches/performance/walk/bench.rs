@@ -17,17 +17,17 @@ use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, ElementForm, Expansions,
     FactSource as _, FileCompleteness, FilePath, FileProject, FileRelation, FileTree,
     FileTreeWriter, Fill, FillCompleteness, FillItem, Fillers, FixedNames, Function, FunctionRow,
-    Intern as _, KindBits, LanguageNaming, LanguageNumber, ManifestName, ManifestText, NameText,
-    NoteRequest, ObservedEntries, ObservedEntryState, OptionalCapability, PrimaryFileRole,
-    ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
-    ProjectSearchScope, ProjectUse, Recognition, Relation, RenderContext, RenderRequest, Resolved,
-    RootPath, Rows, SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill,
-    TextBytes, TextCarriage, TokenLink, TokenLinkRow, TreeRead as _, UnknownName, WalkError,
-    WalkRequest, WalkVocabulary,
+    KindBits, LanguageNaming, LanguageNumber, ManifestName, ManifestText, NameText, NoteRequest,
+    ObservedEntries, ObservedEntryState, OptionalCapability, PrimaryFileRole, ProjectEngine,
+    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse,
+    Recognition, Relation, RenderContext, RenderRequest, Resolved, RootPath, Rows, SourcePath,
+    SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill, TextBytes, TextCarriage,
+    TokenLink, TokenLinkRow, TreeRead as _, UnknownName, WalkError, WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{ColumnSet, FileBuffers, HostedNumber};
 use ryo_relations::cells::types::FileId;
 use ryo_replay::ReplayError;
+use ryo_symbols::intern::interface::InternServicePort as Words;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::{ByteSpan, ColumnNumber, Count, Offset, Position, Shape, TableError, Tables as _};
 use ryo_tree::tree_write;
@@ -48,17 +48,16 @@ impl HostTables for EmptyHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W, K>(
+    fn columns(
         &self,
         _: HostedNumber,
-        _: &mut Dictionary,
-        _: &mut W,
-    ) -> Result<(), FileRefusal>
-    where
-        W: TableFill,
-        K: Instruments,
-    {
-        Ok(())
+    ) -> Result<
+        impl Iterator<Item = impl ExactSizeIterator<Item = ryo_engine::HostValue<'_>>>,
+        FileRefusal,
+    > {
+        Ok(std::iter::empty::<
+            std::iter::Empty<ryo_engine::HostValue<'_>>,
+        >())
     }
 }
 impl FileProject for EmptyHost {
@@ -91,7 +90,7 @@ impl<K: Instruments> ProjectTables<K> for EmptyHost {
     }
     fn file_tables<O, W>(
         &self,
-        _request: FileTablesRequest<'_, O, W, K>,
+        _request: FileTablesRequest<'_, O, W>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
@@ -151,8 +150,8 @@ macro_rules! fill_only_bench_relations {
 /// Per-file state `(file_id, token_links, tree, source)` held during one `ScanWalk` visit.
 pub(crate) struct WalkFile<'f, I>(FileId, &'f [(u32, u32)], Option<&'f FileTree<I>>, &'f [u8]);
 /// Function filler for [`ScanWalk`] emitting one [`FunctionRow`] per token in the corpus tree.
-struct FunctionFill<'a, I>(&'a I);
-impl<I: Instruments> FillItem for FunctionFill<'_, I> {
+struct FunctionFill<'a, I, D>(&'a I, &'a D);
+impl<I: Instruments, D: Words<Instruments = I>> FillItem for FunctionFill<'_, I, D> {
     type Instruments = I;
     type File<'f> = WalkFile<'f, I>;
     type Relation = Function;
@@ -166,7 +165,7 @@ impl<I: Instruments> FillItem for FunctionFill<'_, I> {
             let Some(tree) = file.2 else {
                 return;
             };
-            let empty = Symbol::from(u32::from(words.intern(TextBytes::from(b"".as_slice()))));
+            let empty = Symbol::from(u32::from(self.1.intern(words,TextBytes::from(b"".as_slice()))));
             let count = usize::from(tree.element_count());
             for pos_idx in 0_usize..count {
                 let pos = Position::from(u32::try_from(pos_idx).unwrap_or(u32::MAX));
@@ -177,7 +176,7 @@ impl<I: Instruments> FillItem for FunctionFill<'_, I> {
                 let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
                 let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
                 let name = file.3.get(start..end).map_or(empty, |slice| {
-                    Symbol::from(u32::from(words.intern(TextBytes::from(slice))))
+                    Symbol::from(u32::from(self.1.intern(words,TextBytes::from(slice))))
                 });
                 rows.write(FunctionRow {
                     id: CellsService.node_id(file.0, pos),
@@ -232,7 +231,7 @@ pub(crate) fn fill_token_links(
     dict: &mut Dictionary,
 ) -> Result<TestTable, ReplayError> {
     let mut state = WalkFile(file, links, None, &[]);
-    let selected = ScanWalk((), Off);
+    let selected = ScanWalk((), Off, ryo_symbols::factory::new(Off));
     let mut source = ryo_language::connection::factory::new(&selected, &mut state);
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0)])));
     let mut sink = store.write_filled(shape);
@@ -253,7 +252,7 @@ pub(crate) fn fill_functions(
     dict: &mut Dictionary,
 ) -> Result<TestTable, ReplayError> {
     let mut state = WalkFile(file, &[], tree, source_bytes);
-    let selected = ScanWalk((), Off);
+    let selected = ScanWalk((), Off, ryo_symbols::factory::new(Off));
     let mut source = ryo_language::connection::factory::new(&selected, &mut state);
     let demand = Demand::Columns(ColumnSet(Box::new([
         ColumnNumber::from(0),
@@ -279,8 +278,8 @@ pub(crate) fn fill_functions(
 
 /// Corpus-backed [`WalkProviderServicePort`] replaying file trees, `function`, and `token-link` rows.
 #[derive(Clone)]
-pub(crate) struct ScanWalk<I, Corpus = Arc<HashMap<u32, FixtureFile>>>(pub Corpus, pub I);
-impl<I, Corpus> Fillers for ScanWalk<I, Corpus>
+pub(crate) struct ScanWalk<I, D, Corpus = Arc<HashMap<u32, FixtureFile>>>(pub Corpus, pub I, pub D);
+impl<I, D: Words<Instruments = I>, Corpus> Fillers for ScanWalk<I, D, Corpus>
 where
     I: Instruments,
     Corpus: Send + Sync + 'static,
@@ -300,7 +299,7 @@ where
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
         ryo_language::FillDispatch::filled(
-            &FunctionFill(self.instruments()),
+            &FunctionFill(self.instruments(), &self.2),
             file,
             words,
             demand,
@@ -379,7 +378,7 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl<I: Instruments> WalkProviderServicePort for ScanWalk<I> {
+impl<I: Instruments, D: Words<Instruments = I>> WalkProviderServicePort for ScanWalk<I, D> {
     type Scratch = ();
     type UseCase<'a, 'tree: 'a, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(
@@ -419,8 +418,11 @@ impl<I: Instruments> WalkProviderServicePort for ScanWalk<I> {
     }
 }
 
-impl<I: Instruments, V: ryo_language::ParsedVisitServicePort<ScanWalk<I>>> WalkUseCase
-    for WalkUseCaseImpl<(&ScanWalk<I>, &mut FileTreeWriter<'_, I>, &mut (), &mut V)>
+impl<
+    I: Instruments,
+    D: Words<Instruments = I>,
+    V: ryo_language::ParsedVisitServicePort<ScanWalk<I, D>>,
+> WalkUseCase for WalkUseCaseImpl<(&ScanWalk<I, D>, &mut FileTreeWriter<'_, I>, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, (), visit) = &mut self.0;
@@ -446,7 +448,7 @@ pub(crate) struct CountingSink(pub u64, pub u64);
 impl<K: Instruments> CrossFileSink<Store, K> for CountingSink {
     fn carry<'t>(
         &mut self,
-        _: CarrySource<'_, K>,
+        _: CarrySource<'_>,
         _: &mut FileBuffers<Store>,
         _: FileId,
         tables: impl IntoIterator<Item = CarryTable<'t, TestTable>>,

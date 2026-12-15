@@ -32,8 +32,8 @@ use ryo_relations::{
     description::types::{HostKind, KindVocabularies},
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
-
 use ryo_symbols::lookup::types::FrozenDictionary;
+
 use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, ColumnName, Count, PackTables, Shape, ShapeColumn, StoredRead as _, WorkerShare,
@@ -196,7 +196,13 @@ type TestProjector<I> = ryo_relations::form::service::FormService<
 fn empty_population<I>(
     kit: I,
     catalog: PopulationCatalog,
-) -> ProjectPopulation<<Store as PackTables>::Packed, I, SymbolTableService, TestProjector<I>>
+) -> ProjectPopulation<
+    <Store as PackTables>::Packed,
+    I,
+    SymbolTableService,
+    TestProjector<I>,
+    impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+>
 where
     I: instrumentation::Instruments,
 {
@@ -206,7 +212,10 @@ where
         words: FrozenDictionary::default(),
         visit: None,
         catalog,
-        symbols: Arc::new(SymbolTableService),
+        interner: crate::cross_file::concepts::project_collect::service::SymbolInterner::new(
+            Arc::new(SymbolTableService),
+            ryo_symbols::factory::new(kit.clone()),
+        ),
         projector: ryo_relations::form::service::FormService::new(
             ryo_relations::cells::service::RowEncoder::new(kit.clone()),
             ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),

@@ -222,9 +222,7 @@ fn cross_file_scan_handover_worker_transfer_deterministic_order_and_points() {
     assert_cross_file_points(&log);
 }
 
-type DemoPacked = <<crate::subject::CrossFileService<
-    crate::project_fixture::DemoCrossFileEnv<TwoShardSpread, SelectiveBudget, Off>,
-> as crate::subject::CrossFile>::Store as PackTables>::Packed;
+type DemoPacked = <crate::fake_store::Store as PackTables>::Packed;
 
 fn check_receipt_budget_and_sharding(
     port: DemoLanguagePort,
