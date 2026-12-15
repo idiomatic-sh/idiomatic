@@ -88,7 +88,7 @@ fn fill_with(writer: impl NumericLiteralsServicePort + Send + Sync + 'static) ->
 fn check_writer_selection() {
     let writer = crate::domain::numeric_literals::factory::new(
         QuietKit,
-        crate::factory::file_view(
+        crate::fixtures::contracts::file_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
             ElementReadsService,

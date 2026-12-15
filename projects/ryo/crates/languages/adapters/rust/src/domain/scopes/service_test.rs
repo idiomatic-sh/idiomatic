@@ -1,8 +1,8 @@
 //! The `scopes` service's cases, on trees written by hand: each answers what the service said, in full.
 
 use crate::domain::nodes::types::Node;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
+use crate::domain::scopes::interface::ScopesServicePort;
+
 use ryo_language::{Position, Tree};
 
 use super::types::Namelessness;
@@ -50,14 +50,18 @@ fn subject((source, question): Input) -> Result<Value, Failure> {
             .find(|at| kind(&tree, *at) == wanted)
             .ok_or(())
     };
+    let scopes = super::factory::new(
+        crate::fixtures::contract::QuietKit,
+        ryo_language::CellsService,
+    );
     Ok(match question {
-        Question::Enclosing(of) => ScopesService
+        Question::Enclosing(of) => scopes
             .enclosing_function(&tree, first(of)?)
             .map_or(Answer::Free, |function| {
                 Answer::Enclosed(u32::from(function))
             }),
         Question::Nameless(of) => {
-            Answer::Namelessness(ScopesService.is_nameless_function(&tree, first(of)?))
+            Answer::Namelessness(scopes.is_nameless_function(&tree, first(of)?))
         }
     })
 }
@@ -89,7 +93,36 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+/// A named top-level function belongs to the file and does not enclose itself.
+fn check(service: &impl ScopesServicePort) {
+    let source = "fn f() {}";
+    let (elements, _, _) = table_of(&tree_of(source).expect("parse named function"));
+    let tree = Tree {
+        elements: &elements,
+        source: ryo_language::ByteSlice::from(source.as_bytes()),
+        file: ryo_language::FileId::from(2_u32),
+    };
+    let function = Position::from(1_u32);
+    assert_eq!(service.enclosing_function(&tree, function), None);
+    assert_eq!(
+        service.enclosing_scope(&tree, function),
+        Position::from(0_u32)
+    );
+    assert_eq!(
+        service.owner(&tree, function),
+        ryo_language::NodeId::from(0x2_0000_0000_u64)
+    );
+    assert_eq!(
+        service.is_nameless_function(&tree, function),
+        Namelessness::Named
+    );
+}
 #[test]
 fn succeeds() {
+    check(&super::factory::new(
+        crate::fixtures::contract::QuietKit,
+        ryo_language::CellsService,
+    ));
+
     run(CASES, Word::Succeeds, subject);
 }

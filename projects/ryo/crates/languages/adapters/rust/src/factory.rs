@@ -14,8 +14,6 @@ use crate::domain::packages::types::PackageReader;
 use crate::domain::paths::{interface::SelectProject as _, service::PathsService};
 use crate::domain::relations::collections::relations;
 use crate::domain::rust_targets::interface::DiscoverTargets as _;
-use crate::domain::syntax::constants::OPAQUE_MACROS;
-use crate::domain::syntax::types::{OpaqueMacros, ParserScratch};
 use crate::domain::{attribute_paths, imports, resolutions, string_literals, visibilities};
 use crate::domain::{
     bindings::service::BindingWriter, declarations::service::DeclarationWriter,
@@ -23,33 +21,10 @@ use crate::domain::{
 };
 use crate::domain::{references, rust_shapes, syntax_rows};
 use crate::inbound::use_cases::project;
-use crate::inbound::use_cases::walk;
-use crate::inbound::use_cases::walk::readers::fills::{
-    self,
-    interface::{Readers, RelationReadersServicePort},
-};
-use crate::inbound::use_cases::walk::use_case::WalkNotes;
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::types::{RustProjectInputs, RustSyntaxInputs};
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{Instruments, ProjectInputsServicePort as _, RootPath};
-
-/// Select preorder traversal for a Rust worker.
-pub(crate) fn file_view<I>(
-    instruments: I,
-    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
-    elements: impl ryo_language::ElementReads + Clone + Send + Sync,
-) -> impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync
-where
-    I: Instruments,
-{
-    crate::domain::file_view::factory::new(
-        instruments,
-        dictionaries,
-        elements,
-        ryo_language::SymbolTableService,
-    )
-}
+use crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort;
+use crate::types::RustProjectInputs;
+use ryo_language::{BoundWalkServicePort as _, TextRoles, WalkDependenciesServicePort};
+use ryo_language::{Instruments, RootPath};
 
 /// Lend shape construction only the worker's derived spelling operation.
 fn shape_words(
@@ -63,116 +38,130 @@ fn shape_words(
 }
 
 /// Build all readers once, before a worker visits any files.
-pub(crate) fn relation_readers<I>(
+pub(crate) fn build_readers<I, E, C, S, D, R, N, H, M>(
     kit: I,
     view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync + 'static,
-    elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
-    cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
-    scopes: impl crate::domain::scopes::interface::Scopes + Copy + Send + Sync + 'static,
-    decoded: impl ryo_language::Decoded + Clone + Send + Sync + 'static,
-    refinements: impl crate::domain::refinements::interface::RefinementsServicePort<Instruments = I>
-    + Clone
-    + Send
-    + Sync
-    + 'static,
+    crate::types::RustReaderInputs {
+        elements,
+        cells,
+        scopes,
+        decoded,
+        refinements,
+        names,
+        index,
+        model,
+    }: crate::types::RustReaderInputs<E, C, S, D, R, N, H, M>,
 ) -> impl RelationReadersServicePort<I>
 where
     I: Instruments,
+    E: ryo_language::ElementReads + Copy + Send + Sync + 'static,
+    C: ryo_language::Cells + Copy + Send + Sync + 'static,
+    S: crate::domain::scopes::interface::ScopesServicePort + Clone + Send + Sync + 'static,
+    D: ryo_language::Decoded + Clone + Send + Sync + 'static,
+    R: crate::domain::refinements::interface::RefinementsServicePort<Instruments = I>
+        + Clone
+        + Send
+        + Sync
+        + 'static,
+    N: ryo_language::Names + Clone + Send + Sync + 'static,
+    H: ryo_language::ShapesServicePort + Send + Sync + 'static,
+    M: crate::domain::model::interface::ModelServicePort + Send + Sync + 'static,
 {
+    let recorder = || kit.clone();
+    let file = || view.clone();
     let patterns = BindingsService;
-    let bindings = BindingWriter::new(kit.clone(), view.clone(), elements, cells, patterns, scopes);
-    let names = ryo_language::NamesService;
-    let references =
-        references::factory::new(kit.clone(), view.clone(), elements, cells, names, scopes);
+    let parent = scopes.clone();
+    let bindings = BindingWriter::new(recorder(), file(), elements, cells, patterns, parent);
+
+    let references = references::factory::new(
+        recorder(),
+        file(),
+        elements,
+        cells,
+        names.clone(),
+        scopes.clone(),
+    );
     let declaration_kinds = DeclarationsService;
     let declarations = DeclarationWriter::new(
-        kit.clone(),
-        view.clone(),
+        recorder(),
+        file(),
         elements,
         cells,
         crate::domain::declarations::types::DeclarationReaders {
             syntax: declaration_kinds,
             references: references.clone(),
         },
-        scopes,
+        scopes.clone(),
         refinements,
     );
-    let scope_rows = ScopeWriter::new(kit.clone(), view.clone(), elements, cells, scopes);
+    let scope_rows = ScopeWriter::new(recorder(), file(), elements, cells, scopes.clone());
     let numbers =
-        numeric_literals::factory::new(kit.clone(), view.clone(), elements, cells, decoded.clone());
-    let syntax = syntax_rows::factory::new(kit.clone(), view.clone(), elements, cells);
-    let intern = shape_words(view.clone());
-    let index = ryo_language::factory::new(kit.clone()).shapes();
-    let shapes = rust_shapes::factory::new(kit.clone(), elements, decoded.clone(), intern, index);
-    Readers {
-        annotates: relations::annotates::factory::new(kit.clone(), bindings.clone()),
-        assigns: relations::assigns::factory::new(kit.clone(), bindings.clone()),
-        attribute_path: relations::attribute_path::factory::new(
-            kit.clone(),
-            attribute_paths::factory::new(kit.clone(), view.clone(), elements, cells),
-        ),
-        call_argument: relations::call_argument::factory::new(kit.clone(), references.clone()),
-        comment: relations::comment::factory::new(kit.clone(), syntax.clone()),
-        decorates: relations::decorates::factory::new(kit.clone(), references.clone()),
-        defines: relations::defines::factory::new(kit.clone(), declarations.clone()),
+        numeric_literals::factory::new(recorder(), file(), elements, cells, decoded.clone());
+    let syntax = syntax_rows::factory::new(recorder(), file(), elements, cells);
+    let intern = shape_words(file());
+
+    let shapes = rust_shapes::factory::new(recorder(), elements, decoded.clone(), intern, index);
+    let paths = attribute_paths::factory::new(recorder(), file(), elements, cells);
+    let attrs = relations::attribute_path::factory::new(recorder(), paths);
+    crate::inbound::use_cases::walk::readers::fills::interface::Readers {
+        annotates: relations::annotates::factory::new(recorder(), bindings.clone()),
+        assigns: relations::assigns::factory::new(recorder(), bindings.clone()),
+        attribute_path: attrs,
+        call_argument: relations::call_argument::factory::new(recorder(), references.clone()),
+        comment: relations::comment::factory::new(recorder(), syntax.clone()),
+        decorates: relations::decorates::factory::new(recorder(), references.clone()),
+        defines: relations::defines::factory::new(recorder(), declarations.clone()),
         expression_shape: relations::expression_shape::factory::new(
-            kit.clone(),
-            view.clone(),
+            recorder(),
+            file(),
             shapes,
             elements,
             cells,
         ),
-        function: relations::function::factory::new(kit.clone(), scope_rows.clone()),
-        inherits: relations::inherits::factory::new(kit.clone(), declarations),
-        numeric_literal: relations::numeric_literal::factory::new(kit.clone(), numbers),
-        parameter: relations::parameter::factory::new(kit.clone(), bindings),
-        reference: relations::reference::factory::new(kit.clone(), references.clone()),
+        function: relations::function::factory::new(recorder(), scope_rows.clone()),
+        inherits: relations::inherits::factory::new(recorder(), declarations),
+        numeric_literal: relations::numeric_literal::factory::new(recorder(), numbers),
+        parameter: relations::parameter::factory::new(recorder(), bindings),
+        reference: relations::reference::factory::new(recorder(), references.clone()),
         resolves: relations::resolves::factory::new(
-            kit.clone(),
+            recorder(),
             resolutions::factory::new(
-                kit.clone(),
-                view.clone(),
+                recorder(),
+                file(),
                 elements,
                 cells,
                 references.clone(),
                 declaration_kinds,
             ),
         ),
-        scope: relations::scope::factory::new(kit.clone(), scope_rows),
+        scope: relations::scope::factory::new(recorder(), scope_rows),
         source_location: relations::source_location::factory::new(
-            kit.clone(),
-            view.clone(),
-            crate::domain::model::service::RustLineIndex::new(kit.clone()),
+            recorder(),
+            file(),
+            model,
             elements,
             cells,
         ),
-        static_call: relations::static_call::factory::new(kit.clone(), references.clone()),
+        static_call: relations::static_call::factory::new(recorder(), references.clone()),
         static_import: relations::static_import::factory::new(
-            kit.clone(),
+            recorder(),
             imports::factory::new(
-                kit.clone(),
-                view.clone(),
+                recorder(),
+                file(),
                 elements,
                 cells,
-                scopes,
+                scopes.clone(),
                 references,
                 names,
             ),
         ),
         string_literal: relations::string_literal::factory::new(
-            kit.clone(),
-            string_literals::factory::new(
-                kit.clone(),
-                view.clone(),
-                elements,
-                cells,
-                scopes,
-                decoded,
-            ),
+            recorder(),
+            string_literals::factory::new(recorder(), file(), elements, cells, scopes, decoded),
         ),
-        syntax_error: relations::syntax_error::factory::new(kit.clone(), syntax),
+        syntax_error: relations::syntax_error::factory::new(recorder(), syntax),
         visibility: relations::visibility::factory::new(
-            kit.clone(),
+            recorder(),
             visibilities::factory::new(kit, view, elements, cells),
         ),
     }
@@ -297,139 +286,85 @@ where
 }
 
 /// Bind the selected inputs once and construct a walk for each reader.
-fn build_walk<I, L>(
+pub(crate) fn build_walk<
+    I,
+    D,
+    Words,
+    Lookup,
+    Cells,
+    Elements,
+    Decoded,
+    Symbols,
+    Names,
+    Builders,
+    Marks,
+    Shapes,
+    Index,
+>(
     instruments: I,
-    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
-    lookup: impl ryo_language::TreeLookup,
-    language: impl Fn(I) -> L + Send + Sync + 'static,
+    dependencies: D,
 ) -> impl ryo_language::WalkFactoryServicePort<
-    Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
+    Worker: ryo_language::walk::interface::WalkProviderServicePort<
+        Instruments = I,
+        Scratch = crate::inbound::use_cases::walk::use_case::RustScratch,
+    >,
 >
 where
     I: Instruments,
-    L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    D: WalkDependenciesServicePort<I>,
+    D::Worker: Fn(
+            I,
+        ) -> TextRoles<
+            Words,
+            Lookup,
+            Cells,
+            (),
+            (),
+            ryo_language::ExpansionRoles<
+                Elements,
+                Decoded,
+                Symbols,
+                Names,
+                Builders,
+                Marks,
+                Shapes,
+                Index,
+            >,
+        > + Send
+        + Sync
+        + 'static,
+    Words: ryo_language::Dictionaries<Instruments = I>,
+    Lookup: ryo_language::TreeLookup,
+    Cells: ryo_language::Cells + Copy + Send + Sync + 'static,
+    Elements: ryo_language::ElementReads + Copy + Send + Sync + 'static,
+    Decoded: ryo_language::Decoded + Clone + Send + Sync + 'static,
+    Symbols: ryo_language::SymbolTable + Clone + Send + Sync + 'static,
+    Names: ryo_language::Names + Clone + Send + Sync + 'static,
+    Builders: ryo_language::Builders + Send + Sync + 'static,
+    Marks: ryo_language::ExpansionMarks + Send + Sync + 'static,
+    Shapes: ryo_language::Shapes + Clone + Send + Sync + 'static,
+    Index: ryo_language::ShapesServicePort + Send + Sync + 'static,
 {
-    move || {
-        let elements = ryo_language::ElementReadsService;
-        build_worker(
-            instruments.clone(),
-            crate::types::RustLanguageInputs {
-                lookup: lookup.clone(),
-                language: language(instruments.clone()),
-            },
-            file_view(instruments.clone(), dictionaries.clone(), elements),
-            elements,
-            ryo_language::CellsService,
-            crate::domain::scopes::service::ScopesService,
-            ryo_language::DecodedService,
-        )
-    }
-}
-
-/// Builds the concrete Rust walk wired with its parser, notes codec, and measuring kit.
-pub(crate) fn build_worker<I>(
-    instruments: I,
-    language_inputs: crate::types::RustLanguageInputs<
-        impl ryo_language::TreeLookup,
-        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    >,
-    view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync + 'static,
-    elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
-    cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
-    scopes: impl crate::domain::scopes::interface::Scopes + Copy + Send + Sync + 'static,
-    decoded: impl ryo_language::Decoded + Clone + Send + Sync + 'static,
-) -> impl ryo_language::walk::interface::WalkProviderServicePort<
-    Instruments = I,
-    Scratch = walk::use_case::RustScratch,
->
-where
-    I: Instruments,
-{
-    let (syntax, source_words) = crate::outbound::syntax::adapters::ra_ap_syntax::factory::new(
-        OpaqueMacros(&OPAQUE_MACROS),
-        instruments.clone(),
-        decoded.clone(),
-    );
-    worker_with_syntax(
-        instruments,
-        language_inputs,
-        view,
-        elements,
-        cells,
-        scopes,
-        RustSyntaxInputs {
-            syntax,
-            source_words,
-            decoded,
-        },
-    )
-}
-
-/// Bind the selected syntax adapter to the same worker graph as the catalog readers.
-pub(crate) fn worker_with_syntax<I>(
-    instruments: I,
-    crate::types::RustLanguageInputs { lookup, language }: crate::types::RustLanguageInputs<
-        impl ryo_language::TreeLookup,
-        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    >,
-    view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync + 'static,
-    elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
-    cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
-    scopes: impl crate::domain::scopes::interface::Scopes + Copy + Send + Sync + 'static,
-    RustSyntaxInputs {
-        syntax,
-        source_words,
-        decoded,
-    }: RustSyntaxInputs<
-        impl SyntaxOutboundPort<I, Scratch = ParserScratch>,
-        impl ryo_language::Decoded + Clone + Send + Sync + 'static,
-    >,
-) -> impl ryo_language::walk::interface::WalkProviderServicePort<
-    Instruments = I,
-    Scratch = walk::use_case::RustScratch,
->
-where
-    I: Instruments,
-{
-    let refinements = crate::domain::refinements::factory::new(instruments.clone());
-    let readers = relation_readers(
-        instruments.clone(),
-        view.clone(),
-        elements,
-        cells,
-        scopes,
-        decoded.clone(),
-        refinements,
-    );
-    let labels = crate::domain::labels::factory::new(instruments.clone());
-    walk::factory::new(WalkPorts {
-        builders: ryo_language::BuildersService,
-        expansion_marks: ryo_language::ExpansionMarksService,
-        files: view.clone(),
-        model: crate::domain::model::service::ModelService,
-        lookup,
-        fields: crate::domain::fields::factory::new(instruments.clone(), labels),
-        mentions: crate::domain::mention::factory::new(
-            instruments.clone(),
-            view,
-            elements,
-            cells,
-            scopes,
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::ra_ap_syntax::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            crate::outbound::notes::adapters::postcard::factory::new,
+            crate::domain::file_view::factory::new,
+            crate::domain::fields::factory::new,
+            crate::domain::labels::factory::new,
+            crate::domain::model::factory::new,
+            crate::domain::scopes::factory::new,
+            crate::domain::mention::factory::new,
+            crate::domain::refinements::factory::new,
+            crate::domain::fact_extraction::factory::new,
+            build_readers,
         ),
-        fills: fills::factory::new(instruments.clone(), readers),
-        language,
-        syntax,
-        source_words,
-        notes: WalkNotes {
-            facts: crate::domain::fact_extraction::factory::new(
-                instruments.clone(),
-                elements,
-                decoded,
-            ),
-            codec: crate::outbound::notes::adapters::postcard::factory::new(instruments.clone()),
-        },
-        instruments,
-    })
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
 
 /// Builds the concrete Rust project reader wired with its outbound adapters and measuring kit.
@@ -489,9 +424,26 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if Rust's fixed vocabulary contains an empty or duplicate entry.
-pub fn new<I, F, C, R>(
+pub fn new<
+    I,
+    F,
+    C,
+    R,
+    D,
+    Words,
+    Lookup,
+    Cells,
+    Elements,
+    Decoded,
+    Symbols,
+    Names,
+    Builders,
+    Marks,
+    Shapes,
+    Index,
+>(
     instruments: I,
-    dependencies: ryo_language::ProjectDependencies<F, C>,
+    dependencies: D,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
@@ -499,15 +451,45 @@ where
     I: Instruments,
     F: ryo_language::FilesServicePort + Send + Sync + 'static,
     C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
+    D: WalkDependenciesServicePort<I>,
+    D::Project: Fn() -> ryo_language::ProjectDependencies<F, C>,
+    D::Worker: Fn(
+            I,
+        ) -> TextRoles<
+            Words,
+            Lookup,
+            Cells,
+            (),
+            (),
+            ryo_language::ExpansionRoles<
+                Elements,
+                Decoded,
+                Symbols,
+                Names,
+                Builders,
+                Marks,
+                Shapes,
+                Index,
+            >,
+        > + Send
+        + Sync
+        + 'static,
+    Words: ryo_language::Dictionaries<Instruments = I>,
+    Lookup: ryo_language::TreeLookup,
+    Cells: ryo_language::Cells + Copy + Send + Sync + 'static,
+    Elements: ryo_language::ElementReads + Copy + Send + Sync + 'static,
+    Decoded: ryo_language::Decoded + Clone + Send + Sync + 'static,
+    Symbols: ryo_language::SymbolTable + Clone + Send + Sync + 'static,
+    Names: ryo_language::Names + Clone + Send + Sync + 'static,
+    Builders: ryo_language::Builders + Send + Sync + 'static,
+    Marks: ryo_language::ExpansionMarks + Send + Sync + 'static,
+    Shapes: ryo_language::Shapes + Clone + Send + Sync + 'static,
+    Index: ryo_language::ShapesServicePort + Send + Sync + 'static,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(
-        instruments.clone(),
-        dictionaries.clone(),
-        ryo_language::FileTrees::lookup(registrar.trees()).clone(),
-        crate::domain::language::factory::new,
-    );
-    let project = build_project(instruments.clone(), dependencies);
+    let project_inputs = dependencies.project();
+    let walk = build_walk(instruments.clone(), dependencies);
+    let project = build_project(instruments.clone(), project_inputs);
     ryo_language::link!(
         crate::domain::language::constants::NAME,
         walk: walk,

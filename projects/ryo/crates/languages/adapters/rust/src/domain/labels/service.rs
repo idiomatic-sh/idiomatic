@@ -167,6 +167,7 @@ const fn as_item(node: Node) -> Option<Category> {
 }
 
 /// Classify grammar roles and publish their spellings in field-code order.
+#[derive(Clone)]
 pub(super) struct LabelsService<I> {
     /// Recorder chosen by the provider.
     instruments: I,

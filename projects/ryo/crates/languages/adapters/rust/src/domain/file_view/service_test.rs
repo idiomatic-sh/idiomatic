@@ -43,7 +43,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `file_view` test scenario.
 fn subject(scenario: Scenario) -> &'static str {
-    let view = crate::factory::file_view(
+    let view = crate::fixtures::contracts::file_view(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         ryo_language::ElementReadsService,

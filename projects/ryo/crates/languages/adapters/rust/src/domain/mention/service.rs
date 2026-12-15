@@ -4,7 +4,7 @@ use super::interface::MentionServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::nodes::types::Node;
-use crate::domain::scopes::interface::Scopes;
+use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax::types::{Kind, kind_bits, kind_of};
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSpan, Cells, Dictionary, ElementReads, FileRows, TableFill, Value};
@@ -38,8 +38,13 @@ impl<I: ryo_language::Instruments, V, E, C, S> MentionService<I, V, E, C, S> {
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, S: Scopes>
-    MentionServicePort for MentionService<I, V, E, C, S>
+impl<
+    I: ryo_language::Instruments,
+    V: FileViewServicePort,
+    E: ElementReads,
+    C: Cells,
+    S: ScopesServicePort,
+> MentionServicePort for MentionService<I, V, E, C, S>
 {
     fn fill(
         &self,

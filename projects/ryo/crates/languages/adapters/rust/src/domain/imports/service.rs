@@ -95,7 +95,7 @@ impl<
     V: FileViewServicePort,
     E: ryo_language::ElementReads,
     C: ryo_language::Cells,
-    S: crate::domain::scopes::interface::Scopes,
+    S: crate::domain::scopes::interface::ScopesServicePort,
     P: ReferencesServicePort,
     N: ryo_language::Names,
 > super::interface::ImportsServicePort for ImportsService<I, V, E, C, S, P, N>

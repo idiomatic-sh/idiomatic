@@ -9,15 +9,12 @@ pub(crate) fn new<I>(
     opaque: OpaqueMacros<'static>,
     instruments: I,
     decoded: impl ryo_language::Decoded + Send + Sync + 'static,
-) -> (
-    impl SyntaxOutboundPort<I, Scratch = ParserScratch>,
-    ryo_language::SourceWords,
-)
+) -> crate::types::RustParser<impl SyntaxOutboundPort<I, Scratch = ParserScratch>>
 where
     I: ryo_language::Instruments,
 {
-    (
-        super::adapter::SyntaxRaApSyntaxAdapter::new(opaque, instruments, decoded),
-        super::adapter::source_words(),
-    )
+    crate::types::RustParser {
+        syntax: super::adapter::SyntaxRaApSyntaxAdapter::new(opaque, instruments, decoded),
+        source_words: super::adapter::source_words(),
+    }
 }

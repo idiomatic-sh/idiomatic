@@ -6,11 +6,10 @@ use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::types::FileParts;
-use crate::domain::syntax::service::kind_names;
+use ryo_language::walk::interface::SyntaxServicePort;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness, Fillers,
-    FixedNames, NoSyntaxRenderer, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
-    WalkVocabulary,
+    NoSyntaxRenderer, RelationsItem, Rows, SyntaxCompleteness, TextCarriage, WalkVocabulary,
 };
 
 use crate::domain::file_view::types::RustFile;
@@ -18,8 +17,7 @@ use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS};
 use crate::domain::syntax::types::TokenBitWord;
 
 use crate::domain::mention::constants::MENTION;
-use crate::domain::model::interface::Model as _;
-use crate::domain::model::service::ModelService;
+
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
@@ -34,7 +32,7 @@ use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUs
 use ryo_language::{
     Builders as _, BuildersService, Count, CountName, Elements, ExpansionId, ExpansionMarks as _,
     Expansions, FieldRequest, FileColumns, FileRelation, Flag, Instruments, KindBits,
-    MeasurementCount, NameText, Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
+    MeasurementCount, Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
     ParsedVisitServicePort, PointName, Position, ProjectUse, PropertyId, PropertyText, Recognition,
     Relation, ReportText, SkippedDirectory, SourcePath, SourceWords, SymbolTable as _,
     SymbolTableService, Symbols, TableBuilder, UnknownName, WalkError, WalkRequest,
@@ -104,7 +102,7 @@ impl WalkScratch for RustScratch {
     fn reset_after_file(&mut self) {
         BuildersService.clear_elements(&mut self.elements);
         SymbolTableService.clear_symbols(&mut self.symbols);
-        ModelService.clear(&mut self.model);
+        self.model.reset_after_file();
         if self.model.line_starts.capacity() > SOFT_CAP_LINE_STARTS {
             self.model.line_starts.shrink_to(SOFT_CAP_LINE_STARTS);
         }
@@ -145,7 +143,7 @@ pub(crate) struct WalkFile<'f, P> {
     pub(crate) view: RustFile<'f>,
 }
 
-impl<S, N, I, F, H, M, B, X, V, D, L, A, Q> WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q>
+impl<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y> WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>
 where
     Q: ryo_language::TreeLookup,
     I: Instruments,
@@ -216,8 +214,8 @@ where
         }
     }
 }
-impl<S, N, I, F, H, M, B, X, V, D, L, A, Q>
-    WalkFile<'_, WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q>>
+impl<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>
+    WalkFile<'_, WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>>
 where
     Q: ryo_language::TreeLookup,
     B: ryo_language::Builders,
@@ -305,7 +303,7 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the Rust walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q>
+pub(crate) struct WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>
 where
     I: Instruments,
 {
@@ -325,6 +323,8 @@ where
     pub(crate) fills: H,
     /// Assigns grammar roles once the complete tree is available.
     pub(crate) fields: A,
+    /// Publish the selected syntax vocabulary.
+    pub(crate) vocabulary: Y,
     /// Native file recognition, bound at provider construction.
     pub(crate) language: L,
     /// Syntax parser adapter.
@@ -337,16 +337,17 @@ where
     pub(crate) instruments: I,
 }
 
-impl<S, N, I, F, H, M, B, X, View, D, L, A, Q> WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q>>
+impl<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y>>
 where
     Q: ryo_language::TreeLookup,
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
     View: crate::domain::file_view::interface::FileViewServicePort + Send + Sync + 'static,
-    D: crate::domain::model::interface::Model + Send + Sync + 'static,
+    D: crate::domain::model::interface::ModelServicePort + Send + Sync + 'static,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     A: FieldsServicePort<Instruments = I> + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtractionServicePort + Send + Sync + 'static,
     H: FillsServicePort<I>,
     M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
@@ -508,11 +509,11 @@ impl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, N, I, F, H, M, B, X, View, D, L, A, Q, V, Tree> WalkUseCase
+impl<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y, V, Tree> WalkUseCase
     for WalkUseCaseImpl<
         '_,
         Tree,
-        WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q>>,
+        WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y>>,
         V,
     >
 where
@@ -521,9 +522,10 @@ where
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
     View: crate::domain::file_view::interface::FileViewServicePort + Send + Sync + 'static,
-    D: crate::domain::model::interface::Model + Send + Sync + 'static,
+    D: crate::domain::model::interface::ModelServicePort + Send + Sync + 'static,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     A: FieldsServicePort<Instruments = I> + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtractionServicePort + Send + Sync + 'static,
     H: FillsServicePort<I>,
     M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
@@ -531,7 +533,7 @@ where
     N: NotesOutboundPort + 'static,
     I: Instruments,
     V: ParsedVisitServicePort<
-        WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q>>,
+        WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y>>,
     >,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -647,16 +649,17 @@ macro_rules! absent {
     };
 }
 
-impl<S, N, I, F, H, M, B, X, V, D, L, A, Q> Fillers
-    for WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q>>
+impl<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y> Fillers
+    for WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>>
 where
     Q: ryo_language::TreeLookup,
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
     V: crate::domain::file_view::interface::FileViewServicePort + Send + Sync + 'static,
-    D: crate::domain::model::interface::Model + Send + Sync + 'static,
+    D: crate::domain::model::interface::ModelServicePort + Send + Sync + 'static,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     A: FieldsServicePort<Instruments = I> + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtractionServicePort + Send + Sync + 'static,
     H: FillsServicePort<I>,
     M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
@@ -669,7 +672,7 @@ where
         &self.ports.instruments
     }
     type File<'f>
-        = WalkFile<'f, WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q>>
+        = WalkFile<'f, WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>>
     where
         Self: 'f;
 
@@ -811,10 +814,6 @@ where
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary {
-            kinds: kind_names(&self.ports.instruments),
-            fields: self.ports.fields.vocabulary(),
-            fixed: FixedNames(Vec::<NameText<'static>>::new()),
-        }
+        self.ports.vocabulary.vocabulary()
     }
 }

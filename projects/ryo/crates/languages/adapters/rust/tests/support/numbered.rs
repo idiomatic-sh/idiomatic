@@ -75,16 +75,38 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut registrar = CaptureRegistration {
         trees: ryo_language::testing::trees::factory::new(QuietKit),
     };
-    let (reg_name, reg_kinds) = ryo_rust::factory::new(
-        QuietKit,
-        ryo_language::ProjectDependencies {
-            files: ryo_language::factory::new(QuietKit).files(),
-            context: ryo_language::factory::new(QuietKit).context(),
+    let dependencies = || ryo_language::ProjectDependencies {
+        files: ryo_language::factory::new(QuietKit).files(),
+        context: ryo_language::factory::new(QuietKit).context(),
+    };
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
+    let words = dictionaries.clone();
+    let lookup = ryo_language::FileTrees::lookup(&registrar.trees).clone();
+    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+        instruments: QuietKit,
+        project: dependencies,
+        worker: move |observer: QuietKit| ryo_language::TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: ryo_language::CellsService,
+            source: (),
+            diagnostics: (),
+            relations: ryo_language::ExpansionRoles {
+                elements: ryo_language::ElementReadsService,
+                decoded: ryo_language::DecodedService,
+                symbols: ryo_language::SymbolTableService,
+                names: ryo_language::NamesService,
+                builders: ryo_language::BuildersService,
+                expansion_marks: ryo_language::ExpansionMarksService,
+                shapes: ryo_language::ShapesService,
+                index: ryo_language::factory::new(observer).shapes(),
+            },
         },
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        &mut registrar,
-    )
-    .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
+    })
+    .registration();
+    let (reg_name, reg_kinds) =
+        ryo_rust::factory::new(QuietKit, selected, dictionaries, &mut registrar)
+            .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
     assert_eq!(
         reg_name.as_ref(),
         "rust",

@@ -1,6 +1,6 @@
 //! Read Rust scopes and stream their rows in syntax order.
 
-use super::interface::Scopes;
+use super::interface::ScopesServicePort;
 use super::types::Namelessness;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
@@ -34,16 +34,6 @@ fn enclosing_scope(tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language:
         .unwrap_or(FILE_OWNER)
 }
 
-/// The owner of the element at `at`: the function that encloses it, or the file.
-#[must_use = "discarding the returned value drops computed data"]
-fn owner(tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::NodeId {
-    ryo_language::Cells::node_id(
-        &ryo_language::CellsService,
-        tree.file,
-        enclosing_function(tree, at).unwrap_or(FILE_OWNER),
-    )
-}
-
 /// Whether the element at `at` is a `fn` that writes no name: what the parser makes of a broken one, which declares nothing.
 #[must_use = "discarding the returned value drops computed data"]
 fn is_nameless_function(tree: &Tree<'_>, at: ryo_language::Position) -> Namelessness {
@@ -54,11 +44,23 @@ fn is_nameless_function(tree: &Tree<'_>, at: ryo_language::Position) -> Nameless
     }
 }
 
-/// Stateless service implementing `Scopes`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ScopesService;
-
-impl Scopes for ScopesService {
+/// Resolve scopes and encode their owners with the worker's selected cells.
+#[derive(Clone, Debug)]
+pub(super) struct ScopesService<I, C> {
+    /// Selected worker recorder.
+    instruments: I,
+    /// Selected owner encoder.
+    cells: C,
+}
+impl<I: ryo_language::Instruments, C> ScopesService<I, C> {
+    /// Retain the caller's owner codec.
+    pub(super) const fn new(instruments: I, cells: C) -> Self {
+        Self { instruments, cells }
+    }
+}
+impl<I: ryo_language::Instruments, C: ryo_language::Cells> ScopesServicePort
+    for ScopesService<I, C>
+{
     #[cfg(test)]
     fn enclosing_function(
         &self,
@@ -77,7 +79,20 @@ impl Scopes for ScopesService {
     }
 
     fn owner(&self, tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::NodeId {
-        owner(tree, at)
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ScopesService.owner)
+            )
+            .into(),
+            || {
+                self.cells.node_id(
+                    tree.file,
+                    enclosing_function(tree, at).unwrap_or(FILE_OWNER),
+                )
+            },
+        )
     }
 
     fn is_nameless_function(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Namelessness {
@@ -118,7 +133,7 @@ impl<
     V: FileViewServicePort,
     E: ryo_language::ElementReads,
     C: ryo_language::Cells,
-    T: Scopes,
+    T: ScopesServicePort,
 > super::interface::WriteScopes for ScopeWriter<I, V, E, C, T>
 {
     fn scope_rows(&self, file: FileParts<'_>, rows: &mut impl Rows<ScopeRow>) {

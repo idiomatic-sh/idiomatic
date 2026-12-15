@@ -343,7 +343,7 @@ impl<
     E: ryo_language::ElementReads,
     C: ryo_language::Cells,
     T: Bindings,
-    S: crate::domain::scopes::interface::Scopes,
+    S: crate::domain::scopes::interface::ScopesServicePort,
 > super::interface::WriteBindings for BindingWriter<I, V, E, C, T, S>
 {
     fn parameter_rows(

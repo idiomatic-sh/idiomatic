@@ -9,7 +9,7 @@ pub(crate) fn new(
     view: impl FileViewServicePort + Send + Sync,
     elements: impl ryo_language::ElementReads + Send + Sync,
     cells: impl ryo_language::Cells + Send + Sync,
-    scopes: impl crate::domain::scopes::interface::Scopes + Send + Sync,
+    scopes: impl crate::domain::scopes::interface::ScopesServicePort + Send + Sync,
     references: impl crate::domain::references::interface::ReferencesServicePort + Send + Sync,
     names: impl ryo_language::Names + Send + Sync,
 ) -> impl ImportsServicePort + Send + Sync {

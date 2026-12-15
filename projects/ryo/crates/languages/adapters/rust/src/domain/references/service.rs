@@ -76,7 +76,7 @@ impl<
     E: ryo_language::ElementReads,
     C: ryo_language::Cells,
     T: ryo_language::Names,
-    S: crate::domain::scopes::interface::Scopes,
+    S: crate::domain::scopes::interface::ScopesServicePort,
 > ReferencesServicePort for ReferencesService<I, V, E, C, T, S>
 {
     fn segments(&self, tree: &Tree<'_>, path: Position) -> impl Iterator<Item = Symbol> {

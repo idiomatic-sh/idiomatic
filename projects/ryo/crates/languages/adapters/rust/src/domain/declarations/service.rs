@@ -396,7 +396,7 @@ impl<
     C: ryo_language::Cells,
     T: Declarations,
     P: ReferencesServicePort,
-    S: crate::domain::scopes::interface::Scopes,
+    S: crate::domain::scopes::interface::ScopesServicePort,
     R: RefinementsServicePort<Instruments = I>,
 > super::interface::WriteDeclarations for DeclarationWriter<I, V, E, C, T, S, R, P>
 {

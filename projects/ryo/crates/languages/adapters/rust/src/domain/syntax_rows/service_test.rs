@@ -156,7 +156,7 @@ fn subject(raw: Input) -> Value {
     let mut rows = Collect::default();
     let service = super::factory::new(
         QuietKit,
-        crate::factory::file_view(
+        crate::fixtures::contracts::file_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
             ryo_language::ElementReadsService,
@@ -179,7 +179,7 @@ fn succeeds() {
     use crate::fixtures::contract::QuietKit;
     check(&super::factory::new(
         QuietKit,
-        crate::factory::file_view(
+        crate::fixtures::contracts::file_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
             ryo_language::ElementReadsService,

@@ -58,7 +58,7 @@ fn subject(raw: Input) -> Value {
     };
     let service = super::factory::new(
         kit.clone(),
-        crate::factory::file_view(
+        crate::fixtures::contracts::file_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
             ElementReadsService,
@@ -107,7 +107,7 @@ fn subject(raw: Input) -> Value {
 fn succeeds() {
     check(&super::factory::new(
         QuietKit,
-        crate::factory::file_view(
+        crate::fixtures::contracts::file_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
             ElementReadsService,

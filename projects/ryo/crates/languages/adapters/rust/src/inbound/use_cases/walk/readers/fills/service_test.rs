@@ -4,6 +4,7 @@ use super::interface::FillsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::relations::collections::relations::fixtures::contract;
 use crate::fixtures::contract::QuietKit;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{AbsenceCause, Comment, Coverage, Relation};
 
 type Input = Relation;
@@ -55,18 +56,23 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    let readers = crate::factory::relation_readers(
+    let readers = crate::factory::build_readers(
         QuietKit,
-        crate::factory::file_view(
+        crate::fixtures::contracts::file_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
             ryo_language::ElementReadsService,
         ),
-        ryo_language::ElementReadsService,
-        ryo_language::CellsService,
-        crate::domain::scopes::service::ScopesService,
-        ryo_language::DecodedService,
-        crate::domain::refinements::factory::new(QuietKit),
+        crate::types::RustReaderInputs {
+            elements: ryo_language::ElementReadsService,
+            cells: ryo_language::CellsService,
+            scopes: crate::domain::scopes::factory::new(QuietKit, ryo_language::CellsService),
+            decoded: ryo_language::DecodedService,
+            refinements: crate::domain::refinements::factory::new(QuietKit),
+            names: ryo_language::NamesService,
+            index: ryo_language::factory::new(QuietKit).shapes(),
+            model: crate::domain::model::factory::new(QuietKit, ryo_language::ShapesService),
+        },
     );
     check(&super::factory::new(QuietKit, readers));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));

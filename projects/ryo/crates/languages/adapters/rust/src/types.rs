@@ -86,20 +86,30 @@ pub(crate) struct RustProjectInputs<
 /// Dispatch manifest readers for the Rust project model.
 pub(crate) struct RustManifests;
 
-/// The syntax adapter, its screening declarations and the decoder shared with numeric readers.
-pub(crate) struct RustSyntaxInputs<S, D> {
-    /// Parser bound to the worker.
-    pub(crate) syntax: S,
-    /// Source word coverage declared by the parser.
-    pub(crate) source_words: ryo_language::SourceWords,
-    /// Decode the properties written by this parser.
+/// Reader dependencies selected once for each Rust walk.
+pub(crate) struct RustReaderInputs<E, C, S, D, R, N, H, M> {
+    /// Read file elements.
+    pub(crate) elements: E,
+    /// Encode node ids.
+    pub(crate) cells: C,
+    /// Resolve lexical owners.
+    pub(crate) scopes: S,
+    /// Decode numeric tokens.
     pub(crate) decoded: D,
+    /// Read refined declaration spellings.
+    pub(crate) refinements: R,
+    /// Recover symbol names.
+    pub(crate) names: N,
+    /// Prepare expression classes.
+    pub(crate) index: H,
+    /// Read line offsets.
+    pub(crate) model: M,
 }
 
-/// Syntax lookup and language vocabulary selected for one Rust worker.
-pub(crate) struct RustLanguageInputs<Q, L> {
-    /// Interpret the columns yielded by the registered tree worker.
-    pub(crate) lookup: Q,
-    /// Resolve the vocabulary supplied by the language registration.
-    pub(crate) language: L,
+/// The selected Rust parser and the classifier for the same grammar.
+pub(crate) struct RustParser<S> {
+    /// Selected parser for this worker.
+    pub(crate) syntax: S,
+    /// Classify identifiers according to the selected parser.
+    pub(crate) source_words: ryo_language::SourceWords,
 }

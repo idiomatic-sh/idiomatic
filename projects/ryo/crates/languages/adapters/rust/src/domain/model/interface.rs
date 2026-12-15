@@ -3,13 +3,10 @@
 use super::types::ReadIndexes;
 
 /// Maintains per-file indexes while retaining buffer capacity.
-pub(crate) trait Model {
+pub(crate) trait ModelServicePort {
     /// Empties every index in `indexes` for the next file.
     fn clear(&self, indexes: &mut ReadIndexes);
-}
 
-/// Look up byte offsets of lines in the current file.
-pub(crate) trait ReadLines {
     /// Build the index once, treating CR, LF and CRLF as single line breaks.
     fn line_starts<'a>(
         &self,

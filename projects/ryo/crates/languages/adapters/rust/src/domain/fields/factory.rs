@@ -6,8 +6,8 @@ use crate::domain::labels::interface::LabelsServicePort;
 /// Use one worker's grammar and recorder for all its files.
 pub(crate) fn new<I>(
     instruments: I,
-    labels: impl LabelsServicePort<Instruments = I> + Send + Sync,
-) -> impl FieldsServicePort<Instruments = I> + Send + Sync
+    labels: impl LabelsServicePort<Instruments = I> + Clone + Send + Sync,
+) -> impl FieldsServicePort<Instruments = I> + Clone + Send + Sync
 where
     I: ryo_language::Instruments,
 {

@@ -24,23 +24,23 @@ impl ryo_language::walk::interface::LanguageServicePort for DeclineFiles {
 
 /// Keep the production walk's exact collaborators except for the source selection policy.
 pub(crate) fn declining_walk() -> impl WalkProviderServicePort {
-    crate::factory::build_worker(
+    crate::fixtures::contracts::build_worker(
         QuietKit,
-        crate::types::RustLanguageInputs {
+        crate::fixtures::contracts::RustLanguageInputs {
             lookup: ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
                 QuietKit,
             ))
             .clone(),
             language: DeclineFiles,
         },
-        crate::factory::file_view(
+        crate::fixtures::contracts::file_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
             ryo_language::ElementReadsService,
         ),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
-        crate::domain::scopes::service::ScopesService,
+        crate::domain::scopes::factory::new(QuietKit, ryo_language::CellsService),
         ryo_language::DecodedService,
     )
 }
@@ -94,24 +94,24 @@ pub(crate) fn failing_walk_with<I>(
 where
     I: Instruments,
 {
-    crate::factory::worker_with_syntax(
+    crate::fixtures::contracts::worker_with_syntax(
         instruments.clone(),
-        crate::types::RustLanguageInputs {
+        crate::fixtures::contracts::RustLanguageInputs {
             lookup: ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
                 instruments.clone(),
             ))
             .clone(),
             language: crate::domain::language::factory::new(instruments.clone()),
         },
-        crate::factory::file_view(
+        crate::fixtures::contracts::file_view(
             instruments.clone(),
             ryo_language::testing::dictionaries::factory::new(instruments),
             ryo_language::ElementReadsService,
         ),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
-        crate::domain::scopes::service::ScopesService,
-        crate::types::RustSyntaxInputs {
+        crate::domain::scopes::factory::new(QuietKit, ryo_language::CellsService),
+        crate::fixtures::contracts::RustSyntaxInputs {
             syntax: FailingSyntax,
             source_words: SourceWords::Undeclared,
             decoded: ryo_language::DecodedService,

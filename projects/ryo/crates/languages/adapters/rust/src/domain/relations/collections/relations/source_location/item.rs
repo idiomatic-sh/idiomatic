@@ -3,7 +3,7 @@
 
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
-use crate::domain::model::interface::ReadLines;
+use crate::domain::model::interface::ModelServicePort;
 use ryo_language::{
     ByteSpan, Cells, Dictionary, ElementReads, FillItem, Integer, Offset, Rows, SourceLocation,
     SourceLocationRow,
@@ -61,8 +61,13 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort, L: ReadLines, E: ElementReads, C: Cells>
-    FillItem for SourceLocationItem<I, V, L, E, C>
+impl<
+    I: ryo_language::Instruments,
+    V: FileViewServicePort,
+    L: ModelServicePort,
+    E: ElementReads,
+    C: Cells,
+> FillItem for SourceLocationItem<I, V, L, E, C>
 {
     type Instruments = I;
     type File<'a> = FileParts<'a>;

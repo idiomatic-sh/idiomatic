@@ -115,6 +115,7 @@ fn check(service: &impl FieldsServicePort<Instruments = QuietKit>) {
 }
 
 /// A selected grammar can change the emitted field without changing the walk.
+#[derive(Clone)]
 struct Renamed<L>(L);
 
 impl<L: LabelsServicePort> LabelsServicePort for Renamed<L> {

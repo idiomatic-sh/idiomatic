@@ -11,6 +11,7 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, Position};
 
 /// Bind the grammar and recorder once per worker.
+#[derive(Clone)]
 pub(super) struct FieldsService<I, L> {
     /// Worker recorder for the full pass.
     instruments: I,

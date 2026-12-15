@@ -1,35 +1,41 @@
 //! Implementation of `Model`: maintains reusable per-file indexes.
 
-use super::interface::Model;
+use super::interface::ModelServicePort;
 use super::types::ReadIndexes;
 use ryo_language::{ByteSlice, Offset, Shapes as _, ShapesService};
 
-/// Stateless service implementing `Model`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelService;
+impl ryo_language::walk::interface::WalkScratch for ReadIndexes {
+    fn reset_after_file(&mut self) {
+        ShapesService.clear_shapes(&mut self.shapes);
+        self.line_starts.clear();
+    }
+}
 
-impl Model for ModelService {
+/// Lazily build and clear the worker's reusable file indexes.
+#[derive(Clone, Debug)]
+pub(super) struct ModelService<I, S> {
+    /// Worker recorder.
+    instruments: I,
+    /// Reset the structural table on reuse.
+    shapes: S,
+}
+impl<I: ryo_language::Instruments, S> ModelService<I, S> {
+    /// Retain the caller's shape policy for each new file.
+    pub(super) const fn new(instruments: I, shapes: S) -> Self {
+        Self {
+            instruments,
+            shapes,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, S: ryo_language::Shapes> ModelServicePort
+    for ModelService<I, S>
+{
     fn clear(&self, indexes: &mut ReadIndexes) {
-        ShapesService.clear_shapes(&mut indexes.shapes);
+        self.shapes.clear_shapes(&mut indexes.shapes);
         indexes.line_starts.clear();
     }
-}
-
-/// Build a line index the first time source locations are requested.
-#[derive(Debug)]
-pub(crate) struct RustLineIndex<I> {
-    /// Recorder bound at worker construction.
-    instruments: I,
-}
-
-impl<I: ryo_language::Instruments> RustLineIndex<I> {
-    /// Bind this worker's recorder.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
-    }
-}
-
-impl<I: ryo_language::Instruments> super::interface::ReadLines for RustLineIndex<I> {
     fn line_starts<'a>(&self, source: ByteSlice<'_>, indexes: &'a mut ReadIndexes) -> &'a [Offset] {
         let starts = &mut indexes.line_starts;
         if starts.is_empty() {

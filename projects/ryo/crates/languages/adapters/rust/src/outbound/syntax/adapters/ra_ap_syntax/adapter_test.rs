@@ -89,7 +89,9 @@ fn recorded_tree<I>(source: &str, kit: I) -> (impl ryo_language::TreeRead, Parse
 where
     I: Instruments + Default,
 {
-    let (adapter, _) = super::factory::new(
+    let crate::types::RustParser {
+        syntax: adapter, ..
+    } = super::factory::new(
         OpaqueMacros(&OPAQUE_MACROS),
         kit,
         ryo_language::DecodedService,
@@ -328,7 +330,9 @@ fn check_numbers(decoded: impl ryo_language::Decoded + Send + Sync + 'static, fl
     use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
     use ryo_language::PropertyText;
 
-    let (adapter, _) = super::factory::new(OpaqueMacros(&OPAQUE_MACROS), QuietKit, decoded);
+    let crate::types::RustParser {
+        syntax: adapter, ..
+    } = super::factory::new(OpaqueMacros(&OPAQUE_MACROS), QuietKit, decoded);
     let (tree, _) = parsed(
         &adapter,
         QuietKit,
@@ -402,6 +406,6 @@ fn succeeds() {
         crate::fixtures::decode::RewrittenNumber::default(),
         "10.500",
     );
-    check(|opaque| super::factory::new(opaque, QuietKit, ryo_language::DecodedService).0);
+    check(|opaque| super::factory::new(opaque, QuietKit, ryo_language::DecodedService).syntax);
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

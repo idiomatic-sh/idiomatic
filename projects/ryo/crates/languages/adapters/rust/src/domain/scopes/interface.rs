@@ -5,7 +5,7 @@ use crate::domain::file_view::types::FileParts;
 use ryo_language::{Dictionary, FunctionRow, Rows, ScopeRow, Tree};
 
 /// Operations provided by the `scopes` domain concept.
-pub(crate) trait Scopes {
+pub(crate) trait ScopesServicePort {
     /// The nearest function that encloses the element at `at`, itself not counted.
     #[cfg(test)]
     fn enclosing_function(

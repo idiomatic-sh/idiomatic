@@ -50,7 +50,7 @@ fn subject(scenario: Scenario) -> &'static str {
                 .and_then(|at| {
                     super::factory::new(
                         crate::fixtures::contract::QuietKit,
-                        crate::factory::file_view(
+                        crate::fixtures::contracts::file_view(
                             crate::fixtures::contract::QuietKit,
                             ryo_language::testing::dictionaries::factory::new(
                                 crate::fixtures::contract::QuietKit,
@@ -59,7 +59,10 @@ fn subject(scenario: Scenario) -> &'static str {
                         ),
                         ElementReadsService,
                         ryo_language::CellsService,
-                        crate::domain::scopes::service::ScopesService,
+                        crate::domain::scopes::factory::new(
+                            crate::fixtures::contract::QuietKit,
+                            ryo_language::CellsService,
+                        ),
                         ryo_language::DecodedService,
                     )
                     .string_token(&tree, at)

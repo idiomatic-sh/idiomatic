@@ -122,25 +122,7 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
                 "other"
             })
         }
-        Scenario::Registered => {
-            let mut registrar = CaptureRegistrar {
-                trees: ryo_language::testing::trees::factory::new(QuietKit),
-            };
-            let name = crate::factory::new(
-                QuietKit,
-                ryo_language::ProjectDependencies {
-                    files: ryo_language::factory::new(QuietKit).files(),
-                    context: ryo_language::factory::new(QuietKit).context(),
-                },
-                ryo_language::testing::dictionaries::factory::new(QuietKit),
-                &mut registrar,
-            )?;
-            Ok(if name.as_ref() == "rust" {
-                "rust"
-            } else {
-                "other"
-            })
-        }
+        Scenario::Registered => registered(),
         Scenario::Points => {
             let exact = <&str>::from(PointName::from(RustPoint::WalkSyntax)) == "rust.walk.syntax"
                 && <&str>::from(PointName::from(RustPoint::WalkFinished)) == "rust.walk.finished"
@@ -196,4 +178,46 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+}
+
+/// Register through a typed custom policy.
+fn registered() -> Result<&'static str, FixedNamesError> {
+    let mut registrar = CaptureRegistrar {
+        trees: ryo_language::testing::trees::factory::new(QuietKit),
+    };
+    let dependencies = || ryo_language::ProjectDependencies {
+        files: ryo_language::factory::new(QuietKit).files(),
+        context: ryo_language::factory::new(QuietKit).context(),
+    };
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
+    let words = dictionaries.clone();
+    let lookup = ryo_language::FileTrees::lookup(&registrar.trees).clone();
+    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+        instruments: QuietKit,
+        project: dependencies,
+        worker: move |observer: QuietKit| ryo_language::TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: ryo_language::CellsService,
+            source: (),
+            diagnostics: (),
+            relations: ryo_language::ExpansionRoles {
+                elements: ryo_language::ElementReadsService,
+                decoded: ryo_language::DecodedService,
+                symbols: ryo_language::SymbolTableService,
+                names: ryo_language::NamesService,
+                builders: ryo_language::BuildersService,
+                expansion_marks: ryo_language::ExpansionMarksService,
+                shapes: ryo_language::ShapesService,
+                index: ryo_language::factory::new(observer).shapes(),
+            },
+        },
+    })
+    .registration();
+    let name = crate::factory::new(QuietKit, selected, dictionaries, &mut registrar)?;
+    Ok(if name.as_ref() == "rust" {
+        "rust"
+    } else {
+        "other"
+    })
 }

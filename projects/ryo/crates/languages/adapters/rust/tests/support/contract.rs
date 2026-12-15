@@ -617,19 +617,42 @@ pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection, ryo_language::Fi
 where
     I: Instruments,
 {
-    let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::factory::new(kit.clone()).files(),
-        context: ryo_language::factory::new(kit.clone()).context(),
+    let project_kit = kit.clone();
+    let dependencies = move || ryo_language::ProjectDependencies {
+        files: ryo_language::factory::new(project_kit.clone()).files(),
+        context: ryo_language::factory::new(project_kit.clone()).context(),
     };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
+    let trees = ryo_language::testing::trees::factory::new(kit.clone());
+    let words = dictionaries.clone();
+    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
+    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+        instruments: kit.clone(),
+        project: dependencies,
+        worker: move |observer: I| ryo_language::TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: CellsService,
+            source: (),
+            diagnostics: (),
+            relations: ryo_language::ExpansionRoles {
+                elements: ryo_language::ElementReadsService,
+                decoded: ryo_language::DecodedService,
+                symbols: SymbolTableService,
+                names: ryo_language::NamesService,
+                builders: ryo_language::BuildersService,
+                expansion_marks: ryo_language::ExpansionMarksService,
+                shapes: ryo_language::ShapesService,
+                index: ryo_language::factory::new(observer).shapes(),
+            },
+        },
+    })
+    .registration();
     ryo_rust::factory::new(
-        kit.clone(),
-        dependencies,
+        kit,
+        selected,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(
-            SymbolTableService,
-            ryo_language::testing::trees::factory::new(kit),
-        ),
+        &mut ryo_language::OrdinaryRegistration(SymbolTableService, trees),
     )
 }
 

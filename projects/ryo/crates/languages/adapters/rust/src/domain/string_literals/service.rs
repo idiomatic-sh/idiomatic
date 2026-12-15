@@ -54,7 +54,7 @@ impl<
     V: FileViewServicePort,
     E: ryo_language::ElementReads,
     C: ryo_language::Cells,
-    S: crate::domain::scopes::interface::Scopes,
+    S: crate::domain::scopes::interface::ScopesServicePort,
     D: Decoded,
 > StringLiteralsServicePort for StringLiteralsService<I, V, E, C, S, D>
 {

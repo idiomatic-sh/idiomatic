@@ -91,7 +91,7 @@ fn succeeds() {
     early_drop();
     let service = super::factory::new(
         QuietKit,
-        crate::factory::file_view(
+        crate::fixtures::contracts::file_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
             ryo_language::ElementReadsService,
@@ -99,7 +99,7 @@ fn succeeds() {
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
         ryo_language::NamesService,
-        crate::domain::scopes::service::ScopesService,
+        crate::domain::scopes::factory::new(QuietKit, ryo_language::CellsService),
     );
     check(&service);
     run(CASES, Word::Succeeds, |input| subject(&service, input));
@@ -369,7 +369,7 @@ fn early_drop() {
     };
     let service = super::factory::new(
         kit.clone(),
-        crate::factory::file_view(
+        crate::fixtures::contracts::file_view(
             kit.clone(),
             ryo_language::testing::dictionaries::factory::new(kit.clone()),
             ElementReadsService,
@@ -377,7 +377,7 @@ fn early_drop() {
         ElementReadsService,
         ryo_language::CellsService,
         ryo_language::NamesService,
-        crate::domain::scopes::service::ScopesService,
+        crate::domain::scopes::factory::new(QuietKit, ryo_language::CellsService),
     );
     let (elements, mut symbols, source) = table_of(&crate::scripted_tree!(SourceFile {
         Path { PathSegment { NameRef { Ident("one") } } }, Path { PathSegment { NameRef { Ident("two") } } }

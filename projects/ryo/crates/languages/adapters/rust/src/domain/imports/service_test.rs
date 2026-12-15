@@ -69,17 +69,20 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn succeeds() {
     let service = super::factory::new(
         crate::fixtures::contract::QuietKit,
-        crate::factory::file_view(
+        crate::fixtures::contracts::file_view(
             crate::fixtures::contract::QuietKit,
             ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
             ryo_language::ElementReadsService,
         ),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
-        crate::domain::scopes::service::ScopesService,
+        crate::domain::scopes::factory::new(
+            crate::fixtures::contract::QuietKit,
+            ryo_language::CellsService,
+        ),
         crate::domain::references::factory::new(
             crate::fixtures::contract::QuietKit,
-            crate::factory::file_view(
+            crate::fixtures::contracts::file_view(
                 crate::fixtures::contract::QuietKit,
                 ryo_language::testing::dictionaries::factory::new(
                     crate::fixtures::contract::QuietKit,
@@ -89,7 +92,10 @@ fn succeeds() {
             ryo_language::ElementReadsService,
             ryo_language::CellsService,
             ryo_language::NamesService,
-            crate::domain::scopes::service::ScopesService,
+            crate::domain::scopes::factory::new(
+                crate::fixtures::contract::QuietKit,
+                ryo_language::CellsService,
+            ),
         ),
         ryo_language::NamesService,
     );

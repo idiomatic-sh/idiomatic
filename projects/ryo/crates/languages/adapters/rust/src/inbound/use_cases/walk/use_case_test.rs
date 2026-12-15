@@ -494,17 +494,29 @@ impl<V: FileViewServicePort> FileViewServicePort for ObservedView<V> {
 #[derive(Clone, Copy)]
 struct WithoutFunctionNames;
 
-impl crate::domain::scopes::interface::Scopes for WithoutFunctionNames {
+impl crate::domain::scopes::interface::ScopesServicePort for WithoutFunctionNames {
     fn enclosing_function(&self, tree: &ryo_language::Tree<'_>, at: Position) -> Option<Position> {
-        crate::domain::scopes::service::ScopesService.enclosing_function(tree, at)
+        crate::domain::scopes::factory::new(
+            crate::fixtures::contract::QuietKit,
+            ryo_language::CellsService,
+        )
+        .enclosing_function(tree, at)
     }
 
     fn enclosing_scope(&self, tree: &ryo_language::Tree<'_>, at: Position) -> Position {
-        crate::domain::scopes::service::ScopesService.enclosing_scope(tree, at)
+        crate::domain::scopes::factory::new(
+            crate::fixtures::contract::QuietKit,
+            ryo_language::CellsService,
+        )
+        .enclosing_scope(tree, at)
     }
 
     fn owner(&self, tree: &ryo_language::Tree<'_>, at: Position) -> ryo_language::NodeId {
-        crate::domain::scopes::service::ScopesService.owner(tree, at)
+        crate::domain::scopes::factory::new(
+            crate::fixtures::contract::QuietKit,
+            ryo_language::CellsService,
+        )
+        .owner(tree, at)
     }
 
     fn is_nameless_function(
@@ -530,14 +542,14 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
     let trees = ryo_language::testing::trees::factory::new(QuietKit);
 
     let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
-    let selected = ObservedView::from(crate::factory::file_view(
+    let selected = ObservedView::from(crate::fixtures::contracts::file_view(
         QuietKit,
         dictionaries,
         ryo_language::ElementReadsService,
     ));
-    let worker = crate::factory::build_worker(
+    let worker = crate::fixtures::contracts::build_worker(
         QuietKit,
-        crate::types::RustLanguageInputs {
+        crate::fixtures::contracts::RustLanguageInputs {
             lookup: trees.lookup().clone(),
             language: crate::domain::language::factory::new(QuietKit),
         },
@@ -905,14 +917,14 @@ fn check_path_readers() {
         point: Some("ryo_rust::domain::references::service::ReferenceWriter.reference_rows".into()),
         ..CountingKit::default()
     };
-    let selected = ObservedView::from(crate::factory::file_view(
+    let selected = ObservedView::from(crate::fixtures::contracts::file_view(
         kit.clone(),
         ryo_language::testing::dictionaries::factory::new(kit.clone()),
         ryo_language::ElementReadsService,
     ));
-    let worker = crate::factory::build_worker(
+    let worker = crate::fixtures::contracts::build_worker(
         kit.clone(),
-        crate::types::RustLanguageInputs {
+        crate::fixtures::contracts::RustLanguageInputs {
             lookup: ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
                 kit.clone(),
             ))
@@ -922,7 +934,7 @@ fn check_path_readers() {
         selected.clone(),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
-        crate::domain::scopes::service::ScopesService,
+        crate::domain::scopes::factory::new(kit.clone(), ryo_language::CellsService),
         ryo_language::DecodedService,
     );
     let source = include_str!("../../../../tests/fixtures/relations/reference/input.rs");
@@ -986,23 +998,23 @@ fn check_numeric_decoder() {
     use ryo_language::NumericLiteral;
 
     let decoder = RewrittenNumber::default();
-    let worker = crate::factory::build_worker(
+    let worker = crate::fixtures::contracts::build_worker(
         QuietKit,
-        crate::types::RustLanguageInputs {
+        crate::fixtures::contracts::RustLanguageInputs {
             lookup: ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
                 QuietKit,
             ))
             .clone(),
             language: crate::domain::language::factory::new(QuietKit),
         },
-        crate::factory::file_view(
+        crate::fixtures::contracts::file_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
             ryo_language::ElementReadsService,
         ),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
-        crate::domain::scopes::service::ScopesService,
+        crate::domain::scopes::factory::new(QuietKit, ryo_language::CellsService),
         decoder.clone(),
     );
     let source = "fn f(){let n=(0xff_u16,1_0.5f64);}";

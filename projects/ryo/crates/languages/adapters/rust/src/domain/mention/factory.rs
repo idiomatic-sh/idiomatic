@@ -2,7 +2,7 @@
 
 use super::interface::MentionServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::scopes::interface::Scopes;
+use crate::domain::scopes::interface::ScopesServicePort;
 use ryo_language::{Cells, ElementReads, Instruments};
 
 /// Use the same file view, scope and cell contracts as the rest of the worker.
@@ -11,7 +11,7 @@ pub(crate) fn new(
     view: impl FileViewServicePort + Send + Sync,
     elements: impl ElementReads + Send + Sync,
     cells: impl Cells + Send + Sync,
-    scopes: impl Scopes + Send + Sync,
+    scopes: impl ScopesServicePort + Send + Sync,
 ) -> impl MentionServicePort + Send + Sync {
     super::service::MentionService::new(view, elements, cells, scopes, instruments)
 }
