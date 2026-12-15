@@ -3,6 +3,8 @@
 mod locate;
 #[path = "numbering/allocations.rs"]
 mod numbering;
+#[path = "tree_lookup/allocations.rs"]
+mod tree_lookup;
 #[path = "tree_read/allocations.rs"]
 mod tree_read;
 #[path = "tree_text/allocations.rs"]

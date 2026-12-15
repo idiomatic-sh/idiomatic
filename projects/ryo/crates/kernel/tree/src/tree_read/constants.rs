@@ -25,3 +25,6 @@ pub(crate) const SOFT_CAP_SPARSE: usize = 1_024;
 pub(crate) const SOFT_CAP_FIELD_BUCKET: usize = 4_096;
 /// Stable identifier for the creation of a fresh tree.
 pub(super) const EMPTY: &[u8; 16] = b"tree.trees.empty";
+
+/// Charge only the first request for a file’s root list.
+pub(super) const ATTACHED_ROOTS: &[u8; 24] = b"tree.read.attached_roots";

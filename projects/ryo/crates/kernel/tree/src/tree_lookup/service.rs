@@ -41,7 +41,10 @@ enum Boundary {
     End,
 }
 
-impl<I, L, N, T> TreeLookupService<I, L, N, T> {
+impl<I, L, N, T> TreeLookupService<I, L, N, T>
+where
+    I: Instruments,
+{
     /// Bind each query capability once for the worker.
     pub(super) fn new(instruments: I, indexes: L, numbering: N, text: T) -> Self {
         Self {
@@ -54,7 +57,6 @@ impl<I, L, N, T> TreeLookupService<I, L, N, T> {
     /// Build a previously unrequested offset index, reusing this tree's spare capacity.
     fn offset_index(&self, columns: &FileColumns, side: Boundary) -> ColumnIndex
     where
-        I: Instruments,
         L: RowLookupServicePort,
     {
         let build = || {
