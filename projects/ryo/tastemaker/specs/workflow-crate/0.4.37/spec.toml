@@ -2,7 +2,7 @@ description = "A Ryo workflow exposes inbound use cases and construction through
 why = "A use case owns its request, result and errors. The CLI or SDK selects settings and instruments. Domain, application and outbound details stay private when implementations change."
 specs = [
   { spec = "idiomatic.arch/pipeline@0.1.0", include = ["src/inbound/use_cases/{use-case}"], description = "Check lifecycle runners and their expectations in every workflow use case." },
-  { spec = "idiomatic.ryo/injected-components@0.2.20", include = ["."], params = { declarations = [], proofs = [] }, description = "Apply dependency inversion (DIP) through service traits and dependency injection (DI) through constructors. The factory wires the selected inputs." },
+  { spec = "idiomatic.ryo/injected-components@0.2.21", include = ["."], params = { declarations = [], proofs = [] }, description = "Apply dependency inversion (DIP) through service traits and dependency injection (DI) through constructors. The factory wires the selected inputs." },
   { spec = "idiomatic.arch/rust-crate@0.2.5", include = ["."], description = "Zero-mirror Cargo manifest, README, lib root, and standard test/bench layout." },
   { spec = "idiomatic.arch/nu-hex@0.7.19", include = ["."], params = { adapter-packages = [], domain-libraries = [] }, description = "Hexagonal inbound/application/domain/outbound architecture." },
   { spec = "idiomatic.ryo/hex-replays@0.1.0", include = ["."], description = "Component replay coverage for concrete services and adapters." },

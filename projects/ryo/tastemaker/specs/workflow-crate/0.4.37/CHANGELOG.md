@@ -1,3 +1,7 @@
+## 0.4.37
+
+Check the result of a consuming method after an independently verified state transition.
+
 ## 0.4.36
 
 Use crate-visible outbound contracts behind the public factory and inbound use cases. Refer to the inbound data types directly in shared tests. Keep the application namespace and its contracts internal. Scope the test runner to its crate.

@@ -1,3 +1,7 @@
+## 0.1.14
+
+Check the result of a consuming method after an independently verified state transition.
+
 ## 0.1.13
 
 Check owned factory outcomes and receiver transitions. Resolve forwarded operations only through declared worker and implementation paths in scope.

@@ -1,3 +1,7 @@
+## 0.1.24
+
+Check the result of a consuming method after an independently verified state transition.
+
 ## 0.1.23
 
 Use the Rust crate release with a crate-visible test runner. Preserve the flat domain test layout.

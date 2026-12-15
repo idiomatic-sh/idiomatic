@@ -1220,7 +1220,7 @@ let issued-roles = select i.path as path,i.file as file,i.id as checker,i.produc
 let bounded-writers = select r.path as path,r.file as file,r.checker as checker,r.producer as producer,r.operation as operation,r.definition as definition,r.writer as writer,r.bound as bound,r.target as target from issued-roles as r join assoc-targets as a on r.path=a.path and r.target=a.target and r.port=a.port and r.member=a.member;
 let issued-ports = select b.path as path,b.file as file,b.checker as checker,b.producer as producer,b.operation as operation,b.definition as definition,b.writer as writer,b.bound as bound,b.target as target from bounded-writers as b join imports as i on b.file=i.file and b.target=i.target;
 let issued-operations = select i.path as path,i.file as file,i.producer as producer,i.definition as definition,o.id as id,o.operation as method,i.target as target from issued-ports as i join operations as o on i.path=o.path and i.writer=o.service and i.bound=o.port;
-let writer-signatures = select o.path as path,o.id as id,e.id as child,e.kind as kind from issued-operations as o join edges as e on o.id=e.parent;
+let writer-signatures = select o.path as path,o.id as id,e.id as child,e.kind as kind from operations as o join edges as e on o.id=e.parent;
 let issued-params = select w.path as path,w.id as id,s.id as param from writer-signatures as w join edges as s on w.child=s.parent where w.kind="param-list" and s.kind="self-param";
 let writer-receiver-tokens = select p.path as path,p.id as id,p.param as param,e.child as child from issued-params as p join "syntax-child" as e on p.param=e.parent;
 let issued-references = select w.path as path,w.id as id,w.param as param from writer-receiver-tokens as w join tree as t on w.child=t.id where t.text="&";
@@ -1348,7 +1348,28 @@ let verified-terminals = select terminal as id,file from verified-actions;
 let verified-producers = select producer as id,file from verified-actions;
 let verified-writers = union(left=verified-commands,right=verified-terminals);
 let issued-proof = union(left=verified-writers,right=verified-producers);
-let single-proof = union(left=individual-proof,right=issued-proof);
+let transition-lines = select c.checker as checker,c.site as site,c.later as later,p.id as expr from checked-effects as c join placed as p on c.checker=p.checker and c.action=p.pos;
+let checker-actions = select owner as checker,id from checked where glob_any(kind,"{call-expr,method-call-expr,block-expr,if-expr,while-expr,loop-expr,for-expr}");
+let other-statements = select l.site as site,l.expr as expr from transition-lines as l join checker-actions as a on l.checker=a.checker where l.expr!=a.id;
+let only-statement = antijoin(left=transition-lines,right=other-statements,left-on=["site","expr"],right-on=["site","expr"]);
+let one-receiver = select id as checker from subject-counts where n=1;
+let transitions-with-input = select expr as id from only-statement;
+let nested-actions = select id from nodes where glob_any(kind,"{call-expr,method-call-expr,macro-expr,block-expr,if-expr,match-expr,loop-expr,for-expr,while-expr,closure-expr,bin-expr}");
+let complex-actions = axis(from=transitions-with-input,relation="syntax-child",direction=descendant,domain=nested-actions);
+let direct-statements = antijoin(left=only-statement,right=complex-actions,left-on=["expr"],right-on=["id"]);
+let direct-actions = select c.checker as checker,c.site as site,c.later as later from direct-statements as c join one-receiver as r on c.checker=r.checker;
+let proven-commands = select m.checker as checker,m.path as path,m.service as service,m.file as file from measured-mutations as m join paired-changes as p on m.command=p.command and m.file=p.file;
+let completed-commands = select c.checker as checker,c.path as path,c.service as service,c.file as file,a.later as later from proven-commands as c join direct-actions as a on c.checker=a.checker;
+let terminal-results = select s.checker as checker,s.site as site,s.reader as method,l.pos as pos from independent-results as s join site-lines as l on s.site=l.site;
+let no-arg-terminal = antijoin(left=terminal-results,right=arguments-of-read,left-on=["site"],right-on=["site"]);
+let publications = select m.checker as checker,m.path as path,m.service as service,m.file as file,r.method as method from completed-commands as m join no-arg-terminal as r on m.checker=r.checker where m.later<r.pos;
+let bound-publications = select m.path as path,m.service as service,m.file as file,m.method as method,g.port as port from publications as m join generic as g on m.checker=g.id;
+let published-methods = select o.id as id,p.file as file from bound-publications as p join operations as o on p.path=o.path and p.service=o.service and p.port=o.port and p.method=o.operation;
+let value-publications = select p.id as id,p.file as file from published-methods as p join valued as v on p.id=v.id;
+let infallible-publications = antijoin(left=value-publications,right=fallible,left-on=["id"],right-on=["id"]);
+let owned-terminal-methods = select p.id as id,p.file as file from infallible-publications as p join consuming-operations as c on p.id=c.id;
+let owned-proof = union(left=individual-proof,right=owned-terminal-methods);
+let single-proof = union(left=owned-proof,right=issued-proof);
 let proven = union(left=single-proof,right=paired-proof);
 let coverage = select o.path as path,o.port as port,o.id as id,p.file as file from operations as o join proven as p on o.id=p.id;
 let needed = group-count(from=operations,keys=["path","port"],count="total",distinct="id");
@@ -7271,3 +7292,332 @@ fn check(mut worker: impl super::interface::ReadServicePort) {
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-checked-command-before-return"
+scenario = "A single command proven by an observed state transition leaves an independent direct publication assertion valid."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Writer {
+    fn pending(&self) -> u8 { self.value }
+}
+impl WriteServicePort for Writer {
+    fn submit(&mut self, value: u8) { self.value = value; }
+    fn finish(self) -> u8 { self.value }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn publishes() { check(super::factory::new(kit)); }
+fn check(mut writer: impl super::interface::ReadServicePort + WriteServicePort) {
+    let expected = 7;
+    assert_eq!(writer.pending(), 0);
+    assert_ne!(writer.pending(), expected);
+    writer.submit(7);
+    assert_eq!(writer.pending(), expected);
+    assert_eq!(writer.finish(), expected);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "owned-terminal-extra"
+scenario = "An additional command makes the publication ambiguous."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Writer {
+    fn pending(&self) -> u8 { self.value }
+}
+impl WriteServicePort for Writer {
+    fn submit(&mut self, value: u8) { self.value = value; }
+    fn finish(self) -> u8 { self.value }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn publishes() { check(super::factory::new(kit)); }
+fn check(mut writer: impl super::interface::ReadServicePort + WriteServicePort) {
+    let expected = 7;
+    assert_eq!(writer.pending(), 0);
+    assert_ne!(writer.pending(), expected);
+    writer.submit(7);
+    assert_eq!(writer.pending(), expected);
+    writer.submit(7);
+    assert_eq!(writer.finish(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-terminal-helper"
+scenario = "A helper cannot change the subject between observation and publication."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Writer {
+    fn pending(&self) -> u8 { self.value }
+}
+impl WriteServicePort for Writer {
+    fn submit(&mut self, value: u8) { self.value = value; }
+    fn finish(self) -> u8 { self.value }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn publishes() { check(super::factory::new(kit)); }
+fn check(mut writer: impl super::interface::ReadServicePort + WriteServicePort) {
+    let expected = 7;
+    assert_eq!(writer.pending(), 0);
+    assert_ne!(writer.pending(), expected);
+    writer.submit(7);
+    assert_eq!(writer.pending(), expected);
+    alter(&mut writer);
+    assert_eq!(writer.finish(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-terminal-unobserved"
+scenario = "A write without a before probe cannot establish publication."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Writer {
+    fn pending(&self) -> u8 { self.value }
+}
+impl WriteServicePort for Writer {
+    fn submit(&mut self, value: u8) { self.value = value; }
+    fn finish(self) -> u8 { self.value }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn publishes() { check(super::factory::new(kit)); }
+fn check(mut writer: impl super::interface::ReadServicePort + WriteServicePort) {
+    let expected = 7;
+    assert_eq!(writer.pending(), 0);
+    writer.submit(7);
+    assert_eq!(writer.pending(), expected);
+    assert_eq!(writer.finish(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-terminal-changed"
+scenario = "A changed expectation cannot certify publication."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Writer {
+    fn pending(&self) -> u8 { self.value }
+}
+impl WriteServicePort for Writer {
+    fn submit(&mut self, value: u8) { self.value = value; }
+    fn finish(self) -> u8 { self.value }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn publishes() { check(super::factory::new(kit)); }
+fn check(mut writer: impl super::interface::ReadServicePort + WriteServicePort) {
+    let mut expected = 7;
+    assert_eq!(writer.pending(), 0);
+    assert_ne!(writer.pending(), expected);
+    writer.submit(7);
+    assert_eq!(writer.pending(), expected);
+    expected = 8;
+    assert_eq!(writer.finish(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-terminal-circular"
+scenario = "Reading the expectation from the same subject proves no independent answer."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Writer {
+    fn pending(&self) -> u8 { self.value }
+}
+impl WriteServicePort for Writer {
+    fn submit(&mut self, value: u8) { self.value = value; }
+    fn finish(self) -> u8 { self.value }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn publishes() { check(super::factory::new(kit)); }
+fn check(mut writer: impl super::interface::ReadServicePort + WriteServicePort) {
+    let expected = 7;
+    assert_eq!(writer.pending(), 0);
+    assert_ne!(writer.pending(), expected);
+    writer.submit(7);
+    assert_eq!(writer.pending(), expected);
+    let actual = writer.pending();
+    assert_eq!(writer.finish(), actual);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-terminal-borrow"
+scenario = "An unrelated ordinary getter cannot claim a consuming publication."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Writer {
+    fn pending(&self) -> u8 { self.value }
+}
+impl WriteServicePort for Writer {
+    fn submit(&mut self, value: u8) { self.value = value; }
+    fn finish(&self) -> u8 { self.value }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn publishes() { check(super::factory::new(kit)); }
+fn check(mut writer: impl super::interface::ReadServicePort + WriteServicePort) {
+    let expected = 7;
+    assert_eq!(writer.pending(), 0);
+    assert_ne!(writer.pending(), expected);
+    writer.submit(7);
+    assert_eq!(writer.pending(), expected);
+    assert_eq!(writer.finish(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-terminal-other"
+scenario = "A second writer cannot establish the checked subject’s result."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Writer {
+    fn pending(&self) -> u8 { self.value }
+}
+impl WriteServicePort for Writer {
+    fn submit(&mut self, value: u8) { self.value = value; }
+    fn finish(self) -> u8 { self.value }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn publishes() { check(super::factory::new(kit)); }
+fn check(mut writer: impl super::interface::ReadServicePort + WriteServicePort) {
+    let expected = 7;
+    assert_eq!(writer.pending(), 0);
+    assert_ne!(writer.pending(), expected);
+    writer.submit(7);
+    assert_eq!(writer.pending(), expected);
+    assert_eq!(other.finish(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-terminal-inverted"
+scenario = "Publication must follow the submitted value."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Writer {
+    fn pending(&self) -> u8 { self.value }
+}
+impl WriteServicePort for Writer {
+    fn submit(&mut self, value: u8) { self.value = value; }
+    fn finish(self) -> u8 { self.value }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn publishes() { check(super::factory::new(kit)); }
+fn check(mut writer: impl super::interface::ReadServicePort + WriteServicePort) {
+    let expected = 7;
+    assert_eq!(writer.finish(), expected);
+    assert_eq!(writer.pending(), 0);
+    assert_ne!(writer.pending(), expected);
+    writer.submit(7);
+    assert_eq!(writer.pending(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-terminal-fallible"
+scenario = "One result cannot prove both outcomes of a fallible publication."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Writer {
+    fn pending(&self) -> u8 { self.value }
+}
+impl WriteServicePort for Writer {
+    fn submit(&mut self, value: u8) { self.value = value; }
+    fn finish(self) -> Result<u8, Error> { Ok(self.value) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn publishes() { check(super::factory::new(kit)); }
+fn check(mut writer: impl super::interface::ReadServicePort + WriteServicePort) {
+    let expected = 7;
+    assert_eq!(writer.pending(), 0);
+    assert_ne!(writer.pending(), expected);
+    writer.submit(7);
+    assert_eq!(writer.pending(), expected);
+    let result = Ok(7);
+    assert_eq!(writer.finish(), result);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-terminal-combined"
+scenario = "One contract may own the entire sequence."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Writer {
+    fn pending(&self) -> u8 { self.value }
+
+    fn submit(&mut self, value: u8) { self.value = value; }
+    fn finish(self) -> u8 { self.value }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn publishes() { check(super::factory::new(kit)); }
+fn check(mut writer: impl super::interface::ReadServicePort) {
+    let expected = 7;
+    assert_eq!(writer.pending(), 0);
+    assert_ne!(writer.pending(), expected);
+    writer.submit(7);
+    assert_eq!(writer.pending(), expected);
+    assert_eq!(writer.finish(), expected);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "owned-terminal-obscured"
+scenario = "A nested write must not count as an isolated transition."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Writer {
+    fn pending(&self) -> u8 { self.value }
+}
+impl WriteServicePort for Writer {
+    fn submit(&mut self, value: u8) { self.value = value; }
+    fn finish(self) -> u8 { self.value }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn publishes() { check(super::factory::new(kit)); }
+fn check(mut writer: impl super::interface::ReadServicePort + WriteServicePort) {
+    let expected = 7;
+    assert_eq!(writer.pending(), 0);
+    assert_ne!(writer.pending(), expected);
+    writer.submit(other.change());
+    assert_eq!(writer.pending(), expected);
+    assert_eq!(writer.finish(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-terminal-changed-subject"
+scenario = "A replacement instance cannot publish another writer’s change."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Writer {
+    fn pending(&self) -> u8 { self.value }
+}
+impl WriteServicePort for Writer {
+    fn submit(&mut self, value: u8) { self.value = value; }
+    fn finish(self) -> u8 { self.value }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn publishes() { check(super::factory::new(kit)); }
+fn check(mut writer: impl super::interface::ReadServicePort + WriteServicePort) {
+    let expected = 7;
+    assert_eq!(writer.pending(), 0);
+    assert_ne!(writer.pending(), expected);
+    writer.submit(7);
+    assert_eq!(writer.pending(), expected);
+    writer = other;
+    assert_eq!(writer.finish(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]

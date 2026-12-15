@@ -34,17 +34,15 @@ fn check(
             column: Half::from(4_u32),
         },
     }];
+    let location = AnswerLocation {
+        line: Half::from(3_u32),
+        column: Half::from(4_u32),
+    };
     let expected = entries.as_slice();
     let empty: &[LocatedAnswer] = &[];
     assert_eq!(writer.pending(), empty);
     assert_ne!(writer.pending(), expected);
-    writer.answer(
-        words,
-        AnswerLocation {
-            line: Half::from(3_u32),
-            column: Half::from(4_u32),
-        },
-    );
+    writer.answer(words, location);
     assert_eq!(writer.pending(), expected);
     assert_eq!(writer.pending()[0].words.as_ptr(), ptr);
     let published = (test_shape(&[("id", CellKind::Number)]), Box::from(entries));
