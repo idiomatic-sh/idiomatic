@@ -48,7 +48,7 @@ fn require_parent() -> OperatorCall {
 }
 
 /// Fixed output used to check that the unary stage retains numeric literals.
-pub(super) fn marker() -> ExtendArguments {
+fn marker() -> ExtendArguments {
     ExtendArguments {
         from: 0.into(),
         values: vec![ExtendedValue {

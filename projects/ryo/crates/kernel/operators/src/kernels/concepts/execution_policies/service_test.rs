@@ -15,8 +15,8 @@ use crate::operator_catalog::types::OperatorName;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
-use crate::test_tables::Store;
-use crate::{builder, test_operations, test_worker};
+use crate::test_tables::{Store, TestTable};
+use crate::{builder, test_operations};
 use instrumentation::Off;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -46,20 +46,23 @@ impl NativeKeyedServicePort for EmptyNative {
 
 #[test]
 fn injected_native_probe_can_short_circuit_a_nonempty_select() {
-    let mut baseline = test_operations::workload(OperatorName::Select, 3, Off).unwrap();
-    assert!(matches!(
-        test_worker::execute(&mut baseline).unwrap(),
-        NodeTable::Materialized(_)
-    ));
-    let mut work = test_operations::workload(OperatorName::Select, 3, Off).unwrap();
+    let baseline = select_using(crate::run::concepts::native_keyed::factory::new(Off));
+    assert!(matches!(baseline, NodeTable::Materialized(_)));
     let calls = Arc::new(AtomicUsize::default());
+    let replacement = select_using(EmptyNative(Arc::clone(&calls)));
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert!(matches!(replacement, NodeTable::Empty));
+}
+
+fn select_using(native: impl NativeKeyedServicePort + Clone + Send + Sync) -> NodeTable<TestTable> {
+    let mut work = test_operations::workload(OperatorName::Select, 3, Off).unwrap();
     let policies = super::factory::new(
         crate::run::concepts::evaluate::factory::new(Off),
         crate::run::concepts::inputs::factory::new(
             Off,
             crate::run::concepts::native_tables::factory::new(Off),
         ),
-        EmptyNative(Arc::clone(&calls)),
+        native,
         crate::kernels::concepts::select_order::factory::new(Off),
     );
     let kernels = crate::kernels::factory::new(
@@ -89,7 +92,7 @@ fn injected_native_probe_can_short_circuit_a_nonempty_select() {
     driver
         .run(&work.plan, work.node, &mut work.input, &mut work.context)
         .unwrap();
-    assert_eq!(calls.load(Ordering::Relaxed), 1);
-    assert!(matches!(driver.table(work.node), NodeTable::Empty));
+    let result = driver.table(work.node);
     driver.ended();
+    result
 }

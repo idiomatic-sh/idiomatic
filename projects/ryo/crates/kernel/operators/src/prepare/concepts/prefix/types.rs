@@ -539,3 +539,10 @@ impl<T> From<Lowering<T>> for Option<T> {
         }
     }
 }
+
+/// Inspect which register a witness constrains and whether it must exist.
+impl From<&ExistentialCheck> for (PrefixReg, CheckPolarity) {
+    fn from(check: &ExistentialCheck) -> Self {
+        (check.host, check.polarity)
+    }
+}

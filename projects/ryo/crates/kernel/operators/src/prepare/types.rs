@@ -739,3 +739,10 @@ pub struct PreparedOverview<'a> {
 /// Input requirements for one rule, empty when the rule has no demands.
 #[derive(Debug)]
 pub struct RuleDemands<'a>(pub &'a [InputDemand]);
+
+/// Inspect the operator and its parameters without taking ownership of the bound node.
+impl AsRef<OperatorCall> for BoundNode {
+    fn as_ref(&self) -> &OperatorCall {
+        &self.call
+    }
+}

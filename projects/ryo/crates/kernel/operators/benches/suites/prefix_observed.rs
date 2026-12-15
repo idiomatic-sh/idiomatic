@@ -1,14 +1,15 @@
 //! Observe successful production lowerings for the structural edge replay only.
 use crate::{builder, fixtures};
 use instrumentation::Off;
-use ryo_operators::operator_catalog::types::ExtendArguments;
 use ryo_operators::operator_catalog::types::{AntijoinArguments, AxisArguments};
+use ryo_operators::operator_catalog::types::{ExtendArguments, OperatorCall};
 use ryo_operators::prepare::concepts::prefix::schema::NodeBindings;
 use ryo_operators::prepare::concepts::prefix::schema::RegState;
 use ryo_operators::prepare::concepts::prefix::schema::{BuiltPattern, ChainState, PrefixCompiler};
 use ryo_operators::prepare::concepts::prefix::schema::{Chains, Unions};
 use ryo_operators::prepare::concepts::prefix::types::ExistentialCheck;
 use ryo_operators::prepare::concepts::prefix::types::Lowering;
+use ryo_operators::prepare::concepts::prefix::types::PrefixPhysicalCol;
 use ryo_operators::prepare::concepts::prefix::types::SyntaxPrefixProgram;
 use ryo_operators::prepare::concepts::prefix::types::{AntijoinRegPair, CheckPolarity, PrefixReg};
 use ryo_operators::prepare::concepts::prefix::types::{PrefixNodeBinding, PrefixOutCol};
@@ -45,8 +46,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 pub(crate) struct Counts {
     /// Successful calls to `compile_program`.
     compile_program: AtomicUsize,
-    /// Successful calls to `compile_select_step`.
-    compile_select_step: AtomicUsize,
+    /// Calls to the injected pair compiler.
+    compile_select_pair: AtomicUsize,
+    /// Both entry points returned the authored columns and witnesses.
+    verified_pairs: AtomicUsize,
     /// Successful calls to `finalize_program`.
     finalize_program: AtomicUsize,
     /// Successful calls to `compile_unary_step`.
@@ -81,7 +84,8 @@ impl Counts {
         let mut mismatches = Vec::new();
         for (label, count, expected) in [
             ("compile_program", &self.compile_program, 1),
-            ("compile_select_step", &self.compile_select_step, 2),
+            ("compile_select_pair", &self.compile_select_pair, 2),
+            ("verified_pairs", &self.verified_pairs, 2),
             ("finalize_program", &self.finalize_program, 1),
             ("compile_unary_step", &self.compile_unary_step, 1),
             ("register_union_matcher", &self.register_union_matcher, 1),
@@ -203,22 +207,25 @@ impl<S: PrefixExpandServicePort> PrefixExpandServicePort for Observed<'_, S> {
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Lowering<StepResult> {
-        // The marker is the graph's only unary extension. Confirm its physical representation
-        // separately before forwarding the original compiler state.
-        if let Lowering::Compiled(values) = self.compile_extend_values(
-            &super::prefix_query::marker(),
-            symbols,
-            &mut PrefixCompiler::default(),
-        ) && let [PrefixOutCol::Const(CellKind::Number, word)] = values.as_slice()
+        let lowered = self
+            .inner
+            .compile_unary_step(bound, src_id, chains, unions, symbols, compiler);
+        if let OperatorCall::Extend(args) = bound.as_ref()
+            && let Lowering::Compiled(StepResult::Single(chain)) = &lowered
+            && let [
+                PrefixOutCol::Tree(_, PrefixPhysicalCol::Id),
+                PrefixOutCol::Tree(_, PrefixPhysicalCol::Field),
+                PrefixOutCol::Const(CellKind::Number, word),
+            ] = AsRef::<[PrefixOutCol]>::as_ref(&**chain)
             && u64::from(*word) == 7
+            && let Lowering::Compiled(values) =
+                self.compile_extend_values(args, symbols, &mut PrefixCompiler::default())
+            && let [PrefixOutCol::Const(CellKind::Number, literal)] = values.as_slice()
+            && u64::from(*literal) == 7
         {
             let _previous = self.counts.literal.fetch_add(1, Ordering::Relaxed);
         }
-        observed(
-            &self.counts.compile_unary_step,
-            self.inner
-                .compile_unary_step(bound, src_id, chains, unions, symbols, compiler),
-        )
+        observed(&self.counts.compile_unary_step, lowered)
     }
 }
 impl<S: PrefixPatternsServicePort> PrefixPatternsServicePort for Observed<'_, S> {
@@ -364,6 +371,35 @@ impl<S: PrefixSemijoinsServicePort> PrefixSemijoinsServicePort for Observed<'_, 
     }
 }
 
+/// Both pairs project the child's id and field. The final pair also requires the
+/// parent and rejects one block plus both alternatives of the union.
+fn matches_edge_pair(chain: &ChainState, index: usize) -> bool {
+    let columns: &[PrefixOutCol] = chain.as_ref();
+    let [
+        PrefixOutCol::Tree(id, PrefixPhysicalCol::Id),
+        PrefixOutCol::Tree(field, PrefixPhysicalCol::Field),
+    ] = columns
+    else {
+        return false;
+    };
+    let checks: &[ExistentialCheck] = chain.as_ref();
+    let expected: &[CheckPolarity] = match index {
+        0 => &[],
+        1 => &[
+            CheckPolarity::NotExists,
+            CheckPolarity::NotExists,
+            CheckPolarity::NotExists,
+            CheckPolarity::Exists,
+        ],
+        _ => return false,
+    };
+    id == field
+        && checks
+            .iter()
+            .map(<(PrefixReg, CheckPolarity)>::from)
+            .eq(expected.iter().map(|polarity| (*id, *polarity)))
+}
+
 /// Check isolated pair lowering against the real bound context, with fresh scratch.
 /// The main compilation always uses its own join implementation and state.
 struct PairTrial<'a, J, C> {
@@ -390,13 +426,16 @@ impl<J: PrefixJoinsServicePort, C: PrefixCompilationServicePort> PrefixJoinsServ
             &mut PrefixCompiler::default(),
         );
         let joined = self.joins.compile_select_pair(ctx, symbols, compiler);
-        if matches!(step, Lowering::Compiled(StepResult::Single(_)))
-            && matches!(joined, Lowering::Compiled(_))
+        let index = self
+            .counts
+            .compile_select_pair
+            .fetch_add(1, Ordering::Relaxed);
+        if let Lowering::Compiled(StepResult::Single(chain)) = step
+            && let Lowering::Compiled(actual) = &joined
+            && matches_edge_pair(&chain, index)
+            && matches_edge_pair(actual, index)
         {
-            let _previous = self
-                .counts
-                .compile_select_step
-                .fetch_add(1, Ordering::Relaxed);
+            let _previous = self.counts.verified_pairs.fetch_add(1, Ordering::Relaxed);
         }
         joined
     }

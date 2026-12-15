@@ -239,3 +239,17 @@ pub struct NodeBindings {
     /// Matching traversal for each optimized node.
     pub(crate) node_to_matcher: Vec<Option<PrefixMatcherId>>,
 }
+
+/// Physical outputs in projection order, borrowed before matcher emission.
+impl AsRef<[PrefixOutCol]> for ChainState {
+    fn as_ref(&self) -> &[PrefixOutCol] {
+        &self.output_cols
+    }
+}
+
+/// Witnesses retained by the lowered chain in evaluation order.
+impl AsRef<[ExistentialCheck]> for ChainState {
+    fn as_ref(&self) -> &[ExistentialCheck] {
+        &self.checks
+    }
+}
