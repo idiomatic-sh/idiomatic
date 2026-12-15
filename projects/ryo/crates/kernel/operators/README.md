@@ -9,9 +9,9 @@ use ryo_operators::operands::types::StepInputs;
 use ryo_operators::operator_catalog::interface::OperatorCatalog;
 use ryo_operators::operator_catalog::types::{OperatorCall, OperatorLookup, OperatorName, UnionArguments};
 use ryo_operators::steps::types::StepNumber;
-use ryo_operators::{OperatorCatalogService, OperatorItems};
+use ryo_operators::OperatorItems;
 
-let catalog = OperatorCatalogService::new(OperatorItems::all(), instrumentation::Off);
+let catalog = ryo_operators::operator_catalog::factory::new(OperatorItems::all(), instrumentation::Off);
 assert!(matches!(
     catalog.find("join".into()),
     OperatorLookup::Named(OperatorName::Join)

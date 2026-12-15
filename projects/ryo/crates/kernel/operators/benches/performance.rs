@@ -93,7 +93,9 @@ fn replay() -> Result<(), ReplayError> {
     )?;
     compare::register(&mut suite, &manifest_dir.join("tests/fixtures/compare"))?;
     suite.run::<CompareReplay>(&scalar_manifest)?;
-    suite.run_corpus_matrix::<CatalogReplay>(&run_dir)?;
+    suite.run_corpus_matrix_with::<CatalogReplay, _>(&run_dir, |kit| {
+        ryo_operators::operator_catalog::factory::new(ryo_operators::OperatorItems::all(), kit)
+    })?;
     suite.run_corpus_matrix_with::<ReplacementReplay, _>(&run_dir, |kit| {
         let worker = builder::worker(kit.clone(), builder::empty_tree().lookup().clone());
         let (kit, words) = fixtures::bind_words(kit);

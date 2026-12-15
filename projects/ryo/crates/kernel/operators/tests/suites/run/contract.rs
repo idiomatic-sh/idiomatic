@@ -15,7 +15,7 @@ use ryo_operators::operator_catalog::types::SelectedRecipe;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    CompareService, FunctionItems, OperatorCatalogService, OperatorItems, PrepareService,
+    CompareService, FunctionItems, OperatorItems, PrepareService,
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::FunctionCall,
     compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
@@ -122,7 +122,7 @@ fn observe(kit: &impl Instruments) {
         "the seed reaches both descendants"
     );
     let probed = select(ProbeMark::Probed(1.into()));
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), kit.clone());
+    let catalog = ops::operator_catalog::factory::new(OperatorItems::all(), kit.clone());
     assert_eq!(
         catalog.shape(&probed, &[&roots, &edges]).unwrap(),
         schema(&["root", "parent", "child"]),
@@ -379,7 +379,8 @@ fn scalar_writer_must_run_inside_its_select_on_the_same_thread() {
 fn kernel_rejects_a_selected_recipe_for_another_operator() {
     let mut work = crate::operations::workload(OperatorName::Rows, 1, Off).unwrap();
     let prepare = |substitute| {
-        let catalog = OperatorCatalogService::new(ReplacementOperators(Some(substitute)), Off);
+        let catalog =
+            ops::operator_catalog::factory::new(ReplacementOperators(Some(substitute)), Off);
         let compare = CompareService::new(FunctionItems::all(), Off);
         ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _>(
             &catalog,
@@ -456,7 +457,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         }
         .into(),
     );
-    let catalog = OperatorCatalogService::new(ReplacementOperators(None), Off);
+    let catalog = ops::operator_catalog::factory::new(ReplacementOperators(None), Off);
     assert_eq!(catalog.inputs(&call), StepInputs(vec![7.into()]));
     assert_eq!(catalog.shape(&call, &[]), Ok(schema(&["replacement"])));
 
@@ -753,7 +754,7 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
     let mut work = scalar_work(column(), literal("Z"), items.clone());
     let compare = CompareService::new(items.clone(), Off);
     let kernels = ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _>(
-        &OperatorCatalogService::new(OperatorItems::all(), Off),
+        &ops::operator_catalog::factory::new(OperatorItems::all(), Off),
         compare,
         ryo_symbols::factory::new(Off),
         Off,

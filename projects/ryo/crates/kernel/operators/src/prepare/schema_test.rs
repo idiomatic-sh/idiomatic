@@ -1,7 +1,7 @@
 //! Source-bound prechecks cannot turn a disjunction across two columns into a rejection.
 use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
 use crate::{
-    OperatorCatalogService, OperatorItems, PrepareService, compare::types::ExpressionColumn,
+    OperatorItems, PrepareService, compare::types::ExpressionColumn,
     compare::types::ExpressionPair, compare::types::Function, compare::types::FunctionCall,
     compare::types::PlanConstant, compare::types::PlanExpression, compare::types::SourceAlias,
     operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
@@ -105,7 +105,7 @@ fn projection_and_exclusion_keep_only_proven_column_origins() {
             })
             .to_vec(),
     );
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),

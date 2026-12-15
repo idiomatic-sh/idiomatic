@@ -8,6 +8,7 @@ pub(crate) mod constants;
 pub mod errors;
 #[cfg(test)]
 mod errors_test;
+pub mod factory;
 pub mod interface;
 pub mod service;
 #[cfg(test)]

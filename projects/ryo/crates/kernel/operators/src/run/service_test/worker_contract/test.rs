@@ -8,8 +8,8 @@ use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
 use crate::worker_write::interface::WorkerWriteServicePort as _;
 use crate::{
-    OperatorCatalogService, OperatorItems, operands::types::AsOfBound,
-    operands::types::OutputColumn, operands::types::Side, operator_catalog::errors::OperatorFault,
+    OperatorItems, operands::types::AsOfBound, operands::types::OutputColumn,
+    operands::types::Side, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalog as _, operator_catalog::types::AntijoinArguments,
     operator_catalog::types::AsOfArguments, operator_catalog::types::OperatorCall,
     operator_catalog::types::OperatorName, operator_catalog::types::UnionArguments,
@@ -38,7 +38,7 @@ fn published(table: NodeTable<TestTable>) -> Result<Vec<Vec<u64>>, OperatorFault
 
 #[test]
 fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
     let mut checked = HashSet::new();
     for call in test_operations::calls() {
         let name = catalog.name(&call);
@@ -81,7 +81,7 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
 /// Each required input is empty in turn while every other physical input remains populated.
 #[test]
 fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
     let mut seen = HashSet::new();
     for call in test_operations::calls() {
         let name = catalog.name(&call);

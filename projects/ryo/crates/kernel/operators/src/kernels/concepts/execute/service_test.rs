@@ -9,9 +9,7 @@ use crate::operator_catalog::types::OperatorName;
 use crate::run::interface::FrameAccess as _;
 use crate::run::types::NodeTable;
 use crate::test_tables::Store;
-use crate::{
-    FunctionItems, OperatorCatalogService, OperatorItems, run::types::FileBuffers, test_operations,
-};
+use crate::{FunctionItems, OperatorItems, run::types::FileBuffers, test_operations};
 use instrumentation::Off;
 use std::cell::OnceCell;
 
@@ -19,7 +17,7 @@ use std::cell::OnceCell;
 fn check_step_ready_rejects_unprepared_worker_shape() {
     let mut work = test_operations::workload(OperatorName::Rows, 1, Off).expect("rows workload");
     let kernels = crate::kernels::service::KernelsService::new(
-        &OperatorCatalogService::new(OperatorItems::all(), Off),
+        &crate::operator_catalog::factory::new(OperatorItems::all(), Off),
         CompareService::new(FunctionItems::all(), Off),
         ryo_symbols::factory::new(Off),
         Off,

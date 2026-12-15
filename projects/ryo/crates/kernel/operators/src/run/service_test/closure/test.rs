@@ -10,9 +10,8 @@ use crate::operator_catalog::concepts::select_execution::service as seed;
 use crate::run::service_test::graphs::test;
 use crate::test_tables::{PORTS, PortCall, Store};
 use crate::{
-    CompareService, FunctionItems, OperatorCatalogService, OperatorItems,
-    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
-    run::types::NodeTable, test_worker,
+    CompareService, FunctionItems, OperatorItems, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
@@ -70,7 +69,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     };
     let shapes = node.source_shapes.iter().collect::<Vec<_>>();
     let kernels = crate::kernels::factory::new::<Store, _, _, _, _, _, _, _, _>(
-        &OperatorCatalogService::new(OperatorItems::all(), Off),
+        &crate::operator_catalog::factory::new(OperatorItems::all(), Off),
         CompareService::new(FunctionItems::all(), Off),
         ryo_symbols::factory::new(Off),
         Off,

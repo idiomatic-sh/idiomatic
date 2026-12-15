@@ -2,7 +2,7 @@
 use super::interface::CompletenessServicePort;
 use super::types::AbsenceSensitivity;
 use crate::operator_catalog::interface::OperatorCatalog as _;
-use crate::operator_catalog::service::{OperatorCatalogService, OperatorItems};
+use crate::operator_catalog::service::OperatorItems;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
 use crate::steps::types::RelationInput;
 use instrumentation::Off;
@@ -22,7 +22,7 @@ impl CompletenessServicePort for BasePolicy {
 
 #[test]
 fn policy_observes_the_same_catalog_identity_for_distinct_base_inputs() {
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
     let left = OperatorCall::Base(RelationInput::from(2));
     let right = OperatorCall::Base(RelationInput::from(3));
     assert_ne!(left, right);

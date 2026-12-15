@@ -2,11 +2,11 @@
 use crate::cases::Recipe;
 use crate::test_tables::TestTable;
 use crate::{
-    OperatorCatalogService, OperatorItems, compare::types::Comparator,
-    compare::types::ExpressionColumn, compare::types::PlanConstant, compare::types::PlanExpression,
-    compare::types::RowComparison, compare::types::SourceAlias, operands::types::CountMark,
-    operands::types::Direction, operands::types::ExistsMark, operands::types::ProbeMark,
-    operands::types::RowCondition, operands::types::SelectSource, operands::types::SelectedColumns,
+    OperatorItems, compare::types::Comparator, compare::types::ExpressionColumn,
+    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
+    compare::types::SourceAlias, operands::types::CountMark, operands::types::Direction,
+    operands::types::ExistsMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectSource, operands::types::SelectedColumns,
     operator_catalog::errors::OperatorFault, operator_catalog::interface::OperatorCatalog as _,
     operator_catalog::types::AxisArguments, operator_catalog::types::OperatorCall,
     operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
@@ -243,7 +243,7 @@ fn refuses() {
         exists: ExistsMark::Unmarked,
     });
     let starts: Shape = Vec::<ShapeColumn>::new().into();
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
     let refused = catalog.shape(&axis, &[&starts, &starts]);
     crate::cases::check(
         COMPUTED,

@@ -12,7 +12,7 @@ use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::{RunServicePort, WorkerFrameServicePort as _};
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
-    FunctionItems, OperatorCatalogService, OperatorItems, compare::types::ExpressionPair,
+    FunctionItems, OperatorItems, compare::types::ExpressionPair,
     compare::types::PlanConstant, compare::types::PlanExpression, compare::types::SourceAlias,
     operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
     operands::types::SelectedColumns, operator_catalog::errors::OperatorFault,
@@ -270,7 +270,7 @@ impl<
                 "historical worker answer must contain complete, nonempty rows",
             ));
         }
-        let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+        let catalog = op::operator_catalog::factory::new(OperatorItems::all(), Off);
         let call = crate::test_operations::calls()
             .into_iter()
             .find(|call| catalog.name(call) == T::KIND)

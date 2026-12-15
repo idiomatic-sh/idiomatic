@@ -2,7 +2,7 @@
 #![cfg(test)]
 use crate::prepare::service;
 use crate::{
-    OperatorCatalogService, OperatorItems, cases, operator_catalog::errors::OperatorFault,
+    OperatorItems, cases, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalog as _, operator_catalog::types::OperatorLookup,
     operator_catalog::types::OperatorName, prepare::types::PlanInput, run::types::NodeTable,
     test_operations, test_worker,
@@ -56,7 +56,7 @@ const AUTHORING: &[&str] = &[
 
 #[test]
 fn authoring_catalog() {
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
     let observed: Vec<_> = catalog
         .operators()
         .iter()
@@ -82,7 +82,7 @@ fn authoring_catalog() {
 }
 
 fn executable_shapes(size: u32) -> usize {
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
     let shape = test_operations::schema();
     let mut distinct = BTreeSet::new();
     for call in test_operations::calls() {

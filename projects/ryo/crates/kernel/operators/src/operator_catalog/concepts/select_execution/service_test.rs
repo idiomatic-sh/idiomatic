@@ -15,7 +15,7 @@ use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::types::PlanInput;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::TestTable;
-use crate::{FunctionItems, OperatorCatalogService, OperatorItems, test_worker};
+use crate::{FunctionItems, OperatorItems, test_worker};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -73,7 +73,7 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
 
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kernels = crate::kernels::service::KernelsService::new(
-        &OperatorCatalogService::new(OperatorItems::all(), Off),
+        &crate::operator_catalog::factory::new(OperatorItems::all(), Off),
         CompareService::new(FunctionItems::all(), Off),
         ryo_symbols::factory::new(Off),
         Off,

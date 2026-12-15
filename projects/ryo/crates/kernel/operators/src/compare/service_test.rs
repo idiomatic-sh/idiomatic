@@ -22,8 +22,7 @@ use crate::prepare::service as prepare;
 use crate::prepare::service::PrepareService;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::{
-    FunctionItems, OperatorCatalogService, OperatorItems,
-    compare::collections::functions::interface::ScalarFamily,
+    FunctionItems, OperatorItems, compare::collections::functions::interface::ScalarFamily,
     compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort,
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::types::Function, operator_catalog::errors::OperatorFault,
@@ -220,7 +219,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
     };
     let prepare = PrepareService::new(
         crate::kernels::service::KernelsService::new(
-            &OperatorCatalogService::new(OperatorItems::all(), Off),
+            &crate::operator_catalog::factory::new(OperatorItems::all(), Off),
             counting,
             ryo_symbols::factory::new(Off),
             Off,

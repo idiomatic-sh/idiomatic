@@ -5,7 +5,7 @@ use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
-    OperatorCatalogService, OperatorItems, operands::types::Direction, operands::types::ExistsMark,
+    OperatorItems, operands::types::Direction, operands::types::ExistsMark,
     operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalog as _, operator_catalog::types::AxisArguments,
     operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
@@ -274,7 +274,7 @@ fn stored_prefix_admission() -> Result<(), OperatorFault> {
 
 #[test]
 fn registered_admission() -> Result<(), OperatorFault> {
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
     let mut checked = HashSet::new();
     for call in test_operations::calls() {
         let name = catalog.name(&call);

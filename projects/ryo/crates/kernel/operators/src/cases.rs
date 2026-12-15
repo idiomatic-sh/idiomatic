@@ -11,9 +11,8 @@ use crate::operator_catalog::collections::operators::interface::{
 };
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::{
-    FunctionItems, OperatorCatalogService, OperatorItems,
-    compare::interface::CompareServicePort as _, compare::types::Function,
-    compare::types::PredicateOutcome, operands::types::StepInputs,
+    FunctionItems, OperatorItems, compare::interface::CompareServicePort as _,
+    compare::types::Function, compare::types::PredicateOutcome, operands::types::StepInputs,
     operator_catalog::errors::OperatorFault, operator_catalog::interface::OperatorCatalog as _,
     operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
     operator_catalog::types::RowsArguments,
@@ -178,7 +177,7 @@ pub(crate) fn check_operator<'a, T>(
         .expect("one authored fixture for this member");
     assert!(selected.next().is_none(), "ambiguous authored fixture");
     let kit = Recorder::default();
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), kit.clone());
+    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), kit.clone());
     assert_eq!(subject.name(), expected, "concrete operator identity");
     assert_eq!(catalog.name(call), expected);
     let ids = StepInputs(sources.iter().copied().map(Into::into).collect());

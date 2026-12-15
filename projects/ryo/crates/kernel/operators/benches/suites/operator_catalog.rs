@@ -3,23 +3,24 @@ use crate::fixtures::Oracle;
 use crate::tables::TestTable;
 use crate::{fixtures, test_operations};
 use divan::Bencher;
-use instrumentation::{Instruments, Off};
+use instrumentation::Off;
 use ops::compare::types::Comparator::{Equal, Greater};
 use ops::prepare::types::PlanInput::Node;
 use ryo_operators as ops;
 use ryo_operators::{
-    OperatorCatalogService, OperatorItems, compare::types::Comparator,
-    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::SourceAlias,
-    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
-    operands::types::SelectedColumns,
+    OperatorItems, compare::types::Comparator, compare::types::PlanConstant,
+    compare::types::PlanExpression, compare::types::SourceAlias, operands::types::CountMark,
+    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectedColumns,
     operator_catalog::collections::operators::interface::OperatorBindings as _,
     operator_catalog::collections::operators::interface::OperatorSelection as _,
-    operator_catalog::errors::OperatorFault, operator_catalog::interface::OperatorCatalog as _,
+    operator_catalog::errors::OperatorFault, operator_catalog::interface::OperatorCatalog,
     operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
     operator_catalog::types::SelectArguments, operator_catalog::types::UnionArguments,
     prepare::types::PlanInput, prepare::types::TreeForm, run::types::TextCarriage,
 };
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_replay::{
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
+};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -31,18 +32,18 @@ use ryo_tree::tree_read::interface::TreeReadServicePort;
 pub(crate) fn catalog_new(bencher: Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         fixtures::repeat(size, || {
-            OperatorCatalogService::new(OperatorItems::all(), std::hint::black_box(Off))
+            ops::operator_catalog::factory::new(OperatorItems::all(), std::hint::black_box(Off))
         });
     });
 }
 /// Read the catalog’s operator roster.
 pub(crate) fn catalog_operators(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let catalog = ops::operator_catalog::factory::new(OperatorItems::all(), Off);
     bencher.bench_local(|| fixtures::repeat(size, || catalog.operators()));
 }
 /// Read the authored spelling of each operator.
 pub(crate) fn catalog_word(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let catalog = ops::operator_catalog::factory::new(OperatorItems::all(), Off);
     let words = catalog.operators();
     bencher.bench_local(|| {
         for (word, _) in words.iter().copied().cycle().zip(0..size) {
@@ -52,7 +53,7 @@ pub(crate) fn catalog_word(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Look up operators by their authored spellings.
 pub(crate) fn catalog_find(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let catalog = ops::operator_catalog::factory::new(OperatorItems::all(), Off);
     let words = catalog
         .operators()
         .iter()
@@ -66,7 +67,7 @@ pub(crate) fn catalog_find(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Resolve typed calls to operator names.
 pub(crate) fn catalog_name(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let catalog = ops::operator_catalog::factory::new(OperatorItems::all(), Off);
     let calls = test_operations::calls();
     bencher.bench_local(|| {
         for (call, _) in calls.iter().cycle().zip(0..size) {
@@ -76,7 +77,7 @@ pub(crate) fn catalog_name(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Read input ordinals in authored order.
 pub(crate) fn catalog_inputs(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let catalog = ops::operator_catalog::factory::new(OperatorItems::all(), Off);
     let calls = test_operations::calls();
     bencher.bench_local(|| {
         for (call, _) in calls.iter().cycle().zip(0..size) {
@@ -88,7 +89,7 @@ pub(crate) fn catalog_inputs(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Derive output fields for the full typed roster.
 pub(crate) fn catalog_shape(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let catalog = ops::operator_catalog::factory::new(OperatorItems::all(), Off);
     let schema = test_operations::schema();
     let calls = test_operations::calls();
     let joined = calls
@@ -126,9 +127,9 @@ pub(crate) fn catalog_shape(bencher: Bencher<'_, '_>, size: u32) {
 
 /// Resolve the output layout from the original projection's source names and selected ordinals.
 pub(crate) struct CatalogReplay;
-impl<I: Instruments> ReplayCase<I> for CatalogReplay {
+impl<C: OperatorCatalog + 'static> ReplayCase<RecordingKit, C> for CatalogReplay {
     const OPERATION: OperationId = OperationId::new("catalog-project-shape");
-    type Prepared = (OperatorCatalogService<I>, OperatorCall, Vec<Shape>);
+    type Prepared = (C, OperatorCall, Vec<Shape>);
     type Expected = Oracle;
     type Output<'a>
         = Result<Shape, OperatorFault>
@@ -136,15 +137,15 @@ impl<I: Instruments> ReplayCase<I> for CatalogReplay {
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: C,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = fixtures::invocation(capture, true, <Self as ReplayCase<I>>::OPERATION)?;
+        let data = fixtures::invocation(
+            capture,
+            true,
+            <Self as ReplayCase<RecordingKit, C>>::OPERATION,
+        )?;
         Ok(Preparation {
-            prepared: (
-                OperatorCatalogService::new(OperatorItems::all(), kit),
-                data.call,
-                data.shapes,
-            ),
+            prepared: (kit, data.call, data.shapes),
             expected: data.oracle,
         })
     }

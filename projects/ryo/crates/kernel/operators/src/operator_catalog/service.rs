@@ -31,7 +31,7 @@ pub fn arguments(rows: &SharedRows) -> &RowsArguments {
 
 /// Query-language operator metadata and row-free schema calculation.
 #[derive(Clone, Debug)]
-pub struct OperatorCatalogService<I, Ops = OperatorItems> {
+pub(super) struct OperatorCatalogService<I, Ops> {
     /// Observer supplied by the composition root.
     instruments: I,
     /// Operations for this catalog.
@@ -45,7 +45,7 @@ impl<I, Ops> OperatorSelection for OperatorCatalogService<I, Ops> {
 }
 impl<I: Instruments, Ops: OperatorBindings<OperatorCall>> OperatorCatalogService<I, Ops> {
     /// Install the operator collection and observer for schema calculations.
-    pub fn new(operators: Ops, instruments: I) -> Self {
+    pub(super) fn new(operators: Ops, instruments: I) -> Self {
         Self {
             instruments,
             operators,

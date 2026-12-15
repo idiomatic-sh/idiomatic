@@ -16,7 +16,7 @@ use crate::operands::types::{
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Multiplicity};
 use crate::operator_catalog::types::SelectArguments;
 use crate::run::interface::FrameAccess as _;
-use crate::{FunctionItems, OperatorCatalogService, OperatorItems};
+use crate::{FunctionItems, OperatorItems};
 use crate::{
     compare::types::ExpressionColumn, compare::types::PlanExpression, compare::types::SourceAlias,
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
@@ -208,7 +208,7 @@ fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
     let work = test_operations::workload(OperatorName::Select, 1, Off).unwrap();
     let node = crate::prepare::service::bound_node(&work.plan, work.node);
     let planner = crate::kernels::service::KernelsService::new(
-        &OperatorCatalogService::new(OperatorItems::all(), Off),
+        &crate::operator_catalog::factory::new(OperatorItems::all(), Off),
         CompareService::new(FunctionItems::all(), Off),
         ryo_symbols::factory::new(Off),
         Off,

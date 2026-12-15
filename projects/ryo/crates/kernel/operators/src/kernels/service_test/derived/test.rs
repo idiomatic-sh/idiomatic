@@ -6,7 +6,7 @@ use crate::prepare::service;
 use crate::run::interface::FrameAccess as _;
 use crate::test_tables::TestTable;
 use crate::{
-    OperatorCatalogService, OperatorItems, PrepareService, cases, kernels::types::KernelRun,
+    OperatorItems, PrepareService, cases, kernels::types::KernelRun,
     operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalog as _, operator_catalog::types::OperatorCall,
     operator_catalog::types::OperatorName, operator_catalog::types::OrderArguments,
@@ -60,7 +60,7 @@ fn prepared_and_refused_metadata() {
     )
     .prepare(&program, &[], &mut dictionary)
     .unwrap();
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
     cases::check(
         PREPARATION,
         "the_kind_names_the_request_variant",

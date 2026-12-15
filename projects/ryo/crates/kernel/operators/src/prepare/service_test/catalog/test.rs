@@ -3,7 +3,7 @@
 use crate as ops;
 use crate::test_admission::{Kind, ORIGINAL, REFUSALS, Supply};
 use crate::{
-    OperatorCatalogService, OperatorItems, compare::types::Function, compare::types::FunctionCall,
+    OperatorItems, compare::types::Function, compare::types::FunctionCall,
     compare::types::PlanExpression, operands::types::RowCondition, operands::types::StepInputs,
     operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalog as _, operator_catalog::types::AntijoinArguments,
@@ -295,7 +295,7 @@ fn catalog_coverage(
     execute: impl Fn(OperatorName) -> bool,
 ) -> (BTreeSet<String>, BTreeSet<String>) {
     let recorder = Recorder::default();
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
     let mut lowered = BTreeSet::new();
     for call in crate::test_operations::calls() {
         let name = catalog.name(&call);

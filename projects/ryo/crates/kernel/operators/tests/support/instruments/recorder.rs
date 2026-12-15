@@ -7,10 +7,10 @@ use ops::compare::types::Function;
 use ops::run::interface::RunServicePort as _;
 use ryo_operators as ops;
 use ryo_operators::{
-    CompareService, FunctionItems, OperatorCatalogService, OperatorItems,
-    compare::interface::CompareServicePort as _, operator_catalog::errors::OperatorFault,
-    operator_catalog::interface::OperatorCatalog as _, operator_catalog::types::OperatorCall,
-    operator_catalog::types::ProjectArguments, prepare::types::PlanInput, run::types::NodeTable,
+    CompareService, FunctionItems, OperatorItems, compare::interface::CompareServicePort as _,
+    operator_catalog::errors::OperatorFault, operator_catalog::interface::OperatorCatalog as _,
+    operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
+    prepare::types::PlanInput, run::types::NodeTable,
 };
 use ryo_replay::{Capture, Suite};
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,7 +18,7 @@ use std::path::Path;
 
 /// Exercise every typed worker call and require its own preparation and execution points.
 pub(crate) fn operations_observed() {
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let catalog = ops::operator_catalog::factory::new(OperatorItems::all(), Off);
     let mut visited = BTreeSet::new();
     for call in operations::calls() {
         let kind = catalog.name(&call);

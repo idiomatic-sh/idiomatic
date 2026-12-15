@@ -17,7 +17,7 @@ use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::worker::interface::WorkerServicePort;
 use ryo_operators::{
-    FunctionItems, OperatorCatalogService, OperatorItems,
+    FunctionItems, OperatorItems,
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
     prepare::interface::Prepare as _, prepare::types::BoundObservationPlace,
@@ -57,7 +57,7 @@ where
     Words: InternServicePort,
 {
     ryo_operators::kernels::factory::new(
-        &OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
+        &ops::operator_catalog::factory::new(OperatorItems::all(), kit.clone()),
         CompareService::new(FunctionItems::all(), kit.clone()),
         dictionaries,
         kit.clone(),
@@ -386,7 +386,7 @@ where
 {
     let compare = CompareService::new(items.clone(), kit.clone());
     let kernels = ryo_operators::kernels::factory::new(
-        &OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
+        &ops::operator_catalog::factory::new(OperatorItems::all(), kit.clone()),
         compare,
         dictionaries.clone(),
         kit.clone(),
