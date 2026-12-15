@@ -1,0 +1,80 @@
+description = "Construction for the public contracts of one crate."
+why = "The edge supplies the selected dependencies. The crate builds private implementations and returns only the contract."
+content = '''
+//! Construct a private implementation behind its public contract.
+{% if present.commands | default(false) -%}
+use crate::resources;
+
+{% if present["output-render"] | default(false) -%}
+pub fn new<I>(
+    start: resources::StartDirectory,
+    build: resources::BuildIdentity,
+    kit: I,
+{%- for part in instances.command | default([]) %}
+    {{ part.resource }}_{{ part.name }}: compile_error!("TM: name the selected {{ part.resource }} {{ part.name }} collaborators"),
+{%- endfor %}
+) -> impl resources::CliRunnerServicePort {
+    resources::factory::new(
+        start,
+        build,
+        kit,
+{%- for part in instances.command | default([]) %}
+        {{ part.resource }}_{{ part.name }},
+{%- endfor %}
+    )
+}
+{% else -%}
+pub fn new(
+    start: resources::StartDirectory,
+    build: resources::BuildIdentity,
+{%- for part in instances.command | default([]) %}
+    {{ part.resource }}_{{ part.name }}: compile_error!("TM: name the caller-selected {{ part.resource }} {{ part.name }} workflow contract and typed settings and output"),
+{%- endfor %}
+) -> impl FnOnce(resources::CommandLine) -> std::process::ExitCode {
+    move |arguments| {
+        let selected = match resources::run(arguments, start, build) {
+            Ok(selected) => selected,
+            Err(outcome) => return std::process::ExitCode::from(outcome),
+        };
+        let outcome = match selected {
+{%- for part in instances.command | default([]) %}
+            resources::Resource::{{ part.resource | pascal }}(resources::{{ part.resource }}::{{ part.resource | pascal }}Command::{{ part.name | pascal }}(arguments)) => {
+                use resources::{{ part.resource }}::{{ part.name }}::interface::{{ part.name | pascal }}CommandServicePort as _;
+                let (operation, settings, output) = {{ part.resource }}_{{ part.name }};
+                let (settings, output) = compile_error!("TM: prepare the supplied settings and output for {{ part.resource }} {{ part.name }}. If clients are required, call resources::{{ part.resource }}::{{ part.name }}::connections::connect(&settings) here and return a failure exit code on error");
+                resources::{{ part.resource }}::{{ part.name }}::composition::build(operation, settings, output).run(arguments)
+            }
+{%- endfor %}
+        };
+        std::process::ExitCode::from(outcome)
+    }
+}
+{% endif %}
+{% else %}
+// Bind the required collaborators once. Expose only the contract.
+pub fn new(inputs: compile_error!("TM: bind the caller-selected dependencies")) -> compile_error!("TM: specify the public return contract") {
+    compile_error!("TM: construct the implementation from explicit inputs")
+}
+{% endif %}
+'''
+
+[given]
+file = "src/factory.rs"
+
+[[scenarios]]
+id = "constructor"
+scenario = "The constructor returns a consumer contract."
+given.files.'src/factory.rs' = '''
+pub fn new(limit: Limit) -> impl ReadServicePort { ReadService::new(limit) }
+'''
+
+[[scenarios]]
+id = "absent"
+scenario = "A required placement has a module."
+then.findings = [{ rule = "#count", path = "." }]
+
+[[scenarios]]
+id = "wrong-constructor"
+scenario = "A different public function cannot replace new."
+given.files."src/factory.rs" = "pub fn build(input: Input) -> impl Contract { Service::new(input) }"
+then.findings = [{ rule = "constructor#template", path = "src/factory.rs" }]

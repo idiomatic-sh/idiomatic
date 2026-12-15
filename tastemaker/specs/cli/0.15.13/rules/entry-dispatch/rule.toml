@@ -1,0 +1,166 @@
+description = "The binary hands off to the CLI and its dispatcher passes the constructed edge to a resource."
+why = "Declaration matching alone accepts empty functions. Require startup and dispatch calls inside the owning functions. The binary uses the library factory to bind startup inputs before running the command tree."
+query = '''
+param library: string;
+let functions = select id, file, span, name, kind from "defines" where glob_any(kind, "{function,method}");
+let mains = select id, file, span from functions where name = "main" and glob_any(file, "**/main.rs");
+let roots = select id, file, span from functions where name = "run_from" and glob_any(file, "**/resources.rs");
+let calls = select owner, occurrence, target from "static-call";
+let args = select call, position, expression from "call-argument";
+let factory-calls = select occurrence as id, file, span, target from "static-call" where glob_any(file, "**/main.rs") and glob_any(target, "{factory::*,*::factory::*}");
+let other-factories = select id, file, span from factory-calls where target != concat($library, "::factory::new");
+let extra = extend(from=other-factories, values={action: "Use only the library factory in main."});
+let starts = select owner from calls where glob_any(target, "*::current_dir");
+let constructors = select c.owner as id from calls as c join args as a on c.occurrence = a.call where c.target = concat($library, "::factory::new") and a.position = 0;
+let names = select id from "syntax-tree" where text = "run";
+let refs = select e.parent as id from names as n join "syntax-child" as e on n.id = e.child;
+let members = select e.parent as id from refs as r join "syntax-child" as e on r.id = e.child where e.field = "name-ref";
+let methods = select m.id as id from members as m join "syntax-tree" as t on m.id = t.id where t.kind = "method-call-expr";
+let runs = axis(from=methods, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let named-runners = select c.id as id from constructors as c join runs as r on c.id = r.related;
+let invoked = select e.child as id from "syntax-child" as e join "syntax-tree" as p on e.parent = p.id where p.kind = "call-expr" and e.field = "expr";
+let returned = select e.child as id from "syntax-child" as e join invoked as i on e.parent = i.id where e.field = "expr";
+let calls-on-factory = select c.owner as id from calls as c join returned as i on c.occurrence = i.id where c.target = concat($library, "::factory::new");
+let closures = select c.id as id from constructors as c join calls-on-factory as f on c.id = f.id;
+let entries = union(left=named-runners, right=closures);
+let active = select e.id as id from entries as e join starts as s on e.id = s.owner;
+let missing = antijoin(left=mains, right=active, left-on=["id"], right-on=["id"]);
+let records = select id from "syntax-tree" where kind = "record-expr";
+let edge-names = select id from "syntax-tree" where text = "Edge";
+let literals = axis(from=edge-names, relation="syntax-child", direction=nearest-ancestor, domain=records);
+let edges = select related as id from literals;
+let built = select occurrence as id from calls where glob_any(target, "{Edge::new,*::Edge::new}");
+let constructed = union(left=edges, right=built);
+let lets = select id from "syntax-tree" where kind = "let-stmt";
+let assigned = axis(from=constructed, relation="syntax-child", direction=nearest-ancestor, domain=lets);
+let patterns = select id from "syntax-tree" where kind = "ident-pat";
+let bindings = select e.child as id from assigned as a join "syntax-child" as e on a.related = e.parent;
+let names-bound = select p.id as id from patterns as p join bindings as b on p.id = b.id;
+let ids = select id, text from "syntax-tree" where kind = "ident";
+let tokens = axis(from=ids, relation="syntax-child", direction=nearest-ancestor, domain=names-bound);
+let locals = select t.id as id, i.text as text from tokens as t join ids as i on t.id = i.id;
+let owners = axis(from=locals, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let variables = select o.related as owner, l.text as text from owners as o join locals as l on o.id = l.id;
+let arguments = select c.owner as owner, c.target as target, a.expression as id from calls as c join args as a on c.occurrence = a.call where (glob_any(c.target, "*::run") and a.position = 1) or (glob_any(c.target, "*Dispatcher::new") and a.position = 0);
+let passed = axis(from=ids, relation="syntax-child", direction=nearest-ancestor, domain=arguments);
+let supplied = select p.related as id, i.text as text from passed as p join ids as i on p.id = i.id;
+let actual = select a.owner as owner, a.target as target, s.text as text from arguments as a join supplied as s on a.id = s.id;
+let used = select a.owner as owner, a.target as target from actual as a join variables as v on a.owner = v.owner and a.text = v.text;
+let direct = select owner as id from used where glob_any(target, "*::run");
+let dispatched = select u.owner as id from used as u join runs as r on u.owner = r.related where glob_any(u.target, "*Dispatcher::new");
+let complete = union(left=direct, right=dispatched);
+let missed = antijoin(left=roots, right=complete, left-on=["id"], right-on=["id"]);
+let runners = select id, file, span from "defines" where kind = "struct" and ((name = "CliRunner" and glob_any(file, "**/resources.rs")) or (name = "CliRunnerService" and glob_any(file, "**/resources/service.rs")));
+let handlers = select f.file as file from functions as f join complete as c on f.id = c.id where f.kind = "method";
+let entrypoints = select file from functions where kind = "method" and name = "run";
+let routed = select h.file as file from handlers as h join entrypoints as e on h.file = e.file;
+let unbound = antijoin(left=runners, right=routed, left-on=["file"], right-on=["file"]);
+let skipped = union(left=missed, right=unbound);
+let front = select id, file, span from functions where name = "run" and kind = "function" and glob_any(file, "**/resources.rs");
+let forwards = select c.owner as id from calls as c join args as a on c.occurrence = a.call where c.target = "run_from" and a.position = 2;
+let disconnected = antijoin(left=front, right=forwards, left-on=["id"], right-on=["id"]);
+let invoke = extend(from=disconnected, values={action: "Forward process arguments, startup directory and build from run to run_from."});
+let startup = extend(from=missing, values={action: "Read the process directory and call the library factory::new and run the resulting CLI runner."});
+let dispatch = extend(from=skipped, values={action: "Construct the command Edge and pass it to the selected resource runner or dispatcher."});
+let outside = union(left=startup, right=invoke);
+let found = union(left=outside, right=dispatch);
+let violations = union(left=found, right=extra);
+emit violations subject file key(span);
+'''
+[diagnostic]
+primary = "span"
+message = "{action}"
+help = "Keep startup in main and command dispatch in the resource tree."
+[params]
+library = { type = "identifier", description = "Library exposing this binary’s resource tree." }
+[given]
+params = { library = "beacon" }
+include = ["src/main.rs", "src/resources.rs", "src/resources/service.rs"]
+
+[[scenarios]]
+id = "startup-and-dispatch"
+scenario = "A binary passes startup state and the selected resource receives its edge."
+given.files.'src/main.rs' = 'fn main() { let start = std::env::current_dir()?; beacon::factory::new(&start, build).run(arguments) }'
+given.files.'src/resources.rs' = 'fn run() { run_from(args, start, build) } fn run_from() { let context = crate::edge::Edge { start }; lamp::run(command, &context) }'
+
+[[scenarios]]
+id = "constructed-runner"
+scenario = "A caller constructs a runner and the resource dispatcher borrows the edge."
+given.files.'src/main.rs' = 'fn main() { let start = std::env::current_dir()?; let runner = beacon::factory::new(start, kit); runner.run(arguments) }'
+given.files.'src/resources.rs' = 'struct CliRunner; impl CliRunner { fn run(self) { let edge = Edge::new(self.start); lamp::LampDispatcher::new(&edge).run(command) } }'
+
+[[scenarios]]
+id = "unrelated-functions"
+scenario = "Calls in other functions do not complete startup or dispatch."
+given.files.'src/main.rs' = '''
+fn main() {}
+fn helper() { let start = std::env::current_dir()?; beacon::factory::new(&start, build).run(arguments) }
+'''
+given.files.'src/resources.rs' = '''
+fn run_from() { let context = Edge::new(start); lamp::run(command, &edge) }
+fn helper() { lamp::run(command, &edge) }
+'''
+then.findings = [{ path = "src/main.rs", line = 1 }, { path = "src/resources.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrong-library-and-disconnected-entry"
+scenario = "Another library cannot receive startup and run must reach the dispatcher."
+given.files.'src/main.rs' = 'fn main() { let start = std::env::current_dir()?; other::resources::run(&start, build) }'
+given.files.'src/resources.rs' = 'pub fn run() {}'
+then.findings = [{ path = "src/main.rs", line = 1 }, { path = "src/resources.rs", line = 1 }]
+
+[[scenarios]]
+id = "injected-runner-cannot-drop-dispatch"
+scenario = "A runner declaration and a run method alone do not reach the resource."
+given.files.'src/resources.rs' = '''
+pub struct CliRunner<I> { kit: I }
+impl<I> CliRunner<I> { pub fn run(&self) {} }
+'''
+then.findings = [{ path = "src/resources.rs", line = 1 }]
+
+[[scenarios]]
+id = "bypassed-factory"
+scenario = "A process may not dispatch through the old entry point."
+given.files.'src/main.rs' = 'fn main() { let start = std::env::current_dir()?; beacon::resources::run(&start, build) }'
+then.findings = [{ path = "src/main.rs", line = 1 }]
+
+[[scenarios]]
+id = "other-factory"
+scenario = "A valid startup does not permit constructing another library in main."
+given.files.'src/main.rs' = '''
+fn main() {
+    let start = std::env::current_dir()?;
+    let other = storage::factory::new(config);
+    beacon::factory::new(start, kit).run(arguments)
+}
+'''
+then.findings = [{ path = "src/main.rs", line = 3 }]
+
+[[scenarios]]
+id = "direct-static-runner"
+scenario = "The startup factory returns a statically dispatched closure that consumes process arguments."
+given.files.'src/main.rs' = 'fn main() { let start = std::env::current_dir()?; beacon::factory::new(start, build, workflows)(arguments) }'
+
+[[scenarios]]
+id = "unused-static-runner"
+scenario = "Constructing a runner does not execute the returned closure."
+given.files.'src/main.rs' = 'fn main() { let start = std::env::current_dir()?; let unused = beacon::factory::new(start, build, workflows); }'
+then.findings = [{ path = "src/main.rs", line = 1 }]
+
+[[scenarios]]
+id = "discarded-static-runner"
+scenario = "A factory call passed to another function does not invoke its returned runner."
+given.files.'src/main.rs' = 'fn main() { let start = std::env::current_dir()?; drop(beacon::factory::new(start, build, workflows)) }'
+then.findings = [{ path = "src/main.rs", line = 1 }]
+
+[[scenarios]]
+id = "component-runner"
+scenario = "The private service supplies the command edge to the resource dispatcher."
+given.files.'src/resources/service.rs' = 'struct CliRunnerService; impl CliRunnerServicePort for CliRunnerService { fn run(&self) { let edge = Edge::new(self.start); lamp::LampDispatcher::new(&edge).run(command) } }'
+
+[[scenarios]]
+id = "unused-runner-edge"
+scenario = "A dispatch in the parent module cannot excuse an unused service edge."
+given.files.'src/resources.rs' = 'fn run_from() { let edge = Edge::new(start); lamp::run(command, &edge) }'
+given.files.'src/resources/service.rs' = 'struct CliRunnerService; impl CliRunnerServicePort for CliRunnerService { fn run(&self) { let edge = Edge::new(self.start); } }'
+then.findings = [{path = "src/resources/service.rs", line = 1}]

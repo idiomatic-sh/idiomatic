@@ -1,0 +1,103 @@
+## 0.1.26
+
+Refresh pins for the CLI runner boundary. Other crate roles retain their current contracts.
+
+## 0.1.25
+
+Trace receiver and argument dependencies without conflating local variables with method and qualified function names.
+
+## 0.1.24
+
+Check the result of a consuming method after an independently verified state transition.
+
+## 0.1.23
+
+Use the Rust crate release with a crate-visible test runner. Preserve the flat domain test layout.
+
+## 0.1.22
+
+Check owned factory outcomes and receiver transitions. Resolve forwarded operations only through declared worker and implementation paths in scope.
+
+## 0.1.21
+
+Verify isolated writer operations and shared read results on the declared associated type. Reject unrelated, ambiguous or repeated projections.
+
+## 0.1.20
+
+Verify factory-selected roles, supertrait operations, independent paired values, projected reads and observed command effects in service tests.
+
+## 0.1.19
+
+Verify returned handles by binding them on the same service and reading an independently checked result.
+
+## 0.1.18
+
+Require independent evidence for services with both mutations and consuming selectors.
+
+## 0.1.17
+
+Keep both kernel placements on the same suite scaffolding guidance.
+
+## 0.1.16
+
+Render the implementation prompt when scaffolding a selected member. Keep the constructor declaration visible to the checker.
+
+## 0.1.15
+
+Attribute concrete selections in macro arguments to the calling scope. Resolve imported implementations and preserve calls on injected values.
+
+## 0.1.14
+
+Accept independently bound fixture values named for the operation while rejecting aliases of the observed result.
+
+## 0.1.13
+
+Check the service port beside each application service, domain concept service, nested service or reader discovered by these placements. Preserve passive contracts without a service.
+
+## 0.1.12
+
+Reject empty data modules in a concept or private sub-concept. Verify discovery through the enclosing workflow.
+
+## 0.1.11
+
+Require the generated application checker in the completed test file. Keep the independent workflow check that the test exercises the contract.
+
+## 0.1.10
+
+Generate and check the component-private service, constructor and port implementation for each concept, including nested services.
+
+## 0.1.9
+
+Check the generated factory constructor name and visibility while leaving its typed inputs and return contract to the role.
+
+## 0.1.8
+
+Check that a borrowed reader exercises the selected worker with local scratch and an independent expected answer.
+
+## 0.1.7
+
+Discover typed relation declarations independently of executable domain members.
+
+## 0.1.6
+
+Follow an immutable local from a component factory to its borrowed service checker.
+
+## 0.1.5
+
+Apply the updated service proof rules to kernel packages.
+
+## 0.1.4
+
+Check borrowed service results and outputs in both kernel crate designs.
+
+## 0.1.3
+
+Require returned-port checks in both kernel crate designs.
+
+## 0.1.2
+
+Use the service test scaffold that shows how to verify commands returning unit.
+
+## 0.1.1
+
+Require observable, independently checked effects for service operations that return unit.

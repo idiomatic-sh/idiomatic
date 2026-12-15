@@ -1,0 +1,220 @@
+description = "Only the contract and construction paths of a crate's architectural role are public."
+why = "A private module can still leak through a forwarded name. Keep implementations behind their contracts, including in flat crates without an inbound directory. The factory module exposes constructors, while the consumer chooses implementations."
+params = { role = { type = "string", description = "The enclosing spec selects workflow, domain, domain-adapter, provider, cli or sdk." } }
+
+query = '''
+param role: string;
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let sources = select id from nodes where kind = "source-file";
+let roots = select r.child as id from sources as l join "syntax-child" as r on l.id = r.parent;
+let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
+let production = antijoin(left=roots, right=test-only, left-on=["id"], right-on=["id"]);
+let restrictions = select id from nodes where kind = "visibility-inner";
+let restricted = select l.parent as id from "syntax-child" as l join restrictions as r on l.child = r.id;
+let vis = select id from nodes where kind = "visibility";
+let public = antijoin(left=vis, right=restricted, left-on=["id"], right-on=["id"]);
+let visible = select l.parent as id from "syntax-child" as l join public as r on l.child = r.id;
+let direct = select l.id as id from visible as l join production as r on l.id = r.id;
+let items = select l.id as id, l.kind as kind, l.file as file, l.span as span from nodes as l join direct as r on l.id = r.id;
+let relative = replace(from=items, text="file", pattern="^(.*/)?src/", replacement="", output="path");
+let placed = extend(from=relative, values={"role": $role});
+let names = select id from nodes where kind = "name";
+let links = select l.parent as id, r.id as name from "syntax-child" as l join names as r on l.child = r.id;
+let words = select l.id as id, r.child as token from links as l join "syntax-child" as r on l.name = r.parent;
+let named = select l.id as id, r.text as name from words as l join "syntax-tree" as r on l.token = r.id where r.text != "";
+let through = select l.id as id, l.role as role, l.path as path, l.kind as kind, r.name as name from placed as l join named as r on l.id = r.id;
+let inline = select l.parent as id from "syntax-child" as l join nodes as r on l.child = r.id where r.kind = "item-list";
+let external = antijoin(left=through, right=inline, left-on=["id"], right-on=["id"]);
+let permitted = select id from external where
+ (kind = "module" and (
+   (path = "lib.rs" and name = "factory") or
+   (role = "workflow" and ((path = "lib.rs" and name = "inbound") or (path = "inbound.rs" and name = "use_cases") or path = "inbound/use_cases.rs" or (matches(path,"^inbound/use_cases/[^/]+[.]rs$") and glob_any(name,"{interface,types,errors}")))) or
+   (glob_any(role,"{domain,domain-adapter}") and ((path = "lib.rs" and not glob_any(name,"{composition,cases,fixtures,service,adapters,concepts,collections,application,domain,inbound,outbound}")) or (matches(path,"^[^/]+[.]rs$") and path != "lib.rs" and path != "factory.rs" and path != "composition.rs" and glob_any(name,"{interface,types,errors,schema}")))) or
+   (role = "provider" and path = "lib.rs" and name = "settings") or
+   (glob_any(role,"{sdk,cli}") and path = "lib.rs" and name = "resources") or
+   (role = "sdk" and (path = "resources.rs" or matches(path,"^resources/[^/]+[.]rs$")) and not glob_any(name,"{composition,service,adapters,concepts,application,domain,inbound,outbound,fixtures,macros,types,errors,connections}"))
+ )) or
+ (role = "cli" and path = "resources.rs" and (kind = "fn" or kind = "enum" or (kind = "struct" and not glob_any(name,"{CliRunner,CliRunnerService}")) or (kind = "trait" and name = "CliRunnerServicePort"))) or
+ (kind = "fn" and path = "factory.rs" and name = "new");
+let scopes = select * from placed where path = "lib.rs" or path = "factory.rs" or
+ (glob_any(role,"{sdk,cli}") and matches(path,"^resources(/[^/]+){0,2}[.]rs$")) or
+ (role = "workflow" and matches(path,"^(composition|inbound|inbound/use_cases|inbound/use_cases/[^/]+)[.]rs$")) or
+ (glob_any(role,"{domain,domain-adapter}") and matches(path,"^[^/]+[.]rs$"));
+let blocked = select id from scopes where role != "sdk" or kind != "use" or path = "factory.rs";
+let wrong = antijoin(left=blocked, right=permitted, left-on=["id"], right-on=["id"]);
+let forwards = select id from placed where glob_any(kind,"{use,extern-crate,module}") and (
+ (role = "workflow" and matches(path,"^inbound/use_cases/[^/]+/(interface|types|errors)[.]rs$")) or
+ (glob_any(role,"{domain,domain-adapter}") and matches(path,"^[^/]+/(interface|types|errors|schema)[.]rs$")));
+let problems = union(left=wrong, right=forwards);
+let findings = select l.file as file, l.span as span, l.kind as kind, l.role as role from placed as l join problems as r on l.id = r.id;
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "The public {kind} is outside the {role} contract."
+help = "Keep helpers and concrete types private. Declare the contract at its owning boundary and expose construction separately."
+
+[[scenarios]]
+id = "workflow"
+scenario = "Use cases own the visible request, result and error vocabulary."
+given.params = { role = "workflow" }
+given.files.'src/lib.rs' = """
+pub mod inbound;
+pub mod factory;
+pub(crate) mod outbound;
+mod domain;
+#[cfg(test)]
+pub mod cases;
+"""
+given.files.'src/inbound.rs' = "pub mod use_cases;"
+given.files.'src/inbound/use_cases.rs' = "pub mod edit;"
+given.files.'src/inbound/use_cases/edit.rs' = "pub mod interface; pub mod types; pub mod errors; pub(crate) mod use_case;"
+given.files.'src/factory.rs' = "pub fn new() -> impl EditUseCase { EditService }"
+
+[[scenarios]]
+id = "workflow-escape"
+scenario = "Neither a layer nor an indirect export can bypass the workflow boundary."
+given.params = { role = "workflow" }
+given.files.'flow/src/lib.rs' = """
+pub mod domain;
+pub mod application;
+pub mod outbound;
+pub use domain::Thing as Request;
+pub type Error = outbound::Fault;
+"""
+given.files.'flow/src/inbound/use_cases/edit.rs' = "pub mod use_case;"
+given.files.'flow/src/inbound/use_cases/edit/errors.rs' = "pub use crate::domain::Bad;"
+then.findings = [
+  { path = "flow/src/lib.rs", line = 1 },
+  { path = "flow/src/lib.rs", line = 2 },
+  { path = "flow/src/lib.rs", line = 3 },
+  { path = "flow/src/lib.rs", line = 4 },
+  { path = "flow/src/lib.rs", line = 5 },
+  { path = "flow/src/inbound/use_cases/edit.rs", line = 1 },
+  { path = "flow/src/inbound/use_cases/edit/errors.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "concept"
+scenario = "A consumer reaches an immediate concept contract, never the nested implementation."
+given.params = { role = "domain" }
+given.files.'src/lib.rs' = "pub mod price;"
+given.files.'src/price.rs' = """
+pub mod interface;
+pub mod types;
+pub mod errors;
+pub mod schema;
+pub mod concepts;
+pub mod service;
+"""
+then.findings = [{ path = "src/price.rs", line = 5 }, { path = "src/price.rs", line = 6 }]
+
+[[scenarios]]
+id = "constructor"
+scenario = "An adapter returns the consumer's contract and hides its storage."
+given.params = { role = "domain-adapter" }
+given.files.'src/lib.rs' = "pub mod factory; mod tables;"
+given.files.'src/factory.rs' = """
+pub fn new() -> impl TablesServicePort { Store }
+pub struct Store;
+"""
+then.findings = [{ path = "src/factory.rs", line = 2 }]
+
+[[scenarios]]
+id = "provider"
+scenario = "The provider exposes one constructor and hides syntax machinery."
+given.params = { role = "provider" }
+given.files.'src/lib.rs' = """
+pub mod factory;
+pub mod outbound;
+"""
+given.files.'src/factory.rs' = "pub fn new() {}"
+then.findings = [{ path = "src/lib.rs", line = 2 }]
+
+[[scenarios]]
+id = "edges"
+scenario = "The SDK controls its own approved resource exports."
+given.params = { role = "sdk" }
+given.files.'src/lib.rs' = "mod resources; pub use resources::query;"
+
+[[scenarios]]
+id = "command"
+scenario = "A command binary can reach its resource library without accessing its internals."
+given.params = { role = "cli" }
+given.files.'src/lib.rs' = """
+pub mod resources;
+pub mod output;
+"""
+then.findings = [{ path = "src/lib.rs", line = 2 }]
+
+
+[[scenarios]]
+id = "alias-contract"
+scenario = "The owner can name a borrowed contract view. Its target is checked by contract-type-ownership."
+given.params = { role = "domain" }
+given.files.'src/view/types.rs' = "pub type Slice<'a> = &'a [u8];"
+
+
+[[scenarios]]
+id = "inline"
+scenario = "An inline contract namespace cannot bypass the placed contract files."
+given.params = { role = "domain" }
+given.files.'src/price.rs' = "pub mod types { pub use crate::domain::Internal; }"
+then.findings = [{ path = "src/price.rs", line = 1 }]
+
+[[scenarios]]
+id = "sdk-resource"
+scenario = "A resource places entry modules and forwards contract names, keeping service implementations private."
+given.params = { role = "sdk" }
+given.files.'src/resources.rs' = "pub mod price;"
+given.files.'src/resources/price.rs' = """
+pub mod quote;
+pub use quote::Quote;
+pub mod service;
+pub struct Private;
+"""
+given.files.'src/resources/price/quote.rs' = "pub mod composition;"
+then.findings = [{ path = "src/resources/price.rs", line = 3 }, { path = "src/resources/price.rs", line = 4 }, { path = "src/resources/price/quote.rs", line = 1 }]
+
+[[scenarios]]
+id = "cli-resource"
+scenario = "A CLI exposes its command runner and hides the command tree."
+given.params = { role = "cli" }
+given.files.'src/resources.rs' = """
+pub struct Runner;
+pub fn command() {}
+pub mod execute;
+"""
+then.findings = [{ path = "src/resources.rs", line = 3 }]
+
+
+[[scenarios]]
+id = "cli-runner-contract"
+scenario = "CLI clients can run commands or capture answers through the public runner contract."
+given.params = { role = "cli" }
+given.files.'src/resources.rs' = '''
+pub struct CommandLine(pub Vec<std::ffi::OsString>);
+pub trait CliRunnerServicePort {
+    fn run(&self, arguments: CommandLine) -> std::process::ExitCode;
+    fn run_captured(&self, arguments: CommandLine) -> (std::process::ExitCode, Vec<u8>);
+}
+mod service;
+'''
+
+[[scenarios]]
+id = "cli-runner-private"
+scenario = "The concrete runner, unrelated traits, forwarded names and contracts in resource children stay private."
+given.params = { role = "cli" }
+given.files.'src/resources.rs' = '''
+pub struct CliRunner<I> { kit: I }
+pub trait DispatcherServicePort {}
+pub use private::CliRunnerServicePort;
+'''
+given.files.'src/resources/report.rs' = 'pub trait CliRunnerServicePort {}'
+then.findings = [
+  { path = "src/resources.rs", line = 1 },
+  { path = "src/resources.rs", line = 2 },
+  { path = "src/resources.rs", line = 3 },
+  { path = "src/resources/report.rs", line = 1 },
+]

@@ -1,0 +1,31 @@
+## 0.1.7
+
+Refresh pins for the CLI runner boundary. Other crate roles retain their current contracts.
+
+## 0.1.6
+
+Render the implementation prompt when scaffolding a selected member. Keep the constructor declaration visible to the checker.
+
+## 0.1.5
+
+Check the service port beside each application service, domain concept service, nested service or reader discovered by these placements. Preserve passive contracts without a service.
+
+## 0.1.4
+
+Reject empty data modules in a concept or private sub-concept. Verify discovery through the enclosing workflow.
+
+## 0.1.3
+
+Require the generated application checker in the completed test file. Keep the independent workflow check that the test exercises the contract.
+
+## 0.1.2
+
+Generate and check the component-private service, constructor and port implementation for each concept, including nested services.
+
+## 0.1.1
+
+Check the generated factory constructor name and visibility while leaving its typed inputs and return contract to the role.
+
+## 0.1.0
+
+Share domain concepts, service boundaries and structural checks across crate designs with different collection roles.

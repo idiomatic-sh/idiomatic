@@ -1,0 +1,72 @@
+description = "Implement the two CLI destinations with one private runner."
+why = "The runner binds the caller's choices once and sends both output destinations through the same command tree."
+content = '''
+use super::{CliRunnerServicePort, CommandLine};
+
+pub(super) struct CliRunnerService<I> {
+    kit: I,
+{% if scaffold | default(false) %}    start: super::StartDirectory,
+    build: super::BuildIdentity,
+{%- for part in instances.command | default([]) %}
+    {{ part.resource }}_{{ part.name }}: compile_error!("TM: bind the selected {{ part.resource }} {{ part.name }} collaborators"),
+{%- endfor %}
+{% endif -%}
+}
+
+impl<I> CliRunnerService<I> {
+    pub(super) fn new(
+        kit: I,
+        start: super::StartDirectory,
+        build: super::BuildIdentity,
+{%- for part in instances.command | default([]) %}
+        {{ part.resource }}_{{ part.name }}: compile_error!("TM: name the selected {{ part.resource }} {{ part.name }} collaborators"),
+{%- endfor %}
+    ) -> Self {
+        Self {
+            kit,
+            start,
+            build,
+{%- for part in instances.command | default([]) %}
+            {{ part.resource }}_{{ part.name }},
+{%- endfor %}
+        }
+    }
+}
+
+impl<I> CliRunnerServicePort for CliRunnerService<I> {
+    fn run(&self, arguments: CommandLine) -> std::process::ExitCode {
+        compile_error!("TM: parse, construct the edge and dispatch with console output")
+    }
+    fn run_captured(&self, arguments: CommandLine) -> (std::process::ExitCode, Vec<u8>) {
+        compile_error!("TM: use the same dispatch with a captured destination")
+    }
+}
+'''
+
+[given]
+file = "src/resources/service.rs"
+
+[[scenarios]]
+id = "placed"
+scenario = "The component owns the required declaration."
+given.files.'src/resources/service.rs' = '''
+pub(super) struct CliRunnerService<I> { kit: I }
+impl<I> CliRunnerService<I> { pub(super) fn new(kit: I) -> Self { Self { kit } } }
+impl<I> CliRunnerServicePort for CliRunnerService<I> {
+    fn run(&self, args: CommandLine) -> ExitCode { self.dispatch(args, Console) }
+    fn run_captured(&self, args: CommandLine) -> (ExitCode, Vec<u8>) { self.dispatch(args, Buffer) }
+}
+'''
+
+[[scenarios]]
+id = "wrong-name"
+scenario = "A renamed declaration cannot replace the required one."
+given.files.'src/resources/service.rs' = '''
+pub(super) struct CliRunnerService<I> { kit: I }
+impl<I> CliRunnerService<I> { pub(super) fn new(kit: I) -> Self { Self { kit } } }
+impl<I> CliRunnerServicePort for CliRunnerService<I> {
+    fn run(&self, args: CommandLine) -> ExitCode { self.dispatch(args, Console) }
+    fn capture(&self, args: CommandLine) -> (ExitCode, Vec<u8>) { self.dispatch(args, Buffer) }
+}
+'''
+then.findings = [{ rule = "runner-service#template", path = "src/resources/service.rs" }]
