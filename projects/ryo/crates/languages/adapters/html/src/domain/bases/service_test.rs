@@ -1,5 +1,6 @@
 //! The `bases` service's cases: a URL of a document is resolved against the base the document names, else against the file.
 
+use super::interface::BasesServicePort;
 use super::types::{UrlBuffer, Whose};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::{NameText, SourcePath, WrittenTarget};
@@ -136,7 +137,7 @@ const CASES: &[Case<(Input, &'static str), Value, Failure>] = &[
 
 /// Resolves one `(base, written, whose)` triple and checks it against `expected`.
 fn subject(((base, written, whose), expected): (Input, &'static str)) -> Value {
-    use super::interface::{Bases as _, ReadBase as _};
+    use super::interface::ReadBase as _;
     let service = crate::domain::bases::factory::new(
         crate::fixtures::contract::QuietKit,
         ryo_language::TargetsService,
@@ -159,7 +160,32 @@ fn subject(((base, written, whose), expected): (Input, &'static str)) -> Value {
     String::new()
 }
 
+/// A link uses the effective document base, never the original document directory.
+fn check(service: &impl BasesServicePort) {
+    let at = service.based(
+        SourcePath::from("pages/about.html"),
+        Some(WrittenTarget(NameText::from("/theme/"))),
+    );
+    let mut scratch = UrlBuffer::default();
+    assert_eq!(
+        service.resolved(
+            &at,
+            WrittenTarget(NameText::from("index.css")),
+            Whose::Other,
+            &mut scratch
+        ),
+        NameText::from("theme/index.css")
+    );
+}
+
 #[test]
 fn succeeds() {
+    check(&super::factory::new(
+        crate::fixtures::contract::QuietKit,
+        ryo_language::TargetsService,
+        ryo_language::author::concepts::targets::service::TargetResolutionService::owned(
+            crate::fixtures::contract::QuietKit,
+        ),
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

@@ -4,7 +4,7 @@ use super::constants::{HTML_WHITESPACE, LEXICAL_POINT, SMALL_ATTR_LIMIT};
 use super::types::{PropertyValue, RecordedToken};
 use crate::domain::{
     bases::{
-        interface::Bases,
+        interface::BasesServicePort,
         types::{Targeting, UrlBuffer, Whose},
     },
     extras::types::Extra,
@@ -59,7 +59,7 @@ const fn field(kind: Kind) -> FieldCode {
     field_bits(field_of_kind(kind))
 }
 
-impl<Tree: ryo_language::TreeRead, I: ryo_language::Instruments, B: Bases>
+impl<Tree: ryo_language::TreeRead, I: ryo_language::Instruments, B: BasesServicePort>
     Numbered<'_, Tree, I, B>
 {
     /// Opens a node of `kind` that starts at `start`.

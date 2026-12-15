@@ -341,7 +341,7 @@ impl crate::domain::bases::interface::ReadBase for Outside {
     }
 }
 
-impl crate::domain::bases::interface::Bases for Outside {
+impl crate::domain::bases::interface::BasesServicePort for Outside {
     fn resolved<'a>(
         &self,
         at: &crate::domain::bases::types::Targeting<'_>,

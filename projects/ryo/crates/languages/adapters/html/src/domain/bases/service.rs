@@ -1,10 +1,10 @@
-//! The `bases` service: stateless implementation of `Bases` over document target resolution.
+//! The `bases` service: stateless implementation of `BasesServicePort` over document target resolution.
 
 use super::constants::{
     BACKSLASH, CURRENT_SEGMENT, FRAGMENT, IN_DIRECTORY, PARENT_SEGMENT, PATH_DELIMITERS, QUERY,
     SEPARATOR, SLASH,
 };
-use super::interface::Bases;
+use super::interface::BasesServicePort;
 use super::types::{Base, BasePath, RelativePathShape, Targeting, UrlBuffer, Whose};
 use ryo_language::{NameText, SourcePath, TargetReach, Targets, WrittenTarget};
 /// Resolve document bases and links with their selected policies.
@@ -17,7 +17,7 @@ pub(super) struct BasesService<I, T, B> {
     /// Resolve the base once per document.
     base: B,
 }
-impl<I, T, B> BasesService<I, T, B> {
+impl<I: ryo_language::Instruments, T, B> BasesService<I, T, B> {
     /// Retain the selected resolver policies and recorder.
     pub(super) const fn new(instruments: I, links: T, base: B) -> Self {
         Self {
@@ -27,7 +27,9 @@ impl<I, T, B> BasesService<I, T, B> {
         }
     }
 }
-impl<I: ryo_language::Instruments, T: Targets, B: Targets> Bases for BasesService<I, T, B> {
+impl<I: ryo_language::Instruments, T: Targets, B: Targets> BasesServicePort
+    for BasesService<I, T, B>
+{
     fn resolved<'a>(
         &self,
         at: &Targeting<'_>,

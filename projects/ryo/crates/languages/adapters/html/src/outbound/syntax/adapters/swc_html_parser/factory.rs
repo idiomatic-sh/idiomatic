@@ -1,6 +1,6 @@
 //! Bind the selected inputs to the `swc_html_parser` syntax adapter.
 
-use crate::domain::bases::interface::Bases;
+use crate::domain::bases::interface::BasesServicePort;
 use ryo_language::walk::interface::SyntaxOutboundPort;
 
 /// Build the parser behind the syntax port.
@@ -12,7 +12,7 @@ pub(crate) fn new<I, B>(
 ) -> impl SyntaxOutboundPort<I, Scratch = ()>
 where
     I: ryo_language::Instruments,
-    B: Bases + Send + Sync + 'static,
+    B: BasesServicePort + Send + Sync + 'static,
 {
     super::adapter::SyntaxSwcHtmlParserAdapter::new(instruments, bases, source)
 }

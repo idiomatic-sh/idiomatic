@@ -7,7 +7,7 @@ use super::{
     writer::{Numbered, end, start},
 };
 use crate::domain::{
-    bases::interface::Bases,
+    bases::interface::BasesServicePort,
     extras::types::Extra,
     nodes::types::Node,
     syntax::{
@@ -127,7 +127,7 @@ fn base_href(children: &[Child]) -> Option<WrittenTarget<'_>> {
 impl<
     I: ryo_language::Instruments,
     T: Trees + Send + Sync + 'static,
-    B: Bases + Send + Sync + 'static,
+    B: BasesServicePort + Send + Sync + 'static,
 > SyntaxOutboundPort<I> for SyntaxSwcHtmlParserAdapter<I, T, B>
 {
     type Scratch = ();
@@ -163,7 +163,7 @@ impl<'a, Tree, I, T, B>
     }
 }
 
-impl<Tree: ryo_language::TreeRead, I: ryo_language::Instruments, T: Trees, B: Bases>
+impl<Tree: ryo_language::TreeRead, I: ryo_language::Instruments, T: Trees, B: BasesServicePort>
     SyntaxReadServicePort for SyntaxSwcHtmlParserReader<'_, Tree, I, T, B>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {

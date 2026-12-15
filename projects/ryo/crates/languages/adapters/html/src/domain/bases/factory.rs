@@ -4,7 +4,7 @@ pub(crate) fn new<I, T, B>(
     instruments: I,
     links: T,
     base: B,
-) -> impl super::interface::Bases + Send + Sync + 'static
+) -> impl super::interface::BasesServicePort + Send + Sync + 'static
 where
     I: ryo_language::Instruments,
     T: ryo_language::Targets + Send + Sync + 'static,
