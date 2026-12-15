@@ -646,3 +646,39 @@ fn succeeds() {
     run(CASES, Word::Succeeds, subject);
     run(POLICY_CASES, Word::Succeeds, policy);
 }
+
+#[test]
+fn only_the_memory_store_records_memory_construction() {
+    use instrumentation::recording::Recorder;
+
+    let recorder = Recorder::default();
+    let calls = || {
+        recorder
+            .snapshot()
+            .expect("recorded construction")
+            .threads
+            .values()
+            .filter_map(|thread| thread.points.get("sdk.cache.memory"))
+            .map(|point| point.calls)
+            .sum::<u64>()
+    };
+    let _discard = CacheAdapter::off_with(recorder.clone());
+    assert_eq!(calls(), 0);
+    let dir = tempfile::tempdir().expect("cache directory");
+    let _disk = CacheAdapter::at_with(dir.path().to_owned(), recorder.clone());
+    assert_eq!(calls(), 0);
+    let memory = CacheAdapter::memory_with(recorder.clone());
+    assert_eq!(calls(), 1);
+    assert_eq!(memory.read().expect("empty findings"), Kept::default());
+    assert_eq!(calls(), 1);
+}
+
+#[test]
+fn an_empty_directory_skips_no_sources_and_disables_pack_caching() {
+    use crate::domain::cache::types::KeptRun as _;
+    use ryo_query::outbound::load::types::PackCachePolicy;
+    let store = CacheAdapter::at(PathBuf::new());
+    let root = ryo_language::RootPath::from("..".to_owned());
+    assert_eq!(store.skipped(&root).0, Vec::<ryo_language::FilePath>::new());
+    assert!(matches!(store.pack_cache(), PackCachePolicy::Disabled));
+}
