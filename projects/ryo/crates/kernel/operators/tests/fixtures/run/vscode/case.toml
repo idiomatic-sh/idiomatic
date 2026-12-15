@@ -26,6 +26,7 @@ roles = ["expected"]
 sha256 = "53df7db74c8392e1a6e2e96370e8a3a569f23a55140247f10d01011c9877cdab"
 
 [components]
+"kernel_prepare.shape" = "src/kernel_prepare/service.rs"
 "run.install" = "src/run/concepts/evaluate/service.rs"
 "prepare.collect-demands" = "src/prepare/concepts/demands/service.rs"
 "run.resolve-input" = "src/run/concepts/inputs/service.rs"
@@ -40,6 +41,7 @@ prepare-union = "src/prepare/service.rs"
 stop-project = "src/stops/service.rs"
 
 [operations]
+"kernel_prepare.shape" = 1
 # Derived workload. Prepare the recorded union first, then time one identity pack.
 # Only the original union cells and schema are the reference answer.
 "worker.pack" = 1
@@ -299,7 +301,15 @@ point = "operators.worker.loan.pack"
 calls = 1
 counts = { rows_in = 116 }
 
+[[points]]
+operation = "kernel_prepare.shape"
+point = "ryo_operators::kernel_prepare::service::shape_of"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
+"kernel_prepare.shape" = ["ordered-output-names"]
 "worker.pack" = ["packed-column-words", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.install" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "prepare.collect-demands" = ["ordered-output-names", "global-columns", "rule-columns"]

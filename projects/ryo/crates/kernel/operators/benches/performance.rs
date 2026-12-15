@@ -1,18 +1,21 @@
 //! Run the authenticated single-file operator workloads.
 use divan::Divan;
+use fixtures::DirectKernel;
 use instrumentation::Instruments;
 use ordered_study::Study;
-use ryo_operators::SnapshotServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
-use ryo_replay::{Capture, OperationId, ReplayError, Suite};
+use ryo_operators::{OperatorName, SnapshotServicePort};
+use ryo_replay::{Capture, ComponentKit, OperationId, RecordingKit, ReplayError, Suite};
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::trees::interface::TreesServicePort as _;
 use std::io;
 use std::io::{Error as IoError, Result as IoResult, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use suites::compare::CompareReplay;
+use suites::kernel_prepare::ReplacementReplay;
 use suites::kernels::{
     AntijoinReplay, AxisReplay, AxisWalk, BandReplay, CaptureReplay, FirstRows, Install,
     IsolatedReplay, Pair, ProjectReplay, Projection, ResolveInput, SelectReplay, SelectionScan,
@@ -29,6 +32,7 @@ use suites::run::{
 use suites::stops::StopsReplay;
 use suites::worker::WorkerReplay;
 use suites::{compare, kernels, operator_catalog, prepare, run, stops};
+use tables::Store;
 #[path = "../tests/support/run/builder.rs"]
 mod builder;
 #[path = "../tests/support/instruments/projection.rs"]
@@ -62,14 +66,14 @@ fn replay() -> Result<(), ReplayError> {
         fixtures::bind_scan(
             builder::empty_tree(),
             fixtures::bind_words(kit),
-            fixtures::services::<ryo_replay::ComponentKit, _, _>,
+            fixtures::services::<ComponentKit, _, _>,
         )
     };
     let bind_worker = |kit| {
         fixtures::bind_scan(
             builder::empty_tree(),
             fixtures::bind_words(kit),
-            fixtures::services::<ryo_replay::RecordingKit, _, _>,
+            fixtures::services::<RecordingKit, _, _>,
         )
     };
     let partition = Capture::manifest(&kernels_dir.join("heavy-partition"));
@@ -86,6 +90,17 @@ fn replay() -> Result<(), ReplayError> {
     compare::register(&mut suite, &manifest_dir.join("tests/fixtures/compare"))?;
     suite.run::<CompareReplay>(&scalar_manifest)?;
     suite.run_corpus_matrix::<CatalogReplay>(&run_dir)?;
+    suite.run_corpus_matrix_with::<ReplacementReplay, _>(&run_dir, |kit| {
+        let worker =
+            ryo_operators::factory::new(kit.clone(), builder::empty_tree().lookup().clone());
+        let (kit, words) = fixtures::bind_words(kit);
+        let kernels = builder::kernels(words, kit);
+        worker.replace::<Store, _, _>(
+            kernels.clone(),
+            OperatorName::Project,
+            DirectKernel(kernels),
+        )
+    })?;
     suite.run_corpus_matrix_with::<PrepareReplay, _>(&run_dir, |kit| {
         let catalog = ryo_relations::factory::new(kit.clone());
         let (kit, words) = fixtures::bind_words(kit);
@@ -122,14 +137,14 @@ fn selection_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), Replay
         fixtures::bind_scan(
             builder::empty_tree(),
             fixtures::bind_words(kit),
-            fixtures::services::<ryo_replay::ComponentKit, _, _>,
+            fixtures::services::<ComponentKit, _, _>,
         )
     };
     let bind_worker = |kit| {
         fixtures::bind_scan(
             builder::empty_tree(),
             fixtures::bind_words(kit),
-            fixtures::services::<ryo_replay::RecordingKit, _, _>,
+            fixtures::services::<RecordingKit, _, _>,
         )
     };
     let select = Capture::manifest(&kernels_dir.join("select"));

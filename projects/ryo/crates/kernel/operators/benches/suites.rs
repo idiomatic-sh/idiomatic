@@ -1,5 +1,6 @@
 //! Operator replay suites.
 pub(crate) mod compare;
+pub(crate) mod kernel_prepare;
 pub(crate) mod kernels;
 pub(crate) mod operator_catalog;
 pub(crate) mod prefix;
