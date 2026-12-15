@@ -49,7 +49,7 @@ pub(crate) fn intern_predicate(
 }
 
 /// Convert a [`CompiledExpr`] (known not to be `True`/`False`) into a [`PrefixExpr`].
-pub(crate) fn into_prefix_expr(expr: CompiledExpr) -> Option<PrefixExpr> {
+fn into_prefix_expr(expr: CompiledExpr) -> Option<PrefixExpr> {
     match expr {
         CompiledExpr::Atom(atom) => Some(PrefixExpr::Atom(atom)),
         CompiledExpr::Not(inner) => Some(PrefixExpr::Not(Box::new(into_prefix_expr(*inner)?))),
@@ -200,10 +200,7 @@ pub(crate) struct RegSymbolCol {
 }
 
 /// Resolve a `Scalar::Column(src, col, Symbol)` against `cols`, returning [`RegSymbolCol`].
-pub(crate) fn resolve_any_symbol_col(
-    scalar: &Scalar,
-    cols: PrefixColMap<'_>,
-) -> Option<RegSymbolCol> {
+fn resolve_any_symbol_col(scalar: &Scalar, cols: PrefixColMap<'_>) -> Option<RegSymbolCol> {
     let Scalar::Column(source, col, CellKind::Symbol) = scalar else {
         return None;
     };

@@ -417,10 +417,7 @@ where
 }
 
 /// Keep just the supplied reader and its two column ordinals. The store owns both postings.
-pub(crate) fn row_links<'t, P, R>(
-    source: R,
-    shape: &Shape,
-) -> Result<Links<'t, P, R>, OperatorFault> {
+fn row_links<'t, P, R>(source: R, shape: &Shape) -> Result<Links<'t, P, R>, OperatorFault> {
     Ok(Links::Rows {
         source,
         parent: borrowed_ordinal(shape, <&str>::from(ryo_relations::PARENT).into())?,
@@ -578,7 +575,7 @@ where
 const SMALL_DOMAIN_SCAN_LIMIT: usize = 4;
 
 /// Emit axis matches after applying the domain and existence policy.
-pub(crate) fn axis_run<S, P, R>(
+fn axis_run<S, P, R>(
     args: &AxisArguments,
     input: &impl TableColumns,
     shape: &Shape,

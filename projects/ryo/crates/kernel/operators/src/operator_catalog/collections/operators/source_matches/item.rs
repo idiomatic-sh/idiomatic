@@ -23,7 +23,7 @@ fn shape(arguments: &SourceMatchesArguments, shapes: &[&Shape]) -> Result<Shape,
 }
 
 /// Visit each appended field in its declared physical order.
-pub(super) fn append_outputs(
+fn append_outputs(
     arguments: &SourceMatchesArguments,
     mut each: impl FnMut(&ryo_table::table::types::ColumnName, CellKind),
 ) -> Result<(), OperatorFault> {

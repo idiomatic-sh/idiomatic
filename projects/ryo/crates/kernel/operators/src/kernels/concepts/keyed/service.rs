@@ -130,7 +130,7 @@ where
 }
 
 /// Gather the restricted left table for a nested antijoin if keys are smaller than `whole`.
-pub(crate) fn gather_anti_left<S>(
+fn gather_anti_left<S>(
     buffers: &mut FileBuffers<S>,
     _id: PlanNodeId,
     node: &BoundNode,
@@ -185,7 +185,7 @@ where
 }
 
 /// Gather a nested antijoin's restricted left input and push it onto `stack` when non-empty.
-pub(crate) fn push_anti_frame<'a, S>(
+fn push_anti_frame<'a, S>(
     buffers: &mut FileBuffers<S>,
     target: RestrictedTarget<'a, S>,
     inner_args: &'a AntijoinArguments,

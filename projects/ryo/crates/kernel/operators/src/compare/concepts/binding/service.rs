@@ -12,7 +12,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::table::{schema::Shape, types::CellKind};
 
 /// Extract literal glob patterns from a `glob_any` argument list.
-pub(crate) fn glob_patterns(items: &[PlanExpression]) -> Result<Vec<LiteralText>, OperatorFault> {
+fn glob_patterns(items: &[PlanExpression]) -> Result<Vec<LiteralText>, OperatorFault> {
     items
         .iter()
         .map(|item| match item {
@@ -580,7 +580,7 @@ fn fold_chain(
 
 /// Flatten nested `Or` chains iteratively without deep recursion and fold homogeneous equalities
 /// into `Scalar::MemberSet(..., Inside)` (and symmetrically `And` of `!=` into `OutsidePresent`).
-pub(crate) fn fold_membership(expr: Scalar) -> Scalar {
+fn fold_membership(expr: Scalar) -> Scalar {
     use crate::compare::types::{Comparator, Membership};
     match expr {
         Scalar::Or(left, right) => {

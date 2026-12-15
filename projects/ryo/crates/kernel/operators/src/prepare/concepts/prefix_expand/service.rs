@@ -130,7 +130,7 @@ fn split_group_count_guards(
 }
 
 /// Compile a direct child-count `GroupCount` over a 2-register `ParentChild(parent, child)` chain.
-pub(crate) fn compile_group_count(prev: &ChainState, bound: &BoundNode) -> Option<ChainState> {
+fn compile_group_count(prev: &ChainState, bound: &BoundNode) -> Option<ChainState> {
     let crate::operator_catalog::types::OperatorCall::GroupCount(args) = &bound.call else {
         return None;
     };
@@ -322,7 +322,7 @@ pub(crate) fn compile_union(
 }
 
 /// Push a `Project` across every branch of a fused `Union`.
-pub(crate) fn compile_union_project(
+fn compile_union_project(
     branches: &[ChainState],
     col_ordinals: &[ColumnNumber],
     project_fn: fn(&ChainState, &[ColumnNumber]) -> Option<ChainState>,
@@ -511,7 +511,7 @@ fn expr_has_span_regex(expr: &CompiledExpr) -> Presence {
 }
 
 /// Compile one span-safe `SourceMatches` step on top of `prev`.
-pub(crate) fn compile_source_matches(
+fn compile_source_matches(
     prev: &ChainState,
     bound: &BoundNode,
     compiler: &mut PrefixCompiler,
@@ -581,10 +581,7 @@ pub(crate) fn compile_source_matches(
 }
 
 /// Compile one `Project` step on top of `prev` (including existential `SourceMatches`).
-pub(crate) fn compile_project(
-    prev: &ChainState,
-    col_ordinals: &[ColumnNumber],
-) -> Option<ChainState> {
+fn compile_project(prev: &ChainState, col_ordinals: &[ColumnNumber]) -> Option<ChainState> {
     let mut output_cols = Vec::with_capacity(col_ordinals.len());
     for &ord in col_ordinals {
         let Ok(idx) = usize::try_from(u32::from(ord)) else {

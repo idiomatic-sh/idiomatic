@@ -297,7 +297,7 @@ fn has_band_inequality(expr: &Scalar) -> ryo_tree::tree_read::types::Presence {
 }
 
 /// Partition flattened two-source conjuncts into constant, left-only, right-only, and cross-source groups.
-pub(crate) fn split_pair(condition: &Scalar) -> Option<SplitPair<'_>> {
+fn split_pair(condition: &Scalar) -> Option<SplitPair<'_>> {
     let mut split = SplitPair {
         constants: Vec::new(),
         left: Vec::new(),
@@ -1112,7 +1112,7 @@ fn emit_reordered_pairs<E>(
 }
 
 /// Try to execute a two-source select via sorted-band join/semi-join.
-pub(crate) fn try_run_band<S, E>(
+fn try_run_band<S, E>(
     select: &Selection,
     args_probe: &ProbeMark,
     inputs: &[S],

@@ -236,7 +236,7 @@ where
 }
 
 /// Bind every declared position once, in caller order.
-pub(crate) fn bind_cursors<C>(
+fn bind_cursors<C>(
     columns: &[ColumnNumber],
     mut open: impl FnMut(ColumnNumber) -> C,
 ) -> BoundCursors<C>
@@ -272,7 +272,7 @@ where
 }
 
 /// Reject any physical column that could not be addressed by a `ColumnNumber`.
-pub(crate) fn check_width(reader: &impl StoredRead) -> Result<(), OperatorFault> {
+fn check_width(reader: &impl StoredRead) -> Result<(), OperatorFault> {
     u32::try_from(usize::from(reader.width()).saturating_sub(1))
         .map(|_| ())
         .map_err(|_cause| OperatorFault::ShapeMismatch)

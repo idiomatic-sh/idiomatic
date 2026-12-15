@@ -154,12 +154,12 @@ impl<Owner: ObservationServicePort> TraversalServicePort for Owner {
     }
 }
 /// Read a numbered node in this graph.
-pub(crate) fn read_slot<T>(values: &[T], slot: NodeSlot) -> Result<&T, GraphFault> {
+fn read_slot<T>(values: &[T], slot: NodeSlot) -> Result<&T, GraphFault> {
     values.get(slot.0).ok_or(GraphFault::ShapeMismatch)
 }
 
 /// Update a numbered node in this graph.
-pub(crate) fn write_slot<T>(values: &mut [T], slot: NodeSlot) -> Result<&mut T, GraphFault> {
+fn write_slot<T>(values: &mut [T], slot: NodeSlot) -> Result<&mut T, GraphFault> {
     values.get_mut(slot.0).ok_or(GraphFault::ShapeMismatch)
 }
 

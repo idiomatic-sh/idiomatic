@@ -638,7 +638,7 @@ fn byte_predicate_key(predicate: &BytePredicate) -> PredKey {
 }
 
 /// Compute a deterministic 64-bit fingerprint over predicates, full matchers, bindings, and graph topology.
-pub(crate) fn compute_fingerprint(
+fn compute_fingerprint(
     graph: &BoundGraph,
     pred_keys: &rustc_hash::FxHashMap<
         PredKey,
