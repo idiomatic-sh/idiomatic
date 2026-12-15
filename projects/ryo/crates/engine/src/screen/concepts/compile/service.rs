@@ -3429,7 +3429,7 @@ fn guard_uses_only_provider_facts(program: &WitnessProgram, guard: &GuardWitness
     }
 }
 
-/// Extracts [`PlainLiteralColumn`] when `expr` is an exact `GlobAny`/`CompareServicePort(Equal)`/`In`/same-column `Or`
+/// Extracts [`PlainLiteralColumn`] when `expr` is an exact `GlobAny`/`Compare(Equal)`/`In`/same-column `Or`
 /// matching `ryo_operators`'s `StepTest` extraction contract.
 fn extract_plain_literal_column(expr: &PlanExpression) -> Option<PlainLiteralColumn<'_>> {
     match expr {
