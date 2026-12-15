@@ -1,5 +1,12 @@
 //! Instrumentation points integration test: verifies every CSS point is entered and left in strict LIFO pairs.
 
+use ryo_language::Relation;
+use ryo_replay::ReplayError;
+use ryo_replay::rows::RowProvider as _;
+use support::contract::Cell;
+use support::relations::RelationFixture;
+use support::replay::Provider;
+
 /// Test support owned by this provider.
 mod support;
 
@@ -14,28 +21,35 @@ fn css_enters_every_point() {
 
 /// Every collection-owned public fill must return its independent rows on the root recorder.
 #[test]
-fn relation_item_contracts() -> Result<(), ryo_replay::ReplayError> {
-    check_item_contracts(support::relations::item_fixtures())
+fn relation_item_contracts() -> Result<(), ReplayError> {
+    ryo_replay::rows::check_item_contracts(
+        support::relations::item_fixtures(),
+        env!("CARGO_MANIFEST_DIR"),
+        expected_rows,
+        Provider::open,
+        Provider::read,
+        Provider::expected,
+    )
 }
 
-/// Exercise the ordinary CSS selection with its independently declared rows.
-fn check_item_contracts(
-    cases: Vec<support::relations::RelationFixture>,
-) -> Result<(), ryo_replay::ReplayError> {
-    use ryo_replay::rows::{RowProvider as _, check_item_contracts};
-    check_item_contracts(
+/// Project the independent fixture rows for the production item suite.
+fn expected_rows(case: RelationFixture) -> (&'static str, Relation, Vec<Vec<Cell>>) {
+    (
+        case.expected.relation,
+        case.relation,
+        case.expected.reading.rows,
+    )
+}
+
+/// Check that the suite rejects a mismatched relation.
+fn check_invalid_cases(cases: Vec<RelationFixture>) -> Result<(), ReplayError> {
+    ryo_replay::rows::check_item_contracts(
         cases,
         env!("CARGO_MANIFEST_DIR"),
-        |case| {
-            (
-                case.expected.relation,
-                case.relation,
-                case.expected.reading.rows,
-            )
-        },
-        support::replay::Provider::open,
-        support::replay::Provider::read,
-        support::replay::Provider::expected,
+        expected_rows,
+        Provider::open,
+        Provider::read,
+        Provider::expected,
     )
 }
 
@@ -53,7 +67,7 @@ fn sibling_selection_fails() {
         .find(|case| case.expected.relation == "comment")
         .expect("comment fixture");
     comment.relation = reference;
-    let failure = check_item_contracts(cases).expect_err("sibling fill");
+    let failure = check_invalid_cases(cases).expect_err("sibling fill");
     assert!(
         failure
             .to_string()
@@ -65,31 +79,24 @@ fn sibling_selection_fails() {
 /// Even a genuine comment fill on the right kit cannot impersonate another provider's item.
 #[test]
 fn same_member_in_another_provider_fails() {
-    use ryo_replay::rows::{RowProvider as _, check_item_contracts};
     let comment = support::relations::item_fixtures()
         .into_iter()
         .find(|case| case.expected.relation == "comment")
         .expect("comment fixture");
-    let failure = check_item_contracts(
+    let failure = ryo_replay::rows::check_item_contracts(
         vec![comment],
         concat!(env!("CARGO_MANIFEST_DIR"), "/../html"),
-        |case| {
-            (
-                case.expected.relation,
-                case.relation,
-                case.expected.reading.rows,
-            )
-        },
-        support::replay::Provider::open,
+        expected_rows,
+        Provider::open,
         |port, selection, _, _| {
-            support::replay::Provider::read(
+            Provider::read(
                 port,
                 selection,
                 "comment/input.css",
                 include_bytes!("fixtures/relations/comment/input.css"),
             )
         },
-        support::replay::Provider::expected,
+        Provider::expected,
     )
     .expect_err("CSS cannot cover HTML's comment item");
     let message = failure.to_string();

@@ -2,7 +2,7 @@
 
 mod allocation;
 mod conformance;
-mod contract;
+pub(crate) mod contract;
 mod growth;
 mod numbered;
 mod points;

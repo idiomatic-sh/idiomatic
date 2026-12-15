@@ -1,5 +1,13 @@
 //! Instrumentation points integration test: verifies every Rust point is entered and left in pairs.
 
+use ryo_language::{FactAnswer, FillExtent, FixedNamesError, Missing, PartialRows, Relation};
+use ryo_replay::rows::RowProvider as _;
+use ryo_replay::{ComponentKit, RecordingKit, ReplayError};
+use support::contract::{Cell, FixtureLanguage};
+use support::relations::RelationFixture;
+use support::replay::Provider;
+use support::tables_fake::ColumnSink;
+
 /// Test support owned by this provider.
 mod support;
 
@@ -14,28 +22,34 @@ fn rust_enters_every_point() {
 
 /// Each production member receives the root kit and returns its independently specified rows.
 #[test]
-fn relation_item_contracts() -> Result<(), String> {
-    check_item_contracts(
+fn relation_item_contracts() -> Result<(), ReplayError> {
+    ryo_replay::rows::check_item_contracts(
         support::relations::item_fixtures(),
-        support::contract::FixtureLanguage::linked,
+        env!("CARGO_MANIFEST_DIR"),
+        expected_rows,
+        FixtureLanguage::linked,
+        Provider::read,
+        Provider::expected,
     )
 }
 
-/// Runs the shared behavioral assertions for every typed member against the chosen provider.
-fn check_item_contracts(
-    fixtures: Vec<support::relations::RelationFixture>,
-    link: impl Fn(
-        ryo_replay::ComponentKit,
-    ) -> Result<support::contract::FixtureLanguage, ryo_language::FixedNamesError>,
+/// Project the independent fixture rows for the production item suite.
+fn expected_rows(case: RelationFixture) -> (&'static str, Relation, Vec<Vec<Cell>>) {
+    (case.expected.relation, case.relation, case.expected.rows)
+}
+
+/// Run a deliberately altered fixture or link through the production contract.
+fn check_invalid_cases(
+    fixtures: Vec<RelationFixture>,
+    link: impl Fn(ComponentKit) -> Result<FixtureLanguage, FixedNamesError>,
 ) -> Result<(), String> {
-    use ryo_replay::rows::RowProvider as _;
     ryo_replay::rows::check_item_contracts(
         fixtures,
         env!("CARGO_MANIFEST_DIR"),
-        |case| (case.expected.relation, case.relation, case.expected.rows),
+        expected_rows,
         link,
-        support::replay::Provider::read,
-        support::replay::Provider::expected,
+        Provider::read,
+        Provider::expected,
     )
     .map_err(|err| err.to_string())
 }
@@ -44,9 +58,9 @@ fn check_item_contracts(
 #[test]
 fn missing_registration_fails() {
     let mut cases = support::relations::item_fixtures();
-    cases.retain(|case| case.relation != ryo_language::Relation::Function);
-    let failure = check_item_contracts(cases, support::contract::FixtureLanguage::linked)
-        .expect_err("missing production case");
+    cases.retain(|case| case.relation != Relation::Function);
+    let failure =
+        check_invalid_cases(cases, FixtureLanguage::linked).expect_err("missing production case");
     assert_eq!(
         failure,
         "production items without a unit contract: {\"function\"}"
@@ -59,19 +73,18 @@ fn changed_reference_fails() {
     let mut cases = support::relations::item_fixtures();
     let case = cases
         .iter_mut()
-        .find(|case| case.relation == ryo_language::Relation::Function)
+        .find(|case| case.relation == Relation::Function)
         .expect("function fixture");
-    case.expected.rows[0][1] = support::contract::Cell::Name("wrong reference".to_owned());
-    let failure = check_item_contracts(cases, support::contract::FixtureLanguage::linked)
-        .expect_err("corrupt oracle");
+    case.expected.rows[0][1] = Cell::Name("wrong reference".to_owned());
+    let failure = check_invalid_cases(cases, FixtureLanguage::linked).expect_err("corrupt oracle");
     assert!(failure.starts_with("function: decoded rows"), "{failure}");
 }
 
 /// Correct public results alone cannot stand in for a child's use of the caller's recorder.
 #[test]
 fn substituted_recorder_fails() {
-    let failure = check_item_contracts(support::relations::item_fixtures(), |_| {
-        support::contract::FixtureLanguage::linked(ryo_replay::RecordingKit::default().component())
+    let failure = check_invalid_cases(support::relations::item_fixtures(), |_| {
+        FixtureLanguage::linked(RecordingKit::default().component())
     })
     .expect_err("substituted recorder");
     assert!(
@@ -83,17 +96,16 @@ fn substituted_recorder_fails() {
 /// A complete set of cells must not mask a partial provider outcome.
 #[test]
 fn partial_answer_fails() {
-    let answer = ryo_language::FactAnswer::Partial(ryo_language::PartialRows {
+    let answer = FactAnswer::Partial(PartialRows {
         cause: "incomplete".to_owned().into(),
-        missing: ryo_language::Missing::Any,
+        missing: Missing::Any,
     });
-    let sink = support::tables_fake::ColumnSink {
+    let sink = ColumnSink {
         columns: vec![vec![0_u64.into()]],
         ..Default::default()
     };
-    let failure =
-        support::conformance::validate_fill(ryo_language::Relation::Function, &answer, &sink, 1)
-            .expect_err("partial fill with expected data");
+    let failure = support::conformance::validate_fill(Relation::Function, &answer, &sink, 1)
+        .expect_err("partial fill with expected data");
     assert!(
         failure.contains("expected Answered(Asked) for the requested columns"),
         "{failure}"
@@ -103,19 +115,15 @@ fn partial_answer_fails() {
 /// Surplus columns and trailing cells cannot disappear during row decoding.
 #[test]
 fn malformed_columns_fail() {
-    let answer = ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Asked);
-    let sink = support::tables_fake::ColumnSink {
+    let answer = FactAnswer::Answered(FillExtent::Asked);
+    let sink = ColumnSink {
         columns: vec![vec![0_u64.into()], vec![0_u64.into(); 2]],
         ..Default::default()
     };
     for (width, expected) in [(1, "expected 1 columns"), (2, "column lengths differ")] {
-        let failure = support::conformance::validate_fill(
-            ryo_language::Relation::Function,
-            &answer,
-            &sink,
-            width,
-        )
-        .expect_err("malformed columns");
+        let failure =
+            support::conformance::validate_fill(Relation::Function, &answer, &sink, width)
+                .expect_err("malformed columns");
         assert!(failure.contains(expected), "{failure}");
     }
 }
@@ -125,8 +133,8 @@ fn malformed_columns_fail() {
 fn missing_implementation_fails() {
     let mut cases = support::relations::item_fixtures();
     cases[0].expected.relation = "missing_member";
-    let failure = check_item_contracts(cases, support::contract::FixtureLanguage::linked)
-        .expect_err("absent implementation");
+    let failure =
+        check_invalid_cases(cases, FixtureLanguage::linked).expect_err("absent implementation");
     assert_eq!(
         failure,
         "missing_member: duplicate case or missing production item"

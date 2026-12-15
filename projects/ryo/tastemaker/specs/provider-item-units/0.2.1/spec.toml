@@ -50,3 +50,10 @@ scenario = "A provider-local helper bearing the suite name cannot replace the sh
 given.files."adapters/first/tests/support/relations.rs" = "fn item_fixtures() { fixture(Relation::Function, function::expected()); }"
 given.files."adapters/first/tests/points.rs" = "fn check_item_contracts(_: Cases) {} #[test] fn relation_item_contracts() { check_item_contracts(support::relations::item_fixtures()); }"
 then.findings = [{ rule = "idiomatic.arch/item-contract", path = "adapters/first/src/domain/relations/collections/relations/function/item.rs" }]
+
+[[scenarios]]
+id = "imported-directly"
+scenario = "A direct function import cannot substitute for the module-qualified call."
+given.files."adapters/first/tests/support/relations.rs" = "fn item_fixtures() { fixture(Relation::Function, function::expected()); }"
+given.files."adapters/first/tests/points.rs" = "use ryo_replay::rows::check_item_contracts; #[test] fn relation_item_contracts() { check_item_contracts(support::relations::item_fixtures()); }"
+then.findings = [{ rule = "idiomatic.arch/item-contract", path = "adapters/first/src/domain/relations/collections/relations/function/item.rs" }]
