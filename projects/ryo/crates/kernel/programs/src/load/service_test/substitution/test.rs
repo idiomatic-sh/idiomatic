@@ -245,15 +245,23 @@ fn the_selected_normalizer_records_each_successful_load() {
         dictionaries,
         Off,
     );
-    for rule in [RuleOrdinal::from(3_u32), RuleOrdinal::from(8_u32)] {
+    for (rule, expected_calls) in [(RuleOrdinal::from(3_u32), 1), (RuleOrdinal::from(8_u32), 2)] {
         let answer = load_pack(&service, &["observed"], &[rule], &[]);
         assert!(answer.refused.is_empty(), "{:?}", answer.refused);
         assert!(answer.programs.as_ref().admitted_index.contains_key(&rule));
+        let recorded = selected
+            .snapshot()
+            .expect("all selected spans closed after load");
+        let calls: u64 = recorded
+            .threads
+            .values()
+            .filter_map(|thread| {
+                thread
+                    .points
+                    .get("ryo_plan::lower::concepts::canonical::service::normalize_select")
+            })
+            .map(|point| point.calls)
+            .sum();
+        assert_eq!(calls, expected_calls);
     }
-    let recorded = selected.snapshot().unwrap();
-    let points = &recorded.threads[&std::thread::current().id()].points;
-    assert_eq!(
-        points["ryo_plan::lower::concepts::canonical::service::normalize_select"].calls,
-        2
-    );
 }
