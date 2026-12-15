@@ -5,7 +5,20 @@ use super::{
     LocalTable, NULL, PackedBlock, Store, TestReader, TestTable, TestWriter, mapped_half,
     remap_word, slot_index,
 };
-use ryo_table::{table::{types::{CellKind, CellWord, FileRenumbering, KeyReach, PackedColumn, PopulationEquality, RowCount, WordMap, WordRenumbering}, schema::{ColumnNumber, Shape}, errors::TableError}, pack_tables::interface::PackTablesServicePort as PackTables, stored_read::interface::StoredReadServicePort as StoredRead, table_columns::interface::TableColumnsServicePort as TableColumns, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::{
+    pack_tables::interface::PackTablesServicePort as PackTables,
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        errors::TableError,
+        schema::{ColumnNumber, Shape},
+        types::{
+            CellKind, CellWord, Count, FileRenumbering, KeyReach, PackedColumn, PopulationEquality,
+            RowCount, WordBinding, WordMap, WordRenumbering,
+        },
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
@@ -21,7 +34,9 @@ where
     type Table = TestTable<C>;
     type Packed = FakePacked;
     fn packed<'a>(&self, packed: &'a Self::Packed) -> impl StoredRead + 'a + use<'a, C>
-    where Self: 'a {
+    where
+        Self: 'a,
+    {
         packed.clone()
     }
 
@@ -46,6 +61,15 @@ where
             origin,
             columns,
         )
+    }
+}
+
+impl<C: CrossingCounter> ryo_table::fill_writer::interface::FillWriterServicePort
+    for TestWriter<C>
+{
+    type Validated = TestTable<C>;
+    fn filled(self) -> Result<Self::Validated, TableError> {
+        self.validate()
     }
 }
 
@@ -91,11 +115,16 @@ where
         )
     }
 
-    fn write_prefix(&mut self, shape: &Self::Prepared, source: &impl StoredRead) -> Self::Writer {
+    fn write_prefix(
+        &mut self,
+        shape: &Self::Prepared,
+        width: Count,
+        rows: RowCount,
+    ) -> Self::Writer {
         TestWriter::new(
             shape,
-            usize::from(source.rows()),
-            usize::from(source.width()),
+            usize::from(rows),
+            usize::from(width),
             Arc::clone(&self.pool),
             true,
             self.counter.clone(),
@@ -135,10 +164,6 @@ where
         writer
     }
 
-    fn filled(&mut self, fill: Self::Filler) -> Result<Self::Validated, TableError> {
-        fill.validate()
-    }
-
     fn raw<'t>(&self, slot: &'t Self::Validated) -> impl TableColumns + Copy + 't + use<'t, C>
     where
         Self: 't,
@@ -146,14 +171,23 @@ where
         TestReader::local(slot.inner(), true)
     }
 
-    fn bind_words(&mut self, slot: &Self::Validated, make: impl FnOnce() -> WordMap) {
+    fn words_bound(&self, slot: &Self::Validated) -> WordBinding {
+        if slot.inner().words.get().is_some() {
+            WordBinding::Bound
+        } else {
+            WordBinding::Unbound
+        }
+    }
+    fn bind_words(&mut self, slot: &Self::Validated, map: WordMap) {
         let inner = slot.inner();
         if inner.rows != 0_usize
-            && inner.shape.as_ref()
+            && inner
+                .shape
+                .as_ref()
                 .iter()
                 .any(|col| col.kind == CellKind::Symbol)
         {
-            let _map = inner.words.get_or_init(make);
+            let _map = inner.words.get_or_init(|| map);
         }
     }
 
@@ -173,7 +207,7 @@ where
             return table;
         }
         order.sort_unstable();
-        let width = shape_columns(table.shape()).len();
+        let width = table.shape().as_ref().len();
         let columns: Vec<Vec<CellWord>> = (0_usize..width)
             .map(|col| order.iter().map(|&row| reader.word(row, col)).collect())
             .collect();
@@ -276,10 +310,7 @@ where
             payload: packed.0.payload.clone(),
             indexes: Vec::new(),
         };
-        for (col_decl, data) in block.shape.as_ref()
-            .iter()
-            .zip(block.payload.iter_mut())
-        {
+        for (col_decl, data) in block.shape.as_ref().iter().zip(block.payload.iter_mut()) {
             if block.rows == 0_usize
                 || !matches!(
                     col_decl.kind,
@@ -311,7 +342,9 @@ where
         } else {
             mapped_half(files.0, u64::from(block.home)).into()
         };
-        block.indexes = block.shape.as_ref()
+        block.indexes = block
+            .shape
+            .as_ref()
             .iter()
             .map(|_| OnceLock::new())
             .collect();
@@ -370,7 +403,9 @@ where
         Self: 't,
     {
         let col_idx = slot_index(u32::from(column));
-        let col_kind = shape_columns(table.shape())
+        let col_kind = table
+            .shape()
+            .as_ref()
             .get(col_idx)
             .map_or(CellKind::Number, |decl| decl.kind);
         let reach = self.reach(table, column);
@@ -391,7 +426,7 @@ where
         }
         let pieces = &table.inner().data.population;
         let col_idx = slot_index(u32::from(column));
-        let Some(decl) = shape_columns(table.shape()).get(col_idx) else {
+        let Some(decl) = table.shape().as_ref().get(col_idx) else {
             return KeyReach::EveryPiece;
         };
         match decl.kind {

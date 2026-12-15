@@ -2,22 +2,41 @@
 
 mod builder;
 
-use instrumentation::Off;
-use ryo_table::row_lookup::interface::RowLookupServicePort as _;
-use ryo_table::table::interface::TableServicePort as _;
-use ryo_table::{table::{types::{AnswerLocation, CellKind, CellWord, Count, FileRenumbering, Half, MatchedRows, PackedColumn, RowCount, RowHit, RowNumber, WordMap, WordRenumbering}, schema::{ColumnNumber, Shape}, errors::TableError}, answer_write::interface::AnswerWriteServicePort as AnswerWrite, row_lookup::types::{ColumnIndex, IndexSpare}, column_read::interface::ColumnReadServicePort as ColumnRead, tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare}, stored_read::interface::StoredReadServicePort as StoredRead, table_columns::interface::TableColumnsServicePort as TableColumns, table_fill::interface::TableFillServicePort as TableFill, table_read::interface::TableReadServicePort as TableRead, table_write::interface::TableWriteServicePort as TableWrite};
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::{
+    answer_write::interface::AnswerWriteServicePort as AnswerWrite,
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    row_lookup::types::IndexSpare,
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        errors::TableError,
+        schema::{ColumnNumber, Shape},
+        types::{
+            AnswerLocation, CellKind, CellWord, Count, FileRenumbering, Half, MatchedRows,
+            PackedColumn, RowCount, RowNumber, WordMap, WordRenumbering,
+        },
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+    table_fill::interface::TableFillServicePort as TableFill,
+    table_read::interface::TableReadServicePort as TableRead,
+    table_write::interface::TableWriteServicePort as TableWrite,
+    tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
+};
 use std::cell::{Cell, OnceCell};
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// Bind table operations for the fixture at its construction site.
-pub(crate) fn table(kit: impl instrumentation::Instruments) -> impl ryo_table::table::interface::TableServicePort {
+pub(crate) fn table(kit: impl instrumentation::Instruments) -> impl TableServicePort {
     ryo_table::factory::new(kit, IndexSpare::default())
 }
 
 /// Construct a worker with the same recorder for storage and indexing.
-pub(crate) fn trees(kit: impl instrumentation::Instruments) -> impl ryo_tree::trees::interface::TreesServicePort {
+pub(crate) fn trees(
+    kit: impl instrumentation::Instruments,
+) -> impl ryo_tree::trees::interface::TreesServicePort {
     ryo_tree::factory::new(kit.clone(), table(kit).row_lookup())
 }
 
@@ -110,7 +129,9 @@ where
 {
     type Store = Self;
     fn packed<'a>(&self, packed: &'a FakePacked) -> impl StoredRead + 'a + use<'a, C>
-    where Self: 'a {
+    where
+        Self: 'a,
+    {
         packed.clone()
     }
 
@@ -157,6 +178,9 @@ pub(crate) fn ordinal(count: usize) -> u32 {
 pub(crate) fn slot_index(count: u32) -> usize {
     usize::try_from(count).unwrap_or(usize::MAX)
 }
+
+/// Equality postings retained by the fake for repeated reads in original row order.
+type ColumnIndex = BTreeMap<u64, Vec<RowNumber>>;
 
 /// Sendable packed table block shared cheaply across clones.
 #[derive(Clone, Debug)]
@@ -327,10 +351,7 @@ impl FakePacked {
             },
             rows,
             payload,
-            indexes: shape.as_ref()
-                .iter()
-                .map(|_| OnceLock::new())
-                .collect(),
+            indexes: shape.as_ref().iter().map(|_| OnceLock::new()).collect(),
         })))
     }
 }
@@ -341,7 +362,9 @@ impl StoredRead for FakePacked {
     }
 
     fn kind(&self, column: ColumnNumber) -> CellKind {
-        self.0.shape.as_ref()
+        self.0
+            .shape
+            .as_ref()
             .get(slot_index(u32::from(column)))
             .map_or(CellKind::Number, |decl| decl.kind)
     }
@@ -376,7 +399,8 @@ impl StoredRead for FakeAnswers {
     }
 
     fn kind(&self, column: ColumnNumber) -> CellKind {
-        self.shape.as_ref()
+        self.shape
+            .as_ref()
             .get(slot_index(u32::from(column)))
             .map_or(CellKind::Number, |decl| decl.kind)
     }
@@ -582,10 +606,7 @@ pub(crate) struct LocalTable<C> {
 impl<C> LocalTable<C> {
     /// Allocates one shared [`LocalTable`].
     pub(crate) fn new(shape: Shape, rows: usize, data: Contents, counter: C) -> Rc<Self> {
-        let columns = shape.as_ref()
-            .iter()
-            .map(|_| Postings::default())
-            .collect();
+        let columns = shape.as_ref().iter().map(|_| Postings::default()).collect();
         Rc::new(Self {
             shape,
             rows,
@@ -645,7 +666,9 @@ where
 
     /// Translates one raw language cell word without allocating.
     fn translate(table: &LocalTable<C>, col_idx: usize, value: CellWord) -> CellWord {
-        let kind = table.shape.as_ref()
+        let kind = table
+            .shape
+            .as_ref()
             .get(col_idx)
             .map_or(CellKind::Number, |decl| decl.kind);
         match kind {
@@ -655,7 +678,7 @@ where
             CellKind::Symbol => table
                 .words
                 .get()
-                .map_or(value, |mapping| self::table(Off).run_word(mapping, value)),
+                .map_or(value, |mapping| u64::from(u32::from(mapping[value])).into()),
             CellKind::Node
             | CellKind::File
             | CellKind::Span
@@ -755,7 +778,9 @@ where
             return;
         }
         let cols = &table.data.columns;
-        let needs_translation = table.shape.as_ref()
+        let needs_translation = table
+            .shape
+            .as_ref()
             .get(col_idx)
             .is_some_and(|decl| matches!(decl.kind, CellKind::Node | CellKind::Symbol));
         if !needs_translation {
@@ -795,7 +820,9 @@ where
 
     fn kind(&self, column: ColumnNumber) -> CellKind {
         match self.source {
-            Source::Local(table, _) => table.shape.as_ref()
+            Source::Local(table, _) => table
+                .shape
+                .as_ref()
                 .get(slot_index(u32::from(column)))
                 .map_or(CellKind::Number, |decl| decl.kind),
             Source::Piece(piece) => piece.kind(column),
@@ -881,10 +908,14 @@ where
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
         let col_idx = slot_index(u32::from(column));
         let build = || {
-            table(Off).row_lookup().build(
-                (0_usize..usize::from(self.rows()))
-                    .map(|row| u64::from(self.word(row, col_idx)).into()),
-            )
+            let mut index = ColumnIndex::new();
+            for row in 0..usize::from(self.rows()) {
+                index
+                    .entry(u64::from(self.word(row, col_idx)))
+                    .or_default()
+                    .push(ordinal(row).into());
+            }
+            index
         };
         let index = match self.source {
             Source::Local(table, _) => table
@@ -897,40 +928,33 @@ where
                 .get(col_idx)
                 .map(|lock| lock.get_or_init(build)),
         };
-        index.map_or(MatchedRows(&[]), |idx| {
-            table(Off).row_lookup().get(idx, u64::from(key).into())
-        })
+        MatchedRows(
+            index
+                .and_then(|idx| idx.get(&u64::from(key)))
+                .map_or(&[], Vec::as_slice),
+        )
     }
 
-    fn find(
-        &self,
-        column: ColumnNumber,
-        key: CellWord,
-        mut hit: impl FnMut(RowNumber) -> RowHit,
-    ) -> RowHit {
+    fn find(&self, column: ColumnNumber, key: CellWord) -> impl Iterator<Item = RowNumber> + '_ {
         let col_idx = slot_index(u32::from(column));
-        if let Source::Piece(piece) = self.source
-            && let Some(Contents {
-                kind: ContentsKind::PackedConstant(word),
-                ..
-            }) = piece.0.payload.get(col_idx)
-        {
-            if *word != key {
-                return RowHit::Miss;
-            }
-            for row in 0_usize..piece.0.rows {
-                if hit(ordinal(row).into()) == RowHit::Hit {
-                    return RowHit::Hit;
-                }
-            }
-            return RowHit::Miss;
-        }
-        for row in 0_usize..usize::from(self.rows()) {
-            if self.word(row, col_idx) == key && hit(ordinal(row).into()) == RowHit::Hit {
-                return RowHit::Hit;
-            }
-        }
-        RowHit::Miss
+        let constant = match self.source {
+            Source::Piece(piece) => match piece.0.payload.get(col_idx) {
+                Some(Contents {
+                    kind: ContentsKind::PackedConstant(word),
+                    ..
+                }) => Some(*word),
+                _ => None,
+            },
+            Source::Local(..) => None,
+        };
+        let end = if constant.is_some_and(|word| word != key) {
+            0
+        } else {
+            usize::from(self.rows())
+        };
+        (0..end)
+            .filter(move |&row| constant.is_some() || self.word(row, col_idx) == key)
+            .map(|row| ordinal(row).into())
     }
 }
 
@@ -947,10 +971,7 @@ pub(crate) struct FakePieces<'t, C> {
 
 impl<'t, C> FakePieces<'t, C> {
     /// Creates a piece iterator over `table`.
-    pub(crate) fn new(
-        table: &'t LocalTable<C>,
-        home: Option<u64>,
-    ) -> Self {
+    pub(crate) fn new(table: &'t LocalTable<C>, home: Option<u64>) -> Self {
         Self {
             table,
             next: 0_usize,
@@ -1148,25 +1169,21 @@ where
         )))
     }
 
-    /// Copies selected rows across `columns` using one borrowed cursor per source column.
-    fn copy<R>(
+    /// Copy columns in destination order, preserving the row count of zero-width inputs.
+    fn copy(
         &mut self,
-        from: &impl TableColumns,
-        rows: &R,
-        columns: impl Iterator<Item = ColumnNumber>,
-        col_count: usize,
-        row_count: usize,
-    ) where
-        R: Iterator<Item = RowNumber> + Clone,
-    {
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
+    ) {
+        let col_count = columns.len();
+        let row_count = usize::from(rows);
         if self.cols.len() < col_count {
             self.cols.resize_with(col_count, Vec::new);
         }
         let mut gathered = 0_usize;
-        for (dst, col_num) in self.cols.iter_mut().zip(columns) {
-            let cursor = from.column(col_num);
+        for (dst, column) in self.cols.iter_mut().zip(columns) {
             dst.reserve(row_count);
-            dst.extend(rows.clone().map(|row| cursor.at(row)));
+            dst.extend(column);
             gathered = gathered.saturating_add(row_count);
         }
         self.counter.on_set_call(gathered);
@@ -1228,26 +1245,20 @@ where
         self.install_column(cells);
     }
 
-    fn gather(&mut self, from: &impl TableColumns, rows: &[RowNumber], columns: &[ColumnNumber]) {
-        self.copy(
-            from,
-            &rows.iter().copied(),
-            columns.iter().copied(),
-            columns.len(),
-            rows.len(),
-        );
+    fn gather(
+        &mut self,
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
+    ) {
+        self.copy(columns, rows);
     }
 
-    fn append(&mut self, from: &impl TableColumns) {
-        let count = usize::from(from.rows());
-        let width = usize::from(from.width());
-        self.copy(
-            from,
-            &(0_usize..count).map(|row| ordinal(row).into()),
-            (0_usize..width).map(|col| ordinal(col).into()),
-            width,
-            count,
-        );
+    fn append(
+        &mut self,
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
+    ) {
+        self.copy(columns, rows);
     }
 
     fn finish(mut self) -> Self::Table {
