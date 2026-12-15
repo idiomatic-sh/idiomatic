@@ -22,8 +22,10 @@ fn distinct_table_and_keys_deduplicate_in_order() {
     let room = Rc::new(WorkerRoom::default());
     let context = crate::tables::types_test::context(pool, room);
     let tables = Rc::clone(&context);
-    let distinct = super::factory::new(context, crate::tables::types_test::table().row_key(), Off);
-    check(&distinct, &tables);
+    check(
+        &super::factory::new(context, crate::tables::types_test::table().row_key(), Off),
+        &tables,
+    );
 }
 fn check<C>(
     distinct: &impl super::interface::DistinctServicePort<
@@ -56,8 +58,7 @@ fn check<C>(
             CellWord::from(9_u64),
         ]
     );
-    let deduped = distinct.distinct(table);
-    assert_eq!(RowCount::from(&deduped), RowCount::from(3));
+    assert_eq!(RowCount::from(&distinct.distinct(table)), RowCount::from(3));
 }
 
 #[test]

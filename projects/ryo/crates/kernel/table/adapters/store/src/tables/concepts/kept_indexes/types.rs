@@ -2,7 +2,7 @@
 use ryo_table::row_lookup::types::ColumnIndex;
 use std::cell::OnceCell;
 /// One posting cache per source column.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct KeptIndexes {
     /// Populated on first query only.
     pub slots: Vec<OnceCell<ColumnIndex>>,

@@ -177,7 +177,10 @@ fn check(service: &impl super::interface::KeptIndexesServicePort) {
     use ryo_table::row_lookup::interface::RowLookupServicePort as _;
     use ryo_table::table::interface::TableServicePort as _;
     let mut kept = service.new_kept(2.into());
-    assert_eq!(service.new_kept(2.into()).slots.len(), 2);
+    let recycled = super::types::KeptIndexes {
+        slots: vec![std::cell::OnceCell::new(), std::cell::OnceCell::new()],
+    };
+    assert_eq!(service.new_kept(2.into()), recycled);
     let keys = [5_u64, 7, 5].map(IndexKey::from);
     assert_eq!(
         service.get_or_build(&kept, 2.into(), keys.into_iter()),
@@ -194,11 +197,10 @@ fn check(service: &impl super::interface::KeptIndexesServicePort) {
         .get_or_build(&kept, 1.into(), keys.into_iter())
         .expect("second column");
     assert_eq!(
-        service.rows_for(index, 5_u64.into()).0,
-        &[RowNumber::from(0), RowNumber::from(2)]
+        service.rows_for(index, 5_u64.into()),
+        ryo_table::table::types::MatchedRows(&[RowNumber::from(0), RowNumber::from(2)])
     );
-    let recycled = None;
-    assert_ne!(kept.slots[1].get(), recycled);
+    assert_ne!(kept, recycled);
     service.recycle(&mut kept);
-    assert_eq!(kept.slots[1].get(), recycled);
+    assert_eq!(kept, recycled);
 }

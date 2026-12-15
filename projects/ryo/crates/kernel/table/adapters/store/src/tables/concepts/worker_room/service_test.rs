@@ -236,7 +236,16 @@ use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
 #[test]
 fn room_scopes_stamps_and_per_piece_offsets() {
     let probe = crate::tables::types_test::SpanProbe::default();
-    check(&super::factory::new(Rc::default(), probe.clone()), &probe);
+    check(
+        &super::factory::new(
+            Rc::new(WorkerRoom {
+                room_id: super::types::RoomId(17),
+                ..WorkerRoom::default()
+            }),
+            Clone::clone(&probe),
+        ),
+        &probe,
+    );
 }
 fn check(
     service: &impl super::interface::WorkerRoomServicePort<Start = instrumentation::PointName>,
@@ -246,8 +255,11 @@ fn check(
     use crate::tables::types::StorePoint;
     use instrumentation::{MeasurementCount, count_literal, point_literal};
     use ryo_table::table::types::MatchedRows;
-    let matches = service.enter(StorePoint::ReaderMatching);
-    assert_eq!(matches, point_literal(b"store.reader.matching"));
+    assert_eq!(
+        service.enter(StorePoint::ReaderMatching),
+        point_literal(b"store.reader.matching")
+    );
+    let matches = point_literal(b"store.reader.matching");
     let expected_matches = Some((
         point_literal(b"store.reader.matching"),
         vec![MeasurementCount {
@@ -279,7 +291,7 @@ fn check(
     assert_eq!(service.next_stamp().seq, SequenceNumber(0));
     assert_eq!(service.next_packed_id().seq, SequenceNumber(1));
     assert_eq!(service.next_words_id().seq, SequenceNumber(2));
-    assert_eq!(service.share_room().room_id, room.room_id);
+    assert_eq!(service.share_room().room_id, super::types::RoomId(17));
     assert_eq!(room.next_id.get(), SequenceNumber(3));
     let shape = test_shape(&[("v", CellKind::Number)]);
     assert_eq!(service.intern_shape(&shape), shape);

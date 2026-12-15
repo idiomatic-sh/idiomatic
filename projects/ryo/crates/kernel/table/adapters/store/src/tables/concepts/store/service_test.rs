@@ -445,11 +445,18 @@ fn check<C>(
     assert_eq!(service.columns(&table).rows(), rows);
     let keys = vec![origin, symbol];
     assert_eq!(service.each_key(&table, column).collect::<Vec<_>>(), keys);
+    assert_eq!(
+        RowCount::from(&service.distinct(table.clone())),
+        RowCount::from(2)
+    );
     let dedup = service.distinct(table.clone());
-    assert_eq!(service.read(&dedup).rows(), RowCount::from(2));
-    assert_eq!(service.read(&dedup).cell(0.into(), column), symbol);
-    let different = PopulationEquality::Different;
-    assert_eq!(service.same_rows(&dedup, &table), different);
+    assert_eq!(
+        (
+            service.same_rows(&dedup, &table),
+            service.read(&dedup).cell(0.into(), column)
+        ),
+        (PopulationEquality::Different, symbol)
+    );
     assert_eq!(service.reach(&table, column), KeyReach::EveryPiece);
     let storage = &table.inner.as_ref().expect("source").storage;
     let wrong = TableError::WrongColumnCount {
@@ -513,6 +520,7 @@ fn check<C>(
     assert_ne!(service.words_bound(&slot), bound);
     service.bind_words(&slot, map);
     assert_eq!(service.words_bound(&slot), bound);
+    assert_eq!(RowCount::from(&service.bound(&slot)), RowCount::from(1));
     let translated = service.bound(&slot);
     assert_eq!(service.same_rows(&translated, &retained_table), same);
     verify_location(service.write_answers(&prepared, 1.into()));

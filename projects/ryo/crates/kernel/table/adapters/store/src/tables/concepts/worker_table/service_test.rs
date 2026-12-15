@@ -102,6 +102,10 @@ fn check(
         cache,
         indexes: service.indexes().new_kept(1.into()),
     });
+    assert_eq!(
+        RowCount::from(&service.wrap_filled(Rc::clone(&filled))),
+        RowCount::from(1)
+    );
     let validated = service.wrap_filled(Rc::clone(&filled));
     let TableStorage::Filled(stored) = &validated.inner.as_ref().expect("validated table").storage
     else {
@@ -114,6 +118,15 @@ fn check(
             .shape(),
         Some(&shape)
     );
+    assert_eq!(
+        RowCount::from(&service.wrap_owned_with_retained(
+            shape.clone(),
+            1.into(),
+            vec![vec![6_u64.into()]],
+            1.into()
+        )),
+        RowCount::from(1)
+    );
     let retained = service.wrap_owned_with_retained(
         shape.clone(),
         1.into(),
@@ -125,9 +138,21 @@ fn check(
     };
     assert_eq!(owned.retained_cells, Count::from(1));
     assert_eq!(owned.columns, vec![vec![CellWord::from(6_u64)]]);
+    assert_eq!(
+        RowCount::from(&service.wrap_owned(shape.clone(), 1.into(), vec![vec![2_u64.into()]])),
+        RowCount::from(1)
+    );
+    let vacant = service
+        .population()
+        .assemble(&shape, &[])
+        .expect("declared shape");
+    assert_eq!(service.wrap_population(vacant).shape(), Some(&shape));
     let empty = service
         .population()
         .assemble(&shape, &[])
         .expect("empty population");
-    assert_eq!(service.wrap_population(empty).shape(), Some(&shape));
+    assert_eq!(
+        RowCount::from(&service.wrap_population(empty)),
+        RowCount::from(0)
+    );
 }
