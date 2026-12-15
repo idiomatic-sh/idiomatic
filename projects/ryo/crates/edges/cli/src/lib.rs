@@ -2,7 +2,7 @@
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
 #[cfg(test)]
-pub mod cases;
+pub(crate) mod cases;
 mod edge;
 mod languages;
 #[cfg(test)]

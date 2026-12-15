@@ -2,20 +2,22 @@
 
 use std::fmt::Debug;
 
-/// The case word of a row: the three a part's cases are named with.
+/// The case word of a row: the four a part's cases are named with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Word {
+pub(crate) enum Word {
     /// The operation completes and answers the expected value.
     Succeeds,
     /// The input is refused with the expected error variant.
     Refuses,
     /// A dependency fails and its failure becomes the expected error variant.
     Fails,
+    /// A weaker implementation is supplied and the expected error variant rejects it.
+    Rejects,
 }
 
 /// What a refusal selector answers about an error: whether it is the variant the row names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Selection {
+pub(crate) enum Selection {
     /// The error is the variant the row names.
     Matches,
     /// The error is some other variant.
@@ -24,7 +26,7 @@ pub enum Selection {
 
 /// What a row expects: a value, an error variant, or an error picked by a selector.
 #[derive(Debug)]
-pub enum Expect<V, E> {
+pub(crate) enum Expect<V, E> {
     /// The value the subject answers, compared by equality.
     Value(V),
     /// The error the subject fails with, compared in full.
@@ -37,19 +39,19 @@ pub enum Expect<V, E> {
 
 /// What a case shows, in the product's nouns.
 #[derive(Clone, Copy, Debug)]
-pub struct CaseName(pub &'static str);
+pub(crate) struct CaseName(pub(crate) &'static str);
 
 /// One row of a part's cases.
 #[derive(Debug)]
-pub struct Case<I, V, E> {
+pub(crate) struct Case<I, V, E> {
     /// What the case shows.
-    pub name: CaseName,
+    pub(crate) name: CaseName,
     /// The row's one case word.
-    pub word: Word,
+    pub(crate) word: Word,
     /// Builds the row's input from the fixtures or a constructor.
-    pub input: fn() -> I,
+    pub(crate) input: fn() -> I,
     /// The expected value or error variant.
-    pub expect: Expect<V, E>,
+    pub(crate) expect: Expect<V, E>,
 }
 
 /// Runs every row of `cases` whose word is `word` through `subject` and asserts its expectation.
@@ -61,7 +63,7 @@ pub struct Case<I, V, E> {
 /// # Panics
 ///
 /// When a row's expectation is not met, or its kind does not match its word.
-pub fn run<I, V, E>(cases: &[Case<I, V, E>], word: Word, subject: impl Fn(I) -> Result<V, E>)
+pub(crate) fn run<I, V, E>(cases: &[Case<I, V, E>], word: Word, subject: impl Fn(I) -> Result<V, E>)
 where
     V: PartialEq + Debug,
     E: PartialEq + Debug,
@@ -72,14 +74,12 @@ where
     );
     let mut failed: Vec<String> = Vec::new();
     for case in cases.iter().filter(|case| case.word == word) {
-        let kind_matches = matches!(
-            (case.word, &case.expect),
-            (Word::Succeeds, Expect::Value(_))
-                | (
-                    Word::Refuses | Word::Fails,
-                    Expect::Error(_) | Expect::Refusal(_)
-                )
-        );
+        let kind_matches = match &case.expect {
+            Expect::Value(_) => case.word == Word::Succeeds,
+            Expect::Error(_) | Expect::Refusal(_) => {
+                [Word::Refuses, Word::Fails, Word::Rejects].contains(&case.word)
+            }
+        };
         if !kind_matches {
             failed.push(format!(
                 "{}: a {:?} row expects the wrong kind\n",
