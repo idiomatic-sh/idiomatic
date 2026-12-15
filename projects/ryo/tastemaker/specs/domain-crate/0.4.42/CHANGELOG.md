@@ -1,6 +1,6 @@
 ## 0.4.42
 
-Check independent success and declared refusal evidence through selected services and local payload views.
+Accept paired success and refusal checks through selected services and local payload views as evidence for the existing service contract.
 
 ## 0.4.41
 
