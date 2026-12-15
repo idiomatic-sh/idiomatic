@@ -82,15 +82,16 @@ impl<W: Write> ReplaySuite<W> {
         }
     }
     /// Register a selected implementation and decide whether to sample it.
-    fn should_sample<C>(&mut self) -> Result<bool, ReplayError>
+    fn should_sample<C, Input>(&mut self) -> Result<bool, ReplayError>
     where
-        C: ReplayCase<RecordingKit> + 'static,
+        C: ReplayCase<RecordingKit, Input> + 'static,
+        Input: 'static,
     {
         let operation: &str = C::OPERATION.into();
         if matches!(&self.options.selected, CaseSelection::Named(name) if name.0 != operation) {
             return Ok(false);
         }
-        let case = TypeId::of::<C>();
+        let case = TypeId::of::<(C, Input)>();
         if *self.cases.entry(operation).or_insert(case) != case {
             return Err(ReplayError::new(format!(
                 "multiple replay implementations registered for {operation}"
@@ -124,10 +125,31 @@ impl<W: Write> ReplaySuite<W> {
     where
         C: ReplayCase<RecordingKit> + 'static,
     {
-        if !self.should_sample::<C>()? {
+        self.run_with::<C, _>(manifest, std::convert::identity)
+    }
+
+    /// Bind the selected service to a fresh recorder for every sample and audit.
+    /// Construction and restoration both finish before the timing interval.
+    /// Registration identifies a case by its case and input types. The input
+    /// must own its dependencies or borrow static data. Reuse one binding
+    /// across all captures of a given operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns registration and reporting errors. See [`Self::run`].
+    pub fn run_with<C, Input>(
+        &mut self,
+        manifest: impl AsRef<Path>,
+        bind: impl Fn(RecordingKit) -> Input,
+    ) -> Result<(), ReplayError>
+    where
+        C: ReplayCase<RecordingKit, Input> + 'static,
+        Input: 'static,
+    {
+        if !self.should_sample::<C, Input>()? {
             return Ok(());
         }
-        self.execute_capture::<C>(None, manifest.as_ref())
+        self.execute_capture::<C, Input>(None, manifest.as_ref(), &bind)
     }
 
     /// Discover, restore, run and check every standard corpus declared in `corpora.toml` beneath
@@ -144,45 +166,66 @@ impl<W: Write> ReplaySuite<W> {
     where
         C: ReplayCase<RecordingKit> + 'static,
     {
-        if !self.should_sample::<C>()? {
+        self.run_corpus_matrix_with::<C, _>(subject_dir, std::convert::identity)
+    }
+
+    /// Bind services outside each measured interval for the entire corpus.
+    /// Audits use the same binding with an independent recording session.
+    /// The input ownership and registration rules are those of [`Self::run_with`].
+    ///
+    /// # Errors
+    ///
+    /// Returns registration, discovery and reporting errors. See [`Self::run_corpus_matrix`].
+    pub fn run_corpus_matrix_with<C, Input>(
+        &mut self,
+        subject_dir: impl AsRef<Path>,
+        bind: impl Fn(RecordingKit) -> Input,
+    ) -> Result<(), ReplayError>
+    where
+        C: ReplayCase<RecordingKit, Input> + 'static,
+        Input: 'static,
+    {
+        if !self.should_sample::<C, Input>()? {
             return Ok(());
         }
         let manifests = Capture::corpus_manifests(subject_dir.as_ref())?;
         for entry in manifests {
-            self.execute_capture::<C>(Some(entry.corpus), &entry.manifest)?;
+            self.execute_capture::<C, Input>(Some(entry.corpus), &entry.manifest, &bind)?;
         }
         Ok(())
     }
 
     /// Load one capture manifest and execute all configured samples for it.
-    fn execute_capture<C>(
+    fn execute_capture<C, Input>(
         &mut self,
         corpus: Option<CorpusName>,
         manifest: &Path,
+        bind: &impl Fn(RecordingKit) -> Input,
     ) -> Result<(), ReplayError>
     where
-        C: ReplayCase<RecordingKit>,
+        C: ReplayCase<RecordingKit, Input>,
     {
         let capture = Capture::load(manifest);
         self.report
             .capture(C::OPERATION, corpus, &capture, self.options.samples)?;
         if let Ok(capture) = capture {
             for sample in 1..=self.options.samples.get() {
-                self.sample::<C>(corpus, &capture, SampleNumber(sample))?;
+                self.sample::<C, Input>(corpus, &capture, SampleNumber(sample), bind)?;
             }
         }
         Ok(())
     }
 
     /// Restore and measure one fresh sample, then report all available independent judgments.
-    fn sample<C>(
+    fn sample<C, Input>(
         &mut self,
         corpus: Option<CorpusName>,
         capture: &Capture,
         sample: SampleNumber,
+        bind: &impl Fn(RecordingKit) -> Input,
     ) -> Result<(), ReplayError>
     where
-        C: ReplayCase<RecordingKit>,
+        C: ReplayCase<RecordingKit, Input>,
     {
         let mut report = self.report.sample(C::OPERATION, corpus, sample);
         let operation = <&str>::from(C::OPERATION);
@@ -196,7 +239,7 @@ impl<W: Write> ReplaySuite<W> {
         };
         let kit = RecordingKit::for_replay();
         let restored =
-            guarded(|| C::prepare(capture, kit.clone())).and_then(std::convert::identity);
+            guarded(|| C::prepare(capture, bind(kit.clone()))).and_then(std::convert::identity);
         for audit in kit.take_audits() {
             report.witness(audit.operation, audit.checks)?;
         }
@@ -258,7 +301,7 @@ impl<W: Write> ReplaySuite<W> {
         }
         if matches!(self.options.mode, OutputMode::Audit) {
             let mut audit = OracleChecks::default();
-            let result = guarded(|| crate::audit::challenge::<C>(capture, &expected))
+            let result = guarded(|| crate::audit::challenge::<C, Input>(capture, &expected, bind))
                 .and_then(std::convert::identity);
             audit.record(String::from("audit.wrong-answer"), result);
             return Ok(report.points(audit)?);

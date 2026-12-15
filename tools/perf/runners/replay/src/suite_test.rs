@@ -381,6 +381,18 @@ fn corpus_matrix_enforces_and_runs_all_standard_corpora() {
         assert!(report.contains(&format!("case corpus={name} digest=")));
         assert!(report.contains(&format!("REPLAY\treader.decode\tsample=1\tcorpus={name}\t")));
     }
+    let bindings = std::cell::Cell::new(0_usize);
+    let mut audit = ReplaySuite::from_args(["--audit"], std::io::sink()).expect("matrix audit");
+    audit
+        .run_corpus_matrix_with::<VerifyCapture, _>(&full, |kit| {
+            bindings.set(bindings.get() + 1);
+            kit
+        })
+        .expect("audit the matrix");
+    audit
+        .finish()
+        .expect("reject the wrong answer in every corpus");
+    assert_eq!(bindings.get(), 2 * corpora.len());
     let last: &str = (*corpora.last().expect("non-empty corpora")).into();
     std::fs::write(full.join(last).join("input.txt"), b"tampered").expect("tamper last corpus");
     let mut bad = ReplaySuite::from_args(["--samples", "1"], Vec::new()).expect("bad suite");
