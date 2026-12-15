@@ -32,27 +32,27 @@ pub(crate) const COUNT_ELEMENTS: &str = "elements";
 /// row's unknown value says.
 pub(crate) const UNKNOWN_REASONS: &[ryo_language::UnknownName] = &[
     ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason(32_u8),
-        text: ryo_language::ReasonName("dynamic-callee"),
+        reason: ryo_language::UnknownReason::declared::<32_u8>(),
+        text: ryo_language::ReasonName::literal("dynamic-callee"),
     },
     ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason(33_u8),
-        text: ryo_language::ReasonName("declared-by-package"),
+        reason: ryo_language::UnknownReason::declared::<33_u8>(),
+        text: ryo_language::ReasonName::literal("declared-by-package"),
     },
     ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason(34_u8),
-        text: ryo_language::ReasonName("dot-import"),
+        reason: ryo_language::UnknownReason::declared::<34_u8>(),
+        text: ryo_language::ReasonName::literal("dot-import"),
     },
     ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason(35_u8),
-        text: ryo_language::ReasonName("not-text"),
+        reason: ryo_language::UnknownReason::declared::<35_u8>(),
+        text: ryo_language::ReasonName::literal("not-text"),
     },
     ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason(36_u8),
-        text: ryo_language::ReasonName("unnamed"),
+        reason: ryo_language::UnknownReason::declared::<36_u8>(),
+        text: ryo_language::ReasonName::literal("unnamed"),
     },
     ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason(37_u8),
-        text: ryo_language::ReasonName("ambiguous-key"),
+        reason: ryo_language::UnknownReason::declared::<37_u8>(),
+        text: ryo_language::ReasonName::literal("ambiguous-key"),
     },
 ];

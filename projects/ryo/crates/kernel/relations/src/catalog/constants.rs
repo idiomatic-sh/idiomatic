@@ -123,10 +123,6 @@ pub(crate) const SPAN: NameRef<'static> = wrap_name_ref("span");
 pub(crate) const TARGET: NameRef<'static> = wrap_name_ref("target");
 /// Shared catalog spelling `text`.
 pub(crate) const TEXT: NameRef<'static> = wrap_name_ref("text");
-/// Shared catalog spelling `the file could not be parsed`.
-pub(super) const UNPARSED: &str = "the file could not be parsed";
-/// Shared catalog spelling `the file has syntax errors`.
-pub(super) const SYNTAX_ERRORS: &str = "the file has syntax errors";
 /// Shared catalog spelling `value`.
 pub(crate) const VALUE: NameRef<'static> = wrap_name_ref("value");
 /// Shared catalog spelling `width-mode`.

@@ -1,0 +1,23 @@
+error[E0616]: field `0` of struct `NameRef` is private
+ --> tests/ui/fail_relation_value_fields.rs:9:38
+  |
+9 |     let _ = NameRef::literal("file").0;
+  |                                      ^ private field
+
+error[E0616]: field `0` of struct `ReasonName` is private
+  --> tests/ui/fail_relation_value_fields.rs:10:44
+   |
+10 |     let _ = ReasonName::literal("dynamic").0;
+   |                                            ^ private field
+
+error[E0616]: field `0` of struct `UnknownReason` is private
+  --> tests/ui/fail_relation_value_fields.rs:11:45
+   |
+11 |     let _ = UnknownReason::declared::<23>().0;
+   |                                             ^ private field
+
+error[E0616]: field `0` of struct `ryo_relations::terms::types::Symbol` is private
+  --> tests/ui/fail_relation_value_fields.rs:12:32
+   |
+12 |     let _ = Symbol::EMPTY_WORD.0;
+   |                                ^ private field

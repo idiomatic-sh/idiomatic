@@ -183,7 +183,7 @@ where
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
         unknown: FileRelation {
-            name: ryo_language::NameRef("not-a-markdown-relation"),
+            name: ryo_language::NameRef::literal("not-a-markdown-relation"),
             columns: &[],
         },
         unsupported: Flag::Lowered,

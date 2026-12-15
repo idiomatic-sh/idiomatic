@@ -293,7 +293,12 @@ pub enum Wordness {
 
 /// What a reason for an unknown value is called.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ReasonName(pub ReasonSpelling);
+pub struct ReasonName(ReasonSpelling);
+
+/// Attach the representation of a declared reason.
+pub(super) const fn wrap_reason_name(value: ReasonSpelling) -> ReasonName {
+    ReasonName(value)
+}
 
 impl From<&'static str> for ReasonName {
     fn from(value: &'static str) -> Self {
@@ -318,7 +323,12 @@ pub struct UnknownName {
 /// Why a language cannot say a value of a column: the number of a reason in the closed list the language declares, within the range
 /// the language has of the block of reasons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct UnknownReason(pub ReasonNumber);
+pub struct UnknownReason(ReasonNumber);
+
+/// Attach the representation of a declared reason.
+pub(super) const fn wrap_unknown_reason(value: ReasonNumber) -> UnknownReason {
+    UnknownReason(value)
+}
 
 impl From<u8> for UnknownReason {
     fn from(value: u8) -> Self {
@@ -341,7 +351,7 @@ pub struct DeclaredTerm {
 
 /// A name, interned once: the same text is the same symbol everywhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Symbol(pub SymbolBits);
+pub struct Symbol(SymbolBits);
 
 impl From<u32> for Symbol {
     fn from(value: u32) -> Self {

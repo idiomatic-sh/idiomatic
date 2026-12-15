@@ -61,3 +61,15 @@ fn delivery_preserves_the_affected_rows_and_location() {
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points["relations.row_writer.partial"].calls, 2);
 }
+
+#[test]
+fn parser_reports_use_the_documented_messages() {
+    assert_eq!(
+        <&str>::from(ReportText::SYNTAX_ERRORS),
+        "the file has syntax errors"
+    );
+    assert_eq!(
+        <&str>::from(ReportText::UNPARSED),
+        "the file could not be parsed"
+    );
+}

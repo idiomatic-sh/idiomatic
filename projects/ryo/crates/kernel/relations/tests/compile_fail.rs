@@ -1,5 +1,5 @@
-//! External authors cannot grant their own relation catalog membership.
+//! External authors cannot grant catalog membership or depend on value representations.
 #[test]
 fn ui() {
-    trybuild::TestCases::new().compile_fail("tests/ui/fail_relation_defined_by_a_language.rs");
+    trybuild::TestCases::new().compile_fail("tests/ui/fail_*.rs");
 }

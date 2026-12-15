@@ -35,6 +35,10 @@ impl<I: Instruments> ReportDelivery for RowWriterService<I> {
 }
 
 impl ReportText<'static> {
+    /// The parser encountered syntax errors.
+    pub const SYNTAX_ERRORS: Self = super::types::wrap_report_text(super::constants::SYNTAX_ERRORS);
+    /// The file could not be parsed.
+    pub const UNPARSED: Self = super::types::wrap_report_text(super::constants::UNPARSED);
     /// A missing source location.
     pub const UNLOCATED: Self = super::types::wrap_report_text(super::constants::UNLOCATED);
 }

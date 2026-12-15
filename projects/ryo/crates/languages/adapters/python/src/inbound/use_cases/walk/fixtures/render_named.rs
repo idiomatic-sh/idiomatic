@@ -74,7 +74,7 @@ fn check_unsupported_render_reason(
         ) {
             Ok(outcome) => {
                 let expected = RenderOutcome::Unsupported(ryo_language::RenderReason::from(
-                    u8::from(UnknownReason(24_u8)),
+                    u8::from(UnknownReason::from(24_u8)),
                 ));
                 if format!("{outcome:?}") != format!("{expected:?}") {
                     faults.push(format!("expected {expected:?}, got {outcome:?}"));
@@ -225,7 +225,7 @@ pub(in super::super) fn check_ordered_named_results() -> Result<String, WalkErro
 
     let mut symbols = ryo_language::Symbols::default();
     let unknown_decl = ryo_language::FileRelation {
-        name: NameRef("no-such-named-relation"),
+        name: NameRef::literal("no-such-named-relation"),
         columns: &[],
     };
     let both = [INDENT_REGION, unknown_decl];
