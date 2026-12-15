@@ -1,7 +1,7 @@
 //! The host's actual token, number of reads, ordered rows and dictionary spellings.
 #![cfg(test)]
 use crate::run::interface::RunServicePort as _;
-use crate::run::service as run;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_observed::{Observed, Supply};
 use crate::test_streams::number;
 use crate::test_tables::{Store, TestTable};
@@ -124,7 +124,7 @@ fn hosted_rows() {
             )
             .unwrap();
     }
-    let NodeTable::Materialized(rows) = run::table(&worker.worker, 1.into()) else {
+    let NodeTable::Materialized(rows) = worker.worker.table(1.into()) else {
         panic!("missing host rows")
     };
     assert_eq!(rows.rows_as_words(), [vec![2], vec![1]]);
@@ -163,7 +163,7 @@ fn frontier(held: HeldRows<TestTable>, shape: &Shape) -> Result<Vec<Vec<u64>>, O
         &mut host,
         &mut worker.context,
     )?;
-    match run::table(&worker.worker, 0.into()) {
+    match worker.worker.table(0.into()) {
         NodeTable::Materialized(rows) => Ok(rows.rows_as_words()),
         NodeTable::Empty => Ok(Vec::new()),
         NodeTable::Absent => Err(OperatorFault::NotRun),
@@ -325,7 +325,7 @@ fn scans_only_the_requested_source() -> Result<(), OperatorFault> {
             &mut trace,
             &mut worker.context,
         )?;
-        let NodeTable::Materialized(table) = run::table(&worker.worker, worker.node) else {
+        let NodeTable::Materialized(table) = worker.worker.table(worker.node) else {
             panic!("source rows expected")
         };
         assert_eq!(table.rows_as_words(), rows);
@@ -368,7 +368,7 @@ fn verify_seeded(
             vec![supplied.clone()],
             Off,
         )?;
-        crate::run::service::seed(&mut worker.worker, 0.into(), supplied.clone());
+        worker.worker.seed(0.into(), supplied.clone());
         let mut trace = Observed {
             input: &mut worker.input,
             reads: RefCell::default(),
@@ -383,7 +383,7 @@ fn verify_seeded(
             &mut trace,
             &mut worker.context,
         )?;
-        let NodeTable::Materialized(table) = run::table(&worker.worker, worker.node) else {
+        let NodeTable::Materialized(table) = worker.worker.table(worker.node) else {
             panic!("cached source expected")
         };
         assert_eq!(table.rows_as_words(), expected);

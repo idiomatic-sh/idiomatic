@@ -4,6 +4,7 @@ use super::service::lent_relation;
 use crate::kernels::types::Evaluation;
 use crate::prepare::types::Producer;
 use crate::run::interface::RunServicePort as _;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::schema::ResolvedInput;
 use crate::run::types::RunPhase;
 use crate::test_tables::Store;
@@ -43,7 +44,7 @@ fn reads_lent_relation_inputs_for_union() {
             &mut work.context,
         )
         .expect("union executes");
-    let output = crate::run::service::table(&work.worker, work.node);
+    let output = work.worker.table(work.node);
     assert!(matches!(output, NodeTable::Materialized(_)));
 }
 

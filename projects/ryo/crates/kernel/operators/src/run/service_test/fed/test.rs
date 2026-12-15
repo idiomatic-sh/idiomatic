@@ -1,7 +1,6 @@
 //! Preserve each ordered input's contribution and the complete historical program population.
 #![cfg(test)]
-use crate::run::service as run;
-use crate::run::service::rows;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams::node;
 use crate::{NodeRows, OperatorCall as Call, PlanInput, UnionArguments, test_feeds, test_streams};
 use instrumentation::recording::Recorder;
@@ -82,8 +81,8 @@ fn succeeds() {
             }
         }
     }
-    run::ended(&mut w.worker);
-    assert!(matches!(rows(&w.worker, 35.into()), NodeRows::Absent));
+    w.worker.ended();
+    assert!(matches!(w.worker.rows(35.into()), NodeRows::Absent));
     crate::cases::check(
         SOURCE,
         "fed_follows_the_logical_inputs",

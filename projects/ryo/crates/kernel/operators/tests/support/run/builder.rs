@@ -9,6 +9,7 @@ use ryo_operators as ops;
 use ryo_operators::compare::service::CompareService;
 use ryo_operators::kernels::service::KernelsService;
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::run::interface::WorkerFrameServicePort as _;
 use ryo_operators::stops::service::StopsService;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
@@ -556,7 +557,7 @@ where
         &mut work.input,
         &mut work.context,
     )?;
-    Ok(ops::run::service::table(&work.worker, node))
+    Ok(work.worker.table(node))
 }
 
 /// Select the same unmeasured file storage for every operator fixture.

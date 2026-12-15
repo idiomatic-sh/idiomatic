@@ -2,8 +2,7 @@
 #![cfg(test)]
 use super::super::test::Host;
 use crate::run::interface::RunServicePort as _;
-use crate::run::service as run;
-use crate::run::service::rows;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams::{column, literal};
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
@@ -56,13 +55,13 @@ fn file_end_releases_only_produced_outputs() {
             [vec![0, 0, 0, 0, 0, 0, 1]]
         );
         let before = work.worker.store.pooled_tables();
-        run::ended(&mut work.worker);
+        work.worker.ended();
         let after = work.worker.store.pooled_tables();
 
         for place in 0..u32::try_from(calls.len()).unwrap() {
-            assert!(matches!(rows(&work.worker, place.into()), NodeRows::Absent));
+            assert!(matches!(work.worker.rows(place.into()), NodeRows::Absent));
         }
-        run::ended(&mut work.worker);
+        work.worker.ended();
         releases.push((after - before, work.worker.store.pooled_tables() - after));
     }
     crate::cases::check(
@@ -133,12 +132,12 @@ fn real_large_then_small() {
             .collect::<Vec<_>>();
         let at_open = big.worker.store.pooled_tables();
         for (record, ordinal) in kept.iter_mut().zip([3, 4, 5]) {
-            let before = u64::from(run::counts(&big.worker).step_runs);
+            let before = u64::from(big.worker.counts().step_runs);
             let answers = test_streams::output(&mut big, ordinal).unwrap();
             assert_eq!(answers, ids);
             record.push((
                 answers.len(),
-                u64::from(run::counts(&big.worker).step_runs) - before,
+                u64::from(big.worker.counts().step_runs) - before,
             ));
         }
 
@@ -149,15 +148,15 @@ fn real_large_then_small() {
                 "small file must borrow previously recycled tables"
             );
         }
-        run::ended(&mut big.worker);
+        big.worker.ended();
         assert!(
             big.worker.store.pooled_tables() > before_end,
             "file end must recycle the results it held"
         );
         for place in 0..6 {
-            assert!(matches!(rows(&big.worker, place.into()), NodeRows::Absent));
+            assert!(matches!(big.worker.rows(place.into()), NodeRows::Absent));
         }
-        assert_eq!(u64::from(run::counts(&big.worker).step_runs), 0);
+        assert_eq!(u64::from(big.worker.counts().step_runs), 0);
     }
     for ((label, step_count), observed) in [
         ("a_big_files_repeats_room_is_not_kept_past_the_cap", 3_u64),
@@ -211,7 +210,7 @@ fn prepared_outputs_reuse_worker_storage() {
             test_streams::output(&mut w, 1).unwrap(),
             [vec![0], vec![1], vec![2]]
         );
-        run::ended(&mut w.worker);
+        w.worker.ended();
         let pooled = w.worker.store.pooled_tables();
         assert!(pooled > 0);
         assert_eq!(
@@ -220,7 +219,7 @@ fn prepared_outputs_reuse_worker_storage() {
         );
         // Both files run the same graph. The store has lent a recycled buffer to a live result.
         assert!(w.worker.store.pooled_tables() < pooled);
-        run::ended(&mut w.worker);
+        w.worker.ended();
         crate::cases::check(SOURCE, label, &pooled, &w.worker.store.pooled_tables());
     }
 }
@@ -271,7 +270,7 @@ fn base_never_returns_provider_tables_to_the_worker_pool() -> Result<(), Operato
                 &mut host,
                 &mut work.context,
             )?;
-            match run::table(&worker, work.node) {
+            match worker.table(work.node) {
                 NodeTable::Materialized(value) => {
                     assert_eq!(values, [&[5_u64][..]]);
                     assert!(Arc::ptr_eq(provider_table.as_ref(), value.as_ref()));
@@ -279,8 +278,8 @@ fn base_never_returns_provider_tables_to_the_worker_pool() -> Result<(), Operato
                 NodeTable::Empty => assert_eq!(values.len(), 0),
                 NodeTable::Absent => panic!("requested Base was absent"),
             }
-            run::ended(&mut worker);
-            crate::run::service::request_ended(&mut worker);
+            worker.ended();
+            worker.request_ended();
             let trace = PORTS.take().expect("started table trace");
             assert!(trace.contains(&PortCall::Read(address)));
             assert!(
@@ -322,9 +321,9 @@ fn base_recycles_a_synthesized_empty_input_once() -> Result<(), OperatorFault> {
         &mut inputs,
         &mut work.context,
     )?;
-    assert!(matches!(run::table(&worker, work.node), NodeTable::Empty));
-    run::ended(&mut worker);
-    crate::run::service::request_ended(&mut worker);
+    assert!(matches!(worker.table(work.node), NodeTable::Empty));
+    worker.ended();
+    worker.request_ended();
     let trace = PORTS.take().expect("started table trace");
     let released = trace
         .iter()

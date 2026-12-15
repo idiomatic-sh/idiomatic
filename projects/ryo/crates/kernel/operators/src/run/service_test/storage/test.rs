@@ -7,6 +7,7 @@ use crate::run::constants::{
     SOFT_CAP_GRAPH, SOFT_CAP_LINES, SOFT_CAP_NUMBERS, SOFT_CAP_SPELLING_BYTES,
 };
 use crate::run::interface::RunServicePort as _;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_dispatch::Proceed;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
@@ -175,7 +176,7 @@ fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), Op
         );
         let trace = PORTS.take().expect("started physical port trace");
         result?;
-        let NodeTable::Materialized(output) = crate::run::service::table(&worker, work.node) else {
+        let NodeTable::Materialized(output) = worker.table(work.node) else {
             panic!("missing projected children")
         };
         assert_eq!(output.rows_as_words(), [[1], [2], [3]]);
@@ -195,7 +196,7 @@ fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), Op
         );
         assert_eq!(worker.store.pooled_tables(), 1);
         drop(output);
-        crate::run::service::ended(&mut worker);
+        worker.ended();
     }
     Ok(())
 }
@@ -236,10 +237,7 @@ fn failed_native_projection_returns_its_partial_writer() -> Result<(), OperatorF
         );
         let trace = PORTS.take().expect("started table trace");
         assert_eq!(outcome, Err(OperatorFault::Unbound));
-        assert!(matches!(
-            crate::run::service::table(&worker, work.node),
-            NodeTable::Absent
-        ));
+        assert!(matches!(worker.table(work.node), NodeTable::Absent));
         assert_eq!(worker.store.pooled_tables(), 1);
         assert_eq!(
             trace
@@ -308,15 +306,12 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), Operator
             };
             let trace = PORTS.take().expect("started gated worker trace");
             result?;
-            match crate::run::service::table(&worker, work.node) {
+            match worker.table(work.node) {
                 NodeTable::Empty => assert_eq!(rows.len(), 0),
                 NodeTable::Materialized(output) => assert_eq!(output.rows_as_words(), [[3], [7]]),
                 NodeTable::Absent => panic!("no gated result"),
             }
-            assert!(matches!(
-                crate::run::service::table(&worker, 0.into()),
-                NodeTable::Absent
-            ));
+            assert!(matches!(worker.table(0.into()), NodeTable::Absent));
             assert_eq!(
                 trace
                     .iter()
@@ -373,7 +368,7 @@ fn nested_native_inputs_return_to_their_own_frames() -> Result<(), OperatorFault
     );
     let calls = PORTS.take().expect("opened nested physical trace");
     result?;
-    let NodeTable::Materialized(output) = crate::run::service::table(&worker, work.node) else {
+    let NodeTable::Materialized(output) = worker.table(work.node) else {
         panic!("missing combined edges")
     };
     assert_eq!(output.rows_as_words(), [[0, 1], [0, 2], [1, 3]]);
@@ -432,7 +427,7 @@ fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
         );
         state.projected.len = 1_usize;
     }
-    crate::run::service::ended(&mut worker);
+    worker.ended();
     let state = &worker.scratch;
     assert!(state.lines.capacity() <= SOFT_CAP_LINES);
     assert!(state.spelling.0.capacity() <= SOFT_CAP_SPELLING_BYTES);

@@ -13,6 +13,7 @@ use crate::{
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::run::interface::WorkerFrameServicePort as _;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
@@ -292,10 +293,7 @@ pub(crate) fn three_stages(size: usize) -> (u64, Vec<Vec<u64>>) {
     )
     .unwrap();
     let rows = output(&mut work, 2).unwrap();
-    (
-        u64::from(crate::run::service::counts(&work.worker).step_runs),
-        rows,
-    )
+    (u64::from(work.worker.counts().step_runs), rows)
 }
 
 /// A select whose two inputs match on a named pair; project each requested source column.

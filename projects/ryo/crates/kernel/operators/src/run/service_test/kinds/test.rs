@@ -1,6 +1,7 @@
 //! Original kind masks and the current file's grammar dictionary through Prepare and Run.
 #![cfg(test)]
 use crate::run::interface::RunServicePort;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
@@ -126,7 +127,7 @@ fn file(
     names: &[&str],
     tokens: &[u16],
 ) {
-    crate::run::service::ended(&mut work.worker);
+    work.worker.ended();
     work.input.extent = NativeExtent::Whole;
     work.context.bytes = b"abcd".to_vec();
     work.input.tree.clear();

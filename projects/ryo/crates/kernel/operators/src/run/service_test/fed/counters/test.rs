@@ -1,6 +1,6 @@
 //! The historical two files with three Defines rows, observed with a recorder and with Off.
 #![cfg(test)]
-use crate::run::service as run;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams;
 use crate::test_streams::{node, relation};
 use instrumentation::recording::Recorder;
@@ -49,12 +49,12 @@ where
         for ordinal in [0, 1, 2, 3] {
             delivered.push(test_streams::output(&mut w, ordinal).unwrap().len());
         }
-        let observed = run::counts(&w.worker);
+        let observed = w.worker.counts();
         *total = (
             u64::from(observed.step_runs),
             u64::from(observed.nodes_made),
         );
-        run::ended(&mut w.worker);
+        w.worker.ended();
     }
     (per_file, delivered)
 }

@@ -1,6 +1,7 @@
 //! Original rendered, inapplicable, empty, and refused worker batches.
 #![cfg(test)]
 use crate::run::interface::RunServicePort as _;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::TestTable;
 use crate::test_worker::Context;
 use crate::{
@@ -186,7 +187,7 @@ fn observed(mode: Batch) -> Result<(), OperatorFault> {
     assert_eq!(file.acquisitions, usize::from(!rows.is_empty()));
     let issued = file.batches;
     let requests = requested(rows.len());
-    let published = crate::run::service::table(&work.worker, work.node);
+    let published = work.worker.table(work.node);
     match mode {
         Batch::Empty => {
             result?;
@@ -323,10 +324,7 @@ fn render_preserves_provider_errors_and_stops_the_stream() -> Result<(), Operato
                     "node {node} of {size}: {message}"
                 );
             }
-            assert!(matches!(
-                crate::run::service::table(&work.worker, work.node),
-                NodeTable::Absent
-            ));
+            assert!(matches!(work.worker.table(work.node), NodeTable::Absent));
         }
     }
     Ok(())

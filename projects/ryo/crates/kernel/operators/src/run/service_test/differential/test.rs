@@ -20,7 +20,7 @@ use crate::prepare::types::{
     LogicalNode, MultiplicityBlindness, PlanInput, PlanInputList, ProbeReachability, StepScope,
 };
 use crate::run::interface::RunServicePort as _;
-use crate::run::service as running;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::steps::types::PlanNodeId;
 use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
@@ -1319,7 +1319,7 @@ fn run_real_plan(
         driver
             .run(&plan, last_id, &mut worker, &mut warm_inputs, &mut context)
             .expect("warmup file round succeeds");
-        running::ended(&mut worker);
+        worker.ended();
         tree = warm_inputs.tree;
     }
 
@@ -1333,14 +1333,14 @@ fn run_real_plan(
             &mut context,
         )
         .expect("target file round succeeds");
-    let result = running::table(&worker, last_id);
+    let result = worker.table(last_id);
     let out_shape = preparing::shape(&plan, last_id).clone();
     let out_rows = match result {
         NodeTable::Materialized(tbl) => tbl.rows_as_words(),
         NodeTable::Empty => Vec::new(),
         NodeTable::Absent => panic!("emitted node was never evaluated"),
     };
-    running::ended(&mut worker);
+    worker.ended();
     (out_shape, out_rows, context.dictionary)
 }
 

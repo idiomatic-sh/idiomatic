@@ -1,6 +1,6 @@
 //! Native tree rows decoded against the current file resources.
 #![cfg(test)]
-use crate::run::service as run;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
@@ -86,7 +86,7 @@ fn kind_and_field_words_come_from_plan_inputs() {
             work.worker.scratch.lines.is_empty(),
             form != TreeForm::Places
         );
-        run::ended(&mut work.worker);
+        work.worker.ended();
         work.input.grammar_fields = TestTable::vocabulary([80.into(), 93.into()]);
         work.input.text_policy[1] = TextCarriage::Omitted;
         let NodeTable::Materialized(next) = builder::execute(&mut work).unwrap() else {
@@ -97,7 +97,7 @@ fn kind_and_field_words_come_from_plan_inputs() {
             TreeForm::Elements => assert_eq!(next.rows_as_words()[1][2], empty),
             TreeForm::Places | TreeForm::TokenLinks => assert_eq!(next.rows_as_words(), expected),
         }
-        run::ended(&mut work.worker);
+        work.worker.ended();
         work.input.extent = NativeExtent::Filled;
         let NodeTable::Materialized(filled) = builder::execute(&mut work).unwrap() else {
             panic!("missing provider override");
@@ -155,7 +155,7 @@ fn places_respect_the_requested_file_extent() -> Result<(), OperatorFault> {
             panic!("location projection must publish rows");
         };
         assert_eq!(table.rows_as_words(), expected);
-        run::ended(&mut work.worker);
+        work.worker.ended();
     }
     Ok(())
 }
@@ -230,7 +230,7 @@ fn file_tree_order_and_roots() -> Result<(), OperatorFault> {
             .map(|row| row[0])
             .collect(),
     );
-    run::ended(&mut work.worker);
+    work.worker.ended();
     work.input.tree.clear();
     assert_eq!(test_streams::output(&mut work, 0)?, Vec::<Vec<u64>>::new());
     Ok(())
@@ -319,7 +319,7 @@ fn children_of_the_native_relation() -> Result<(), OperatorFault> {
         &0,
         &posted,
     );
-    run::ended(&mut work.worker);
+    work.worker.ended();
     work.input.tree.clear();
     let root = work.input.tree.writer(1.into());
     root.enter_node(0.into(), 0.into(), 0.into());

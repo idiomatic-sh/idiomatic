@@ -7,6 +7,7 @@ use dhat::HeapStats;
 use instrumentation::Off;
 use ryo_operators as ops;
 use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::run::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
     Comparator, CountMark, ExpressionColumn, NodeTable, OperatorCall, PlanConstant, PlanExpression,
     PlanInput, ProbeMark, ProjectArguments, RowComparison, RowCondition, SelectArguments,
@@ -58,7 +59,7 @@ fn read(
         NodeTable::Empty => (0, Vec::new()),
         NodeTable::Absent => panic!("operator never ran"),
     };
-    ops::run::service::ended(&mut work.worker);
+    work.worker.ended();
     (blocks, rows, words)
 }
 pub(crate) fn rounds(
@@ -167,7 +168,7 @@ pub(crate) fn keyed(size: usize, answering: bool) -> u64 {
                 NodeTable::Absent => panic!("expected selection"),
             }
         }
-        ops::run::service::ended(&mut work.worker);
+        work.worker.ended();
     }
     blocks
 }
@@ -233,10 +234,10 @@ pub(crate) fn all_emitted(
             after.total_bytes - before.total_bytes,
         );
         for (node, expected) in row_counts.iter().enumerate() {
-            match ops::run::service::table(
-                &work.worker,
-                u32::try_from(node).expect("fixture node fits").into(),
-            ) {
+            match work
+                .worker
+                .table(u32::try_from(node).expect("fixture node fits").into())
+            {
                 NodeTable::Empty => {
                     assert_eq!(*expected, 0, "empty output has no logical rows");
                 }
@@ -251,7 +252,7 @@ pub(crate) fn all_emitted(
                 NodeTable::Absent => panic!("expected emitted node"),
             }
         }
-        ops::run::service::ended(&mut work.worker);
+        work.worker.ended();
         if round == 1 {
             let after_end = HeapStats::get();
             assert_eq!(

@@ -1,8 +1,8 @@
 //! File results shadow the request memo only while the file is open.
 use super::concepts::inputs::service as inputs;
-use super::service;
 use super::types::{NodeTable, TableHandle};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::{Store, TestTable};
 use crate::{FileBuffers, StepScope, test_dispatch};
 use instrumentation::recording::Recorder;
@@ -30,11 +30,11 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
     assert_eq!(measured.calls, 3);
     assert_eq!(measured.outcomes["FirstWrite"], 2);
     assert_eq!(measured.outcomes["Overwritten"], 1);
-    service::ended(&mut worker);
+    worker.ended();
     let NodeTable::Materialized(restored) = inputs::stored(&worker, node) else {
         panic!("missing constant")
     };
     assert_eq!(restored.as_ref().rows_as_words(), [[7]]);
-    service::request_ended(&mut worker);
+    worker.request_ended();
     assert!(matches!(inputs::stored(&worker, node), NodeTable::Absent));
 }

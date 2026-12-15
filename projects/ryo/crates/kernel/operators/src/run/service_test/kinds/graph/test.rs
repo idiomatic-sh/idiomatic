@@ -1,6 +1,7 @@
 //! Run the archived graph operations over their actual input rows and field kinds.
 #![cfg(test)]
 use crate::run::interface::RunServicePort as _;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::service_test::graphs::test;
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::TestTable;
@@ -318,10 +319,7 @@ fn closure_join_drives_before_asking_for_edges() -> Result<(), OperatorFault> {
             &mut provider,
             &mut run.context,
         )?;
-        assert!(matches!(
-            crate::run::service::table(&run.worker, run.node),
-            NodeTable::Empty
-        ));
+        assert!(matches!(run.worker.table(run.node), NodeTable::Empty));
         assert_eq!(provider.fills, [0], "empty driver touched edges");
     }
     Ok(())

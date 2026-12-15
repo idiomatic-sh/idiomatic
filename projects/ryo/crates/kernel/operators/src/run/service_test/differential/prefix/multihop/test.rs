@@ -22,8 +22,8 @@ use crate::prepare::types::{
 };
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::types::OpenFileBytes;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::interface::{PlanInputs, RenderRows, RunServicePort as _};
-use crate::run::service as run;
 use crate::run::types::{
     FactRows, FieldWords, HeldRows, NativeExtent, NodeTable, PrefixPassInput, RunPhase,
     TextCarriage,
@@ -533,7 +533,7 @@ fn assert_multihop_parity_with_instruments(
     );
     let out_on = runner
         .run(run.program, run.root, &mut buf_on, &mut in_on, &mut res_on)
-        .map(|()| extract_canonical_rows(run::table(&buf_on, run.root), shape, &res_on.symbols));
+        .map(|()| extract_canonical_rows(buf_on.table(run.root), shape, &res_on.symbols));
 
     let mut buf_off = FileBuffers::from(Store::<false>::default());
     let mut res_off = MultiResources {
@@ -564,7 +564,7 @@ fn assert_multihop_parity_with_instruments(
             &mut in_off,
             &mut res_off,
         )
-        .map(|()| extract_canonical_rows(run::table(&buf_off, run.root), shape, &res_off.symbols));
+        .map(|()| extract_canonical_rows(buf_off.table(run.root), shape, &res_off.symbols));
 
     assert_eq!(
         out_on, out_off,

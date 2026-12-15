@@ -5,6 +5,7 @@ use super::{builder, row_allocations};
 use dhat::HeapStats;
 use instrumentation::Off;
 use ryo_operators as ops;
+use ryo_operators::run::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
     Comparator, CountMark, CyclesArguments, EdgeArguments, EdgeKeys, ExpressionColumn, NodeTable,
     OperatorCall, OrderedDfsArguments, PlanExpression, PlanInput, ProbeMark, RowComparison,
@@ -168,7 +169,7 @@ pub(crate) fn seeded_closure(chains: u32, materialize: bool) -> u64 {
     )
     .expect("admitted two-node graph");
     if materialize {
-        ops::run::service::protect(&mut work.worker, &[0.into()]);
+        work.worker.protect(&[0.into()]);
     }
     let expected = [33, 770]
         .into_iter()
@@ -188,7 +189,7 @@ pub(crate) fn seeded_closure(chains: u32, materialize: bool) -> u64 {
             expected,
             "the selected roots reach their ten successors in order"
         );
-        match ops::run::service::table(&work.worker, 0.into()) {
+        match work.worker.table(0.into()) {
             NodeTable::Absent => {
                 assert!(!materialize, "unprotected source need not be materialized");
             }
@@ -203,7 +204,7 @@ pub(crate) fn seeded_closure(chains: u32, materialize: bool) -> u64 {
             NodeTable::Empty => panic!("the test graph has edges"),
         }
         drop(output);
-        ops::run::service::ended(&mut work.worker);
+        work.worker.ended();
         if round == 1 {
             let after_end = HeapStats::get();
             assert_eq!(

@@ -1,7 +1,6 @@
 //! The original 10,000/40,000 experiment counts actual stages over identical input mixtures.
 #![cfg(test)]
-use crate::run::service as run;
-use crate::run::service::rows;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams::number;
 use crate::{
     ExpressionColumn, ExpressionPair, FactRows, Function, FunctionCall, NodeRows, OperatorCall,
@@ -40,9 +39,9 @@ fn all_original_arms() {
         let mut normal = test_feeds::prepared(&steps, &names, Recorder::default());
         let mut held = test_feeds::prepared(&steps, &names, Recorder::default());
         for (i, _) in steps.iter().enumerate() {
-            run::ended(&mut normal.worker);
-            run::ended(&mut held.worker);
-            run::protect(&mut held.worker, &holds);
+            normal.worker.ended();
+            held.worker.ended();
+            held.worker.protect(&holds);
             let n = u32::try_from(i).unwrap();
             let real = test_streams::output(&mut normal, n);
             assert_eq!(
@@ -196,9 +195,9 @@ fn large_file_then_small_file() {
         let original = 10 * u64::try_from(idx).unwrap() + 1;
         assert_eq!(row.as_slice(), [original, original, 1]);
     }
-    run::ended(&mut w.worker);
+    w.worker.ended();
     for n in 0..3 {
-        assert!(matches!(rows(&w.worker, n.into()), NodeRows::Absent));
+        assert!(matches!(w.worker.rows(n.into()), NodeRows::Absent));
     }
     w.input.hosted[0] = small.clone();
     next.input.hosted.push(small);

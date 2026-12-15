@@ -1,6 +1,7 @@
 //! Compare the ordinary worker with an independent, always-proceeding stop policy.
 #![cfg(test)]
 use crate::run::interface::RunServicePort as _;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::service as run;
 use crate::test_dispatch::Proceed;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
@@ -56,12 +57,12 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
                     &mut other.input,
                     &mut other.context,
                 )?;
-                let alternate = published(crate::run::service::table(&other.worker, other.node))?;
+                let alternate = published(other.worker.table(other.node))?;
                 assert_eq!(
                     alternate, expected,
                     "{name:?} receiving {count} rows on pass {pass}"
                 );
-                crate::run::service::ended(&mut other.worker);
+                other.worker.ended();
             }
         }
     }
@@ -111,7 +112,7 @@ fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
                 &mut work.context,
             )?;
             assert_eq!(
-                published(crate::run::service::table(&work.worker, work.node))?,
+                published(work.worker.table(work.node))?,
                 Vec::<Vec<u64>>::new(),
                 "{name:?} input {inputs:?}"
             );
@@ -265,7 +266,7 @@ fn restricted_as_of_before_nearest() -> Result<(), OperatorFault> {
         Off,
     )?;
     // Keep the as-of result visible to the downstream project, exactly as the caller does.
-    let scoped = crate::run::service::with_restricted_frame(&mut work.worker, |buffers| {
+    let scoped = work.worker.with_restricted_frame(|buffers| {
         work.driver.as_of_excluding(
             &work.plan,
             0.into(),
@@ -274,10 +275,7 @@ fn restricted_as_of_before_nearest() -> Result<(), OperatorFault> {
             &mut work.input,
             &mut work.context,
         )?;
-        assert_eq!(
-            published(crate::run::service::table(buffers, 0.into()))?,
-            [[9, 91]]
-        );
+        assert_eq!(published(buffers.table(0.into()))?, [[9, 91]]);
         work.driver.run(
             &work.plan,
             work.node,
@@ -285,13 +283,10 @@ fn restricted_as_of_before_nearest() -> Result<(), OperatorFault> {
             &mut work.input,
             &mut work.context,
         )?;
-        published(crate::run::service::table(buffers, work.node))
+        published(buffers.table(work.node))
     })?;
     assert_eq!(scoped, [[91]]);
-    assert!(matches!(
-        crate::run::service::table(&work.worker, work.node),
-        NodeTable::Absent
-    ));
+    assert!(matches!(work.worker.table(work.node), NodeTable::Absent));
     let mut complete = published(test_worker::execute(&mut work)?)?;
     complete.sort();
     assert_eq!(complete, [[41], [91]]);
@@ -328,7 +323,7 @@ fn crossings_per_kernel_run() -> Result<(), OperatorFault> {
                 );
                 let crossings = PORTS.take().expect("started table-port trace");
                 result?;
-                let _rows = published(crate::run::service::table(&buffers, work.node))?;
+                let _rows = published(buffers.table(work.node))?;
                 for address in &identities {
                     assert_eq!(
                         crossings
@@ -351,7 +346,7 @@ fn crossings_per_kernel_run() -> Result<(), OperatorFault> {
                     usize::from(first),
                     "{name:?} prepares its output once"
                 );
-                crate::run::service::ended(&mut buffers);
+                buffers.ended();
             }
         }
     }
@@ -370,12 +365,12 @@ fn ending_the_file_releases_its_node_and_keeps_the_returned_table_readable() {
     };
     work.worker.writes().release(output.clone());
     assert_eq!(
-        published(crate::run::service::table(&work.worker, work.node)).unwrap(),
+        published(work.worker.table(work.node)).unwrap(),
         [[0, 0], [0, 1], [1, 2]]
     );
-    crate::run::service::ended(&mut work.worker);
+    work.worker.ended();
     assert!(matches!(
-        crate::run::service::rows(&work.worker, 0.into()),
+        work.worker.rows(0.into()),
         crate::NodeRows::Absent
     ));
     assert_eq!(output.rows_as_words(), [[0, 0], [0, 1], [1, 2]]);
@@ -391,7 +386,7 @@ fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_tempora
     };
     let mut temporary = None;
     let failure = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        run::with_restricted_frame(&mut work.worker, |buffers| {
+        work.worker.with_restricted_frame(|buffers| {
             work.driver
                 .run(
                     &work.plan,
@@ -401,7 +396,7 @@ fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_tempora
                     &mut work.context,
                 )
                 .unwrap();
-            let NodeTable::Materialized(owned) = run::table(buffers, work.node) else {
+            let NodeTable::Materialized(owned) = buffers.table(work.node) else {
                 panic!("expected temporary projected rows");
             };
             assert!(!Arc::ptr_eq(loan.as_ref(), owned.as_ref()));
@@ -414,7 +409,7 @@ fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_tempora
         failure.downcast_ref::<&str>(),
         Some(&"restricted consumer failed")
     );
-    let NodeTable::Materialized(restored) = run::table(&work.worker, work.node) else {
+    let NodeTable::Materialized(restored) = work.worker.table(work.node) else {
         panic!("expected the prior frame after unwinding");
     };
     assert!(Arc::ptr_eq(loan.as_ref(), restored.as_ref()));
@@ -426,7 +421,7 @@ fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_tempora
             .pooled_addresses()
             .any(|addr| addr == recycled)
     );
-    let next = run::with_restricted_frame(&mut work.worker, |buffers| {
+    let next = work.worker.with_restricted_frame(|buffers| {
         work.driver.run(
             &work.plan,
             work.node,
@@ -434,7 +429,7 @@ fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_tempora
             &mut work.input,
             &mut work.context,
         )?;
-        Ok::<_, OperatorFault>(run::table(buffers, work.node))
+        Ok::<_, OperatorFault>(buffers.table(work.node))
     })?;
     let NodeTable::Materialized(next) = next else {
         panic!("expected a second temporary");

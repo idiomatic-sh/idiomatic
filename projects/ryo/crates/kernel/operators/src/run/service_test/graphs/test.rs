@@ -1,6 +1,7 @@
 //! Closure walks over cyclic, partitioned and independently seeded graphs.
 #![cfg(test)]
 use crate::run::interface::RunServicePort;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
@@ -179,7 +180,7 @@ pub(in crate::run::service_test) fn joined(
         Off,
     )?;
     if protect {
-        crate::run::service::protect(&mut work.worker, &[0.into()]);
+        work.worker.protect(&[0.into()]);
     }
     Ok(work)
 }
@@ -227,10 +228,7 @@ fn succeeds() -> Result<(), OperatorFault> {
             panic!("seeded joint projection must publish rows")
         };
         assert_eq!(traced.rows_as_words(), whole);
-        assert!(matches!(
-            crate::run::service::table(&run.worker, 0.into()),
-            NodeTable::Absent
-        ));
+        assert!(matches!(run.worker.table(0.into()), NodeTable::Absent));
         assert!(whole.first().is_some_and(|pair| pair.len() == 2));
         if residual {
             assert_eq!(whole, seeded);
@@ -264,10 +262,7 @@ fn succeeds() -> Result<(), OperatorFault> {
             .flat_map(|&[origin, _, _]| (1..=10).map(move |dist| vec![origin, origin + dist]))
             .collect();
         assert_eq!(actual, expected_reach);
-        assert!(matches!(
-            crate::run::service::table(&work.worker, 0.into()),
-            NodeTable::Absent
-        ));
+        assert!(matches!(work.worker.table(0.into()), NodeTable::Absent));
         crate::cases::check(
             ORIGINAL,
             label,
@@ -340,9 +335,9 @@ fn check_graph_fault_order() -> Result<(), OperatorFault> {
         dictionary,
     )?;
     let driver_refusal = test_worker::at(&mut work, 0.into()).expect_err("malformed driving row");
-    crate::run::service::ended(&mut work.worker);
+    work.worker.ended();
     let edge_refusal = test_worker::at(&mut work, 1.into()).expect_err("malformed edge row");
-    crate::run::service::ended(&mut work.worker);
+    work.worker.ended();
     assert!(matches!(
         (&driver_refusal, &edge_refusal),
         (
@@ -352,8 +347,8 @@ fn check_graph_fault_order() -> Result<(), OperatorFault> {
     ));
     assert_ne!(driver_refusal, edge_refusal);
     let both = test_worker::execute(&mut work).expect_err("both inputs malformed");
-    crate::run::service::ended(&mut work.worker);
-    crate::run::service::protect(&mut work.worker, &[2.into()]);
+    work.worker.ended();
+    work.worker.protect(&[2.into()]);
     let ordinary =
         test_worker::execute(&mut work).expect_err("protected closure and malformed inputs");
     crate::cases::check(
@@ -395,10 +390,7 @@ fn empty_ordinary_join_skips_its_refusing_partner() -> Result<(), OperatorFault>
         );
         if seeds.is_empty() {
             result?;
-            assert!(matches!(
-                crate::run::service::table(&run.worker, run.node),
-                NodeTable::Empty
-            ));
+            assert!(matches!(run.worker.table(run.node), NodeTable::Empty));
             assert_eq!(provider.fills, [0]);
         } else {
             assert_eq!(result, Err(OperatorFault::NotRun));

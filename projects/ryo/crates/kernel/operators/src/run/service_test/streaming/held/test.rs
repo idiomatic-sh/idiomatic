@@ -1,8 +1,7 @@
 //! Repeated readers use the same completed capture and preserve each file's split order.
 #![cfg(test)]
 use crate::run::interface::RunServicePort as _;
-use crate::run::service as run;
-use crate::run::service::rows;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams::{node, relation};
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
@@ -77,7 +76,7 @@ fn succeeds() {
     )
     .unwrap();
     assert_eq!(test_streams::output(&mut emitted, 1).unwrap().len(), 3);
-    let before = u64::from(run::counts(&emitted.worker).step_runs);
+    let before = u64::from(emitted.worker.counts().step_runs);
     let all = test_streams::output(&mut emitted, 0).unwrap();
     assert_eq!(
         all.iter().map(|row| row[0]).collect::<Vec<_>>(),
@@ -87,10 +86,10 @@ fn succeeds() {
         SOURCE,
         "an_emitted_middle_node_is_held",
         &before,
-        &u64::from(run::counts(&emitted.worker).step_runs),
+        &u64::from(emitted.worker.counts().step_runs),
     );
-    run::ended(&mut work.worker);
-    assert!(matches!(rows(&work.worker, 0.into()), NodeRows::Absent));
+    work.worker.ended();
+    assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
 }
 
 /// A restricted Select, Union or Antijoin produces a private right table. The
@@ -147,8 +146,7 @@ fn restricted_right_tables_are_recycled_on_success_and_refusal() -> Result<(), O
                 None
             } else {
                 result?;
-                let NodeTable::Materialized(out) = crate::run::service::table(&worker, work.node)
-                else {
+                let NodeTable::Materialized(out) = worker.table(work.node) else {
                     panic!("missing anti result");
                 };
                 assert_eq!(out.rows_as_words(), [[4, 21]]);
@@ -161,7 +159,7 @@ fn restricted_right_tables_are_recycled_on_success_and_refusal() -> Result<(), O
                     "reprepared identical physical inputs: {calls:?}"
                 );
             }
-            run::ended(&mut worker);
+            worker.ended();
         }
     }
     Ok(())
@@ -274,15 +272,12 @@ fn nested_restricted_union_aligns_columns_and_returns_both_private_results()
     );
     let calls = PORTS.take().expect("nested physical trace");
     run?;
-    let NodeTable::Materialized(out) = crate::run::service::table(&worker, work.node) else {
+    let NodeTable::Materialized(out) = worker.table(work.node) else {
         panic!("missing nested result")
     };
     assert_eq!(out.rows_as_words(), [[4, 21], [4, 22]]);
     for inner in [0.into(), 1.into()] {
-        assert!(matches!(
-            crate::run::service::table(&worker, inner),
-            NodeTable::Absent
-        ));
+        assert!(matches!(worker.table(inner), NodeTable::Absent));
     }
     assert_private_tables_recycled(
         &calls,

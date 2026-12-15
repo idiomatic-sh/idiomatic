@@ -1,7 +1,6 @@
 //! Exchange real worker handles and probe their posting lists across release and reuse.
 #![cfg(test)]
-use crate::run::service as run;
-use crate::run::service::rows;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams::{node, relation};
 use crate::test_tables::{Store, TestTable};
 use crate::{
@@ -70,20 +69,20 @@ fn file_disposes_materialized_nodes() {
         BUFFER,
         "a_node_never_run_has_no_rows",
         &true,
-        &matches!(rows(&work.worker, 0.into()), NodeRows::Absent),
+        &matches!(work.worker.rows(0.into()), NodeRows::Absent),
     );
     assert_eq!(test_streams::output(&mut work, 0).unwrap().len(), 1);
     assert!(matches!(
-        rows(&work.worker, 0.into()),
+        work.worker.rows(0.into()),
         NodeRows::Materialized(_)
     ));
     let before = work.worker.store.pooled_tables();
-    run::ended(&mut work.worker);
+    work.worker.ended();
     cases::check(
         BUFFER,
         "a_released_node_has_no_rows",
         &true,
-        &matches!(rows(&work.worker, 0.into()), NodeRows::Absent),
+        &matches!(work.worker.rows(0.into()), NodeRows::Absent),
     );
     cases::check(
         BUFFER,
@@ -236,8 +235,8 @@ fn whole_chain_and_end() {
                 .zip(0_u64..)
                 .all(|(row, expected)| row.as_slice() == [expected])
         );
-        run::ended(&mut work.worker);
-        let absent = [0, 1].map(|n| matches!(rows(&work.worker, n.into()), NodeRows::Absent));
+        work.worker.ended();
+        let absent = [0, 1].map(|n| matches!(work.worker.rows(n.into()), NodeRows::Absent));
         cases::check(SCRATCH, label, &[true, true], &absent);
     }
 }

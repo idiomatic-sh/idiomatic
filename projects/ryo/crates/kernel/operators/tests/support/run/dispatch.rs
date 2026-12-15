@@ -10,6 +10,7 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::run::interface::WorkerFrameServicePort as _;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
@@ -227,7 +228,7 @@ pub(crate) fn execute_with_driver_cursors(
         !calls.contains(&PortCall::Cell(address)),
         "per-row driver port calls: {calls:?}"
     );
-    Ok(crate::run::service::table(&buffers, work.node))
+    Ok(buffers.table(work.node))
 }
 
 /// Default-independent policy for measuring the decisions made within the frame.

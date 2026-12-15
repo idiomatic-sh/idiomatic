@@ -1,11 +1,11 @@
 //! Observe the actual worker's early exits and request/file frame boundaries.
-use super::service;
 use crate::compare::service::FunctionItems;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::interface::RunServicePort;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::{
     ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
 };
@@ -101,12 +101,12 @@ fn stop_and_gate_answer_before_the_kernel() {
     let node = 0.into();
     let result = builder::at(&mut stopped, node).unwrap();
     assert!(matches!(result, NodeTable::Empty));
-    let before = service::counts(&stopped.worker);
+    let before = stopped.worker.counts();
     assert!(matches!(
         builder::execute(&mut stopped).unwrap(),
         NodeTable::Empty
     ));
-    let after = service::counts(&stopped.worker);
+    let after = stopped.worker.counts();
     assert_eq!(u64::from(before.step_runs), 1);
     assert_eq!(u64::from(after.step_runs), 1);
     assert_eq!(u64::from(after.nodes_made), 1);
@@ -116,7 +116,7 @@ fn stop_and_gate_answer_before_the_kernel() {
         builder::execute(&mut gated).unwrap(),
         NodeTable::Empty
     ));
-    let gated_counts = service::counts(&gated.worker);
+    let gated_counts = gated.worker.counts();
     assert_eq!(u64::from(gated_counts.step_runs), 2);
     assert_eq!(u64::from(gated_counts.nodes_made), 2);
 
@@ -126,16 +126,13 @@ fn stop_and_gate_answer_before_the_kernel() {
     }]);
     let carried = TestTable::from_rows(&shape, &[&[97]]);
     let mut seeded = projections(&[]);
-    service::seed(&mut seeded.worker, 1.into(), carried);
+    seeded.worker.seed(1.into(), carried);
     let NodeTable::Materialized(seeded_table) = builder::execute(&mut seeded).unwrap() else {
         panic!("seeded table missing")
     };
     assert_eq!(seeded_table.rows_as_words(), [vec![97]]);
-    assert!(matches!(
-        service::rows(&seeded.worker, 0.into()),
-        NodeRows::Absent
-    ));
-    assert_eq!(u64::from(service::counts(&seeded.worker).step_runs), 0);
+    assert!(matches!(seeded.worker.rows(0.into()), NodeRows::Absent));
+    assert_eq!(u64::from(seeded.worker.counts().step_runs), 0);
 }
 
 #[test]
@@ -145,36 +142,30 @@ fn request_ended_clears_the_constant_memo() {
         builder::execute(&mut work).unwrap(),
         NodeTable::Materialized(_)
     ));
-    let staging = service::with_restricted_frame(&mut work.worker, |worker| {
-        assert!(matches!(service::rows(worker, 0.into()), NodeRows::Absent));
+    let staging = work.worker.with_restricted_frame(|worker| {
+        assert!(matches!(worker.rows(0.into()), NodeRows::Absent));
         Err::<(), _>(OperatorFault::NotRun)
     });
     assert_eq!(staging, Err(OperatorFault::NotRun));
-    let NodeRows::Materialized(source) = service::rows(&work.worker, 0.into()) else {
+    let NodeRows::Materialized(source) = work.worker.rows(0.into()) else {
         panic!("original source missing")
     };
     assert_eq!(usize::from(source.rows()), 2);
-    service::ended(&mut work.worker);
+    work.worker.ended();
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("entity").into(),
         kind: CellKind::Node,
     }]);
-    service::seed(
-        &mut work.worker,
-        0.into(),
-        TestTable::from_rows(&shape, &[&[99]]),
-    );
-    service::protect(&mut work.worker, &[0.into()]);
+    work.worker
+        .seed(0.into(), TestTable::from_rows(&shape, &[&[99]]));
+    work.worker.protect(&[0.into()]);
     let NodeTable::Materialized(seeded) = builder::execute(&mut work).unwrap() else {
         panic!("missing projection")
     };
     assert_eq!(seeded.rows_as_words(), [vec![99]]);
-    service::ended(&mut work.worker);
-    service::request_ended(&mut work.worker);
-    assert!(matches!(
-        service::rows(&work.worker, 0.into()),
-        NodeRows::Absent
-    ));
+    work.worker.ended();
+    work.worker.request_ended();
+    assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
     let NodeTable::Materialized(rebuilt) = builder::execute(&mut work).unwrap() else {
         panic!("missing new result")
     };
@@ -240,7 +231,7 @@ fn fill_once_per_relation_per_file() {
             panic!("missing union")
         };
         assert_eq!(result.rows_as_words(), [vec![21], vec![12]]);
-        service::ended(&mut work.worker);
+        work.worker.ended();
     }
     let snapshot = recorded.snapshot().unwrap();
     let points = &snapshot.threads[&std::thread::current().id()].points;
@@ -257,21 +248,18 @@ fn cross_file_phase_makes_no_view_and_marks_constants() {
         panic!("missing closed result")
     };
     assert_eq!(result.rows_as_words(), [vec![29], vec![30]]);
-    service::ended(&mut work.worker);
+    work.worker.ended();
     assert!(matches!(
-        service::rows(&work.worker, 1.into()),
+        work.worker.rows(1.into()),
         NodeRows::Materialized(_)
     ));
     assert!(matches!(
         builder::execute(&mut work).unwrap(),
         NodeTable::Materialized(_)
     ));
-    assert_eq!(u64::from(service::counts(&work.worker).step_runs), 0);
-    service::request_ended(&mut work.worker);
-    assert!(matches!(
-        service::rows(&work.worker, 1.into()),
-        NodeRows::Absent
-    ));
+    assert_eq!(u64::from(work.worker.counts().step_runs), 0);
+    work.worker.request_ended();
+    assert!(matches!(work.worker.rows(1.into()), NodeRows::Absent));
 }
 
 #[test]
@@ -302,22 +290,16 @@ fn view_lent_unmade_then_made_once() {
         panic!("no projected result");
     };
     assert_eq!(result.rows_as_words(), [vec![9], vec![8]]);
-    service::release_frame_nodes(&mut work.worker, &[1.into()]);
-    assert!(matches!(
-        service::rows(&work.worker, 1.into()),
-        NodeRows::Absent
-    ));
-    assert!(matches!(
-        service::rows(&work.worker, 0.into()),
-        NodeRows::Absent
-    ));
-    assert_eq!(u64::from(service::counts(&work.worker).step_runs), 1);
+    work.worker.release_frame_nodes(&[1.into()]);
+    assert!(matches!(work.worker.rows(1.into()), NodeRows::Absent));
+    assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
+    assert_eq!(u64::from(work.worker.counts().step_runs), 1);
     for _ in 0_i32..2_i32 {
         let NodeTable::Materialized(facts) = builder::at(&mut work, 0.into()).unwrap() else {
             panic!("no base");
         };
         assert_eq!(facts.rows_as_words(), [vec![9], vec![8], vec![9]]);
-        assert_eq!(u64::from(service::counts(&work.worker).step_runs), 2);
+        assert_eq!(u64::from(work.worker.counts().step_runs), 2);
     }
 }
 
@@ -399,15 +381,13 @@ fn worker_storage_retains_column_order_and_bind_identity() {
     let raw = buffers.store.raw(&slot);
     assert_eq!(raw.cell(0.into(), 0.into()), 1.into());
     let tables = ryo_table::factory::new(Off, IndexSpare::default());
-    service::bind_words(buffers, &slot, || {
+    buffers.bind_words(&slot, || {
         tables.word_map(
             WordRenumbering(&[47.into(), 31.into()]),
             tables.reserved_words(CellWord::from(99)),
         )
     });
-    service::bind_words(buffers, &slot, || {
-        panic!("the same slot is bound only once")
-    });
+    buffers.bind_words(&slot, || panic!("the same slot is bound only once"));
     let mapped = buffers.store.bound(&slot);
     assert_eq!(raw.cell(0.into(), 0.into()), 1.into());
     assert_eq!(
@@ -519,7 +499,7 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
         node_to_slot: Box::from([FrameSlot(0_u32), FrameSlot(0_u32), FrameSlot(1_u32)]),
         slot_count: Count::from(2_usize),
     }));
-    service::set_coloring(buffers, coloring.clone());
+    buffers.set_coloring(coloring.clone());
     assert_eq!(buffers.scratch.frame.len(), 2_usize);
 
     let shape = Shape::from(vec![ShapeColumn {
@@ -537,18 +517,18 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
         StepScope::PerFile,
     );
     assert!(matches!(
-        service::rows(buffers, PlanNodeId::from(0_u32)),
+        buffers.rows(PlanNodeId::from(0_u32)),
         NodeRows::Empty
     ));
     assert!(matches!(
-        service::rows(buffers, PlanNodeId::from(1_u32)),
+        buffers.rows(PlanNodeId::from(1_u32)),
         NodeRows::Absent
     ));
 
     // Releasing node 0 clears Empty from FrameSlot(0); node 1 then populates FrameSlot(0).
-    service::release_frame_nodes(buffers, &[PlanNodeId::from(0_u32)]);
+    buffers.release_frame_nodes(&[PlanNodeId::from(0_u32)]);
     assert!(matches!(
-        service::rows(buffers, PlanNodeId::from(0_u32)),
+        buffers.rows(PlanNodeId::from(0_u32)),
         NodeRows::Absent
     ));
     crate::run::concepts::evaluate::factory::new(Off).install(
@@ -565,26 +545,26 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
     );
     assert_eq!(buffers.scratch.frame.len(), 2_usize);
     assert!(matches!(
-        service::rows(buffers, PlanNodeId::from(1_u32)),
+        buffers.rows(PlanNodeId::from(1_u32)),
         NodeRows::Materialized(_)
     ));
     assert!(matches!(
-        service::rows(buffers, PlanNodeId::from(2_u32)),
+        buffers.rows(PlanNodeId::from(2_u32)),
         NodeRows::Materialized(_)
     ));
 
     // Reinstalling the identical Arc coloring is a no-op; switching to Identity clears frame.
-    service::set_coloring(buffers, coloring);
+    buffers.set_coloring(coloring);
     assert!(matches!(
-        service::rows(buffers, PlanNodeId::from(1_u32)),
+        buffers.rows(PlanNodeId::from(1_u32)),
         NodeRows::Materialized(_)
     ));
-    service::ended(buffers);
+    buffers.ended();
     assert!(matches!(
-        service::rows(buffers, PlanNodeId::from(1_u32)),
+        buffers.rows(PlanNodeId::from(1_u32)),
         NodeRows::Absent
     ));
-    service::set_coloring(buffers, FrameColoring::Identity);
+    buffers.set_coloring(FrameColoring::Identity);
     assert_eq!(buffers.scratch.frame.len(), 0_usize);
 }
 
@@ -598,7 +578,7 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
         node_to_slot: Box::from([FrameSlot(0_u32), FrameSlot(0_u32)]),
         slot_count: Count::from(1_usize),
     }));
-    service::set_coloring(buffers, coloring_a);
+    buffers.set_coloring(coloring_a);
 
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("id").into(),
@@ -606,24 +586,24 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
     }]);
 
     // Case 1: protect node 0 BEFORE install, then release node 0 and install slot-mate node 1.
-    service::protect(buffers, &[PlanNodeId::from(0_u32)]);
+    buffers.protect(&[PlanNodeId::from(0_u32)]);
     crate::run::concepts::evaluate::factory::new(Off).install(
         buffers,
         PlanNodeId::from(0_u32),
         NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[11]]))),
         StepScope::PerFile,
     );
-    service::release_frame_nodes(buffers, &[PlanNodeId::from(0_u32)]);
+    buffers.release_frame_nodes(&[PlanNodeId::from(0_u32)]);
     crate::run::concepts::evaluate::factory::new(Off).install(
         buffers,
         PlanNodeId::from(1_u32),
         NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[22]]))),
         StepScope::PerFile,
     );
-    let NodeTable::Materialized(n0) = service::table(buffers, PlanNodeId::from(0_u32)) else {
+    let NodeTable::Materialized(n0) = buffers.table(PlanNodeId::from(0_u32)) else {
         panic!("protected node 0 was evicted by slot-mate node 1")
     };
-    let NodeTable::Materialized(n1) = service::table(buffers, PlanNodeId::from(1_u32)) else {
+    let NodeTable::Materialized(n1) = buffers.table(PlanNodeId::from(1_u32)) else {
         panic!("slot-mate node 1 missing")
     };
     assert_eq!(n0.rows_as_words(), [vec![11]]);
@@ -631,27 +611,27 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
 
     // Releasing and re-writing slot-mate node 1 must not push duplicate FrameSlot(0) entries.
     let dirty_before = buffers.scratch.frame_dirty.len();
-    service::release_frame_nodes(buffers, &[PlanNodeId::from(1_u32)]);
-    service::ended(buffers);
+    buffers.release_frame_nodes(&[PlanNodeId::from(1_u32)]);
+    buffers.ended();
     assert_eq!(buffers.scratch.frame_dirty.len(), 0_usize);
     assert!(dirty_before <= 2_usize);
 
     // Case 2: install node 1 into colored slot, then protect AFTER install, then overwrite with node 0.
-    service::request_ended(buffers);
+    buffers.request_ended();
     crate::run::concepts::evaluate::factory::new(Off).install(
         buffers,
         PlanNodeId::from(1_u32),
         NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[33]]))),
         StepScope::PerFile,
     );
-    service::protect(buffers, &[PlanNodeId::from(1_u32)]);
+    buffers.protect(&[PlanNodeId::from(1_u32)]);
     crate::run::concepts::evaluate::factory::new(Off).install(
         buffers,
         PlanNodeId::from(0_u32),
         NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[44]]))),
         StepScope::PerFile,
     );
-    let NodeTable::Materialized(n1_after) = service::table(buffers, PlanNodeId::from(1_u32)) else {
+    let NodeTable::Materialized(n1_after) = buffers.table(PlanNodeId::from(1_u32)) else {
         panic!("post-install protected node 1 was evicted")
     };
     assert_eq!(n1_after.rows_as_words(), [vec![33]]);
@@ -663,9 +643,9 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
         node_to_slot: Box::from([FrameSlot(0_u32), FrameSlot(u32::MAX)]),
         slot_count: Count::from(1_usize),
     }));
-    service::set_coloring(buffers, coloring_b);
+    buffers.set_coloring(coloring_b);
     assert!(matches!(
-        service::rows(buffers, PlanNodeId::from(0_u32)),
+        buffers.rows(PlanNodeId::from(0_u32)),
         NodeRows::Absent
     ));
 }
@@ -723,8 +703,8 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
     assert_eq!(work_one.worker.scratch.prepared_shapes.len(), 1_usize);
 
     // Move the same FileBuffers to program 2 (2-column PlanNodeId(0)) across request_ended.
-    service::ended(&mut work_one.worker);
-    service::request_ended(&mut work_one.worker);
+    work_one.worker.ended();
+    work_one.worker.request_ended();
     work_two.worker = work_one.worker;
     let NodeTable::Materialized(res_two) = builder::execute(&mut work_two).unwrap() else {
         panic!("missing program 2 output")
@@ -733,8 +713,8 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
     assert_eq!(work_two.worker.scratch.prepared_shapes.len(), 2_usize);
 
     // Re-running program 2 after request_ended reuses cached prepared_shapes without adding duplicates.
-    service::ended(&mut work_two.worker);
-    service::request_ended(&mut work_two.worker);
+    work_two.worker.ended();
+    work_two.worker.request_ended();
     let NodeTable::Materialized(res_two_again) = builder::execute(&mut work_two).unwrap() else {
         panic!("missing second program 2 output")
     };
@@ -775,7 +755,7 @@ fn check_run(service: &impl RunServicePort<Store>) {
         ),
         Err(OperatorFault::NotRun)
     );
-    assert_eq!(u64::from(service::counts(&project.worker).step_runs), 0);
+    assert_eq!(u64::from(project.worker.counts().step_runs), 0);
     assert_eq!(
         service.run(
             &project.plan,
@@ -786,7 +766,7 @@ fn check_run(service: &impl RunServicePort<Store>) {
         ),
         Ok(())
     );
-    assert_eq!(u64::from(service::counts(&project.worker).step_runs), 1);
+    assert_eq!(u64::from(project.worker.counts().step_runs), 1);
     let mut ordered = test_operations::workload(OperatorName::AsOf, 3, Off).unwrap();
     assert_eq!(
         service.as_of_excluding(
@@ -799,7 +779,7 @@ fn check_run(service: &impl RunServicePort<Store>) {
         ),
         Ok(())
     );
-    let NodeTable::Materialized(output) = service::table(&ordered.worker, ordered.node) else {
+    let NodeTable::Materialized(output) = ordered.worker.table(ordered.node) else {
         panic!("as-of must produce a match for each retained key")
     };
     assert_eq!(output.rows_as_words(), [[0, 0], [2, 2]]);

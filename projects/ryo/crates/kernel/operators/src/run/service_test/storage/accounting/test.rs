@@ -2,6 +2,7 @@
 #![cfg(test)]
 use crate::prepare::service as preparing;
 use crate::run::interface::RunServicePort as _;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams::{column, literal};
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
@@ -255,14 +256,11 @@ fn empty_producer_reuses_its_shape_and_releases_the_input() -> Result<(), Operat
         );
         let calls = PORTS.take().expect("started empty-input trace");
         outcome?;
-        let NodeTable::Materialized(result) = crate::run::service::table(&worker, work.node) else {
+        let NodeTable::Materialized(result) = worker.table(work.node) else {
             panic!("union lost the right source");
         };
         assert_eq!(result.rows_as_words(), [[23], [41]]);
-        assert!(matches!(
-            crate::run::service::table(&worker, 0.into()),
-            NodeTable::Empty
-        ));
+        assert!(matches!(worker.table(0.into()), NodeTable::Empty));
         assert_eq!(
             calls
                 .iter()
@@ -275,7 +273,7 @@ fn empty_producer_reuses_its_shape_and_releases_the_input() -> Result<(), Operat
         }));
         assert_eq!(worker.store.pooled_tables(), 1);
         drop(result);
-        crate::run::service::ended(&mut worker);
+        worker.ended();
     }
     Ok(())
 }
@@ -325,10 +323,7 @@ fn select_fault_recycles_the_writer_without_releasing_the_provider() -> Result<(
     );
     let calls = PORTS.take().expect("started failing select trace");
     assert!(matches!(outcome, Err(OperatorFault::InvalidPattern(_))));
-    assert!(matches!(
-        crate::run::service::table(&worker, work.node),
-        NodeTable::Absent
-    ));
+    assert!(matches!(worker.table(work.node), NodeTable::Absent));
     assert!(calls.contains(&PortCall::Read(address)));
     assert!(!calls.contains(&PortCall::Release(address)));
     assert_eq!(
