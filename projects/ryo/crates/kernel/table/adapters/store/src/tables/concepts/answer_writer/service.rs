@@ -26,7 +26,10 @@ impl<F> AnswerWriterService<F> {
         })
     }
 }
-impl<F> AnswerWriterServicePort for AnswerWriterService<F> {
+impl<F, R> AnswerWriterServicePort for AnswerWriterService<F>
+where
+    F: FnOnce(Shape, Box<[LocatedAnswer]>) -> R,
+{
     fn pending(&mut self) -> &mut Vec<LocatedAnswer> {
         &mut self.rows
     }

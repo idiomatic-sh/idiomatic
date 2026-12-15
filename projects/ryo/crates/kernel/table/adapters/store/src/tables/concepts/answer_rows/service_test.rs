@@ -1,5 +1,6 @@
 //! Unit tests for `AnswerRowsWriter` and `AnswerRows` allocation adoption and location columns.
 
+use crate::tables::concepts::answer_writer::interface::AnswerWriterServicePort as _;
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types_test::test_shape;
 use ryo_table::answer_write::interface::AnswerWriteServicePort as _;
@@ -42,6 +43,8 @@ fn check(service: &impl super::interface::AnswerRowsServicePort) {
     );
     let mut answer_writer = service.open(&shape, RowCount::from(3));
 
+    assert!(answer_writer.pending().capacity() >= 3);
+    let reservation = answer_writer.pending().as_ptr();
     let first_words: Box<[CellWord]> = vec![CellWord::from(11_u64), CellWord::from(22_u64)].into();
 
     answer_writer.answer(
@@ -71,6 +74,10 @@ fn check(service: &impl super::interface::AnswerRowsServicePort) {
         },
     );
 
+    assert_eq!(answer_writer.pending().as_ptr(), reservation);
+    // Opening another batch must leave these pending rows intact.
+    let empty: &[super::types::LocatedAnswer] = &[];
+    assert_eq!(service.open(&shape, 3.into()).pending(), empty);
     let rows = answer_writer.finish();
     assert_eq!(rows.width(), Count::from(4));
     assert_eq!(rows.rows(), RowCount::from(3));

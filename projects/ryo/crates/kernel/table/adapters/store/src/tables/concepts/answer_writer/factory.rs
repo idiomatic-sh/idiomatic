@@ -2,22 +2,21 @@
 use super::super::answer_rows::types::LocatedAnswer;
 use super::interface::AnswerWriterServicePort;
 use instrumentation::Instruments;
-use ryo_table::answer_write::interface::AnswerWriteServicePort;
-use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::RowCount;
 
-/// Reserve one batch with its selected publisher.
+/// Reserve one batch with its selected publisher. The writer only hands off owned
+/// data. The answer stream provider requires a readable result when binding it.
 pub(crate) fn new<F, R, I>(
     shape: Shape,
     room: RowCount,
     publish: F,
     kit: &I,
-) -> impl AnswerWriterServicePort + AnswerWriteServicePort<Table = R> + use<F, R, I>
+) -> impl AnswerWriterServicePort<Table = R> + use<F, R, I>
 where
     I: Instruments,
     F: FnOnce(Shape, Box<[LocatedAnswer]>) -> R,
-    R: StoredReadServicePort + Send + Sync + 'static,
+    R: Send + Sync + 'static,
 {
     super::service::AnswerWriterService::new(shape, room, publish, kit)
 }
