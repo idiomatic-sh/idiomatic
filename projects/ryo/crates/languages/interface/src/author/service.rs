@@ -319,7 +319,7 @@ pub const fn assert_within_kind_limit(total: KindOffsetWord) {
     };
     assert!(
         total <= limit,
-        "kinds! total vocabulary size exceeds ryo_tree::tree_read::types::KindBits::KIND_LIMIT",
+        "kinds! total vocabulary size exceeds KIND_LIMIT",
     );
 }
 
