@@ -38,11 +38,9 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
         let target = view.model.target;
         let mut file = crate::inbound::use_cases::walk::use_case::DirectFile {
             indentation: &walk.ports.direct.indentation,
+            renderer: &walk.ports.renderer,
             indexed: PythonFile {
                 builder: &walk.ports.builder,
-                terminals: &walk.ports.terminals,
-                shapes: &walk.ports.shapes,
-                renderer: &walk.ports.renderer,
                 types: &walk.ports.types,
                 syntax: SyntaxFile {
                     table: view.table,
@@ -76,7 +74,7 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
             issues.push("fills_are_complete_of must be strictly flow-independent".to_owned());
         }
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &FrozenDictionary::default(),
         );
         let mut fact_source = ryo_language::connection::factory::new(&walk.ports.direct, &mut file);

@@ -84,7 +84,7 @@ where
         dictionaries.clone(),
         |file, at| ryo_language::Cells::node_id(&ryo_language::CellsService, file, at),
     );
-    let readers = build_readers(instruments.clone(), dictionaries.clone(), views.clone());
+    let readers = build_readers(instruments.clone(), dictionaries, views.clone());
     let fills = fills::factory::new(instruments.clone(), readers);
     let syntax = build_syntax(instruments.clone());
     walk::factory::new(instruments, syntax, language, views, fills)

@@ -13,7 +13,7 @@ pub(crate) fn linked()
         files: ryo_language::factory::new(kit).files(),
         context: ryo_language::factory::new(kit).context(),
     };
-    let dictionaries = ryo_language::DictionaryFactory::new(kit);
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
     crate::factory::new(
         kit,
         dependencies,
@@ -45,7 +45,11 @@ where
     crate::factory::build_worker(
         instruments.clone(),
         crate::domain::language::factory::new(instruments.clone()),
-        crate::factory::file_view(instruments, ryo_language::ElementReadsService),
+        crate::factory::file_view(
+            instruments.clone(),
+            ryo_language::testing::dictionaries::factory::new(instruments),
+            ryo_language::ElementReadsService,
+        ),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
         crate::domain::scopes::service::ScopesService,

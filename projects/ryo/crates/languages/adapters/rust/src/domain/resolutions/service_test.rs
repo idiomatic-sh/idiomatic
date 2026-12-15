@@ -78,12 +78,22 @@ fn subject(resolutions: &impl ResolutionsServicePort, scenario: Input) -> Value 
 fn succeeds() {
     let service = super::factory::new(
         crate::fixtures::contract::QuietKit,
-        crate::factory::file_view(crate::fixtures::contract::QuietKit, ElementReadsService),
+        crate::factory::file_view(
+            crate::fixtures::contract::QuietKit,
+            ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
+            ElementReadsService,
+        ),
         ElementReadsService,
         ryo_language::CellsService,
         crate::domain::references::factory::new(
             crate::fixtures::contract::QuietKit,
-            crate::factory::file_view(crate::fixtures::contract::QuietKit, ElementReadsService),
+            crate::factory::file_view(
+                crate::fixtures::contract::QuietKit,
+                ryo_language::testing::dictionaries::factory::new(
+                    crate::fixtures::contract::QuietKit,
+                ),
+                ElementReadsService,
+            ),
             ElementReadsService,
             ryo_language::CellsService,
             ryo_language::NamesService,
@@ -101,9 +111,8 @@ fn check(service: &impl ResolutionsServicePort) {
     use crate::domain::model::types::ReadIndexes;
     use crate::fixtures::contract::QuietKit;
     use ryo_language::{
-        ByteSpan, Dictionaries as _, DictionaryFactory, FrozenDictionary, Intern as _, NameText,
-        NodeId, Offset, Position, ResolvesRow, Symbol, SymbolTable as _, SymbolTableService,
-        TextBytes,
+        ByteSpan, Dictionaries as _, FrozenDictionary, NameText, NodeId, Offset, Position,
+        ResolvesRow, Symbol, SymbolTable as _, SymbolTableService, TextBytes,
     };
     let (elements, mut symbols, source) = table_of(&crate::scripted_tree!(SourceFile {
         Struct { StructKw("struct"), Whitespace(" "), Name { Ident("S") }, Semicolon(";") },
@@ -127,8 +136,13 @@ fn check(service: &impl ResolutionsServicePort) {
         Some(Position::from(1))
     );
     assert_eq!(service.holder(&tree, at), NodeId::from(8));
-    let mut words = DictionaryFactory::new(QuietKit).layer(&FrozenDictionary::default());
-    let name = Symbol::from(u32::from(words.intern(TextBytes::from("S".as_bytes()))));
+    let mut words = ryo_language::testing::dictionaries::factory::new(QuietKit)
+        .layer(&FrozenDictionary::default());
+    let name = Symbol::from(u32::from(ryo_language::Dictionaries::intern(
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &mut words,
+        TextBytes::from("S".as_bytes()),
+    )));
     let input = FileParts {
         tree,
         symbols: &mut symbols,

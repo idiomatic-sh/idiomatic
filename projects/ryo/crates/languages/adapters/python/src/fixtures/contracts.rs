@@ -28,7 +28,7 @@ where
         files: ryo_language::factory::new(worker.clone()).files(),
         context: ryo_language::factory::new(worker.clone()).context(),
     };
-    let dictionaries = ryo_language::DictionaryFactory::new(storage);
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(storage);
     crate::factory::new(
         worker,
         dependencies,
@@ -39,8 +39,8 @@ where
 }
 
 /// Keep the worker's selected ports visible to tests of indexed file views.
-type FixtureWalk<S, N, B, F, L, A, E, R, D, P, T, U> =
-    WalkProviderService<WalkPorts<S, N, QuietKit, B, F, L, A, E, R, D, P, T, U>>;
+type FixtureWalk<S, N, B, F, L, A, E, R, D, P, T, U, Voc> =
+    WalkProviderService<WalkPorts<S, N, QuietKit, B, F, L, A, E, R, D, P, T, U, Voc>>;
 
 /// Builds the concrete `WalkProviderServicePort` over Python's default parser settings and quiet instruments.
 #[must_use = "caller walks Python files through this use case"]
@@ -70,8 +70,18 @@ pub(crate) fn walk_with_nodes(
     impl RawFormatServicePort<Nodes = FixtureNodes> + Send + Sync + 'static,
     impl LiteralExpressionParsingServicePort<Nodes = FixtureNodes> + Send + Sync + 'static,
     impl crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
+    impl crate::domain::model_names::interface::NameBatchServicePort,
 > {
     WalkProviderService::new(crate::factory::worker_ports(
+        crate::domain::model_names::factory::new(
+            crate::domain::model_names::service::ModelNamesService,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            QuietKit,
+        ),
+        ryo_language::DiagnosticRowsService::new(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ),
         crate::factory::model_lookups(ModelLexicalService, QuietKit),
         crate::domain::language::factory::new(QuietKit),
         nodes,
@@ -95,6 +105,15 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 /// Keep the production worker graph while substituting its recognition policy.
 pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProviderServicePort {
     crate::inbound::use_cases::walk::factory::new(crate::factory::worker_ports(
+        crate::domain::model_names::factory::new(
+            crate::domain::model_names::service::ModelNamesService,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            QuietKit,
+        ),
+        ryo_language::DiagnosticRowsService::new(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ),
         crate::factory::model_lookups(ModelLexicalService, QuietKit),
         SelectedFile,
         crate::domain::node::factory::new(),
@@ -119,11 +138,12 @@ pub(crate) fn project()
 pub(crate) fn probe<I>(
     worker: I,
     storage: I,
-) -> super::contract::RelationProbe<I, impl ryo_language::Cells>
+) -> super::contract::RelationProbe<I, impl ryo_language::Cells, impl ryo_language::Dictionaries>
 where
     I: ryo_language::Instruments,
 {
     super::contract::RelationProbe::new(
+        ryo_language::testing::dictionaries::factory::new(storage.clone()),
         linked(worker, storage.clone()).expect("link python"),
         ryo_language::FileTreeFactory::new(storage),
         ryo_language::CellsService,
@@ -135,9 +155,21 @@ pub(crate) fn lookup()
 -> impl crate::domain::lookup_path::interface::LookupPathServicePort + Send + Sync + 'static {
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     crate::domain::lookup_path::factory::new(
+        crate::domain::model_names::factory::new(
+            crate::domain::model_names::service::ModelNamesService,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            QuietKit,
+        ),
         ModelLexicalService,
-        crate::domain::model_names::service::ModelNamesService,
-        crate::factory::lexical_facts(crate::domain::node::factory::new(), &lookups),
+        crate::factory::lexical_facts(
+            crate::domain::model_names::factory::new(
+                crate::domain::model_names::service::ModelNamesService,
+                ryo_language::testing::dictionaries::factory::new(QuietKit),
+                QuietKit,
+            ),
+            crate::domain::node::factory::new(),
+            &lookups,
+        ),
         lookups.declarations,
         lookups.definitions,
         QuietKit,
@@ -237,9 +269,9 @@ impl<T> ryo_language::Rows<T> for Projected<T> {
 
 /// Predeclare the projection vocabulary independently of writer traversal order.
 /// Reserve symbol zero for the fixed empty word before interning other labels.
-pub(crate) fn projection_words() -> ryo_language::Dictionary<QuietKit> {
+pub(crate) fn projection_words() -> ryo_language::Dictionary {
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &ryo_language::FrozenDictionary::default(),
     );
     for text in [
@@ -284,14 +316,12 @@ pub(crate) fn projection_point<Item>(
 }
 
 /// Encode independently specified vocabulary in the fixture dictionary.
-pub(crate) fn symbol(
-    words: &mut ryo_language::Dictionary<QuietKit>,
-    text: &str,
-) -> ryo_language::Symbol {
-    use ryo_language::Intern as _;
-    ryo_language::Symbol::from(u32::from(
-        words.intern(ryo_language::TextBytes::from(text.as_bytes())),
-    ))
+pub(crate) fn symbol(words: &mut ryo_language::Dictionary, text: &str) -> ryo_language::Symbol {
+    ryo_language::Symbol::from(u32::from(ryo_language::Dictionaries::intern(
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        words,
+        ryo_language::TextBytes::from(text.as_bytes()),
+    )))
 }
 
 /// The one plain positional conversion in a percent-s fixture.
@@ -314,4 +344,13 @@ pub(crate) fn positional_string() -> crate::domain::format_syntax::types::Format
             ..FormatSummary::default()
         },
     })
+}
+
+/// Compose the production name encoder for unit fixtures.
+pub(crate) fn spelling() -> impl crate::domain::model_names::interface::NameBatchServicePort {
+    crate::domain::model_names::factory::new(
+        crate::domain::model_names::service::ModelNamesService,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        QuietKit,
+    )
 }

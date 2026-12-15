@@ -86,7 +86,7 @@ fn subject(input: Input) -> Value {
     let visited = reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
         let mut sink = ColumnSink::default();
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &ryo_language::FrozenDictionary::default(),
         );
         let mut sinks: [&mut dyn TableFill; 1] = [&mut sink];
@@ -114,6 +114,7 @@ fn subject(input: Input) -> Value {
 #[test]
 fn succeeds() {
     check(&super::factory::new(
+        crate::fixtures::contracts::spelling(),
         crate::domain::node::factory::new(),
         crate::domain::layout_facts::factory::new(
             crate::domain::node::factory::new(),
@@ -133,6 +134,7 @@ fn reused() -> Value {
     let mut result = None;
     crate::fixtures::syntax_files::with_file("if True:\n    pass\n", &mut |syntax| {
         let reader = super::factory::new(
+            crate::fixtures::contracts::spelling(),
             crate::domain::node::factory::new(),
             crate::domain::layout_facts::factory::new(
                 crate::domain::node::factory::new(),
@@ -145,7 +147,7 @@ fn reused() -> Value {
         let mut regions = Vec::new();
         let mut open = Vec::new();
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &ryo_language::FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();

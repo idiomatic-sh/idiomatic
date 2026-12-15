@@ -52,7 +52,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classifies one Markdown syntax kind.
 fn subject(kind: Input) -> Value {
-    super::factory::new(QuietKit, crate::factory::build_view(QuietKit)).inline_of(kind)
+    super::factory::new(
+        QuietKit,
+        crate::factory::build_view(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ),
+    )
+    .inline_of(kind)
 }
 
 #[test]
@@ -72,7 +79,10 @@ fn succeeds() {
     );
     check(&super::factory::new(
         QuietKit,
-        crate::factory::build_view(QuietKit),
+        crate::factory::build_view(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ),
     ));
     run(CASES, Word::Succeeds, |kind| Ok(subject(kind)));
 }

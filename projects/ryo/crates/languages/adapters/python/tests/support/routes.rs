@@ -5,11 +5,11 @@
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CellWord, Cells as _, CellsService,
     ColumnNumber, ColumnSet, Coverage, Demand, Dictionary, Expansions, FactAnswer, FieldRequest,
-    FileId, FileRelation, FileRows, FileTree, Flag, Instruments, LanguageNaming, Lookup as _,
-    MeasurementCount, NO_FILE, NO_SYMBOL, NamedRequest, NoteRequest, OutcomeName, PointName,
-    Position, Recognition, Relation, SourcePath, Symbol, SymbolTable as _, SymbolTableService,
-    Symbols, TableFill, Terms as _, TermsService, TextCarriage, TextId, TreeRead as _, UnknownName,
-    Value, VisitRequest, WalkEngine, WalkRequest, WordRequest, kind_codes,
+    FileId, FileRelation, FileRows, FileTree, Flag, Instruments, LanguageNaming, MeasurementCount,
+    NO_FILE, NO_SYMBOL, NamedRequest, NoteRequest, OutcomeName, PointName, Position, Recognition,
+    Relation, SourcePath, Symbol, SymbolTable as _, SymbolTableService, Symbols, TableFill,
+    Terms as _, TermsService, TextCarriage, TextId, TreeRead as _, UnknownName, Value,
+    VisitRequest, WalkEngine, WalkRequest, WordRequest, kind_codes,
 };
 
 use super::table_fill::ColumnSink;
@@ -129,7 +129,7 @@ fn point_of(text: &[u8], offset: u32) -> Point {
 /// Decodes a `Symbol` cell from a per-file `Dictionary` (handling catalog terms and unknown reasons).
 fn decode_dict_symbol(
     symbol: Symbol,
-    words: &Dictionary<QuietKit>,
+    words: &Dictionary,
     terms: &HashMap<Symbol, &'static str>,
     unknowns: &[UnknownName],
 ) -> Want {
@@ -145,7 +145,7 @@ fn decode_dict_symbol(
             return Want::Unknown(<&str>::from(entry.text).to_owned());
         }
     }
-    let bytes = words.text(TextId::from(raw));
+    let bytes = ryo_language::TextBytes::from(&words[TextId::from(raw)]);
     let text = std::str::from_utf8(<&[u8]>::from(bytes)).unwrap_or_default();
     Want::Name(text.to_owned())
 }
@@ -154,7 +154,7 @@ fn decode_dict_symbol(
 fn decode_cell(
     kind: CellKind,
     bits: CellWord,
-    words: &Dictionary<QuietKit>,
+    words: &Dictionary,
     terms: &HashMap<Symbol, &'static str>,
     shown: &str,
     source: &[u8],
@@ -223,7 +223,7 @@ fn canonicalize_rows(
 /// Shared decoding context for rendering one file's relation columns.
 struct ColumnRenderContext<'a> {
     /// Per-file dictionary for decoding `Symbol` cells.
-    words: &'a Dictionary<QuietKit>,
+    words: &'a Dictionary,
     /// Catalog term symbols mapped to their text spellings.
     terms: &'a HashMap<Symbol, &'static str>,
     /// Logical file path shown in `File` cells.

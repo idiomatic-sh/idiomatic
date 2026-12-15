@@ -4,7 +4,7 @@ use super::interface::FileViewServicePort;
 use super::types::GoFillScratch;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{Cells as _, FrozenDictionary, Intern as _, TextBytes};
+use ryo_language::{Cells as _, FrozenDictionary, TextBytes};
 
 /// Scenarios exercising `FileViewService`.
 #[derive(Clone, Copy)]
@@ -27,24 +27,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 fn subject(scenario: Input) -> Result<Value, Failure> {
     match scenario {
         Scenario::WordsReuse => {
+            let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
             let base = FrozenDictionary::default();
-            let mut dictionary = ryo_language::Dictionaries::layer(
-                &ryo_language::DictionaryFactory::new(QuietKit),
-                &base,
-            );
+            let mut dictionary = ryo_language::Dictionaries::layer(&dictionaries, &base);
             let mut scratch = GoFillScratch::default();
             let words = super::factory::new(QuietKit, |file, at| {
                 ryo_language::CellsService.node_id(file, at)
             })
             .words(&mut dictionary, &mut scratch);
-            let first = words
-                .dictionary
-                .borrow_mut()
-                .intern(TextBytes::from(b"fmt.Println".as_slice()));
-            let second = words
-                .dictionary
-                .borrow_mut()
-                .intern(TextBytes::from(b"fmt.Println".as_slice()));
+            let first = ryo_language::Dictionaries::intern(
+                &dictionaries,
+                &mut words.dictionary.borrow_mut(),
+                TextBytes::from(b"fmt.Println".as_slice()),
+            );
+            let second = ryo_language::Dictionaries::intern(
+                &dictionaries,
+                &mut words.dictionary.borrow_mut(),
+                TextBytes::from(b"fmt.Println".as_slice()),
+            );
             words.dotted.borrow_mut().0.push_str("fmt.Println");
             if first == second && words.dotted.borrow().0 == "fmt.Println" {
                 Ok("ok")
@@ -81,7 +81,7 @@ where
         GoFileKind::Module
     );
     let mut dictionary = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(storage),
+        &ryo_language::testing::dictionaries::factory::new(storage),
         &FrozenDictionary::default(),
     );
     scratch.dotted.0.push_str("pkg");

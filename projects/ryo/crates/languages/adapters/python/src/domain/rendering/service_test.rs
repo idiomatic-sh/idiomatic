@@ -47,11 +47,11 @@ fn subject((source, role): Input) -> Value {
         });
         rendered = expr
             .and_then(|expr_ref| {
-                RenderingService::new(crate::fixtures::contract::QuietKit).render(
-                    expr_ref,
-                    role,
-                    NameText::from(source),
+                RenderingService::new(
+                    crate::fixtures::contracts::spelling(),
+                    crate::fixtures::contract::QuietKit,
                 )
+                .render(expr_ref, role, NameText::from(source))
             })
             .map(|value| value.0);
     });

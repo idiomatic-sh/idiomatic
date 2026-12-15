@@ -3,10 +3,10 @@
 
 use super::decode::{Cell, DecodeContext, Point, decode_word, offset_to_point};
 use ryo_language::{
-    Catalog as _, CatalogService, CellKind, CellWord, FileId, FrozenDictionary, Instruments,
-    Integer, KindBits, MeasurementCount, Missing, Offset, OutcomeName, PointName, Position,
-    ProjectError, ProjectRequest, Relation, RelationsItem, ReportText, Resolved, Rows, SourcePath,
-    Symbols, TableFill, UnknownName,
+    Catalog as _, CatalogService, CellKind, CellWord, Dictionary, FileId, Instruments, Integer,
+    KindBits, MeasurementCount, Missing, Offset, OutcomeName, PointName, Position, ProjectError,
+    ProjectRequest, Relation, RelationsItem, ReportText, Resolved, Rows, SourcePath, Symbols,
+    TableFill, UnknownName,
 };
 use std::collections::BTreeMap;
 
@@ -681,7 +681,7 @@ pub(crate) fn written(
 pub(crate) fn decode_columns(
     sink: &ColumnSink,
     kinds: &[CellKind],
-    lookup: &FrozenDictionary,
+    lookup: &Dictionary,
     text: &[u8],
     shown: &str,
     unknowns: &[UnknownName],

@@ -40,7 +40,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(kind: Input) -> Value {
     let service = super::factory::new(
         QuietKit,
-        crate::domain::file_view::factory::new(QuietKit, ryo_language::CellsService),
+        crate::domain::file_view::factory::new(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_language::CellsService,
+        ),
     );
     service.keyness(kind)
 }
@@ -50,7 +54,11 @@ fn succeeds() {
     check(
         &super::factory::new(
             QuietKit,
-            crate::domain::file_view::factory::new(QuietKit, ryo_language::CellsService),
+            crate::domain::file_view::factory::new(
+                QuietKit,
+                ryo_language::testing::dictionaries::factory::new(QuietKit),
+                ryo_language::CellsService,
+            ),
         ),
         QuietKit,
     );
@@ -64,6 +72,7 @@ fn succeeds() {
                     point.worker(),
                     crate::domain::file_view::factory::new(
                         point.worker(),
+                        ryo_language::testing::dictionaries::factory::new(point.worker()),
                         ryo_language::CellsService,
                     ),
                 ),

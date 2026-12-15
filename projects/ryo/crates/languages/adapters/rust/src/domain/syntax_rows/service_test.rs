@@ -30,10 +30,7 @@ fn check(service: &impl SyntaxRowsServicePort) {
     use crate::domain::model::types::ReadIndexes;
     use crate::fixtures::contract::{Collect, QuietKit};
     use crate::outbound::syntax::fixtures::script::with_error;
-    use ryo_language::{
-        ByteSlice, Dictionaries as _, DictionaryFactory, FileId, FrozenDictionary, Lookup as _,
-        Relation, TextId,
-    };
+    use ryo_language::{ByteSlice, Dictionaries as _, FileId, FrozenDictionary, Relation, TextId};
 
     let empty = crate::scripted_tree!(SourceFile {});
     let (empty_elements, mut empty_symbols, empty_text) = table_of(&empty);
@@ -46,7 +43,8 @@ fn check(service: &impl SyntaxRowsServicePort) {
         symbols: &mut empty_symbols,
         model: &mut ReadIndexes::default(),
     };
-    let mut empty_words = DictionaryFactory::new(QuietKit).layer(&FrozenDictionary::default());
+    let mut empty_words = ryo_language::testing::dictionaries::factory::new(QuietKit)
+        .layer(&FrozenDictionary::default());
     assert_eq!(
         service
             .comment_rows((&mut empty_file).into(), &mut empty_words)
@@ -84,7 +82,8 @@ fn check(service: &impl SyntaxRowsServicePort) {
             symbols: &mut symbols,
             model: &mut ReadIndexes::default(),
         };
-        let mut words = DictionaryFactory::new(QuietKit).layer(&FrozenDictionary::default());
+        let mut words = ryo_language::testing::dictionaries::factory::new(QuietKit)
+            .layer(&FrozenDictionary::default());
         let mut rows = Collect::default();
         assert_eq!(
             service
@@ -100,9 +99,7 @@ fn check(service: &impl SyntaxRowsServicePort) {
                 .count(),
             1
         );
-        let spelling = |id: u64| {
-            <&[u8]>::from(words.text(TextId::from(u32::try_from(id).expect("symbol id"))))
-        };
+        let spelling = |id: u64| &words[TextId::from(u32::try_from(id).expect("symbol id"))];
         let [comment]: [Vec<u64>; 1] = rows
             .by_relation
             .remove(&Relation::Comment)
@@ -142,10 +139,7 @@ fn subject(raw: Input) -> Value {
     use crate::domain::file_view::types::FileParts;
     use crate::domain::model::types::ReadIndexes;
     use crate::fixtures::contract::{Collect, QuietKit};
-    use ryo_language::{
-        ByteSlice, Dictionaries as _, DictionaryFactory, FileId, FrozenDictionary, Lookup as _,
-        Relation, TextId,
-    };
+    use ryo_language::{ByteSlice, Dictionaries as _, FileId, FrozenDictionary, Relation, TextId};
     let piece = crate::scripted_tree!(SourceFile { Comment(raw) });
     let (elements, mut symbols, text) = table_of(&piece);
     let file = FileParts {
@@ -157,11 +151,16 @@ fn subject(raw: Input) -> Value {
         symbols: &mut symbols,
         model: &mut ReadIndexes::default(),
     };
-    let mut words = DictionaryFactory::new(QuietKit).layer(&FrozenDictionary::default());
+    let mut words = ryo_language::testing::dictionaries::factory::new(QuietKit)
+        .layer(&FrozenDictionary::default());
     let mut rows = Collect::default();
     let service = super::factory::new(
         QuietKit,
-        crate::factory::file_view(QuietKit, ryo_language::ElementReadsService),
+        crate::factory::file_view(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_language::ElementReadsService,
+        ),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
     );
@@ -172,7 +171,7 @@ fn subject(raw: Input) -> Value {
         panic!("expected one comment")
     };
     let id = TextId::from(u32::try_from(comment[1]).expect("comment symbol"));
-    Value::Owned(<&[u8]>::from(words.text(id)).to_vec())
+    Value::Owned(<&[u8]>::from(ryo_language::TextBytes::from(&words[id])).to_vec())
 }
 
 #[test]
@@ -180,7 +179,11 @@ fn succeeds() {
     use crate::fixtures::contract::QuietKit;
     check(&super::factory::new(
         QuietKit,
-        crate::factory::file_view(QuietKit, ryo_language::ElementReadsService),
+        crate::factory::file_view(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_language::ElementReadsService,
+        ),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
     ));

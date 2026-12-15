@@ -477,9 +477,18 @@ where
     // Only the registered walk has the format reader. The portless filler shares its grammar.
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let portless = crate::factory::direct_walk(
+        crate::fixtures::contracts::spelling(),
+        ryo_language::DiagnosticRowsService::new(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ),
         &lookups,
         crate::domain::node::service::NodeService,
-        crate::factory::lexical_facts(crate::domain::node::service::NodeService, &lookups),
+        crate::factory::lexical_facts(
+            crate::fixtures::contracts::spelling(),
+            crate::domain::node::service::NodeService,
+            &lookups,
+        ),
     );
     assert_eq!(portless.vocabulary(), names);
     for relation in [
@@ -823,9 +832,9 @@ fn verify_python_declared_columns(
     columns: &[ryo_language::DeclaredColumn],
 ) -> usize {
     use ryo_language::{
-        Catalog as _, CatalogService, ColumnNumber, ColumnSet, Demand, FactAnswer, Lookup as _,
-        NO_SYMBOL, NameText, Spelling, SymbolTable as _, SymbolTableService, SymbolText, TextId,
-        TextLookup, WordForm,
+        Catalog as _, CatalogService, ColumnNumber, ColumnSet, Demand, FactAnswer, NO_SYMBOL,
+        NameText, Spelling, SymbolTable as _, SymbolTableService, SymbolText, TextId, TextLookup,
+        WordForm,
     };
     use std::collections::HashSet;
 
@@ -869,8 +878,13 @@ fn verify_python_declared_columns(
                 continue;
             };
             let id = TextId::from(id_u32);
-            let bytes: &[u8] = file.fact_words.text(id).into();
-            if file.fact_words.find(file.fact_words.text(id)) != TextLookup::Found(id) {
+            let bytes: &[u8] = ryo_language::TextBytes::from(&file.fact_words[id]).into();
+            if ryo_language::Lookup::find(
+                &ryo_language::testing::dictionaries::factory::new(QuietKit),
+                &*file.fact_words,
+                ryo_language::TextBytes::from(&file.fact_words[id]),
+            ) != TextLookup::Found(id)
+            {
                 continue;
             }
             let Ok(raw) = core::str::from_utf8(bytes) else {
@@ -997,7 +1011,7 @@ impl<W: crate::domain::standard_library::interface::WriteStandardLibrary>
         syntax: &crate::domain::node::types::SyntaxFile<'_, impl ryo_language::Instruments>,
         target: crate::domain::standard_library::types::TargetVersion,
         names: &mut crate::domain::model::types::TextBuffer,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::StandardLibraryImportRow>,
     ) {
         assert_eq!(self.observed.set(target), Ok(()));
@@ -1053,11 +1067,9 @@ fn projected_demands_and_selected_import_reader() {
         };
         let mut file = crate::inbound::use_cases::walk::use_case::DirectFile {
             indentation: &walk.ports.direct.indentation,
+            renderer: &walk.ports.renderer,
             indexed: crate::domain::relations::types::PythonFile {
-                renderer: &walk.ports.renderer,
                 builder: &walk.ports.builder,
-                terminals: &walk.ports.terminals,
-                shapes: &walk.ports.shapes,
                 types: &walk.ports.types,
                 syntax: *syntax,
                 target,
@@ -1106,9 +1118,11 @@ fn projected_demands_and_selected_import_reader() {
             let observed = std::sync::Arc::new(std::sync::OnceLock::new());
             let probe = CatalogProbe {
                 writer: crate::domain::standard_library::service::StandardImportWriter::new(
+                    crate::fixtures::contracts::spelling(),
                     NodeService,
                     QuietKit,
                     crate::domain::name_facts::service::CallArgumentWriter::new(
+                        crate::fixtures::contracts::spelling(),
                         NodeService,
                         QuietKit,
                     ),
@@ -1136,15 +1150,24 @@ fn projected_demands_and_selected_import_reader() {
 /// Both imports belong to Python 3.11 in their source order.
 fn check_import_targets(
     ordinary: &[ryo_language::StandardLibraryImportRow],
-    words: &mut ryo_language::Dictionary<QuietKit>,
+    words: &mut ryo_language::Dictionary,
 ) {
-    use ryo_language::{Intern as _, TextBytes};
+    use ryo_language::TextBytes;
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
     let targets = ordinary.iter().map(|row| row.target).collect::<Vec<_>>();
     assert_eq!(
         targets,
         [
-            ryo_language::Symbol::from(u32::from(words.intern(TextBytes::from(&b"os"[..])))),
-            ryo_language::Symbol::from(u32::from(words.intern(TextBytes::from(&b"tomllib"[..]))))
+            ryo_language::Symbol::from(u32::from(ryo_language::Dictionaries::intern(
+                &dictionaries,
+                words,
+                TextBytes::from(&b"os"[..])
+            ))),
+            ryo_language::Symbol::from(u32::from(ryo_language::Dictionaries::intern(
+                &dictionaries,
+                words,
+                TextBytes::from(&b"tomllib"[..])
+            )))
         ]
     );
 }
@@ -1158,7 +1181,8 @@ fn indexed_views_share_analysis_and_materialize_once() -> Result<Value, Failure>
 
     struct ProjectionProbe(usize);
 
-    impl<W, N, B, F, L, U> ryo_language::ParsedVisitServicePort<W> for ProjectionProbe
+    impl<W, N, B, F, L, U, Voc: crate::domain::model_names::interface::NameBatchServicePort>
+        ryo_language::ParsedVisitServicePort<W> for ProjectionProbe
     where
         W: for<'f> ryo_language::Fillers<
                 Instruments = QuietKit,
@@ -1172,6 +1196,7 @@ fn indexed_views_share_analysis_and_materialize_once() -> Result<Value, Failure>
                     <PythonSemantics as SemanticProvider<QuietKit>>::Builder,
                     <PythonSemantics as SemanticProvider<QuietKit>>::Nodes,
                     U,
+                    Voc,
                 >,
             >,
     {

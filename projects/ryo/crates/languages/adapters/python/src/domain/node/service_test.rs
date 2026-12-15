@@ -154,7 +154,14 @@ fn check(service: &impl NodeServicePort) {
     assert_eq!(service.node_cell(&file, id), node(3));
     assert_eq!(service.text_between(&file, span.start, span.end), text);
     assert_eq!(service.written(&file, id), text);
-    assert_eq!(service.word(&mut words, text), interned);
+    assert_eq!(
+        crate::domain::model_names::interface::NameBatchServicePort::word(
+            &crate::fixtures::contracts::spelling(),
+            &mut words,
+            text
+        ),
+        interned
+    );
     assert_eq!(
         service.token_field(*value, TokenKind::Identifier, Token::Name),
         Field::Id

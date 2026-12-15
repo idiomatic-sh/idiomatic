@@ -14,7 +14,7 @@ pub(crate) fn linked()
         files: ryo_language::factory::new(kit).files(),
         context: ryo_language::factory::new(kit).context(),
     };
-    let dictionaries = ryo_language::DictionaryFactory::new(kit);
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
     crate::factory::new(
         kit,
         dependencies,
@@ -38,7 +38,8 @@ where
     I: ryo_language::Instruments,
 {
     crate::factory::build_walk(
-        worker,
+        worker.clone(),
+        ryo_language::testing::dictionaries::factory::new(worker),
         crate::domain::language::factory::new,
         ryo_language::TermsService,
         crate::domain::string_token::factory::new,
@@ -77,6 +78,7 @@ pub(crate) fn selected_walk()
 -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit> {
     crate::factory::build_walk(
         QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
         |_| SelectedFile,
         ryo_language::TermsService,
         crate::domain::string_token::factory::new,
@@ -89,6 +91,7 @@ pub(crate) fn names()
 -> impl crate::domain::go_names::interface::GoNamesServicePort + Clone + Send + Sync + 'static {
     crate::domain::go_names::factory::new(
         QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
         ryo_language::TermsService,
         crate::domain::string_token::factory::new(QuietKit),
         crate::domain::literals::factory::new(

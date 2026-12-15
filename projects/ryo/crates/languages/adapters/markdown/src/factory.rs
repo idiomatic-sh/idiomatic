@@ -17,7 +17,7 @@ where
 {
     crate::domain::file_view::factory::new(
         instruments,
-        dictionaries.clone(),
+        dictionaries,
         |file, at| ryo_language::CellsService.node_id(file, at),
         ryo_language::TargetsService,
     )
@@ -117,7 +117,7 @@ pub(crate) fn build_worker<I>(
 where
     I: Instruments,
 {
-    let readers = build_readers(instruments.clone(), dictionaries.clone(), views.clone());
+    let readers = build_readers(instruments.clone(), dictionaries, views.clone());
     let fills = fills::factory::new(instruments.clone(), readers);
     let syntax = build_syntax(instruments.clone(), views.clone());
     walk::factory::new(instruments, syntax, language, views, fills)

@@ -263,7 +263,12 @@ where
     {
         return Ok("unexpected recognition");
     }
-    let summary = Reader::new(selected, QuietKit).fill(
+    let summary = Reader::new(
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        selected,
+        QuietKit,
+    )
+    .fill(
         path,
         ByteSlice::from(b"package p\nfunc alpha() {}\n".as_slice()),
         Relation::Function,
@@ -275,6 +280,7 @@ where
 /// Executes one `walk` behavioral scenario.
 fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = walk();
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
     match given {
         Given::SelectedRecognition => visit_selected(&instance),
         Given::KindCount => {
@@ -322,7 +328,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(label)
         }
         Given::DemandColumns => {
-            let summary = Reader::new(instance, QuietKit).fill(
+            let summary = Reader::new(dictionaries, instance, QuietKit).fill(
                 SourcePath::from("sample.go"),
                 ByteSlice::from(b"package p\nfunc alpha() {}\n".as_slice()),
                 Relation::Function,
@@ -331,7 +337,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(classify_fill(&summary, 4, 1))
         }
         Given::DemandExists => {
-            let summary = Reader::new(instance, QuietKit).fill(
+            let summary = Reader::new(dictionaries, instance, QuietKit).fill(
                 SourcePath::from("sample.go"),
                 ByteSlice::from(b"package p\nfunc alpha() {}\n".as_slice()),
                 Relation::Function,
@@ -340,7 +346,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(classify_fill(&summary, 4, 1))
         }
         Given::GoModWalk => {
-            let summary = Reader::new(instance, QuietKit).fill(
+            let summary = Reader::new(dictionaries, instance, QuietKit).fill(
                 SourcePath::from("go.mod"),
                 ByteSlice::from(
                     b"module example.com/app\nrequire example.com/a v1.0.0\n".as_slice(),
@@ -364,8 +370,12 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
 
 #[test]
 fn succeeds() {
-    let summary = Reader::new(walk(), QuietKit)
-        .reading::<ryo_language::Function>("item.go", "package p\nfunc f() {}\n");
+    let summary = Reader::new(
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        walk(),
+        QuietKit,
+    )
+    .reading::<ryo_language::Function>("item.go", "package p\nfunc f() {}\n");
     assert_eq!(usize::from(summary.rows), 1);
     run(CASES, Word::Succeeds, subject);
 }

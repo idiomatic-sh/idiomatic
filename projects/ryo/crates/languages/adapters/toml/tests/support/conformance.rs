@@ -269,8 +269,8 @@ pub(super) fn read_catalog_fixture(
                 kinds.len(),
             );
             assert!(shape.is_ok(), "{shown}: {shape:?}");
-            let lookup = ryo_language::share(file.fact_words);
-            let decoded = decode_columns(&sink, kinds, &lookup, source, shown, unknowns);
+            let lookup = &*file.fact_words;
+            let decoded = decode_columns(&sink, kinds, lookup, source, shown, unknowns);
             result_rows = Some(remap_nodes(decoded, &dfs_map));
         })
         .map_err(|err| format!("walk failed for {shown}: {err:?}"))?;

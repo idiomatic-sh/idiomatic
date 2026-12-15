@@ -12,7 +12,7 @@ pub(crate) fn linked()
         files: ryo_language::factory::new(kit).files(),
         context: ryo_language::factory::new(kit).context(),
     };
-    let dictionaries = ryo_language::DictionaryFactory::new(kit);
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
     crate::factory::new(
         kit,
         dependencies,
@@ -29,8 +29,12 @@ pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkProviderServiceP
 > {
     crate::factory::build_worker(
         QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
         crate::domain::language::factory::new(QuietKit),
-        crate::factory::build_view(QuietKit),
+        crate::factory::build_view(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ),
     )
 }
 
@@ -61,7 +65,15 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
 pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProviderServicePort {
-    crate::factory::build_worker(QuietKit, SelectedFile, crate::factory::build_view(QuietKit))
+    crate::factory::build_worker(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        SelectedFile,
+        crate::factory::build_view(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ),
+    )
 }
 
 /// Parse a complete Markdown file using the provider's syntax adapter and token store.
@@ -79,7 +91,13 @@ where
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit.clone()));
     let mut scratch = MarkdownScratch::default();
     let mut sink = ryo_language::writer(&mut tree, ryo_language::Count::from(64_usize));
-    let adapter = crate::factory::build_syntax(kit.clone(), crate::factory::build_view(kit));
+    let adapter = crate::factory::build_syntax(
+        kit.clone(),
+        crate::factory::build_view(
+            kit.clone(),
+            ryo_language::testing::dictionaries::factory::new(kit),
+        ),
+    );
     read(&adapter, source, &mut sink, &mut scratch.parser);
     let _table = ryo_language::finished(&mut sink);
     (tree, scratch.parser.decodings)
