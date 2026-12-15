@@ -1317,6 +1317,17 @@ struct DriverStep {
     filter: DriverFilter,
 }
 
+/// Look up the contiguous run for a non-null local index key.
+fn local_rows(index: &LocalHashIndex, key: Option<BandKey>) -> Option<&[RowNumber]> {
+    let range = index.runs.get(&key?)?;
+    Some(
+        index
+            .rows
+            .get(usize::from(range.start)..usize::from(range.end))
+            .unwrap_or(&[]),
+    )
+}
+
 /// One pair scan over the opened rows, with the selected evaluation and publication behavior.
 pub(super) struct BandService<'scan, 'cols: 'scan, I, S, E, F>
 where
@@ -2368,16 +2379,12 @@ where
                     return Ok(());
                 }
                 set_side(&mut state.cur, plan.driver_side, d_row);
+                let mut accept = |row| {
+                    self.accept_partner_row(plan, &mut state.cur, row, &mut state.matched_pairs)
+                };
                 if let Some(p_slice) = filtered {
-                    for &p_row in p_slice.iter() {
-                        if partner_key.at(p_row) == key
-                            && self.accept_partner_row(
-                                plan,
-                                &mut state.cur,
-                                p_row,
-                                &mut state.matched_pairs,
-                            )? == PartnerStep::Stop
-                        {
+                    for &p_row in p_slice {
+                        if partner_key.at(p_row) == key && accept(p_row)? == PartnerStep::Stop {
                             break;
                         }
                     }
@@ -2388,27 +2395,14 @@ where
                             let p_row = RowNumber::from(
                                 u32::try_from(idx).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
                             );
-                            if self.accept_partner_row(
-                                plan,
-                                &mut state.cur,
-                                p_row,
-                                &mut state.matched_pairs,
-                            )? == PartnerStep::Stop
-                            {
+                            if accept(p_row)? == PartnerStep::Stop {
                                 break;
                             }
                         }
                     }
                 } else {
                     for p_row in columns::row_numbers(*partner_len)? {
-                        if partner_key.at(p_row) == key
-                            && self.accept_partner_row(
-                                plan,
-                                &mut state.cur,
-                                p_row,
-                                &mut state.matched_pairs,
-                            )? == PartnerStep::Stop
-                        {
+                        if partner_key.at(p_row) == key && accept(p_row)? == PartnerStep::Stop {
                             break;
                         }
                     }
@@ -2448,16 +2442,9 @@ where
                 }
             }
             PartnerProbe::LocalIndex { driver_cols, index } => {
-                let Some(key) = hash_columns(driver_cols, d_row) else {
+                let Some(slice) = local_rows(index, hash_columns(driver_cols, d_row)) else {
                     return Ok(());
                 };
-                let Some(range) = index.runs.get(&key) else {
-                    return Ok(());
-                };
-                let slice = index
-                    .rows
-                    .get(usize::from(range.start)..usize::from(range.end))
-                    .unwrap_or(&[]);
                 (slice, None)
             }
             PartnerProbe::ScanPartner { .. } => return Ok(()),

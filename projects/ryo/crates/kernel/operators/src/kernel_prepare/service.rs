@@ -47,14 +47,16 @@ impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort> O
     for KernelPrepareService<K, X, I>
 {
     fn shape_of(&self, call: &Call, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
-        self.kit
-            .measure_result(concat!(module_path!(), "::shape_of").into(), || {
+        self.kit.measure_result(
+            concat!(module_path!(), stringify!(::shape_of)).into(),
+            || {
                 if operator_catalog::identity(call) == self.name {
                     self.replacement.shape_of(call, inputs)
                 } else {
                     self.primary.shape_of(call, inputs)
                 }
-            })
+            },
+        )
     }
 }
 impl<I: Instruments, K: ScalarFamily, X: ScalarFamily<Selection = K::Selection>> ScalarFamily
@@ -73,8 +75,9 @@ impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>
         kind_words: &[CellWord],
         symbols: &mut Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
-        self.kit
-            .measure_result(concat!(module_path!(), "::prepare").into(), || {
+        self.kit.measure_result(
+            concat!(module_path!(), stringify!(::prepare)).into(),
+            || {
                 if operator_catalog::identity(prepare::call(program, node)) == self.name {
                     self.replacement
                         .prepare(program, node, inputs, kind_words, symbols)
@@ -82,7 +85,8 @@ impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>
                     self.primary
                         .prepare(program, node, inputs, kind_words, symbols)
                 }
-            })
+            },
+        )
     }
 }
 
@@ -100,7 +104,7 @@ impl<I: Instruments, Store: Tables, K: KernelsServicePort<Store>, X: KernelsServ
         R: Resources,
     {
         self.kit
-            .measure_result(concat!(module_path!(), "::kernel").into(), || {
+            .measure_result(concat!(module_path!(), stringify!(::kernel)).into(), || {
                 if step.as_ref().name == self.name {
                     self.replacement.kernel(step, run)
                 } else {

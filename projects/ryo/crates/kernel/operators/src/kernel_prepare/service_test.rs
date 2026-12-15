@@ -22,8 +22,8 @@ fn replacement_handles_both_binding_and_dispatch() {
         second,
         router.clone(),
     ));
-    let routed = router.snapshot().expect("routing completed");
-    let visits = &routed.threads[&std::thread::current().id()].points;
+    let report = router.snapshot().expect("routing completed");
+    let visits = &report.threads[&std::thread::current().id()].points;
     assert_eq!(
         visits["ryo_operators::kernel_prepare::service::prepare"].calls,
         2
