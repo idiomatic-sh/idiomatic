@@ -6,7 +6,6 @@ use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServiceP
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
-use crate::compare::service::FunctionItems;
 use crate::compare::types::{BoundComparison, Comparator, Function, Membership, Scalar, SymbolSet};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
@@ -33,7 +32,7 @@ use crate::run::types::{
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use crate::stops::concepts::sets::interface::SetsServicePort as _;
 use crate::stops::concepts::sets::service as sets;
-use crate::stops::interface::Stops;
+use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
@@ -63,7 +62,7 @@ struct FactProbe<'a> {
 
 /// Static stop checks selected by the worker constructor.
 #[derive(Clone, Debug)]
-pub struct StopsService<I, Prefix, Fns = FunctionItems> {
+pub(super) struct StopsService<I, Prefix, Fns> {
     /// Observer supplied by the composition root.
     instruments: I,
     /// Scalar selection supplied by the caller for this worker.
@@ -86,7 +85,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     StopsService<I, Prefix, Fns>
 {
     /// Observe each stop decision through the same worker recorder.
-    pub fn new(items: Fns, prefix: Prefix, instruments: I) -> Self {
+    pub(super) fn new(items: Fns, prefix: Prefix, instruments: I) -> Self {
         Self {
             instruments,
             items,
@@ -638,7 +637,7 @@ impl<
     I: Instruments,
     Prefix: PrefixServicePort,
     Fns: ScalarSelectionServicePort + Send + Sync,
-> Stops<S> for StopsService<I, Prefix, Fns>
+> StopsServicePort<S> for StopsService<I, Prefix, Fns>
 {
     type Prefix = Prefix;
     fn prefix(&self) -> &Self::Prefix {
@@ -702,17 +701,6 @@ impl<
         );
         self.operation_observer().leave(start, &[]);
         decision
-    }
-}
-
-/// Build 139's frame input. A select, a union and a worklist each decide which
-/// sources are needed inside the kernel. A nondistinct count of a counted select
-/// reads the select's source instead of first materializing the select.
-pub(crate) fn frame_gate(program: &PreparedProgram, node: PlanNodeId) -> Option<PlanNodeId> {
-    let bound = crate::prepare::service::bound_node(program, node);
-    match stop_meta::frame_gate_producer(program, bound) {
-        Some(Producer::Node(producer)) => Some(*producer),
-        _ => None,
     }
 }
 

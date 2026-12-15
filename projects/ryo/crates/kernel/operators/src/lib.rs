@@ -15,7 +15,6 @@ use run::service_test::{
     test_admission, test_dispatch, test_feeds, test_observed, test_operations, test_probes,
     test_streams, test_tables as tables, test_tables, test_worker as builder, test_worker,
 };
-pub use stops::service::StopsService;
 
 /// Scalar expressions and bound comparisons.
 pub mod compare;

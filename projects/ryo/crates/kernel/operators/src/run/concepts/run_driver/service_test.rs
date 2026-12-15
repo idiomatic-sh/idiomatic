@@ -4,7 +4,7 @@ use super::interface::RunDriverServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::run::interface::{RunServicePort as _, WorkerFrameServicePort as _};
 use crate::test_tables::Store;
-use crate::{FunctionItems, StopsService, run::types::FileBuffers};
+use crate::{FunctionItems, run::types::FileBuffers};
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName,
     run::types::NodeTable, stops::types::StopAnswer, test_operations, test_worker,
@@ -20,7 +20,7 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
     let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
     let driver = factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        StopsService::new(FunctionItems::all(), work.worker.prefix().clone(), Off),
+        crate::stops::factory::new(FunctionItems::all(), work.worker.prefix().clone(), Off),
         crate::run::concepts::evaluate::factory::new(Off),
         Off,
     );

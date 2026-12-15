@@ -51,7 +51,7 @@ pub trait PrefixUnionServicePort {
     ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where
         S: Tables;
-    /// Lazily resolve `Pending*` branches of a `Union` matcher inside `StopsService::known`,
+    /// Lazily resolve `Pending*` branches of a `Union` matcher inside the stop policy,
     /// short-circuiting immediately as soon as any branch proves non-empty or falls back.
     fn eval_pending_union(
         &self,

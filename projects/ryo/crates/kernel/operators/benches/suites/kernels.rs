@@ -10,11 +10,10 @@ use ryo_operators as op;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::{RunServicePort, WorkerFrameServicePort as _};
 use ryo_operators::{
-    FunctionItems, PrepareService, StopsService, compare::types::Comparator,
-    compare::types::SharedExpression, compare::types::SourceAlias,
-    operands::types::CaptureSeparator, operands::types::CountMark, operands::types::Direction,
-    operands::types::ExistsMark, operands::types::ProbeMark, operands::types::RowCondition,
-    operands::types::SelectedColumns, operands::types::SharedItems,
+    FunctionItems, PrepareService, compare::types::Comparator, compare::types::SharedExpression,
+    compare::types::SourceAlias, operands::types::CaptureSeparator, operands::types::CountMark,
+    operands::types::Direction, operands::types::ExistsMark, operands::types::ProbeMark,
+    operands::types::RowCondition, operands::types::SelectedColumns, operands::types::SharedItems,
     operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
     operator_catalog::types::AxisArguments, operator_catalog::types::CaptureArguments,
     operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
@@ -853,7 +852,7 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
     let mut wrapped = ryo_operators::run::factory::new(
         ryo_operators::run::concepts::run_driver::factory::new(
             DirectKernel(builder::kernels(ryo_symbols::factory::new(Off), Off)),
-            StopsService::new(
+            ryo_operators::stops::factory::new(
                 FunctionItems::all(),
                 builder::prefix(Off, &work.input.tree),
                 Off,

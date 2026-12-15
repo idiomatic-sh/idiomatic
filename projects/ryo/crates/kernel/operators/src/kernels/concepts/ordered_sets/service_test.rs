@@ -16,7 +16,6 @@ use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
 use crate::run::types::{TableHandle, WriterSlot};
-use crate::stops::service::StopsService;
 use crate::test_tables::TestTable;
 use crate::test_tables::{PORTS, PortCall, Store};
 use crate::test_worker::{Context, Inputs, Work};
@@ -128,7 +127,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
         let mut paired = crate::run::factory::new(
             crate::run::concepts::run_driver::factory::new(
                 crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
-                StopsService::new(
+                crate::stops::factory::new(
                     FunctionItems::all(),
                     crate::builder::prefix(Off, &work.input.tree),
                     Off,

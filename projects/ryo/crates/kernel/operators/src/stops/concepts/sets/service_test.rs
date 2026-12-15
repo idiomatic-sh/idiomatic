@@ -6,7 +6,7 @@ use crate::run::interface::FrameAccess as _;
 use crate::test_tables::TestTable;
 use crate::test_worker::Inputs;
 use crate::{
-    FunctionItems, StopsService, compare::types::Comparator, operator_catalog::types::OperatorCall,
+    FunctionItems, compare::types::Comparator, operator_catalog::types::OperatorCall,
     prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
     run::types::NativeExtent, stops::types::StopAnswer,
 };
@@ -95,7 +95,7 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
     work.input.grammar_kinds = TestTable::vocabulary([7.into()]);
     work.input.extent = NativeExtent::Whole;
     let kit = Recorder::default();
-    let stops = StopsService::new(
+    let stops = crate::stops::service::StopsService::new(
         FunctionItems::all(),
         crate::builder::prefix(kit.clone(), &work.input.tree),
         kit.clone(),

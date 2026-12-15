@@ -12,7 +12,6 @@ use crate::run::types::{
     ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
 };
 use crate::steps::types::PlanNodeId;
-use crate::stops::service::StopsService;
 use crate::test_streams::all_selected;
 use crate::test_tables::Store;
 use crate::worker_write::interface::WorkerWriteServicePort as _;
@@ -749,7 +748,7 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
 fn executes_only_the_requested_operation_in_the_requested_frame() {
     let tree = builder::empty_tree();
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let stops = StopsService::new(FunctionItems::all(), builder::prefix(Off, &tree), Off);
+    let stops = crate::stops::factory::new(FunctionItems::all(), builder::prefix(Off, &tree), Off);
     check_run(&mut super::factory::new(
         super::concepts::run_driver::factory::new(
             kernels,

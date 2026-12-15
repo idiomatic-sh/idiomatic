@@ -12,7 +12,7 @@ use crate::run::types::{NodeRows, NodeTable, RunPhase};
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs};
 use crate::{
-    FunctionItems, PrepareService, StopsService, operator_catalog::types::OperatorName,
+    FunctionItems, PrepareService, operator_catalog::types::OperatorName,
     prepare::interface::Prepare as _, prepare::types::PreparedProgram, prepare::types::StepScope,
     run::interface::Resources as _, run::types::NativeExtent, steps::types::PlanNodeId,
     test_operations, test_worker,
@@ -119,7 +119,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
     let mut buffers = crate::run::factory::new(
         crate::run::concepts::run_driver::factory::new(
             kernels,
-            StopsService::new(
+            crate::stops::factory::new(
                 FunctionItems::all(),
                 crate::builder::prefix(Off, &tree),
                 Off,
@@ -238,7 +238,7 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     let mut buffers = crate::run::factory::new(
         crate::run::concepts::run_driver::factory::new(
             kernels,
-            StopsService::new(
+            crate::stops::factory::new(
                 FunctionItems::all(),
                 crate::builder::prefix(Off, &tree),
                 Off,

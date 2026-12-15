@@ -13,7 +13,6 @@ use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::run::interface::RunServicePort;
 use crate::run::types::FileBuffers;
 use crate::run::types::RunPhase;
-use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs, Work};
 use crate::{
@@ -174,7 +173,7 @@ fn open_probed_work(
         worker: crate::run::factory::new(
             crate::run::concepts::run_driver::factory::new(
                 kernels,
-                StopsService::new(
+                crate::stops::factory::new(
                     FunctionItems::all(),
                     crate::builder::prefix(Off, &tree),
                     Off,

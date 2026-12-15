@@ -15,7 +15,6 @@ use ryo_operators::compare::collections::functions::interface::ScalarFamily;
 use ryo_operators::compare::service::CompareService;
 use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort;
-use ryo_operators::stops::service::StopsService;
 use ryo_operators::worker::interface::WorkerServicePort;
 use ryo_operators::{
     FunctionItems, OperatorCatalogService, OperatorItems,
@@ -397,7 +396,7 @@ where
     let driver = ops::run::factory::new(
         ops::run::concepts::run_driver::factory::new(
             kernels.clone(),
-            StopsService::new(items, prefix, kit.clone()),
+            ryo_operators::stops::factory::new(items, prefix, kit.clone()),
             ops::run::concepts::evaluate::factory::new(kit.clone()),
             kit.clone(),
         ),

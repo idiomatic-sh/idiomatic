@@ -103,7 +103,7 @@ impl<Owner: ObservationServicePort> StopMetaServicePort for Owner {
     }
 }
 
-/// Precompute the upstream producer dependency rule for `StopsService` emptiness propagation.
+/// Precompute the upstream producer dependency rule for propagating known emptiness.
 fn compute_stop_deps(program: &PreparedProgram, bound: &BoundNode) -> StopDeps {
     if matches!(
         bound.call,

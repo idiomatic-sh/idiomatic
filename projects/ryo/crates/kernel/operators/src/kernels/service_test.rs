@@ -25,9 +25,8 @@ use crate::run::types::{TableHandle, WriterSlot};
 use crate::test_tables::{Store, TestTable};
 use crate::{CompareService, OperatorCatalogService, OperatorItems};
 use crate::{
-    FunctionItems, PrepareService, StopsService,
-    compare::collections::functions::interface::ScalarFamily, kernels::types::KernelRun,
-    kernels::types::PreparedStep,
+    FunctionItems, PrepareService, compare::collections::functions::interface::ScalarFamily,
+    kernels::types::KernelRun, kernels::types::PreparedStep,
     operator_catalog::collections::operators::interface::OperatorShape,
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
     operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
@@ -221,7 +220,7 @@ fn swapped_kernel_answers_its_operator() {
     let mut driver = crate::run::factory::new(
         crate::run::concepts::run_driver::factory::new(
             swapped,
-            StopsService::new(
+            crate::stops::factory::new(
                 FunctionItems::all(),
                 crate::builder::prefix(Off, &work.input.tree),
                 Off,
@@ -269,7 +268,7 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
     let mut driver = crate::run::factory::new(
         crate::run::concepts::run_driver::factory::new(
             selected,
-            StopsService::new(
+            crate::stops::factory::new(
                 FunctionItems::all(),
                 crate::builder::prefix(Off, &work.input.tree),
                 Off,

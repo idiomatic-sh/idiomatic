@@ -95,7 +95,7 @@ fn stops_no_rows_leaf_only_after_relation_is_already_filled() {
     assert_eq!(
         stop(&mut work),
         StopAnswer::Proceed,
-        "unfilled base relation must not be eagerly filled by StopsService::stopped"
+        "unfilled base relation must not be eagerly filled by StopsServicePort::stopped"
     );
     assert!(
         work.input.fail_next_fill,

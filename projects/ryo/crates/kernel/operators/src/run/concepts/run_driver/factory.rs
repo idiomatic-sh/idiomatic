@@ -4,7 +4,7 @@ use super::service::RunDriverService;
 use crate::compare::collections::functions::interface::ScalarFamily;
 use crate::kernels::interface::KernelsServicePort;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
-use crate::stops::interface::Stops;
+use crate::stops::interface::StopsServicePort;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -18,7 +18,7 @@ pub fn new<S, K, T, E, I>(
 where
     S: Tables,
     K: KernelsServicePort<S> + ScalarFamily,
-    T: Stops<S> + ScalarFamily<Selection = K::Selection>,
+    T: StopsServicePort<S> + ScalarFamily<Selection = K::Selection>,
     E: EvaluateServicePort + Sync,
     I: Instruments,
 {

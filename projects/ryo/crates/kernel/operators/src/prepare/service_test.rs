@@ -5,13 +5,12 @@ use crate::prepare::types::LogicalCapacity;
 use crate::run::interface::{FrameAccess as _, RunServicePort as _, WorkerFrameServicePort as _};
 use crate::test_tables::{Store, TestTable};
 use crate::{
-    FunctionItems, StopsService, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
-    prepare::interface::Prepare as _, prepare::types::BoundObservationPlace,
-    prepare::types::BoundSource, prepare::types::FrontierPlace, prepare::types::Gate,
-    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
-    prepare::types::PreparedProgram, prepare::types::StepScope, prepare::types::SubjectScope,
-    run::types::NodeTable, test_worker,
+    FunctionItems, operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::ProjectArguments, prepare::interface::Prepare as _,
+    prepare::types::BoundObservationPlace, prepare::types::BoundSource,
+    prepare::types::FrontierPlace, prepare::types::Gate, prepare::types::LogicalNode,
+    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::PreparedProgram,
+    prepare::types::StepScope, prepare::types::SubjectScope, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -121,7 +120,7 @@ fn graph_specific_shared_recipes() {
             let mut worker = crate::run::factory::new(
                 crate::run::concepts::run_driver::factory::new(
                     test_worker::kernels(work.context.dictionaries.clone(), recorder.clone()),
-                    StopsService::new(
+                    crate::stops::factory::new(
                         FunctionItems::all(),
                         test_worker::prefix(recorder.clone(), &work.input.tree),
                         recorder.clone(),

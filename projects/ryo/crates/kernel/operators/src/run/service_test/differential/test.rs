@@ -22,7 +22,6 @@ use crate::prepare::types::{
 use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::steps::types::PlanNodeId;
-use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs};
 use crate::{
@@ -1289,7 +1288,7 @@ fn make_file_inputs<Tree>(
 }
 
 /// Prepare and execute a generated plan through the REAL `PrepareService` + `RunService`,
-/// optionally running a warmup file round first to exercise `StopsService` dirty-bitmask reuse.
+/// optionally running a warmup file round first to exercise reuse of the stop policy’s dirty bitmask.
 fn run_real_plan(
     steps: &[GenStep],
     base_tables: &[RefTable],
@@ -1304,7 +1303,7 @@ fn run_real_plan(
     let mut worker = crate::run::factory::new(
         crate::run::concepts::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
-            StopsService::new(FunctionItems::all(), builder::prefix(Off, &tree), Off),
+            crate::stops::factory::new(FunctionItems::all(), builder::prefix(Off, &tree), Off),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,
         ),

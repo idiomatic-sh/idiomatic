@@ -7,7 +7,7 @@ use instrumentation::{Instruments, Off};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    FunctionItems, StopsService, operator_catalog::types::OperatorCall,
+    FunctionItems, operator_catalog::types::OperatorCall,
     operator_catalog::types::ProjectArguments, prepare::types::PlanInput, stops::types::StopAnswer,
 };
 use ryo_replay::{
@@ -27,7 +27,12 @@ pub(crate) fn stops_new(bencher: Bencher<'_, '_>, size: u32) {
         })
         .bench_local_refs(|prefixes| {
             for scan in prefixes.drain(..) {
-                drop(std::hint::black_box(StopsService::new(
+                drop(std::hint::black_box(ryo_operators::stops::factory::new::<
+                    Store,
+                    _,
+                    _,
+                    _,
+                >(
                     FunctionItems::all(),
                     scan,
                     std::hint::black_box(Off),

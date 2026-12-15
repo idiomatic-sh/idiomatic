@@ -8,7 +8,7 @@ use crate::{
     operator_catalog::types::UnionArguments, prepare::types::PlanInput,
     prepare::types::PreparedProgram, run::interface::PlanInputs, run::interface::Resources,
     run::types::FileBuffers, run::types::NodeTable, steps::types::PlanNodeId,
-    stops::interface::Stops, stops::types::StopAnswer,
+    stops::interface::StopsServicePort, stops::types::StopAnswer,
 };
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
@@ -231,7 +231,9 @@ pub(crate) struct Proceed<P>(pub(crate) P);
 impl<P> ScalarFamily for Proceed<P> {
     type Selection = FunctionItems;
 }
-impl<S: WorkerTablesServicePort, Prefix: PrefixServicePort> Stops<S> for Proceed<Prefix> {
+impl<S: WorkerTablesServicePort, Prefix: PrefixServicePort> StopsServicePort<S>
+    for Proceed<Prefix>
+{
     type Prefix = Prefix;
     fn prefix(&self) -> &Self::Prefix {
         &self.0
@@ -261,7 +263,7 @@ where
     I: Instruments,
 {
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
-    let stops = crate::stops::service::StopsService::new(
+    let stops = ryo_operators::stops::factory::new(
         FunctionItems::all(),
         worker.prefix().clone(),
         kit.clone(),

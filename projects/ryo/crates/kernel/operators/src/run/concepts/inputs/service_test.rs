@@ -10,8 +10,8 @@ use crate::run::schema::ResolvedInput;
 use crate::run::types::RunPhase;
 use crate::test_tables::Store;
 use crate::{
-    FunctionItems, StopsService, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorName, run::types::NodeTable, test_operations,
+    FunctionItems, operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName,
+    run::types::NodeTable, test_operations,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -33,7 +33,7 @@ fn reads_lent_relation_inputs_for_union() {
     let mut driver = crate::run::factory::new(
         crate::run::concepts::run_driver::factory::new(
             kernels,
-            StopsService::new(
+            crate::stops::factory::new(
                 FunctionItems::all(),
                 crate::builder::prefix(Off, &work.input.tree),
                 Off,

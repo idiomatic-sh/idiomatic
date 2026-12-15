@@ -18,9 +18,8 @@ use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::run::concepts::run_driver::interface::RunDriverServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    FunctionItems, PrepareService, StopsService,
-    compare::collections::functions::interface::ScalarFamily, compare::types::Comparator,
-    compare::types::ExpressionColumn, compare::types::ExpressionPair,
+    FunctionItems, PrepareService, compare::collections::functions::interface::ScalarFamily,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::ExpressionPair,
     compare::types::PlanExpression, compare::types::PlanNumber, compare::types::RowComparison,
     compare::types::SourceAlias, compare::types::WholeNumber, operands::types::CountMark,
     operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectItem,
@@ -347,7 +346,7 @@ where
     Words: InternServicePort,
 {
     let kernels = builder::kernels(dictionaries, kit.clone());
-    let stops = StopsService::new(FunctionItems::all(), prefix, kit.clone());
+    let stops = ryo_operators::stops::factory::new(FunctionItems::all(), prefix, kit.clone());
     let worker = op::run::factory::new(
         op::run::concepts::run_driver::factory::new(
             kernels.clone(),

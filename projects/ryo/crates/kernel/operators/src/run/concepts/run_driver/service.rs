@@ -21,7 +21,7 @@ use crate::run::types::Publication;
 use crate::run::types::RunPhase;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, TableHandle};
 use crate::steps::types::PlanNodeId;
-use crate::stops::interface::Stops;
+use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
 use instrumentation::Instruments;
 use instrumentation::MeasurementCount;
@@ -208,62 +208,63 @@ macro_rules! evaluate_demanded {
                 return Ok(());
             }
             let frame_slots = [const { std::cell::OnceCell::new() }; 2];
-            let primary_reader =
-                if let Some(producer) = crate::stops::service::frame_gate($program, $node) {
-                    let reader = if let Some(source) =
-                        lent_relation($program, producer, &$buffers.scratch, &$inputs.phase())
-                    {
-                        if $buffers.scratch.fills.contains(&source.relation) {
-                            read_filled_fact($buffers, $inputs, source, &frame_slots[0])?
-                        } else {
-                            let fill = $self.instruments.enter(crate::run::constants::FILL.into());
-                            let filled = fill_and_read_fact(
-                                $buffers,
-                                $inputs,
-                                $resources,
-                                source,
-                                &frame_slots[0],
-                            );
-                            let rows_filled = filled.as_ref().map_or(
-                                RowCount::from(0),
-                                ryo_table::stored_read::interface::StoredReadServicePort::rows,
-                            );
-                            $self.instruments.leave(fill, &rows_out_count(rows_filled));
-                            filled?
-                        }
+            let primary_reader = if let Some(&crate::prepare::types::Producer::Node(producer)) =
+                crate::prepare::concepts::stop_meta::service::frame_gate_producer($program, bound)
+            {
+                let reader = if let Some(source) =
+                    lent_relation($program, producer, &$buffers.scratch, &$inputs.phase())
+                {
+                    if $buffers.scratch.fills.contains(&source.relation) {
+                        read_filled_fact($buffers, $inputs, source, &frame_slots[0])?
                     } else {
-                        $self.run($program, producer, $buffers, $inputs, $resources)?;
-                        match $buffers.table(producer) {
-                            NodeTable::Empty => {
-                                $self.evaluator.install(
-                                    $buffers,
-                                    $node,
-                                    Publication(NodeTable::Empty),
-                                    lifetime,
-                                );
-                                $buffers.counted($node);
-                                return Ok(());
-                            }
-                            NodeTable::Absent => return Err(OperatorFault::NotRun),
-                            NodeTable::Materialized(tbl) => {
-                                read_held(&$buffers.store, &frame_slots[0], tbl)?
-                            }
-                        }
-                    };
-                    if usize::from(reader.rows()) == 0 {
-                        $self.evaluator.install(
+                        let fill = $self.instruments.enter(crate::run::constants::FILL.into());
+                        let filled = fill_and_read_fact(
                             $buffers,
-                            $node,
-                            Publication(NodeTable::Empty),
-                            lifetime,
+                            $inputs,
+                            $resources,
+                            source,
+                            &frame_slots[0],
                         );
-                        $buffers.counted($node);
-                        return Ok(());
+                        let rows_filled = filled.as_ref().map_or(
+                            RowCount::from(0),
+                            ryo_table::stored_read::interface::StoredReadServicePort::rows,
+                        );
+                        $self.instruments.leave(fill, &rows_out_count(rows_filled));
+                        filled?
                     }
-                    Some(reader)
                 } else {
-                    None
+                    $self.run($program, producer, $buffers, $inputs, $resources)?;
+                    match $buffers.table(producer) {
+                        NodeTable::Empty => {
+                            $self.evaluator.install(
+                                $buffers,
+                                $node,
+                                Publication(NodeTable::Empty),
+                                lifetime,
+                            );
+                            $buffers.counted($node);
+                            return Ok(());
+                        }
+                        NodeTable::Absent => return Err(OperatorFault::NotRun),
+                        NodeTable::Materialized(tbl) => {
+                            read_held(&$buffers.store, &frame_slots[0], tbl)?
+                        }
+                    }
                 };
+                if usize::from(reader.rows()) == 0 {
+                    $self.evaluator.install(
+                        $buffers,
+                        $node,
+                        Publication(NodeTable::Empty),
+                        lifetime,
+                    );
+                    $buffers.counted($node);
+                    return Ok(());
+                }
+                Some(reader)
+            } else {
+                None
+            };
             let step = if let Some(found) =
                 $buffers
                     .store
@@ -336,7 +337,7 @@ impl<Store, K, T, E, I> RunDriverServicePort<Store> for RunDriverService<K, T, E
 where
     Store: Tables,
     K: KernelsServicePort<Store>,
-    T: Stops<Store>,
+    T: StopsServicePort<Store>,
     E: EvaluateServicePort + Sync,
     I: Instruments,
 {

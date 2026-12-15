@@ -8,10 +8,10 @@ use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::prepare::service as plan;
 use ryo_operators::run::interface::{RunServicePort as _, WorkerFrameServicePort as _};
 use ryo_operators::{
-    FunctionItems, PrepareService, StopsService, compare::types::Comparator,
-    compare::types::ExpressionColumn, compare::types::PlanConstant, compare::types::PlanExpression,
-    compare::types::RowComparison, compare::types::SourceAlias, operands::types::CountMark,
-    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectedColumns,
+    FunctionItems, PrepareService, compare::types::Comparator, compare::types::ExpressionColumn,
+    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
+    compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
+    operands::types::RowCondition, operands::types::SelectedColumns,
     operator_catalog::types::OperatorCall, operator_catalog::types::SelectArguments,
     prepare::interface::Prepare as _, prepare::types::LogicalNode, prepare::types::PlanInput,
     prepare::types::PlanInputList, prepare::types::PreparedProgram, prepare::types::StepScope,
@@ -149,7 +149,7 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
     let mut worker = ops::run::factory::new(
         ops::run::concepts::run_driver::factory::new(
             builder::kernels(context.dictionaries.clone(), Off),
-            StopsService::new(FunctionItems::all(), prefix, Off),
+            ryo_operators::stops::factory::new(FunctionItems::all(), prefix, Off),
             ops::run::concepts::evaluate::factory::new(Off),
             Off,
         ),

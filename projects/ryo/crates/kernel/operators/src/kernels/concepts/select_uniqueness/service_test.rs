@@ -16,7 +16,6 @@ use crate::prepare::types::{
     LogicalNode, MultiplicityBlindness, PlanInput, PlanInputList, StepScope, TreeForm, TreeInput,
 };
 use crate::run::interface::RunServicePort;
-use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs, Work};
 use crate::{
@@ -154,7 +153,7 @@ fn work_from_prepared(
         worker: crate::run::factory::new(
             crate::run::concepts::run_driver::factory::new(
                 kernels,
-                StopsService::new(
+                crate::stops::factory::new(
                     FunctionItems::all(),
                     crate::builder::prefix(Off, &tree),
                     Off,

@@ -22,7 +22,7 @@ use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::{Element, FileColumns, FileSummary, KindBits, Presence};
 use std::ops::ControlFlow;
 
-/// Maximum anchor posting-list count evaluated eagerly inside `StopsService::known` to kill rules early.
+/// Maximum anchor posting-list count evaluated eagerly inside the stop policy to kill rules early.
 /// Larger anchors remain `Pending*` until demanded in `try_materialize`, avoiding wasted scans on dead rules.
 pub(crate) const LAZY_STOP_ANCHOR_LIMIT: usize = 64;
 
@@ -132,7 +132,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
     }
 
     /// Evaluate one pending [`TreePattern`] matcher on demand (optionally bounded by `max_anchor_count`
-    /// when invoked speculatively from `StopsService::known`).
+    /// when invoked speculatively by the stop policy).
     fn evaluate_pattern(
         &self,
         program: &SyntaxPrefixProgram,

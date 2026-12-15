@@ -12,14 +12,13 @@ use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::{RunServicePort, WorkerFrameServicePort as _};
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
-    FunctionItems, OperatorCatalogService, OperatorItems, StopsService,
-    compare::types::ExpressionPair, compare::types::PlanConstant, compare::types::PlanExpression,
-    compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
-    operands::types::RowCondition, operands::types::SelectedColumns,
-    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
-    operator_catalog::types::OperatorName, operator_catalog::types::SelectArguments,
-    prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
-    run::types::NativeExtent, run::types::NodeTable,
+    FunctionItems, OperatorCatalogService, OperatorItems, compare::types::ExpressionPair,
+    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::SourceAlias,
+    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectedColumns, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::SelectArguments, prepare::types::PlanInput, prepare::types::TreeForm,
+    prepare::types::TreeInput, run::types::NativeExtent, run::types::NodeTable,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
@@ -46,7 +45,7 @@ use std::path::Path;
 /// Construct the complete file worker driver.
 pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let stops = StopsService::new(
+    let stops = ryo_operators::stops::factory::new(
         FunctionItems::all(),
         builder::prefix(Off, &builder::empty_tree()),
         Off,

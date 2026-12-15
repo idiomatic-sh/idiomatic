@@ -29,7 +29,6 @@ use crate::run::types::{
     TextCarriage,
 };
 use crate::steps::types::PlanNodeId;
-use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
 use crate::{
     FunctionItems, operator_catalog::errors::WithheldInput, prepare::types::BoundObservationPlace,
@@ -495,7 +494,7 @@ fn assert_multihop_parity_with_instruments(
     let mut buf_on = crate::run::factory::new(
         crate::run::concepts::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
-            StopsService::new(FunctionItems::all(), prefix.clone(), instruments.clone()),
+            crate::stops::factory::new(FunctionItems::all(), prefix.clone(), instruments.clone()),
             crate::run::concepts::evaluate::factory::new(instruments.clone()),
             instruments.clone(),
         ),
@@ -558,7 +557,7 @@ fn assert_multihop_parity_with_instruments(
     let mut buf_off = crate::run::factory::new(
         crate::run::concepts::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
-            StopsService::new(FunctionItems::all(), builder::prefix(Off, run.tree), Off),
+            crate::stops::factory::new(FunctionItems::all(), builder::prefix(Off, run.tree), Off),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,
         ),
@@ -2042,7 +2041,7 @@ fn multihop_probed_heavy_kept_light_probed_swapped_order_preserves_invalid_span(
     assert_prefix_bound(&program, root);
     let frozen = ryo_symbols::factory::new(Off).freeze(dict);
 
-    // Tree has `ident` and `block` as siblings (so `StopsService` does not short-circuit, yet
+    // Tree has `ident` and `block` as siblings (so the stop policy does not short-circuit, yet
     // `heavy_axis` produces 0 rows) plus a `call` with OOB span (light probed faults first!).
     let mut tree = builder::empty_tree();
     let sink = tree.writer(Count::from(6_usize));

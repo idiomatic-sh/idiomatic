@@ -87,7 +87,7 @@ pub trait RunServicePort<S: WorkerTablesServicePort>:
 
     /// O(1) stop check returning `Presence::Present` iff `node` is proved empty by `PrefixScratch`.
     /// For deferred `Pending*` tree patterns with tiny anchors (`<= LAZY_STOP_ANCHOR_LIMIT`), evaluates
-    /// lazily on demand and caches the result so dead rules short-circuit inside `StopsService`.
+    /// lazily on demand and caches the result so dead rules short-circuit inside the stop policy.
     fn is_known_empty(
         &mut self,
         program: &PreparedProgram,

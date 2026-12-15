@@ -10,7 +10,7 @@ use ops::prepare::service::PrepareService;
 use ryo_operators as ops;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    FunctionItems, StopsService, compare::types::Comparator, compare::types::ExpressionColumn,
+    FunctionItems, compare::types::Comparator, compare::types::ExpressionColumn,
     compare::types::PlanExpression, compare::types::PlanNumber, compare::types::RowComparison,
     compare::types::SourceAlias, operands::types::CaptureSeparator, operands::types::CountMark,
     operands::types::CountedRows, operands::types::ProbeMark, operands::types::RowCondition,
@@ -344,7 +344,11 @@ fn build_declared_work<'plan>(
         worker: ryo_operators::run::factory::new(
             ryo_operators::run::concepts::run_driver::factory::new(
                 kernels,
-                StopsService::new(FunctionItems::all(), builder::prefix(Off, &tree), Off),
+                ryo_operators::stops::factory::new(
+                    FunctionItems::all(),
+                    builder::prefix(Off, &tree),
+                    Off,
+                ),
                 ryo_operators::run::concepts::evaluate::factory::new(Off),
                 Off,
             ),

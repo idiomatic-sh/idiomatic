@@ -8,7 +8,7 @@ use crate::steps::types::PlanNodeId;
 use crate::stops::types::StopAnswer;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// Checks whether a node is already known empty in the current file.
-pub trait Stops<S: WorkerTablesServicePort>: Send + Sync {
+pub trait StopsServicePort<S: WorkerTablesServicePort>: Send + Sync {
     /// Borrow the configured syntax worker shared by active scans and lazy probes.
     type Prefix: PrefixServicePort;
     /// Borrow the configured syntax worker.

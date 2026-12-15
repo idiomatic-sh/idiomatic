@@ -6,16 +6,16 @@ use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
-    StopsService, compare::types::Comparator, compare::types::ExpressionColumn,
-    compare::types::ExpressionPair, compare::types::Function, compare::types::FunctionCall,
-    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
-    compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
-    operands::types::RowCondition, operands::types::SelectItem, operands::types::SelectSource,
-    operands::types::SelectedColumns, operator_catalog::types::OperatorCall,
-    operator_catalog::types::SelectArguments, prepare::types::PlanInput, prepare::types::TreeForm,
-    prepare::types::TreeInput, run::interface::Resources as _, run::types::NativeExtent,
-    run::types::NodeTable, run::types::TextCarriage, stops::interface::Stops as _,
-    stops::types::StopAnswer, test_worker,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::ExpressionPair,
+    compare::types::Function, compare::types::FunctionCall, compare::types::PlanConstant,
+    compare::types::PlanExpression, compare::types::RowComparison, compare::types::SourceAlias,
+    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectItem, operands::types::SelectSource, operands::types::SelectedColumns,
+    operator_catalog::types::OperatorCall, operator_catalog::types::SelectArguments,
+    prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
+    run::interface::Resources as _, run::types::NativeExtent, run::types::NodeTable,
+    run::types::TextCarriage, stops::interface::StopsServicePort as _, stops::types::StopAnswer,
+    test_worker,
 };
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
@@ -343,7 +343,7 @@ fn kind_name_checks_observe_only_supported_native_columns() {
         let mut work = prepared(compared(field, test, "word"), &["id"]);
         file(&mut work, &["", "file", "other"], &[2]);
         recognized.push(matches!(
-            StopsService::new(
+            crate::stops::factory::new(
                 crate::FunctionItems::all(),
                 crate::builder::prefix(Off, &work.input.tree),
                 Off

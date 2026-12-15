@@ -532,7 +532,7 @@ pub(crate) enum RelationOverflow {
     Overflow,
 }
 
-/// Static set of `RelationInput` dependencies for targeted `StopsService::known` invalidation.
+/// Static set of `RelationInput` dependencies for invalidating cached stop decisions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RelationDeps {
     /// Bitmask of upstream `RelationInput` ordinals `< 128`.
@@ -556,7 +556,7 @@ pub(crate) enum ProbeReachability {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct StopFlags(pub u8);
 
-/// Precomputed upstream producer dependency rule for O(1) `StopsService` emptiness propagation.
+/// Precomputed upstream producer dependency rule for propagating known emptiness in O(1).
 #[derive(Clone, Debug, Default)]
 pub(crate) enum StopDeps {
     /// No upstream node emptiness can force this node empty.
@@ -650,9 +650,9 @@ pub struct BoundNode {
     pub(crate) lifetime: StepScope,
     /// Static cost/selectivity/fault profile for short-circuit input ordering.
     pub(crate) profile: NodeProfile,
-    /// Static bitmask of `StopsService` checks applicable to this node.
+    /// Static bitmask of stop conditions applicable to this node.
     pub(crate) stop_flags: StopFlags,
-    /// Precomputed upstream producer dependency rule for O(1) `StopsService` checks.
+    /// Precomputed upstream producer dependency rule for checking stop conditions in O(1).
     pub(crate) stop_deps: StopDeps,
 }
 
