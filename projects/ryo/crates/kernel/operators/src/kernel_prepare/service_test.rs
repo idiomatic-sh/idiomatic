@@ -1,9 +1,12 @@
 //! Preparation and execution must select the same worker.
+mod selection;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::{Evaluation, KernelRun};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
+use crate::run::concepts::writers::service as writers;
 use crate::run::types::NodeTable;
+use crate::run::types::WriterSlot;
 use crate::test_tables::Store;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -30,13 +33,13 @@ fn replacement_handles_both_binding_and_dispatch() {
     );
     assert_eq!(
         visits["ryo_operators::kernel_prepare::service::kernel"].calls,
-        1
+        2
     );
     assert!(primary.snapshot().expect("idle worker").threads.is_empty());
     let snapshot = selected.snapshot().expect("all operations finished");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points["operators.prepare.project"].calls, 2);
-    assert_eq!(points["ryo_operators::kernels::service::kernel"].calls, 1);
+    assert_eq!(points["ryo_operators::kernels::service::kernel"].calls, 2);
 }
 
 fn check(service: &impl KernelsServicePort<Store>) {
@@ -79,4 +82,15 @@ fn check(service: &impl KernelsServicePort<Store>) {
     });
     assert_eq!(service.kernel(&step, &mut run), Err(OperatorFault::NotRun));
     assert!(matches!(run.as_ref().output, NodeTable::Absent));
+    let frame = run.as_mut();
+    frame.node = work.node;
+    let output = &crate::prepare::service::bound_node(frame.program, frame.node).shape;
+    let _slot = writers::ensure_output_slot(
+        &mut frame.buffers.store,
+        &mut frame.buffers.scratch,
+        WriterSlot::Output(frame.node),
+        output,
+    );
+    assert_eq!(service.kernel(&step, &mut run), Ok(()));
+    assert!(matches!(run.as_ref().output, NodeTable::Materialized(_)));
 }
