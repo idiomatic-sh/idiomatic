@@ -551,13 +551,13 @@ struct CrossFileContext<'a, E: PipelineEnv> {
 }
 
 /// Mutable per-worker accumulator threaded across files scanned in one worker batch.
-struct WorkerBatchState<S: ryo_table::Tables, I> {
+struct WorkerBatchState<S: ryo_table::Tables> {
     /// Earliest failure seen by this worker in canonical file order.
     scan_failure: Option<WorkerScanFailure>,
     /// Reusable per-file answers scratch buffer.
     file_answers: FileAnswers<S>,
     /// Worker-local handover sealed at batch end.
-    handover: Handover<S, I>,
+    handover: Handover<S>,
     /// Accumulated per-worker scan counters.
     counters: ScanCounters,
     /// Number of physical on-disk reads performed by this worker.
@@ -568,7 +568,7 @@ struct WorkerBatchState<S: ryo_table::Tables, I> {
     file_digests: Vec<WorkerFileDigest>,
 }
 
-impl<S: ryo_table::Tables, I> WorkerBatchState<S, I> {
+impl<S: ryo_table::Tables> WorkerBatchState<S> {
     /// Count all work, but retain answers only for files whose scans completed.
     fn finish_scan(
         &mut self,
@@ -2670,8 +2670,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         ctx: &ScanRunContext<'_, E>,
         shards: Vec<Shard>,
         counters: &mut BatchCounters,
-    ) -> Result<ScanShardOutputs<<E::CrossFile as CrossFile>::Store, E::Instruments>, PipelineError>
-    {
+    ) -> Result<ScanShardOutputs<<E::CrossFile as CrossFile>::Store>, PipelineError> {
         let screen_langs = build_screen_languages(ctx.connections, ctx.prepared_languages);
         let scan_languages: Vec<ScanLanguage<'_, E::Instruments>> = ctx
             .connections
@@ -2768,7 +2767,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         transfer_vocab: &[TransferVocabulary<'_>],
         shard_queue: &Mutex<VecDeque<Shard>>,
         giant_gate: &GiantFileGate,
-    ) -> ShardWorkerResult<<E::CrossFile as CrossFile>::Store, E::Instruments> {
+    ) -> ShardWorkerResult<<E::CrossFile as CrossFile>::Store> {
         let mut scratch = self.parts.scan.open(
             shared,
             worker_share,
@@ -2849,7 +2848,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         file_index: FileIndex,
         giant_gate: &GiantFileGate,
         scratch: &mut <E::Scan as ScanWorkers>::Scratch<'s>,
-        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store, E::Instruments>,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
         per_file_outcomes: &mut Vec<FileOutcomes<<E::CrossFile as CrossFile>::Store>>,
     ) -> Count {
         let is_giant = ctx
@@ -2893,7 +2892,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         ctx: &ScanRunContext<'_, E>,
         giant_gate: &GiantFileGate,
         scratch: &mut <E::Scan as ScanWorkers>::Scratch<'s>,
-        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store, E::Instruments>,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
         per_file_outcomes: &mut Vec<FileOutcomes<<E::CrossFile as CrossFile>::Store>>,
     ) {
         while let Some(admitted) = giant_gate.wait_take_deferred() {
@@ -2925,7 +2924,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         ctx: &ScanRunContext<'_, E>,
         file_index: FileIndex,
         scratch: &mut <E::Scan as ScanWorkers>::Scratch<'s>,
-        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store, E::Instruments>,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
         per_file_outcomes: &mut Vec<FileOutcomes<<E::CrossFile as CrossFile>::Store>>,
     ) -> Count {
         if let Some(outcome) = self.scan_shard_file(ctx, file_index, scratch, state) {
@@ -2944,7 +2943,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         ctx: &ScanRunContext<'_, E>,
         file_index: FileIndex,
         scratch: &mut <E::Scan as ScanWorkers>::Scratch<'s>,
-        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store, E::Instruments>,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
     ) -> Option<FileOutcomes<<E::CrossFile as CrossFile>::Store>> {
         let file_idx = usize::from(file_index);
         let held = ctx.slot.files.get(file_idx)?;
@@ -3009,7 +3008,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             root: &ctx.slot.listed.root,
         };
         state.file_answers.clear();
-        let mut file_handover = state.handover.file();
+        let mut file_handover = self.parts.cross_file.file(&mut state.handover);
         let scan_res = self.parts.scan.scan(
             scan_file,
             scratch,
@@ -3034,7 +3033,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         held: &HeldFile,
         file_index: FileIndex,
         record_digest: DigestRecording,
-        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store, E::Instruments>,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
     ) -> OnDiskReadOutcome {
         match (&held.source, &held.failure) {
             (HeldSource::OnDisk { entry, .. }, None) => {
@@ -3075,7 +3074,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     fn run_cross_file_phase(
         &self,
         ctx: &CrossFileContext<'_, E>,
-        handovers: Vec<Handover<<E::CrossFile as CrossFile>::Store, E::Instruments>>,
+        handovers: Vec<Handover<<E::CrossFile as CrossFile>::Store>>,
     ) -> Result<Vec<CrossFileAnswer<<E::CrossFile as CrossFile>::Store>>, PipelineError> {
         let cf_start = self
             .parts
@@ -3151,10 +3150,10 @@ enum OnDiskReadOutcome {
 }
 
 /// Merges per-worker scan batch results into sorted file outcomes, handovers, and batch counters.
-fn merge_worker_batch_outputs<S, I>(
-    mut worker_results: Vec<ShardWorkerResult<S, I>>,
+fn merge_worker_batch_outputs<S>(
+    mut worker_results: Vec<ShardWorkerResult<S>>,
     counters: &mut BatchCounters,
-) -> Result<ScanShardOutputs<S, I>, PipelineError>
+) -> Result<ScanShardOutputs<S>, PipelineError>
 where
     S: ryo_table::Tables,
 {

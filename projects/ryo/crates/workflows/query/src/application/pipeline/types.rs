@@ -615,11 +615,11 @@ pub(super) struct ExtractedInventory {
 }
 
 /// Aggregated outcomes and worker handovers produced by parallel scan shards.
-pub(super) struct ScanShardOutputs<S: ryo_table::Tables, I> {
+pub(super) struct ScanShardOutputs<S: ryo_table::Tables> {
     /// All per-file outcomes sorted by file index.
     pub(super) file_outcomes: Vec<FileOutcomes<S>>,
     /// Sealed worker handovers for cross-file evaluation.
-    pub(super) handovers: Vec<Handover<S, I>>,
+    pub(super) handovers: Vec<Handover<S>>,
     /// Worker-time read failures observed when reading deferred disk files.
     pub(super) read_failures: BTreeMap<FileIndex, HeldReadFailure>,
     /// Per-file content digests computed in parallel by workers for cross-file read verification.
@@ -645,13 +645,13 @@ pub(super) struct WorkerScanFailure {
 }
 
 /// Output of one worker batch: file outcomes, sealed handover, scan counters, and open counters.
-pub(super) struct ShardWorkerResult<S: ryo_table::Tables, I> {
+pub(super) struct ShardWorkerResult<S: ryo_table::Tables> {
     /// Earliest failed scan in this worker batch. A failure invalidates the slot.
     pub(super) scan_failure: Option<WorkerScanFailure>,
     /// Per-file outcomes collected by this worker.
     pub(super) file_outcomes: Vec<FileOutcomes<S>>,
     /// Sealed worker handover.
-    pub(super) handover: Handover<S, I>,
+    pub(super) handover: Handover<S>,
     /// Accumulated scan counters for this worker.
     pub(super) counters: ScanCounters,
     /// Preparation counters observed once on worker open.

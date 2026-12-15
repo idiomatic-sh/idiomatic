@@ -233,3 +233,12 @@ pub(crate) struct FillWordState<'a> {
     /// Worker word translation cache.
     pub word_cache: &'a mut WordTranslationCache,
 }
+
+/// A single host cell before assigning worker-local word IDs.
+#[derive(Clone, Copy, Debug)]
+pub enum HostValue<'a> {
+    /// The supplied value is already a cell word.
+    Word(ryo_table::CellWord),
+    /// The receiving worker assigns the ordinary ID of this spelling.
+    Text(ryo_symbols::lookup::types::TextBytes<'a>),
+}

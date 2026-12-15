@@ -299,6 +299,8 @@ pub(crate) struct FramingService<Cat, Op, I, D> {
     catalog: Arc<Cat>,
     /// Joined project table materialization sub-service.
     joined: JoinedService<Cat, I, D>,
+    /// Resolve host text in the evaluation dictionary.
+    hosts: crate::scan::concepts::file_relations::service::RelationWords<D>,
     /// Readiness and closed-plan validation sub-service.
     readiness: ReadinessService<Cat, Op>,
     /// Last-reader reference counting sub-service.
@@ -320,12 +322,17 @@ where
         dictionaries: D,
         instruments: I,
     ) -> Self {
-        let joined = JoinedService::new(Arc::clone(&catalog), dictionaries, instruments.clone());
+        let joined = JoinedService::new(
+            Arc::clone(&catalog),
+            dictionaries.clone(),
+            instruments.clone(),
+        );
         let readiness = ReadinessService::new(Arc::clone(&catalog), operators);
         let last_reader = LastReaderService::new(instruments.clone());
         Self {
             catalog,
             joined,
+            hosts: crate::scan::concepts::file_relations::service::RelationWords::new(dictionaries),
             readiness,
             last_reader,
             instruments,
@@ -517,7 +524,10 @@ where
             };
             let prepared = ryo_operators::run::service::prepare(buffers, shape);
             let mut filler = ryo_operators::run::service::write_filled(buffers, &prepared);
-            if let Err(err) = host.fill(source.table, words, &mut filler) {
+            if let Err(err) = self
+                .hosts
+                .fill_host(host.columns(source.table), words, &mut filler)
+            {
                 self.instruments.leave(start, &[]);
                 return Err(err);
             }

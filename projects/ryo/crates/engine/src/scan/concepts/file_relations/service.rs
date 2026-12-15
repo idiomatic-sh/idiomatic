@@ -348,114 +348,6 @@ where
     }
 }
 
-/// Materializes and packs each unique [`HostSource`] in `referenced` once into sendable
-/// `S::Packed` tables, interning text into `words` so every worker shares exact `TextId`s and
-/// cell buffers without repeating `HostTables::fill`.
-pub(crate) fn fill_shared_host_tables<S, H>(
-    referenced: &[HostSource],
-    suppliers: &[H],
-    store: &mut S,
-    words: &mut Dictionary,
-) -> BTreeMap<HostSource, Result<PackedHostTable<S::Packed>, FileRefusal>>
-where
-    S: Tables,
-    H: HostTables,
-{
-    let mut results: BTreeMap<HostSource, Result<PackedHostTable<S::Packed>, FileRefusal>> =
-        BTreeMap::new();
-    for &source in referenced {
-        if results.contains_key(&source) {
-            continue;
-        }
-        let supplier_idx = usize::from(source.supplier);
-        let table_idx = usize::try_from(u32::from(source.table)).unwrap_or(usize::MAX);
-        let result = match suppliers.get(supplier_idx) {
-            Some(host) => match host.shapes().get(table_idx) {
-                Some(shape) => {
-                    let prepared = store.prepare(shape);
-                    let mut filler = store.write_filled(&prepared);
-                    match host.fill(source.table, words, &mut filler) {
-                        Ok(()) => match store.filled(filler) {
-                            Ok(validated) => {
-                                let table = store.bound(&validated);
-                                let width = ryo_table::table::service::columns(shape).len();
-                                let mut cols = Vec::with_capacity(width);
-                                cols.resize_with(width, || PackedColumn::Original);
-                                let packed = store
-                                    .pack(&table, CellWord::from(0_u64), cols)
-                                    .map_err(FileRefusal::Table);
-                                store.release(table);
-                                packed.map(|block| PackedHostTable {
-                                    shape: shape.clone(),
-                                    packed: block,
-                                })
-                            }
-                            Err(table_err) => Err(FileRefusal::Table(table_err)),
-                        },
-                        Err(refusal) => Err(refusal),
-                    }
-                }
-                None => Err(FileRefusal::Operator(
-                    ryo_operators::OperatorFault::MissingInput,
-                )),
-            },
-            None => Err(FileRefusal::Operator(
-                ryo_operators::OperatorFault::MissingInput,
-            )),
-        };
-        let _old = results.insert(source, result);
-    }
-    results
-}
-
-/// Fills only the [`HostSource`] tables referenced by this worker job, retaining per-source
-/// refusals for dependent bindings without aborting unrelated bindings.
-#[cfg(test)]
-pub(crate) fn fill_job_host_tables<S, H>(
-    referenced: &[HostSource],
-    suppliers: &[H],
-    buffers: &mut FileBuffers<S>,
-    words: &mut Dictionary,
-) -> BTreeMap<HostSource, Result<S::Table, FileRefusal>>
-where
-    S: Tables,
-    H: HostTables,
-{
-    let mut results: BTreeMap<HostSource, Result<S::Table, FileRefusal>> = BTreeMap::new();
-    for &source in referenced {
-        if results.contains_key(&source) {
-            continue;
-        }
-        let supplier_idx = usize::from(source.supplier);
-        let table_idx = usize::try_from(u32::from(source.table)).unwrap_or(usize::MAX);
-        let result = match suppliers.get(supplier_idx) {
-            Some(host) => match host.shapes().get(table_idx) {
-                Some(shape) => {
-                    let prepared = ryo_operators::run::service::prepare(buffers, shape);
-                    let mut filler = ryo_operators::run::service::write_filled(buffers, &prepared);
-                    match host.fill(source.table, words, &mut filler) {
-                        Ok(()) => match ryo_operators::run::service::filled(buffers, filler) {
-                            Ok(validated) => {
-                                Ok(ryo_operators::run::service::bound(buffers, &validated))
-                            }
-                            Err(table_err) => Err(FileRefusal::Table(table_err)),
-                        },
-                        Err(refusal) => Err(refusal),
-                    }
-                }
-                None => Err(FileRefusal::Operator(
-                    ryo_operators::OperatorFault::MissingInput,
-                )),
-            },
-            None => Err(FileRefusal::Operator(
-                ryo_operators::OperatorFault::MissingInput,
-            )),
-        };
-        let _old = results.insert(source, result);
-    }
-    results
-}
-
 /// Catalog for resolving named relations and freezing worker metadata.
 #[derive(Debug)]
 pub(crate) struct ScanCatalog<Cat, I> {
@@ -501,6 +393,142 @@ pub(crate) struct RelationWords<D> {
     pub(crate) dictionaries: D,
 }
 impl<D: ryo_symbols::intern::interface::InternServicePort> RelationWords<D> {
+    /// Fill the selected host columns with this worker's dictionary numbering.
+    pub(crate) fn fill_host<'a>(
+        &self,
+        columns: Result<
+            impl Iterator<Item = impl ExactSizeIterator<Item = super::types::HostValue<'a>>>,
+            FileRefusal,
+        >,
+        words: &mut Dictionary,
+        fill: &mut impl ryo_table::TableFill,
+    ) -> Result<(), FileRefusal> {
+        for column in columns? {
+            let mut cells = fill.take();
+            cells.clear();
+            cells.reserve(column.len());
+            for value in column {
+                cells.push(match value {
+                    super::types::HostValue::Word(word) => word,
+                    super::types::HostValue::Text(text) => {
+                        CellWord::from(u64::from(u32::from(self.dictionaries.intern(words, text))))
+                    }
+                });
+            }
+            fill.column(cells);
+        }
+        Ok(())
+    }
+    /// Materializes and packs each unique [`HostSource`] in `referenced` once into sendable
+    /// `S::Packed` tables, interning text into `words` so every worker shares exact `TextId`s and
+    /// cell buffers without repeating `HostTables::columns`.
+    pub(crate) fn fill_shared_host_tables<S, H>(
+        &self,
+        referenced: &[HostSource],
+        suppliers: &[H],
+        store: &mut S,
+        words: &mut Dictionary,
+    ) -> BTreeMap<HostSource, Result<PackedHostTable<S::Packed>, FileRefusal>>
+    where
+        S: Tables,
+        H: HostTables,
+    {
+        let mut results: BTreeMap<HostSource, Result<PackedHostTable<S::Packed>, FileRefusal>> =
+            BTreeMap::new();
+        for &source in referenced {
+            if results.contains_key(&source) {
+                continue;
+            }
+            let supplier_idx = usize::from(source.supplier);
+            let table_idx = usize::try_from(u32::from(source.table)).unwrap_or(usize::MAX);
+            let result = match suppliers.get(supplier_idx) {
+                Some(host) => match host.shapes().get(table_idx) {
+                    Some(shape) => {
+                        let prepared = store.prepare(shape);
+                        let mut filler = store.write_filled(&prepared);
+                        match self.fill_host(host.columns(source.table), words, &mut filler) {
+                            Ok(()) => match store.filled(filler) {
+                                Ok(validated) => {
+                                    let table = store.bound(&validated);
+                                    let width = ryo_table::table::service::columns(shape).len();
+                                    let mut cols = Vec::with_capacity(width);
+                                    cols.resize_with(width, || PackedColumn::Original);
+                                    let packed = store
+                                        .pack(&table, CellWord::from(0_u64), cols)
+                                        .map_err(FileRefusal::Table);
+                                    store.release(table);
+                                    packed.map(|block| PackedHostTable {
+                                        shape: shape.clone(),
+                                        packed: block,
+                                    })
+                                }
+                                Err(table_err) => Err(FileRefusal::Table(table_err)),
+                            },
+                            Err(refusal) => Err(refusal),
+                        }
+                    }
+                    None => Err(FileRefusal::Operator(
+                        ryo_operators::OperatorFault::MissingInput,
+                    )),
+                },
+                None => Err(FileRefusal::Operator(
+                    ryo_operators::OperatorFault::MissingInput,
+                )),
+            };
+            let _old = results.insert(source, result);
+        }
+        results
+    }
+
+    /// Fills only the [`HostSource`] tables referenced by this worker job, retaining per-source
+    /// refusals for dependent bindings without aborting unrelated bindings.
+    #[cfg(test)]
+    pub(crate) fn fill_job_host_tables<S, H>(
+        &self,
+        referenced: &[HostSource],
+        suppliers: &[H],
+        buffers: &mut FileBuffers<S>,
+        words: &mut Dictionary,
+    ) -> BTreeMap<HostSource, Result<S::Table, FileRefusal>>
+    where
+        S: Tables,
+        H: HostTables,
+    {
+        let mut results: BTreeMap<HostSource, Result<S::Table, FileRefusal>> = BTreeMap::new();
+        for &source in referenced {
+            if results.contains_key(&source) {
+                continue;
+            }
+            let supplier_idx = usize::from(source.supplier);
+            let table_idx = usize::try_from(u32::from(source.table)).unwrap_or(usize::MAX);
+            let result = match suppliers.get(supplier_idx) {
+                Some(host) => match host.shapes().get(table_idx) {
+                    Some(shape) => {
+                        let prepared = ryo_operators::run::service::prepare(buffers, shape);
+                        let mut filler =
+                            ryo_operators::run::service::write_filled(buffers, &prepared);
+                        match self.fill_host(host.columns(source.table), words, &mut filler) {
+                            Ok(()) => match ryo_operators::run::service::filled(buffers, filler) {
+                                Ok(validated) => {
+                                    Ok(ryo_operators::run::service::bound(buffers, &validated))
+                                }
+                                Err(table_err) => Err(FileRefusal::Table(table_err)),
+                            },
+                            Err(refusal) => Err(refusal),
+                        }
+                    }
+                    None => Err(FileRefusal::Operator(
+                        ryo_operators::OperatorFault::MissingInput,
+                    )),
+                },
+                None => Err(FileRefusal::Operator(
+                    ryo_operators::OperatorFault::MissingInput,
+                )),
+            };
+            let _old = results.insert(source, result);
+        }
+        results
+    }
     /// Install the selected dictionary operations once.
     pub(crate) fn new(dictionaries: D) -> Self {
         Self { dictionaries }

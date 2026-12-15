@@ -13,9 +13,7 @@ use crate::scan::concepts::crossing_origins::service::CrossingRegistrar;
 use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
 use crate::scan::concepts::file_relations::interface::HostTables;
-#[cfg(test)]
-use crate::scan::concepts::file_relations::service::fill_job_host_tables;
-use crate::scan::concepts::file_relations::service::{ScanCatalog, fill_shared_host_tables};
+use crate::scan::concepts::file_relations::service::ScanCatalog;
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, LanguageWalkSnapshot, WordTranslationCache,
 };
@@ -298,6 +296,8 @@ pub(crate) struct FileVisitService<St, B, Sc, L, Cat, T, D, Tr, I> {
     terms: T,
     /// Dictionary factory.
     dictionaries: D,
+    /// Resolve shared and job-local host text.
+    hosts: crate::scan::concepts::file_relations::service::RelationWords<D>,
     /// Tree factory.
     trees: Tr,
     /// Measuring adapter.
@@ -416,6 +416,9 @@ where
             upfront: UpfrontIndexer::new(instruments.clone()),
             registrar: CrossingRegistrar::new(instruments.clone()),
             terms,
+            hosts: crate::scan::concepts::file_relations::service::RelationWords::new(
+                dictionaries.clone(),
+            ),
             dictionaries,
             trees,
             instruments,
@@ -767,7 +770,9 @@ where
             let mut load_dict = self
                 .dictionaries
                 .seeded(ryo_programs::symbols(load.programs));
-            let packed = fill_shared_host_tables(&sources, inputs.hosted, store, &mut load_dict);
+            let packed =
+                self.hosts
+                    .fill_shared_host_tables(&sources, inputs.hosted, store, &mut load_dict);
             let mapped = packed
                 .into_iter()
                 .map(|(src, res)| {
@@ -992,7 +997,7 @@ where
             } else {
                 let mut base_dict =
                     group_dict.map_or_else(empty, |words| self.dictionaries.seeded(words));
-                let tables = fill_job_host_tables(
+                let tables = self.hosts.fill_job_host_tables(
                     group_sources,
                     shared.state().hosted,
                     host_buffers,
@@ -1031,7 +1036,7 @@ where
             let mut scratch_dict = self
                 .dictionaries
                 .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
-            let extra = fill_job_host_tables(
+            let extra = self.hosts.fill_job_host_tables(
                 &ungrouped_sources,
                 shared.state().hosted,
                 host_buffers,
@@ -1213,8 +1218,12 @@ where
             let mut scratch_dict = self
                 .dictionaries
                 .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
-            let extra =
-                fill_shared_host_tables(&ungrouped_sources, hosted, store, &mut scratch_dict);
+            let extra = self.hosts.fill_shared_host_tables(
+                &ungrouped_sources,
+                hosted,
+                store,
+                &mut scratch_dict,
+            );
             for (src, res) in extra {
                 if let Err(err) = res {
                     let _entry = ungrouped_refusals.entry(src).or_insert(err);
