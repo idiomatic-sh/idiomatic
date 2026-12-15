@@ -5927,7 +5927,7 @@ fn check(service: &impl super::interface::ReadServicePort) {
     assert_eq!(Amount::from(&record_nocontrol), one);
 }
 '''
-then.findings = [{path = "src/read/service.rs"}, {path = "src/read/service.rs"}, {path = "src/read/service.rs"}]
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
 
 [[scenarios]]
 id = "paired-writer-foreign-conversion"
@@ -5974,7 +5974,7 @@ fn check(service: &impl super::interface::ReadServicePort) {
     assert_eq!(Amount::from(&record), one);
 }
 '''
-then.findings = [{path = "src/read/service.rs"}, {path = "src/read/service.rs"}, {path = "src/read/service.rs"}]
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
 
 [[scenarios]]
 id = "paired-writer-unbound"
@@ -6021,7 +6021,7 @@ fn check(service: &impl super::interface::ReadServicePort) {
     assert_eq!(Amount::from(&record), one);
 }
 '''
-then.findings = [{path = "src/read/service.rs"}, {path = "src/read/service.rs"}, {path = "src/read/service.rs"}]
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
 
 [[scenarios]]
 id = "paired-writer-nonconsuming"
@@ -6068,7 +6068,7 @@ fn check(service: &impl super::interface::ReadServicePort) {
     assert_eq!(Amount::from(&record), one);
 }
 '''
-then.findings = [{path = "src/read/service.rs"}, {path = "src/read/service.rs"}, {path = "src/read/service.rs"}]
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
 
 [[scenarios]]
 id = "paired-writer-ambiguous"
@@ -6116,7 +6116,7 @@ fn check(service: &impl super::interface::ReadServicePort) {
     assert_eq!(Amount::from(&record), one);
 }
 '''
-then.findings = [{path = "src/read/service.rs"}, {path = "src/read/service.rs"}, {path = "src/read/service.rs"}]
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
 [[scenarios]]
 id = "borrowed-associated-output"
 scenario = "A shared borrow of a local associated output is exercised through its explicitly bounded reader port."
@@ -6157,7 +6157,7 @@ given.files.'src/read/service_test.rs' = '''
 #[test] fn runs() { check(&super::factory::new(kit)); }
 fn check(service: &impl ReadServicePort) { assert_eq!(service.read().read(5), 6); }
 '''
-then.findings = [{path="src/read/service.rs"}]
+then.findings = [{ path = "src/read/service.rs" }]
 
 [[scenarios]]
 id = "borrowed-output-mut"
@@ -6178,7 +6178,7 @@ given.files.'src/read/service_test.rs' = '''
 #[test] fn runs() { check(&super::factory::new(kit)); }
 fn check(service: &impl ReadServicePort) { assert_eq!(service.read().read(5), 6); }
 '''
-then.findings = [{path="src/read/service.rs"}]
+then.findings = [{ path = "src/read/service.rs" }]
 
 [[scenarios]]
 id = "borrowed-output-ambiguous"
@@ -6199,7 +6199,7 @@ given.files.'src/read/service_test.rs' = '''
 #[test] fn runs() { check(&super::factory::new(kit)); }
 fn check(service: &impl ReadServicePort) { assert_eq!(service.read().read(5), 6); }
 '''
-then.findings = [{path="src/read/service.rs"}]
+then.findings = [{ path = "src/read/service.rs" }]
 
 [[scenarios]]
 id = "borrowed-output-repeated"
@@ -6220,7 +6220,7 @@ given.files.'src/read/service_test.rs' = '''
 #[test] fn runs() { check(&super::factory::new(kit)); }
 fn check(service: &impl ReadServicePort) { assert_eq!(service.read().read(5), service.read().read(5)); }
 '''
-then.findings = [{path="src/read/service.rs"}]
+then.findings = [{ path = "src/read/service.rs" }]
 
 [[scenarios]]
 id = "borrowed-output-command"
@@ -6247,7 +6247,7 @@ impl super::interface::ReaderServicePort for Reader {
     fn other(&self, n: u8) {}
 }
 '''
-then.findings = [{path="src/read/service.rs"}, {path="src/reader/service.rs"}]
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/reader/service.rs" }]
 
 [[scenarios]]
 id = "paired-writer-inequality"
@@ -6295,7 +6295,7 @@ fn check(service: &impl super::interface::ReadServicePort) {
     assert_ne!(Amount::from(&record), one);
 }
 '''
-then.findings = [{path = "src/read/service.rs"}, {path = "src/read/service.rs"}, {path = "src/read/service.rs"}]
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
 
 [[scenarios]]
 id = "borrowed-fallible-reader"
@@ -6328,7 +6328,7 @@ fn check(reader: &impl ReaderServicePort) {
     assert_eq!(reader.read(255), Err(Failure::Overflow));
 }
 '''
-then.findings = [{path = "src/read/service.rs"}]
+then.findings = [{ path = "src/read/service.rs" }]
 
 [[scenarios]]
 id = "exact-stream"
@@ -6385,7 +6385,7 @@ fn check(service: &impl ReadServicePort) {
     assert_eq!(service.entries().collect::<Vec<_>>(), [1, 2]);
 }
 '''
-then.findings = [{path = "src/read/service.rs"}]
+then.findings = [{ path = "src/read/service.rs" }]
 
 [[scenarios]]
 id = "imported-exact-stream"
@@ -6400,7 +6400,7 @@ fn check(service: &impl ReadServicePort) {
     assert_eq!(service.entries().collect::<Vec<_>>(), [1, 2]);
 }
 '''
-then.findings = [{path = "src/read/service.rs"}]
+then.findings = [{ path = "src/read/service.rs" }]
 
 [[scenarios]]
 id = "partial-exact-stream"
@@ -6414,4 +6414,4 @@ fn check(service: &impl ReadServicePort) {
     assert_eq!(service.entries().len(), 2);
 }
 '''
-then.findings = [{path = "src/read/service.rs"}]
+then.findings = [{ path = "src/read/service.rs" }]
