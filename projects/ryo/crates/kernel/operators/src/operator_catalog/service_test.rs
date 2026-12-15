@@ -1,9 +1,10 @@
 //! Query vocabulary and source-order schema contracts.
 use super::errors::OperatorFault;
+use super::interface::OperatorCatalogServicePort;
+use super::types::{OperatorWord, ProjectArguments};
 use crate::{
     OperatorItems, operands::types::StepInputs, operator_catalog::errors::InvalidPatternFault,
     operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::UnsupportedRenderFault,
-    operator_catalog::interface::OperatorCatalogServicePort as _,
     operator_catalog::types::OperatorCall, operator_catalog::types::OperatorLookup,
     operator_catalog::types::OperatorName, operator_catalog::types::SetArguments,
     operator_catalog::types::WorklistArguments,
@@ -25,6 +26,74 @@ fn schema(names: &[(&str, CellKind)]) -> Shape {
         })
         .collect::<Vec<_>>()
         .into()
+}
+
+#[test]
+fn catalog_contract() {
+    check(&super::factory::new(OperatorItems::all(), Off));
+}
+
+fn check(catalog: &impl OperatorCatalogServicePort) {
+    let authored = [
+        OperatorName::SpanBetween,
+        OperatorName::SpanBounds,
+        OperatorName::SourceMatches,
+        OperatorName::RenderSyntax,
+        OperatorName::FitsRendered,
+        OperatorName::Replace,
+        OperatorName::OrderedMatch,
+        OperatorName::AsOf,
+        OperatorName::OrderedDfs,
+        OperatorName::Worklist,
+        OperatorName::Select,
+        OperatorName::Project,
+        OperatorName::Extend,
+        OperatorName::Join,
+        OperatorName::Union,
+        OperatorName::Intersection,
+        OperatorName::Difference,
+        OperatorName::Antijoin,
+        OperatorName::GroupCount,
+        OperatorName::GroupDigest,
+        OperatorName::GroupMin,
+        OperatorName::GroupMax,
+        OperatorName::GroupOrdinal,
+        OperatorName::Capture,
+        OperatorName::Words,
+        OperatorName::Rank,
+        OperatorName::Axis,
+        OperatorName::Rows,
+        OperatorName::Closure,
+        OperatorName::Follow,
+        OperatorName::Cycles,
+        OperatorName::Order,
+        OperatorName::Prefixes,
+        OperatorName::SubtreeClass,
+    ];
+    assert_eq!(catalog.operators(), authored);
+    assert_eq!(
+        catalog.find("project".into()),
+        OperatorLookup::Named(OperatorName::Project)
+    );
+    assert_eq!(catalog.find("base".into()), OperatorLookup::Unknown);
+    assert_eq!(
+        catalog.word(OperatorName::Project),
+        OperatorWord::from("project")
+    );
+
+    let project = OperatorCall::Project(ProjectArguments {
+        from: 7.into(),
+        columns: vec![column("line"), column("file")],
+    });
+    let input = schema(&[("file", File), ("id", Node), ("line", Number)]);
+    let expected = schema(&[("line", Number), ("file", File)]);
+    assert_eq!(catalog.name(&project), OperatorName::Project);
+    assert_eq!(catalog.inputs(&project), StepInputs(vec![7.into()]));
+    assert_eq!(catalog.shape(&project, &[&input]), Ok(expected));
+    assert_eq!(
+        catalog.shape(&project, &[]),
+        Err(OperatorFault::MissingInput)
+    );
 }
 
 #[test]

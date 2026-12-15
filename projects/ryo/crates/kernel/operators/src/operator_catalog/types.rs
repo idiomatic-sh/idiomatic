@@ -86,7 +86,7 @@ pub enum OperatorName {
 }
 
 /// Result of looking up a query word.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OperatorLookup {
     /// The recognized operator.
     Named(OperatorName),
@@ -97,7 +97,7 @@ pub enum OperatorLookup {
 collection!(call_types);
 
 /// Borrowed query word for catalog lookup.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct OperatorWord<'a>(&'a str);
 impl<'a> From<&'a str> for OperatorWord<'a> {
     fn from(word: &'a str) -> Self {
