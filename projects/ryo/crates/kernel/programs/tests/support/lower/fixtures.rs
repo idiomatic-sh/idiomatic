@@ -54,7 +54,7 @@ impl<N> ryo_plan::lower::interface::MergeSessionsServicePort for PlannerFixture<
 where
     N: ryo_plan::lower::interface::CanonicalServicePort + Clone + Send + Sync,
 {
-    fn merge(&self) -> impl ryo_plan::lower::interface::BindingMergeServicePort {
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
         ryo_plan::factory::new((
             &self.catalog,
             &self.operators,

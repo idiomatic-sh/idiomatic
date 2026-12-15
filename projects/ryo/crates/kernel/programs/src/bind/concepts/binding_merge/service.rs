@@ -1,5 +1,6 @@
 //! Merging prepared bindings, step-phase classification, and entry publishing.
 
+use super::interface::BindingMergeServicePort;
 use super::types::{
     BindingSlot, EngineSupply, FingerprintHasher, GivenOverlap, MergedBuild, PublishedEntry,
     PublishedTailSplit, SeedMatch, SliceCacheHit, SlicePlanEligibility, SliceWorkers, StepPhase,
@@ -265,18 +266,15 @@ impl<I: instrumentation::Instruments> BindingMergeService<I> {
         Self { instruments }
     }
 }
-impl<I: instrumentation::Instruments> super::interface::BindingMergeServicePort
-    for BindingMergeService<I>
-{
+impl<I: instrumentation::Instruments> BindingMergeServicePort for BindingMergeService<I> {
     fn publish_entries(
         &self,
         slots: Vec<BindingSlot>,
         attempts: Vec<PreparedAttempt>,
         build: &MergedBuild,
     ) -> Vec<PublishedEntry> {
-        self.instruments.measure(
-            "ryo_programs::bind::concepts::merge::service::publish_entries".into(),
-            || {
+        self.instruments
+            .measure(super::constants::PUBLISH_ENTRIES.into(), || {
                 let merged = &build.prepared;
                 let nodes = &build.nodes;
                 let dense_ordinals = build.dense_ordinals.as_deref();
@@ -342,8 +340,7 @@ impl<I: instrumentation::Instruments> super::interface::BindingMergeServicePort
                     published.push(item);
                 }
                 published
-            },
-        )
+            })
     }
 }
 
