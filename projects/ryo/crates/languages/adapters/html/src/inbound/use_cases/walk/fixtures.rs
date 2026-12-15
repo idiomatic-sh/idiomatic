@@ -7,9 +7,8 @@ use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource as _,
-    FieldRequest, FileId, FileRelation, FileTreeWriter, Flag, FrozenDictionary, Instruments,
-    MeasurementCount, NamedRequest, OutcomeName, PointName, Relation, SourcePath, WalkError,
-    WalkRequest,
+    FieldRequest, FileId, FileRelation, Flag, FrozenDictionary, Instruments, MeasurementCount,
+    NamedRequest, OutcomeName, PointName, Relation, SourcePath, WalkError, WalkRequest,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -49,14 +48,14 @@ pub(crate) struct FailingSyntax;
 
 impl<I: Instruments> SyntaxOutboundPort<I> for FailingSyntax {
     type Scratch = ();
-    type Reader<'a, 'tree: 'a> = FailingReader;
+    type Reader<'a, Tree: ryo_language::TreeRead> = FailingReader;
 }
 
 /// Simulates a library failure before any tree events can be written.
 pub(crate) struct FailingReader;
 
-impl<I> From<(&FailingSyntax, &mut FileTreeWriter<'_, I>, &mut ())> for FailingReader {
-    fn from(_: (&FailingSyntax, &mut FileTreeWriter<'_, I>, &mut ())) -> Self {
+impl<Tree: ryo_language::TreeRead> From<(&FailingSyntax, &mut Tree, &mut ())> for FailingReader {
+    fn from(_: (&FailingSyntax, &mut Tree, &mut ())) -> Self {
         Self
     }
 }
@@ -78,6 +77,10 @@ where
     let views = crate::domain::file_view::factory::new(
         instruments.clone(),
         ryo_language::testing::dictionaries::factory::new(instruments.clone()),
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+            instruments.clone(),
+        ))
+        .clone(),
         |file, at| ryo_language::Cells::node_id(&ryo_language::CellsService, file, at),
     );
     let readers = crate::factory::build_readers(
@@ -133,10 +136,8 @@ pub(crate) struct DemandVisitor<'a, W> {
 impl<I: Instruments, W: ryo_language::Fillers<Instruments = I>>
     ryo_language::ParsedVisitServicePort<W> for DemandVisitor<'_, W>
 {
-    fn visit<'file>(
-        &mut self,
-        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-    ) where
+    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
@@ -146,21 +147,21 @@ impl<I: Instruments, W: ryo_language::Fillers<Instruments = I>>
 }
 
 /// Bind each test walk to a worker tree and dictionary before walking the file.
-pub(crate) struct FillProbe<'a, W, I> {
+pub(crate) struct FillProbe<'a, W, T> {
     /// Walk under test.
     walk: &'a W,
     /// Tree storage for the worker.
-    tree: ryo_language::FileTree<I>,
+    tree: T,
     /// Words for the fill.
     words: ryo_language::Dictionary,
 }
 
-impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<'a, W, I> {
+impl<'a, W: WalkProviderServicePort, T: ryo_language::TreeRead> FillProbe<'a, W, T> {
     /// Compose a single-file fixture with one selected kit.
-    pub(crate) fn new(walk: &'a W, kit: I) -> Self {
+    pub(crate) fn new(walk: &'a W, kit: W::Instruments, tree: T) -> Self {
         Self {
             walk,
-            tree: ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit.clone())),
+            tree,
             words: ryo_language::Dictionaries::layer(
                 &ryo_language::testing::dictionaries::factory::new(kit),
                 &FrozenDictionary::default(),
@@ -176,7 +177,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
         demand: Demand,
     ) -> Result<FillSummary, WalkError> {
         let mut scratch = W::Scratch::default();
-        let mut tree = ryo_language::writer(&mut self.tree, W::KIND_COUNT);
+        let tree = ryo_language::TreeRead::writer(&mut self.tree, W::KIND_COUNT);
         let mut visitor = DemandVisitor {
             worker: self.walk,
             words: self.words,
@@ -191,7 +192,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
             source,
             fields: FieldRequest::Wanted,
         };
-        ryo_language::walk::factory::new(self.walk, &mut tree, &mut scratch, &mut visitor)
+        ryo_language::walk::factory::new(self.walk, tree, &mut scratch, &mut visitor)
             .walk(request)?;
         let answer = visitor
             .answer
@@ -200,7 +201,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
             answer,
             columns: Count::from(visitor.sink.columns.len()),
             rows: Count::from(visitor.sink.columns.first().map_or(0, Vec::len)),
-            preorder: fixture_nodes(&self.tree),
+            preorder: fixture_nodes(self.tree.as_ref()),
             sink: visitor.sink,
             lookup: visitor.words,
         })
@@ -219,10 +220,8 @@ pub(crate) struct UnsupportedNamedVisitor<'a, W> {
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
     for UnsupportedNamedVisitor<'_, W>
 {
-    fn visit<'file>(
-        &mut self,
-        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-    ) where
+    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
@@ -255,9 +254,8 @@ pub(crate) fn all_columns(count: Count) -> Demand {
 }
 
 /// The typed references number nodes and tokens together in depth-first source order.
-fn fixture_nodes(tree: &ryo_language::FileTree<impl Instruments>) -> Vec<u32> {
-    use ryo_language::TreeRead as _;
-    let mut preorder = vec![u32::MAX; usize::from(tree.element_count())];
+fn fixture_nodes(tree: &ryo_language::FileColumns) -> Vec<u32> {
+    let mut preorder = vec![u32::MAX; usize::from(ryo_language::FileSummary::from(tree).elements)];
     let mut stack = Vec::new();
     if !preorder.is_empty() {
         stack.push(ryo_language::Position::from(0_u32));
@@ -271,7 +269,13 @@ fn fixture_nodes(tree: &ryo_language::FileTree<impl Instruments>) -> Vec<u32> {
         assert_eq!(*slot, u32::MAX, "node visited twice");
         *slot = next;
         next += 1;
-        stack.extend(tree.children_of(position).iter().rev().copied());
+        stack.extend(
+            ryo_language::Element::from((tree, position))
+                .children
+                .iter()
+                .rev()
+                .copied(),
+        );
     }
     preorder
 }

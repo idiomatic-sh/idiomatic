@@ -3,7 +3,7 @@
 
 use ryo_language::{
     CellWord, Instruments, Integer, KindBits, MeasurementCount, Offset, OutcomeName, PointName,
-    Position, Relation, TableFill, position_from_le_bytes,
+    Position, Relation, TableFill,
 };
 
 /// Measuring kit that records nothing, for tests that do not inspect points.
@@ -183,7 +183,7 @@ pub(crate) struct Count(pub(crate) i64);
 /// Node position expectation.
 #[must_use = "constructs a node expectation cell"]
 pub(crate) const fn node(place: u32) -> Position {
-    position_from_le_bytes(place.to_le_bytes())
+    Position(place)
 }
 
 /// Symbol text expectation.

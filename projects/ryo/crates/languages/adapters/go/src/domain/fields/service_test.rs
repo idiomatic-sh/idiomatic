@@ -33,7 +33,7 @@ fn succeeds() {
 fn subject(source: Input) -> Value {
     let service = super::factory::new(QuietKit);
     let table = tree_of(source);
-    let tree = walked(&table, source);
+    let tree = walked(table.as_ref(), source);
 
     service
         .field_names(&tree, position(&tree, Kind::Node(Node::Field), 0))
@@ -43,7 +43,7 @@ fn subject(source: Input) -> Value {
 fn check(service: &impl FieldsServicePort) {
     let source = b"package p\nfunc f(a, b int) {}\n";
     let table = tree_of(source);
-    let tree = walked(&table, source);
+    let tree = walked(table.as_ref(), source);
     let node = |kind, index| position(&tree, Kind::Node(kind), index);
 
     let field = node(Node::Field, 0);

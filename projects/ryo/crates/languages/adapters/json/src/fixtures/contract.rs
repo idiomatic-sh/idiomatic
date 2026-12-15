@@ -103,7 +103,7 @@ pub(crate) struct Count(pub(crate) i64);
 /// Node position constructor for `expected.rs`.
 #[must_use = "constructs an expected node position"]
 pub(crate) const fn node(place: u32) -> Position {
-    ryo_language::position_from_le_bytes(place.to_le_bytes())
+    Position(place)
 }
 
 /// Text constructor for `expected.rs`.

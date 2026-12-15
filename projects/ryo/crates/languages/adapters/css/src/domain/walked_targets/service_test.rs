@@ -7,7 +7,7 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::contract::{read, request};
 use ryo_language::{
     ByteSlice, Count, FileId, Flag, Missing, NameText, ReportText, Rows, SourcePath, TargetReach,
-    TextId, WrittenTarget, finished, writer,
+    TextId, WrittenTarget,
 };
 
 use std::sync::Arc;
@@ -157,21 +157,22 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
         |reason| ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason),
     );
     let adapter = crate::factory::build_syntax(storage.clone(), view, targets);
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(storage.clone()));
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+        storage.clone(),
+    ));
     let mut scratch = ParserScratch::default();
     let source = br#"@import "a.css"; @namespace url(http://example.com);
         a { background: url(bg.png), url("overlay.png"); }"#;
-    let mut sink = writer(&mut tree, Count::from(64_usize));
+    let sink = ryo_language::TreeRead::writer(&mut tree, Count::from(64_usize));
     read(
         &adapter,
-        &mut sink,
+        &mut *sink,
         &request(source, SourcePath::from("site.css")),
         &mut scratch,
     );
     assert_eq!(parser_probe.classifications(), 4);
     let syntax = Syntax {
-        table: finished(&mut sink),
+        table: ryo_language::TreeRead::finished(sink).as_ref(),
         text: ByteSlice::from(source.as_slice()),
         file: FileId::from(0_u32),
         decodings: &scratch.decodings,

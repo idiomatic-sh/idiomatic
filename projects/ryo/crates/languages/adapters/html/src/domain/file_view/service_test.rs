@@ -10,7 +10,7 @@ use crate::fixtures::contracts::syntax;
 use crate::outbound::syntax::fixtures::contract::read;
 use ryo_language::{
     ByteSlice, ByteSpan, Count, FieldRequest, FileId, FrozenDictionary, NameText, NodeId, Offset,
-    Position, SourcePath, Symbol, TextId, TreeRead as _, TreeWrite as _, WalkRequest,
+    Position, SourcePath, Symbol, TextId, TreeWrite as _, WalkRequest,
 };
 
 type Input = &'static str;
@@ -27,13 +27,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// Verify the parsed tree, source positions, node identities and resolved target.
 fn check(service: &impl FileViewServicePort<QuietKit>) {
     // A known tree keeps the ordered traversal contract independent of the parser layout.
-    let mut sample = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut builder = ryo_language::writer(&mut sample, Count::from(3_usize));
+    let mut sample =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = ryo_language::TreeRead::writer(&mut sample, Count::from(3_usize));
     builder.enter_node(1.into(), 0.into(), 0.into());
     builder.token(2.into(), 0.into(), 0.into(), 1.into());
     builder.token(2.into(), 0.into(), 1.into(), 2.into());
     builder.leave_node(2.into());
-    let table = ryo_language::finished(&mut builder);
+    let table = ryo_language::TreeRead::finished(builder).as_ref();
     let root = Position::from(0_u32);
     let first = Position::from(1_u32);
     let second = Position::from(2_u32);
@@ -58,42 +59,51 @@ fn check(service: &impl FileViewServicePort<QuietKit>) {
         source: ByteSlice::from(source.as_slice()),
         fields: FieldRequest::Wanted,
     };
-    let mut storage = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut writer = ryo_language::writer(&mut storage, Count::from(32_usize));
-    read(&syntax(), &mut writer, &request).expect("HTML syntax");
+    let mut storage =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let writer = ryo_language::TreeRead::writer(&mut storage, Count::from(32_usize));
+    read(&syntax(), writer, &request).expect("HTML syntax");
     let mut scratch = HtmlScratch::default();
     assert_eq!(
         crate::fixtures::reading::file_reader(service, &mut scratch)
-            .open(ryo_language::finished(&mut writer), &request)
+            .open(ryo_language::TreeRead::finished(writer).as_ref(), &request)
             .file,
         FileId::from(5_u32)
     );
     let tree = &storage;
-    let count = u32::try_from(usize::from(tree.element_count())).expect("small sample");
+    let count = u32::try_from(usize::from(
+        ryo_language::FileSummary::from(tree.as_ref()).elements,
+    ))
+    .expect("small sample");
     let find = |node| {
         (0_u32..count)
             .map(Position::from)
             .find(|&at| {
-                crate::domain::syntax::service::kind_of(tree.kind_of(at)) == Kind::Node(node)
+                crate::domain::syntax::service::kind_of(
+                    ryo_language::Element::from((tree.as_ref(), at)).kind,
+                ) == Kind::Node(node)
             })
             .expect("sample node")
     };
     let comment = find(Node::Comment);
     let attribute = find(Node::Attribute);
-    assert_eq!(service.kind(tree, comment), Kind::Node(Node::Comment));
     assert_eq!(
-        service.span_at(tree, comment),
+        service.kind(tree.as_ref(), comment),
+        Kind::Node(Node::Comment)
+    );
+    assert_eq!(
+        service.span_at(tree.as_ref(), comment),
         ByteSpan {
             start: Offset::from(0_u32),
             end: Offset::from(11_u32)
         }
     );
     assert_eq!(
-        service.target(tree, attribute),
+        service.target(tree.as_ref(), attribute),
         NameText::from("docs/help.html")
     );
     assert_eq!(
-        service.property(tree, comment, Property::Value),
+        service.property(tree.as_ref(), comment, Property::Value),
         NameText::from(" hi ")
     );
     let mut words = ryo_language::Dictionaries::layer(
@@ -116,6 +126,8 @@ fn subject(input: Input) -> Value {
     let view = super::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+            .clone(),
         numbered,
     );
     let mut words = ryo_language::Dictionaries::layer(
@@ -139,6 +151,8 @@ fn succeeds() {
     check(&super::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+            .clone(),
         numbered,
     ));
     worker_measures_file_completion("html.walk.finished");

@@ -126,7 +126,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// One line of a node of the model's tree: `module`, or its line and the first line of its text.
-fn modelled_node(read: ModelRead<'_, QuietKit>, source: &str, at: Position) -> String {
+fn modelled_node(read: ModelRead<'_>, source: &str, at: Position) -> String {
     if at == MODULE {
         return "module".to_owned();
     }
@@ -151,7 +151,7 @@ fn subject((source, line, text): Input) -> &'static str {
     let wanted = format!("{line}:{text}");
     let mut rows: Vec<String> = Vec::new();
     viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
+        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
         source,
         FileId::from(0),
         &mut |view| {
@@ -189,7 +189,7 @@ const MODELLED: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Check the second definition, its predecessor and the read following both assignments.
 fn check(service: &impl LookupPathServicePort) {
-    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
     let parsed = module(REBIND, fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, FileId::from(0));

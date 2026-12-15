@@ -15,7 +15,7 @@ use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::parse;
 use ryo_language::{
     ByteSlice, ByteSpan, FileId, Missing, NodeId, Offset, Position, ReportText, Rows, SourcePath,
-    Symbol, TextId, TreeRead as _,
+    Symbol, TextId,
 };
 use std::borrow::Cow;
 
@@ -75,14 +75,13 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             let source = b"Hello *world* `code` here\n";
             let (tree, decodings) = parse(QuietKit, source);
             let syntax = MarkdownSyntax {
-                table: &tree,
+                table: tree.as_ref(),
                 text: ByteSlice::from(&source[..]),
                 file: FileId::from(0_u32),
                 path: SourcePath::from("a.md"),
                 decodings: &decodings,
             };
-            let para = *tree
-                .ids_of_kind(kind_bits(Kind::Node(Node::Paragraph)))
+            let para = *tree.as_ref()[kind_bits(Kind::Node(Node::Paragraph))]
                 .first()
                 .ok_or(())?;
             inline.run_text(&syntax, para, &mut out);
@@ -91,14 +90,13 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             let source = b"# Using `ryo_markdown`\n";
             let (tree, decodings) = parse(QuietKit, source);
             let syntax = MarkdownSyntax {
-                table: &tree,
+                table: tree.as_ref(),
                 text: ByteSlice::from(&source[..]),
                 file: FileId::from(0_u32),
                 path: SourcePath::from("a.md"),
                 decodings: &decodings,
             };
-            let heading = *tree
-                .ids_of_kind(kind_bits(Kind::Node(Node::Heading)))
+            let heading = *tree.as_ref()[kind_bits(Kind::Node(Node::Heading))]
                 .first()
                 .ok_or(())?;
             inline.section_text(&syntax, heading, &mut out);
@@ -107,14 +105,13 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             let source = b"```rust\nlet x = 1;\n```\n";
             let (tree, decodings) = parse(QuietKit, source);
             let syntax = MarkdownSyntax {
-                table: &tree,
+                table: tree.as_ref(),
                 text: ByteSlice::from(&source[..]),
                 file: FileId::from(0_u32),
                 path: SourcePath::from("a.md"),
                 decodings: &decodings,
             };
-            let code = *tree
-                .ids_of_kind(kind_bits(Kind::Node(Node::Code)))
+            let code = *tree.as_ref()[kind_bits(Kind::Node(Node::Code))]
                 .first()
                 .ok_or(())?;
             prose.code_text(&syntax, code, &mut out);
@@ -199,7 +196,7 @@ fn check(service: &impl WalkedProseServicePort<QuietKit>) {
     let (tree, decodings) = parse(QuietKit, source);
     let file = FileId::from(0_u32);
     let syntax = MarkdownSyntax {
-        table: &tree,
+        table: tree.as_ref(),
         text: ByteSlice::from(source.as_slice()),
         file,
         path: SourcePath::from("a.md"),

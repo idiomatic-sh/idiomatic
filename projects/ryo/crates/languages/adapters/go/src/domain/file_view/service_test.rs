@@ -63,13 +63,13 @@ where
     use crate::domain::language::types::GoFileKind;
     use ryo_language::{FileId, FileTrees as _, TreeWrite as _};
 
-    let mut table = ryo_language::FileTreeFactory::new(storage.clone()).empty();
-    let mut writer = ryo_language::writer(&mut table, 3.into());
+    let mut table = ryo_language::testing::trees::factory::new(storage.clone()).empty();
+    let writer = ryo_language::TreeRead::writer(&mut table, 3.into());
     writer.enter_node(1.into(), 0.into(), 0_u32.into());
     writer.token(2.into(), 0.into(), 3_u32.into(), 5_u32.into());
     writer.leave_node(5_u32.into());
     let tree = WalkedTree {
-        table: ryo_language::finished(&mut writer),
+        table: ryo_language::TreeRead::finished(writer).as_ref(),
         source: b"a\r\nbc".as_slice().into(),
         file: FileId::from(7_u32),
     };

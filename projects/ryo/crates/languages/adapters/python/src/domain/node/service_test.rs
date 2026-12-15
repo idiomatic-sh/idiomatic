@@ -108,7 +108,13 @@ fn check(service: &impl NodeServicePort) {
         source,
         ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
     );
-    let fixture = SyntaxFixture::new(source, parsed.syntax());
+    let fixture = SyntaxFixture::new(
+        source,
+        parsed.syntax(),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+            crate::fixtures::contract::QuietKit,
+        )),
+    );
     let file = fixture.file();
     let [module, assignment, target, value] = file.nodes else {
         panic!("an assignment with two names")

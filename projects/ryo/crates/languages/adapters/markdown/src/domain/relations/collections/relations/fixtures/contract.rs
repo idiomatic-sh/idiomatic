@@ -85,7 +85,7 @@ impl Source {
                 assert_eq!(id, ryo_language::FileId::from(0_u32));
                 Cell::File(self.path.to_owned())
             }
-            Value::Span(ryo_language::NO_SPAN) => panic!("unexpected unlocated span"),
+            Value::Span(ryo_language::ByteSpan::NO_SPAN) => panic!("unexpected unlocated span"),
             Value::Span(span) => Cell::Span(self.point(span.start), self.point(span.end)),
             Value::Number(number) => Cell::Number(i64::from(number)),
             Value::Flag(flag) => Cell::Flag(flag == Flag::Raised),

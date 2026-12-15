@@ -121,7 +121,7 @@ fn subject(asked: Input) -> &'static str {
 
 fn check(service: &impl StringAnnotationsServicePort) {
     use crate::outbound::syntax::fixtures::model_view::{IndexedModel, ModelFixture, module};
-    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(
+    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(
         crate::fixtures::contract::QuietKit,
     ));
     let parsed = module("import typing\nx: 'T'\n", fixture.settings);

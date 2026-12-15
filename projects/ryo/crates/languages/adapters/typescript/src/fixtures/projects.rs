@@ -70,7 +70,7 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
     };
     let walk = linked.walk();
     let mut reader = walk.open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+
     let mut symbols = Symbols::default();
     let mut notes = Bytes::default();
     let request = VisitRequest {
@@ -84,7 +84,7 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
         notes: NoteRequest::Wanted,
         words: WordRequest::Unwanted,
     };
-    let _visited = reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
+    let _visited = reader.visit(request, &mut symbols, &mut |file, _symbols| {
         notes = file.notes.clone();
     });
     notes

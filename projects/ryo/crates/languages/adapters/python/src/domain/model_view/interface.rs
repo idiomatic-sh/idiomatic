@@ -43,5 +43,7 @@ pub(crate) trait ParsedModuleServicePort<I: ryo_language::Instruments>:
     /// Borrow the finished tree and its model while the reader owns the parse.
     fn parsed<'r, Tree>(
         reader: &'r mut Self::Reader<'_, Tree>,
-    ) -> Result<super::types::ParsedModule<'r>, ryo_language::WalkError> where Tree: ryo_language::TreeRead;
+    ) -> Result<super::types::ParsedModule<'r>, ryo_language::WalkError>
+    where
+        Tree: ryo_language::TreeRead;
 }

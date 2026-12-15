@@ -43,7 +43,7 @@ fn subject(input: Input) -> Value {
     use crate::fixtures::reading::{position, tree_of, walked};
     let source = input.as_bytes();
     let table = tree_of(source);
-    let tree = walked(&table, source);
+    let tree = walked(table.as_ref(), source);
     let function = position(&tree, Kind::Node(Node::FuncDecl), 0);
     let declaration = definitions(SelfOwned)
         .function_declaration(&tree, function)

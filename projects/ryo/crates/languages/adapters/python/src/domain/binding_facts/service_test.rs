@@ -93,7 +93,7 @@ fn subject(ask: Input) -> &'static str {
 
 /// Check the second definition, its predecessor and the read following both assignments.
 fn check(service: &impl BindingFactsServicePort) {
-    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
     let parsed = module(REBIND, fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, ryo_language::FileId::from(0));

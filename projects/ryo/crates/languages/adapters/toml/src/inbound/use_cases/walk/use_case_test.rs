@@ -167,17 +167,16 @@ where
         fields: FieldRequest::Wanted,
     };
     let mut scratch = TomlScratch::default();
-    let mut file_tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
-    let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
+    let mut file_tree = ryo_language::FileTrees::empty(
+        &ryo_language::testing::trees::factory::new(crate::fixtures::contract::QuietKit),
+    );
+    let tree = ryo_language::TreeRead::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
         unknown,
         unsupported: Flag::Lowered,
     };
-    ryo_language::walk::factory::new(instance, &mut tree, &mut scratch, &mut visitor)
-        .walk(request)?;
+    ryo_language::walk::factory::new(instance, tree, &mut scratch, &mut visitor).walk(request)?;
     if visitor.unsupported == Flag::Raised {
         Ok("unsupported")
     } else {
@@ -201,7 +200,9 @@ fn classify_fill(summary: &FillSummary) -> &'static str {
 fn probe_error_closes_span() -> &'static str {
     let kit = CountingKit::default();
     let bad = failing_walk_with(kit.clone());
-    let result = FillProbe::new(&bad, kit.clone()).fill(
+    let storage=CountingKit::default();
+    let result = FillProbe::new(&bad, storage.clone(),ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(storage.clone())))
+    .fill(
         SourcePath::from("Cargo.toml"),
         ByteSlice::from(b"a = 1\n".as_slice()),
         Relation::Entry,
@@ -209,7 +210,7 @@ fn probe_error_closes_span() -> &'static str {
     );
     let enters = kit.enters.load(Ordering::Relaxed);
     let leaves = kit.leaves.load(Ordering::Relaxed);
-    if matches!(result, Err(WalkError::Library)) && enters == 1 && leaves == 1 {
+    if matches!(result, Err(WalkError::Library)) && enters == 1 && leaves == 1 && storage.enters.load(Ordering::Relaxed)==1 && storage.leaves.load(Ordering::Relaxed)==1 {
         "balanced"
     } else {
         "unbalanced"
@@ -277,7 +278,14 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(label)
         }
         Given::DemandColumns => {
-            let summary = FillProbe::new(&instance, crate::fixtures::contract::QuietKit).fill(
+            let summary = FillProbe::new(
+                &instance,
+                crate::fixtures::contract::QuietKit,
+                ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+                    crate::fixtures::contract::QuietKit,
+                )),
+            )
+            .fill(
                 SourcePath::from("sample.toml"),
                 ByteSlice::from(b"alpha = 1\n".as_slice()),
                 Relation::Entry,
@@ -286,7 +294,14 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(classify_fill(&summary))
         }
         Given::DemandExists => {
-            let summary = FillProbe::new(&instance, crate::fixtures::contract::QuietKit).fill(
+            let summary = FillProbe::new(
+                &instance,
+                crate::fixtures::contract::QuietKit,
+                ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+                    crate::fixtures::contract::QuietKit,
+                )),
+            )
+            .fill(
                 SourcePath::from("sample.toml"),
                 ByteSlice::from(b"alpha = 1\n".as_slice()),
                 Relation::Entry,
@@ -304,8 +319,8 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::WalkDeclinesOther => {
             let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
             let mut reader = linked.walk().open();
-            let (mut tree, mut symbols) = (
-                ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+            let (_tree, mut symbols) = (
+                ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
                     crate::fixtures::contract::QuietKit,
                 )),
                 ryo_language::Symbols::default(),
@@ -322,7 +337,6 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                     notes: NoteRequest::Unwanted,
                     words: ryo_language::WordRequest::Unwanted,
                 },
-                &mut tree,
                 &mut symbols,
                 &mut |_, _| {},
             )?;
@@ -331,7 +345,14 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::LibraryError => {
             let bad = failing_walk();
             drop(
-                FillProbe::new(&bad, crate::fixtures::contract::QuietKit).fill(
+                FillProbe::new(
+                    &bad,
+                    crate::fixtures::contract::QuietKit,
+                    ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+                        crate::fixtures::contract::QuietKit,
+                    )),
+                )
+                .fill(
                     SourcePath::from("Cargo.toml"),
                     ByteSlice::from(b"a = 1\n".as_slice()),
                     Relation::Entry,

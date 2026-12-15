@@ -10,9 +10,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, Offset, Position, TreeWrite as _, finished, writer,
-};
+use ryo_language::{ByteSlice, Count, FieldCode, FileId, Offset, Position, TreeWrite as _};
 
 /// Source spelling of a JSON value.
 type Input = &'static str;
@@ -48,12 +46,12 @@ struct Opened<'a> {
     decodings: &'a Decodings,
 }
 
-impl<I: ryo_language::Instruments> PartialEq<Opened<'_>> for JsonFile<'_, I> {
+impl PartialEq<Opened<'_>> for JsonFile<'_> {
     fn eq(&self, other: &Opened<'_>) -> bool {
-        use ryo_language::TreeRead as _;
         self.syntax.file == other.file
             && <&[u8]>::from(self.syntax.text) == other.source
-            && usize::from(self.syntax.table.element_count()) == other.count
+            && usize::from(ryo_language::FileSummary::from(self.syntax.table).elements)
+                == other.count
             && self.modelled == other.modelled
             && self.model.places == other.places
             && self.syntax.decodings == other.decodings
@@ -61,16 +59,17 @@ impl<I: ryo_language::Instruments> PartialEq<Opened<'_>> for JsonFile<'_, I> {
 }
 
 /// Check the open view, decoded text and relation cells with independent source bytes.
-fn check<I>(service: &impl FileViewServicePort<I>, storage: I)
+fn check<I>(service: &impl FileViewServicePort<Instruments = I>, storage: I)
 where
     I: ryo_language::Instruments + std::fmt::Debug,
 {
     let raw = r#""a\nb""#;
     let decoded_text = "a\nb";
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(storage.clone()));
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+        storage.clone(),
+    ));
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
-    let mut sink = writer(&mut tree, Count::from(19_usize));
+    let sink = ryo_language::TreeRead::writer(&mut tree, Count::from(19_usize));
     sink.enter_node(
         ryo_language::KindBits::from(Kind::Node(Node::JsonText)),
         FieldCode::from(0_u16),
@@ -108,7 +107,7 @@ where
     };
     assert_eq!(
         crate::fixtures::reading::file_reader(service, &mut scratch)
-            .open(finished(&mut sink), &request),
+            .open(ryo_language::TreeRead::finished(sink).as_ref(), &request),
         Opened {
             source: raw.as_bytes(),
             file: FileId::from(2_u32),
@@ -119,7 +118,7 @@ where
         }
     );
     let syntax = &JsonSyntax {
-        table: &tree,
+        table: tree.as_ref(),
         text: request.source,
         file: request.file,
         decodings: &scratch.parser.decodings,
@@ -162,12 +161,18 @@ fn subject(raw: Input) -> Value {
     let service = super::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService),
+        crate::domain::syntax::factory::new(
+            QuietKit,
+            ryo_language::CellsService,
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+                .clone(),
+        ),
     );
     let mut scratch = JsonScratch::default();
     let source = raw.as_bytes();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut sink = writer(&mut tree, Count::from(19_usize));
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let sink = ryo_language::TreeRead::writer(&mut tree, Count::from(19_usize));
     let request = ryo_language::WalkRequest {
         source: ByteSlice::from(source),
         file: FileId::from(0_u32),
@@ -176,12 +181,12 @@ fn subject(raw: Input) -> Value {
     };
     crate::outbound::syntax::fixtures::contract::read(
         &crate::factory::build_syntax(QuietKit, service.clone()),
-        &mut sink,
+        &mut *sink,
         &request,
         &mut scratch,
     );
     let file = crate::fixtures::reading::file_reader(&service, &mut scratch)
-        .open(finished(&mut sink), &request);
+        .open(ryo_language::TreeRead::finished(sink).as_ref(), &request);
     service
         .decoded(&file.syntax, Position::from(1_u32))
         .map(|text| std::borrow::Cow::Owned(text.0.to_owned()))
@@ -194,7 +199,14 @@ fn succeeds() {
         &super::factory::new(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
-            crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService),
+            crate::domain::syntax::factory::new(
+                QuietKit,
+                ryo_language::CellsService,
+                ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                    QuietKit,
+                ))
+                .clone(),
+            ),
         ),
         QuietKit,
     );
@@ -211,7 +223,14 @@ fn measured_open() {
                 &super::factory::new(
                     point.worker(),
                     ryo_language::testing::dictionaries::factory::new(point.worker()),
-                    crate::domain::syntax::factory::new(point.worker(), ryo_language::CellsService),
+                    crate::domain::syntax::factory::new(
+                        point.worker(),
+                        ryo_language::CellsService,
+                        ryo_language::FileTrees::lookup(
+                            &ryo_language::testing::trees::factory::new(point.worker()),
+                        )
+                        .clone(),
+                    ),
                 ),
                 point.storage(),
             );

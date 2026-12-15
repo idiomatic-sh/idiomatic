@@ -1,4 +1,5 @@
 //! Shared typed expectation and cell-decoding helpers for Python conformance tests.
+use ryo_language::Instruments;
 
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
@@ -9,10 +10,10 @@ use ryo_python::settings::Settings;
 
 include!("../../src/fixtures/reading.rs");
 
-/// Borrowed context for projecting the four native tree relations from `FileTree`.
-pub(crate) struct TreeView<'a, I> {
+/// Borrowed context for projecting the four native tree relations from `FileColumns`.
+pub(crate) struct TreeView<'a> {
     /// Finished file tree.
-    pub(crate) tree: &'a FileTree<I>,
+    pub(crate) tree: &'a FileColumns,
     /// Numbered token words slice.
     pub(crate) words: &'a [Symbol],
     /// Symbol arena holding numbered token spellings.
@@ -29,7 +30,7 @@ pub(crate) struct TreeView<'a, I> {
     pub(crate) dfs_map: &'a [u32],
 }
 
-/// Native tree relation kind for direct projection from `FileTree`.
+/// Native tree relation kind for direct projection from `FileColumns`.
 #[derive(Clone, Copy)]
 pub(crate) enum TreeRelation {
     /// Own syntax tree nodes/tokens.
@@ -44,14 +45,13 @@ pub(crate) enum TreeRelation {
 
 /// Projects one of the four native tree relations into decoded `Cell` rows.
 #[must_use = "projects tree relation rows"]
-pub(crate) fn project_tree_relation(
-    relation: TreeRelation,
-    view: &TreeView<'_, impl Instruments>,
-) -> Vec<Vec<Cell>> {
-    let total = usize::from(view.tree.element_count());
-    let own = usize::try_from(u32::from(view.tree.own_end()))
-        .unwrap_or(total)
-        .min(total);
+pub(crate) fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec<Cell>> {
+    let total = usize::from(ryo_language::FileSummary::from(view.tree).elements);
+    let own = usize::try_from(u32::from(
+        ryo_language::FileSummary::from(view.tree).own_end,
+    ))
+    .unwrap_or(total)
+    .min(total);
     let (limit, is_tree) = match relation {
         TreeRelation::SyntaxTree => (own, true),
         TreeRelation::SyntaxChild => (own, false),
@@ -62,7 +62,9 @@ pub(crate) fn project_tree_relation(
     if is_tree {
         for raw in 0..limit {
             let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-            let kind_idx = usize::from(u16::from(view.tree.kind_of(pos)));
+            let kind_idx = usize::from(u16::from(
+                ryo_language::Element::from((view.tree, pos)).kind,
+            ));
             let kind_text = view
                 .kinds
                 .get(kind_idx)
@@ -77,7 +79,7 @@ pub(crate) fn project_tree_relation(
                     SymbolText::NoBytes | SymbolText::NotUtf8 => String::new(),
                 }
             };
-            let span = view.tree.span_of(pos);
+            let span = ryo_language::Element::from((view.tree, pos)).span;
             let id = view.dfs_map.get(raw).copied().unwrap_or_default();
             rows.push(vec![
                 Cell::Node(id),
@@ -93,7 +95,7 @@ pub(crate) fn project_tree_relation(
     } else {
         for raw in 0..limit {
             let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-            let parent = view.tree.parent_of(pos);
+            let parent = ryo_language::Element::from((view.tree, pos)).parent;
             if parent == pos {
                 continue;
             }
@@ -103,8 +105,12 @@ pub(crate) fn project_tree_relation(
             }
             let parent_id = view.dfs_map.get(parent_raw).copied().unwrap_or_default();
             let child_id = view.dfs_map.get(raw).copied().unwrap_or_default();
-            let ordinal = Integer::from(i64::from(u32::from(view.tree.ordinal_of(pos))));
-            let field_idx = usize::from(u16::from(view.tree.field_of(pos)));
+            let ordinal = Integer::from(i64::from(u32::from(
+                ryo_language::Element::from((view.tree, pos)).ordinal,
+            )));
+            let field_idx = usize::from(u16::from(
+                ryo_language::Element::from((view.tree, pos)).field,
+            ));
             let field_text = view
                 .fields
                 .get(field_idx)
@@ -123,7 +129,7 @@ pub(crate) fn project_tree_relation(
 }
 
 /// Build the provider with the same instrumentation for files and dictionaries.
-pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection<I>, ryo_language::FixedNamesError>
+pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection, ryo_language::FixedNamesError>
 where
     I: Instruments,
 {
@@ -134,7 +140,7 @@ where
 pub(crate) fn configured_provider<I>(
     kit: I,
     settings: Settings,
-) -> Result<LanguageConnection<I>, ryo_language::FixedNamesError>
+) -> Result<LanguageConnection, ryo_language::FixedNamesError>
 where
     I: Instruments,
 {
@@ -144,10 +150,13 @@ where
     };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
     ryo_python::factory::new(
-        kit,
+        kit.clone(),
         dependencies,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(SymbolTableService),
+        &mut ryo_language::OrdinaryRegistration(
+            SymbolTableService,
+            ryo_language::testing::trees::factory::new(kit),
+        ),
         settings,
     )
 }

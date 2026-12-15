@@ -137,7 +137,7 @@ fn subject((source, visibility): Input) -> Value {
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let mut flow = FlowModel::default();
     viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
+        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
         source,
         FileId::from(0),
         &mut |view| {

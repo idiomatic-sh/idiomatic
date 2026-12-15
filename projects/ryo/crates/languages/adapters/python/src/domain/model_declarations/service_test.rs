@@ -63,7 +63,7 @@ fn subject((source, name): Input) -> Value {
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let mut answer = None;
     viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
+        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
         source,
         FileId::from(0),
         &mut |view| {
@@ -130,7 +130,7 @@ fn bound_in((source, name): Input) -> Where {
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let mut answer = "";
     viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
+        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
         source,
         FileId::from(0),
         &mut |view| {
@@ -166,7 +166,7 @@ fn bound_in((source, name): Input) -> Where {
 /// Exercise the production port against a parsed module with known bindings.
 fn check(service: &impl ModelDeclarationsServicePort) {
     use crate::outbound::syntax::fixtures::model_view::{IndexedModel, module};
-    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
     let parsed = module("def f():\n    global x\n    x = 1\n", fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, FileId::from(0));

@@ -4,7 +4,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kinds;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
-use ryo_language::{ElementForm, FileTree, Position, TreeRead as _, count_from_le_bytes, finished};
+use ryo_language::{ElementForm, Position, TreeRead as _};
 
 /// What a row of the contract is given: go text.
 type Input = &'static str;
@@ -31,16 +31,22 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Whether `tree` is a well-formed tree: non-empty, root self-parented, every element's parent valid,
 /// and every node's subtree inside its parent's.
-fn well_formed(tree: &FileTree<QuietKit>) -> bool {
-    let element_count = u32::try_from(usize::from(tree.element_count())).unwrap_or(0);
-    let node_count = u32::try_from(usize::from(tree.node_count())).unwrap_or(0);
+fn well_formed(tree: &impl ryo_language::TreeRead) -> bool {
+    let element_count = u32::try_from(usize::from(
+        ryo_language::FileSummary::from(tree.as_ref()).elements,
+    ))
+    .unwrap_or(0);
+    let node_count = u32::try_from(usize::from(
+        ryo_language::FileSummary::from(tree.as_ref()).nodes,
+    ))
+    .unwrap_or(0);
     if element_count == 0 {
         return false;
     }
     (0..element_count).all(|idx| {
         let position = Position::from(idx);
-        let parent = tree.parent_of(position);
-        let end = u32::from(tree.subtree_end_of(position));
+        let parent = ryo_language::Element::from((tree.as_ref(), position)).parent;
+        let end = u32::from(ryo_language::Element::from((tree.as_ref(), position)).subtree_end);
         if idx == 0 {
             return parent == position && end <= node_count;
         }
@@ -52,7 +58,10 @@ fn well_formed(tree: &FileTree<QuietKit>) -> bool {
             ElementForm::Node => {
                 parent_idx < idx
                     && end <= node_count
-                    && end <= u32::from(tree.subtree_end_of(parent))
+                    && end
+                        <= u32::from(
+                            ryo_language::Element::from((tree.as_ref(), parent)).subtree_end,
+                        )
             }
             ElementForm::Token => true,
         }
@@ -73,31 +82,36 @@ pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit>) {
 }
 
 /// The file tree the adapter writes for one source.
-pub(crate) fn tree_of(
-    adapter: &impl SyntaxOutboundPort<QuietKit>,
-    source: &[u8],
-) -> FileTree<QuietKit> {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+pub(crate) fn tree_of<S>(adapter: &S, source: &[u8]) -> impl ryo_language::TreeRead + use<S>
+where
+    S: SyntaxOutboundPort<QuietKit>,
+{
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     read(adapter, &mut tree, &mut Default::default(), source);
     tree
 }
 
 /// Bind the selected parser to the same buffers as the production walk.
-fn read<S>(adapter: &S, tree: &mut FileTree<QuietKit>, scratch: &mut S::Scratch, source: &[u8])
-where
+fn read<S>(
+    adapter: &S,
+    tree: &mut impl ryo_language::TreeRead,
+    scratch: &mut S::Scratch,
+    source: &[u8],
+) where
     S: SyntaxOutboundPort<QuietKit>,
 {
-    let mut writer = ryo_language::writer(tree, count_from_le_bytes(kinds().count().to_le_bytes()));
+    let writer = ryo_language::TreeRead::writer(tree, ryo_language::Count(kinds().count()));
     let request = ryo_language::WalkRequest {
         path: ryo_language::SourcePath::from("package.go"),
         file: ryo_language::FileId::from(0_u32),
         source: ryo_language::ByteSlice::from(source),
         fields: ryo_language::FieldRequest::Wanted,
     };
-    S::Reader::from((adapter, &mut writer, scratch))
+    S::Reader::from((adapter, &mut *writer, scratch))
         .read(&request)
         .expect("recoverable Go errors produce diagnostics");
-    let _built = finished(&mut writer);
+    let _built = ryo_language::TreeRead::finished(writer).as_ref();
 }
 
 /// Read a package, an unreadable file and another package with one worker.
@@ -111,7 +125,8 @@ fn check_reuse(adapter: &impl SyntaxOutboundPort<QuietKit>) {
     use crate::domain::syntax::types::Kind;
     use crate::domain::tokens::types::Token;
     use ryo_language::TreeText as _;
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut scratch = Default::default();
     let package = [
         (Kind::Node(Node::File), 0, 0, 10),
@@ -140,7 +155,10 @@ fn check_reuse(adapter: &impl SyntaxOutboundPort<QuietKit>) {
                 .collect::<Vec<_>>(),
             diagnostics
         );
-        assert_eq!(usize::from(tree.element_count()), elements.len());
+        assert_eq!(
+            usize::from(ryo_language::FileSummary::from(tree.as_ref()).elements),
+            elements.len()
+        );
         for (index, &(kind, parent, start, end)) in elements.iter().enumerate() {
             let at = Position::from(u32::try_from(index).expect("small tree"));
             assert_eq!(kind_of(tree.kind_of(at)), kind);

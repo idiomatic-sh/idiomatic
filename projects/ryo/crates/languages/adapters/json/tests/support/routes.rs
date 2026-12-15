@@ -9,9 +9,9 @@ use super::contract::{
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     AbsenceCause, ByteSlice, Catalog as _, CatalogService, Coverage, Expansions, FactAnswer,
-    FieldRequest, FileId, FileTree, Integer, LanguageConnection, LanguageNaming, NO_SYMBOL,
+    FieldRequest, FileColumns, FileId, Integer, LanguageConnection, LanguageNaming, NO_SYMBOL,
     NameText, NoteRequest, Position, Recognition, Relation, SourcePath, Symbol, SymbolTable as _,
-    SymbolTableService, SymbolText, Symbols, TreeRead as _, VisitRequest, WalkRequest, WordRequest,
+    SymbolTableService, SymbolText, Symbols, VisitRequest, WalkRequest, WordRequest,
 };
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -81,22 +81,22 @@ fn render_row(row: &[Cell]) -> String {
 }
 
 /// Returns the `(start, end, kind)` key of `position` in `tree`.
-fn node_key(tree: &FileTree<QuietKit>, pos: u32) -> (u32, u32, u16) {
+fn node_key(tree: &FileColumns, pos: u32) -> (u32, u32, u16) {
     let idx = usize::try_from(pos).unwrap_or(usize::MAX);
-    if idx >= usize::from(tree.element_count()) {
+    if idx >= usize::from(ryo_language::FileSummary::from(tree).elements) {
         return (u32::MAX, u32::MAX, u16::MAX);
     }
     let at = Position::from(pos);
-    let span = tree.span_of(at);
+    let span = ryo_language::Element::from((tree, at)).span;
     (
         u32::from(span.start),
         u32::from(span.end),
-        u16::from(tree.kind_of(at)),
+        u16::from(ryo_language::Element::from((tree, at)).kind),
     )
 }
 
 /// Replaces `Cell::Node(pos)` cells with hashed `(start, end, kind)` ids.
-fn canonicalize_rows(tree: &FileTree<QuietKit>, rows: Vec<Vec<Cell>>) -> Vec<String> {
+fn canonicalize_rows(tree: &FileColumns, rows: Vec<Vec<Cell>>) -> Vec<String> {
     rows.into_iter()
         .map(|row| {
             let mapped: Vec<Cell> = row
@@ -250,7 +250,7 @@ struct AdapterView<'a> {
     /// Sample path relative to `tests/fixtures/`.
     sample_rel: &'a str,
     /// Finished syntax tree.
-    tree: &'a FileTree<QuietKit>,
+    tree: &'a FileColumns,
     /// Numbered token words slice.
     words: &'a [Symbol],
     /// Symbol arena for token spellings.
@@ -265,10 +265,12 @@ struct AdapterView<'a> {
 
 /// Checks `SyntaxTree`, `SyntaxChild`, `SemanticSyntax`, `SemanticChild`, and `words` digests.
 fn check_adapter_digests(view: &AdapterView<'_>, entries: &[(String, usize, String)]) {
-    let total = usize::from(view.tree.element_count());
-    let own = usize::try_from(u32::from(view.tree.own_end()))
-        .unwrap_or(total)
-        .min(total);
+    let total = usize::from(ryo_language::FileSummary::from(view.tree).elements);
+    let own = usize::try_from(u32::from(
+        ryo_language::FileSummary::from(view.tree).own_end,
+    ))
+    .unwrap_or(total)
+    .min(total);
     for (label, want_count, want_hex) in entries {
         if label == "words" {
             let mut spelled = Vec::new();
@@ -327,7 +329,9 @@ fn render_tree_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
         let id = key_hash(node_key(view.tree, u32::from(pos)));
         let kind_text = view
             .kinds
-            .get(usize::from(u16::from(view.tree.kind_of(pos))))
+            .get(usize::from(u16::from(
+                ryo_language::Element::from((view.tree, pos)).kind,
+            )))
             .map_or("", |name| <&str>::from(*name))
             .to_owned();
         let sym = view.words.get(raw).copied().unwrap_or(NO_SYMBOL);
@@ -339,7 +343,7 @@ fn render_tree_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
                 SymbolText::NoBytes | SymbolText::NotUtf8 => String::new(),
             }
         };
-        let span = view.tree.span_of(pos);
+        let span = ryo_language::Element::from((view.tree, pos)).span;
         rendered.push(render_row(&[
             Cell::Node(id),
             Cell::Name(kind_text),
@@ -359,7 +363,7 @@ fn render_child_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
     let mut rendered = Vec::with_capacity(limit);
     for raw in 0..limit {
         let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-        let parent = view.tree.parent_of(pos);
+        let parent = ryo_language::Element::from((view.tree, pos)).parent;
         if parent == pos {
             continue;
         }
@@ -369,10 +373,14 @@ fn render_child_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
         }
         let parent_id = key_hash(node_key(view.tree, u32::from(parent)));
         let child_id = key_hash(node_key(view.tree, u32::from(pos)));
-        let ordinal = Integer::from(i64::from(u32::from(view.tree.ordinal_of(pos))));
+        let ordinal = Integer::from(i64::from(u32::from(
+            ryo_language::Element::from((view.tree, pos)).ordinal,
+        )));
         let field_text = view
             .fields
-            .get(usize::from(u16::from(view.tree.field_of(pos))))
+            .get(usize::from(u16::from(
+                ryo_language::Element::from((view.tree, pos)).field,
+            )))
             .map_or("none", |name| <&str>::from(*name))
             .to_owned();
         rendered.push(render_row(&[
@@ -388,7 +396,7 @@ fn render_child_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
 
 /// Checks one sample's catalog relation digests against `rel_entries`.
 fn check_sample_relations(
-    file: &mut ryo_language::NumberedFile<'_, QuietKit>,
+    file: &mut ryo_language::NumberedFile<'_>,
     walk_req: WalkRequest<'_>,
     unknowns: &[ryo_language::UnknownName],
     rel_entries: &[DigestEntry],
@@ -446,7 +454,7 @@ struct SampleCounts {
 
 /// Verifies every line of `tests/frozen/rows.digests`, `completeness.tsv`, and `adapter.digests`.
 fn check_frozen_samples(
-    linked: &LanguageConnection<QuietKit>,
+    linked: &LanguageConnection,
     fixtures_root: &Path,
     frozen_root: &Path,
 ) -> Result<(), String> {
@@ -455,7 +463,7 @@ fn check_frozen_samples(
     let vocabulary = walk.vocabulary();
     let unknowns = walk.unknown_reasons();
     let mut reader = walk.open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+
     let mut symbols = Symbols::default();
     let mut counts = SampleCounts::default();
     let mut seen_spelled = BTreeSet::new();
@@ -484,7 +492,7 @@ fn check_frozen_samples(
             words: WordRequest::Wanted,
         };
         reader
-            .visit(visit, &mut tree, &mut symbols, &mut |mut file, syms| {
+            .visit(visit, &mut symbols, &mut |mut file, syms| {
                 let got_syntax = format!("{:?}", file.completeness.syntax);
                 let got_lexical = format!("{:?}", file.completeness.lexical);
                 assert_eq!(
@@ -550,7 +558,7 @@ struct MetadataCoverageCounts {
 
 /// Checks one `relation` line from `tests/frozen/metadata.tsv` and updates `counts`.
 fn check_metadata_relation(
-    linked: &LanguageConnection<QuietKit>,
+    linked: &LanguageConnection,
     parts: &[&str],
     line: &str,
     counts: &mut MetadataCoverageCounts,
@@ -615,10 +623,7 @@ fn check_metadata_relation(
 
 /// Checks `tests/frozen/metadata.tsv` (skips, configuration, capabilities, unknown reasons,
 /// relation coverage/expansions, and sample recognition).
-fn check_frozen_metadata(
-    linked: &LanguageConnection<QuietKit>,
-    frozen_root: &Path,
-) -> Result<(), String> {
+fn check_frozen_metadata(linked: &LanguageConnection, frozen_root: &Path) -> Result<(), String> {
     let walk = linked.walk();
     let meta_path = frozen_root.join("metadata.tsv");
     let text =

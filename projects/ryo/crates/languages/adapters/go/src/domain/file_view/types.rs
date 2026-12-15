@@ -18,8 +18,7 @@ pub(crate) struct GoFillScratch {
 }
 
 /// A walked file's syntax: its finished file tree in place, and its bytes.
-#[derive(Debug)]
-#[derive(Clone,Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct WalkedTree<'f> {
     /// The file tree, finished.
     pub(crate) table: &'f FileColumns,
@@ -28,7 +27,6 @@ pub(crate) struct WalkedTree<'f> {
     /// The number the run gave the file.
     pub(crate) file: FileId,
 }
-
 
 /// One walked file as the fillers read it: its syntax in place and its reusable fill buffers.
 #[derive(Debug)]

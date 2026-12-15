@@ -15,10 +15,7 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::notes::adapters::postcard;
 use crate::outbound::notes::interface::NotesOutboundPort as _;
 use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{
-    ByteSlice, Count, FileId, Instruments, Offset, Position, WalkFactoryServicePort as _, finished,
-    writer,
-};
+use ryo_language::{ByteSlice, Count, FileId, Offset, Position, WalkFactoryServicePort as _};
 
 type Input = &'static str;
 type Value = usize;
@@ -42,10 +39,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Only the complete import has a decodable path and original spelling.
 fn check(service: &impl FactNotesServicePort) {
     let source = br#""f\x6dt" 0"#;
-    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut builder = writer(&mut table, Count::from(kinds().count()));
+    let mut table =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = ryo_language::TreeRead::writer(&mut table, Count::from(kinds().count()));
     let mut out = GoTreeWriter {
-        builder: &mut builder,
+        builder: &mut *builder,
     };
     out.enter(Kind::Node(Node::ImportSpec), Offset::from(0_u32));
     out.enter(Kind::Node(Node::BasicLit), Offset::from(0_u32));
@@ -62,7 +60,7 @@ fn check(service: &impl FactNotesServicePort) {
     out.enter(Kind::Node(Node::BasicLit), Offset::from(9_u32));
     out.leave(Offset::from(10_u32));
     out.leave(Offset::from(10_u32));
-    let built = finished(&mut builder);
+    let built = ryo_language::TreeRead::finished(builder).as_ref();
     let tree = WalkedTree {
         table: built,
         source: ByteSlice::from(source.as_slice()),
@@ -84,11 +82,7 @@ fn check(service: &impl FactNotesServicePort) {
 struct MissingToken;
 
 impl StringTokenServicePort for MissingToken {
-    fn string_token(
-        &self,
-        _tree: &WalkedTree<'_, impl Instruments>,
-        _at: Position,
-    ) -> Option<Position> {
+    fn string_token(&self, _tree: &WalkedTree<'_>, _at: Position) -> Option<Position> {
         None
     }
 }

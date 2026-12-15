@@ -95,7 +95,7 @@ fn check(service: &impl InlineProseServicePort<QuietKit>) {
     let source = b"# Hello `world`\n";
     let (tree, decodings) = crate::fixtures::contracts::parse(QuietKit, source);
     let syntax = MarkdownSyntax {
-        table: &tree,
+        table: tree.as_ref(),
         text: ByteSlice::from(source.as_slice()),
         file: FileId::from(0_u32),
         path: SourcePath::from("a.md"),

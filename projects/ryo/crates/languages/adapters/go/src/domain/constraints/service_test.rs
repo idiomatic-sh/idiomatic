@@ -13,7 +13,7 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading::{position, tree_of, walked};
 use ryo_language::NameText;
-use ryo_language::{Count, Offset, finished, writer};
+use ryo_language::{Count, Offset};
 
 type Input = (&'static [u8], usize);
 type Value = Constraint;
@@ -73,7 +73,7 @@ fn check(service: &impl ConstraintsServicePort) {
     let source =
         b"//go:build linux && arm64\n// +build linux,arm64\n\npackage p\n//go:build ignored\n";
     let table = tree_of(source);
-    let tree = walked(&table, source);
+    let tree = walked(table.as_ref(), source);
     let comment = |index| position(&tree, Kind::Token(Token::Comment), index);
     let seeded = crate::fixtures::reading::seeded([
         "go:build",
@@ -123,17 +123,18 @@ fn check(service: &impl ConstraintsServicePort) {
     // The current parser stops before an invalid byte. Supply the full comment span to
     // exercise the service contract when a syntax reader retains those bytes.
     let bytes = b"//go:build linux\xff\n";
-    let mut parsed = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut builder = writer(&mut parsed, Count::from(kinds().count()));
+    let mut parsed =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = ryo_language::TreeRead::writer(&mut parsed, Count::from(kinds().count()));
     let mut out = GoTreeWriter {
-        builder: &mut builder,
+        builder: &mut *builder,
     };
     let start = Offset::from(0_u32);
     let end = Offset::from(17_u32);
     out.enter(Kind::Node(Node::File), start);
     out.token(Kind::Token(Token::Comment), start, end, None);
     out.leave(Offset::from(18_u32));
-    let invalid = walked(finished(&mut builder), bytes);
+    let invalid = walked(ryo_language::TreeRead::finished(builder).as_ref(), bytes);
     let at = position(&invalid, Kind::Token(Token::Comment), 0);
     assert_eq!(service.constraint_at(&invalid, at), Constraint::GoBuild);
     let undecodable = ryo_language::DirectiveRow {

@@ -40,10 +40,8 @@ struct FirstLinkVisitor<'a, W> {
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
     for FirstLinkVisitor<'_, W>
 {
-    fn visit<'file>(
-        &mut self,
-        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-    ) where
+    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
@@ -65,7 +63,7 @@ where
     W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let (mut table, mut scratch) = (
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
         W::Scratch::default(),
     );
     let mut words = match walk_words(walk) {
@@ -146,10 +144,8 @@ struct AllRelationsVisitor<'a, W> {
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
     for AllRelationsVisitor<'_, W>
 {
-    fn visit<'file>(
-        &mut self,
-        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-    ) where
+    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
@@ -165,7 +161,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
 pub(in super::super) fn declared() -> Result<String, WalkError> {
     let walk = python_walk();
     let (mut table, mut scratch) = (
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
         PythonWalkScratch::default(),
     );
     let mut words = match walk_words(&walk) {

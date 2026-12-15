@@ -75,8 +75,7 @@ pub(crate) struct DefinitionRecord {
 }
 
 /// A walked file's syntax: its file tree in place, its bytes, its file id, its path, and decoded token texts.
-#[derive(Debug)]
-#[derive(Clone,Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct MarkdownSyntax<'f> {
     /// The finished file tree.
     pub(crate) table: &'f FileColumns,
@@ -89,7 +88,6 @@ pub(crate) struct MarkdownSyntax<'f> {
     /// What the library decoded of the file's tokens.
     pub(crate) decodings: &'f Decodings,
 }
-
 
 /// One walked file as the fillers read it: its syntax in place, its sections worked out on demand,
 /// and reusable per-worker row, target-resolution, and line-start buffers.

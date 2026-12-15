@@ -174,13 +174,11 @@ impl NodeServicePort for NodeService {
     ) -> impl Iterator<Item = Numbered<'f>> + use<'f> {
         let syntax = *file;
         let reader = *self;
-        syntax.table[kind_bits(kind)]
-            .iter()
-            .filter_map(move |&id| {
-                reader
-                    .semantic_node(&syntax, id)
-                    .map(|node| Numbered { id, node })
-            })
+        syntax.table[kind_bits(kind)].iter().filter_map(move |&id| {
+            reader
+                .semantic_node(&syntax, id)
+                .map(|node| Numbered { id, node })
+        })
     }
 
     fn span_at(&self, file: &SyntaxFile<'_>, id: Position) -> ByteSpan {

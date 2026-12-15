@@ -46,7 +46,13 @@ fn check(service: &impl NodeCategoriesServicePort) {
         source,
         ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
     );
-    let fixture = SyntaxFixture::new(source, parsed.syntax());
+    let fixture = SyntaxFixture::new(
+        source,
+        parsed.syntax(),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+            crate::fixtures::contract::QuietKit,
+        )),
+    );
     let file = fixture.file();
     let expected = vec![Position::from(2), Position::from(3)];
     assert_eq!(service.category(Node::Name), Category::Expression);

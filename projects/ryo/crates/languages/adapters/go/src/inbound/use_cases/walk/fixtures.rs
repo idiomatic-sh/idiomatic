@@ -44,10 +44,8 @@ pub(crate) struct DemandVisitor<'a, W: ryo_language::Fillers> {
 }
 
 impl<W: ryo_language::Fillers> ryo_language::ParsedVisitServicePort<W> for DemandVisitor<'_, W> {
-    fn visit<'file>(
-        &mut self,
-        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-    ) where
+    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
@@ -58,21 +56,23 @@ impl<W: ryo_language::Fillers> ryo_language::ParsedVisitServicePort<W> for Deman
 }
 
 /// A worker paired with the instruments used for file storage.
-pub(crate) struct Reader<W: WalkProviderServicePort, D> {
+pub(crate) struct Reader<W: WalkProviderServicePort, D, T> {
     /// Configured Go worker.
     walk: W,
     /// File trees recording storage activity.
-    trees: ryo_language::FileTreeFactory<W::Instruments>,
+    trees: T,
     /// Dictionaries recording storage activity.
     dictionaries: D,
 }
 
-impl<W: WalkProviderServicePort, D: ryo_language::Dictionaries> Reader<W, D> {
+impl<W: WalkProviderServicePort, D: ryo_language::Dictionaries, T: ryo_language::FileTrees>
+    Reader<W, D, T>
+{
     /// Bind the worker and storage instruments before running any cases.
-    pub(crate) fn new(dictionaries: D, walk: W, storage: W::Instruments) -> Self {
+    pub(crate) fn new(dictionaries: D, walk: W, trees: T) -> Self {
         Self {
             walk,
-            trees: ryo_language::FileTreeFactory::new(storage),
+            trees,
             dictionaries,
         }
     }
@@ -92,7 +92,7 @@ impl<W: WalkProviderServicePort, D: ryo_language::Dictionaries> Reader<W, D> {
         let walk = &self.walk;
         let mut scratch = W::Scratch::default();
         let mut file_tree = ryo_language::FileTrees::empty(&self.trees);
-        let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
+        let tree = ryo_language::TreeRead::writer(&mut file_tree, W::KIND_COUNT);
         let mut visitor = DemandVisitor {
             worker: walk,
             relation,
@@ -110,8 +110,7 @@ impl<W: WalkProviderServicePort, D: ryo_language::Dictionaries> Reader<W, D> {
             source,
             fields: FieldRequest::Wanted,
         };
-        ryo_language::walk::factory::new(walk, &mut tree, &mut scratch, &mut visitor)
-            .walk(request)?;
+        ryo_language::walk::factory::new(walk, tree, &mut scratch, &mut visitor).walk(request)?;
         let answer = visitor
             .answer
             .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));
@@ -121,7 +120,7 @@ impl<W: WalkProviderServicePort, D: ryo_language::Dictionaries> Reader<W, D> {
             rows: Count::from(visitor.sink.columns.first().map_or(0, Vec::len)),
             lookup: visitor.words,
             sink: visitor.sink,
-            positions: crate::fixtures::decode::dfs_order_map(&file_tree),
+            positions: crate::fixtures::decode::dfs_order_map(file_tree.as_ref()),
             unknowns: walk.unknown_reasons(),
         })
     }
@@ -170,10 +169,8 @@ pub(crate) struct UnsupportedNamedVisitor<'a, W> {
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
     for UnsupportedNamedVisitor<'_, W>
 {
-    fn visit<'file>(
-        &mut self,
-        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-    ) where
+    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);

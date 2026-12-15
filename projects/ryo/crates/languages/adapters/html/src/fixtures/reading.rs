@@ -33,6 +33,10 @@ where
         walk: crate::factory::build_worker(
             worker.clone(),
             ryo_language::testing::dictionaries::factory::new(worker),
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                storage.clone(),
+            ))
+            .clone(),
             language,
         ),
         storage,
@@ -56,7 +60,14 @@ impl<W: WalkProviderServicePort<Instruments = I>, I: Instruments> Reader<W, I> {
     {
         let relation = Item::relation();
         let count = Count::from(Item::columns().len());
-        match FillProbe::new(&self.walk, self.storage).fill(
+        match FillProbe::new(
+            &self.walk,
+            (self.storage).clone(),
+            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+                self.storage,
+            )),
+        )
+        .fill(
             SourcePath::from(shown),
             ryo_language::ByteSlice::from(source),
             relation,

@@ -4,7 +4,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{JsonScratch, ParserScratch};
 use crate::domain::syntax::types::{Dialect, Kind};
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
-use ryo_language::{Count, FileTree, Position, TreeRead as _, finished, writer};
+use ryo_language::{Count, FileColumns, Position, TreeRead as _};
 
 /// Match the dialect using the same path rules as the production walk.
 pub(crate) fn request(source: &[u8], dialect: Dialect) -> ryo_language::WalkRequest<'_> {
@@ -22,7 +22,7 @@ pub(crate) fn request(source: &[u8], dialect: Dialect) -> ryo_language::WalkRequ
 /// Bind one output writer before reading a file.
 pub(crate) fn read<I, S>(
     parser: &S,
-    writer: &mut ryo_language::FileTreeWriter<'_, I>,
+    writer: &mut impl ryo_language::TreeRead,
     request: &ryo_language::WalkRequest<'_>,
     scratch: &mut JsonScratch,
 ) where
@@ -77,11 +77,12 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Whether `table` is a tree: the first element is its own parent, and every other element has a
 /// parent among the elements.
-fn well_formed(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
-    let count = u32::try_from(usize::from(table.element_count())).unwrap_or(u32::MAX);
+fn well_formed(table: &FileColumns) -> bool {
+    let count = u32::try_from(usize::from(ryo_language::FileSummary::from(table).elements))
+        .unwrap_or(u32::MAX);
     count > 0
         && (0..count).map(Position::from).all(|at| {
-            let parent = table.parent_of(at);
+            let parent = ryo_language::Element::from((table, at)).parent;
             if at == Position::from(0_u32) {
                 parent == at
             } else {
@@ -100,7 +101,7 @@ pub(crate) fn check(
 ) {
     use crate::domain::nodes::types::Node;
     use crate::domain::tokens::types::Token;
-    use ryo_language::{SyntaxAcceptance, TreeText as _};
+    use ryo_language::SyntaxAcceptance;
     for dialect in [Dialect::Strict, Dialect::Jsonc] {
         run(CASES, Word::Succeeds, |text| {
             Ok(with_table(
@@ -122,17 +123,32 @@ pub(crate) fn check(
             source,
             Dialect::Strict,
             |table| {
-                assert_eq!(table.acceptance_of(), acceptance);
-                assert_eq!(usize::from(table.syntax_error_count()), errors);
-                assert_eq!(usize::from(table.element_count()), 2);
+                assert_eq!(
+                    ryo_language::FileSummary::from(table).acceptance,
+                    acceptance
+                );
+                assert_eq!(
+                    usize::from(ryo_language::FileSummary::from(table).errors),
+                    errors
+                );
+                assert_eq!(
+                    usize::from(ryo_language::FileSummary::from(table).elements),
+                    2
+                );
                 for (index, kind) in [Kind::Node(Node::JsonText), Kind::Token(token)]
                     .into_iter()
                     .enumerate()
                 {
                     let at = Position::from(u32::try_from(index).expect("two elements"));
-                    assert_eq!(Kind::from(table.kind_of(at)), kind);
-                    assert_eq!(table.parent_of(at), Position::from(0_u32));
-                    let span = table.span_of(at);
+                    assert_eq!(
+                        Kind::from(ryo_language::Element::from((table, at)).kind),
+                        kind
+                    );
+                    assert_eq!(
+                        ryo_language::Element::from((table, at)).parent,
+                        Position::from(0_u32)
+                    );
+                    let span = ryo_language::Element::from((table, at)).span;
                     assert_eq!(u32::from(span.start), 0);
                     assert_eq!(usize::try_from(u32::from(span.end)), Ok(source.len()));
                 }
@@ -149,20 +165,20 @@ fn with_table<T, I>(
     adapter: &impl SyntaxOutboundPort<I, Scratch = ParserScratch>,
     text: &str,
     dialect: Dialect,
-    look: impl FnOnce(&FileTree<I>) -> T,
+    look: impl FnOnce(&FileColumns) -> T,
 ) -> T
 where
     I: ryo_language::Instruments,
 {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit));
-    let mut builder = writer(&mut tree, Count::from(64_usize));
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(kit));
+    let builder = ryo_language::TreeRead::writer(&mut tree, Count::from(64_usize));
     read(
         adapter,
-        &mut builder,
+        &mut *builder,
         &request(text.as_bytes(), dialect),
         &mut JsonScratch::default(),
     );
-    look(finished(&mut builder))
+    look(ryo_language::TreeRead::finished(builder).as_ref())
 }
 
 /// Every element of the table the adapter walks `source` into, in the order of the tree (each
@@ -181,14 +197,20 @@ where
         let mut found = Vec::new();
         let mut pending = vec![Position::from(0_u32)];
         while let Some(at) = pending.pop() {
-            let span = table.span_of(at);
+            let span = ryo_language::Element::from((table, at)).span;
             let start = usize::try_from(u32::from(span.start)).unwrap_or(0);
             let end = usize::try_from(u32::from(span.end)).unwrap_or(0);
             found.push((
-                Kind::from(table.kind_of(at)),
+                Kind::from(ryo_language::Element::from((table, at)).kind),
                 source.get(start..end).unwrap_or_default().to_owned(),
             ));
-            pending.extend(table.children_of(at).iter().rev().copied());
+            pending.extend(
+                ryo_language::Element::from((table, at))
+                    .children
+                    .iter()
+                    .rev()
+                    .copied(),
+            );
         }
         found
     })
@@ -200,7 +222,8 @@ fn check_reuse(
 ) {
     use crate::fixtures::contract::QuietKit;
     let mut scratch = JsonScratch::default();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     for (source, decoded, count) in [
         (
             r#""a\nb""#,
@@ -211,14 +234,17 @@ b",
         ("}", "", 0),
         (r#""ok""#, "ok", 1),
     ] {
-        let mut builder = writer(&mut tree, Count::from(19_usize));
+        let builder = ryo_language::TreeRead::writer(&mut tree, Count::from(19_usize));
         read(
             adapter,
-            &mut builder,
+            &mut *builder,
             &request(source.as_bytes(), Dialect::Strict),
             &mut scratch,
         );
-        assert_eq!(usize::from(finished(&mut builder).element_count()), 2);
+        assert_eq!(
+            usize::from(ryo_language::TreeRead::finished(builder).element_count()),
+            2
+        );
         assert_eq!(scratch.parser.open.len(), 0);
         let state = &scratch.parser.decodings;
         assert_eq!(state.text.0, decoded);

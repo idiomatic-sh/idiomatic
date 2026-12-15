@@ -67,8 +67,7 @@ pub(crate) struct OpenConstruct {
 }
 
 /// A walked file's syntax: its finished file tree in place, its bytes, its file id, and decoded strings.
-#[derive(Debug)]
-#[derive(Clone,Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct JsonSyntax<'f> {
     /// The finished file tree.
     pub(crate) table: &'f FileColumns,
@@ -79,7 +78,6 @@ pub(crate) struct JsonSyntax<'f> {
     /// What the library decoded of the file's tokens.
     pub(crate) decodings: &'f Decodings,
 }
-
 
 /// One walked file as the fillers read it: its syntax in place, and its model, worked out by the
 /// first fill that needs it.
@@ -94,15 +92,13 @@ pub(crate) struct JsonFile<'f> {
 }
 
 /// Independent immutable view returned once the file's container model has been populated.
-#[derive(Debug)]
-#[derive(Clone,Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct ModelledFile<'a> {
     /// The populated container-ordinal model.
     pub(crate) model: &'a JsonModel,
     /// The walked syntax view.
     pub(crate) syntax: JsonSyntax<'a>,
 }
-
 
 /// Whether a file's model has been worked out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

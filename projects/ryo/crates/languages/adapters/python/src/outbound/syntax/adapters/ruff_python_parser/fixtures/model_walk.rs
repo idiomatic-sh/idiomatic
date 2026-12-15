@@ -19,22 +19,19 @@ use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal
 use ruff_python_ast::{AnyNodeRef, HasNodeIndex as _, Mod, NodeIndex};
 use ruff_python_parser::parse_unchecked;
 use ruff_text_size::Ranged as _;
-use ryo_language::{
-    Count, FieldCode, FileTree, FileTreeWriter, NameText, Offset, SyntaxAcceptance, TreeWrite as _,
-    finished, writer,
-};
+use ryo_language::{Count, FieldCode, NameText, Offset, SyntaxAcceptance};
 
 /// The walk: every node the library's source-order visit enters, numbered as it opens.
-struct Walker<'b, 't, 'a> {
+struct Walker<'b, 'a, T> {
     /// The table's builder.
-    builder: &'b mut FileTreeWriter<'t, crate::fixtures::contract::QuietKit>,
+    builder: &'b mut T,
     /// The library's node of each id so far.
     nodes: Vec<AnyNodeRef<'a>>,
     /// What the module's future-annotations property says.
     future: NameText<'static>,
 }
 
-impl<'a> SourceOrderVisitor<'a> for Walker<'_, '_, 'a> {
+impl<'a, T: ryo_language::TreeRead> SourceOrderVisitor<'a> for Walker<'_, 'a, T> {
     fn enter_node(&mut self, node: AnyNodeRef<'a>) -> TraversalSignal {
         let id = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
         node.node_index().set(NodeIndex::from(id));
@@ -66,8 +63,6 @@ impl<'a> SourceOrderVisitor<'a> for Walker<'_, '_, 'a> {
     }
 }
 
-/// Syntax tree used by model tests.
-type ModelTree = FileTree<crate::fixtures::contract::QuietKit>;
 
 /// Keep the parsed module alive while a contract borrows its semantic view.
 pub(crate) fn parsed(source: &str, settings: Settings) -> ruff_python_parser::Parsed<Mod> {
@@ -76,7 +71,7 @@ pub(crate) fn parsed(source: &str, settings: Settings) -> ruff_python_parser::Pa
 
 /// Number each syntax node in the same order as the model builder.
 pub(crate) fn walked<'a>(
-    table: &mut ModelTree,
+    table: &mut impl ryo_language::TreeRead,
     parsed: &'a ruff_python_parser::Parsed<Mod>,
 ) -> Vec<AnyNodeRef<'a>> {
     let module = parsed.syntax();
@@ -89,14 +84,14 @@ pub(crate) fn walked<'a>(
     } else {
         MODULE_FUTURE_ANNOTATIONS_DISABLED
     });
-    let mut table_builder = writer(table, Count::from(kinds().count()));
+    let table_builder = ryo_language::TreeRead::writer(table, Count::from(kinds().count()));
     table_builder.set_syntax_acceptance(if parsed.errors().is_empty() {
         SyntaxAcceptance::Accepted
     } else {
         SyntaxAcceptance::Rejected
     });
     let mut walker = Walker {
-        builder: &mut table_builder,
+        builder: &mut *table_builder,
         nodes: Vec::new(),
         future,
     };
@@ -109,6 +104,6 @@ pub(crate) fn walked<'a>(
     }
     walker.leave_node(root);
     let nodes = walker.nodes;
-    let _published = finished(&mut table_builder);
+    let _published = ryo_language::TreeRead::finished(table_builder).as_ref();
     nodes
 }

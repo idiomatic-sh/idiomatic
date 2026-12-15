@@ -5,14 +5,14 @@ use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CheckedNames, Column, ColumnNumber,
-    ColumnSet, Demand, Dictionary, FieldRequest, FileId, FileTree, FrozenDictionary, Relation,
-    RelationsItem, SourcePath, TextBytes, TreeRead as _, WalkError, WalkRequest, writer,
+    ColumnSet, Demand, Dictionary, FieldRequest, FileColumns, FileId, FrozenDictionary, Relation,
+    RelationsItem, SourcePath, TextBytes, WalkError, WalkRequest,
 };
 
 /// How many elements the file's own tree has in the walk's table: its nodes, then its tokens; the embedded segments follow.
 #[must_use = "caller bounds own-tree scans using this count"]
-pub(crate) fn walked_own_count(table: &FileTree<QuietKit>) -> usize {
-    usize::try_from(u32::from(table.own_end())).unwrap_or(usize::MAX)
+pub(crate) fn walked_own_count(table: &FileColumns) -> usize {
+    usize::try_from(u32::from(ryo_language::FileSummary::from(table).own_end)).unwrap_or(usize::MAX)
 }
 
 /// The key columns the catalog declares of a relation, in its order: each with its place in a row and what it holds.
@@ -107,16 +107,14 @@ where
     Ok(ryo_language::Dictionaries::layer(&dictionaries, &frozen))
 }
 
-/// No-op `ParsedVisitServicePort` for tests that only inspect the written `FileTree`.
+/// No-op `ParsedVisitServicePort` for tests that only inspect the written `FileColumns`.
 pub(crate) struct NoopVisit;
 
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
     for NoopVisit
 {
-    fn visit<'file>(
-        &mut self,
-        _file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-    ) where
+    fn visit<'file>(&mut self, _file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    where
         W: 'file,
     {
     }
@@ -131,7 +129,7 @@ pub(crate) fn walked_with<W, V>(
     walk: &W,
     path: &str,
     bytes: &[u8],
-    table: &mut FileTree<QuietKit>,
+    table: &mut impl ryo_language::TreeRead,
     scratch: &mut W::Scratch,
     visit: &mut V,
 ) -> Result<(), WalkError>
@@ -139,8 +137,8 @@ where
     W: WalkProviderServicePort<Instruments = QuietKit>,
     V: ryo_language::ParsedVisitServicePort<W>,
 {
-    let mut builder = writer(table, W::KIND_COUNT);
-    ryo_language::walk::factory::new(walk, &mut builder, scratch, visit).walk(WalkRequest {
+    let builder = ryo_language::TreeRead::writer(table, W::KIND_COUNT);
+    ryo_language::walk::factory::new(walk, &mut *builder, scratch, visit).walk(WalkRequest {
         path: SourcePath::from(path),
         file: FileId::from(0_u32),
         source: ByteSlice::from(bytes),
@@ -157,7 +155,7 @@ pub(crate) fn walked<W>(
     walk: &W,
     path: &str,
     bytes: &[u8],
-    table: &mut FileTree<QuietKit>,
+    table: &mut impl ryo_language::TreeRead,
     scratch: &mut W::Scratch,
 ) -> Result<(), WalkError>
 where

@@ -116,7 +116,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let linked = super::contract::provider(log.clone())
         .map_err(|err| format!("ryo_json::factory::new failed: {err}"))?;
     let mut reader = linked.walk().open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
+
     let mut symbols = Symbols::default();
 
     // The source point predates reader injection. Count it per file to catch bypasses and duplicates.
@@ -147,7 +147,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             words: WordRequest::Unwanted,
         };
         reader
-            .visit(visit, &mut tree, &mut symbols, &mut |_file, _syms| {})
+            .visit(visit, &mut symbols, &mut |_file, _syms| {})
             .map_err(|err| format!("walk of {path} failed: {err:?}"))?;
         visited += 1;
         assert_eq!(
@@ -171,7 +171,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
-    let declined = reader.visit(declined_visit, &mut tree, &mut symbols, &mut |_f, _s| {});
+    let declined = reader.visit(declined_visit, &mut symbols, &mut |_f, _s| {});
     assert!(
         declined.is_err(),
         "non-JSON file under Detected must return Err from walk"

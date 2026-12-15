@@ -6,7 +6,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::fixtures::contract::{Leafness, Walked};
 use crate::outbound::syntax::adapters::pulldown_cmark::fixtures::projection::walked_table;
-use ryo_language::{ElementForm, FileTree, Position, TreeRead as _};
+use ryo_language::{ElementForm, Position};
 use std::borrow::Cow;
 
 /// What is read of a file.
@@ -72,10 +72,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// The piece at `at` of the adapter's table, with everything under it.
-fn table_piece(elements: &FileTree<crate::fixtures::contract::QuietKit>, at: Position) -> Walked {
-    let span = elements.span_of(at);
+fn table_piece(elements: &impl ryo_language::TreeRead, at: Position) -> Walked {
+    let span = ryo_language::Element::from((elements.as_ref(), at)).span;
     Walked {
-        kind: elements.kind_of(at),
+        kind: ryo_language::Element::from((elements.as_ref(), at)).kind,
         leaf: if elements.form_of(at) == ElementForm::Token {
             Leafness::Token
         } else {
@@ -83,8 +83,8 @@ fn table_piece(elements: &FileTree<crate::fixtures::contract::QuietKit>, at: Pos
         },
         start: span.start,
         end: span.end,
-        children: elements
-            .children_of(at)
+        children: ryo_language::Element::from((elements.as_ref(), at))
+            .children
             .iter()
             .copied()
             .map(|each| table_piece(elements, each))
