@@ -41,7 +41,7 @@ impl<'i, I: instrumentation::Instruments> KindIndexService<'i, I> {
 ///
 /// A provider can place the pure code conversions with its types using
 /// `kinds!(@codes pub(super) Kind { ... } unknown ...)`. In the measuring
-/// service, import `kinds` and `kind_name`, then invoke `kinds!(@names pub(super))`.
+/// service, import the types module and invoke `kinds!(@names pub(super), types)`.
 /// The service module owns the `kind_names` point in either layout.
 #[macro_export]
 macro_rules! kinds {
@@ -50,6 +50,9 @@ macro_rules! kinds {
         $crate::kinds!(@names $vis);
     };
     (@names $vis:vis) => {
+        $crate::kinds!(@names $vis, self);
+    };
+    (@names $vis:vis, $module:ident) => {
         /// Collect names in numeric order under the registering walk's instruments.
         $vis fn kind_names(instruments: &impl $crate::Instruments) -> $crate::WalkKinds {
             // Vocabulary can be read during setup for a relation. Record a span
@@ -58,7 +61,7 @@ macro_rules! kinds {
                 module_path!(), stringify!(::), stringify!(kind_names)
             )));
             let names = $crate::author::concepts::kind_index::service::KindIndexService::new(instruments)
-                .collect_names(kinds().map(kind_name));
+                .collect_names($module::kinds().map($module::kind_name));
             instruments.leave(start, &[]);
             names
         }

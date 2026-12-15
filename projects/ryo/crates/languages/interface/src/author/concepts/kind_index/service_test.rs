@@ -187,7 +187,7 @@ fn the_nodes_are_numbered_first_then_the_tokens_then_the_extras_and_each_reads_b
 
 #[test]
 fn a_language_without_extras_numbers_its_nodes_then_its_tokens() {
-    let actual: Vec<String> = kinds()
+    let actual: Vec<String> = without_extras::kinds()
         .map(|kind| {
             let bits = without_extras::kind_bits(kind);
             assert_eq!(
@@ -195,7 +195,11 @@ fn a_language_without_extras_numbers_its_nodes_then_its_tokens() {
                 kind,
                 "plain kind round-trips"
             );
-            format!("{}:{}", u16::from(bits), <&str>::from(kind_name(kind)))
+            format!(
+                "{}:{}",
+                u16::from(bits),
+                <&str>::from(without_extras::kind_name(kind))
+            )
         })
         .collect();
     assert_eq!(
@@ -366,8 +370,7 @@ fn preparing_vocabulary_does_not_dispatch_a_second_lending_component() {
     );
 }
 
-use without_extras::{kind_name, kinds};
-crate::kinds!(@names pub(super));
+crate::kinds!(@names pub(super), without_extras);
 
 #[test]
 fn split_vocabulary_runs_once_under_the_collecting_module() {

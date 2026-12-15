@@ -1,8 +1,6 @@
 //! Rust syntax vocabulary and tree navigation.
 use super::constants::SPACE;
-use super::types::{
-    Containment, Gap, Kind, Leaf, Offspring, Rootness, Typeness, kind_name, kind_of, kinds,
-};
+use super::types::{self, Containment, Gap, Kind, Leaf, Offspring, Rootness, Typeness};
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
@@ -10,12 +8,12 @@ use ryo_language::{
     Symbol, SymbolTable as _, SymbolTableService, Symbols, Tree,
 };
 
-ryo_language::kinds!(@names pub(crate));
+ryo_language::kinds!(@names pub(crate), types);
 
 /// The kind of the element at `at`.
 #[must_use = "discarding the returned value drops computed data"]
 pub(crate) fn kind(tree: &Tree<'_>, at: Position) -> Kind {
-    kind_of(ElementReadsService.kind_at(tree.elements, at))
+    types::kind_of(ElementReadsService.kind_at(tree.elements, at))
 }
 
 /// Where the element at `at` starts.
@@ -286,7 +284,11 @@ impl<
                 stringify!(SyntaxService.kind)
             )
             .into(),
-            || kind_name(kind_of(ryo_language::Element::from((table, at)).kind)),
+            || {
+                types::kind_name(types::kind_of(
+                    ryo_language::Element::from((table, at)).kind,
+                ))
+            },
         )
     }
 

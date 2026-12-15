@@ -7,12 +7,12 @@ use super::constants::{
     FORMACTION, HREF, HTML_NAMESPACE, IFRAME, IMG, INLINE_QUOTE, INPUT, INS, LINK, OBJECT, POSTER,
     SCRIPT, SOURCE, SRC, SVG_NAMESPACE, TRACK, VIDEO, XLINK_NAMESPACE,
 };
-use super::types::{Field, Kind, Property, Reference, kind_name, kinds};
+use super::types::{self, Field, Kind, Property, Reference};
 use crate::domain::nodes::types::Node;
 use ryo_language::{FieldCode, NameText, PropertyId};
 use strum::IntoEnumIterator as _;
 
-ryo_language::kinds!(@names pub(crate));
+ryo_language::kinds!(@names pub(crate), types);
 
 /// Whether the attribute `attribute` of the element `element`, each given as its namespace then its local name, holds a URL: the
 /// attributes HTML defines as URLs, and an SVG `href`.
@@ -176,7 +176,7 @@ impl<Q: ryo_language::TreeLookup, I: Instruments, C: ryo_language::Cells> Syntax
             )
             .into(),
             || {
-                kind_name(super::types::kind_of(
+                types::kind_name(types::kind_of(
                     ryo_language::Element::from((table, at)).kind,
                 ))
             },

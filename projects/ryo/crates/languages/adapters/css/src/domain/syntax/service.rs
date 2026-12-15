@@ -1,12 +1,12 @@
 //! Assemble the CSS vocabulary and convert between grammar and tree codes.
 
-use super::types::{Field, kind_name, kind_of, kinds};
+use super::types::{self, Field};
 use ryo_language::NameText;
 use ryo_language::walk::interface::SyntaxServicePort;
 use ryo_language::{ByteSlice, FileColumns, FileId, Instruments, NodeId, Position};
 use strum::IntoEnumIterator as _;
 
-ryo_language::kinds!(@names pub(super));
+ryo_language::kinds!(@names pub(super), types);
 
 /// Builds the ordered names under the registering worker's instruments.
 #[derive(Clone)]
@@ -53,7 +53,11 @@ impl<Q: ryo_language::TreeLookup, I: Instruments, C: ryo_language::Cells> Syntax
                 stringify!(SyntaxService.kind)
             )
             .into(),
-            || kind_name(kind_of(ryo_language::Element::from((table, at)).kind)),
+            || {
+                types::kind_name(types::kind_of(
+                    ryo_language::Element::from((table, at)).kind,
+                ))
+            },
         )
     }
 

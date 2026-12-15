@@ -1,12 +1,12 @@
 //! Read Python grammar kinds and publish the worker's selected vocabulary.
 
-use super::types::{Kind, kind_name, kind_of, kinds};
+use super::types::{self, Kind};
 use crate::domain::nodes::types::Category;
 
 use crate::domain::labels::interface::LabelsServicePort;
 use ryo_language::walk::interface::SyntaxServicePort;
 use ryo_language::{ByteSlice, FileColumns, FileId, Instruments, NameText, NodeId, Position};
-ryo_language::kinds!(@names pub);
+ryo_language::kinds!(@names pub, types);
 
 /// The standard's category of a kind; `Other` for a token or an extra.
 #[must_use = "returns a value that should be used by the caller"]
@@ -79,7 +79,11 @@ impl<
                 stringify!(SyntaxService.kind)
             )
             .into(),
-            || kind_name(kind_of(ryo_language::Element::from((table, at)).kind)),
+            || {
+                types::kind_name(types::kind_of(
+                    ryo_language::Element::from((table, at)).kind,
+                ))
+            },
         )
     }
 
