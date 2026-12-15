@@ -345,16 +345,10 @@ impl<I: Instruments, H: HistoryServicePort<Instruments = I>> LookupServicePort
     }
 
     fn find<'a>(&self, words: impl Into<DictionaryView<'a>>, text: TextBytes<'_>) -> TextLookup {
-        let view = words.into();
-        let probe = || self.probe(view, text, SpellingHash::from(text));
-        // Frozen snapshots have no worker. Reading their membership while serializing
-        // a plan must leave the live worker's lookup count unchanged.
-        if view.next.is_some() {
-            self.kit
-                .measure(crate::intern::types::DictionaryPoint::Find.into(), probe)
-        } else {
-            probe()
-        }
+        self.kit
+            .measure(crate::intern::types::DictionaryPoint::Find.into(), || {
+                self.probe(words.into(), text, SpellingHash::from(text))
+            })
     }
     fn text<'a>(&self, words: impl Into<DictionaryView<'a>>, id: TextId) -> TextBytes<'a> {
         TextBytes::from((words.into(), id))
