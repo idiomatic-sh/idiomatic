@@ -1,5 +1,5 @@
 description = "Each suite must declare executable tests for its selected harness."
-why = "A controller-free allocation target must dispatch the declared workloads. Require the dhat profiler by qualified name or unshadowed module import so a substitute builder cannot stand in for a measurement. An unregistered module, an ordinary test dropped by that harness or a comment supplies no coverage."
+why = "A controller-free allocation target must dispatch the declared workloads. Require the dhat profiler by qualified name or unshadowed module import so a substitute builder cannot stand in for a measurement. Conflicting type names anywhere in the file invalidate that binding. Raw names and aliases count for omitted workload detection only. An unregistered module, an ordinary test dropped by that harness or a comment supplies no coverage."
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
 let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
@@ -125,7 +125,8 @@ let profiler-uses = select id,file from plain where kind="use";
 let profiler-imports = select occurrence as id,file from "static-import" where target="dhat::Profiler" and binding="Profiler";
 let profiler-leaves = axis(from=profiler-uses,relation="syntax-child",direction=descendant,domain=profiler-imports);
 let profiler-files = select i.file as file from profiler-leaves as l join profiler-imports as i on l.related=i.id;
-let profiler-names = select e.file as file,e.text as name from tree-nodes as n join edges as e on n.id=e.parent where n.kind="name" and glob_any(e.text,"{dhat,r#dhat,Profiler,r#Profiler}");
+let type-positions = select e.id as id from tree-nodes as n join edges as e on n.id=e.parent where glob_any(n.kind,"{struct,enum,union,trait,type-alias,module,type-param,extern-crate,rename}") and e.kind="name";
+let profiler-names = select e.file as file,e.text as name from type-positions as n join edges as e on n.id=e.parent where glob_any(e.text,"{dhat,r#dhat,Profiler,r#Profiler}");
 let dhat-names = select file from profiler-names where glob_any(name,"{dhat,r#dhat}");
 let dhat-imports = select file from "static-import" where glob_any(binding,"{dhat,r#dhat}");
 let dhat-shadows = union(left=dhat-names,right=dhat-imports);
@@ -139,7 +140,33 @@ let direct-profilers = select c.id as id,c.file as file from profiler-calls as c
 let resolved-profilers = union(left=qualified-profilers,right=direct-profilers);
 let trusted-profilers = antijoin(left=resolved-profilers,right=dhat-shadows,left-on=["file"],right-on=["file"]);
 let profiled = select b.owner as owner from initializers as b join trusted-profilers as c on b.id=c.id;
-let profilers = select file,owner from profiler-calls;
+let builder-sites = select file,owner,target from "static-call" where matches(target,"::(r#)?builder$");
+let builders-by-path = replace(from=builder-sites,text="target",pattern="r#|::(r#)?builder$",replacement="",output="path");
+let use-aliases = select occurrence as id,file,binding as name,target from "static-import" where binding!="_";
+let alias-sites = select file,id,name from "defines" where kind="type-alias";
+let alias-types = select e.id as id,a.file as file,a.name as name from alias-sites as a join edges as e on a.id=e.parent where e.kind="path-type";
+let alias-references = select a.file as file,a.name as name,e.id as id from alias-types as a join edges as e on a.id=e.parent where e.kind="path";
+let type-aliases = select a.id as id,a.file as file,a.name as name,r.target as target from alias-references as a join "reference" as r on a.id=r.occurrence;
+let aliases = union(left=use-aliases,right=type-aliases);
+let normalized-targets = replace(from=aliases,text="target",pattern="r#",replacement="",output="path");
+let normalized-aliases = replace(from=normalized-targets,text="name",pattern="r#",replacement="",output="binding");
+let alias-edges = select a.id as src,b.id as dst from normalized-aliases as a join normalized-aliases as b on a.file=b.file and a.path=b.binding;
+let alias-chains = closure(edges=alias-edges,source="src",destination="dst");
+let package-aliases = select id from normalized-aliases where path="dhat";
+let indirect-packages = select c.src as id from alias-chains as c join package-aliases as a on c.dst=a.id;
+let packages = union(left=package-aliases,right=indirect-packages);
+let package-names = select a.file as file,a.binding as name from normalized-aliases as a join packages as p on a.id=p.id;
+let explicit-aliases = select id from normalized-aliases where glob_any(path,"{dhat::Profiler,Profiler}");
+let module-aliases = select a.id as id from normalized-aliases as a join package-names as p on a.file=p.file where a.path=concat(p.name,"::Profiler");
+let direct-aliases = union(left=explicit-aliases,right=module-aliases);
+let indirect-aliases = select c.src as id from alias-chains as c join direct-aliases as a on c.dst=a.id;
+let profiler-aliases = union(left=direct-aliases,right=indirect-aliases);
+let profiler-bindings = select a.file as file,a.binding as name from normalized-aliases as a join profiler-aliases as p on a.id=p.id;
+let module-builders = select b.file as file,b.owner as owner from builders-by-path as b join package-names as p on b.file=p.file where b.path=concat(p.name,"::Profiler");
+let imported-builders = select b.file as file,b.owner as owner from builders-by-path as b join profiler-bindings as p on b.file=p.file and b.path=p.name;
+let alias-builders = union(left=module-builders,right=imported-builders);
+let standard-builders = select file,owner from builders-by-path where glob_any(path,"{dhat::Profiler,Profiler}");
+let profilers = union(left=standard-builders,right=alias-builders);
 let workloads = select p.file as file,p.owner as owner,f.name as name from profilers as p join funcs as f on p.owner=f.id;
 let statements = select d.owner as owner,e.id as id from direct as d join edges as e on d.id=e.parent where d.kind="expr-stmt" and e.kind="macro-expr";
 let calls = select s.owner as owner,e.id as id from statements as s join edges as e on s.id=e.parent where e.kind="macro-call";
@@ -710,3 +737,88 @@ given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocat
 given.files.'tests/allocations/main.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }#[path = \"../support/io/builder.rs\"] mod builder; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[ALLOCATION_CASES]) }"
 given.files.'tests/support/io/builder.rs' = '#[test] fn dropped() {}'
 then.findings = [{ path = "tests/support/io/builder.rs" }]
+[[scenarios]]
+id = "hidden-raw-identifiers"
+scenario = "An unregistered workload cannot hide its profiler through raw identifiers."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "use dhat::Profiler as r#Profiler; fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } fn skipped(n: usize) { let _p = r#Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "hidden-raw-builder"
+scenario = "An unregistered workload cannot hide its profiler through raw builder."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } fn skipped(n: usize) { let _p = r#dhat::r#Profiler::r#builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "hidden-renamed-import"
+scenario = "An unregistered workload cannot hide its profiler through a renamed import."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "use dhat::Profiler as Meter; fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } fn skipped(n: usize) { let _p = Meter::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "hidden-module-alias"
+scenario = "An unregistered workload cannot hide its profiler through a module alias."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "use dhat as heap; fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } fn skipped(n: usize) { let _p = heap::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "hidden-grouped-rename"
+scenario = "An unregistered workload cannot hide its profiler through a grouped rename."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "use dhat::{HeapStats, Profiler as HeapRecorder}; fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } fn skipped(n: usize) { let _p = HeapRecorder::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "hidden-type-alias"
+scenario = "An unregistered workload cannot hide its profiler through a type alias."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "type Recorder = dhat::Profiler; fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } fn skipped(n: usize) { let _p = Recorder::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "hidden-imported-type-alias"
+scenario = "An unregistered workload cannot hide its profiler through an imported type alias."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "use dhat::Profiler; type Recorder = Profiler; fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } fn skipped(n: usize) { let _p = Recorder::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "value-namespace"
+scenario = "A local value does not shadow a type or crate name."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "use dhat::Profiler; fn measure(n: usize) { let dhat = n; let _profiler = Profiler::builder().testing().build(); assert_eq!(blocks(), dhat); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+
+[[scenarios]]
+id = "unrelated-builder"
+scenario = "A builder unrelated to the profiler does not define another workload."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "use dhat::Profiler; fn other() { let out = Source::builder().build(); } fn measure(n: usize) { let _profiler = Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+
+[[scenarios]]
+id = "hidden-chain"
+scenario = "An unregistered workload cannot hide its profiler through a chain of type and module aliases."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "use dhat as heap; use heap::Profiler as Counter; type Meter = Counter; type Recorder = Meter; fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } fn skipped(n: usize) { let _p = Recorder::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "aliased-evidence"
+scenario = "An alias alone cannot establish trusted measurement evidence."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "use dhat::Profiler as Other; fn measure(n: usize) { let _profiler = Other::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
