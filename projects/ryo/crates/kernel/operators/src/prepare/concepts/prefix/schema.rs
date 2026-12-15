@@ -3,8 +3,8 @@
 use super::types::{
     AxisPatternDir, BytePredicate, ChildCountSpec, ExistentialCheck, FieldCondition, NodeCheck,
     PatternGuard, PrefixAtom, PrefixCondition, PrefixDedup, PrefixMatcher, PrefixMatcherId,
-    PrefixMaterializeMode, PrefixOutCol, PrefixPatternBytes, PrefixPredicateId, PrefixReg,
-    PrefixTextId, TreePattern, UnionBranch,
+    PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPatternBytes, PrefixPredicateId,
+    PrefixReg, PrefixTextId, TreePattern, UnionBranch,
 };
 use crate::compare::types::LiteralWord;
 use crate::operands::types::ExistsMark;
@@ -221,4 +221,21 @@ pub struct BuiltPattern {
     pub pattern: TreePattern,
     /// Output columns whose `Tree(slot, col)` indices directly address `emit_regs`.
     pub remapped_output: Box<[PrefixOutCol]>,
+}
+
+/// Single-chain results indexed by producer node for the current plan.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Chains<'a>(pub(crate) &'a [Option<ChainState>]);
+
+/// Fused branches indexed by producer node for the current plan.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Unions<'a>(pub(crate) &'a [Option<Vec<ChainState>>]);
+
+/// Corresponding per-node outputs from matcher registration.
+#[derive(Debug, Default)]
+pub struct NodeBindings {
+    /// Projection recipe for each node that can materialize prefix hits.
+    pub(crate) node_to_binding: Vec<Option<PrefixNodeBinding>>,
+    /// Matching traversal for each optimized node.
+    pub(crate) node_to_matcher: Vec<Option<PrefixMatcherId>>,
 }

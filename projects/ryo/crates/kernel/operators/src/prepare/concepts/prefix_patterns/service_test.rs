@@ -3,6 +3,7 @@
 use super::interface::PrefixPatternsServicePort as _;
 use super::service;
 use super::service::output_determines_all_regs;
+use crate::prepare::concepts::prefix::schema::Chains;
 use crate::prepare::concepts::prefix::types::{PrefixOutCol, PrefixPhysicalCol, PrefixReg};
 use crate::{
     operator_catalog::types::OperatorCall, operator_catalog::types::UnionArguments,
@@ -97,11 +98,13 @@ fn resolve_pair_inputs_declines_either_non_tree_source_and_preserves_order() {
             Off,
         )
         .unwrap();
-        owner.resolve_pair_inputs(
-            work.plan.as_ref(),
-            Index::index(work.plan.as_ref(), work.node),
-            &[],
-        )
+        owner
+            .resolve_pair_inputs(
+                work.plan.as_ref(),
+                Index::index(work.plan.as_ref(), work.node),
+                Chains(&[]),
+            )
+            .compiled()
     };
     assert!(attempt([tree(0), PlanInput::Relation(1.into())]).is_none());
     assert!(attempt([PlanInput::Relation(0.into()), tree(1)]).is_none());

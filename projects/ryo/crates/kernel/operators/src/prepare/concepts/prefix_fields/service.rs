@@ -4,6 +4,7 @@ use crate::compare::types::{Comparator, LiteralWord, Membership, Scalar};
 use crate::prepare::concepts::prefix::schema::{
     ChainState, CompiledExpr, KindConstraint, PrefixColMap, RegState,
 };
+use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, FieldCondition, NodeCheck, PrefixAtom, PrefixCondition, PrefixDedup,
     PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
@@ -325,7 +326,7 @@ impl<I: Instruments> PrefixFieldsService<I> {
     }
 }
 impl<I: Instruments> PrefixFieldsServicePort for PrefixFieldsService<I> {
-    fn bind_nodes(&self, registers: &[RegState]) -> Option<Vec<NodeCheck>> {
+    fn bind_nodes(&self, registers: &[RegState]) -> Lowering<Vec<NodeCheck>> {
         let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::bind_nodes)).into();
         let start = kit.enter(point);
@@ -343,7 +344,7 @@ impl<I: Instruments> PrefixFieldsServicePort for PrefixFieldsService<I> {
         };
         kit.outcome(point, outcome.into());
         kit.leave(start, &[]);
-        result
+        result.map_or(Lowering::Declined, Lowering::Compiled)
     }
 }
 

@@ -55,7 +55,10 @@ fn builds_bidirectional_anchor_plans_preferring_upward_parent_hops() {
         Off,
         crate::prepare::concepts::prefix_fields::factory::new(Off),
     );
-    let built = owner.build_tree_pattern(&chain).expect("built pattern");
+    let built = owner
+        .build_tree_pattern(&chain)
+        .compiled()
+        .expect("built pattern");
     assert_eq!(built.pattern.anchors.len(), 2_usize);
     assert_eq!(built.pattern.anchors[0].anchor, PrefixReg(0));
     assert_eq!(

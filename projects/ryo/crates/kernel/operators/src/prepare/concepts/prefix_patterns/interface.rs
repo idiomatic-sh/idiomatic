@@ -1,7 +1,9 @@
 //! Resolve join inputs before merging their register graphs.
 use super::schema::ResolvedInputChain;
 use super::schema::{Conjunct, PatternSelection};
+use crate::prepare::concepts::prefix::schema::Chains;
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixColMap, PrefixCompiler};
+use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::types::{BoundGraph, BoundNode};
 use ryo_symbols::intern::types::Dictionary;
 
@@ -12,8 +14,8 @@ pub trait PrefixPatternsServicePort {
         &self,
         graph: &BoundGraph,
         bound: &BoundNode,
-        chains: &[Option<ChainState>],
-    ) -> Option<[ResolvedInputChain; 2]>;
+        chains: Chains<'_>,
+    ) -> Lowering<[ResolvedInputChain; 2]>;
     /// Apply one flattened conjunct onto `chain` using zero-allocation [`PrefixColMap`] resolution.
     fn apply_one_conjunct(
         &self,
@@ -22,7 +24,7 @@ pub trait PrefixPatternsServicePort {
         cols: PrefixColMap<'_>,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
-    ) -> Option<()>;
+    ) -> Lowering<()>;
     /// Apply all conjuncts of a single-source `Select` condition onto a multi-register [`ChainState`].
     fn compile_multi_reg_select(
         &self,
@@ -30,5 +32,5 @@ pub trait PrefixPatternsServicePort {
         selection: PatternSelection<'_>,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
-    ) -> Option<ChainState>;
+    ) -> Lowering<ChainState>;
 }

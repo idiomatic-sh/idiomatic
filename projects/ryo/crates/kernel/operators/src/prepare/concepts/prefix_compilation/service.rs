@@ -10,6 +10,8 @@ use crate::prepare::concepts::prefix::constants::MAX_UNION_BRANCHES;
 use crate::prepare::concepts::prefix::schema::{
     ChainState, KindConstraint, PrefixCompiler, RegState, StepResult,
 };
+use crate::prepare::concepts::prefix::schema::{Chains, NodeBindings, Unions};
+use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     PrefixDedup, PrefixMatcherId, PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol,
     PrefixPhysicalCol, PrefixReg, SyntaxPrefixProgram,
@@ -349,12 +351,9 @@ impl<
                     .source_shapes
                     .first()
                     .and_then(|shape| prefix_patterns::edges_source_chain(*rel, columns, shape))?;
-                self.patterns.compile_multi_reg_select(
-                    &base,
-                    PatternSelection(selection),
-                    symbols,
-                    compiler,
-                )
+                self.patterns
+                    .compile_multi_reg_select(&base, PatternSelection(selection), symbols, compiler)
+                    .compiled()
             }
             (Some(Producer::Node(src_id)), _) => {
                 let prev = chains
@@ -381,6 +380,7 @@ impl<
         }
         self.patterns
             .compile_multi_reg_select(prev, PatternSelection(selection), symbols, compiler)
+            .compiled()
     }
 
     /// Attempt to advance a prefix [`ChainState`] or fused `Union` across `bound`.
@@ -405,18 +405,15 @@ impl<
                 else {
                     return None;
                 };
-                self.compile_select_step(
-                    &PairSelectCtx {
-                        graph,
-                        bound,
-                        selection,
-                        args,
-                        chains,
-                    },
-                    unions,
-                    symbols,
-                    compiler,
-                )
+                let context = PairSelectCtx {
+                    graph,
+                    bound,
+                    selection,
+                    args,
+                    chains,
+                };
+                self.compile_select_step(&context, Unions(unions), symbols, compiler)
+                    .compiled()
             }
             OperatorCall::Antijoin(args) if clean && bound.producers.len() == 2 => {
                 if let Some(Producer::Node(rhs_id)) = bound.producers.get(1)
@@ -426,16 +423,19 @@ impl<
                 {
                     return self
                         .semijoins
-                        .compile_antijoin_union(graph, bound, args, chains, branches)
+                        .compile_antijoin_union(graph, bound, args, Chains(chains), branches)
+                        .compiled()
                         .map(single_step);
                 }
                 self.probes
-                    .compile_antijoin(graph, bound, args, chains)
+                    .compile_antijoin(graph, bound, args, Chains(chains))
+                    .compiled()
                     .map(single_step)
             }
             OperatorCall::Axis(args) if clean && bound.producers.len() == 3 => self
                 .probes
-                .compile_axis(graph, bound, args, chains)
+                .compile_axis(graph, bound, args, Chains(chains))
+                .compiled()
                 .map(single_step),
             OperatorCall::SourceMatches(_)
             | OperatorCall::Project(_)
@@ -444,7 +444,15 @@ impl<
                 if let [Producer::Node(src_id)] = bound.producers.as_slice() =>
             {
                 self.expand
-                    .compile_unary_step(bound, *src_id, chains, unions, symbols, compiler)
+                    .compile_unary_step(
+                        bound,
+                        *src_id,
+                        Chains(chains),
+                        Unions(unions),
+                        symbols,
+                        compiler,
+                    )
+                    .compiled()
             }
             OperatorCall::Union(_) if clean => {
                 compile_union(bound, chains, unions).map(StepResult::Union)
@@ -523,7 +531,8 @@ impl<
             match step {
                 StepResult::Single(boxed) => {
                     let chain = *boxed;
-                    if let Some(binding) = self.expand.register_chain_matcher(&chain, &mut compiler)
+                    if let Lowering::Compiled(binding) =
+                        self.expand.register_chain_matcher(&chain, &mut compiler)
                     {
                         if let (Some(ms), Some(bs), Some(cs)) = (
                             node_to_matcher.get_mut(idx),
@@ -548,7 +557,7 @@ impl<
                     }
                 }
                 StepResult::Union(branches) => {
-                    if let Some(binding) =
+                    if let Lowering::Compiled(binding) =
                         self.expand.register_union_matcher(&branches, &mut compiler)
                         && let (Some(ms), Some(bs), Some(us)) = (
                             node_to_matcher.get_mut(idx),
@@ -571,8 +580,10 @@ impl<
             graph,
             kind_words,
             compiler,
-            node_to_binding,
-            node_to_matcher,
+            NodeBindings {
+                node_to_binding,
+                node_to_matcher,
+            },
         )
     }
 }
@@ -591,60 +602,64 @@ impl<
     fn compile_select_step(
         &self,
         context: &PairSelectCtx<'_>,
-        unions: &[Option<Vec<ChainState>>],
+        Unions(unions): Unions<'_>,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
-    ) -> Option<StepResult> {
-        let bound = context.bound;
-        let args = context.args;
-        let selection = context.selection;
-        let chains = context.chains;
-        if bound.profile.subgraph_may_fault != FaultRisk::Clean {
-            let trivial_distinct = selection.multiplicity == Multiplicity::Distinct
-                && selection.admission.is_none()
-                && matches!(
-                    selection.condition,
-                    Scalar::Value(ryo_table::table::types::CellKind::Flag, word)
-                        if u64::from(word) == 1
-                );
-            if !(trivial_distinct
-                && args.sources.len() == 1
-                && matches!(args.probe, ProbeMark::Unmarked | ProbeMark::Filtered(_))
-                && matches!(bound.producers.as_slice(), [Producer::Node(_)]))
-            {
-                return None;
-            }
-        }
-        if args.sources.len() == 1
-            && bound.producers.len() == 1
-            && matches!(args.probe, ProbeMark::Unmarked | ProbeMark::Filtered(_))
-        {
-            if let [Producer::Node(src_id)] = bound.producers.as_slice()
-                && let Some(branches) = unions
-                    .get(demands::plan_index(*src_id).0)
-                    .and_then(Option::as_ref)
-            {
-                // A union deduplicates before projection, so Select(All) cannot cross it.
-                if selection.multiplicity != Multiplicity::Distinct || selection.admission.is_some()
+    ) -> Lowering<StepResult> {
+        Lowering::attempt(|| {
+            let bound = context.bound;
+            let args = context.args;
+            let selection = context.selection;
+            let chains = context.chains;
+            if bound.profile.subgraph_may_fault != FaultRisk::Clean {
+                let trivial_distinct = selection.multiplicity == Multiplicity::Distinct
+                    && selection.admission.is_none()
+                    && matches!(
+                        selection.condition,
+                        Scalar::Value(ryo_table::table::types::CellKind::Flag, word)
+                            if u64::from(word) == 1
+                    );
+                if !(trivial_distinct
+                    && args.sources.len() == 1
+                    && matches!(args.probe, ProbeMark::Unmarked | ProbeMark::Filtered(_))
+                    && matches!(bound.producers.as_slice(), [Producer::Node(_)]))
                 {
                     return None;
                 }
-                let mut projected = Vec::with_capacity(branches.len());
-                for branch in branches {
-                    projected
-                        .push(self.compile_select_chain(branch, selection, symbols, compiler)?);
-                }
-                return Some(StepResult::Union(projected));
             }
-            self.compile_select_bound(bound, selection, chains, symbols, compiler)
-                .map(single_step)
-        } else if args.sources.len() == 2 && bound.producers.len() == 2 {
-            self.joins
-                .compile_select_pair(context, symbols, compiler)
-                .map(single_step)
-        } else {
-            None
-        }
+            if args.sources.len() == 1
+                && bound.producers.len() == 1
+                && matches!(args.probe, ProbeMark::Unmarked | ProbeMark::Filtered(_))
+            {
+                if let [Producer::Node(src_id)] = bound.producers.as_slice()
+                    && let Some(branches) = unions
+                        .get(demands::plan_index(*src_id).0)
+                        .and_then(Option::as_ref)
+                {
+                    // A union deduplicates before projection, so Select(All) cannot cross it.
+                    if selection.multiplicity != Multiplicity::Distinct
+                        || selection.admission.is_some()
+                    {
+                        return None;
+                    }
+                    let mut projected = Vec::with_capacity(branches.len());
+                    for branch in branches {
+                        projected
+                            .push(self.compile_select_chain(branch, selection, symbols, compiler)?);
+                    }
+                    return Some(StepResult::Union(projected));
+                }
+                self.compile_select_bound(bound, selection, chains, symbols, compiler)
+                    .map(single_step)
+            } else if args.sources.len() == 2 && bound.producers.len() == 2 {
+                self.joins
+                    .compile_select_pair(context, symbols, compiler)
+                    .compiled()
+                    .map(single_step)
+            } else {
+                None
+            }
+        })
     }
 
     fn compile_program(

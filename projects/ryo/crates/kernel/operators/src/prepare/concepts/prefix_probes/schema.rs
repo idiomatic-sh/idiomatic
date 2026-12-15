@@ -1,5 +1,6 @@
 //! Inputs to sibling checks and axis domain resolution.
 use crate::compare::types::LiteralWord;
+use crate::compare::types::Scalar;
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixColMap};
 use crate::prepare::concepts::prefix::types::{NodeCheck, PrefixReg, ProbeStep};
 use crate::steps::types::RelationInput;
@@ -52,4 +53,4 @@ pub(super) struct LinearProbeStep {
 
 /// Scalar conjuncts joining the two sides of a sibling probe.
 #[derive(Clone, Copy, Debug)]
-pub struct SiblingPredicates<'a>(pub(crate) &'a [&'a crate::compare::types::Scalar]);
+pub struct SiblingPredicates<'a>(pub(crate) &'a [&'a Scalar]);

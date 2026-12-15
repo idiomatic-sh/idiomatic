@@ -1,8 +1,10 @@
 //! Compile syntax semijoins for a retained and a probed source.
 use super::schema::ProbedJoinSpec;
 use crate::operator_catalog::types::AntijoinArguments;
+use crate::prepare::concepts::prefix::schema::Chains;
 use crate::prepare::concepts::prefix::schema::RegState;
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixCompiler};
+use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::PrefixReg;
 use crate::prepare::types::{BoundGraph, BoundNode};
 use ryo_symbols::intern::types::Dictionary;
@@ -16,7 +18,7 @@ pub trait PrefixSemijoinsServicePort {
         spec: &ProbedJoinSpec<'_>,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
-    ) -> Option<ChainState>;
+    ) -> Lowering<ChainState>;
     /// Unify the single probed register with the retained host.
     fn unify_single_reg_probed(
         &self,
@@ -24,7 +26,7 @@ pub trait PrefixSemijoinsServicePort {
         probed_copy: &ChainState,
         host_reg: PrefixReg,
         probed_direct: Presence,
-    ) -> Option<()>;
+    ) -> Lowering<()>;
     /// Update `unfiltered_text_source` on a register after its predicate expression is finalized.
     fn refresh_unfiltered_text(&self, reg: &mut RegState);
     /// Compile an `Antijoin` whose right-hand input is a fused `Union` by attaching one `NotExists`
@@ -34,7 +36,7 @@ pub trait PrefixSemijoinsServicePort {
         graph: &BoundGraph,
         bound: &BoundNode,
         args: &AntijoinArguments,
-        chains: &[Option<ChainState>],
+        chains: Chains<'_>,
         right_branches: &[ChainState],
-    ) -> Option<ChainState>;
+    ) -> Lowering<ChainState>;
 }

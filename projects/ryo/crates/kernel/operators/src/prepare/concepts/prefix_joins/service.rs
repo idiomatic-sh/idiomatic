@@ -6,9 +6,11 @@ use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::operator_catalog::concepts::select_execution::interface::PredicateTerms as _;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
+use crate::prepare::concepts::prefix::schema::Chains;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, PrefixColMap, PrefixCompiler, RegState,
 };
+use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     ChildCountIdx, ChildCountSpec, ExistentialCheck, PatternGuard, PrefixDedup,
     PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
@@ -574,13 +576,9 @@ impl<I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort
         };
         collect_inner_upstream_buckets(inputs, &mut merged);
         for conjunct in residual_conjuncts {
-            self.patterns.apply_one_conjunct(
-                &mut merged,
-                Conjunct(conjunct),
-                pair_map,
-                symbols,
-                compiler,
-            )?;
+            self.patterns
+                .apply_one_conjunct(&mut merged, Conjunct(conjunct), pair_map, symbols, compiler)
+                .compiled()?;
         }
         for reg in &mut merged.regs {
             self.semijoins.refresh_unfiltered_text(reg);
@@ -642,23 +640,26 @@ impl<I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort
             {
                 return None;
             }
-            return self.semijoins.compile_probed_semijoin(
-                &ProbedJoinSpec {
-                    left: &left,
-                    right: &right,
-                    probed_side: probed,
-                    selection: ctx.selection,
-                    elements_rel,
-                    edges_rel,
-                    probed_direct: if usize::from(probed) == 0 {
-                        left_res.is_direct
-                    } else {
-                        right_res.is_direct
+            return self
+                .semijoins
+                .compile_probed_semijoin(
+                    &ProbedJoinSpec {
+                        left: &left,
+                        right: &right,
+                        probed_side: probed,
+                        selection: ctx.selection,
+                        elements_rel,
+                        edges_rel,
+                        probed_direct: if usize::from(probed) == 0 {
+                            left_res.is_direct
+                        } else {
+                            right_res.is_direct
+                        },
                     },
-                },
-                symbols,
-                compiler,
-            );
+                    symbols,
+                    compiler,
+                )
+                .compiled();
         }
         if (left.dedup == PrefixDedup::Distinct || right.dedup == PrefixDedup::Distinct)
             && ctx.selection.multiplicity == Multiplicity::All
@@ -689,7 +690,7 @@ impl<I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort
         ctx: &PairSelectCtx<'_>,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
-    ) -> Option<ChainState> {
+    ) -> Lowering<ChainState> {
         let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::compile_select_pair)).into();
         let start = kit.enter(point);
@@ -697,7 +698,8 @@ impl<I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort
             None
         } else {
             self.patterns
-                .resolve_pair_inputs(ctx.graph, ctx.bound, ctx.chains)
+                .resolve_pair_inputs(ctx.graph, ctx.bound, Chains(ctx.chains))
+                .compiled()
                 .and_then(|sources| self.compile_pair(ctx, sources, symbols, compiler))
         };
         let outcome = if result.is_some() {
@@ -707,6 +709,6 @@ impl<I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort
         };
         kit.outcome(point, outcome.into());
         kit.leave(start, &[]);
-        result
+        result.map_or(Lowering::Declined, Lowering::Compiled)
     }
 }

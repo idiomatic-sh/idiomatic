@@ -2,14 +2,16 @@
 use super::interface::PrefixAnchorsServicePort;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
+use crate::prepare::concepts::prefix::schema::NodeBindings;
 use crate::prepare::concepts::prefix::schema::{
     BuiltPattern, ChainLink, ChainState, PredKey, PrefixCompiler,
 };
+use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     AnchorPlan, AnchorWeight, BytePredicate, HopOp, MatcherPlan, NodeCheck, PatternAxisIdx,
     PatternAxisSpec, PatternKindDispatch, PrefixDispatchOffset, PrefixFingerprint, PrefixMatcher,
-    PrefixMatcherId, PrefixNodeBinding, PrefixOutCol, PrefixPatternBytes, PrefixPredicateId,
-    PrefixReg, SyntaxPrefixProgram, TreePattern,
+    PrefixMatcherId, PrefixOutCol, PrefixPatternBytes, PrefixPredicateId, PrefixReg,
+    SyntaxPrefixProgram, TreePattern,
 };
 use crate::prepare::concepts::prefix_fields::interface::PrefixFieldsServicePort;
 use crate::prepare::types::{BoundGraph, BoundNode};
@@ -694,20 +696,24 @@ impl<I: Instruments, F: PrefixFieldsServicePort> PrefixAnchorsService<I, F> {
 impl<I: Instruments, F: PrefixFieldsServicePort> PrefixAnchorsServicePort
     for PrefixAnchorsService<I, F>
 {
-    fn build_tree_pattern(&self, chain: &ChainState) -> Option<BuiltPattern> {
-        if chain.regs.is_empty() || chain.regs.len() > MAX_PATTERN_REGS {
-            return None;
-        }
-        let _rel = chain.elements_rel?;
-        assemble_pattern(chain, self.fields.bind_nodes(&chain.regs)?)
+    fn build_tree_pattern(&self, chain: &ChainState) -> Lowering<BuiltPattern> {
+        Lowering::attempt(|| {
+            if chain.regs.is_empty() || chain.regs.len() > MAX_PATTERN_REGS {
+                return None;
+            }
+            let _rel = chain.elements_rel?;
+            assemble_pattern(chain, self.fields.bind_nodes(&chain.regs).compiled()?)
+        })
     }
     fn finalize_program(
         &self,
         graph: &BoundGraph,
         kind_words: &[CellWord],
         compiler: PrefixCompiler,
-        node_to_binding: Vec<Option<PrefixNodeBinding>>,
-        node_to_matcher: Vec<Option<PrefixMatcherId>>,
+        NodeBindings {
+            node_to_binding,
+            node_to_matcher,
+        }: NodeBindings,
     ) -> SyntaxPrefixProgram {
         let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::finalize_program)).into();

@@ -7,6 +7,7 @@ use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
 use crate::operator_catalog::types::{OperatorCall, SelectArguments, UnionArguments};
+use crate::prepare::concepts::prefix::schema::Unions;
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, PrefixCompiler, StepResult};
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixAtom, PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId,
@@ -142,12 +143,14 @@ fn distinct_projection_can_cross_a_fused_union_but_all_cannot() {
             args: &args,
             chains: &[],
         };
-        compiler.compile_select_step(
-            &context,
-            &unions,
-            &work.context.dictionary,
-            &mut PrefixCompiler::default(),
-        )
+        compiler
+            .compile_select_step(
+                &context,
+                Unions(&unions),
+                &work.context.dictionary,
+                &mut PrefixCompiler::default(),
+            )
+            .compiled()
     };
     assert!(attempt(Multiplicity::All).is_none());
     let Some(StepResult::Union(projected)) = attempt(Multiplicity::Distinct) else {

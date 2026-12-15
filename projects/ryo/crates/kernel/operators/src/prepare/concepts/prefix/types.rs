@@ -521,3 +521,30 @@ pub struct SyntaxPrefixProgram {
     /// Dense per-`PlanNodeId` matcher lookup table (`None` for non-prefix nodes).
     pub(crate) node_to_matcher: Box<[Option<PrefixMatcherId>]>,
 }
+
+/// Whether the prefix optimizer can implement this part of the plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lowering<T> {
+    /// Use the compiled value for syntax evaluation.
+    Compiled(T),
+    /// Leave this operation to the general evaluator.
+    Declined,
+}
+
+impl<T> Lowering<T> {
+    /// A missing prerequisite inside the algorithm declines just this optimization.
+    pub(crate) fn attempt(build: impl FnOnce() -> Option<T>) -> Self {
+        match build() {
+            Some(value) => Self::Compiled(value),
+            None => Self::Declined,
+        }
+    }
+
+    /// Continue the current compilation only when this stage succeeded.
+    pub(crate) fn compiled(self) -> Option<T> {
+        match self {
+            Self::Compiled(value) => Some(value),
+            Self::Declined => None,
+        }
+    }
+}

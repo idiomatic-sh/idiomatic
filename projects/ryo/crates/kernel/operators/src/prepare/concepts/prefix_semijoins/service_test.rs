@@ -1,5 +1,6 @@
 use super::interface::PrefixSemijoinsServicePort;
 use crate::compare::types::LiteralWord;
+use crate::prepare::concepts::prefix::schema::Chains;
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, RegState};
 use crate::prepare::concepts::prefix::types::{
     CheckPolarity, FieldCondition, PrefixAtom, PrefixMaterializeMode, PrefixReg,
@@ -76,29 +77,35 @@ fn check_unification(owner: &impl PrefixSemijoinsServicePort) {
     };
     for (source, index) in [(&chain, 1), (&impossible, 0)] {
         assert_eq!(
-            owner.unify_single_reg_probed(
-                &mut chain.clone(),
-                source,
-                PrefixReg(index),
-                Presence::Present
-            ),
+            owner
+                .unify_single_reg_probed(
+                    &mut chain.clone(),
+                    source,
+                    PrefixReg(index),
+                    Presence::Present
+                )
+                .compiled(),
             None
         );
     }
     assert_eq!(
-        owner.unify_single_reg_probed(
-            &mut chain.clone(),
-            &missing,
-            PrefixReg(0),
-            Presence::Present
-        ),
+        owner
+            .unify_single_reg_probed(
+                &mut chain.clone(),
+                &missing,
+                PrefixReg(0),
+                Presence::Present
+            )
+            .compiled(),
         None
     );
     let mut kept = chain.clone();
     let mut probed = chain;
     probed.regs[0].must_have_parent = Presence::Present;
     assert_eq!(
-        owner.unify_single_reg_probed(&mut kept, &probed, PrefixReg(0), Presence::Present),
+        owner
+            .unify_single_reg_probed(&mut kept, &probed, PrefixReg(0), Presence::Present)
+            .compiled(),
         Some(())
     );
     assert_eq!(kept.regs[0].must_have_parent, Presence::Present);
@@ -150,18 +157,28 @@ fn check_antijoin(service: &impl PrefixSemijoinsServicePort) {
     });
     assert_eq!(
         service
-            .compile_antijoin_union(work.plan.as_ref(), bound, &args, &[], &branches[..1])
+            .compile_antijoin_union(
+                work.plan.as_ref(),
+                bound,
+                &args,
+                Chains(&[]),
+                &branches[..1]
+            )
+            .compiled()
             .map(|chain| chain.checks.len()),
         Some(1_usize)
     );
     assert_eq!(
         service
-            .compile_antijoin_union(work.plan.as_ref(), bound, &args, &[], &[])
+            .compile_antijoin_union(work.plan.as_ref(), bound, &args, Chains(&[]), &[])
+            .compiled()
             .map(|chain| chain.checks.len()),
         None
     );
     let attempt = |inputs: &[_]| {
-        service.compile_antijoin_union(work.plan.as_ref(), bound, &args, &[], inputs)
+        service
+            .compile_antijoin_union(work.plan.as_ref(), bound, &args, Chains(&[]), inputs)
+            .compiled()
     };
     let result = attempt(&branches).expect("one anti-probe per union branch");
     assert_eq!(result.checks.len(), 2_usize);

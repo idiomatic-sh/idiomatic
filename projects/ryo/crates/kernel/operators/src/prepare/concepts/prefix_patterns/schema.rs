@@ -1,4 +1,6 @@
 //! Source chain resolution for native pattern joins.
+use crate::compare::types::Scalar;
+use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::prepare::concepts::prefix::schema::ChainState;
 use crate::steps::types::RelationInput;
 use ryo_tree::tree_read::types::Presence;
@@ -23,10 +25,8 @@ pub(crate) enum MergedRel {
 
 /// One scalar conjunct borrowed from the selected recipe.
 #[derive(Clone, Copy, Debug)]
-pub struct Conjunct<'a>(pub(crate) &'a crate::compare::types::Scalar);
+pub struct Conjunct<'a>(pub(crate) &'a Scalar);
 
 /// The selected recipe borrowed for multi-register compilation.
 #[derive(Clone, Copy, Debug)]
-pub struct PatternSelection<'a>(
-    pub(crate) &'a crate::operator_catalog::collections::operators::select::types::Selection,
-);
+pub struct PatternSelection<'a>(pub(crate) &'a Selection);

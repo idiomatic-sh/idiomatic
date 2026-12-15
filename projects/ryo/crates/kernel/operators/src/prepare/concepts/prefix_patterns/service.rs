@@ -8,9 +8,11 @@ use crate::operator_catalog::concepts::select_execution::interface::PredicateTer
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
+use crate::prepare::concepts::prefix::schema::Chains;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, KindConstraint, PrefixColMap, PrefixCompiler, RegState,
 };
+use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     AxisPatternDir, CheckPolarity, ExistentialCheck, PatternChildOrdinal, PatternCountLit,
     PatternGuard, PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
@@ -328,68 +330,71 @@ impl<I: Instruments, W: LookupServicePort> PrefixPatternsServicePort
         cols: PrefixColMap<'_>,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
-    ) -> Option<()> {
-        match conjunct {
-            Scalar::Value(CellKind::Flag, word) => match u64::from(*word) {
-                1 => return Some(()),
-                _ => return None,
-            },
-            Scalar::Compare(op, left, right) => {
-                if apply_structural_compare(chain, *op, left, right, cols).is_some() {
-                    return Some(());
+    ) -> Lowering<()> {
+        Lowering::attempt(|| {
+            match conjunct {
+                Scalar::Value(CellKind::Flag, word) => match u64::from(*word) {
+                    1 => return Some(()),
+                    _ => return None,
+                },
+                Scalar::Compare(op, left, right) => {
+                    if apply_structural_compare(chain, *op, left, right, cols).is_some() {
+                        return Some(());
+                    }
                 }
+                Scalar::Column(..)
+                | Scalar::Value(..)
+                | Scalar::And(..)
+                | Scalar::Or(..)
+                | Scalar::Not(_)
+                | Scalar::Member(..)
+                | Scalar::MemberSet(..)
+                | Scalar::Test(..)
+                | Scalar::RejectedPattern(..)
+                | Scalar::Call(..) => {}
             }
-            Scalar::Column(..)
-            | Scalar::Value(..)
-            | Scalar::And(..)
-            | Scalar::Or(..)
-            | Scalar::Not(_)
-            | Scalar::Member(..)
-            | Scalar::MemberSet(..)
-            | Scalar::Test(..)
-            | Scalar::RejectedPattern(..)
-            | Scalar::Call(..) => {}
-        }
 
-        let empty_word = match self.words.find(symbols, [].as_slice().into()) {
-            TextLookup::Found(id) => Some(LiteralWord(u64::from(u32::from(id)))),
-            TextLookup::Missing => None,
-        };
-        if let Some(rf) = prefix_fields::compile_field_scalar(conjunct, cols, empty_word) {
-            let slot = chain.regs.get_mut(usize::from(rf.reg.0))?;
-            slot.field = prefix_fields::and_field(slot.field.clone(), rf.cond);
-            if prefix_fields::field_is_false(&slot.field) == Presence::Present {
-                return None;
-            }
-            return Some(());
-        }
-
-        if let Some(SingleRegRef::One(reg)) = single_referenced_reg(conjunct, cols) {
-            let slot = chain.regs.get_mut(usize::from(reg.0))?;
-            let step_expr = prefix_predicates::compile_reg_scalar(
-                conjunct,
-                reg,
-                cols,
-                symbols,
-                compiler,
-                slot.reads_base_text,
-            )?;
-            let merged_expr =
-                prefix_predicates::and_expr(slot.expr.clone(), step_expr, Presence::Absent);
-            if slot.reads_base_text == Presence::Present {
-                let prev_kinds = prefix_predicates::extract_kinds(&slot.expr, Presence::Present);
-                if matches!(prev_kinds, KindConstraint::Only(_))
-                    && prefix_predicates::extract_kinds(&merged_expr, Presence::Present)
-                        != prev_kinds
-                {
+            let empty_word = match self.words.find(symbols, [].as_slice().into()) {
+                TextLookup::Found(id) => Some(LiteralWord(u64::from(u32::from(id)))),
+                TextLookup::Missing => None,
+            };
+            if let Some(rf) = prefix_fields::compile_field_scalar(conjunct, cols, empty_word) {
+                let slot = chain.regs.get_mut(usize::from(rf.reg.0))?;
+                slot.field = prefix_fields::and_field(slot.field.clone(), rf.cond);
+                if prefix_fields::field_is_false(&slot.field) == Presence::Present {
                     return None;
                 }
+                return Some(());
             }
-            slot.expr = merged_expr;
-            return Some(());
-        }
 
-        None
+            if let Some(SingleRegRef::One(reg)) = single_referenced_reg(conjunct, cols) {
+                let slot = chain.regs.get_mut(usize::from(reg.0))?;
+                let step_expr = prefix_predicates::compile_reg_scalar(
+                    conjunct,
+                    reg,
+                    cols,
+                    symbols,
+                    compiler,
+                    slot.reads_base_text,
+                )?;
+                let merged_expr =
+                    prefix_predicates::and_expr(slot.expr.clone(), step_expr, Presence::Absent);
+                if slot.reads_base_text == Presence::Present {
+                    let prev_kinds =
+                        prefix_predicates::extract_kinds(&slot.expr, Presence::Present);
+                    if matches!(prev_kinds, KindConstraint::Only(_))
+                        && prefix_predicates::extract_kinds(&merged_expr, Presence::Present)
+                            != prev_kinds
+                    {
+                        return None;
+                    }
+                }
+                slot.expr = merged_expr;
+                return Some(());
+            }
+
+            None
+        })
     }
 
     /// Apply all conjuncts of a single-source `Select` condition onto a multi-register [`ChainState`].
@@ -399,76 +404,81 @@ impl<I: Instruments, W: LookupServicePort> PrefixPatternsServicePort
         PatternSelection(selection): PatternSelection<'_>,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
-    ) -> Option<ChainState> {
-        if selection.admission.is_some() {
-            return None;
-        }
-        let trivial_true = matches!(selection.condition, Scalar::Value(CellKind::Flag, word) if u64::from(word) == 1);
-        if prev.mode != PrefixMaterializeMode::Direct
-            && !(selection.multiplicity == Multiplicity::Distinct && trivial_true)
-        {
-            return None;
-        }
-        if prev.dedup == PrefixDedup::Distinct && selection.multiplicity == Multiplicity::All {
-            return None;
-        }
-        let mut next = prev.clone();
-        next.mode = PrefixMaterializeMode::Direct;
-        let mut conjuncts = Vec::new();
-        selection.condition.flatten_conjuncts(&mut conjuncts);
-        let has_filter = conjuncts
-            .iter()
-            .any(|conjunct| !matches!(conjunct, Scalar::Value(..)));
-        if has_filter {
-            prefix_fields::promote_rhs_to_upstream(&mut next);
-        }
-        let col_map = PrefixColMap::Single(&prev.output_cols);
-        for conjunct in conjuncts {
-            self.apply_one_conjunct(&mut next, Conjunct(conjunct), col_map, symbols, compiler)?;
-        }
-        for (prev_reg, next_reg) in prev.regs.iter().zip(&mut next.regs) {
-            if prev_reg.unfiltered_text_source == Presence::Present
-                && matches!(
-                    prefix_predicates::extract_kinds(&next_reg.expr, Presence::Present),
-                    KindConstraint::Only(ks) if !ks.is_empty()
-                )
+    ) -> Lowering<ChainState> {
+        Lowering::attempt(|| {
+            if selection.admission.is_some() {
+                return None;
+            }
+            let trivial_true = matches!(selection.condition, Scalar::Value(CellKind::Flag, word) if u64::from(word) == 1);
+            if prev.mode != PrefixMaterializeMode::Direct
+                && !(selection.multiplicity == Multiplicity::Distinct && trivial_true)
             {
-                next.upstream_all_spans = Presence::Present;
-                next_reg.unfiltered_text_source = Presence::Absent;
+                return None;
             }
-        }
-        let mut output_cols = Vec::with_capacity(selection.values.len());
-        for value in &selection.values {
-            match value {
-                Scalar::Column(source, col, _) if usize::from(*source) == 0 => {
-                    let Ok(idx) = usize::try_from(u32::from(*col)) else {
-                        return None;
-                    };
-                    output_cols.push(*prev.output_cols.get(idx)?);
+            if prev.dedup == PrefixDedup::Distinct && selection.multiplicity == Multiplicity::All {
+                return None;
+            }
+            let mut next = prev.clone();
+            next.mode = PrefixMaterializeMode::Direct;
+            let mut conjuncts = Vec::new();
+            selection.condition.flatten_conjuncts(&mut conjuncts);
+            let has_filter = conjuncts
+                .iter()
+                .any(|conjunct| !matches!(conjunct, Scalar::Value(..)));
+            if has_filter {
+                prefix_fields::promote_rhs_to_upstream(&mut next);
+            }
+            let col_map = PrefixColMap::Single(&prev.output_cols);
+            for conjunct in conjuncts {
+                self.apply_one_conjunct(&mut next, Conjunct(conjunct), col_map, symbols, compiler)
+                    .compiled()?;
+            }
+            for (prev_reg, next_reg) in prev.regs.iter().zip(&mut next.regs) {
+                if prev_reg.unfiltered_text_source == Presence::Present
+                    && matches!(
+                        prefix_predicates::extract_kinds(&next_reg.expr, Presence::Present),
+                        KindConstraint::Only(ks) if !ks.is_empty()
+                    )
+                {
+                    next.upstream_all_spans = Presence::Present;
+                    next_reg.unfiltered_text_source = Presence::Absent;
                 }
-                Scalar::Value(kind, word) => output_cols.push(PrefixOutCol::Const(*kind, *word)),
-                Scalar::Column(..)
-                | Scalar::Compare(..)
-                | Scalar::And(..)
-                | Scalar::Or(..)
-                | Scalar::Not(_)
-                | Scalar::Member(..)
-                | Scalar::MemberSet(..)
-                | Scalar::Test(..)
-                | Scalar::RejectedPattern(..)
-                | Scalar::Call(..) => return None,
             }
-        }
-        next.output_cols = output_cols.into_boxed_slice();
-        finalize_multiplicity(&mut next, selection.multiplicity, prev.dedup);
-        Some(next)
+            let mut output_cols = Vec::with_capacity(selection.values.len());
+            for value in &selection.values {
+                match value {
+                    Scalar::Column(source, col, _) if usize::from(*source) == 0 => {
+                        let Ok(idx) = usize::try_from(u32::from(*col)) else {
+                            return None;
+                        };
+                        output_cols.push(*prev.output_cols.get(idx)?);
+                    }
+                    Scalar::Value(kind, word) => {
+                        output_cols.push(PrefixOutCol::Const(*kind, *word));
+                    }
+                    Scalar::Column(..)
+                    | Scalar::Compare(..)
+                    | Scalar::And(..)
+                    | Scalar::Or(..)
+                    | Scalar::Not(_)
+                    | Scalar::Member(..)
+                    | Scalar::MemberSet(..)
+                    | Scalar::Test(..)
+                    | Scalar::RejectedPattern(..)
+                    | Scalar::Call(..) => return None,
+                }
+            }
+            next.output_cols = output_cols.into_boxed_slice();
+            finalize_multiplicity(&mut next, selection.multiplicity, prev.dedup);
+            Some(next)
+        })
     }
     fn resolve_pair_inputs(
         &self,
         graph: &BoundGraph,
         bound: &BoundNode,
-        chains: &[Option<ChainState>],
-    ) -> Option<[ResolvedInputChain; 2]> {
+        Chains(chains): Chains<'_>,
+    ) -> Lowering<[ResolvedInputChain; 2]> {
         let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::resolve_pair_inputs)).into();
         let start = kit.enter(point);
@@ -482,7 +492,7 @@ impl<I: Instruments, W: LookupServicePort> PrefixPatternsServicePort
         };
         kit.outcome(point, outcome.into());
         kit.leave(start, &[]);
-        result
+        result.map_or(Lowering::Declined, Lowering::Compiled)
     }
 }
 /// Compute whether `output_cols` functionally determines every register in `chain`.

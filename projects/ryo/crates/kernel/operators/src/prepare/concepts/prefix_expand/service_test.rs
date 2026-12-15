@@ -52,7 +52,9 @@ fn check_constants(binder: &impl PrefixExpandServicePort) {
         ],
     };
     assert_eq!(
-        binder.compile_extend_values(&args, &dictionary, &mut compiler),
+        binder
+            .compile_extend_values(&args, &dictionary, &mut compiler)
+            .compiled(),
         Some(vec![
             PrefixOutCol::Const(CellKind::Number, CellWord::from(7_u64)),
             PrefixOutCol::Const(CellKind::Flag, CellWord::from(1_u64)),
@@ -62,6 +64,7 @@ fn check_constants(binder: &impl PrefixExpandServicePort) {
     assert_eq!(
         binder
             .compile_extend_values(&args, &dictionary, &mut compiler)
+            .compiled()
             .expect("repeated constants")[2],
         PrefixOutCol::ConstText(PrefixTextId(0))
     );
@@ -74,7 +77,9 @@ fn check_constants(binder: &impl PrefixExpandServicePort) {
         }],
     };
     assert_eq!(
-        binder.compile_extend_values(&invalid, &dictionary, &mut compiler),
+        binder
+            .compile_extend_values(&invalid, &dictionary, &mut compiler)
+            .compiled(),
         None
     );
 }
@@ -89,7 +94,12 @@ fn register_union_matcher_declines_an_empty_union_without_visiting_branches() {
         prefix_anchors::factory::new(kit.clone(), prefix_fields::factory::new(kit.clone())),
     );
     let mut compiler = PrefixCompiler::default();
-    assert!(owner.register_union_matcher(&[], &mut compiler).is_none());
+    assert!(
+        owner
+            .register_union_matcher(&[], &mut compiler)
+            .compiled()
+            .is_none()
+    );
     assert!(compiler.matchers.is_empty());
     assert!(compiler.matcher_index.is_empty());
     let recording = kit.snapshot().expect("registration closes on decline");
@@ -129,6 +139,7 @@ fn check(service: &impl PrefixExpandServicePort) {
     assert_eq!(
         service
             .register_chain_matcher(&unconstrained, &mut compiler)
+            .compiled()
             .map(|binding| binding.matcher),
         None
     );
@@ -141,6 +152,7 @@ fn check(service: &impl PrefixExpandServicePort) {
     assert_eq!(
         service
             .register_union_matcher(&branches[..1], &mut compiler)
+            .compiled()
             .map(|binding| binding.matcher),
         None
     );
@@ -148,17 +160,20 @@ fn check(service: &impl PrefixExpandServicePort) {
     assert_eq!(
         service
             .register_chain_matcher(&branches[0], &mut compiler)
+            .compiled()
             .map(|binding| binding.matcher),
         Some(PrefixMatcherId(0))
     );
     assert_eq!(
         service
             .register_union_matcher(&branches, &mut compiler)
+            .compiled()
             .map(|binding| binding.matcher),
         Some(PrefixMatcherId(2))
     );
     let repeated = service
         .register_union_matcher(&branches, &mut compiler)
+        .compiled()
         .expect("repeat reuses the registered union");
     assert_eq!(repeated.matcher, PrefixMatcherId(2));
     assert_eq!(repeated.dedup, PrefixDedup::Distinct);

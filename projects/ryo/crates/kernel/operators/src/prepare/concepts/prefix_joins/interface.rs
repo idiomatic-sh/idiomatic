@@ -1,6 +1,7 @@
 //! Compile a two-input syntax selection.
 use super::schema::PairSelectCtx;
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixCompiler};
+use crate::prepare::concepts::prefix::types::Lowering;
 use ryo_symbols::intern::types::Dictionary;
 
 /// Bind an inner join or probed semijoin to a syntax pattern.
@@ -11,5 +12,5 @@ pub trait PrefixJoinsServicePort {
         ctx: &PairSelectCtx<'_>,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
-    ) -> Option<ChainState>;
+    ) -> Lowering<ChainState>;
 }

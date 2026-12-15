@@ -9,6 +9,8 @@ use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, KindConstraint, MatcherKey, PredKey, PrefixCompiler,
     StepResult,
 };
+use crate::prepare::concepts::prefix::schema::{Chains, Unions};
+use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, ChildCountIdx, ChildCountSpec, ChildOrdinalGuard, MatcherPlan, PatternCountLit,
     PatternGuard, PrefixAtom, PrefixCondition, PrefixDedup, PrefixMatcher, PrefixMatcherId,
@@ -288,7 +290,9 @@ impl<
         if prev.mode != PrefixMaterializeMode::Direct {
             return None;
         }
-        let added = self.compile_extend_values(args, symbols, compiler)?;
+        let added = self
+            .compile_extend_values(args, symbols, compiler)
+            .compiled()?;
         let mut next = prev.clone();
         let mut output_cols = Vec::with_capacity(prev.output_cols.len() + added.len());
         output_cols.extend_from_slice(&prev.output_cols);
@@ -305,7 +309,9 @@ impl<
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<Vec<ChainState>> {
-        let added = self.compile_extend_values(args, symbols, compiler)?;
+        let added = self
+            .compile_extend_values(args, symbols, compiler)
+            .compiled()?;
         let mut out = Vec::with_capacity(branches.len());
         for branch in branches {
             if branch.mode != PrefixMaterializeMode::Direct {
@@ -334,73 +340,80 @@ impl<
         &self,
         chain: &ChainState,
         compiler: &mut PrefixCompiler,
-    ) -> Option<PrefixNodeBinding> {
-        if prefix_fields::is_pure_single_node(chain) == Presence::Present {
-            let relation = chain.elements_rel?;
-            let reg = chain.regs.first()?;
-            let KindConstraint::Only(required) =
-                prefix_predicates::extract_kinds(&reg.expr, reg.reads_base_text)
-            else {
-                return None;
-            };
-            let condition = self.predicates.bind_kinds(&reg.expr, &required)?;
-            let matcher = intern_single_node_matcher(
-                compiler,
-                relation,
-                required.into_boxed_slice(),
-                condition,
-                reg.reads_base_text,
-            )?;
-            return Some(PrefixNodeBinding {
-                matcher,
-                output: chain.output_cols.clone(),
-                dedup: chain.dedup,
-                mode: chain.mode,
-            });
-        }
-
-        let relation = chain.elements_rel?;
-        let mut built = self.anchors.build_tree_pattern(chain)?;
-        for node in &mut built.pattern.nodes {
-            if !node.required_kinds.is_empty()
-                && prefix_fields::is_selective_seed_condition(&node.condition, &compiler.predicates)
-                    == Presence::Present
-            {
-                node.seed = intern_single_node_matcher(
+    ) -> Lowering<PrefixNodeBinding> {
+        Lowering::attempt(|| {
+            if prefix_fields::is_pure_single_node(chain) == Presence::Present {
+                let relation = chain.elements_rel?;
+                let reg = chain.regs.first()?;
+                let KindConstraint::Only(required) =
+                    prefix_predicates::extract_kinds(&reg.expr, reg.reads_base_text)
+                else {
+                    return None;
+                };
+                let condition = self
+                    .predicates
+                    .bind_kinds(&reg.expr, &required)
+                    .compiled()?;
+                let matcher = intern_single_node_matcher(
                     compiler,
                     relation,
-                    node.required_kinds.clone(),
-                    node.condition.clone(),
-                    node.reads_base_text,
-                );
+                    required.into_boxed_slice(),
+                    condition,
+                    reg.reads_base_text,
+                )?;
+                return Some(PrefixNodeBinding {
+                    matcher,
+                    output: chain.output_cols.clone(),
+                    dedup: chain.dedup,
+                    mode: chain.mode,
+                });
             }
-        }
-        let pattern = Box::new(built.pattern);
-        let key = MatcherKey::TreePattern {
-            relation,
-            edges_relation: chain.edges_rel,
-            pattern: pattern.clone(),
-        };
-        let matcher = if let Some(&existing) = compiler.matcher_index.get(&key) {
-            existing
-        } else {
-            let Ok(raw_id) = u32::try_from(compiler.matchers.len()) else {
-                return None;
-            };
-            let id = PrefixMatcherId(raw_id);
-            compiler.matchers.push(PrefixMatcher {
+
+            let relation = chain.elements_rel?;
+            let mut built = self.anchors.build_tree_pattern(chain).compiled()?;
+            for node in &mut built.pattern.nodes {
+                if !node.required_kinds.is_empty()
+                    && prefix_fields::is_selective_seed_condition(
+                        &node.condition,
+                        &compiler.predicates,
+                    ) == Presence::Present
+                {
+                    node.seed = intern_single_node_matcher(
+                        compiler,
+                        relation,
+                        node.required_kinds.clone(),
+                        node.condition.clone(),
+                        node.reads_base_text,
+                    );
+                }
+            }
+            let pattern = Box::new(built.pattern);
+            let key = MatcherKey::TreePattern {
                 relation,
                 edges_relation: chain.edges_rel,
-                plan: MatcherPlan::TreePattern(pattern),
-            });
-            let _old = compiler.matcher_index.insert(key, id);
-            id
-        };
-        Some(PrefixNodeBinding {
-            matcher,
-            output: built.remapped_output,
-            dedup: chain.dedup,
-            mode: chain.mode,
+                pattern: pattern.clone(),
+            };
+            let matcher = if let Some(&existing) = compiler.matcher_index.get(&key) {
+                existing
+            } else {
+                let Ok(raw_id) = u32::try_from(compiler.matchers.len()) else {
+                    return None;
+                };
+                let id = PrefixMatcherId(raw_id);
+                compiler.matchers.push(PrefixMatcher {
+                    relation,
+                    edges_relation: chain.edges_rel,
+                    plan: MatcherPlan::TreePattern(pattern),
+                });
+                let _old = compiler.matcher_index.insert(key, id);
+                id
+            };
+            Some(PrefixNodeBinding {
+                matcher,
+                output: built.remapped_output,
+                dedup: chain.dedup,
+                mode: chain.mode,
+            })
         })
     }
 
@@ -408,7 +421,7 @@ impl<
         &self,
         branches: &[ChainState],
         compiler: &mut PrefixCompiler,
-    ) -> Option<PrefixNodeBinding> {
+    ) -> Lowering<PrefixNodeBinding> {
         let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::register_union_matcher)).into();
         let start = kit.enter(point);
@@ -421,7 +434,7 @@ impl<
                 if branch.mode != PrefixMaterializeMode::Direct {
                     return None;
                 }
-                let binding = self.register_chain_matcher(branch, compiler)?;
+                let binding = self.register_chain_matcher(branch, compiler).compiled()?;
                 if binding.mode != PrefixMaterializeMode::Direct {
                     return None;
                 }
@@ -475,137 +488,143 @@ impl<
         };
         kit.outcome(point, outcome.into());
         kit.leave(start, &[]);
-        result
+        result.map_or(Lowering::Declined, Lowering::Compiled)
     }
     fn compile_extend_values(
         &self,
         args: &ExtendArguments,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
-    ) -> Option<Vec<PrefixOutCol>> {
-        let mut added = Vec::with_capacity(args.values.len());
-        for entry in &args.values {
-            match &entry.value {
-                PlanConstant::Number(PlanNumber::Whole(n)) => {
-                    added.push(PrefixOutCol::Const(
-                        CellKind::Number,
-                        CellWord::from(i64::from(*n).cast_unsigned()),
-                    ));
-                }
-                PlanConstant::Text(text) => {
-                    if let Ok(flag) = text.as_ref().parse::<bool>() {
+    ) -> Lowering<Vec<PrefixOutCol>> {
+        Lowering::attempt(|| {
+            let mut added = Vec::with_capacity(args.values.len());
+            for entry in &args.values {
+                match &entry.value {
+                    PlanConstant::Number(PlanNumber::Whole(n)) => {
                         added.push(PrefixOutCol::Const(
-                            CellKind::Flag,
-                            CellWord::from(u64::from(flag)),
+                            CellKind::Number,
+                            CellWord::from(i64::from(*n).cast_unsigned()),
                         ));
-                    } else {
-                        let bytes = text.as_ref().as_bytes();
-                        match self.words.find(symbols, bytes.into()) {
-                            TextLookup::Found(id) => added.push(PrefixOutCol::Const(
-                                CellKind::Symbol,
-                                CellWord::from(u64::from(u32::from(id))),
-                            )),
-                            TextLookup::Missing => {
-                                let text_id = intern_text(compiler, bytes.into())?;
-                                added.push(PrefixOutCol::ConstText(text_id));
+                    }
+                    PlanConstant::Text(text) => {
+                        if let Ok(flag) = text.as_ref().parse::<bool>() {
+                            added.push(PrefixOutCol::Const(
+                                CellKind::Flag,
+                                CellWord::from(u64::from(flag)),
+                            ));
+                        } else {
+                            let bytes = text.as_ref().as_bytes();
+                            match self.words.find(symbols, bytes.into()) {
+                                TextLookup::Found(id) => added.push(PrefixOutCol::Const(
+                                    CellKind::Symbol,
+                                    CellWord::from(u64::from(u32::from(id))),
+                                )),
+                                TextLookup::Missing => {
+                                    let text_id = intern_text(compiler, bytes.into())?;
+                                    added.push(PrefixOutCol::ConstText(text_id));
+                                }
                             }
                         }
                     }
+                    PlanConstant::Number(_)
+                    | PlanConstant::List(_)
+                    | PlanConstant::Map(_)
+                    | PlanConstant::Absent => return None,
                 }
-                PlanConstant::Number(_)
-                | PlanConstant::List(_)
-                | PlanConstant::Map(_)
-                | PlanConstant::Absent => return None,
             }
-        }
-        Some(added)
+            Some(added)
+        })
     }
     fn compile_unary_step(
         &self,
         bound: &BoundNode,
         src_id: PlanNodeId,
-        chains: &[Option<ChainState>],
-        unions: &[Option<Vec<ChainState>>],
+        Chains(chains): Chains<'_>,
+        Unions(unions): Unions<'_>,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
-    ) -> Option<StepResult> {
-        let src_idx = demands::plan_index(src_id).0;
-        match &bound.call {
-            OperatorCall::SourceMatches(_) => chains
-                .get(src_idx)
-                .and_then(Option::as_ref)
-                .and_then(|prev| compile_source_matches(prev, bound, compiler))
-                .map(|chain| StepResult::Single(Box::new(chain))),
-            OperatorCall::Project(_) => {
-                let BoundOperation::Columns(col_ordinals) =
-                    &bound.binding.as_ref()?.as_ref().as_ref().data
-                else {
-                    return None;
-                };
-                if let Some(branches) = unions.get(src_idx).and_then(Option::as_ref) {
-                    let mut projected = Vec::with_capacity(branches.len());
-                    for branch in branches {
-                        projected.push(compile_project(branch, col_ordinals)?);
+    ) -> Lowering<StepResult> {
+        Lowering::attempt(|| {
+            let src_idx = demands::plan_index(src_id).0;
+            match &bound.call {
+                OperatorCall::SourceMatches(_) => chains
+                    .get(src_idx)
+                    .and_then(Option::as_ref)
+                    .and_then(|prev| compile_source_matches(prev, bound, compiler))
+                    .map(|chain| StepResult::Single(Box::new(chain))),
+                OperatorCall::Project(_) => {
+                    let BoundOperation::Columns(col_ordinals) =
+                        &bound.binding.as_ref()?.as_ref().as_ref().data
+                    else {
+                        return None;
+                    };
+                    if let Some(branches) = unions.get(src_idx).and_then(Option::as_ref) {
+                        let mut projected = Vec::with_capacity(branches.len());
+                        for branch in branches {
+                            projected.push(compile_project(branch, col_ordinals)?);
+                        }
+                        return Some(StepResult::Union(projected));
                     }
-                    return Some(StepResult::Union(projected));
+                    chains
+                        .get(src_idx)
+                        .and_then(Option::as_ref)
+                        .and_then(|prev| compile_project(prev, col_ordinals))
+                        .map(|chain| StepResult::Single(Box::new(chain)))
                 }
-                chains
-                    .get(src_idx)
-                    .and_then(Option::as_ref)
-                    .and_then(|prev| compile_project(prev, col_ordinals))
-                    .map(|chain| StepResult::Single(Box::new(chain)))
-            }
-            OperatorCall::Extend(args) => {
-                if let Some(branches) = unions.get(src_idx).and_then(Option::as_ref) {
-                    return self
-                        .compile_union_extend(branches, args, symbols, compiler)
-                        .map(StepResult::Union);
+                OperatorCall::Extend(args) => {
+                    if let Some(branches) = unions.get(src_idx).and_then(Option::as_ref) {
+                        return self
+                            .compile_union_extend(branches, args, symbols, compiler)
+                            .map(StepResult::Union);
+                    }
+                    chains
+                        .get(src_idx)
+                        .and_then(Option::as_ref)
+                        .and_then(|prev| self.compile_extend(prev, args, symbols, compiler))
+                        .map(|chain| StepResult::Single(Box::new(chain)))
                 }
-                chains
-                    .get(src_idx)
-                    .and_then(Option::as_ref)
-                    .and_then(|prev| self.compile_extend(prev, args, symbols, compiler))
-                    .map(|chain| StepResult::Single(Box::new(chain)))
+                OperatorCall::GroupCount(_)
+                    if bound.profile.subgraph_may_fault == FaultRisk::Clean =>
+                {
+                    chains
+                        .get(src_idx)
+                        .and_then(Option::as_ref)
+                        .and_then(|prev| compile_group_count(prev, bound))
+                        .map(|chain| StepResult::Single(Box::new(chain)))
+                }
+                OperatorCall::Antijoin(_)
+                | OperatorCall::AsOf(_)
+                | OperatorCall::Axis(_)
+                | OperatorCall::Base(_)
+                | OperatorCall::Capture(_)
+                | OperatorCall::Closure(_)
+                | OperatorCall::Cycles(_)
+                | OperatorCall::Difference(_)
+                | OperatorCall::FitsRendered(_)
+                | OperatorCall::Follow(_)
+                | OperatorCall::GroupCount(_)
+                | OperatorCall::GroupDigest(_)
+                | OperatorCall::GroupMax(_)
+                | OperatorCall::GroupMin(_)
+                | OperatorCall::GroupOrdinal(_)
+                | OperatorCall::Intersection(_)
+                | OperatorCall::Order(_)
+                | OperatorCall::OrderedDfs(_)
+                | OperatorCall::OrderedMatch(_)
+                | OperatorCall::Prefixes(_)
+                | OperatorCall::Rank(_)
+                | OperatorCall::RenderSyntax(_)
+                | OperatorCall::Replace(_)
+                | OperatorCall::Rows(_)
+                | OperatorCall::Select(_)
+                | OperatorCall::SpanBetween(_)
+                | OperatorCall::SpanBounds(_)
+                | OperatorCall::SubtreeClass(_)
+                | OperatorCall::Union(_)
+                | OperatorCall::Words(_)
+                | OperatorCall::Worklist(_) => None,
             }
-            OperatorCall::GroupCount(_) if bound.profile.subgraph_may_fault == FaultRisk::Clean => {
-                chains
-                    .get(src_idx)
-                    .and_then(Option::as_ref)
-                    .and_then(|prev| compile_group_count(prev, bound))
-                    .map(|chain| StepResult::Single(Box::new(chain)))
-            }
-            OperatorCall::Antijoin(_)
-            | OperatorCall::AsOf(_)
-            | OperatorCall::Axis(_)
-            | OperatorCall::Base(_)
-            | OperatorCall::Capture(_)
-            | OperatorCall::Closure(_)
-            | OperatorCall::Cycles(_)
-            | OperatorCall::Difference(_)
-            | OperatorCall::FitsRendered(_)
-            | OperatorCall::Follow(_)
-            | OperatorCall::GroupCount(_)
-            | OperatorCall::GroupDigest(_)
-            | OperatorCall::GroupMax(_)
-            | OperatorCall::GroupMin(_)
-            | OperatorCall::GroupOrdinal(_)
-            | OperatorCall::Intersection(_)
-            | OperatorCall::Order(_)
-            | OperatorCall::OrderedDfs(_)
-            | OperatorCall::OrderedMatch(_)
-            | OperatorCall::Prefixes(_)
-            | OperatorCall::Rank(_)
-            | OperatorCall::RenderSyntax(_)
-            | OperatorCall::Replace(_)
-            | OperatorCall::Rows(_)
-            | OperatorCall::Select(_)
-            | OperatorCall::SpanBetween(_)
-            | OperatorCall::SpanBounds(_)
-            | OperatorCall::SubtreeClass(_)
-            | OperatorCall::Union(_)
-            | OperatorCall::Words(_)
-            | OperatorCall::Worklist(_) => None,
-        }
+        })
     }
 }
 

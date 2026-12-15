@@ -5,9 +5,11 @@ use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::concepts::select_execution::interface::PredicateTerms as _;
 use crate::operator_catalog::types::AntijoinArguments;
+use crate::prepare::concepts::prefix::schema::Chains;
 use crate::prepare::concepts::prefix::schema::{
     ChainState, KindConstraint, PrefixColMap, PrefixCompiler, RegState,
 };
+use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     CheckPolarity, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
@@ -18,6 +20,7 @@ use crate::prepare::concepts::prefix_patterns::schema::Conjunct;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
 use crate::prepare::concepts::prefix_probes::interface::PrefixProbesServicePort;
+use crate::prepare::concepts::prefix_probes::schema::SiblingPredicates;
 use crate::prepare::concepts::prefix_probes::schema::SiblingSide;
 use crate::prepare::types::{BoundGraph, BoundNode};
 use crate::steps::types::SourceOrdinal;
@@ -292,59 +295,63 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
         graph: &BoundGraph,
         bound: &BoundNode,
         args: &AntijoinArguments,
-        chains: &[Option<ChainState>],
+        Chains(chains): Chains<'_>,
         right_branches: &[ChainState],
-    ) -> Option<ChainState> {
-        if args.left_on.len() != args.right_on.len()
-            || args.left_on.is_empty()
-            || right_branches.is_empty()
-        {
-            return None;
-        }
-        let left_res = prefix_patterns::resolve_input_chain(
-            graph,
-            bound,
-            SourceOrdinal::from(0_usize),
-            chains,
-        )?;
-        let mut left = left_res.chain;
-        if left.mode != PrefixMaterializeMode::Direct {
-            return None;
-        }
-        let left_shape = bound.source_shapes.first()?;
-        let right_shape = bound.source_shapes.get(1)?;
-        for branch in right_branches {
-            if branch.mode != PrefixMaterializeMode::Direct {
+    ) -> Lowering<ChainState> {
+        Lowering::attempt(|| {
+            if args.left_on.len() != args.right_on.len()
+                || args.left_on.is_empty()
+                || right_branches.is_empty()
+            {
                 return None;
             }
-            left.elements_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
-                left.elements_rel,
-                branch.elements_rel,
-            )?);
-            left.edges_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
-                left.edges_rel,
-                branch.edges_rel,
-            )?);
-            let pair =
-                self.probes
-                    .resolve_antijoin_pair(&left, branch, left_shape, right_shape, args)?;
-            let check = self.probes.chain_to_existential_check(
-                branch,
-                pair.rhs,
-                pair.host,
-                CheckPolarity::NotExists,
+            let left_res = prefix_patterns::resolve_input_chain(
+                graph,
+                bound,
+                SourceOrdinal::from(0_usize),
+                chains,
             )?;
-            prefix_fields::collect_chain_text_buckets(
-                branch,
-                &mut TextBucketSink {
-                    kinds: &mut left.rhs_text_kinds,
-                    fields: &mut left.rhs_text_fields,
-                    all_spans: &mut left.rhs_all_spans,
-                },
-            );
-            left.checks.push(check);
-        }
-        Some(left)
+            let mut left = left_res.chain;
+            if left.mode != PrefixMaterializeMode::Direct {
+                return None;
+            }
+            let left_shape = bound.source_shapes.first()?;
+            let right_shape = bound.source_shapes.get(1)?;
+            for branch in right_branches {
+                if branch.mode != PrefixMaterializeMode::Direct {
+                    return None;
+                }
+                left.elements_rel = prefix_patterns::merged_rel_option(
+                    prefix_patterns::merge_opt_rel(left.elements_rel, branch.elements_rel)?,
+                );
+                left.edges_rel = prefix_patterns::merged_rel_option(
+                    prefix_patterns::merge_opt_rel(left.edges_rel, branch.edges_rel)?,
+                );
+                let pair = self
+                    .probes
+                    .resolve_antijoin_pair(&left, branch, left_shape, right_shape, args)
+                    .compiled()?;
+                let check = self
+                    .probes
+                    .chain_to_existential_check(
+                        branch,
+                        pair.rhs,
+                        pair.host,
+                        CheckPolarity::NotExists,
+                    )
+                    .compiled()?;
+                prefix_fields::collect_chain_text_buckets(
+                    branch,
+                    &mut TextBucketSink {
+                        kinds: &mut left.rhs_text_kinds,
+                        fields: &mut left.rhs_text_fields,
+                        all_spans: &mut left.rhs_all_spans,
+                    },
+                );
+                left.checks.push(check);
+            }
+            Some(left)
+        })
     }
 
     fn unify_single_reg_probed(
@@ -353,7 +360,7 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
         probed_copy: &ChainState,
         host_reg: PrefixReg,
         probed_direct: Presence,
-    ) -> Option<()> {
+    ) -> Lowering<()> {
         let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::unify_single_reg_probed)).into();
         let start = kit.enter(point);
@@ -365,7 +372,7 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
         };
         kit.outcome(point, outcome.into());
         kit.leave(start, &[]);
-        result
+        result.map_or(Lowering::Declined, Lowering::Compiled)
     }
 
     /// Compile a `ProbeMark::Probed(probed_side)` semijoin.
@@ -376,94 +383,105 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
         spec: &ProbedJoinSpec<'_>,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
-    ) -> Option<ChainState> {
-        let kept_idx = 1 - usize::from(spec.probed_side);
-        let kept_ord = SourceOrdinal::from(kept_idx);
-        let (kept, probed) = if kept_idx == 0 {
-            (spec.left, spec.right)
-        } else {
-            (spec.right, spec.left)
-        };
-        let output_cols = project_kept_outputs(spec.selection, kept_ord, &kept.output_cols)?;
-        let kept_map = PrefixColMap::Side {
-            source: kept_ord,
-            cols: &kept.output_cols,
-        };
-        let probed_map = PrefixColMap::Side {
-            source: spec.probed_side,
-            cols: &probed.output_cols,
-        };
-        let split = split_probed_conjuncts(
-            &spec.selection.condition,
-            kept_ord,
-            spec.probed_side,
-            kept_map,
-            probed_map,
-        )?;
-        let mut next = kept.clone();
-        prefix_fields::promote_rhs_to_upstream(&mut next);
-        next.elements_rel = spec.elements_rel;
-        next.edges_rel = spec.edges_rel;
-        for conjunct in split.kept {
-            self.patterns.apply_one_conjunct(
-                &mut next,
-                Conjunct(conjunct),
+    ) -> Lowering<ChainState> {
+        Lowering::attempt(|| {
+            let kept_idx = 1 - usize::from(spec.probed_side);
+            let kept_ord = SourceOrdinal::from(kept_idx);
+            let (kept, probed) = if kept_idx == 0 {
+                (spec.left, spec.right)
+            } else {
+                (spec.right, spec.left)
+            };
+            let output_cols = project_kept_outputs(spec.selection, kept_ord, &kept.output_cols)?;
+            let kept_map = PrefixColMap::Side {
+                source: kept_ord,
+                cols: &kept.output_cols,
+            };
+            let probed_map = PrefixColMap::Side {
+                source: spec.probed_side,
+                cols: &probed.output_cols,
+            };
+            let split = split_probed_conjuncts(
+                &spec.selection.condition,
+                kept_ord,
+                spec.probed_side,
                 kept_map,
-                symbols,
-                compiler,
-            )?;
-        }
-        let mut probed_copy = probed.clone();
-        for conjunct in split.probed {
-            self.patterns.apply_one_conjunct(
-                &mut probed_copy,
-                Conjunct(conjunct),
                 probed_map,
-                symbols,
-                compiler,
             )?;
-        }
+            let mut next = kept.clone();
+            prefix_fields::promote_rhs_to_upstream(&mut next);
+            next.elements_rel = spec.elements_rel;
+            next.edges_rel = spec.edges_rel;
+            for conjunct in split.kept {
+                self.patterns
+                    .apply_one_conjunct(&mut next, Conjunct(conjunct), kept_map, symbols, compiler)
+                    .compiled()?;
+            }
+            let mut probed_copy = probed.clone();
+            for conjunct in split.probed {
+                self.patterns
+                    .apply_one_conjunct(
+                        &mut probed_copy,
+                        Conjunct(conjunct),
+                        probed_map,
+                        symbols,
+                        compiler,
+                    )
+                    .compiled()?;
+            }
 
-        if !split.cross.is_empty() {
-            let check = self.probes.bind_sibling(
-                SiblingSide {
-                    chain: &next,
-                    parent: split.host_reg,
-                    columns: kept_map,
-                },
-                SiblingSide {
-                    chain: &probed_copy,
-                    parent: split.probed_anchor,
-                    columns: probed_map,
-                },
-                crate::prepare::concepts::prefix_probes::schema::SiblingPredicates(&split.cross),
-            )?;
-            record_probed_upstream_buckets(&mut next, &probed_copy, spec.probed_direct);
-            next.checks.push(check);
-        } else if probed_copy.regs.len() == 1
-            && probed_copy.links.is_empty()
-            && probed_copy.guards.is_empty()
-            && probed_copy.checks.is_empty()
-            && probed_copy.child_counts.is_empty()
-        {
-            self.unify_single_reg_probed(
+            if !split.cross.is_empty() {
+                let check = self
+                    .probes
+                    .bind_sibling(
+                        SiblingSide {
+                            chain: &next,
+                            parent: split.host_reg,
+                            columns: kept_map,
+                        },
+                        SiblingSide {
+                            chain: &probed_copy,
+                            parent: split.probed_anchor,
+                            columns: probed_map,
+                        },
+                        SiblingPredicates(&split.cross),
+                    )
+                    .compiled()?;
+                record_probed_upstream_buckets(&mut next, &probed_copy, spec.probed_direct);
+                next.checks.push(check);
+            } else if probed_copy.regs.len() == 1
+                && probed_copy.links.is_empty()
+                && probed_copy.guards.is_empty()
+                && probed_copy.checks.is_empty()
+                && probed_copy.child_counts.is_empty()
+            {
+                self.unify_single_reg_probed(
+                    &mut next,
+                    &probed_copy,
+                    split.host_reg,
+                    spec.probed_direct,
+                )
+                .compiled()?;
+            } else {
+                let check = self
+                    .probes
+                    .chain_to_existential_check(
+                        &probed_copy,
+                        split.probed_anchor,
+                        split.host_reg,
+                        CheckPolarity::Exists,
+                    )
+                    .compiled()?;
+                record_probed_upstream_buckets(&mut next, &probed_copy, spec.probed_direct);
+                next.checks.push(check);
+            }
+            next.output_cols = output_cols;
+            prefix_patterns::finalize_multiplicity(
                 &mut next,
-                &probed_copy,
-                split.host_reg,
-                spec.probed_direct,
-            )?;
-        } else {
-            let check = self.probes.chain_to_existential_check(
-                &probed_copy,
-                split.probed_anchor,
-                split.host_reg,
-                CheckPolarity::Exists,
-            )?;
-            record_probed_upstream_buckets(&mut next, &probed_copy, spec.probed_direct);
-            next.checks.push(check);
-        }
-        next.output_cols = output_cols;
-        prefix_patterns::finalize_multiplicity(&mut next, spec.selection.multiplicity, kept.dedup);
-        Some(next)
+                spec.selection.multiplicity,
+                kept.dedup,
+            );
+            Some(next)
+        })
     }
 }

@@ -6,6 +6,7 @@ use crate::compare::types::{
 use crate::prepare::concepts::prefix::schema::{
     CompiledExpr, KindConstraint, PredKey, PrefixColMap, PrefixCompiler,
 };
+use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, ConditionNeeds, PrefixAtom, PrefixCondition, PrefixExpr, PrefixOutCol,
     PrefixPatternBytes, PrefixPhysicalCol, PrefixPredicateId, PrefixReg,
@@ -771,7 +772,11 @@ impl<I: Instruments> PrefixPredicatesService<I> {
     }
 }
 impl<I: Instruments> PrefixPredicatesServicePort for PrefixPredicatesService<I> {
-    fn bind_kinds(&self, expr: &CompiledExpr, required: &[LiteralWord]) -> Option<PrefixCondition> {
+    fn bind_kinds(
+        &self,
+        expr: &CompiledExpr,
+        required: &[LiteralWord],
+    ) -> Lowering<PrefixCondition> {
         let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::bind_kinds)).into();
         let start = kit.enter(point);
@@ -789,6 +794,6 @@ impl<I: Instruments> PrefixPredicatesServicePort for PrefixPredicatesService<I> 
             },
         );
         kit.leave(start, &[]);
-        binding
+        binding.map_or(Lowering::Declined, Lowering::Compiled)
     }
 }

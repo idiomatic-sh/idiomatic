@@ -92,10 +92,13 @@ fn bind_kinds_refuses_empty_dispatch_and_false_residuals() {
     let owner = super::factory::new(kit.clone());
     let kind = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(7)));
     let kinds = [LiteralWord(7)];
-    assert_eq!(owner.bind_kinds(&kind, &[]), None);
-    assert_eq!(owner.bind_kinds(&CompiledExpr::False, &kinds), None);
+    assert_eq!(owner.bind_kinds(&kind, &[]).compiled(), None);
     assert_eq!(
-        owner.bind_kinds(&kind, &kinds),
+        owner.bind_kinds(&CompiledExpr::False, &kinds).compiled(),
+        None
+    );
+    assert_eq!(
+        owner.bind_kinds(&kind, &kinds).compiled(),
         Some(PrefixCondition::Always)
     );
     let recording = kit.snapshot().unwrap();

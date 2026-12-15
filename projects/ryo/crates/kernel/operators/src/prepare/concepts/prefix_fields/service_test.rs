@@ -133,9 +133,9 @@ fn bind_nodes_declines_an_impossible_field_kind_or_residual_without_partial_chec
             ..reg(4)
         },
     ] {
-        assert!(owner.bind_nodes(&[reg(1), impossible]).is_none());
+        assert!(owner.bind_nodes(&[reg(1), impossible]).compiled().is_none());
     }
-    let checks = owner.bind_nodes(&[reg(9), reg(1)]).unwrap();
+    let checks = owner.bind_nodes(&[reg(9), reg(1)]).compiled().unwrap();
     assert_eq!(
         checks
             .into_iter()

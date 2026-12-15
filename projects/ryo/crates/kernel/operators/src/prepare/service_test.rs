@@ -1,4 +1,12 @@
 //! Check the actual owner and worker lifetimes of the immutable graph.
+use crate::prepare::concepts::prefix::schema::{PrefixCompiler, StepResult, Unions};
+use crate::prepare::concepts::prefix::types::{Lowering, PrefixFingerprint, SyntaxPrefixProgram};
+use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
+use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
+use crate::prepare::types::BoundGraph;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::types::CellWord;
+
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::types::LogicalCapacity;
 use crate::prepare::types::LogicalProgram;
@@ -398,41 +406,34 @@ fn published_plan_summaries_describe_the_requested_producer() {
     ));
 }
 
-#[test]
-fn preparation_installs_the_selected_prefix_compilers_output() {
-    use crate::prepare::concepts::prefix::schema::{ChainState, PrefixCompiler, StepResult};
-    use crate::prepare::concepts::prefix::types::{PrefixFingerprint, SyntaxPrefixProgram};
-    use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
-    use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
-    use crate::prepare::types::BoundGraph;
-    use ryo_symbols::intern::types::Dictionary;
-    use ryo_table::table::types::CellWord;
-
-    struct SelectedCompiler;
-    impl PrefixCompilationServicePort for SelectedCompiler {
-        fn compile_program(
-            &self,
-            graph: &BoundGraph,
-            kind_words: &[CellWord],
-            _: &Dictionary,
-        ) -> SyntaxPrefixProgram {
-            assert_eq!(graph.nodes.len(), 1);
-            assert_eq!(kind_words, [CellWord::from(73_u64)]);
-            SyntaxPrefixProgram {
-                fingerprint: PrefixFingerprint(991),
-                ..SyntaxPrefixProgram::default()
-            }
-        }
-        fn compile_select_step(
-            &self,
-            _: &PairSelectCtx<'_>,
-            _: &[Option<Vec<ChainState>>],
-            _: &Dictionary,
-            _: &mut PrefixCompiler,
-        ) -> Option<StepResult> {
-            None
+struct SelectedCompiler;
+impl PrefixCompilationServicePort for SelectedCompiler {
+    fn compile_program(
+        &self,
+        graph: &BoundGraph,
+        kind_words: &[CellWord],
+        _: &Dictionary,
+    ) -> SyntaxPrefixProgram {
+        assert_eq!(graph.nodes.len(), 1);
+        assert_eq!(kind_words, [CellWord::from(73_u64)]);
+        SyntaxPrefixProgram {
+            fingerprint: PrefixFingerprint(991),
+            ..SyntaxPrefixProgram::default()
         }
     }
+    fn compile_select_step(
+        &self,
+        _: &PairSelectCtx<'_>,
+        _: Unions<'_>,
+        _: &Dictionary,
+        _: &mut PrefixCompiler,
+    ) -> Lowering<StepResult> {
+        Lowering::Declined
+    }
+}
+
+#[test]
+fn preparation_installs_the_selected_prefix_compilers_output() {
     let words = ryo_symbols::factory::new(Off);
     let mut dictionary = words.layer(&FrozenDictionary::default());
     let planner = crate::prepare::factory::new(

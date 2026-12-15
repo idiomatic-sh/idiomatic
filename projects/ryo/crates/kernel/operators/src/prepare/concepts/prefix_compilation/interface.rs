@@ -1,5 +1,7 @@
 //! Compile syntax prefixes from a prepared graph.
-use crate::prepare::concepts::prefix::schema::{ChainState, PrefixCompiler, StepResult};
+use crate::prepare::concepts::prefix::schema::Unions;
+use crate::prepare::concepts::prefix::schema::{PrefixCompiler, StepResult};
+use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::SyntaxPrefixProgram;
 use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
 use crate::prepare::types::BoundGraph;
@@ -19,8 +21,8 @@ pub trait PrefixCompilationServicePort {
     fn compile_select_step(
         &self,
         context: &PairSelectCtx<'_>,
-        unions: &[Option<Vec<ChainState>>],
+        unions: Unions<'_>,
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
-    ) -> Option<StepResult>;
+    ) -> Lowering<StepResult>;
 }
