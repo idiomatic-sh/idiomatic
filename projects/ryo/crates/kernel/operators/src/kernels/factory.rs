@@ -29,5 +29,7 @@ where
     P: PlanInputs<Store>,
     R: Resources,
 {
-    KernelExecutionService::new(owner.operation_observer(), owner, run)
+    let kit = owner.operation_observer();
+    let evaluator = crate::run::concepts::evaluate::factory::new(kit.clone());
+    KernelExecutionService::new(kit, owner, evaluator, run)
 }

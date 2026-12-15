@@ -14,8 +14,8 @@ use crate::test_tables::{Store, TestTable};
 use crate::{
     FunctionItems, KernelRun, LogicalNode, NodeTable, OperatorCall, OperatorFault, OperatorName,
     OperatorShape, PlanInput, PlanInputList, PlanInputs, PlanNodeId, Prepare as _, PrepareService,
-    PreparedProgram, PreparedStep, ProjectArguments, Resources, RunService, ScalarFamily,
-    StepScope, StopsService, UnionArguments, test_worker,
+    PreparedProgram, PreparedStep, ProjectArguments, Resources, ScalarFamily, StepScope,
+    StopsService, UnionArguments, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -194,7 +194,7 @@ fn swapped_kernel_answers_its_operator() {
     )
     .prepare(&logical, &[], work.context.symbols())
     .unwrap();
-    let driver = RunService::new(
+    let driver = crate::run::factory::new::<Store, _, _, _>(
         swapped,
         StopsService::new(
             FunctionItems::all(),

@@ -63,7 +63,7 @@ use crate::operator_catalog::types::{
     AntijoinArguments, OperatorCall, OperatorName, SelectArguments, SelectedRecipe,
 };
 use crate::prepare::types::{BoundNode, Producer, StepScope};
-use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
+use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::evaluate::service as evaluate;
 use crate::run::concepts::inputs::interface::InputsServicePort as _;
 use crate::run::concepts::inputs::service as inputs;
@@ -289,16 +289,28 @@ impl<C: CompareServicePort, I, Words, Ops, Fns> ExpressionBindingServicePort
 }
 
 /// One outstanding kernel invocation. Suspend and resume keep a single borrow of the live frame.
-pub(super) struct KernelExecutionService<'scope, 'r, I: Instruments, O, D, Store: Tables, P, R> {
+pub(super) struct KernelExecutionService<
+    'scope,
+    'r,
+    I: Instruments,
+    O,
+    D,
+    Store: Tables,
+    P,
+    R,
+    Eval,
+> {
     /// Existing recorder shared by every transition.
     kit: &'scope I,
     /// Selected worker capabilities.
     owner: &'scope O,
+    /// Publish results into the selected worker scope.
+    evaluator: Eval,
     /// The exact frame entered by the driver.
     run: &'scope mut Evaluation<'r, D, Store, P, R>,
 }
-impl<'scope, 'r, I: Instruments, O, D, Store, P, R>
-    KernelExecutionService<'scope, 'r, I, O, D, Store, P, R>
+impl<'scope, 'r, I: Instruments, O, D, Store, P, R, Eval>
+    KernelExecutionService<'scope, 'r, I, O, D, Store, P, R, Eval>
 where
     Store: Tables,
 {
@@ -331,14 +343,21 @@ where
     pub(super) fn new(
         kit: &'scope I,
         owner: &'scope O,
+        evaluator: Eval,
         run: &'scope mut Evaluation<'r, D, Store, P, R>,
     ) -> Self {
-        Self { kit, owner, run }
+        Self {
+            kit,
+            owner,
+            evaluator,
+            run,
+        }
     }
 }
-impl<'r, I, O, D, Store, P, R> KernelInputsServicePort<Store, I>
-    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R>
+impl<'r, I, O, D, Store, P, R, Eval> KernelInputsServicePort<Store, I>
+    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval>
 where
+    Eval: EvaluateServicePort,
     I: Instruments,
     O: ObservationServicePort<Kit = I>,
     Store: Tables + 'r,
@@ -449,9 +468,10 @@ where
         }
     }
 }
-impl<'r, I, O, D, Store, P, R> KernelProjectionServicePort<Store>
-    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R>
+impl<'r, I, O, D, Store, P, R, Eval> KernelProjectionServicePort<Store>
+    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval>
 where
+    Eval: EvaluateServicePort,
     I: Instruments,
     O: ObservationServicePort<Kit = I> + KernelPrepareServicePort + SelectionBindingServicePort,
     Store: Tables + 'r,
@@ -600,9 +620,10 @@ where
         Ok(KernelProgress::Done)
     }
 }
-impl<'r, I, O, D, Store, P, R> PartnerDescentServicePort<'r, Store>
-    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R>
+impl<'r, I, O, D, Store, P, R, Eval> PartnerDescentServicePort<'r, Store>
+    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval>
 where
+    Eval: EvaluateServicePort,
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
@@ -1016,9 +1037,10 @@ where
         }
     }
 }
-impl<'r, I, O, D, Store, P, R> PartnerProbeServicePort<'r, Store, I>
-    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R>
+impl<'r, I, O, D, Store, P, R, Eval> PartnerProbeServicePort<'r, Store, I>
+    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval>
 where
+    Eval: EvaluateServicePort,
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
@@ -1145,7 +1167,7 @@ where
             }
             NodeTable::Materialized(table) => table,
             NodeTable::Empty => {
-                self.owner.install(
+                self.evaluator.install(
                     self.run.buffers,
                     entry.entry_id,
                     NodeTable::Empty,
@@ -1172,7 +1194,7 @@ where
                 }
             }
         };
-        self.owner.install(
+        self.evaluator.install(
             self.run.buffers,
             entry.entry_id,
             installed,
@@ -1458,9 +1480,10 @@ where
         }
     }
 }
-impl<'r, I, O, D, Store, P, R> KernelDispatchServicePort<'r, Store, I>
-    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R>
+impl<'r, I, O, D, Store, P, R, Eval> KernelDispatchServicePort<'r, Store, I>
+    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval>
 where
+    Eval: EvaluateServicePort,
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
@@ -2027,9 +2050,10 @@ where
         self.leave_probe(&mut state);
     }
 }
-impl<'scope, 'r, I, O, D, Store, P, R> KernelExecutionServicePort<'scope, 'r>
-    for KernelExecutionService<'scope, 'r, I, O, D, Store, P, R>
+impl<'scope, 'r, I, O, D, Store, P, R, Eval> KernelExecutionServicePort<'scope, 'r>
+    for KernelExecutionService<'scope, 'r, I, O, D, Store, P, R, Eval>
 where
+    Eval: EvaluateServicePort,
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort

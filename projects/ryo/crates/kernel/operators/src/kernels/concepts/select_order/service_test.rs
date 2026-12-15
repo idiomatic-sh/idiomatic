@@ -5,6 +5,8 @@ use crate::compare::types::Scalar;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::FaultRisk;
+use crate::run::interface::RunServicePort;
+use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
@@ -13,7 +15,6 @@ use crate::{
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::schema::Shape;
@@ -75,7 +76,7 @@ fn partner_kept_and_reader_order_preserve_schema_positions() {
 }
 
 fn unfilled_join()
--> Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort> {
+-> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
     let semantic_shape = Shape::from(vec![ShapeColumn {
         name: "id".to_owned().into(),
         kind: CellKind::Node,

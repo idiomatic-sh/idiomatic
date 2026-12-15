@@ -10,7 +10,7 @@ use crate::prepare::interface::Prepare as _;
 use crate::prepare::service as preparing;
 use crate::prepare::service::PrepareService;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
-use crate::run::service::RunService;
+use crate::run::interface::RunServicePort;
 use crate::run::types::RunPhase;
 use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
@@ -22,7 +22,6 @@ use crate::{
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -163,11 +162,11 @@ fn open_probed_work(
     node: PlanNodeId,
     tables: Vec<TestTable>,
     dictionary: Dictionary,
-) -> Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort> {
+) -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let tree = crate::builder::empty_tree();
     Work {
-        driver: RunService::new(
+        driver: crate::run::factory::new::<Store, _, _, _>(
             kernels,
             StopsService::new(
                 FunctionItems::all(),
