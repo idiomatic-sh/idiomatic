@@ -86,7 +86,7 @@ impl<T: Syntax> Syntax for SharedSyntax<T> {
 
 /// Zero-erasure `Arc` wrapper sharing one [`Check`] service across validation and headings.
 #[derive(Debug)]
-pub(crate) struct SharedCheck<T>(pub(super) Arc<T>);
+pub(crate) struct SharedCheck<T>(pub(crate) Arc<T>);
 
 impl<T> Clone for SharedCheck<T> {
     fn clone(&self) -> Self {
@@ -311,7 +311,7 @@ impl TypedReader for CliWorkerReader<'_> {
 #[derive(Clone, Debug)]
 pub(crate) struct CliOpeners<L> {
     /// Registered connections in provider order, matching `LanguagePortService`.
-    pub(super) registered: Arc<L>,
+    pub(crate) registered: Arc<L>,
 }
 
 impl<L: LanguagePort> WholeFileOpeners for CliOpeners<L> {
@@ -336,11 +336,11 @@ impl<L: LanguagePort> WholeFileOpeners for CliOpeners<L> {
 #[derive(Clone, Debug)]
 pub(crate) struct CliMissingContribution<I, Co> {
     /// Language directory exclusions.
-    pub(super) skipped: SkippedDirectories,
+    pub(crate) skipped: SkippedDirectories,
     /// Measuring kit.
-    pub(super) kit: I,
-    /// Corpus opener supplied by `composition::build_ports`.
-    pub(super) open_corpus: fn(RootPath, SkippedDirectories, I) -> Co,
+    pub(crate) kit: I,
+    /// Corpus opener supplied by `crate::factory::query_ports`.
+    pub(crate) open_corpus: fn(RootPath, SkippedDirectories, I) -> Co,
 }
 
 impl<I: Instruments, Co: CorpusOutboundPort> MissingContribution for CliMissingContribution<I, Co> {
@@ -455,11 +455,11 @@ impl<V: ValidateUseCase> RefusalOutboundPort for CliRefusal<V> {
 /// Independent headings preflight adapter implementing [`QueryHeadingsOutboundPort`].
 pub(crate) struct CliHeadings<C, L> {
     /// Shared RyoQL checker.
-    pub(super) check: C,
+    pub(crate) check: C,
     /// Shared plan lowerer/judge.
-    pub(super) lower: L,
+    pub(crate) lower: L,
     /// Pre-computed named relation schemas across linked languages.
-    pub(super) named: Vec<NamedRelationSchema>,
+    pub(crate) named: Vec<NamedRelationSchema>,
 }
 
 impl<C, L> fmt::Debug for CliHeadings<C, L> {
@@ -515,7 +515,7 @@ where
 
 /// Shares one [`MemoryOutboundPort`] between the rule budget and `FixedBudgetMemory`.
 #[derive(Debug)]
-pub(crate) struct SharedMemory<M>(pub(super) Arc<M>);
+pub(crate) struct SharedMemory<M>(pub(crate) Arc<M>);
 
 impl<M> Clone for SharedMemory<M> {
     fn clone(&self) -> Self {
@@ -537,9 +537,9 @@ impl<M: MemoryOutboundPort> MemoryOutboundPort for SharedMemory<M> {
 #[derive(Debug)]
 pub(crate) struct FixedBudgetMemory<M> {
     /// Live resident-memory probe.
-    pub(super) inner: M,
+    pub(crate) inner: M,
     /// Captured budget from the single probe.
-    pub(super) captured: MemoryBytes,
+    pub(crate) captured: MemoryBytes,
 }
 
 impl<M: MemoryOutboundPort> MemoryOutboundPort for FixedBudgetMemory<M> {

@@ -2,24 +2,25 @@
 //! and the service's end becomes what the command reports.
 
 use crate::outcome::remedy::{Next, PASS_TEXT_REMEDY, Remedy, RemedyText};
-use ryo_query::{MemoryBudget, MemoryBytes, RowLimit, RowsError, RunRequest};
+use ryo_query::{MemoryBudget, MemoryBytes, RowLimit, RunRequest};
 use ryo_ryoql::{QueryView, RyoQlQuery};
 
-/// Why the arguments were refused, or the queries could not be answered.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum RunSchemaError {
-    /// A query text is empty.
-    #[error("the query text is empty")]
-    BlankText,
-    /// The queries could not be answered: what is wrong, as `ryo_query` says it.
-    #[error("{0}")]
-    Failed(RowsError),
-    /// Whoever reads the answer stopped reading, so it was not finished.
-    #[error("whoever reads the answer stopped reading")]
-    OutputClosed,
-    /// The answer could not be written.
-    #[error("output: {0}")]
-    Output(String),
+use super::interface::{CheckedRun, RunInput, RunRefusal};
+
+impl TryFrom<RunInput> for CheckedRun {
+    type Error = RunRefusal;
+
+    fn try_from(input: RunInput) -> Result<Self, Self::Error> {
+        let request = RunRequest::try_from(RunSchema {
+            root: input.root,
+            texts: input.arguments.text,
+            limit: input.arguments.limit,
+        })?;
+        Ok(Self {
+            request,
+            memory: memory(input.arguments.memory_budget),
+        })
+    }
 }
 
 /// Owned command-line input schema converting into a validated [`RunRequest`].
@@ -34,13 +35,13 @@ pub(super) struct RunSchema {
 }
 
 impl TryFrom<RunSchema> for RunRequest {
-    type Error = RunSchemaError;
+    type Error = RunRefusal;
 
     fn try_from(schema: RunSchema) -> Result<Self, Self::Error> {
         let mut queries = Vec::with_capacity(schema.texts.len());
         for each in &schema.texts {
             let query = RyoQlQuery::try_from(QueryView::from(each.as_str()))
-                .map_err(|_refused| RunSchemaError::BlankText)?;
+                .map_err(|_refused| RunRefusal::BlankText)?;
             queries.push(query);
         }
         let capped = usize::try_from(schema.limit).unwrap_or(usize::MAX);
@@ -62,12 +63,13 @@ pub(super) fn default_limit() -> u64 {
 ///
 /// # Errors
 ///
-/// Returns [`RunSchemaError::BlankText`] if any query text is empty or whitespace-only.
+/// Returns [`RunRefusal::BlankText`] if any query text is empty or whitespace-only.
+#[cfg(test)]
 pub(super) fn request(
     root: String,
     texts: &[String],
     limit: u64,
-) -> Result<RunRequest, RunSchemaError> {
+) -> Result<RunRequest, RunRefusal> {
     RunRequest::try_from(RunSchema {
         root,
         texts: texts.to_vec(),
@@ -83,13 +85,13 @@ pub(super) fn memory(bytes: u64) -> MemoryBudget {
     })
 }
 
-/// Maps an output stream I/O failure to [`RunSchemaError`].
-#[must_use = "propagate stream write failure as RunSchemaError"]
-pub(super) fn unwritten(error: &std::io::Error) -> RunSchemaError {
+/// Maps an output stream I/O failure to [`RunRefusal`].
+#[must_use = "propagate stream write failure as RunRefusal"]
+pub(super) fn unwritten(error: &std::io::Error) -> RunRefusal {
     if error.kind() == std::io::ErrorKind::BrokenPipe {
-        RunSchemaError::OutputClosed
+        RunRefusal::OutputClosed
     } else {
-        RunSchemaError::Output(error.to_string())
+        RunRefusal::Output(error.to_string())
     }
 }
 
@@ -97,16 +99,16 @@ pub(super) fn unwritten(error: &std::io::Error) -> RunSchemaError {
 ///
 /// # Errors
 ///
-/// Returns any error other than [`RunSchemaError::OutputClosed`].
-pub(super) fn delivered(ended: Result<(), RunSchemaError>) -> Result<(), RunSchemaError> {
+/// Returns any error other than [`RunRefusal::OutputClosed`].
+pub(super) fn delivered(ended: Result<(), RunRefusal>) -> Result<(), RunRefusal> {
     match ended {
-        Err(RunSchemaError::OutputClosed) => Ok(()),
+        Err(RunRefusal::OutputClosed) => Ok(()),
         other => other,
     }
 }
 
 /// What the user does next about a refusal of the arguments or run.
-impl Remedy for RunSchemaError {
+impl Remedy for RunRefusal {
     fn next(&self) -> Next {
         match self {
             Self::BlankText => Next::Fix(RemedyText::from(PASS_TEXT_REMEDY)),

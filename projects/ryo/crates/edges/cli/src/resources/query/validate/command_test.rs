@@ -2,18 +2,14 @@
 
 use instrumentation::recording::Recorder;
 use ryo_language::ProjectInputsServicePort as _;
-use ryo_language::RootPath;
-use ryo_query::WorkerCount;
 
-use super::command::ValidateArguments;
-use super::composition::build;
+use super::interface::{ValidateArguments, ValidateCommandServicePort as _};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::edge::Edge;
 use crate::languages::LanguageRegistry;
 use crate::outcome::Outcome;
 use crate::output::progress::ProgressSlot;
 use crate::output::render::factory::render;
-use crate::output::render::types::Format;
+use crate::output::render::types::{Destination, Format, Held};
 
 /// The command line or a check of the selected grammar.
 enum CaseInput {
@@ -92,16 +88,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs `query validate` on one command line and returns its line count or error outcome.
 fn subject(input: Input) -> Result<Value, Failure> {
     let Input::Line(line) = input else {
-        crate::cases::check_grammar(super::composition::build_syntax);
+        crate::cases::check_grammar(crate::factory::syntax);
         return Ok(0);
     };
     let parsed = <Line as clap::Parser>::try_parse_from(std::iter::once("ryo").chain(line))
         .map_err(|_refused| Outcome::Error)?;
     let kit = Recorder::default();
-    let quiet = render(
-        Format::Quiet,
+    let held = Held::default();
+    let output = render(
+        Format::Terminal,
         ProgressSlot::default(),
-        crate::output::render::types::Destination::Console,
+        Destination::Captured(held.clone()),
         kit.clone(),
     );
     let registered = LanguageRegistry::new(
@@ -111,23 +108,27 @@ fn subject(input: Input) -> Result<Value, Failure> {
     )
     .connect()
     .expect("all nine languages link");
-    let edge = Edge::new(
-        RootPath::from(".".to_owned()),
-        WorkerCount::from(1_u32),
-        registered,
-        quiet,
-    );
-    let command = build(&edge);
+    let command = crate::factory::validation(registered.languages, kit.clone(), output);
     let expected = u64::from(!parsed.arguments.text.trim().is_empty());
-    let answer = command.answer(parsed.arguments);
+    let outcome = command.run(parsed.arguments);
     let snapshot = kit.snapshot().expect("balanced validation");
-    let declarations = snapshot
+    let worker = snapshot
         .threads
         .get(&std::thread::current().id())
-        .and_then(|worker| worker.points.get("validate.declarations"))
+        .expect("command thread");
+    assert_eq!(worker.points["cli.query.validate"].calls, 1);
+    let declarations = worker
+        .points
+        .get("validate.declarations")
         .map_or(0, |point| point.calls);
     assert_eq!(declarations, expected);
-    answer.map(|verdict| verdict.to_string().lines().count())
+    let answer = String::from_utf8(held.take()).expect("UTF-8 validation report");
+    if outcome != Outcome::Success {
+        assert!(answer.is_empty(), "refusal wrote a success answer");
+        return Err(outcome);
+    }
+    assert_eq!(answer, "ok\nrelations: function\noperators: select\n");
+    Ok(answer.lines().count())
 }
 
 /// The `succeeds` rows: the command line is accepted and the printed answer has three lines.

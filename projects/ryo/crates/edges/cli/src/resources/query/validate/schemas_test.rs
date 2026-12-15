@@ -1,6 +1,6 @@
 //! What the schemas of this command accept and refuse, one row of `CASES` for each input.
 
-use super::super::command::ValidateArguments;
+use super::super::interface::ValidateArguments;
 use super::ValidateSchemaError;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_ryoql::{QueryView, RyoQlQuery};

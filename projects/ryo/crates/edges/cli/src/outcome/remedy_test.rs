@@ -1,7 +1,7 @@
 //! Proves what the user does next about each error a command can end with.
 
 use super::{Next, Remedy as _, RemedyText};
-use crate::resources::query::run::schemas::RunSchemaError as RunQueryRefusal;
+use crate::resources::query::run::interface::RunRefusal as RunQueryRefusal;
 use crate::resources::query::validate::schemas::ValidateSchemaError as ValidateQueryRefusal;
 use ryo_query::{Message, RowsError};
 use ryo_ryoql::{Attribution, ByteOffset, QuerySpan, RefusalMessage, RefusedKind, RefusedQuery};
@@ -89,7 +89,7 @@ fn a_refused_query_is_fixed_in_the_query_text() {
     assert_eq!(
         refused.to_string(),
         "rule `2`: kind `x` names no kind of fake",
-        "RunSchemaError::Failed forwards RowsError Display"
+        "RunRefusal::Failed forwards RowsError Display"
     );
     assert!(
         matches!(refused.next(), Next::Fix(fix) if fix.as_str().contains("query validate")),

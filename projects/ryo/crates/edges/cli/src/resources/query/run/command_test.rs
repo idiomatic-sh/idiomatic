@@ -24,12 +24,11 @@ use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 
-use super::command::{RunArguments, RunCommand, RunExecutor};
-use super::composition::report_writer;
-use super::composition::{Pool, RunSettings, build_ports};
 use super::connections::CliRefusal;
+use super::interface::{RunArguments, RunCommandServicePort as _};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::edge::Edge;
+use crate::factory::{query_ports, report_writer};
 use crate::languages::LanguageRegistry;
 use crate::outcome::Outcome;
 use crate::output::progress::ProgressSlot;
@@ -40,7 +39,7 @@ use crate::resources::{CliRunnerServicePort as _, CommandLine, command};
 
 /// What a row gives the command: either a command line or a focused seam/contract proof.
 enum CaseInput {
-    /// Command line arguments to run through `RunCommand`.
+    /// Command line arguments to run through `RunCommandServicePort`.
     Line(Vec<&'static str>),
     /// Standalone contract or seam verification executed through the `CASES` table.
     Proof(fn()),
@@ -120,7 +119,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || {
             Input::Proof(|| {
-                crate::cases::check_grammar(super::composition::build_syntax);
+                crate::cases::check_grammar(crate::factory::syntax);
             })
         },
         expect: Expect::Value((0_usize, 0_usize)),
@@ -411,7 +410,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
     let (resolved_root, _guard) = resolve_root(parsed.root.as_deref());
     let format = parsed.output.format();
     let edge = edge_of(resolved_root, format, Off);
-    let _checked = super::schemas::request(
+    let request = super::schemas::request(
         edge.start.as_ref().to_owned(),
         &parsed.arguments.text,
         parsed.arguments.limit,
@@ -419,9 +418,17 @@ fn subject(input: Input) -> Result<Value, Failure> {
     .map_err(|_refused| Outcome::Failure)?;
     let printed = Arc::new(Mutex::new(Vec::new()));
     let out = Shared(Arc::clone(&printed));
-    let ran = RunCommand::new(&edge)
-        .answer(&parsed.arguments, out)
-        .map_err(|_failed| Outcome::Error);
+    let ran = super::composition::build(
+        crate::factory::rows(
+            &edge,
+            super::schemas::memory(parsed.arguments.memory_budget),
+        )
+        .map_err(|_failed| Outcome::Error)?,
+        report_writer(edge.render.document(), Off),
+        edge.render,
+    )
+    .answer(request, out)
+    .map_err(|_failed| Outcome::Error);
     if matches!(ran, Err(Outcome::Error)) && format == Format::Json {
         assert!(
             printed.lock().map_or(true, |bytes| bytes.is_empty()),
@@ -468,15 +475,23 @@ fn printed(line: &[&'static str]) -> Printed {
     let limit = parsed.arguments.limit;
     let bytes = Arc::new(Mutex::new(Vec::new()));
     let out = Shared(Arc::clone(&bytes));
-    let _checked = super::schemas::request(
+    let request = super::schemas::request(
         edge.start.as_ref().to_owned(),
         &parsed.arguments.text,
         limit,
     )
     .map_err(|refused| refused.to_string())?;
-    RunCommand::new(&edge)
-        .answer(&parsed.arguments, out)
-        .map_err(|error| error.to_string())?;
+    super::composition::build(
+        crate::factory::rows(
+            &edge,
+            super::schemas::memory(parsed.arguments.memory_budget),
+        )
+        .map_err(|error| error.to_string())?,
+        report_writer(edge.render.document(), Off),
+        edge.render,
+    )
+    .answer(request, out)
+    .map_err(|error| error.to_string())?;
     let text = bytes
         .lock()
         .map(|held| String::from_utf8_lossy(&held).into_owned())
@@ -686,14 +701,8 @@ impl SchedulerOutboundPort for RecordingScheduler {
 fn query_run_records_refusal_declarations() {
     let kit = instrumentation::recording::Recorder::default();
     let edge = edge_of(SAMPLE.to_owned(), Format::Quiet, kit.clone());
-    let ports = build_ports(
-        &RunSettings::from_edge(&edge, MemoryBudget::Machine),
-        &edge.registered,
-        Pool {
-            scheduler: Arc::new(RecordingScheduler),
-        },
-    )
-    .expect("compose the CLI run ports");
+    let ports = query_ports(&edge, MemoryBudget::Machine, Arc::new(RecordingScheduler))
+        .expect("compose the CLI run ports");
     let query = RyoQlQuery::try_from(QueryView::from("let = ;")).expect("nonempty query");
     assert!(matches!(
         ports.refusal.refusal(&query, &[]),
@@ -704,19 +713,12 @@ fn query_run_records_refusal_declarations() {
     assert_eq!(worker.points["validate.declarations"].calls, 1);
 }
 
-/// Proves `build_ports` places the exact injected `Arc<S>` scheduler into `RowsPorts`.
+/// Proves `query_ports` places the exact injected `Arc<S>` scheduler into `RowsPorts`.
 fn query_run_composes_one_scheduler() {
     let recording = Arc::new(RecordingScheduler);
     let edge = edge_of(SAMPLE.to_owned(), Format::Quiet, Off);
-    let settings = RunSettings::from_edge(&edge, MemoryBudget::Machine);
-    let ports = build_ports(
-        &settings,
-        &edge.registered,
-        Pool {
-            scheduler: Arc::clone(&recording),
-        },
-    )
-    .expect("build_ports succeeds");
+    let ports = query_ports(&edge, MemoryBudget::Machine, Arc::clone(&recording))
+        .expect("query_ports succeeds");
     assert!(
         Arc::ptr_eq(&ports.scheduler.0, &recording),
         "RowsPorts must hold the exact injected scheduler Arc"
@@ -860,17 +862,19 @@ fn query_run_crosses_lint_once() {
         calls: Arc::clone(&ok_calls),
     };
     let bytes = Arc::new(Mutex::new(Vec::new()));
-    let text_render = render(
-        Format::Markdown,
-        ProgressSlot::default(),
-        crate::output::render::types::Destination::Console,
-        Off,
-    );
+    let text_render = || {
+        render(
+            Format::Markdown,
+            ProgressSlot::default(),
+            crate::output::render::types::Destination::Console,
+            Off,
+        )
+    };
     let recorder = instrumentation::recording::Recorder::default();
-    let ok_executor = RunExecutor::new(
+    let ok_executor = super::composition::build(
         ok_fake,
-        report_writer(text_render.document(), recorder.clone()),
-        &text_render,
+        report_writer(text_render().document(), recorder.clone()),
+        text_render(),
     );
     ok_executor
         .answer(request.clone(), Shared(Arc::clone(&bytes)))
@@ -901,10 +905,10 @@ fn query_run_crosses_lint_once() {
         calls: Arc::clone(&err_calls),
     };
     let err_bytes = Arc::new(Mutex::new(Vec::new()));
-    let err_executor = RunExecutor::new(
+    let err_executor = super::composition::build(
         err_fake,
-        report_writer(text_render.document(), recorder.clone()),
-        &text_render,
+        report_writer(text_render().document(), recorder.clone()),
+        text_render(),
     );
     let err = err_executor
         .answer(request, Shared(Arc::clone(&err_bytes)))
@@ -923,12 +927,12 @@ fn query_run_crosses_lint_once() {
 }
 
 /// Counting `Render` double that tracks whether `open_stream` (output/pager opening) was invoked.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct CountingRender {
     /// Completed answers must never be requested for a row stream.
-    answer_requests: AtomicUsize,
+    answer_requests: Arc<AtomicUsize>,
     /// Number of times `open_stream` was called.
-    streams_opened: AtomicUsize,
+    streams_opened: Arc<AtomicUsize>,
     /// Captured bytes written through `open_stream`.
     bytes: crate::output::render::types::Held,
 }
@@ -988,15 +992,16 @@ fn query_run_opens_output_stream_only_after_rows_succeeds() {
         memory_budget: 0_u64,
         limit: 20_u64,
     };
-    let bad_outcome = RunCommand::new(&fail_edge).run(&bad_args);
+    let fail_render = fail_edge.render.clone();
+    let bad_outcome = crate::factory::run_query(fail_edge, bad_args);
     assert_eq!(bad_outcome, Outcome::Error, "invalid query returns Error");
     assert_eq!(
-        fail_edge.render.answer_requests.load(Ordering::SeqCst),
+        fail_render.answer_requests.load(Ordering::SeqCst),
         0,
         "query rows must use the streaming output path"
     );
     assert_eq!(
-        fail_edge.render.streams_opened.load(Ordering::SeqCst),
+        fail_render.streams_opened.load(Ordering::SeqCst),
         0_usize,
         "output stream/pager must never be opened when rows() fails"
     );
@@ -1012,20 +1017,21 @@ fn query_run_opens_output_stream_only_after_rows_succeeds() {
         memory_budget: 0_u64,
         limit: 20_u64,
     };
-    let ok_outcome = RunCommand::new(&ok_edge).run(&ok_args);
+    let ok_render = ok_edge.render.clone();
+    let ok_outcome = crate::factory::run_query(ok_edge, ok_args);
     assert_eq!(ok_outcome, Outcome::Success, "valid query returns Success");
     assert_eq!(
-        ok_edge.render.answer_requests.load(Ordering::SeqCst),
+        ok_render.answer_requests.load(Ordering::SeqCst),
         0,
         "query rows must use the streaming output path"
     );
     assert_eq!(
-        ok_edge.render.streams_opened.load(Ordering::SeqCst),
+        ok_render.streams_opened.load(Ordering::SeqCst),
         1_usize,
         "output stream/pager opens once after rows() succeeds"
     );
     assert!(
-        !ok_edge.render.bytes.take().is_empty(),
+        !ok_render.bytes.take().is_empty(),
         "finished report was written to output stream"
     );
 }
@@ -1045,7 +1051,7 @@ impl std::io::Write for FailedOutput {
 
 /// The command distinguishes downstream closure from a real output failure in both modes.
 fn query_run_preserves_output_errors() {
-    use super::schemas::RunSchemaError as RunRefusal;
+    use super::interface::RunRefusal;
     use std::io::ErrorKind;
 
     let request = RunRequest {
@@ -1055,13 +1061,13 @@ fn query_run_preserves_output_errors() {
     };
     for format in [Format::Json, Format::Terminal] {
         let edge = edge_of(SAMPLE.to_owned(), format, Off);
-        let executor = RunExecutor::new(
+        let executor = super::composition::build(
             FakeRows {
                 answer: Ok(RunReport::default()),
                 calls: Arc::new(AtomicUsize::new(0)),
             },
             report_writer(edge.render.document(), Off),
-            &edge.render,
+            edge.render,
         );
         let fail = |kind| {
             executor

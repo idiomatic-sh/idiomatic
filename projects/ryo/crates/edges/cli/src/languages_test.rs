@@ -9,11 +9,11 @@ use ryo_query::{MemoryBudget, RowLimit, RunRequest, WorkerCount};
 use ryo_ryoql::{QueryView, RyoQlQuery};
 
 use crate::edge::Edge;
+use crate::factory::rows;
 use crate::languages::LanguageRegistry;
 use crate::output::progress::ProgressSlot;
 use crate::output::render::factory::render;
 use crate::output::render::types::Format;
-use crate::resources::query::run::composition::{RunSettings, build, build_pool};
 
 /// Dependency, environment, and build directories at the root and nested, plus two source files.
 const FILES: [&str; 7] = [
@@ -121,10 +121,7 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
             kit.clone(),
         ),
     );
-    let settings = RunSettings::from_edge(&edge, MemoryBudget::Machine);
-    let worker_pool = build_pool(settings.machine, kit.clone());
-    let rows_use_case =
-        build(&settings, &edge.registered, worker_pool).expect("query run composition builds");
+    let rows_use_case = rows(&edge, MemoryBudget::Machine).expect("query run composition builds");
     let query = RyoQlQuery::try_from(QueryView::from(
         "let f = select file from \"function\"; emit f subject \"file\" key(\"file\");",
     ))
@@ -307,13 +304,7 @@ fn source_locations_report_the_html_fragment_file() {
             Off,
         ),
     );
-    let settings = RunSettings::from_edge(&edge, MemoryBudget::Machine);
-    let reader = build(
-        &settings,
-        &edge.registered,
-        build_pool(settings.machine, Off),
-    )
-    .expect("query worker");
+    let reader = rows(&edge, MemoryBudget::Machine).expect("query worker");
     let query = RyoQlQuery::try_from(QueryView::from(
         r#"let f = select file from "source-location"; emit f subject "file" key("file");"#,
     ))

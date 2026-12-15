@@ -47,6 +47,7 @@ fn succeeds() {
             registry.clone().connect()
         },
         crate::output::render::factory::render,
+        crate::factory::dispatch_query,
     );
     assert_eq!(connections.get(), 0);
     check(&service);
@@ -84,6 +85,7 @@ fn dispatch_closes_the_runner_span_after_a_panic_or_refusal_and_can_be_reused() 
             registry.clone().connect()
         },
         crate::output::render::factory::render,
+        crate::factory::dispatch_query,
     );
     let query = include_str!("../../tests/fixtures/commands/files.ryoql");
     let validation = |flag| {

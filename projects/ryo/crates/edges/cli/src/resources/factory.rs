@@ -10,12 +10,13 @@ use ryo_query::WorkerCount;
 use ryo_tree::trees::interface::TreesServicePort;
 
 /// Bind the startup environment and both deferred selections to the runner.
-pub(crate) fn new<I, Connect, Present, Words, Trees, R>(
+pub(crate) fn new<I, Connect, Present, Dispatch, Words, Trees, R>(
     kit: I,
     here: RootPath,
     machine: WorkerCount,
     connect: Connect,
     present: Present,
+    dispatch_query: Dispatch,
 ) -> impl super::CliRunnerServicePort
 where
     I: Instruments,
@@ -24,6 +25,10 @@ where
     Trees: TreesServicePort,
     Present: Fn(Format, ProgressSlot, Destination, I) -> R,
     R: Render,
+    Dispatch: Fn(
+        crate::edge::Edge<I, R, Words, Trees>,
+        super::query::QueryCommand,
+    ) -> crate::outcome::Outcome,
 {
-    super::service::CliRunnerService::new(kit, here, machine, connect, present)
+    super::service::CliRunnerService::new(kit, here, machine, connect, present, dispatch_query)
 }

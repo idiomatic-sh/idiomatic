@@ -1,7 +1,7 @@
 //! Command dispatch shared by console and captured runs.
 
 use super::{
-    Cli, CliRunnerServicePort, CommandLine, Resource, color, command, query, report_panics, usage,
+    Cli, CliRunnerServicePort, CommandLine, Resource, color, command, report_panics, usage,
 };
 use crate::languages::Registered;
 use crate::output::PresentationServicePort as _;
@@ -14,7 +14,7 @@ use ryo_query::WorkerCount;
 use ryo_tree::trees::interface::TreesServicePort;
 
 /// Startup state shared by commands. Each dispatch creates its own destination and progress slot.
-pub(super) struct CliRunnerService<I, Connect, Present> {
+pub(super) struct CliRunnerService<I, Connect, Present, Dispatch> {
     /// Recorder for this runner and its selected commands.
     kit: I,
     /// Default project directory, overridden by the command's root option.
@@ -25,9 +25,11 @@ pub(super) struct CliRunnerService<I, Connect, Present> {
     connect: Connect,
     /// Choose the renderer from this command's global options.
     present: Present,
+    /// Route the parsed command through the operation selected by the root.
+    dispatch_query: Dispatch,
 }
 
-impl<I, Connect, Present> CliRunnerService<I, Connect, Present>
+impl<I, Connect, Present, Dispatch> CliRunnerService<I, Connect, Present, Dispatch>
 where
     I: Instruments,
 {
@@ -38,6 +40,7 @@ where
         machine: WorkerCount,
         connect: Connect,
         present: Present,
+        dispatch_query: Dispatch,
     ) -> Self {
         Self {
             kit,
@@ -45,12 +48,13 @@ where
             machine,
             connect,
             present,
+            dispatch_query,
         }
     }
 }
 
-impl<I, Connect, Present, Words, Trees, R> CliRunnerServicePort
-    for CliRunnerService<I, Connect, Present>
+impl<I, Connect, Present, Dispatch, Words, Trees, R> CliRunnerServicePort
+    for CliRunnerService<I, Connect, Present, Dispatch>
 where
     I: Instruments,
     Connect: Fn() -> Result<Registered<I, Words, Trees>, FixedNamesError>,
@@ -58,6 +62,10 @@ where
     Trees: TreesServicePort,
     Present: Fn(Format, ProgressSlot, Destination, I) -> R,
     R: Render,
+    Dispatch: Fn(
+        crate::edge::Edge<I, R, Words, Trees>,
+        super::query::QueryCommand,
+    ) -> crate::outcome::Outcome,
 {
     fn run(&self, arguments: CommandLine) -> std::process::ExitCode {
         self.dispatch(arguments, Destination::Console)
@@ -70,7 +78,7 @@ where
     }
 }
 
-impl<I, Connect, Present, Words, Trees, R> CliRunnerService<I, Connect, Present>
+impl<I, Connect, Present, Dispatch, Words, Trees, R> CliRunnerService<I, Connect, Present, Dispatch>
 where
     I: Instruments,
     Connect: Fn() -> Result<Registered<I, Words, Trees>, FixedNamesError>,
@@ -78,6 +86,10 @@ where
     Trees: TreesServicePort,
     Present: Fn(Format, ProgressSlot, Destination, I) -> R,
     R: Render,
+    Dispatch: Fn(
+        crate::edge::Edge<I, R, Words, Trees>,
+        super::query::QueryCommand,
+    ) -> crate::outcome::Outcome,
 {
     /// Use the same parsing, composition and panic boundary for both destinations.
     fn dispatch(&self, arguments: CommandLine, destination: Destination) -> std::process::ExitCode {
@@ -88,6 +100,7 @@ where
         let machine = self.machine;
         let connect = &self.connect;
         let present = &self.present;
+        let dispatch_query = &self.dispatch_query;
         let render_kit = &self.kit;
         // Convert command panics to outcomes before returning to the recorder, so
         // it can close this attempt even when a provider fails during connection.
@@ -122,7 +135,8 @@ where
                         let edge = crate::edge::Edge::new(start, machine, registered, render);
                         match cli.resource {
                             Resource::Query(subcommand) => {
-                                query::QueryDispatcher::new(&edge).run(subcommand)
+                                super::query::QueryDispatcher::new(edge, dispatch_query)
+                                    .run(subcommand)
                             }
                         }
                     })
