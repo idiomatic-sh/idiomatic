@@ -63,7 +63,7 @@ impl AsMut<StepsInner> for Steps {
 }
 
 /// A rule that expanded cleanly within a pack.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExpandedRule {
     /// Original rule ordinal.
     pub ordinal: RuleOrdinal,
@@ -92,7 +92,7 @@ pub enum ExpandedFailure {
 }
 
 /// A rule that failed to expand within a pack.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExpandedUnplanned {
     /// Original rule ordinal.
     pub ordinal: RuleOrdinal,

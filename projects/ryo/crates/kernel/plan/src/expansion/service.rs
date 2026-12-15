@@ -5,10 +5,8 @@ use crate::arguments::types::{ArgKey, ArgKeyRef, LoweredArg, LoweredArgValue, Op
 use crate::deduplication::interface::DeduplicationServicePort;
 use crate::expansion::concepts::fragment_statements::interface::FragmentStatementsServicePort;
 use crate::expansion::concepts::join::interface::JoinServicePort;
-use crate::expansion::concepts::pack::interface::PackServicePort;
-use crate::expansion::concepts::pack::service as pack;
+use crate::expansion::concepts::pack::interface::{ObserverAction, PackServicePort};
 use crate::expansion::concepts::relations::interface::RelationsServicePort;
-use crate::expansion::concepts::relations::service as relations;
 use crate::expansion::concepts::select_conditions::interface::SelectConditionsServicePort;
 use crate::expansion::concepts::state::interface::StateServicePort;
 use crate::expansion::concepts::state::service as state;
@@ -27,7 +25,6 @@ use ryo_operators::{
     CountMark, OperatorCall, OperatorCatalog, OperatorLookup, OperatorName, OperatorWord,
     ProbeMark, RuleOrdinal, SelectArguments, SelectSource, StepInputs, StepNumber, UnionArguments,
 };
-use ryo_ryoql::check::service as check;
 use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{
     Argument, ArgumentValue, Attribution, Call, Expression, FragmentProgram, Joining, LetStep,
@@ -180,7 +177,7 @@ where
     /// Run the two-pass expansion (producers first, then deferred observers) for one pack.
     fn expand_pack_inner(&self, request: &ExpandRequest<'_>) -> ExpandedPack {
         let file_inventory = self.parts.relations.file_inventory();
-        let mut expander = pack::new_expander(request, file_inventory);
+        let mut expander = self.parts.pack.begin_pack(request, file_inventory);
         let mut rules = Vec::new();
         let mut unplanned = Vec::new();
         let mut deferred: Vec<&PackRule> = Vec::new();
@@ -192,22 +189,28 @@ where
             };
             let lowered = self.lower_pack_rule(&mut expander, rule);
             if let Err(ExpandedFailure::Lowering(PlanLoweringError::UnknownStep(name))) = &lowered
-                && rule.context.observations.iter().any(|obs| {
-                    let obs_name: &str = check::observation_name_text(&obs.name).into();
-                    obs_name == name.as_ref()
-                })
+                && self
+                    .parts
+                    .pack
+                    .defer_observer(&mut expander, &mark, &rule.context, name)
+                    == ObserverAction::Retry
             {
-                pack::rollback(&mut expander, &mark);
                 deferred.push(rule);
                 continue;
             }
-            pack::record_rule(&mut expander, &mut rules, &mut unplanned, rule, lowered);
+            match self.parts.pack.record_rule(&mut expander, rule, lowered) {
+                Ok(planned) => rules.push(planned),
+                Err(refused) => unplanned.push(refused),
+            }
         }
 
         expander.observations_open = ObservationVisibility::Open;
         for rule in deferred {
             let lowered = self.lower_pack_rule(&mut expander, rule);
-            pack::record_rule(&mut expander, &mut rules, &mut unplanned, rule, lowered);
+            match self.parts.pack.record_rule(&mut expander, rule, lowered) {
+                Ok(planned) => rules.push(planned),
+                Err(refused) => unplanned.push(refused),
+            }
         }
 
         ExpandedPack {
@@ -312,7 +315,7 @@ where
         {
             return self.push_step(
                 expander,
-                relations::context_table_call(table),
+                self.parts.relations.context_table_call(table),
                 None,
                 None,
                 origin,
@@ -346,7 +349,11 @@ where
         if let Ok(step) = state::lookup_step(scope, name) {
             return Ok(step);
         }
-        let seen = match relations::classify_unbound_step(expander, context, name) {
+        let seen = match self
+            .parts
+            .relations
+            .classify_unbound_step(expander, context, name)
+        {
             UnboundStepKind::BoundObservation => {
                 return self.lower_base(expander, context, RelationKeyRef(name.0), origin, span);
             }
@@ -356,8 +363,12 @@ where
             UnboundStepKind::RuleObservation(seen) => seen,
         };
         let mut parts = Vec::new();
-        for output in relations::observation_producer_steps(expander, seen) {
-            let projected = relations::producer_select(output, &seen.columns);
+        for output in self
+            .parts
+            .relations
+            .observation_producer_steps(expander, seen)
+        {
+            let projected = self.parts.relations.producer_select(output, &seen.columns);
             parts.push(self.push_step(expander, projected, None, None, origin, span)?);
         }
         match parts.as_slice() {

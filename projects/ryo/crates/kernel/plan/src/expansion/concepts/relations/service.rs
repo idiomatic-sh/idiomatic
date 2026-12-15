@@ -25,69 +25,8 @@ use ryo_ryoql::check::service as check;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 
-/// Classify a step binding missing from local scope against bound and rule observations.
-pub(crate) fn classify_unbound_step<'a>(
-    expander: &PackExpander<'_>,
-    context: &'a RuleContext,
-    name: StepBinding<'_>,
-) -> UnboundStepKind<'a> {
-    if expander.bound_observations.iter().any(|item| {
-        let binding: &str = check::observation_binding_name_text(&item.name).into();
-        binding == name.0
-    }) {
-        return UnboundStepKind::BoundObservation;
-    }
-    if expander.observations_open == ObservationVisibility::Closed {
-        return UnboundStepKind::Unknown;
-    }
-    context
-        .observations
-        .iter()
-        .find(|obs| {
-            let obs_name: &str = check::observation_name_text(&obs.name).into();
-            obs_name == name.0
-        })
-        .map_or(UnboundStepKind::Unknown, UnboundStepKind::RuleObservation)
-}
-
-/// Collect recorded producer output steps for an observation.
-pub(crate) fn observation_producer_steps(
-    expander: &PackExpander<'_>,
-    seen: &ContextObservation,
-) -> Vec<StepNumber> {
-    seen.producers
-        .iter()
-        .filter_map(|producer| {
-            let key = ObservedOutputKey {
-                rule: producer.rule,
-                output: producer.output.clone(),
-            };
-            expander.observed.get(&key).copied()
-        })
-        .collect()
-}
-
-/// Build the constant [`OperatorCall::Rows`] step for a [`ContextTable`].
-pub(crate) fn context_table_call(table: &ContextTable) -> OperatorCall {
-    let rows = table
-        .entries
-        .iter()
-        .map(|entry| ConstantRow {
-            cells: entry
-                .0
-                .iter()
-                .map(|val| LiteralText::from(val.as_ref().to_owned()))
-                .collect(),
-        })
-        .collect();
-    OperatorCall::Rows(SharedRows::from(RowsArguments {
-        rows,
-        columns: table.columns.clone(),
-    }))
-}
-
 /// Intern a resolved relation descriptor into `expander.relations`.
-pub(crate) fn intern_relation(
+fn intern_relation(
     expander: &mut PackExpander<'_>,
     name: RelationKeyRef<'_>,
     descriptor: RelationDescriptor,
@@ -113,7 +52,7 @@ pub(crate) fn intern_relation(
 }
 
 /// Describe a declared non-catalog relation or bound observation input, if `name` matches either.
-pub(crate) fn describe_declared_or_bound(
+fn describe_declared_or_bound(
     expander: &PackExpander<'_>,
     name: RelationKeyRef<'_>,
 ) -> Option<RelationDescriptor> {
@@ -153,30 +92,6 @@ pub(crate) fn describe_declared_or_bound(
         });
     }
     None
-}
-
-/// Build the projection `Select` keeping an observation's declared columns from one producer output.
-pub(crate) fn producer_select(output: StepNumber, columns: &[ColumnName]) -> OperatorCall {
-    let items: Vec<SelectItem> = columns
-        .iter()
-        .map(|col| SelectItem {
-            name: col.clone(),
-            value: PlanExpression::Column(ExpressionColumn {
-                column: col.clone(),
-                alias: SourceAlias::Unwritten,
-            }),
-        })
-        .collect();
-    OperatorCall::Select(SelectArguments {
-        sources: vec![SelectSource {
-            step: output,
-            alias: SourceAlias::Unwritten,
-        }],
-        columns: SelectedColumns::Items(items.into()),
-        condition: RowCondition::Every,
-        probe: ProbeMark::Unmarked,
-        count: CountMark::Unmarked,
-    })
 }
 
 /// Resolve relation inputs against one catalog and the active pack's declarations.
@@ -273,6 +188,89 @@ impl<C: Catalog, I: Instruments> RelationsService<C, I> {
 }
 
 impl<C: Catalog + Send + Sync, I: Instruments> RelationsServicePort for RelationsService<C, I> {
+    /// Classify a step binding missing from local scope against bound and rule observations.
+    fn classify_unbound_step<'a>(
+        &self,
+        expander: &PackExpander<'_>,
+        context: &'a RuleContext,
+        name: StepBinding<'_>,
+    ) -> UnboundStepKind<'a> {
+        if expander.bound_observations.iter().any(|item| {
+            let binding: &str = check::observation_binding_name_text(&item.name).into();
+            binding == name.0
+        }) {
+            return UnboundStepKind::BoundObservation;
+        }
+        if expander.observations_open == ObservationVisibility::Closed {
+            return UnboundStepKind::Unknown;
+        }
+        context
+            .observations
+            .iter()
+            .find(|obs| {
+                let obs_name: &str = check::observation_name_text(&obs.name).into();
+                obs_name == name.0
+            })
+            .map_or(UnboundStepKind::Unknown, UnboundStepKind::RuleObservation)
+    }
+    /// Collect recorded producer output steps for an observation.
+    fn observation_producer_steps(
+        &self,
+        expander: &PackExpander<'_>,
+        seen: &ContextObservation,
+    ) -> Vec<StepNumber> {
+        seen.producers
+            .iter()
+            .filter_map(|producer| {
+                let key = ObservedOutputKey {
+                    rule: producer.rule,
+                    output: producer.output.clone(),
+                };
+                expander.observed.get(&key).copied()
+            })
+            .collect()
+    }
+    /// Build the constant [`OperatorCall::Rows`] step for a [`ContextTable`].
+    fn context_table_call(&self, table: &ContextTable) -> OperatorCall {
+        let rows = table
+            .entries
+            .iter()
+            .map(|entry| ConstantRow {
+                cells: entry
+                    .0
+                    .iter()
+                    .map(|val| LiteralText::from(val.as_ref().to_owned()))
+                    .collect(),
+            })
+            .collect();
+        OperatorCall::Rows(SharedRows::from(RowsArguments {
+            rows,
+            columns: table.columns.clone(),
+        }))
+    }
+    /// Build the projection `Select` keeping an observation's declared columns from one producer output.
+    fn producer_select(&self, output: StepNumber, columns: &[ColumnName]) -> OperatorCall {
+        let items: Vec<SelectItem> = columns
+            .iter()
+            .map(|col| SelectItem {
+                name: col.clone(),
+                value: PlanExpression::Column(ExpressionColumn {
+                    column: col.clone(),
+                    alias: SourceAlias::Unwritten,
+                }),
+            })
+            .collect();
+        OperatorCall::Select(SelectArguments {
+            sources: vec![SelectSource {
+                step: output,
+                alias: SourceAlias::Unwritten,
+            }],
+            columns: SelectedColumns::Items(items.into()),
+            condition: RowCondition::Every,
+            probe: ProbeMark::Unmarked,
+            count: CountMark::Unmarked,
+        })
+    }
     fn file_inventory(&self) -> Option<Relation> {
         if let RelationLookup::Found(rel) = self.catalog.relation_named(NameRef::from(
             crate::partition::constants::FILE_INVENTORY_NAME,

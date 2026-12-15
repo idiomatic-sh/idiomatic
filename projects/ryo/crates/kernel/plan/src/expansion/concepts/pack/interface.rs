@@ -1,11 +1,45 @@
 //! Pack expansion: initialization, rollback, rule recording, and emit building.
+use crate::expansion::concepts::state::types::RollbackMark;
 use crate::expansion::concepts::state::types::{PackExpander, ProgramScope};
+use crate::expansion::interface::ExpandRequest;
 use crate::expansion::types::ExpandedFailure;
+use crate::expansion::types::{ExpandedRule, ExpandedUnplanned};
 use crate::lower::types::{PackRule, RuleEmit};
+use crate::lower::types::{RuleContext, WrittenText};
+use ryo_relations::catalog::types::Relation;
 use ryo_ryoql::WrittenProgram;
+/// Action after the first attempt to lower an observer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ObserverAction {
+    /// Preserve the attempted rule outcome.
+    Record,
+    /// Discard tentative steps and retry when producers are visible.
+    Retry,
+}
 
 /// Pack expansion: initialization, rollback, rule recording, and emit building.
 pub(crate) trait PackServicePort: Send + Sync {
+    /// Construct a fresh [`PackExpander`] for one expansion pass.
+    fn begin_pack<'a>(
+        &self,
+        request: &ExpandRequest<'a>,
+        file_inventory: Option<Relation>,
+    ) -> PackExpander<'a>;
+    /// Record emit use for planned rules and preserve refusal identity otherwise.
+    fn record_rule(
+        &self,
+        expander: &mut PackExpander<'_>,
+        rule: &PackRule,
+        lowered: Result<RuleEmit, ExpandedFailure>,
+    ) -> Result<ExpandedRule, ExpandedUnplanned>;
+    /// Roll back an unresolved observer when the missing step names a declared observation.
+    fn defer_observer(
+        &self,
+        expander: &mut PackExpander<'_>,
+        mark: &RollbackMark,
+        context: &RuleContext,
+        missing: &WrittenText,
+    ) -> ObserverAction;
     /// Record a rule's declared observation outputs and resolve its final [`RuleEmit`].
     fn finish_written_program(
         &self,

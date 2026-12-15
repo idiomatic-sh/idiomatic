@@ -1,22 +1,29 @@
 //! Unit tests for two-pass pack expansion and deferred observer lowering.
+use super::interface::ObserverAction;
 use super::interface::PackServicePort;
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
-use crate::expansion::concepts::pack::service as pack;
+use crate::expansion::concepts::state::types::{
+    ObservationVisibility, RelationLen, RollbackMark, StepLen,
+};
 use crate::expansion::concepts::state::types::{ProgramScope, StepBinding};
-use crate::expansion::concepts::state::types::{RelationLen, RollbackMark, StepLen};
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service::calls;
 use crate::expansion::types::ExpandedFailure;
+use crate::expansion::types::{ExpandedRule, ExpandedUnplanned};
+use crate::lower::types::{ContextObservation, RuleContext, RuleRole};
 use crate::lower::types::{EmitSubject, PlanEmit, WrittenText};
 use crate::lower::types::{PlanLoweringError, RuleEmit};
 use crate::lower_fixture;
 use instrumentation::Off;
+use ryo_operators::RuleOrdinal;
 use ryo_operators::StepNumber;
 use ryo_operators::{OperatorCatalogService, OperatorItems};
 use ryo_relations::CatalogService;
+use ryo_ryoql::ObservationName;
 use ryo_ryoql::RuleProgram;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::ColumnName;
+use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn expand_pack_inner_expands_rule_and_records_emitted_step() {
@@ -27,14 +34,7 @@ fn expand_pack_inner_expands_rule_and_records_emitted_step() {
         declared: &[],
         bound_observations: &[],
     };
-    let mut empty = pack::new_expander(&request, None);
-    pack::rollback(
-        &mut empty,
-        &RollbackMark {
-            step_count: StepLen(0),
-            relation_count: RelationLen(0),
-        },
-    );
+    let empty = super::factory::new(Off).begin_pack(&request, None);
     assert_eq!(calls(&empty.steps), []);
 
     let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
@@ -49,7 +49,7 @@ fn expand_pack_inner_expands_rule_and_records_emitted_step() {
         panic!("missing written output")
     };
     assert_eq!(u32::from(emit.subject_column), 1);
-    assert!(expanded.unplanned.is_empty());
+    assert_eq!(expanded.unplanned, []);
     assert_eq!(expanded.rules.len(), 1);
     assert_ne!(calls(&expanded.steps), []);
 }
@@ -97,14 +97,18 @@ fn check(service: &impl PackServicePort) {
         declared: &[],
         bound_observations: &[],
     };
-    let mut graph = pack::new_expander(&request, None);
+    assert_eq!(
+        service.begin_pack(&request, None).observations_open,
+        ObservationVisibility::Closed
+    );
+    let mut graph = service.begin_pack(&request, None);
     let mut scope = ProgramScope::default();
     let error = ExpandedFailure::Lowering(PlanLoweringError::UnknownStep(WrittenText::from(
         String::from("n"),
     )));
     assert_eq!(
         service.finish_written_program(&mut graph, &scope, rule, parsed.as_ref()),
-        Err(error)
+        Err(error.clone())
     );
     let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
     graph.steps = lower_fixture::expansion(CatalogService, catalog, Off)
@@ -121,6 +125,55 @@ fn check(service: &impl PackServicePort) {
     });
     assert_eq!(
         service.finish_written_program(&mut graph, &scope, rule, parsed.as_ref()),
-        Ok(emit)
+        Ok(emit.clone())
     );
+    graph.steps.as_mut().emits.clear();
+    graph.steps.as_mut().emitted.fill(Presence::Absent);
+    let refused = ExpandedUnplanned {
+        ordinal: RuleOrdinal::from(0_u32),
+        role: RuleRole::Emits,
+        failure: error.clone(),
+    };
+    assert_eq!(
+        service.record_rule(&mut graph, rule, Err(error)),
+        Err(refused)
+    );
+    assert_eq!(graph.steps.as_ref().emits.len(), 0);
+    let planned = ExpandedRule {
+        ordinal: RuleOrdinal::from(0_u32),
+        role: RuleRole::Emits,
+        emit: emit.clone(),
+    };
+    assert_eq!(service.record_rule(&mut graph, rule, Ok(emit)), Ok(planned));
+    assert_eq!(graph.steps.as_ref().emits.len(), 1);
+    assert_eq!(
+        graph.steps.as_ref().emitted,
+        [Presence::Absent, Presence::Present]
+    );
+    graph.steps.as_mut().emits.clear();
+    graph.steps.as_mut().emitted.fill(Presence::Absent);
+    let mark = RollbackMark {
+        step_count: StepLen(0),
+        relation_count: RelationLen(0),
+    };
+    let context = RuleContext {
+        observations: vec![ContextObservation {
+            name: ObservationName::from(String::from("seen")),
+            columns: Vec::new(),
+            producers: Vec::new(),
+        }],
+        ..RuleContext::default()
+    };
+    let absent = WrittenText::from(String::from("absent"));
+    assert_eq!(
+        service.defer_observer(&mut graph, &mark, &context, &absent),
+        ObserverAction::Record
+    );
+    assert_eq!(calls(&graph.steps).len(), 2);
+    let missing = WrittenText::from(String::from("seen"));
+    assert_eq!(
+        service.defer_observer(&mut graph, &mark, &context, &missing),
+        ObserverAction::Retry
+    );
+    assert_eq!(calls(&graph.steps), []);
 }

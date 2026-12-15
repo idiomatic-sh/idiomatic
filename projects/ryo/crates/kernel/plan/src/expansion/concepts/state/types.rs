@@ -139,6 +139,7 @@ pub(crate) struct PackExpander<'a> {
 }
 
 /// Outcome of classifying a step binding that is not in local scope.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum UnboundStepKind<'a> {
     /// Matches a direct bound observation input.
     BoundObservation,

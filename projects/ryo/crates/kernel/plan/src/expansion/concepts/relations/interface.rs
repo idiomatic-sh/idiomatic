@@ -1,10 +1,31 @@
 //! Relation lowering: context table calls, declared/bound descriptions, and interning.
 use crate::expansion::concepts::state::types::{PackExpander, RelationKeyRef, ResolvedRelation};
+use crate::expansion::concepts::state::types::{StepBinding, UnboundStepKind};
 use crate::expansion::types::ExpandedFailure;
+use crate::lower::types::{ContextObservation, ContextTable, RuleContext};
+use ryo_operators::{OperatorCall, StepNumber};
 use ryo_relations::catalog::types::Relation;
+use ryo_table::table::types::ColumnName;
 
 /// Relation lowering: context table calls, declared/bound descriptions, and interning.
 pub(crate) trait RelationsServicePort: Send + Sync {
+    /// Classify a step binding missing from local scope against bound and rule observations.
+    fn classify_unbound_step<'a>(
+        &self,
+        expander: &PackExpander<'_>,
+        context: &'a RuleContext,
+        name: StepBinding<'_>,
+    ) -> UnboundStepKind<'a>;
+    /// Collect recorded producer output steps for an observation.
+    fn observation_producer_steps(
+        &self,
+        expander: &PackExpander<'_>,
+        seen: &ContextObservation,
+    ) -> Vec<StepNumber>;
+    /// Build the constant [`OperatorCall::Rows`] step for a [`ContextTable`].
+    fn context_table_call(&self, table: &ContextTable) -> OperatorCall;
+    /// Build the projection `Select` keeping an observation's declared columns from one producer output.
+    fn producer_select(&self, output: StepNumber, columns: &[ColumnName]) -> OperatorCall;
     /// Return the catalog's file inventory if available.
     fn file_inventory(&self) -> Option<Relation>;
     /// Resolve a relation name against catalog, declared, hosted, or bound observations.

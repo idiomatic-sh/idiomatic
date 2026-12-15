@@ -2,28 +2,40 @@
 use super::interface::RelationsServicePort;
 use crate::cases::ALPHA_ROOT_QUERY;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
-use crate::expansion::concepts::pack::service as pack;
-use crate::expansion::concepts::relations::service as relations;
+use crate::expansion::concepts::pack;
+use crate::expansion::concepts::pack::interface::PackServicePort as _;
+use crate::expansion::concepts::state::types::{
+    ObservationVisibility, ObservedOutputKey, StepBinding, UnboundStepKind,
+};
 use crate::expansion::concepts::state::types::{RelationKeyRef, ResolvedRelation};
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service::calls;
 use crate::expansion::types::ExpandedFailure;
+use crate::lower::types::{
+    ContextEntry, ContextObservation, ContextTable, ContextValue, ObservationProducer, RuleContext,
+};
 use crate::lower::types::{DeclaredShape, WrittenText};
 use crate::lower::types::{PlanLoweringError, RelationSource};
 use crate::lower_fixture;
 use crate::partition::types::BaseUse;
 use instrumentation::Off;
 use ryo_operators::RelationInput;
+use ryo_operators::{
+    ConstantRow, CountMark, ExpressionColumn, LiteralText, PlanExpression, ProbeMark, RowCondition,
+    RowsArguments, RuleOrdinal, SelectArguments, SelectItem, SelectSource, SelectedColumns,
+    SharedRows, SourceAlias,
+};
 use ryo_operators::{OperatorCall, OperatorCatalogService, OperatorItems, StepNumber};
 use ryo_relations::CatalogService;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::RelationName;
+use ryo_ryoql::ObservationName;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::ColumnName;
 
 #[test]
 fn relation_resolution_records_catalog_base_steps() {
-    let projected = relations::producer_select(
+    let projected = super::factory::new(CatalogService, Off).producer_select(
         StepNumber::from(0_usize),
         &[ColumnName::from(String::from("file"))],
     );
@@ -40,7 +52,7 @@ fn relation_resolution_records_catalog_base_steps() {
         declared: &[],
         bound_observations: &[],
     });
-    assert!(expanded.unplanned.is_empty());
+    assert_eq!(expanded.unplanned, []);
     assert_eq!(expanded.relations.len(), 1);
     assert!(matches!(
         expanded.relations[0].source,
@@ -99,7 +111,7 @@ fn check(service: &impl RelationsServicePort) {
         declared: &[declared],
         bound_observations: &[],
     };
-    let mut graph = pack::new_expander(&request, None);
+    let mut graph = pack::factory::new(Off).begin_pack(&request, None);
     let expected = ResolvedRelation {
         input: RelationInput::from(0_u32),
         base_use: BaseUse::Declared(RelationName::from(String::from("declared"))),
@@ -117,4 +129,73 @@ fn check(service: &impl RelationsServicePort) {
         Err(error)
     );
     assert_eq!(graph.relations.len(), 1);
+    let column = ColumnName::from(String::from("file"));
+    let table = ContextTable {
+        relation: RelationName::from(String::from("metadata")),
+        columns: vec![column.clone()],
+        entries: vec![ContextEntry(vec![ContextValue::from(String::from("a.rs"))])],
+    };
+    let rows = OperatorCall::Rows(SharedRows::from(RowsArguments {
+        columns: vec![column.clone()],
+        rows: vec![ConstantRow {
+            cells: vec![LiteralText::from(String::from("a.rs"))],
+        }],
+    }));
+    assert_eq!(service.context_table_call(&table), rows);
+    let observation = ContextObservation {
+        name: ObservationName::from(String::from("seen")),
+        columns: vec![column.clone()],
+        producers: vec![ObservationProducer {
+            rule: RuleOrdinal::from(1_u32),
+            output: ObservationName::from(String::from("out")),
+        }],
+    };
+    let context = RuleContext {
+        observations: vec![observation.clone()],
+        ..RuleContext::default()
+    };
+    let binding = StepBinding("seen");
+    assert_eq!(
+        service.classify_unbound_step(&graph, &context, binding),
+        UnboundStepKind::Unknown
+    );
+    graph.observations_open = ObservationVisibility::Open;
+    assert_eq!(
+        service.classify_unbound_step(&graph, &context, binding),
+        UnboundStepKind::RuleObservation(&observation)
+    );
+    assert_eq!(
+        service.observation_producer_steps(&graph, &observation),
+        Vec::new()
+    );
+    let key = ObservedOutputKey {
+        rule: RuleOrdinal::from(1_u32),
+        output: ObservationName::from(String::from("out")),
+    };
+    let step = StepNumber::from(2_usize);
+    let _previous = graph.observed.insert(key, step);
+    assert_eq!(
+        service.observation_producer_steps(&graph, &observation),
+        vec![step]
+    );
+    let select = OperatorCall::Select(SelectArguments {
+        sources: vec![SelectSource {
+            step,
+            alias: SourceAlias::Unwritten,
+        }],
+        columns: SelectedColumns::Items(
+            vec![SelectItem {
+                name: column.clone(),
+                value: PlanExpression::Column(ExpressionColumn {
+                    column,
+                    alias: SourceAlias::Unwritten,
+                }),
+            }]
+            .into(),
+        ),
+        condition: RowCondition::Every,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    assert_eq!(service.producer_select(step, &observation.columns), select);
 }

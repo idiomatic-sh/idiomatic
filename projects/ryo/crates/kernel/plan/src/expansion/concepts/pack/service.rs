@@ -1,5 +1,5 @@
 //! Pack expansion: initialization, rollback, rule recording, and emit building.
-use super::interface::PackServicePort;
+use super::interface::{ObserverAction, PackServicePort};
 use crate::expansion::concepts::state::service as state;
 use crate::expansion::concepts::state::types::{
     ObservationVisibility, ObservedOutputKey, PackExpander, ProgramScope, RollbackMark, ShapeSlot,
@@ -9,49 +9,19 @@ use crate::expansion::types::{
     ExpandedFailure, ExpandedRule, ExpandedUnplanned, Steps, StepsInner,
 };
 use crate::lower::types::{EmitSubject, PackRule, PlanEmit, RuleEmit, RuleRole};
+use crate::lower::types::{RuleContext, WrittenText};
 use hashbrown::{DefaultHashBuilder, HashMap as HashbrownHashMap, HashTable};
 use instrumentation::Instruments;
 use ryo_relations::catalog::types::Relation;
 use ryo_ryoql::WrittenProgram;
+use ryo_ryoql::check::service as check;
 use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_table::table::schema::Shape;
 use ryo_tree::tree_read::types::Presence;
 use std::collections::HashMap;
 
-/// Construct a fresh [`PackExpander`] for one expansion pass.
-pub(crate) fn new_expander<'a>(
-    request: &ExpandRequest<'a>,
-    file_inventory: Option<Relation>,
-) -> PackExpander<'a> {
-    PackExpander {
-        steps: Steps::from(StepsInner {
-            calls: Vec::new(),
-            readers: Vec::new(),
-            inputs: Vec::new(),
-            shapes: Vec::new(),
-            emitted: Vec::new(),
-            emits: HashMap::new(),
-            bases: Vec::new(),
-            unwritten: RuleEmit::Unwritten,
-            empty_shape: Shape::from(Vec::new()),
-            file_inventory,
-        }),
-        numbers: HashTable::new(),
-        hasher: DefaultHashBuilder::default(),
-        relations: Vec::new(),
-        relation_index: HashbrownHashMap::new(),
-        fragments: request.pack.fragments.as_ref(),
-        instances: HashbrownHashMap::new(),
-        observed: HashbrownHashMap::new(),
-        observations_open: ObservationVisibility::Closed,
-        hosted: request.hosted,
-        declared: request.declared,
-        bound_observations: request.bound_observations,
-    }
-}
-
 /// Roll back all steps, relations, and memo entries created after `mark`.
-pub(crate) fn rollback(expander: &mut PackExpander<'_>, mark: &RollbackMark) {
+fn rollback(expander: &mut PackExpander<'_>, mark: &RollbackMark) {
     let step_limit = mark.step_count.0;
     let relation_limit = mark.relation_count.0;
     let inner = expander.steps.as_mut();
@@ -79,40 +49,6 @@ pub(crate) fn rollback(expander: &mut PackExpander<'_>, mark: &RollbackMark) {
         .retain(|_, rel| usize::try_from(u32::from(*rel)).unwrap_or(usize::MAX) < relation_limit);
 }
 
-/// Record a lowered rule outcome into `rules`, `unplanned`, and `Steps.emits`/`emitted`.
-pub(crate) fn record_rule(
-    expander: &mut PackExpander<'_>,
-    rules: &mut Vec<ExpandedRule>,
-    unplanned: &mut Vec<ExpandedUnplanned>,
-    rule: &PackRule,
-    lowered: Result<RuleEmit, ExpandedFailure>,
-) {
-    match lowered {
-        Ok(emit) => {
-            let inner = expander.steps.as_mut();
-            if rule.role == RuleRole::Emits
-                && let RuleEmit::Written(written) = &emit
-                && let Some(slot) = inner.emitted.get_mut(usize::from(written.step))
-            {
-                *slot = Presence::Present;
-            }
-            drop(inner.emits.insert(rule.ordinal, emit.clone()));
-            rules.push(ExpandedRule {
-                ordinal: rule.ordinal,
-                role: rule.role,
-                emit,
-            });
-        }
-        Err(failure) => {
-            unplanned.push(ExpandedUnplanned {
-                ordinal: rule.ordinal,
-                role: rule.role,
-                failure,
-            });
-        }
-    }
-}
-
 /// Resolve written observations and the rule's emit after expanding its statements.
 #[derive(Debug)]
 pub(super) struct PackService<I> {
@@ -128,6 +64,85 @@ impl<I: Instruments> PackService<I> {
 }
 
 impl<I: Instruments> PackServicePort for PackService<I> {
+    /// Construct a fresh [`PackExpander`] for one expansion pass.
+    fn begin_pack<'a>(
+        &self,
+        request: &ExpandRequest<'a>,
+        file_inventory: Option<Relation>,
+    ) -> PackExpander<'a> {
+        PackExpander {
+            steps: Steps::from(StepsInner {
+                calls: Vec::new(),
+                readers: Vec::new(),
+                inputs: Vec::new(),
+                shapes: Vec::new(),
+                emitted: Vec::new(),
+                emits: HashMap::new(),
+                bases: Vec::new(),
+                unwritten: RuleEmit::Unwritten,
+                empty_shape: Shape::from(Vec::new()),
+                file_inventory,
+            }),
+            numbers: HashTable::new(),
+            hasher: DefaultHashBuilder::default(),
+            relations: Vec::new(),
+            relation_index: HashbrownHashMap::new(),
+            fragments: request.pack.fragments.as_ref(),
+            instances: HashbrownHashMap::new(),
+            observed: HashbrownHashMap::new(),
+            observations_open: ObservationVisibility::Closed,
+            hosted: request.hosted,
+            declared: request.declared,
+            bound_observations: request.bound_observations,
+        }
+    }
+    /// Record emit use for planned rules and preserve refusal identity otherwise.
+    fn record_rule(
+        &self,
+        expander: &mut PackExpander<'_>,
+        rule: &PackRule,
+        lowered: Result<RuleEmit, ExpandedFailure>,
+    ) -> Result<ExpandedRule, ExpandedUnplanned> {
+        match lowered {
+            Ok(emit) => {
+                let inner = expander.steps.as_mut();
+                if rule.role == RuleRole::Emits
+                    && let RuleEmit::Written(written) = &emit
+                    && let Some(slot) = inner.emitted.get_mut(usize::from(written.step))
+                {
+                    *slot = Presence::Present;
+                }
+                drop(inner.emits.insert(rule.ordinal, emit.clone()));
+                Ok(ExpandedRule {
+                    ordinal: rule.ordinal,
+                    role: rule.role,
+                    emit,
+                })
+            }
+            Err(failure) => Err(ExpandedUnplanned {
+                ordinal: rule.ordinal,
+                role: rule.role,
+                failure,
+            }),
+        }
+    }
+    fn defer_observer(
+        &self,
+        expander: &mut PackExpander<'_>,
+        mark: &RollbackMark,
+        context: &RuleContext,
+        missing: &WrittenText,
+    ) -> ObserverAction {
+        if context.observations.iter().any(|obs| {
+            let name: &str = check::observation_name_text(&obs.name).into();
+            name == missing.as_ref()
+        }) {
+            rollback(expander, mark);
+            ObserverAction::Retry
+        } else {
+            ObserverAction::Record
+        }
+    }
     fn finish_written_program(
         &self,
         expander: &mut PackExpander<'_>,

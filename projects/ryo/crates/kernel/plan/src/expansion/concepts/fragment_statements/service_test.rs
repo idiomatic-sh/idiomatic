@@ -59,7 +59,7 @@ fn lowering_inlines_and_memoizes_imported_fragment_calls() {
         "the repeated invocation must hit the memoized step"
     );
     assert_eq!(count_leaves(&log.events(), point), 1);
-    assert!(expanded.unplanned.is_empty());
+    assert_eq!(expanded.unplanned, []);
     assert!(calls(&expanded.steps).len() >= 3);
 }
 
