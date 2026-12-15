@@ -8,25 +8,25 @@ use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, cou
 /// `Linter` exposes only [`Linter::new`], [`Linter::instrumented`], and [`Linter::lint`]:
 ///
 /// ```
-/// use ryo::query::{InstrumentsOff, LanguageRegistrations, Linter, WorkerPool, cache};
+/// use ryo::query::{InstrumentsOff, LanguageRegistrations, Linter, WorkerPool, CacheAdapter};
 ///
 /// let linter = Linter::new(
 ///     LanguageRegistrations::instrumented(instrumentation::Off),
 ///     WorkerPool::current_thread(InstrumentsOff),
-///     cache::off(),
+///     CacheAdapter::off(),
 /// );
 /// assert!(linter.lint(Vec::new()).is_empty());
 /// ```
 ///
 /// Calling non-existent lifecycle methods such as `prepare` is refused at compile time:
 ///
-/// ```compile_fail
-/// use ryo::query::{InstrumentsOff, LanguageRegistrations, Linter, WorkerPool, cache};
+/// ```compile_fail,E0599
+/// use ryo::query::{InstrumentsOff, LanguageRegistrations, Linter, WorkerPool, CacheAdapter};
 ///
 /// let linter = Linter::new(
 ///     LanguageRegistrations::instrumented(instrumentation::Off),
 ///     WorkerPool::current_thread(InstrumentsOff),
-///     cache::off(),
+///     CacheAdapter::off(),
 /// );
 /// let _ = linter.prepare();
 /// ```
