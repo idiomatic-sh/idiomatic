@@ -1,3 +1,7 @@
+## 0.3.8
+
+Recognize associated results declared and returned in the same module, visible at most to its parent. Reject dependencies in parameters, generic bounds, where clauses, associated constants and receiverless results on the same resolved owner.
+
 ## 0.3.7
 
 Attribute concrete selections in macro arguments to the calling scope. Resolve imported implementations and preserve calls on injected values.

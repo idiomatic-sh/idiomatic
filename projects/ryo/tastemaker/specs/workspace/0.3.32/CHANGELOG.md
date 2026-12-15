@@ -1,3 +1,7 @@
+## 0.3.32
+
+Check the ownership of concrete associated return handles in the same module.
+
 ## 0.3.31
 
 Adopt the shared Rust check for standard hash accumulators.

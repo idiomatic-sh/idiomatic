@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Construction of associated results.** Published base [#1025](https://github.com/idiomatic-sh/idiomatic/pull/1025). The final full scan removed only the report on Python’s inventory resolver. Ryo went from 9,977 to 9,976 findings and kept 30 suppressions. Opus found additional ways to hide inputs or create the same output without a receiver. The corresponding negative scenarios failed before the fixes. All 395 asset versions now validate and the migrated store, table, pool and tree have zero construction findings in the focused check. This is an asset change. No Ryo implementation edits are included.
+
+**Parallel work, outside the published baseline.** All nine language providers passed 553 unit tests and provider Clippy checks. The CLI and SDK passed 120 tests and five doctests on the local symbols migration. Engine and query test targets still require caller updates. [#1020 CI](https://github.com/idiomatic-sh/idiomatic/pull/1020/checks) reported eight timing failures across 1,596 component comparisons and four failures in the consumer and signature checks with default and all features. Keep these gates enabled and verify on the integrated tree.
+
 **Associated handles and mutable scratch.** Published base [#1024](https://github.com/idiomatic-sh/idiomatic/pull/1024). Opus identified an unchecked second producer and an insufficient single observation. Both prompted negative cases. A scan of the unchanged Ryo tree exposed 54 additional reports across 27 files when the selector guard was also applied to ordinary commands. After correcting its scope the full rerun matched all 9,977 baseline findings by path, rule and message, with 30 suppressions. All 395 versions validate. The reduced table and store workspace matched all 497 published findings before substitution. The migration snapshot had zero findings and zero suppressions in table and column pool, and 131 findings in store at that checkpoint. These changes are still on local and backup branches. SDK tests and edge integration are tracked separately from the asset baseline.
 
 **Binding replay services.** Published base [#1023](https://github.com/idiomatic-sh/idiomatic/pull/1023). A case can now receive the service returned by an opaque factory. The runner builds it with a fresh recorder before measurement and independently for each wrong-answer challenge. Tests reject disconnected recorders on either run, preparation failures and a second input type on the same selector. Local verification passed 75 unit tests, two integration tests, two doctests, strict Clippy, 323 root asset versions and the root TM scan with no suppressions. A scratch scaffold passed with all 48 files. In separate migration worktrees, store passed 2,756 replay checks and column pool passed 488. These counts measure checks, not distinct operations or clean crate scans. Continue on wiring and contract evidence before performance work.
@@ -100,7 +104,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Kernel | `kernel/table/interface` | 124 | 0 |
 | Kernel | `kernel/tree` | 110 | 0 |
 | Kernel | `kernel/symbols` | 81 | 0 |
-| Providers | `languages/adapters/python` | 1,044 | 0 |
+| Providers | `languages/adapters/python` | 1,043 | 0 |
 | Providers | `languages/adapters/rust` | 589 | 0 |
 | Providers | `languages/adapters/typescript` | 328 | 0 |
 | Providers | `languages/adapters/go` | 266 | 0 |
@@ -111,7 +115,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/json` | 19 | 0 |
 | Workflows | `workflows/query` | 524 | 1 |
 | Workflows | `workflows/validate` | 36 | 0 |
-| **Total** | **24 crates with remaining work** | **9,977** | **30** |
+| **Total** | **24 crates with remaining work** | **9,976** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
