@@ -1299,7 +1299,7 @@ impl<K: Instruments> RunComposer<K> {
         languages: LanguageRegistrations<
             K,
             impl ryo_language::Dictionaries<Instruments = K>,
-            impl ryo_tree::trees::interface::TreesServicePort,
+            impl TreesServicePort,
         >,
         pool: WorkerPool<S>,
         cache: C,
@@ -1641,7 +1641,7 @@ pub(super) fn build_silent_linter<C, S>(
     languages: LanguageRegistrations<
         InstrumentsOff,
         impl ryo_language::Dictionaries<Instruments = InstrumentsOff>,
-        impl ryo_tree::trees::interface::TreesServicePort,
+        impl TreesServicePort,
     >,
     pool: WorkerPool<S>,
     cache: C,
@@ -1665,7 +1665,7 @@ pub(super) fn build_linter<C, K, R, S>(
     languages: LanguageRegistrations<
         K,
         impl ryo_language::Dictionaries<Instruments = K>,
-        impl ryo_tree::trees::interface::TreesServicePort,
+        impl TreesServicePort,
     >,
     pool: WorkerPool<S>,
     cache: C,
@@ -1687,7 +1687,7 @@ pub(super) fn build_silent_runner<S>(
     languages: LanguageRegistrations<
         InstrumentsOff,
         impl ryo_language::Dictionaries<Instruments = InstrumentsOff>,
-        impl ryo_tree::trees::interface::TreesServicePort,
+        impl TreesServicePort,
     >,
     pool: WorkerPool<S>,
     memory: MemoryBudget,
@@ -1710,7 +1710,7 @@ pub(super) fn build_runner<K, S>(
     languages: LanguageRegistrations<
         K,
         impl ryo_language::Dictionaries<Instruments = K>,
-        impl ryo_tree::trees::interface::TreesServicePort,
+        impl TreesServicePort,
     >,
     pool: WorkerPool<S>,
     memory: MemoryBudget,
@@ -1730,7 +1730,7 @@ pub(super) fn build_runner_with_memory<K, S, M>(
     languages: LanguageRegistrations<
         K,
         impl ryo_language::Dictionaries<Instruments = K>,
-        impl ryo_tree::trees::interface::TreesServicePort,
+        impl TreesServicePort,
     >,
     pool: WorkerPool<S>,
     memory_port: M,
