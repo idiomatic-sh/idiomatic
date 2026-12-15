@@ -280,3 +280,7 @@ pub(crate) const POINT_BUILD_TEXT_AND_TREE_CALL: &str =
 /// Stable point for the recorded `lower_select_condition` workload.
 pub(crate) const POINT_LOWER_SELECT_CONDITION: &str =
     "ryo_plan::expansion::concepts::filters::service::lower_select_condition";
+
+/// Keep the recorded fragment binding point stable across the concept rename.
+pub(crate) const POINT_BUILD_FRAGMENT_SCOPE: &str =
+    "ryo_plan::expansion::concepts::statements::service::build_fragment_scope";

@@ -1,12 +1,27 @@
 //! Statement lowering helpers: named arguments, fragment lookup, and fragment scoping.
+use crate::arguments::types::ArgKeyRef;
+use crate::expansion::concepts::state::types::ModuleRef;
 use crate::expansion::concepts::state::types::{FragmentInstance, ProgramScope};
 use crate::expansion::types::ExpandedFailure;
 use ryo_operators::PlanConstant;
-use ryo_ryoql::Argument;
 use ryo_ryoql::FragmentProgram;
+use ryo_ryoql::{Argument, ArgumentValue, QuerySourceId};
+use std::collections::BTreeMap;
 
 /// Statement lowering helpers: named arguments, fragment lookup, and fragment scoping.
-pub(crate) trait StatementsServicePort: Send + Sync {
+pub(crate) trait FragmentStatementsServicePort: Send + Sync {
+    /// Find the last argument with `arg_name` or return a `NotGiven` lowering failure.
+    fn require_named_arg<'a>(
+        &self,
+        arguments: &'a [Argument],
+        arg_name: ArgKeyRef<'_>,
+    ) -> Result<&'a ArgumentValue, ExpandedFailure>;
+    /// Resolve an imported fragment by exact module id or final path stem.
+    fn lookup_fragment<'f>(
+        &self,
+        fragments: &'f BTreeMap<QuerySourceId, FragmentProgram>,
+        fragment_id: ModuleRef<'_>,
+    ) -> Result<&'f FragmentProgram, ExpandedFailure>;
     /// Build the inner [`ProgramScope`] for an instantiated fragment.
     fn build_fragment_scope<'p>(
         &self,

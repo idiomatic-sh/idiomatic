@@ -19,7 +19,7 @@ use crate::partition::concepts::demand::interface::DemandServicePort;
 use crate::partition::concepts::locality::interface::LocalityServicePort;
 use crate::partition::concepts::pushdown::interface::PushdownServicePort;
 use crate::partition::interface::PartitionServicePort;
-use crate::passes::concepts::{axis_marks, expressions, reachability, select_marks};
+use crate::passes::concepts::{axis_marks, plan_expressions, reachability, select_marks};
 use crate::passes::interface::PassesServicePort;
 use crate::typing;
 use crate::typing::concepts::calls::interface::CallsServicePort;
@@ -113,7 +113,7 @@ impl<I: Instruments> Planner<I> {
     #[must_use = "Pass the marking graph to the lowerer."]
     pub fn passes(self) -> impl PassesServicePort {
         let kit = self.inputs;
-        let expressions = expressions::factory::new(kit.clone());
+        let expressions = plan_expressions::factory::new(kit.clone());
         let analysis = reachability::factory::new(kit.clone(), expressions.clone());
         let axes = axis_marks::factory::new(kit.clone(), expressions.clone(), analysis.clone());
         let selects = select_marks::factory::new(kit.clone(), analysis);
@@ -241,12 +241,14 @@ where
     pub fn expansion(self) -> impl ExpansionServicePort {
         let (catalog, operators, arguments, calls, kit) = self.inputs;
         let conditions = expansion::select_conditions::factory::new(kit.clone());
+        let fragments =
+            expansion::fragment_statements::factory::new(kit.clone(), conditions.clone());
         let parts = ExpansionParts {
             relations: expansion::relations::factory::new(catalog, kit.clone()),
             outputs: expansion::pack::factory::new(kit.clone()),
-            fragments: expansion::statements::factory::new(kit.clone(), conditions.clone()),
+            fragments: fragments.clone(),
             conditions: conditions.clone(),
-            joins: expansion::join::factory::new(kit.clone(), conditions),
+            joins: expansion::join::factory::new(kit.clone(), conditions, fragments),
             scopes: expansion::state::factory::new(kit.clone()),
         };
         crate::expansion::factory::new(parts, operators, arguments, calls, kit)

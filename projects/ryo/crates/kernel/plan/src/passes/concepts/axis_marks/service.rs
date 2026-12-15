@@ -4,8 +4,10 @@ use crate::expansion::constants::{ARG_CHILD, ARG_ID};
 use crate::expansion::service as expansion;
 use crate::expansion::types::Steps;
 use crate::passes::concepts::axis_marks::types::ColumnUse;
-use crate::passes::concepts::expressions::interface::ExpressionsServicePort;
-use crate::passes::concepts::expressions::types::{ColumnTarget, MarkCount, Mention, ReadAlias};
+use crate::passes::concepts::plan_expressions::interface::PlanExpressionsServicePort;
+use crate::passes::concepts::plan_expressions::types::{
+    ColumnTarget, MarkCount, Mention, ReadAlias,
+};
 use crate::passes::concepts::reachability::interface::ReachabilityServicePort;
 use crate::passes::concepts::reachability::types::{MultiplicityView, RowBehavior, Worked};
 use crate::passes::constants::RELATED_COLUMN;
@@ -72,7 +74,7 @@ pub(super) struct AxisMarksService<I, E, R> {
     analysis: R,
 }
 
-impl<I: Instruments, E: ExpressionsServicePort, R: ReachabilityServicePort>
+impl<I: Instruments, E: PlanExpressionsServicePort, R: ReachabilityServicePort>
     AxisMarksService<I, E, R>
 {
     /// Bind the selected instruments and collaborators once for all packs.
@@ -336,7 +338,7 @@ impl<I: Instruments, E: ExpressionsServicePort, R: ReachabilityServicePort>
     }
 }
 
-impl<I: Instruments, E: ExpressionsServicePort, R: ReachabilityServicePort> AxisMarksServicePort
+impl<I: Instruments, E: PlanExpressionsServicePort, R: ReachabilityServicePort> AxisMarksServicePort
     for AxisMarksService<I, E, R>
 {
     /// Narrow universal `axis(..., direction=child|descendant|deep, domain=tree_children)` steps

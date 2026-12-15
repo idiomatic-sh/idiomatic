@@ -1,5 +1,5 @@
 //! Unit tests for pass expression and column-mention walks.
-use super::interface::ExpressionsServicePort;
+use super::interface::PlanExpressionsServicePort;
 use super::types::{ColumnTarget, MarkCount, Mention, ReadAlias};
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service as expansion;
@@ -21,7 +21,7 @@ fn expression_walks_collect_aliases_and_conjuncts() {
     check(&super::factory::new(Off));
 }
 
-fn check(service: &impl ExpressionsServicePort) {
+fn check(service: &impl PlanExpressionsServicePort) {
     let col_a = PlanExpression::Column(ExpressionColumn {
         alias: SourceAlias::Written(AliasName::from(String::from("l"))),
         column: ColumnName::from(String::from("id")),

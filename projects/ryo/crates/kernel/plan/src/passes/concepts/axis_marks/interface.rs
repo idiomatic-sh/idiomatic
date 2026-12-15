@@ -1,7 +1,7 @@
 //! Narrow axis domains and mark existence-only traversals.
 use super::types::ColumnUse;
 use crate::expansion::types::Steps;
-use crate::passes::concepts::expressions::types::{ColumnTarget, MarkCount};
+use crate::passes::concepts::plan_expressions::types::{ColumnTarget, MarkCount};
 use crate::passes::concepts::reachability::types::Worked;
 use ryo_operators::StepNumber;
 /// Narrow axis domains and mark existence-only traversals.

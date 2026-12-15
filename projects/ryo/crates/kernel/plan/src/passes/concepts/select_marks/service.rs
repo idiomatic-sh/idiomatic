@@ -3,7 +3,7 @@ use super::interface::SelectMarksServicePort;
 use crate::expansion::service as expansion;
 use crate::expansion::types::Steps;
 use crate::lower::constants::{PlanCount, PlanPoint};
-use crate::passes::concepts::expressions::types::MarkCount;
+use crate::passes::concepts::plan_expressions::types::MarkCount;
 use crate::passes::concepts::reachability::interface::ReachabilityServicePort;
 use crate::passes::concepts::reachability::types::{JoinTestPolicy, ProbePatch};
 use instrumentation::{Instruments, MeasurementCount};

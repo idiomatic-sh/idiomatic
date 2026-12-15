@@ -1,6 +1,7 @@
 //! Expansion service: lowers a pack's rules and fragments into numbered, hash-consed steps.
 use crate::arguments::types::{ArgKey, ArgKeyRef, LoweredArg, LoweredArgValue, OperatorSpelling};
 use crate::deduplication::interface::DeduplicationServicePort;
+use crate::expansion::concepts::fragment_statements::interface::FragmentStatementsServicePort;
 use crate::expansion::concepts::join::interface::JoinServicePort;
 use crate::expansion::concepts::pack::interface::PackServicePort;
 use crate::expansion::concepts::pack::service as pack;
@@ -13,8 +14,6 @@ use crate::expansion::concepts::state::types::{
     FragmentAlias, FragmentInstance, ModuleId, ModuleRef, ObservationVisibility, PackExpander,
     ProgramScope, RelationKeyRef, RelationLen, RollbackMark, StepBinding, StepLen, UnboundStepKind,
 };
-use crate::expansion::concepts::statements::interface::StatementsServicePort;
-use crate::expansion::concepts::statements::service as statements;
 use crate::expansion::constants::{ARG_FROM, ARG_LEFT, ARG_RIGHT, RELATION_ARGUMENTS};
 use crate::expansion::interface::{ExpandRequest, ExpansionParts, ExpansionServicePort};
 use crate::expansion::types::{ExpandedFailure, ExpandedPack, Steps};
@@ -150,7 +149,7 @@ impl<R, U, F, J, T, S, O, A, B, I> ExpansionService<R, U, F, J, T, S, O, A, B, I
 where
     R: RelationsServicePort,
     U: PackServicePort,
-    F: StatementsServicePort,
+    F: FragmentStatementsServicePort,
     J: JoinServicePort,
     T: SelectConditionsServicePort,
     S: StateServicePort,
@@ -539,7 +538,10 @@ where
     ) -> Result<StepNumber, ExpandedFailure> {
         let operator = OperatorSpelling(ryo_ql_syntax::operation_name_text(&call.name).into());
         if let Some(&fragment_id) = scope.imports.get(&FragmentAlias(operator.0)) {
-            let program = statements::lookup_fragment(expander.fragments, fragment_id)?;
+            let program = self
+                .parts
+                .fragments
+                .lookup_fragment(expander.fragments, fragment_id)?;
             let invocation = FragmentCall {
                 name: fragment_id,
                 fragment: program,
@@ -606,7 +608,9 @@ where
             expander,
             scope,
             context,
-            statements::require_named_arg(arguments, ArgKeyRef(ARG_LEFT))?,
+            self.parts
+                .fragments
+                .require_named_arg(arguments, ArgKeyRef(ARG_LEFT))?,
             origin,
             span,
         )?;
@@ -614,7 +618,9 @@ where
             expander,
             scope,
             context,
-            statements::require_named_arg(arguments, ArgKeyRef(ARG_RIGHT))?,
+            self.parts
+                .fragments
+                .require_named_arg(arguments, ArgKeyRef(ARG_RIGHT))?,
             origin,
             span,
         )?;
@@ -638,7 +644,10 @@ where
         let mut inputs = Vec::with_capacity(fragment.inputs.len());
         for input in &fragment.inputs {
             let input_name = ArgKeyRef(ryo_ql_syntax::written_name_text(&input.name).into());
-            let arg = statements::require_named_arg(invocation.arguments, input_name)?;
+            let arg = self
+                .parts
+                .fragments
+                .require_named_arg(invocation.arguments, input_name)?;
             inputs.push(self.lower_relation_arg(
                 expander,
                 caller,
@@ -689,7 +698,7 @@ impl<R, U, F, J, T, S, O, A, B, I> ExpansionServicePort
 where
     R: RelationsServicePort,
     U: PackServicePort,
-    F: StatementsServicePort,
+    F: FragmentStatementsServicePort,
     J: JoinServicePort,
     T: SelectConditionsServicePort,
     S: StateServicePort,

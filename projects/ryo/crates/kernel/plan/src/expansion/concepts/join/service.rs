@@ -1,9 +1,9 @@
 //! Pure construction of two-source `Select` calls from `join(...)` sugar arguments.
 use super::interface::JoinServicePort;
 use crate::arguments::types::{ArgKeyRef, OperatorSpelling};
+use crate::expansion::concepts::fragment_statements::interface::FragmentStatementsServicePort;
 use crate::expansion::concepts::select_conditions::interface::SelectConditionsServicePort;
 use crate::expansion::concepts::state::types::{AliasText, ColumnText, ProgramScope};
-use crate::expansion::concepts::statements::service as statements;
 use crate::expansion::constants::{
     ARG_LEFT, ARG_LEFT_ON, ARG_OUTPUT, ARG_RIGHT, ARG_RIGHT_ON, JOIN_LEFT_ALIAS, JOIN_RIGHT_ALIAS,
 };
@@ -20,19 +20,24 @@ use ryo_table::table::types::ColumnName;
 
 /// Translate named join arguments into two-source select expressions.
 #[derive(Debug)]
-pub(super) struct JoinService<I, C> {
+pub(super) struct JoinService<I, C, F> {
     /// Shared with the expansion service.
     instruments: I,
     /// Resolve constants with the same parameter policy as selects.
     conditions: C,
+    /// Resolve the required named arguments with the expansion policy.
+    fragments: F,
 }
 
-impl<I: Instruments, C: SelectConditionsServicePort> JoinService<I, C> {
+impl<I: Instruments, C: SelectConditionsServicePort, F: FragmentStatementsServicePort>
+    JoinService<I, C, F>
+{
     /// Bind this operation to the selected instruments.
-    pub(super) const fn new(instruments: I, conditions: C) -> Self {
+    pub(super) const fn new(instruments: I, conditions: C, fragments: F) -> Self {
         Self {
             instruments,
             conditions,
+            fragments,
         }
     }
 }
@@ -131,7 +136,9 @@ fn constant_string_list(constant: &PlanConstant) -> Option<Vec<ColumnText<'_>>> 
         .collect()
 }
 
-impl<I: Instruments, C: SelectConditionsServicePort> JoinServicePort for JoinService<I, C> {
+impl<I: Instruments, C: SelectConditionsServicePort, F: FragmentStatementsServicePort>
+    JoinServicePort for JoinService<I, C, F>
+{
     fn lower_join_select(
         &self,
         join_word: OperatorSpelling<'_>,
@@ -145,21 +152,24 @@ impl<I: Instruments, C: SelectConditionsServicePort> JoinServicePort for JoinSer
             let left_on = self
                 .conditions
                 .lower_constant(
-                    statements::require_named_arg(arguments, ArgKeyRef(ARG_LEFT_ON))?,
+                    self.fragments
+                        .require_named_arg(arguments, ArgKeyRef(ARG_LEFT_ON))?,
                     &scope.parameters,
                 )
                 .map_err(ExpandedFailure::Lowering)?;
             let right_on = self
                 .conditions
                 .lower_constant(
-                    statements::require_named_arg(arguments, ArgKeyRef(ARG_RIGHT_ON))?,
+                    self.fragments
+                        .require_named_arg(arguments, ArgKeyRef(ARG_RIGHT_ON))?,
                     &scope.parameters,
                 )
                 .map_err(ExpandedFailure::Lowering)?;
             let output = self
                 .conditions
                 .lower_constant(
-                    statements::require_named_arg(arguments, ArgKeyRef(ARG_OUTPUT))?,
+                    self.fragments
+                        .require_named_arg(arguments, ArgKeyRef(ARG_OUTPUT))?,
                     &scope.parameters,
                 )
                 .map_err(ExpandedFailure::Lowering)?;

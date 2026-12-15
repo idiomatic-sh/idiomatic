@@ -1,12 +1,12 @@
 //! Unit tests for statement and memoized fragment lowering.
-use super::interface::StatementsServicePort;
+use super::interface::FragmentStatementsServicePort;
+use crate::arguments::types::ArgKeyRef;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::concepts::select_conditions;
 use crate::expansion::concepts::state::types::ModuleRef;
 use crate::expansion::concepts::state::types::{
     FragmentInstance, ModuleId, ProgramScope, StepBinding,
 };
-use crate::expansion::concepts::statements::service as statements;
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service::calls;
 use crate::expansion::types::ExpandedFailure;
@@ -18,6 +18,7 @@ use instrumentation::Off;
 use ryo_operators::{OperatorCatalogService, OperatorItems};
 use ryo_operators::{ParameterName, PlanConstant, StepNumber};
 use ryo_relations::CatalogService;
+use ryo_ryoql::ArgumentValue;
 use ryo_ryoql::{Expression, RuleProgram};
 
 #[test]
@@ -33,8 +34,9 @@ fn lowering_inlines_and_memoizes_imported_fragment_calls() {
                 let both = union(left=a, right=b);\n\
                 emit both subject \"file\" key(\"span\");";
     let fragments = lower_fixture::parse_modules(&[("frag", fragment)]);
-    let _found =
-        statements::lookup_fragment(fragments.as_ref(), ModuleRef("frag")).expect("frag present");
+    let _found = super::factory::new(Off, select_conditions::factory::new(Off))
+        .lookup_fragment(fragments.as_ref(), ModuleRef("frag"))
+        .expect("frag present");
 
     let pack = PackPrograms {
         rules: vec![pack_rule(0, "r0", rule)],
@@ -68,13 +70,49 @@ fn fragment_scope_distinguishes_missing_and_unbound_arguments() {
         select_conditions::factory::new(Off),
     ));
 }
-fn check(service: &impl StatementsServicePort) {
+fn check(service: &impl FragmentStatementsServicePort) {
     let modules = lower_fixture::parse_modules(&[(
         "frag",
         "input src: relation<id: node, file: file, span: span>; param wanted: string; output relation<id: node, file: file, span: span>; let kept = select id, file, span from src; return kept;",
     )]);
-    let fragment =
-        statements::lookup_fragment(modules.as_ref(), ModuleRef("frag")).expect("fragment");
+    let fragment = modules.as_ref().values().next().expect("fragment");
+    assert_eq!(
+        service.lookup_fragment(modules.as_ref(), ModuleRef("frag")),
+        Ok(fragment)
+    );
+    assert_eq!(
+        service.lookup_fragment(modules.as_ref(), ModuleRef("lib/frag")),
+        Ok(fragment)
+    );
+    let unknown = ExpandedFailure::Lowering(PlanLoweringError::UnknownFragment(WrittenText::from(
+        String::from("missing"),
+    )));
+    assert_eq!(
+        service.lookup_fragment(modules.as_ref(), ModuleRef("missing")),
+        Err(unknown)
+    );
+    let pair = lower_fixture::single_pack(
+        "named",
+        "let j = f(wanted=[]); emit j subject file key(span);",
+    );
+    let RuleProgram::Parsed(program) = &pair.rules[0].program else {
+        panic!("expected named call")
+    };
+    let Expression::Call(named) = &program.as_ref().steps[0].expression else {
+        panic!("named call")
+    };
+    let value = ArgumentValue::List(Vec::new());
+    assert_eq!(
+        service.require_named_arg(&named.arguments, ArgKeyRef("wanted")),
+        Ok(&value)
+    );
+    let missing = ExpandedFailure::Lowering(PlanLoweringError::NotGiven(WrittenText::from(
+        String::from("other"),
+    )));
+    assert_eq!(
+        service.require_named_arg(&named.arguments, ArgKeyRef("other")),
+        Err(missing)
+    );
     let instance = FragmentInstance {
         fragment: ModuleId(String::from("frag")),
         inputs: vec![StepNumber::from(2_usize)],

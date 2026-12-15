@@ -5,9 +5,9 @@ use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service as expansion;
 use crate::lower_fixture;
 use crate::passes::concepts::axis_marks::types::ColumnUse;
-use crate::passes::concepts::expressions::types::{ColumnTarget, MarkCount};
+use crate::passes::concepts::plan_expressions::types::{ColumnTarget, MarkCount};
 use crate::passes::concepts::reachability::types::Worked;
-use crate::passes::concepts::{expressions, reachability};
+use crate::passes::concepts::{plan_expressions, reachability};
 use instrumentation::Off;
 use ryo_operators::{ExistsMark, OperatorCall, OperatorCatalogService, OperatorItems, StepNumber};
 use ryo_relations::CatalogService;
@@ -15,7 +15,7 @@ use ryo_relations::CatalogService;
 #[test]
 fn mark_axes_marks_ancestor_axis_when_related_is_unused() {
     let log = TestEventLog::default();
-    let expressions = expressions::factory::new(log.clone());
+    let expressions = plan_expressions::factory::new(log.clone());
     let analysis = reachability::factory::new(log.clone(), expressions.clone());
     check(
         &super::factory::new(log.clone(), expressions, analysis),

@@ -4,7 +4,7 @@ use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service as expansion;
 use crate::lower_fixture;
-use crate::passes::concepts::expressions;
+use crate::passes::concepts::plan_expressions;
 use crate::passes::concepts::reachability::types::{
     JoinTestPolicy, KeptSource, MultiplicityView, ProbePatch, RowBehavior, Worked,
 };
@@ -18,7 +18,7 @@ use ryo_relations::CatalogService;
 fn kept_source_and_multiplicity_view_identify_semijoin_candidates() {
     let log = TestEventLog::default();
     check(
-        &super::factory::new(log.clone(), expressions::factory::new(log.clone())),
+        &super::factory::new(log.clone(), plan_expressions::factory::new(log.clone())),
         &log,
     );
 }

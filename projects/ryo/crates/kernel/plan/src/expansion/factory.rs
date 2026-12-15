@@ -2,12 +2,12 @@
 use super::interface::{ExpansionParts, ExpansionServicePort};
 use super::service::ExpansionService;
 use crate::deduplication::interface::DeduplicationServicePort;
+use crate::expansion::concepts::fragment_statements::interface::FragmentStatementsServicePort;
 use crate::expansion::concepts::join::interface::JoinServicePort;
 use crate::expansion::concepts::pack::interface::PackServicePort;
 use crate::expansion::concepts::relations::interface::RelationsServicePort;
 use crate::expansion::concepts::select_conditions::interface::SelectConditionsServicePort;
 use crate::expansion::concepts::state::interface::StateServicePort;
-use crate::expansion::concepts::statements::interface::StatementsServicePort;
 use crate::operators::interface::OperatorsServicePort;
 use instrumentation::Instruments;
 use ryo_operators::OperatorCatalog;
@@ -23,7 +23,7 @@ pub(crate) fn new<R, U, F, J, T, S>(
 where
     R: RelationsServicePort,
     U: PackServicePort,
-    F: StatementsServicePort,
+    F: FragmentStatementsServicePort,
     J: JoinServicePort,
     T: SelectConditionsServicePort,
     S: StateServicePort,

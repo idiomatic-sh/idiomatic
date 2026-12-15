@@ -1,15 +1,16 @@
 //! Expression and column-mention walks shared across marking passes.
-use super::interface::ExpressionsServicePort;
+use super::interface::PlanExpressionsServicePort;
 use crate::expansion::constants::{
     DIR_ANCESTOR, DIR_CHILD, DIR_DEEP, DIR_DESCENDANT, DIR_NEAREST_ANCESTOR, DIR_NEXT_SIBLING,
     DIR_PARENT, DIR_PREVIOUS_SIBLING,
 };
 use crate::expansion::service as expansion;
 use crate::expansion::types::Steps;
-use crate::passes::concepts::expressions::types::{
+use crate::passes::concepts::plan_expressions::types::{
     ColumnTarget, MarkCount, Mention, PushdownPatch, PushdownTotality, ReadAlias,
 };
 use crate::passes::constants::LEGACY_COL_TAG;
+use crate::passes::constants::POINT_MARK_PUSHDOWNS;
 use hashbrown::HashSet;
 use instrumentation::Instruments;
 use ryo_operators::operator_catalog::service as operator_catalog;
@@ -200,12 +201,12 @@ fn constant_mentions(constant: &PlanConstant, column: ColumnTarget<'_>) -> Menti
 }
 /// Inspect expression reads and push total predicates across joins.
 #[derive(Clone, Debug)]
-pub(super) struct ExpressionsService<I> {
+pub(super) struct PlanExpressionsService<I> {
     /// The selected recorder.
     instruments: I,
 }
 
-impl<I: Instruments> ExpressionsService<I> {
+impl<I: Instruments> PlanExpressionsService<I> {
     /// Bind the selected instruments and collaborators once for all packs.
     pub(super) fn new(instruments: I) -> Self {
         Self { instruments }
@@ -271,7 +272,7 @@ impl<I: Instruments> ExpressionsService<I> {
     }
 }
 
-impl<I: Instruments> ExpressionsServicePort for ExpressionsService<I> {
+impl<I: Instruments> PlanExpressionsServicePort for PlanExpressionsService<I> {
     /// Return the recorded input step ordinals referenced by `step` inside `steps`.
     fn step_inputs(&self, steps: &Steps, step: StepNumber) -> StepInputs {
         StepInputs(
@@ -414,7 +415,7 @@ impl<I: Instruments> ExpressionsServicePort for ExpressionsService<I> {
     }
     /// Push a total scalar predicate from a sole consumer select into an inner equijoin.
     fn mark_pushdowns(&self, steps: &mut Steps) -> MarkCount {
-        let point = concat!(module_path!(), stringify!(::mark_pushdowns)).into();
+        let point = POINT_MARK_PUSHDOWNS.into();
         self.instruments.measure(point, || {
             let all_calls = expansion::calls(steps);
             let patches: Vec<PushdownPatch> = (0..all_calls.len())

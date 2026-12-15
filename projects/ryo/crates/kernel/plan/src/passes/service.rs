@@ -3,8 +3,8 @@ use super::interface::PassesServicePort;
 use crate::expansion::types::Steps;
 use crate::lower::constants::PlanPoint;
 use crate::passes::concepts::axis_marks::interface::AxisMarksServicePort;
-use crate::passes::concepts::expressions::interface::ExpressionsServicePort;
-use crate::passes::concepts::expressions::types::MarkCount;
+use crate::passes::concepts::plan_expressions::interface::PlanExpressionsServicePort;
+use crate::passes::concepts::plan_expressions::types::MarkCount;
 use crate::passes::concepts::select_marks::interface::SelectMarksServicePort;
 use instrumentation::Instruments;
 /// Mark one expanded pack for execution.
@@ -20,8 +20,12 @@ pub(super) struct PassesService<I, E, A, S> {
     selects: S,
 }
 
-impl<I: Instruments, E: ExpressionsServicePort, A: AxisMarksServicePort, S: SelectMarksServicePort>
-    PassesService<I, E, A, S>
+impl<
+    I: Instruments,
+    E: PlanExpressionsServicePort,
+    A: AxisMarksServicePort,
+    S: SelectMarksServicePort,
+> PassesService<I, E, A, S>
 {
     /// Bind the selected instruments and collaborators once for all packs.
     pub(super) fn new(instruments: I, expressions: E, axes: A, selects: S) -> Self {
@@ -34,8 +38,12 @@ impl<I: Instruments, E: ExpressionsServicePort, A: AxisMarksServicePort, S: Sele
     }
 }
 
-impl<I: Instruments, E: ExpressionsServicePort, A: AxisMarksServicePort, S: SelectMarksServicePort>
-    PassesServicePort for PassesService<I, E, A, S>
+impl<
+    I: Instruments,
+    E: PlanExpressionsServicePort,
+    A: AxisMarksServicePort,
+    S: SelectMarksServicePort,
+> PassesServicePort for PassesService<I, E, A, S>
 {
     /// Apply the ordered passes to one pack of expanded steps.
     fn mark(&self, steps: &mut Steps) {

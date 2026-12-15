@@ -1,6 +1,6 @@
 //! Flatten nested unions and mark semijoins and counted selects.
 use crate::expansion::types::Steps;
-use crate::passes::concepts::expressions::types::MarkCount;
+use crate::passes::concepts::plan_expressions::types::MarkCount;
 /// Flatten nested unions and mark semijoins and counted selects.
 pub(crate) trait SelectMarksServicePort: Send + Sync {
     /// Flatten associative single-consumer `Union` chains into N-ary unions and deduplicate inputs.

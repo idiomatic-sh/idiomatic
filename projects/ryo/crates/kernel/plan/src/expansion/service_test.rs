@@ -1,5 +1,5 @@
 //! Unit tests for expansion: operator vocabulary coverage and constant `rows` parameters.
-use super::concepts::{join, pack, relations, select_conditions, state, statements};
+use super::concepts::{fragment_statements, join, pack, relations, select_conditions, state};
 use super::interface::ExpansionParts;
 use crate::arguments::interface::ArgumentsServicePort;
 use crate::arguments::types::{ArgKeyRef, GivenArgPresence, GivenArgs};
@@ -630,11 +630,12 @@ fn expansion_separates_planned_rules_from_refused_ones() {
     let calls = lower_fixture::operator_calls(arguments.clone(), Off);
     let operators = OperatorCatalogService::new(OperatorItems::all(), Off);
     let conditions = select_conditions::factory::new(Off);
+    let fragments = fragment_statements::factory::new(Off, conditions.clone());
     let parts = ExpansionParts {
         relations: relations::factory::new(CatalogService, Off),
         outputs: pack::factory::new(Off),
-        fragments: statements::factory::new(Off, conditions.clone()),
-        joins: join::factory::new(Off, conditions.clone()),
+        fragments: fragments.clone(),
+        joins: join::factory::new(Off, conditions.clone(), fragments),
         conditions,
         scopes: state::factory::new(Off),
     };

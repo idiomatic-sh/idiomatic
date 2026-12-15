@@ -5,7 +5,7 @@ use hashbrown::HashSet;
 use ryo_operators::{OperatorCall, PlanExpression, StepInputs, StepNumber};
 use ryo_tree::tree_read::types::Presence;
 /// Inspect expression reads and push total predicates across joins.
-pub(crate) trait ExpressionsServicePort: Send + Sync {
+pub(crate) trait PlanExpressionsServicePort: Send + Sync {
     /// Return the recorded input step ordinals referenced by `step` inside `steps`.
     fn step_inputs(&self, steps: &Steps, step: StepNumber) -> StepInputs;
     /// Collect the distinct aliases read by `expr`.

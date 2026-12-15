@@ -6,9 +6,9 @@ use crate::expansion::service::emitted;
 use crate::expansion::types::Steps;
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::{LowerRequest, PackPrograms, RuleEmit, RuleRole};
-use crate::passes::concepts::expressions::types::MarkCount;
+use crate::passes::concepts::plan_expressions::types::MarkCount;
 use crate::passes::concepts::select_marks::interface::SelectMarksServicePort;
-use crate::passes::concepts::{axis_marks, expressions, reachability};
+use crate::passes::concepts::{axis_marks, plan_expressions, reachability};
 use crate::passes::interface::PassesServicePort;
 use crate::{cases, lower_fixture};
 use instrumentation::Off;
@@ -275,7 +275,7 @@ impl SelectMarksServicePort for InspectSelects<'_> {
 
 #[test]
 fn injected_select_policy_sees_each_phase_in_order() {
-    let expressions = expressions::factory::new(Off);
+    let expressions = plan_expressions::factory::new(Off);
     let analysis = reachability::factory::new(Off, expressions.clone());
     let axes = axis_marks::factory::new(Off, expressions.clone(), analysis);
     let trace = SelectTrace::default();

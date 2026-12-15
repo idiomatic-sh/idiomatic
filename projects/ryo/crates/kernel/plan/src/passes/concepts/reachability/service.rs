@@ -2,8 +2,8 @@
 use super::interface::ReachabilityServicePort;
 use crate::expansion::service as expansion;
 use crate::expansion::types::Steps;
-use crate::passes::concepts::expressions::interface::ExpressionsServicePort;
-use crate::passes::concepts::expressions::types::ReadAlias;
+use crate::passes::concepts::plan_expressions::interface::PlanExpressionsServicePort;
+use crate::passes::concepts::plan_expressions::types::ReadAlias;
 use crate::passes::concepts::reachability::types::{
     Distinctness, InputRole, JoinTestPolicy, KeptSource, MultiplicityView, ProbePatch, RowBehavior,
     Worked,
@@ -130,7 +130,7 @@ pub(super) struct ReachabilityService<I, E> {
     expressions: E,
 }
 
-impl<I: Instruments, E: ExpressionsServicePort> ReachabilityService<I, E> {
+impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityService<I, E> {
     /// Bind the selected instruments and collaborators once for all packs.
     pub(super) fn new(instruments: I, expressions: E) -> Self {
         Self {
@@ -140,7 +140,7 @@ impl<I: Instruments, E: ExpressionsServicePort> ReachabilityService<I, E> {
     }
 }
 
-impl<I: Instruments, E: ExpressionsServicePort> ReachabilityServicePort
+impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityServicePort
     for ReachabilityService<I, E>
 {
     /// Return the probed (non-kept) source ordinal of a two-source select.

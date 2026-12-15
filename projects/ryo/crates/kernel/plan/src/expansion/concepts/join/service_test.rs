@@ -2,8 +2,8 @@
 use super::interface::JoinServicePort;
 use crate::arguments::types::OperatorSpelling;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
-use crate::expansion::concepts::select_conditions;
 use crate::expansion::concepts::state::types::ProgramScope;
+use crate::expansion::concepts::{fragment_statements, select_conditions};
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service::calls;
 use crate::expansion::types::ExpandedFailure;
@@ -29,7 +29,12 @@ fn lower_join_call_lowers_two_relation_inputs_into_select() {
         panic!("expected join call");
     };
     let log = TestEventLog::default();
-    let owner = super::factory::new(log.clone(), select_conditions::factory::new(log.clone()));
+    let conditions = select_conditions::factory::new(log.clone());
+    let owner = super::factory::new(
+        log.clone(),
+        conditions.clone(),
+        fragment_statements::factory::new(log.clone(), conditions),
+    );
     let point = "ryo_plan::expansion::concepts::join::service::lower_join_select";
     assert_eq!(count_enters(&log.events(), point), 0);
     let direct = owner
@@ -76,7 +81,12 @@ fn join_refuses_missing_keys_and_unequal_key_counts() {
         panic!("expected join call")
     };
     let log = TestEventLog::default();
-    let owner = super::factory::new(log.clone(), select_conditions::factory::new(log.clone()));
+    let conditions = select_conditions::factory::new(log.clone());
+    let owner = super::factory::new(
+        log.clone(),
+        conditions.clone(),
+        fragment_statements::factory::new(log.clone(), conditions),
+    );
     let lower = |args: &[Argument]| {
         owner.lower_join_select(
             OperatorSpelling("join"),
@@ -99,9 +109,11 @@ fn join_refuses_missing_keys_and_unequal_key_counts() {
 
 #[test]
 fn unkeyed_join_keeps_the_requested_source_and_requires_key_lists() {
+    let conditions = select_conditions::factory::new(Off);
     check(&super::factory::new(
         Off,
-        select_conditions::factory::new(Off),
+        conditions.clone(),
+        fragment_statements::factory::new(Off, conditions),
     ));
 }
 fn check(service: &impl JoinServicePort) {
