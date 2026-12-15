@@ -327,8 +327,9 @@ def test_grouped_crates_discover_siblings_and_retain_historical_contracts(tmp_pa
     group = tmp_path / "tastemaker/specs/group/0.1.0/spec.toml"
     group.parent.mkdir(parents=True)
     group.write_text("""
+variables.members = "{name}"
 specs = [
-    { spec = "idiomatic.ryo/demo-crate@1.2.3", include = ["{name}"], exclude = ["storage"] },
+    { spec = "idiomatic.ryo/demo-crate@1.2.3", include = [{ variable = "members" }], exclude = ["storage"] },
     { spec = "idiomatic.ryo/demo-crate@1.2.3", alias = "api", include = ["storage/interface"] },
     { spec = "idiomatic.ryo/demo-crate@1.2.3", alias = "drivers", include = ["storage/adapters/{driver}"] },
 ]
@@ -476,11 +477,31 @@ def test_nested_base_policy_survives_edits(tmp_path, replacement, message):
         placements(root, [directory], [NESTED], previous, renamed)
 
 
+@pytest.mark.parametrize(
+    "definition, selectors, error",
+    [
+        ("", '[{ variable = "declarations" }]', ValueError),
+        ("variables.declarations = [1]", '[{ variable = "declarations" }]', TypeError),
+        ("", '{ variable = "declarations" }', TypeError),
+        ("", '[{ variable = "declarations", part = "more" }]', TypeError),
+    ],
+)
+def test_invalid_selector_variables_fail_closed(tmp_path, definition, selectors, error):
+    write_nested_role(
+        tmp_path,
+        definition + BINDING.replace("params =", f"exclude = {selectors}\nparams ="),
+    )
+    with pytest.raises(error, match="declarations"):
+        placements(tmp_path, [], [NESTED])
+
+
 def test_exclusions_are_relative_to_each_placement(tmp_path):
     write_nested_role(
         tmp_path,
-        BINDING.replace(
-            "params =", 'exclude = ["src/catalog/collections/schema"]\nparams ='
+        'variables.declarations = ["src/catalog/collections/schema", "src/run/collections/labels"]'
+        + BINDING.replace(
+            "params =",
+            'exclude = [{ variable = "declarations" }, "src/run/collections/terms"]\nparams =',
         ),
     )
     spec = dict(
@@ -492,6 +513,8 @@ def test_exclusions_are_relative_to_each_placement(tmp_path):
     (tmp_path / "crates/table/src/catalog/collections/index/one").mkdir(parents=True)
     crate = tmp_path / "crates/table/interface"
     (crate / "src/catalog/collections/schema/one").mkdir(parents=True)
+    (crate / "src/run/collections/labels/one").mkdir(parents=True)
+    (crate / "src/run/collections/terms/one").mkdir(parents=True)
     collection = crate / "src/run/collections/schema"
     (collection / "one").mkdir(parents=True)
     (collection / "one/item.rs").touch()

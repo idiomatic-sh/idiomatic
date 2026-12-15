@@ -5,6 +5,28 @@ from pathlib import Path
 import tomllib
 
 
+def directory_patterns(selectors, variables):
+    """Splice spec-local selector variables into path lists before placement."""
+    if not isinstance(selectors, list):
+        raise TypeError(f"expected a list of directory selectors, got {selectors!r}")
+    for selector in selectors:
+        if isinstance(selector, str):
+            yield selector
+            continue
+        if not isinstance(selector, dict) or set(selector) != {"variable"}:
+            raise TypeError(f"expected a directory selector, got {selector!r}")
+        name = selector["variable"]
+        if not isinstance(name, str) or name not in variables:
+            raise ValueError(f"undefined selector variable {name!r}")
+        value = variables[name]
+        for pattern in value if isinstance(value, list) else [value]:
+            if not isinstance(pattern, str):
+                raise TypeError(
+                    f"expected a directory selector in {name!r}, got {pattern!r}"
+                )
+            yield pattern
+
+
 def child_specs(reference, read):
     """Follow the reference's own version before consulting the product lock."""
     name, _, version = reference.removeprefix("idiomatic.ryo/").partition("@")
@@ -17,7 +39,14 @@ def child_specs(reference, read):
     if not isinstance(version, str):
         raise TypeError(f"ambiguous crate spec version for {name}")
     path = Path("tastemaker/specs") / name / version / "spec.toml"
-    return tomllib.loads(read(path)).get("specs", [])
+    definition = tomllib.loads(read(path))
+    variables = definition.get("variables", {})
+    entries = definition.get("specs", [])
+    for entry in entries:
+        for key in ("include", "exclude"):
+            if key in entry:
+                entry[key] = list(directory_patterns(entry[key], variables))
+    return entries
 
 
 def crate_roles(specs, read):
