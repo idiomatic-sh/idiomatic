@@ -3,7 +3,7 @@ use crate::run::types::WorkerStorage;
 use crate::steps::types::PlanNodeId;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// Bookkeeping available to the evaluator and the driver without granting raw slot access.
+/// Bookkeeping available to the evaluator, kernels and driver without granting raw slot access.
 pub(crate) trait FrameAccountingServicePort: Tables + Sized {
     /// Count a completed or gated-empty evaluation, recording the node only on its first run.
     fn count_run(

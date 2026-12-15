@@ -23,13 +23,25 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 #[derive(Clone, Debug)]
 pub(super) struct KernelPrepareService<K, X, I> {
     /// Handles all operators except the selected name.
-    pub(super) primary: K,
+    primary: K,
     /// Identity shared by preparation and execution.
-    pub(super) name: OperatorName,
+    name: OperatorName,
     /// Handles the selected operation.
-    pub(super) replacement: X,
+    replacement: X,
     /// Record the selected branch on the composing worker.
-    pub(super) kit: I,
+    kit: I,
+}
+
+impl<K, X, I: Instruments> KernelPrepareService<K, X, I> {
+    /// Retain the same caller-selected kernel sets for both preparation and execution.
+    pub(super) const fn new(primary: K, name: OperatorName, replacement: X, kit: I) -> Self {
+        Self {
+            primary,
+            name,
+            replacement,
+            kit,
+        }
+    }
 }
 
 impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>

@@ -123,11 +123,18 @@ impl<'loan, S: Tables> WorkerWriteServicePort for &'loan mut S {
     }
 }
 
-impl<T> From<T> for FrameLoan<T> {
-    fn from(value: T) -> Self {
-        Self(value)
+impl<'a, S: Tables> From<&'a FileBuffers<S>> for FrameLoan<&'a FileBuffers<S>> {
+    fn from(frame: &'a FileBuffers<S>) -> Self {
+        Self(frame)
     }
 }
+
+impl<'a, S: Tables> From<&'a mut FileBuffers<S>> for FrameLoan<&'a mut FileBuffers<S>> {
+    fn from(frame: &'a mut FileBuffers<S>) -> Self {
+        Self(frame)
+    }
+}
+
 impl<S: Tables, F> WorkerFrameServicePort<S> for F
 where
     for<'a> FrameLoan<&'a FileBuffers<S>>: From<&'a F>,

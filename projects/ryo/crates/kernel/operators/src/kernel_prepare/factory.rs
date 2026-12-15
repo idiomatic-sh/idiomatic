@@ -22,12 +22,7 @@ where
     K: KernelsServicePort<S>,
     X: KernelsServicePort<S, Selection = K::Selection>,
 {
-    KernelPrepareService {
-        primary,
-        name,
-        replacement,
-        kit,
-    }
+    KernelPrepareService::new(primary, name, replacement, kit)
 }
 
 impl<S: WorkerTablesServicePort, K: KernelsServicePort<S>, X: KernelsServicePort<S>, I: Instruments>
