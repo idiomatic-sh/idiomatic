@@ -298,7 +298,12 @@ impl<
             bytes.extend_from_slice(raw_bytes);
             let end = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
             ends.push(SlotEndOffset(end));
-            if self.find(words, spelling) != TextLookup::Found(id) {
+            // Checking each slot is part of serialization. Only an explicit lookup
+            // enters the public find operation, just as for an intern probe.
+            let membership =
+                self.lookup
+                    .probe(words.into(), spelling, SpellingHash::from(spelling));
+            if membership != TextLookup::Found(id) {
                 reserved.push(id);
             }
         }

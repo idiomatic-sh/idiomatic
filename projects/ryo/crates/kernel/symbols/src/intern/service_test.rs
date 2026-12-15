@@ -675,15 +675,30 @@ fn seeded_worker_uses_the_same_recorder_and_owns_its_suffix() {
             .expect("worker")
     });
     assert_eq!(symbols.find(&seed, appended), TextLookup::Missing);
-    let frozen = symbols.snapshot_frozen(&seed);
-    assert_eq!(frozen.reserved.len(), 0);
     let snapshot = recorder.snapshot().expect("closed spans");
     let worker = &snapshot.threads[&worker_id].points;
     assert_eq!(worker["symbols.intern"].calls, 1);
     assert_eq!(worker["symbols.find"].calls, 2);
     let owner = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(owner["symbols.intern"].calls, 1);
-    assert!(!owner.contains_key("symbols.find"));
+    assert_eq!(owner["symbols.find"].calls, 1);
+}
+
+#[test]
+fn snapshot_membership_checks_do_not_duplicate_explicit_lookup_measurements() {
+    let recorder = instrumentation::recording::Recorder::default();
+    let symbols = crate::factory::new(recorder.clone());
+    let mut layer = symbols.layer(&FrozenDictionary::default());
+    let word = TextBytes::from(b"ordinary".as_slice());
+    let ordinary = symbols.intern(&mut layer, word);
+    let reserved = symbols.reserve(&mut layer, word);
+    let frozen = symbols.freeze(layer);
+    assert_eq!(symbols.find(&frozen, word), TextLookup::Found(ordinary));
+    let snapshot = symbols.snapshot_frozen(&frozen);
+    assert_eq!(snapshot.reserved, vec![reserved]);
+    let recording = recorder.snapshot().expect("closed spans");
+    let points = &recording.threads[&std::thread::current().id()].points;
+    assert_eq!(points["symbols.find"].calls, 1);
 }
 
 /// Compare visible dictionary values, independent of buffer capacity or snapshot identity.
@@ -784,6 +799,7 @@ fn layers_retain_slots_and_validate_restored_snapshots() {
 struct RecheckingReader<L> {
     inner: L,
     probes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    snapshots: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl<L: LookupServicePort> LookupServicePort for RecheckingReader<L> {
@@ -817,9 +833,12 @@ impl<L: LookupServicePort> crate::probe::interface::ProbeServicePort for Recheck
         hash: crate::lookup::types::SpellingHash,
     ) -> TextLookup {
         assert_eq!(hash, crate::lookup::types::SpellingHash::from(text));
-        let _previous = self
-            .probes
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let counter = if words.next.is_some() {
+            &self.probes
+        } else {
+            &self.snapshots
+        };
+        let _previous = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.inner.find(words, text)
     }
 }
@@ -830,10 +849,13 @@ fn writer_uses_injected_probe_for_misses_and_hits() {
     let history = crate::history::factory::new(kit);
     let inner = crate::lookup::factory::new(kit, history.clone());
     let probes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::default());
+    let snapshots = std::sync::Arc::new(std::sync::atomic::AtomicUsize::default());
     let reader = RecheckingReader {
+        snapshots: std::sync::Arc::clone(&snapshots),
         inner,
         probes: std::sync::Arc::clone(&probes),
     };
     check(&super::factory::new(kit, history, reader));
     assert_eq!(probes.load(std::sync::atomic::Ordering::Relaxed), 3);
+    assert_eq!(snapshots.load(std::sync::atomic::Ordering::Relaxed), 3);
 }
