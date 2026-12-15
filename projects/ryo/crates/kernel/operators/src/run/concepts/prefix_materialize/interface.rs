@@ -8,6 +8,7 @@ use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::types::OpenFileBytes;
+use crate::run::types::WorkerStorage;
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable, PrefixPassInput, SourceSpelling};
 use crate::steps::types::PlanNodeId;
 use ryo_table::table::types::{CellWord, Position, RowCount};
@@ -16,17 +17,15 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Materialize and deduplicate tables directly from syntax matches.
 pub(crate) trait PrefixMaterializeServicePort {
     /// Evaluate a deferred `Pending*` tree-pattern matcher on first demand and return its updated state.
-    fn resolve_pending_state<S>(
+    fn resolve_pending_state<T, Prepared>(
         &self,
         matcher: PendingMatcher<'_>,
         extent: NativeExtent,
         state: MatcherFileState,
-        buffers: &mut FileBuffers<S>,
+        buffers: &mut WorkerStorage<T, Prepared>,
         inputs: &HitColumns<'_>,
         resources: &mut impl Resources,
-    ) -> Option<MatcherFileState>
-    where
-        S: Tables;
+    ) -> Option<MatcherFileState>;
     /// Deduplicate `raw_table` into `spec.node`'s output writer and release `raw_table`.
     fn deduplicate_table<S>(
         &self,

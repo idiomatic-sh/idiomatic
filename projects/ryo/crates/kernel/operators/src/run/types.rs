@@ -269,63 +269,63 @@ pub(crate) struct KnownStop {
 pub(crate) struct PreparedShapeId(pub usize);
 
 /// Retained execution state. Table and schema values belong to the worker's store.
-pub(crate) struct WorkerStorage<T, P> {
+pub struct WorkerStorage<T, P> {
     /// Published tables for the open file, indexed by physical [`FrameSlot`] when colored.
-    pub frame: Vec<FrameSlotEntry<T>>,
+    pub(crate) frame: Vec<FrameSlotEntry<T>>,
     /// Physical frame slots written during the current file for sparse O(touched) reset.
-    pub frame_dirty: Vec<FrameSlot>,
+    pub(crate) frame_dirty: Vec<FrameSlot>,
     /// Active frame slot coloring (shared `Arc<SlotColoring>` in canonical order, or `Identity`).
-    pub coloring: FrameColoring,
+    pub(crate) coloring: FrameColoring,
     /// Debug-only tracker catching any use-after-release of a statically released per-file node.
     #[cfg(debug_assertions)]
-    pub released_nodes: FxHashSet<PlanNodeId>,
+    pub(crate) released_nodes: FxHashSet<PlanNodeId>,
     /// Epoch-stamped row-free stop answers by plan node.
-    pub known: Vec<KnownStop>,
+    pub(crate) known: Vec<KnownStop>,
     /// Active epoch stamp for `known` (advanced in O(1) on file/seed resets).
-    pub known_epoch: StopEpoch,
+    pub(crate) known_epoch: StopEpoch,
     /// Bitmask of `RelationInput` ordinals (`< 64`) that filled with zero rows in this file.
-    pub empty_fills_mask: EmptyRelationMask,
+    pub(crate) empty_fills_mask: EmptyRelationMask,
     /// Generation bumped whenever a `RelationInput` ordinal `>= 64` fills with zero rows in this file.
-    pub empty_fills_overflow: OverflowEpoch,
+    pub(crate) empty_fills_overflow: OverflowEpoch,
     /// Relations populated for this file.
-    pub fills: FxHashSet<RelationInput>,
+    pub(crate) fills: FxHashSet<RelationInput>,
     /// Request-lifetime results kept across file transitions (sparse deterministic map).
-    pub constants: BTreeMap<PlanNodeId, NodeTable<TableHandle<T>>>,
+    pub(crate) constants: BTreeMap<PlanNodeId, NodeTable<TableHandle<T>>>,
     /// Nodes whose consumers require a full materialized result (sparse set).
-    pub protected: FxHashSet<PlanNodeId>,
+    pub(crate) protected: FxHashSet<PlanNodeId>,
     /// Observable node and kernel execution totals.
-    pub counts: RunCounts,
+    pub(crate) counts: RunCounts,
     /// Nodes counted as produced by this worker, across files.
-    pub made: Vec<Materialization>,
+    pub(crate) made: Vec<Materialization>,
     /// Worker-local forks of prepared matchers, retained between files.
-    pub steps: Vec<Option<Arc<PreparedStep>>>,
+    pub(crate) steps: Vec<Option<Arc<PreparedStep>>>,
     /// Lock-free 2-bit-per-`TextId` answer pages for worker-retained regex and glob matchers.
-    pub answers: AnswerBank,
+    pub(crate) answers: AnswerBank,
     /// Lazy byte offsets of physical line starts in this file.
-    pub lines: Vec<Count>,
+    pub(crate) lines: Vec<Count>,
     /// Reusable physical source bytes for native text extraction.
-    pub spelling: SourceSpelling,
+    pub(crate) spelling: SourceSpelling,
     /// Project compares its column keys against the original rows.
-    pub projected: DistinctRows,
+    pub(crate) projected: DistinctRows,
     /// Scratch row ordinals for indexed gathers.
-    pub numbers: Vec<RowNumber>,
+    pub(crate) numbers: Vec<RowNumber>,
     /// Reusable finite-lattice evaluation scratch.
-    pub worklist: WorkQueue,
+    pub(crate) worklist: WorkQueue,
     /// Reusable depth-first traversal scratch.
-    pub ordered_walk: Walk,
+    pub(crate) ordered_walk: Walk,
     /// Worker-local adjacency and reachability scratch.
-    pub graph: GraphScratch,
+    pub(crate) graph: GraphScratch,
     /// Deduplicated store-specific prepared writer schemas keyed by canonical `Shape`.
-    pub prepared_shapes: Vec<P>,
+    pub(crate) prepared_shapes: Vec<P>,
     /// Canonical column-list key to deduplicated `PreparedShapeId` index (~20-80 unique schemas per worker).
-    pub shape_index: FxHashMap<Box<[ShapeColumn]>, PreparedShapeId>,
+    pub(crate) shape_index: FxHashMap<Box<[ShapeColumn]>, PreparedShapeId>,
     /// Sparse mapping from prepared plan node to its deduplicated `PreparedShapeId`.
-    pub prepared: FxHashMap<PlanNodeId, PreparedShapeId>,
+    pub(crate) prepared: FxHashMap<PlanNodeId, PreparedShapeId>,
     /// Kernel-owned input materializations awaiting release when their readers leave scope.
-    pub temporaries: Vec<T>,
+    pub(crate) temporaries: Vec<T>,
     /// Lazily boxed worker-local scratch for fused single-pass syntax prefix execution.
     /// Remains `None` (8 bytes) on host buffers and non-syntax runs with zero prefix matchers.
-    pub prefix: Option<Box<PrefixScratch>>,
+    pub(crate) prefix: Option<Box<PrefixScratch>>,
 }
 
 /// Closed set of measurement points emitted by the operators crate.

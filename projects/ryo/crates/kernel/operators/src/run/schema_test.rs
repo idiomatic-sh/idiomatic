@@ -14,7 +14,10 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
     let driver = super::concepts::evaluate::factory::new(kit.clone());
     let node = 4.into();
     let constant = TestTable::from_rows(&test_dispatch::numeric_shape(1), &[&[7]]);
-    assert!(matches!(inputs::stored(&worker, node), NodeTable::Absent));
+    assert!(matches!(
+        inputs::stored(&worker.scratch, node),
+        NodeTable::Absent
+    ));
     driver.install(
         &mut worker,
         node,
@@ -22,7 +25,10 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
         StepScope::CrossFile,
     );
     driver.install(&mut worker, node, NodeTable::Empty, StepScope::PerFile);
-    assert!(matches!(inputs::stored(&worker, node), NodeTable::Empty));
+    assert!(matches!(
+        inputs::stored(&worker.scratch, node),
+        NodeTable::Empty
+    ));
     driver.install(&mut worker, node, NodeTable::Empty, StepScope::PerFile);
     let snapshot = kit.snapshot().expect("both scopes closed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
@@ -31,10 +37,13 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
     assert_eq!(measured.outcomes["FirstWrite"], 2);
     assert_eq!(measured.outcomes["Overwritten"], 1);
     worker.ended();
-    let NodeTable::Materialized(restored) = inputs::stored(&worker, node) else {
+    let NodeTable::Materialized(restored) = inputs::stored(&worker.scratch, node) else {
         panic!("missing constant")
     };
     assert_eq!(restored.as_ref().rows_as_words(), [[7]]);
     worker.request_ended();
-    assert!(matches!(inputs::stored(&worker, node), NodeTable::Absent));
+    assert!(matches!(
+        inputs::stored(&worker.scratch, node),
+        NodeTable::Absent
+    ));
 }

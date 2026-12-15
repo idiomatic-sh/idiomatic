@@ -322,7 +322,7 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
                 },
                 ctx.extent,
                 initial,
-                buffers,
+                &mut buffers.scratch,
                 inputs,
                 resources,
             )?;

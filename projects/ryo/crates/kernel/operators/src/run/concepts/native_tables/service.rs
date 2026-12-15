@@ -9,6 +9,7 @@ use crate::prepare::types::TreeForm;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::interface::PlanInputs;
+use crate::run::types::WorkerStorage;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent, TextCarriage};
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
@@ -408,7 +409,15 @@ where
                     .map_err(|_overflow| OperatorFault::ShapeMismatch)?
                     .into(),
             };
-            let word = native_word(buffers, inputs, resources, form, at, physical, file)?;
+            let word = native_word(
+                &mut buffers.scratch,
+                inputs,
+                resources,
+                form,
+                at,
+                physical,
+                file,
+            )?;
             field.push(word);
         }
         Ok(())
@@ -431,7 +440,7 @@ where
 /// Decode one requested physical column at a validated tree position. Reading token text can intern
 /// a spelling, so callers retain the original position and requested-column order.
 fn native_word<S>(
-    buffers: &mut FileBuffers<S>,
+    buffers: &mut WorkerStorage<S::Table, S::Prepared>,
     inputs: &impl PlanInputs<S>,
     resources: &mut impl Resources,
     form: TreeForm,
@@ -475,9 +484,9 @@ where
                         ) else {
                             return Err(OperatorFault::InvalidSpan);
                         };
-                        buffers.scratch.spelling.0.clear();
-                        buffers.scratch.spelling.0.extend_from_slice(bytes);
-                        symbol(resources, buffers.scratch.spelling.0.as_slice().into())
+                        buffers.spelling.0.clear();
+                        buffers.spelling.0.extend_from_slice(bytes);
+                        symbol(resources, buffers.spelling.0.as_slice().into())
                     }
                 }
             } else {
@@ -508,7 +517,7 @@ where
             } else {
                 range.end
             };
-            let place = location(&mut buffers.scratch.lines, resources.source(), offset)?;
+            let place = location(&mut buffers.lines, resources.source(), offset)?;
             u64::try_from(usize::from(if physical < 7 {
                 place.line
             } else {

@@ -17,6 +17,7 @@ use crate::run::concepts::prefix_materialize::types::{HitColumns, ProjectedWord}
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::types::OpenFileBytes;
+use crate::run::types::WorkerStorage;
 use crate::run::types::{
     FileBuffers, NativeExtent, NodeTable, PrefixPassInput, SourceSpelling, TextCarriage, WriterSlot,
 };
@@ -239,18 +240,15 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
     }
 
     /// Evaluate a deferred `Pending*` tree-pattern matcher on first demand and return its updated state.
-    fn resolve_pending_state<S>(
+    fn resolve_pending_state<T, Prepared>(
         &self,
         matcher: PendingMatcher<'_>,
         extent: NativeExtent,
         mut state: MatcherFileState,
-        buffers: &mut FileBuffers<S>,
+        buffers: &mut WorkerStorage<T, Prepared>,
         inputs: &HitColumns<'_>,
         resources: &mut impl Resources,
-    ) -> Option<MatcherFileState>
-    where
-        S: Tables,
-    {
+    ) -> Option<MatcherFileState> {
         let PendingMatcher {
             program,
             matcher_id,
@@ -273,10 +271,10 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
                 matcher_id,
                 &pass_in,
                 None,
-                buffers.scratch.prefix_mut(),
+                buffers.prefix_mut(),
             );
             let mid = usize::try_from(matcher_id.0).unwrap_or(usize::MAX);
-            state = *buffers.scratch.prefix_ref()?.states.get(mid)?;
+            state = *buffers.prefix_ref()?.states.get(mid)?;
         }
         Some(state)
     }
@@ -563,7 +561,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
             },
             extent,
             initial,
-            buffers,
+            &mut buffers.scratch,
             inputs,
             resources,
         ) else {

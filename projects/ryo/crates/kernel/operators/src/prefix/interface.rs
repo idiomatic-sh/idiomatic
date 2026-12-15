@@ -5,6 +5,7 @@ use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::NodeTable;
+use crate::run::types::WorkerStorage;
 
 use crate::run::types::{FileBuffers, NativeExtent, PrefixPassInput};
 use crate::steps::types::PlanNodeId;
@@ -27,37 +28,32 @@ pub trait PrefixServicePort: Clone + Send + Sync {
     fn compiled_node_count(&self, program: &PreparedProgram) -> Count;
 
     /// Advance `active_epoch` and reset `active_list` in O(1) before collecting surviving rule roots.
-    fn begin_active_selection<S>(&self, buffers: &mut FileBuffers<S>)
-    where
-        S: Tables;
+    fn begin_active_selection<T, Prepared>(&self, buffers: &mut WorkerStorage<T, Prepared>);
     /// Activate all `Gate`-reachable frontier syntax prefix matchers for `root` (cached per worker).
-    fn activate_root<S>(
+    fn activate_root<T, Prepared>(
         &self,
-        buffers: &mut FileBuffers<S>,
+        buffers: &mut WorkerStorage<T, Prepared>,
         program: &PreparedProgram,
         root: PlanNodeId,
-    ) where
-        S: Tables;
+    );
     /// Run the single-pass syntax prefix scan for all matchers previously activated via `activate_root`.
-    fn execute_active_pass<S>(
+    fn execute_active_pass<T, Prepared>(
         &self,
         program: &PreparedProgram,
         input: &PrefixPassInput<'_>,
         resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
-        buffers: &mut FileBuffers<S>,
-    ) where
-        S: Tables;
+        buffers: &mut WorkerStorage<T, Prepared>,
+    );
 
     /// Run the single-pass syntax prefix scan for an explicit slice of active `PlanNodeId`s.
-    fn run_prefix_pass<S>(
+    fn run_prefix_pass<T, Prepared>(
         &self,
         program: &PreparedProgram,
         active_nodes: &[PlanNodeId],
         input: &PrefixPassInput<'_>,
         resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
-        buffers: &mut FileBuffers<S>,
-    ) where
-        S: Tables;
+        buffers: &mut WorkerStorage<T, Prepared>,
+    );
 
     /// O(1) stop check returning `Presence::Present` iff `node` is proved empty by `PrefixScratch`.
     /// For deferred `Pending*` tree patterns with tiny anchors (`<= LAZY_STOP_ANCHOR_LIMIT`), evaluates
@@ -66,7 +62,7 @@ pub trait PrefixServicePort: Clone + Send + Sync {
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
-        buffers: &mut FileBuffers<S>,
+        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         inputs: &impl PlanInputs<S>,
         resources: &mut impl Resources,
     ) -> Presence

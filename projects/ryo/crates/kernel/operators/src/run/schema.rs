@@ -1,6 +1,6 @@
 //! Data contracts and trait implementations for worker table handles and buffers.
 use crate::prepare::types::PreparedProgram;
-use crate::run::types::{FileBuffers, NodeRows, TableHandle};
+use crate::run::types::{FileBuffers, NodeRows, TableHandle, WorkerStorage};
 use crate::steps::types::{PlanNodeId, RelationInput};
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
@@ -18,6 +18,16 @@ impl<T> AsRef<T> for TableHandle<T> {
 impl<S: Tables> AsRef<S> for FileBuffers<S> {
     fn as_ref(&self) -> &S {
         &self.store
+    }
+}
+
+impl<T, P> Debug for WorkerStorage<T, P> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(WorkerStorage))
+            .field(stringify!(counts), &self.counts)
+            .field(stringify!(file_slots), &self.frame.len())
+            .field(stringify!(request_slots), &self.constants.len())
+            .finish_non_exhaustive()
     }
 }
 

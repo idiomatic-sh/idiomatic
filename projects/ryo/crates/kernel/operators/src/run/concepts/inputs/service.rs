@@ -9,6 +9,7 @@ use crate::run::concepts::native_tables::schema::Projection;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::schema::{FactSource, ResolvedInput};
+use crate::run::types::WorkerStorage;
 use crate::run::types::{
     FactRows, FileBuffers, FrameColoring, FrameSlot, FrameSlotEntry, HeldRows, KnownStop,
     NativeExtent, NodeTable, OverflowEpoch, RunPhase, SlotDirty, StopEpoch, TableHandle,
@@ -61,14 +62,10 @@ pub(crate) fn frame_slot_of(
 
 /// Read the active frame first, then the constant memo.
 #[inline]
-pub(crate) fn stored<S>(
-    buffers: &FileBuffers<S>,
+pub(crate) fn stored<T, P>(
+    state: &WorkerStorage<T, P>,
     node: PlanNodeId,
-) -> &NodeTable<TableHandle<S::Table>>
-where
-    S: Tables,
-{
-    let state = &buffers.scratch;
+) -> &NodeTable<TableHandle<T>> {
     let slot_idx = usize::try_from(frame_slot_of(&state.coloring, &state.protected, node).0)
         .unwrap_or(usize::MAX);
     if let Some(entry) = state.frame.get(slot_idx)
@@ -89,7 +86,7 @@ pub(crate) fn stored_stop<S>(buffers: &FileBuffers<S>, node: PlanNodeId) -> Stop
 where
     S: Tables,
 {
-    match stored(buffers, node) {
+    match stored(&buffers.scratch, node) {
         NodeTable::Empty => StopAnswer::Empty,
         NodeTable::Materialized(table)
             if usize::from(buffers.store.read(table.as_ref()).rows()) == 0 =>
@@ -196,15 +193,12 @@ where
 }
 
 /// Borrow a populated relation or propagate its provider refusal.
-pub(crate) fn lent_relation<'p, S>(
+pub(crate) fn lent_relation<'p, T, P>(
     program: &'p PreparedProgram,
     id: PlanNodeId,
-    buffers: &FileBuffers<S>,
+    buffers: &WorkerStorage<T, P>,
     phase: &RunPhase<'_>,
-) -> Option<FactSource<'p>>
-where
-    S: Tables,
-{
+) -> Option<FactSource<'p>> {
     let node = program
         .as_ref()
         .nodes
@@ -274,9 +268,12 @@ impl<I: Instruments, T: NativeTablesServicePort> InputsServicePort for InputsSer
                 };
                 let result = match source {
                     Producer::Node(id) => {
-                        if let Some(fact) =
-                            lent_relation(run.program, id, run.buffers, &run.inputs.phase())
-                        {
+                        if let Some(fact) = lent_relation(
+                            run.program,
+                            id,
+                            &run.buffers.scratch,
+                            &run.inputs.phase(),
+                        ) {
                             return Ok(ResolvedInput::Fact(fact));
                         }
                         return Ok(ResolvedInput::Node(id));
@@ -362,7 +359,7 @@ where
             "reading PlanNodeId({producer:?}) after static release in same file"
         );
     }
-    let result = match stored(run.buffers, producer) {
+    let result = match stored(&run.buffers.scratch, producer) {
         NodeTable::Materialized(value) => value.as_ref().clone(),
         NodeTable::Absent => return Err(OperatorFault::NotRun),
         NodeTable::Empty => {

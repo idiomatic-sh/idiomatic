@@ -34,7 +34,7 @@ fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
     assert_eq!(usize::from(prefix.compiled_node_count(&program)), 0_usize);
 
     let mut buffers = FileBuffers::from(Store::<false>::default());
-    prefix.begin_active_selection(&mut buffers);
+    prefix.begin_active_selection(&mut buffers.scratch);
     let scratch = buffers.scratch.prefix_mut();
     scratch
         .hit_positions

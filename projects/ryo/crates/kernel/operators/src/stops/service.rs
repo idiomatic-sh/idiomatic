@@ -25,6 +25,7 @@ use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::schema::FactSource;
+use crate::run::types::WorkerStorage;
 use crate::run::types::{
     EmptyRelationMask, FileBuffers, KnownStop, NativeExtent, NodeTable, OverflowEpoch, RunPhase,
     StopEpoch,
@@ -109,7 +110,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     {
         let index = crate::prepare::concepts::demands::service::plan_index(node).0;
         let bound = crate::prepare::service::bound_node(program, node);
-        match crate::run::concepts::inputs::service::stored(buffers, node) {
+        match crate::run::concepts::inputs::service::stored(&buffers.scratch, node) {
             NodeTable::Empty => return StopAnswer::Empty,
             NodeTable::Materialized(table) => {
                 return if usize::from(StoredReadServicePort::rows(
@@ -150,7 +151,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         if try_prefix
             && self
                 .prefix
-                .is_known_empty(program, node, buffers, inputs, resources)
+                .is_known_empty(program, node, &mut buffers.scratch, inputs, resources)
                 == Presence::Present
         {
             return StopAnswer::Empty;
@@ -194,17 +195,17 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         } else {
             StopAnswer::Proceed
         };
-        Self::cache_known(buffers, node, decision);
+        Self::cache_known(&mut buffers.scratch, node, decision);
         decision
     }
 
     /// Store `decision` in the per-file known-stop table for `node`.
-    fn cache_known<S>(buffers: &mut FileBuffers<S>, node: PlanNodeId, decision: StopAnswer)
-    where
-        S: Tables,
-    {
+    fn cache_known<T, P>(
+        writable: &mut WorkerStorage<T, P>,
+        node: PlanNodeId,
+        decision: StopAnswer,
+    ) {
         let index = crate::prepare::concepts::demands::service::plan_index(node).0;
-        let writable = &mut buffers.scratch;
         let entry = KnownStop {
             epoch: writable.known_epoch,
             seen_empty_mask: writable.empty_fills_mask,
@@ -663,7 +664,7 @@ impl<
             RunPhase::AfterLastFile(_) => StopAnswer::Proceed,
             RunPhase::File(file) => {
                 let bound = crate::prepare::service::bound_node(program, node);
-                match crate::run::concepts::inputs::service::stored(buffers, node) {
+                match crate::run::concepts::inputs::service::stored(&buffers.scratch, node) {
                     NodeTable::Empty => StopAnswer::Empty,
                     NodeTable::Materialized(table) => {
                         if usize::from(StoredReadServicePort::rows(

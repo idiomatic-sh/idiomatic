@@ -142,7 +142,7 @@ impl<S: Tables, F: FrameOwner<S>> WorkerFrameServicePort<S> for F {
     }
     fn rows(&self, node: PlanNodeId) -> NodeRows<'_, S> {
         let frame = self.frame();
-        match inputs::stored(frame, node) {
+        match inputs::stored(&frame.scratch, node) {
             NodeTable::Absent => NodeRows::Absent,
             NodeTable::Empty => NodeRows::Empty,
             NodeTable::Materialized(value) => {
@@ -152,7 +152,7 @@ impl<S: Tables, F: FrameOwner<S>> WorkerFrameServicePort<S> for F {
     }
     fn table(&self, node: PlanNodeId) -> NodeTable<S::Table> {
         let frame = self.frame();
-        match inputs::stored(frame, node) {
+        match inputs::stored(&frame.scratch, node) {
             NodeTable::Absent => NodeTable::Absent,
             NodeTable::Empty => NodeTable::Empty,
             NodeTable::Materialized(value) => NodeTable::Materialized(value.as_ref().clone()),
@@ -615,12 +615,14 @@ where
             .stopped(program, node, &mut self.frame, inputs, resources)
     }
     fn begin_active_selection(&mut self) {
-        self.driver.prefix().begin_active_selection(&mut self.frame);
+        self.driver
+            .prefix()
+            .begin_active_selection(&mut self.frame.scratch);
     }
     fn activate_root(&mut self, program: &PreparedProgram, root: PlanNodeId) {
         self.driver
             .prefix()
-            .activate_root(&mut self.frame, program, root);
+            .activate_root(&mut self.frame.scratch, program, root);
     }
     fn execute_active_pass(
         &mut self,
@@ -628,9 +630,12 @@ where
         input: &PrefixPassInput<'_>,
         resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
     ) {
-        self.driver
-            .prefix()
-            .execute_active_pass(program, input, resolve_extent, &mut self.frame);
+        self.driver.prefix().execute_active_pass(
+            program,
+            input,
+            resolve_extent,
+            &mut self.frame.scratch,
+        );
     }
     fn run_prefix_pass(
         &mut self,
@@ -644,7 +649,7 @@ where
             active_nodes,
             input,
             resolve_extent,
-            &mut self.frame,
+            &mut self.frame.scratch,
         );
     }
     fn is_known_empty(
@@ -654,9 +659,13 @@ where
         inputs: &impl PlanInputs<S>,
         resources: &mut impl Resources,
     ) -> Presence {
-        self.driver
-            .prefix()
-            .is_known_empty(program, node, &mut self.frame, inputs, resources)
+        self.driver.prefix().is_known_empty(
+            program,
+            node,
+            &mut self.frame.scratch,
+            inputs,
+            resources,
+        )
     }
     fn try_materialize(
         &mut self,

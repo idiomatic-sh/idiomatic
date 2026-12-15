@@ -21,7 +21,7 @@ fn reads_lent_relation_inputs_for_union() {
         lent_relation(
             &work.plan,
             work.node,
-            work.worker.frame(),
+            &work.worker.frame().scratch,
             &RunPhase::File(0.into())
         )
         .is_none()

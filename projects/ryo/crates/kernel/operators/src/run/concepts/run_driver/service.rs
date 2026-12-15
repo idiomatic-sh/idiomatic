@@ -186,7 +186,9 @@ macro_rules! evaluate_demanded {
         let mark = Count::from($buffers.scratch.temporaries.len());
         let mut evaluated = false;
         let outcome = (|| -> Result<(), OperatorFault> {
-            if excluded.is_none() && !matches!(inputs::stored($buffers, $node), NodeTable::Absent) {
+            if excluded.is_none()
+                && !matches!(inputs::stored(&$buffers.scratch, $node), NodeTable::Absent)
+            {
                 return Ok(());
             }
             evaluated = true;
@@ -227,7 +229,7 @@ macro_rules! evaluate_demanded {
                 crate::stops::service::frame_gate($program, $node)
             {
                 let reader = if let Some(source) =
-                    lent_relation($program, producer, $buffers, &$inputs.phase())
+                    lent_relation($program, producer, &$buffers.scratch, &$inputs.phase())
                 {
                     if $buffers.scratch.fills.contains(&source.relation) {
                         read_filled_fact($buffers, $inputs, source, &frame_slots[0])?

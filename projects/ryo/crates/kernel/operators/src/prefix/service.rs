@@ -179,15 +179,12 @@ where
 }
 
 /// Resolve `node`'s active per-file [`PrefixMatcherId`] when prefix evaluation is live and unsuspended.
-fn active_node_matcher<S>(
+fn active_node_matcher<T, P>(
     program: &PreparedProgram,
     node: PlanNodeId,
-    buffers: &FileBuffers<S>,
-) -> Option<PrefixMatcherId>
-where
-    S: Tables,
-{
-    let scratch = buffers.scratch.prefix_ref()?;
+    buffers: &WorkerStorage<T, P>,
+) -> Option<PrefixMatcherId> {
+    let scratch = buffers.prefix_ref()?;
     let prefix = &program.as_ref().prefix;
     if scratch.suspended_depth.0 > 0 || scratch.evaluated_fingerprint != prefix.fingerprint {
         return None;
@@ -284,11 +281,8 @@ impl<
     }
 
     /// Advance `active_epoch` and reset `active_list` in O(1) before collecting surviving rule roots.
-    fn begin_active_selection<S>(&self, buffers: &mut FileBuffers<S>)
-    where
-        S: Tables,
-    {
-        let Some(scratch) = buffers.scratch.prefix.as_deref_mut() else {
+    fn begin_active_selection<T, Prepared>(&self, buffers: &mut WorkerStorage<T, Prepared>) {
+        let Some(scratch) = buffers.prefix.as_deref_mut() else {
             return;
         };
         let next = scratch.active_epoch.0.wrapping_add(1);
@@ -301,19 +295,17 @@ impl<
         scratch.active_list.clear();
     }
     /// Activate all `Gate`-reachable frontier syntax prefix matchers for `root` (cached per worker).
-    fn activate_root<S>(
+    fn activate_root<T, Prepared>(
         &self,
-        buffers: &mut FileBuffers<S>,
+        buffers: &mut WorkerStorage<T, Prepared>,
         program: &PreparedProgram,
         root: PlanNodeId,
-    ) where
-        S: Tables,
-    {
+    ) {
         let prefix = &program.as_ref().prefix;
         if prefix.matchers.is_empty() {
             return;
         }
-        let scratch = buffers.scratch.prefix_mut();
+        let scratch = buffers.prefix_mut();
         if scratch.root_cache_fp != prefix.fingerprint {
             scratch.root_matchers.clear();
             scratch.root_cache_fp = prefix.fingerprint;
@@ -336,15 +328,13 @@ impl<
         let _old = scratch.root_matchers.insert(root, discovered);
     }
     /// Run the single-pass syntax prefix scan for all matchers previously activated via `activate_root`.
-    fn execute_active_pass<S>(
+    fn execute_active_pass<T, Prepared>(
         &self,
         program: &PreparedProgram,
         input: &PrefixPassInput<'_>,
         resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
-        buffers: &mut FileBuffers<S>,
-    ) where
-        S: Tables,
-    {
+        buffers: &mut WorkerStorage<T, Prepared>,
+    ) {
         if program.as_ref().prefix.matchers.is_empty() {
             return;
         }
@@ -352,27 +342,25 @@ impl<
             &program.as_ref().prefix,
             input,
             resolve_extent,
-            buffers.scratch.prefix_mut(),
+            buffers.prefix_mut(),
         );
     }
 
     /// Run the single-pass syntax prefix scan for an explicit slice of active `PlanNodeId`s.
-    fn run_prefix_pass<S>(
+    fn run_prefix_pass<T, Prepared>(
         &self,
         program: &PreparedProgram,
         active_nodes: &[PlanNodeId],
         input: &PrefixPassInput<'_>,
         resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
-        buffers: &mut FileBuffers<S>,
-    ) where
-        S: Tables,
-    {
+        buffers: &mut WorkerStorage<T, Prepared>,
+    ) {
         let prefix = &program.as_ref().prefix;
         if prefix.matchers.is_empty() || active_nodes.is_empty() {
             return;
         }
         self.begin_active_selection(buffers);
-        let scratch = buffers.scratch.prefix_mut();
+        let scratch = buffers.prefix_mut();
         for &node in active_nodes {
             if let Some(mid) = prefix
                 .node_to_matcher
@@ -392,7 +380,7 @@ impl<
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
-        buffers: &mut FileBuffers<S>,
+        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         inputs: &impl PlanInputs<S>,
         resources: &mut impl Resources,
     ) -> Presence
@@ -415,7 +403,6 @@ impl<
             return Presence::Absent;
         };
         let status = buffers
-            .scratch
             .prefix_ref()
             .and_then(|scratch| scratch.states.get(idx))
             .map_or(MatcherEvalStatus::Unevaluated, |state| state.status);
@@ -445,7 +432,7 @@ impl<
                             mid,
                             &pass_in,
                             budget,
-                            buffers.scratch.prefix_mut(),
+                            buffers.prefix_mut(),
                         );
                     }
                     MatcherPlan::TreePattern(_) | MatcherPlan::SingleNode { .. } => {
@@ -454,12 +441,11 @@ impl<
                             mid,
                             &pass_in,
                             budget,
-                            buffers.scratch.prefix_mut(),
+                            buffers.prefix_mut(),
                         );
                     }
                 }
                 let after = buffers
-                    .scratch
                     .prefix_ref()
                     .and_then(|scratch| scratch.states.get(idx))
                     .map_or(MatcherEvalStatus::Unevaluated, |state| state.status);
