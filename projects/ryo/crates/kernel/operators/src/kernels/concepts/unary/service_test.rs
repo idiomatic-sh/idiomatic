@@ -23,6 +23,9 @@ use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use std::collections::BTreeMap;
 
+mod columns;
+mod transform;
+
 #[test]
 fn runs_unary_kernels_end_to_end() {
     for name in [
