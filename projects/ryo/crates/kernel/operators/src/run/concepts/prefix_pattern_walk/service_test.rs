@@ -273,3 +273,76 @@ fn write_siblings(tree: &mut impl ryo_tree::tree_read::interface::TreeReadServic
     sink.leave_node(Offset::from(2));
     let _done = sink.finished();
 }
+
+/// The whole-tree child axis includes attached segment roots. File-only walks end at the host.
+#[test]
+fn embedded_root_is_visible_only_to_the_whole_tree_child_axis() {
+    use crate::operands::types::ExistsMark;
+    use crate::prepare::concepts::prefix::types::{AxisPatternDir, NodeCheck, PrefixCondition};
+    use crate::prepare::concepts::prefix_fields::service::field_always;
+    use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedText};
+    use std::ops::ControlFlow::Continue;
+    let mut tree = crate::builder::empty_tree();
+    let writer = tree.writer(3.into());
+    writer.enter_node(0.into(), 0.into(), 0.into());
+    writer.token(1.into(), 0.into(), 0.into(), 1.into());
+    writer.leave_node(1.into());
+    let embedded = writer.embed(
+        0.into(),
+        EmbeddedText {
+            text: "a".into(),
+            mapping: EmbeddedMapping::WholeHost,
+        },
+    );
+    writer.enter_node(2.into(), 0.into(), 0.into());
+    writer.leave_node(1.into());
+    let _tree = writer.finished();
+    let input = PrefixPassInput {
+        tree: tree.as_ref(),
+        source: OpenFileBytes::from(b"a".as_slice()),
+        kind_words: &[10.into(), 11.into(), 12.into()],
+        field_words: &[],
+        text_kinds: &[],
+    };
+    let domain = NodeCheck {
+        required_kinds: Box::from([]),
+        condition: PrefixCondition::Always,
+        field: field_always(),
+        must_have_parent: Presence::Absent,
+        reads_base_text: Presence::Absent,
+        needs_text: Presence::Absent,
+        needs_span: Presence::Absent,
+        seed: None,
+    };
+    let children = |is_own, limit| {
+        let walker = super::service::PatternWalker::new(
+            &instrumentation::Off,
+            tree.lookup(),
+            PatternEvalCtx {
+                predicates: &[],
+                input: &input,
+                is_own,
+                limit,
+                has_embedded: Presence::Present,
+                file_epoch: PrefixEpoch(1),
+            },
+        );
+        walker
+            .axis(
+                0.into(),
+                AxisPatternDir::Child,
+                &domain,
+                ExistsMark::Unmarked,
+                &mut Vec::new(),
+            )
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        children(Presence::Present, embedded.0),
+        [Continue(1.into())]
+    );
+    assert_eq!(
+        children(Presence::Absent, 3.into()),
+        [Continue(1.into()), Continue(embedded.0)]
+    );
+}

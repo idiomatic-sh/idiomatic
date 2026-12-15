@@ -60,3 +60,15 @@ pub(crate) enum ProjectedWord<'a> {
     /// Text to intern in the active file dictionary.
     Text(ryo_symbols::lookup::types::TextBytes<'a>),
 }
+
+/// File and matcher data selected by the active prefix pass.
+pub(crate) struct MatchSource<'a> {
+    /// File word for answers.
+    pub file: CellWord,
+    /// Visibility agreed by the matcher and its sources.
+    pub extent: NativeExtent,
+    /// Epoch-checked initial matcher state.
+    pub initial: crate::run::concepts::prefix::types::MatcherFileState,
+    /// Data borrowed from the same input that supplied the syntax reader.
+    pub columns: HitColumns<'a>,
+}

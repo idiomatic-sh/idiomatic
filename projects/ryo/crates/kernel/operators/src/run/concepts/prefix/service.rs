@@ -504,30 +504,39 @@ impl<Owner: OperationInstruments> PrefixExecution for Owner {
         let start = kit.enter(point);
         let answer = (|| {
             let mid = usize::try_from(binding.matcher.0).unwrap_or(usize::MAX);
-            if let Some(matcher) = prefix.matchers.get(mid)
-                && let crate::prepare::concepts::prefix::types::MatcherPlan::Union(branches) =
-                    &matcher.plan
+            let Some(matcher) = prefix.matchers.get(mid) else {
+                return Ok(None);
+            };
+            let Some(scratch) = buffers.scratch.prefix_ref() else {
+                return Ok(None);
+            };
+            let Some(&entry) = scratch.states.get(mid) else {
+                return Ok(None);
+            };
+            if entry.epoch != scratch.file_epoch
+                || scratch.evaluated_fingerprint != prefix.fingerprint
             {
-                let Some(scratch) = buffers.scratch.prefix_ref() else {
-                    return Ok(None);
-                };
-                let Some(&entry) = scratch.states.get(mid) else {
-                    return Ok(None);
-                };
-                if entry.epoch != scratch.file_epoch
-                    || scratch.evaluated_fingerprint != prefix.fingerprint
-                {
-                    return Ok(None);
-                }
-                let Some(extent) =
-                    crate::run::concepts::prefix_union::service::resolve_matcher_extent(
-                        prefix,
-                        matcher,
-                        &mut |rel| inputs.native_extent(rel),
-                    )
-                else {
-                    return Ok(None);
-                };
+                return Ok(None);
+            }
+            let Some(extent) = crate::run::concepts::prefix_union::service::resolve_matcher_extent(
+                prefix,
+                matcher,
+                &mut |rel| inputs.native_extent(rel),
+            ) else {
+                return Ok(None);
+            };
+            let columns = crate::run::concepts::prefix_materialize::types::HitColumns {
+                tree: inputs.tree(),
+                kind_words: inputs.kind_words(),
+                text_kinds: inputs.text_kinds(),
+                field_words: match inputs.field_words() {
+                    crate::run::types::FieldWords::Fixed(words)
+                    | crate::run::types::FieldWords::File(words) => words,
+                },
+            };
+            if let crate::prepare::concepts::prefix::types::MatcherPlan::Union(branches) =
+                &matcher.plan
+            {
                 if matches!(
                     (entry.status, extent),
                     (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
@@ -548,9 +557,15 @@ impl<Owner: OperationInstruments> PrefixExecution for Owner {
                     extent,
                     file,
                 };
-                return scan.materialize_union(&ctx, buffers, inputs, resources);
+                return scan.materialize_union(&ctx, buffers, &columns, resources);
             }
-            scan.materialize_prefix(program, node, buffers, inputs, resources)
+            let source = crate::run::concepts::prefix_materialize::types::MatchSource {
+                file,
+                extent,
+                columns,
+                initial: entry,
+            };
+            scan.materialize_prefix(program, node, buffers, source, resources)
         })();
         let outcome = match &answer {
             Ok(None) => stringify!(Fallback),
