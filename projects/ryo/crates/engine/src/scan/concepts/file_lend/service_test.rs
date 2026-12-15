@@ -456,7 +456,11 @@ fn reader_unwind_clears_and_reuses_the_worker_symbol_arena() {
                     &mut TestReader::Abort,
                 )
             }));
-            let _payload = aborted.expect_err("reader unwinds during the visit");
+            let payload = aborted.expect_err("reader unwinds during the visit");
+            assert!(matches!(
+                payload.downcast_ref::<TestReader>(),
+                Some(TestReader::Abort)
+            ));
 
             let returned = &mut scratch
                 .core_mut()
@@ -498,7 +502,11 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
             let aborted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 read(TestReader::Abort, &mut findings)
             }));
-            let _payload = aborted.expect_err("reader unwinds during the visit");
+            let payload = aborted.expect_err("reader unwinds during the visit");
+            assert!(matches!(
+                payload.downcast_ref::<TestReader>(),
+                Some(TestReader::Abort)
+            ));
             read(TestReader::Deliver(1), &mut findings)
                 .expect("the same worker can deliver the next file after an aborted visit");
             assert_eq!(findings.rules.len(), 1);
@@ -623,7 +631,7 @@ impl TypedReader for TestReader {
         consume: &mut impl NumberedConsumer,
     ) -> Result<(), WalkError> {
         let deliveries = match self {
-            Self::Abort => std::panic::resume_unwind(Box::new(())),
+            Self::Abort => std::panic::resume_unwind(Box::new(Self::Abort)),
             Self::Fail => return Err(WalkError::Unsupported),
             Self::FailAfterDelivery => 1_usize,
             Self::Deliver(count) => *count,

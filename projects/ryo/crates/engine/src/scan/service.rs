@@ -137,17 +137,13 @@ where
         );
     }
     /// Keep a single worker graph for the request.
-    pub(super) fn new<I>(
+    pub(super) fn new(
         demand: Demand,
         visit: Visit,
         lend: Lend,
         openers: E::Openers,
-        instruments: I,
-    ) -> Self
-    where
-        E: ScanEnv<Instruments = I>,
-        I: Instruments,
-    {
+        instruments: E::Instruments,
+    ) -> Self {
         Self {
             demand,
             visit,
