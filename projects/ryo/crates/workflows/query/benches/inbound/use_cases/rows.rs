@@ -10,7 +10,6 @@ use ryo_language::RootPath;
 use ryo_query::RunRequest;
 use ryo_query::domain::decode::types::RowLimit;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
-use ryo_query::inbound::use_cases::rows::use_case::{RowsEnv, RowsPorts, RowsUseCaseImpl};
 use ryo_query::outbound::cache::factory::{discard as discard_cache, file as file_cache};
 use ryo_query::outbound::cache::interface::CacheOutboundPort;
 use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheDirectory, CacheLocation};
@@ -34,6 +33,7 @@ use ryo_query::outbound::session_report::factory::{
     CheckSessionLineConnection, check_session_line,
 };
 use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
+use ryo_query::{RowsEnv, RowsPorts};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
@@ -77,7 +77,7 @@ where
     type Instruments = I;
 }
 
-/// Builds a `RowsUseCaseImpl` over `root` for `RowsReplay` and `rows_growth`.
+/// Builds a `RowsUseCase` over `root` for `RowsReplay` and `rows_growth`.
 fn make_rows_use_case<I>(
     root: &Path,
     cache_dir: &Path,
@@ -88,8 +88,8 @@ where
 {
     let root_str = root.to_string_lossy().into_owned();
     let conn = CheckSessionLineConnection::new();
-    RowsUseCaseImpl::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _>>::new(
-        RowsPorts {
+    ryo_query::factory::new((
+        RowsPorts::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _>> {
             scan: ReplayScan::default(),
             cross_file: ReplayCrossFile(kit.clone()),
             language: ryo_language::LanguagePortService::new(
@@ -121,7 +121,8 @@ where
             headings: empty_headings(kit.clone()),
         },
         kit,
-    )
+    ))
+    .rows()
 }
 
 /// Prepared state for [`RowsReplay`].
@@ -263,8 +264,8 @@ pub(crate) fn rows_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<
     }
     let root_str = dir.path().to_string_lossy().into_owned();
     let conn = CheckSessionLineConnection::new();
-    let uc = RowsUseCaseImpl::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _>>::new(
-        RowsPorts {
+    let uc = ryo_query::factory::new((
+        RowsPorts::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _>> {
             scan: ReplayScan::default(),
             cross_file: ReplayCrossFile(InnerOff),
             language: ryo_language::LanguagePortService::new(
@@ -290,7 +291,8 @@ pub(crate) fn rows_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<
             headings: empty_headings(InnerOff),
         },
         InnerOff,
-    );
+    ))
+    .rows();
     let request = RunRequest {
         root: dir.path().to_path_buf(),
         queries: vec![make_query("filesystem.line-count")],

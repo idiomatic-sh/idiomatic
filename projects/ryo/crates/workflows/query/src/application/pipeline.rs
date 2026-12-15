@@ -4,8 +4,10 @@
 
 pub mod constants;
 pub mod errors;
-pub mod service;
+pub(crate) mod factory;
+pub mod interface;
+mod service;
 pub mod types;
 
 #[cfg(test)]
-mod service_test;
+pub(crate) mod service_test;

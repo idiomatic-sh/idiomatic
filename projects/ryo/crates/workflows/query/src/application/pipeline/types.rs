@@ -8,6 +8,7 @@ use super::constants::{
     POINT_QUERY_LOAD, POINT_QUERY_READ, POINT_QUERY_ROUTE, PORT_CORPUS, PORT_LANGUAGE, PORT_MEMORY,
     PORT_SCHEDULER, PORT_STORE,
 };
+use super::errors::PipelineError;
 use crate::domain::admit::types::{
     AdmittedRuleSpec, HostRelation, ObservationBinding, ParameterValue, QueryApplicability,
     ResolvedSourceLanguage, SlotIndex, SourceLanguage,
@@ -132,11 +133,21 @@ pub struct Unread {
 
 /// Policy controlling whether unclaimed non-code files are surfaced in [`QueryReport::unread`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum UnclaimedPolicy {
+pub enum UnclaimedPolicy {
     /// Omit unclaimed files from `unread` (`QueryUseCase` / SDK).
     Ignore,
     /// Report unclaimed non-code files when a rule reads language relations (`RowsUseCase`).
     Report,
+}
+
+/// Output of [`super::interface::PipelineServicePort::execute_checked`] carrying both per-slot results and the
+/// pre-publish gate check outcome.
+#[derive(Debug)]
+pub struct CheckedBatchResult<E2> {
+    /// Completed reports or errors in original request order.
+    pub results: Vec<Result<QueryReport, PipelineError>>,
+    /// Result of the pre-publish gate closure (e.g. post-run memory budget check).
+    pub publish_gate: Result<(), E2>,
 }
 
 /// One query execution request over a repository corpus.
@@ -218,7 +229,7 @@ pub(crate) struct SessionCacheState {
     pub(crate) catalog_digests: VecDeque<CachedCatalogDigest>,
 }
 
-/// Bounded in-session admission cache owned by [`super::service::PipelineService`].
+/// Bounded in-session admission cache owned by [`super::interface::PipelineServicePort`].
 #[derive(Debug, Default)]
 pub(crate) struct SessionCache {
     /// Synchronized LRU cache state capped at [`super::constants::SESSION_CACHE`].

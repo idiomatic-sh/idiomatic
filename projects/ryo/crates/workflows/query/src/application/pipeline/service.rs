@@ -11,6 +11,9 @@ use super::constants::{
     UNCLAIMED_LANGUAGE_REASON,
 };
 use super::errors::PipelineError;
+use super::interface::PipelineDomain;
+use super::interface::PipelineServicePort;
+use super::types::CheckedBatchResult;
 use super::types::{
     AdmittedGiantFile, AdmittedSlot, BatchCounters, CachedAdmission, CachedCatalogDigest,
     CachedProgramGroup, CaseSource, CompiledSlotGlobs, Corpus, CorpusQueryRequest, DigestRecording,
@@ -23,32 +26,28 @@ use super::types::{
 };
 use crate::domain::admit::errors::AdmitError;
 use crate::domain::admit::service::{
-    AdmissionGroups, assign_rule_ordinals, classify_rule_refusal, resolve_observations,
-    resolve_source_language, validate_host_relations,
+    assign_rule_ordinals, classify_rule_refusal, resolve_observations, resolve_source_language,
+    validate_host_relations,
 };
 use crate::domain::admit::types::{
     AdmittedRuleSpec, CompatibleGroup, PatternSpelling, RefusalDisposition, ResolvedSourceLanguage,
     SlotHosted, SlotIndex, SourceLanguage,
 };
 use crate::domain::answer_codec::concepts::key_inputs::service::{
-    ProjectHasher, build_scope_rules_with, catalog_digest, group_admission_key_from_rules,
-    host_relation_digest,
+    build_scope_rules_with, catalog_digest, group_admission_key_from_rules, host_relation_digest,
 };
 use crate::domain::answer_codec::concepts::key_inputs::types::{
     ClosedInventoryKey, CorpusModeKey, ProjectKeyInputs, ProjectRepositoryKey,
 };
-use crate::domain::answer_codec::service::{
-    ScopeHasher, decode_payload, digest_bytes, encode_payload,
-};
+use crate::domain::answer_codec::service::{decode_payload, digest_bytes, encode_payload};
 use crate::domain::answer_codec::types::{
     ContentDigest, DigestKey, EncodedPayload, EncodedSlice, ExecutableFlagTag, FileKeySeed,
     FileModeBits, ReadStateTag, ScopeKeySeed, ScopeLanguageSeed, ScopePayload, ScopeRuleSeed,
     SeedText, UnreadRecord,
 };
-use crate::domain::decode::concepts::batch_decode::service::SlotDecoder;
 use crate::domain::decode::concepts::batch_decode::types::FileOutcomes;
 use crate::domain::route::concepts::engine_plan::service::{
-    RoutingPolicy, ShardPlanner, accumulate_scan_counters, build_rule_packs, build_scan_targets,
+    RoutingPolicy, accumulate_scan_counters, build_rule_packs, build_scan_targets,
     build_screen_languages, build_slot_plan_with_keeping, file_language_for, prepare_languages,
     slice_candidate_ordinals,
 };
@@ -56,11 +55,8 @@ use crate::domain::route::concepts::engine_plan::types::{
     NotesRequirement, OwnedRuleGroup, PreparedLanguage, RouteFileLength, SelectedRuleFiles,
     SlotExecutionPlan,
 };
-use crate::domain::route::service::OverlayMerger;
-use crate::domain::route::types::{
-    ByteLength, FileIndex, OverlayEntry, RequestHosts, Shard, ShardBudget,
-};
-use crate::outbound::cache::interface::CacheOutboundPort;
+use crate::domain::route::types::{ByteLength, FileIndex, OverlayEntry, Shard, ShardBudget};
+use crate::outbound::cache::interface::CacheOutboundPort as _;
 use crate::outbound::cache::types::{
     CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, ScopeIndex,
 };
@@ -72,17 +68,18 @@ use crate::outbound::corpus::types::{
     FileExecutable, FileOrigin, FileStat, FileVersion, OwnedCorpusEntry, ReadFailure,
     RepositorySource, RootState, Stamp, StampedEntry,
 };
-use crate::outbound::load::interface::LoadOutboundPort;
+use crate::outbound::load::interface::LoadOutboundPort as _;
 use crate::outbound::load::types::{LoadGroup, LoadGroups, LoadPack, LoadRule};
 use crate::outbound::path_globs::interface::PathGlobsOutboundPort;
 use crate::outbound::path_globs::types::{GlobPathOrdinal, SortedPaths};
 use crate::outbound::query_headings::types::Message;
-use crate::outbound::refusal::interface::RefusalOutboundPort;
+use crate::outbound::refusal::interface::RefusalOutboundPort as _;
 use crate::outbound::refusal::types::Refusal;
-use crate::outbound::scheduler::interface::SchedulerOutboundPort;
+use crate::outbound::scheduler::interface::SchedulerOutboundPort as _;
 use crate::outbound::scheduler::types::JobCount;
-use crate::outbound::session_report::interface::SessionReportOutboundPort;
+use crate::outbound::session_report::interface::SessionReportOutboundPort as _;
 use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
+use crate::{PipelineEnv, PipelineParts};
 use core::fmt;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
@@ -92,14 +89,14 @@ use ryo_engine::{
     CrossFileRun, CrossFileSource, EnabledRule, EnabledRules,
     ExecutablePermission as EngineExecutable, FileAnswers, FileBytes as EngineFileBytes,
     FileLanguage, FileRead, Handover, Handovers, InputReadFailure, JobRules, ManifestRole,
-    ProjectAuthority, ProjectInputs, ProjectNotes, ProjectPopulation, ProjectReach, ProjectRoot,
-    ProjectSource, RequestFile, RequestPlace, RowKeeping, RuleAnswer, Scan, ScanBinding,
-    ScanCounters, ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanWorkers, ScreenRequirements,
-    SelectionNumber, TransferVocabulary, WorkerState as _,
+    ProjectAuthority, ProjectInputs, ProjectNotes, ProjectReach, ProjectRoot, ProjectSource,
+    RequestFile, RequestPlace, RowKeeping, RuleAnswer, Scan as _, ScanBinding, ScanCounters,
+    ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanWorkers, ScreenRequirements, SelectionNumber,
+    TransferVocabulary, WorkerState as _,
 };
 use ryo_language::{
     Bytes, Coverage, EntryObservation, FilePath, FileProject, GivenProjectInventory,
-    LanguageConnection, LanguageNaming, LanguageNumber, LanguagePort, ManifestReading,
+    LanguageConnection, LanguageNaming, LanguageNumber, LanguagePort as _, ManifestReading,
     ObservedEntries, ObservedEntryState, PrimaryFileRole, ProjectInventoryCompleteness,
     ProjectSearchScope, RootPath, SourcePath, ToolMessage,
 };
@@ -117,20 +114,11 @@ use ryo_relations::{
 };
 use ryo_ryoql::QueryModuleCatalog;
 use ryo_ryoql::syntax::service::identity as catalog_identity;
-use ryo_table::{Count, PackTables, WorkerShare};
+use ryo_table::{Count, WorkerShare};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-
-/// Output of [`PipelineService::execute_checked`] carrying both per-slot results and the
-/// pre-publish gate check outcome.
-pub(crate) struct CheckedBatchResult<E2> {
-    /// Completed reports or errors in original request order.
-    pub(crate) results: Vec<Result<QueryReport, PipelineError>>,
-    /// Result of the pre-publish gate closure (e.g. post-run memory budget check).
-    pub(crate) publish_gate: Result<(), E2>,
-}
 
 /// Pair of request slot index and its computed query answer or error.
 struct SlotAnswer {
@@ -178,43 +166,6 @@ fn language_seeds_from(prepared: &[PreparedLanguage]) -> Vec<ScopeLanguageSeed> 
         .collect()
 }
 
-/// Collaborator environment binding all static ports, engine services, and measurement kit for
-/// [`PipelineService`].
-pub trait PipelineEnv: Send + Sync {
-    /// Cross-file execution engine.
-    type CrossFile: CrossFile<Host = RequestHosts, Instruments = Self::Instruments>;
-    /// Per-file scan engine sharing the same table store and project population type.
-    type Scan: Scan<
-            Instruments = Self::Instruments,
-            Store = <Self::CrossFile as CrossFile>::Store,
-            Host = RequestHosts,
-            Project = ProjectPopulation<
-                <<Self::CrossFile as CrossFile>::Store as PackTables>::Packed,
-                <Self::CrossFile as CrossFile>::Instruments,
-                <Self::CrossFile as CrossFile>::Symbols,
-                <Self::CrossFile as CrossFile>::Projector,
-            >,
-        >;
-    /// Linked languages port.
-    type Language: LanguagePort<Instruments = Self::Instruments>;
-    /// Rule-group loading port.
-    type Load: LoadOutboundPort;
-    /// Repository file corpus port.
-    type Corpus: CorpusOutboundPort;
-    /// Path glob compiler and matcher port.
-    type PathGlobs: PathGlobsOutboundPort;
-    /// Persistent cross-run findings cache port.
-    type Cache: CacheOutboundPort;
-    /// Round measurement tally sink port.
-    type SessionReport: SessionReportOutboundPort;
-    /// Refused-query span attribution port.
-    type Refusal: RefusalOutboundPort;
-    /// Worker pool scheduler port.
-    type Scheduler: SchedulerOutboundPort;
-    /// Measuring kit.
-    type Instruments: Instruments;
-}
-
 /// Owned per-file project population shared between `CrossFile` and `Scan`.
 type SlotPopulation<E> = <<E as PipelineEnv>::Scan as ScanWorkers>::Project;
 
@@ -229,53 +180,10 @@ where
     plan: SlotExecutionPlan,
 }
 
-/// All concrete collaborators handed once into [`PipelineService::new`].
-pub struct PipelineParts<E: PipelineEnv> {
-    /// Per-file scan engine.
-    pub scan: E::Scan,
-    /// Cross-file evaluation engine.
-    pub cross_file: E::CrossFile,
-    /// Linked languages.
-    pub language: E::Language,
-    /// Compatible-group rule loader.
-    pub load: E::Load,
-    /// Repository file corpus.
-    pub corpus: E::Corpus,
-    /// Path glob matcher.
-    pub path_globs: E::PathGlobs,
-    /// Cross-run cache port.
-    pub cache: E::Cache,
-    /// Per-round tally reporter.
-    pub session_report: E::SessionReport,
-    /// Refused-query attribution port.
-    pub refusal: E::Refusal,
-    /// Worker scheduler.
-    pub scheduler: E::Scheduler,
-    /// Measuring kit.
-    pub instruments: E::Instruments,
-}
-
-impl<E: PipelineEnv> fmt::Debug for PipelineParts<E> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct(stringify!(PipelineParts))
-            .finish_non_exhaustive()
-    }
-}
-
 /// Application service owning the nine-step query execution pipeline and bounded `SessionCache`.
-pub struct PipelineService<E: PipelineEnv> {
-    /// Partition pending slots by their host relation schema.
-    groups: AdmissionGroups<E::Instruments>,
-    /// Merge disk and supplied sources before assigning file identifiers.
-    overlays: OverlayMerger<E::Instruments>,
-    /// Assign selected files to executable scan shards.
-    shard_planner: ShardPlanner<E::Instruments>,
-    /// Decode file and closed answers for one slot.
-    slot_decoder: SlotDecoder<E::Instruments>,
-    /// Hashes request project inputs into the key seed.
-    projects: ProjectHasher<E::Instruments>,
-    /// Derives the final kept scope key.
-    scopes: ScopeHasher<E::Instruments>,
+pub(super) struct PipelineService<E: PipelineEnv> {
+    /// Domain operations bound at the composition root.
+    domain: PipelineDomain<E::Instruments>,
     /// Injected ports and engine services.
     parts: PipelineParts<E>,
     /// Owned bounded in-session admission cache (`SESSION_CACHE` cap).
@@ -1382,97 +1290,9 @@ fn resolve_project_authority(listed: &ListedSlot) -> ProjectAuthority<'_> {
     }
 }
 
-impl<E: PipelineEnv> PipelineService<E> {
-    /// Builds a [`PipelineService`] from its injected collaborators and empty `SessionCache`.
-    #[must_use = "call execute() on the constructed PipelineService"]
-    pub fn new(parts: PipelineParts<E>) -> Self {
-        Self::new_with_policy(parts, RowKeeping::OnePerKey, UnclaimedPolicy::Ignore)
-    }
-
-    /// Builds a [`PipelineService`] with explicit [`RowKeeping`] and [`UnclaimedPolicy`].
-    #[must_use = "call execute() on the constructed PipelineService"]
-    pub(crate) fn new_with_policy(
-        parts: PipelineParts<E>,
-        row_keeping: RowKeeping,
-        unclaimed_policy: UnclaimedPolicy,
-    ) -> Self {
-        Self {
-            groups: AdmissionGroups::new(parts.instruments.clone()),
-            overlays: OverlayMerger::new(parts.instruments.clone()),
-            shard_planner: ShardPlanner::new(parts.instruments.clone()),
-            slot_decoder: SlotDecoder::new(parts.instruments.clone()),
-            projects: ProjectHasher::new(parts.instruments.clone()),
-            scopes: ScopeHasher::new(parts.instruments.clone()),
-            parts,
-            session: SessionCache::default(),
-            row_keeping,
-            unclaimed_policy,
-        }
-    }
-
-    /// Derives the deterministic [`KeptKey`] for one admitted slot, destructuring
-    /// [`CorpusQueryRequest`] exhaustively so adding any field forces explicit keying review.
-    fn compute_scope_key(
-        &self,
-        listed: &ListedSlot,
-        rule_seeds: Vec<ScopeRuleSeed>,
-        prepared_languages: &[PreparedLanguage],
-        file_seeds: Vec<FileKeySeed>,
-    ) -> KeptKey {
-        let CorpusQueryRequest {
-            project_inputs,
-            given_project_inventory,
-            source_language,
-            root: _root_path,
-            project_search_scope,
-            rules: _rules,
-            files,
-            hosted,
-            corpus,
-            beside: _beside,
-        } = &listed.request;
-
-        let project_key = ProjectKeyInputs {
-            repository: match &project_inputs.repository {
-                RepositorySource::FromCorpus => ProjectRepositoryKey::FromCorpus,
-                RepositorySource::Given => ProjectRepositoryKey::Given,
-                RepositorySource::Disk(dir) => ProjectRepositoryKey::Disk(EncodedPayload(
-                    dir.as_os_str().as_encoded_bytes().to_vec(),
-                )),
-            },
-            inventory: match &project_inputs.inventory {
-                ClosedInventory::FromCorpus => ClosedInventoryKey::FromCorpus,
-                ClosedInventory::Listed(paths) => ClosedInventoryKey::Listed(paths.as_ref()),
-            },
-            given_project_inventory,
-            project_search_scope,
-            corpus_mode: match corpus {
-                Corpus::Given(_) => CorpusModeKey::Given,
-                Corpus::Disk(CorpusListing::Walked) => CorpusModeKey::DiskWalked,
-                Corpus::Disk(CorpusListing::Listed(_)) => CorpusModeKey::DiskListed,
-            },
-        };
-        let scope_seed = ScopeKeySeed {
-            languages: language_seeds_from(prepared_languages),
-            source_language: match source_language {
-                SourceLanguage::Recognized => SeedText::from(RECOGNIZED_LANGUAGE_SEED),
-                SourceLanguage::Named(name) => SeedText::from(name.as_ref()),
-            },
-            root: SeedText::from(listed.root.as_ref()),
-            rules: rule_seeds,
-            globs: files
-                .iter()
-                .map(|glob| SeedText::from(glob.as_ref()))
-                .collect(),
-            hosted: hosted.iter().map(host_relation_digest).collect(),
-            project_digest: self.projects.digest_project_inputs(&project_key),
-            files: file_seeds,
-        };
-        KeptKey::from(self.scopes.derive_scope_key(&scope_seed).0)
-    }
-
+impl<E: PipelineEnv> PipelineServicePort for PipelineService<E> {
     /// Executes one batch of [`CorpusQueryRequest`]s through the nine-step pipeline.
-    pub fn execute(
+    fn execute(
         &self,
         requests: Vec<CorpusQueryRequest>,
     ) -> Vec<Result<QueryReport, PipelineError>> {
@@ -1481,7 +1301,7 @@ impl<E: PipelineEnv> PipelineService<E> {
 
     /// Executes one batch and invokes `before_publish` prior to persisting newly computed scopes,
     /// suppressing cache publication when the gate returns `Err`.
-    pub(crate) fn execute_checked<G, E2>(
+    fn execute_checked<G, E2>(
         &self,
         requests: Vec<CorpusQueryRequest>,
         before_publish: G,
@@ -1565,6 +1385,85 @@ impl<E: PipelineEnv> PipelineService<E> {
             publish_gate: gate_result.unwrap_or(Ok(())),
         }
     }
+}
+
+impl<E: PipelineEnv> PipelineService<E> {
+    /// Bind the caller's collaborators and keep one admission cache for the session.
+    pub(super) fn new(
+        parts: PipelineParts<E>,
+        domain: PipelineDomain<E::Instruments>,
+        row_keeping: RowKeeping,
+        unclaimed_policy: UnclaimedPolicy,
+    ) -> Self {
+        Self {
+            domain,
+            parts,
+            session: SessionCache::default(),
+            row_keeping,
+            unclaimed_policy,
+        }
+    }
+
+    /// Derives the deterministic [`KeptKey`] for one admitted slot, destructuring
+    /// [`CorpusQueryRequest`] exhaustively so adding any field forces explicit keying review.
+    fn compute_scope_key(
+        &self,
+        listed: &ListedSlot,
+        rule_seeds: Vec<ScopeRuleSeed>,
+        prepared_languages: &[PreparedLanguage],
+        file_seeds: Vec<FileKeySeed>,
+    ) -> KeptKey {
+        let CorpusQueryRequest {
+            project_inputs,
+            given_project_inventory,
+            source_language,
+            root: _root_path,
+            project_search_scope,
+            rules: _rules,
+            files,
+            hosted,
+            corpus,
+            beside: _beside,
+        } = &listed.request;
+
+        let project_key = ProjectKeyInputs {
+            repository: match &project_inputs.repository {
+                RepositorySource::FromCorpus => ProjectRepositoryKey::FromCorpus,
+                RepositorySource::Given => ProjectRepositoryKey::Given,
+                RepositorySource::Disk(dir) => ProjectRepositoryKey::Disk(EncodedPayload(
+                    dir.as_os_str().as_encoded_bytes().to_vec(),
+                )),
+            },
+            inventory: match &project_inputs.inventory {
+                ClosedInventory::FromCorpus => ClosedInventoryKey::FromCorpus,
+                ClosedInventory::Listed(paths) => ClosedInventoryKey::Listed(paths.as_ref()),
+            },
+            given_project_inventory,
+            project_search_scope,
+            corpus_mode: match corpus {
+                Corpus::Given(_) => CorpusModeKey::Given,
+                Corpus::Disk(CorpusListing::Walked) => CorpusModeKey::DiskWalked,
+                Corpus::Disk(CorpusListing::Listed(_)) => CorpusModeKey::DiskListed,
+            },
+        };
+        let scope_seed = ScopeKeySeed {
+            languages: language_seeds_from(prepared_languages),
+            source_language: match source_language {
+                SourceLanguage::Recognized => SeedText::from(RECOGNIZED_LANGUAGE_SEED),
+                SourceLanguage::Named(name) => SeedText::from(name.as_ref()),
+            },
+            root: SeedText::from(listed.root.as_ref()),
+            rules: rule_seeds,
+            globs: files
+                .iter()
+                .map(|glob| SeedText::from(glob.as_ref()))
+                .collect(),
+            hosted: hosted.iter().map(host_relation_digest).collect(),
+            project_digest: self.domain.projects.digest_project_inputs(&project_key),
+            files: file_seeds,
+        };
+        KeptKey::from(self.domain.scopes.derive_scope_key(&scope_seed).0)
+    }
 
     /// Walks or merges each request's inventory on the calling thread, canonicalizing effective
     /// paths into [`SortedPaths`] before admission, `FileId` assignment, and glob selection.
@@ -1588,9 +1487,10 @@ impl<E: PipelineEnv> PipelineService<E> {
                 Corpus::Given(sources) => {
                     let given_entries: Vec<OverlayEntry> =
                         sources.iter().map(case_to_overlay).collect();
-                    let merged = self
-                        .overlays
-                        .merge_overlays(&[], &given_entries, &beside_entries);
+                    let merged =
+                        self.domain
+                            .overlays
+                            .merge_overlays(&[], &given_entries, &beside_entries);
                     listed_slots.push(ListedSlot {
                         slot: ScopeIndex::from(slot),
                         request,
@@ -1605,9 +1505,11 @@ impl<E: PipelineEnv> PipelineService<E> {
                 Corpus::Disk(listing) => match self.parts.corpus.inventory(listing.clone()) {
                     Ok(inventory) => {
                         let extracted = extract_inventory(inventory);
-                        let merged =
-                            self.overlays
-                                .merge_overlays(&extracted.paths, &[], &beside_entries);
+                        let merged = self.domain.overlays.merge_overlays(
+                            &extracted.paths,
+                            &[],
+                            &beside_entries,
+                        );
                         listed_slots.push(ListedSlot {
                             slot: ScopeIndex::from(slot),
                             request,
@@ -2190,7 +2092,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 hosted: slot.hosted.clone(),
             })
             .collect();
-        let groups = self.groups.partition_compatible_groups(&slot_hosted);
+        let groups = self.domain.groups.partition_compatible_groups(&slot_hosted);
         let linked_languages: Vec<LinkedLanguage> = prepared_languages
             .iter()
             .map(|lang| lang.linked.clone())
@@ -2399,7 +2301,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 RouteFileLength(len)
             })
             .collect();
-        let routed = self.shard_planner.build_routed_shards_with_keeping(
+        let routed = self.domain.shard_planner.build_routed_shards_with_keeping(
             &lengths,
             &slot.specs,
             selected_per_rule,
@@ -2588,7 +2490,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             .parts
             .instruments
             .enter(PointName::from(QueryPoint::Decode));
-        let decoded = match self.slot_decoder.decode_slot_answers(
+        let decoded = match self.domain.slot_decoder.decode_slot_answers(
             slot.listed.paths.as_ref(),
             &slot.specs,
             loaded_programs,

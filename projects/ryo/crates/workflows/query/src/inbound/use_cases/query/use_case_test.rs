@@ -1,5 +1,5 @@
 //! Pipeline lifecycle, multi-worker determinism, cache invalidation matrix, and behavioral proofs
-//! for [`super::use_case::QueryUseCaseImpl`].
+//! for `QueryUseCase`.
 
 use super::errors::QueryError;
 use super::fixtures::{
@@ -7,16 +7,10 @@ use super::fixtures::{
     build_use_case, given_request, line_count_query, named_query, rule_id,
 };
 use super::interface::QueryUseCase as _;
-use super::use_case::{QueryEnv, QueryPorts, QueryUseCaseImpl};
-use crate::application::pipeline::constants::SESSION_CACHE;
 use crate::application::pipeline::errors::PipelineError;
-use crate::application::pipeline::service::{session_cache_len, session_cache_put};
-use crate::application::pipeline::types::{
-    CaseSource, CorpusQueryRequest, Port, QueryReport, SessionCache,
-};
+use crate::application::pipeline::types::{CaseSource, CorpusQueryRequest, Port, QueryReport};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::admit::types::{HostRowNumber, SourceLanguage};
-use crate::domain::answer_codec::types::DigestKey;
 use crate::domain::decode::types::{Cell, Slot};
 use crate::domain::route::service_test::fake_store::{
     Store as FakeStore, TestTable as FakeAnswers,
@@ -41,6 +35,7 @@ use crate::outbound::scheduler::interface::SchedulerOutboundPort;
 use crate::outbound::scheduler::types::{WorkerCount, WorkersAsked};
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
 use crate::outbound::session_report::interface::SessionReportOutboundPort;
+use crate::{QueryEnv, QueryPorts};
 use instrumentation::recording::Recorder;
 use ryo_engine::{
     AnswerWords, CrossFileSink, FileAnswers, FileRead, JobRules, PartialCause, PartialRead,
@@ -49,14 +44,12 @@ use ryo_engine::{
 };
 use ryo_language::{FilePath, FileProject, SymbolTableService};
 use ryo_plan::lower::types::WrittenText;
-use ryo_programs::programs;
 use ryo_relations::{
     catalog::types::Relation,
     description::types::{HostColumnName, HostKind, HostRelationName, LanguageName},
     row_writer::types::Missing,
 };
 use ryo_ryoql::{Attribution, ByteOffset, QuerySpan, RefusalMessage, RefusedKind, RefusedQuery};
-use ryo_symbols::{FrozenDictionary, TextId};
 use ryo_table::{CellKind, CellWord, Count, WorkerShare};
 use ryo_tree::LocateService;
 use std::collections::BTreeMap;
@@ -337,9 +330,7 @@ fn subject(scenario: Scenario) -> Result<OutcomeSummary, QueryError> {
                 reason: Message::from("obs exec"),
             }))
         }
-        Scenario::MapPathNotText => Err(QueryError::from(PipelineError::PathNotText {
-            path: PathBuf::from("/bad"),
-        })),
+        Scenario::MapPathNotText => run_injected_refusal(),
         Scenario::MapProjectPath => Err(QueryError::from(PipelineError::ProjectPath {
             path: FilePath::from("bad".to_owned()),
         })),
@@ -461,23 +452,7 @@ fn run_failed_publish_scenario() -> Result<OutcomeSummary, QueryError> {
 
 /// Bounded `SessionCache` caps retained entries at `SESSION_CACHE`.
 fn run_bounded_cache_scenario() -> OutcomeSummary {
-    let cache = SessionCache::default();
-    let dummy = programs(
-        FrozenDictionary::default(),
-        TextId::from(0_u32),
-        Vec::new(),
-        Vec::new(),
-    );
-    for idx in 0_usize..SESSION_CACHE.saturating_add(4_usize) {
-        let mut key = [0_u8; 16];
-        let raw = u64::try_from(idx).unwrap_or(u64::MAX).to_le_bytes();
-        if let Some(prefix) = key.get_mut(..8_usize) {
-            prefix.copy_from_slice(&raw);
-        }
-        let reqs = Arc::new(ryo_engine::ScreenRequirements::for_programs(&dummy));
-        session_cache_put(&cache, DigestKey(key), dummy.clone(), reqs);
-    }
-    let retained = i64::try_from(usize::from(session_cache_len(&cache))).unwrap_or(i64::MAX);
+    let retained = crate::application::pipeline::service_test::retained_admissions();
     OutcomeSummary {
         numbers: vec![retained],
         load_calls: 0_usize,
@@ -500,8 +475,8 @@ fn run_rayon_determinism_scenario() -> Result<OutcomeSummary, QueryError> {
         let rec = Recorder::default();
         let scan = RichScan::new();
         let scans = Arc::clone(&scan.scans);
-        let uc = QueryUseCaseImpl::<RealEnv<CorpusFake, _, _>>::new(
-            QueryPorts {
+        let uc = crate::factory::new((
+            QueryPorts::<RealEnv<CorpusFake, _, _>> {
                 scan,
                 cross_file: FakeCrossFile::new(rec.clone()),
                 language: FakeLanguage,
@@ -514,7 +489,8 @@ fn run_rayon_determinism_scenario() -> Result<OutcomeSummary, QueryError> {
                 scheduler: rayon_scheduler(WorkersAsked::from(workers), rec.clone()),
             },
             rec,
-        );
+        ))
+        .query();
         let pairs: Vec<(&str, &str)> = files
             .iter()
             .map(|(path, body)| (path.as_str(), body.as_str()))
@@ -628,8 +604,8 @@ fn run_cache_lookup_degraded_scenario() -> Result<OutcomeSummary, QueryError> {
 /// Unavailable scheduler fails runnable requests with `QueryError::Execution`.
 fn run_scheduler_failure_scenario() -> Result<OutcomeSummary, QueryError> {
     let rec = Recorder::default();
-    let uc = QueryUseCaseImpl::<RealEnv<CorpusFake, PathGlobsFake, FailingSchedulerFake>>::new(
-        QueryPorts {
+    let uc = crate::factory::new((
+        QueryPorts::<RealEnv<CorpusFake, PathGlobsFake, FailingSchedulerFake>> {
             scan: RichScan::new(),
             cross_file: FakeCrossFile::new(rec.clone()),
             language: FakeLanguage,
@@ -642,7 +618,8 @@ fn run_scheduler_failure_scenario() -> Result<OutcomeSummary, QueryError> {
             scheduler: FailingSchedulerFake::unavailable(),
         },
         rec,
-    );
+    ))
+    .query();
     let report = uc
         .query(vec![single_rule_request(vec![("a.txt", "hi")])])
         .remove(0_usize)?;
@@ -1011,8 +988,8 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
     let kit = Recorder::default();
     let scan = RichScan::new();
     let scans = Arc::clone(&scan.scans);
-    let uc = QueryUseCaseImpl::<RealEnv<_, _, _>>::new(
-        QueryPorts {
+    let uc = crate::factory::new((
+        QueryPorts::<RealEnv<_, _, _>> {
             scan,
             cross_file: FakeCrossFile::new(kit.clone()),
             language: FakeLanguage,
@@ -1030,7 +1007,8 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
             scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
         },
         kit.clone(),
-    );
+    ))
+    .query();
     let broken = full_disk_query_request(root, "broken", broken_query());
     let mut unknown = full_disk_query_request(root, "unknown", line_count_query());
     unknown.source_language = SourceLanguage::Named(LanguageName::from("unknown".to_owned()));
@@ -1091,8 +1069,8 @@ fn run_project_only_filesystem_file_scenario() -> Result<OutcomeSummary, QueryEr
     ))
     .expect("project-only query parses");
 
-    let uc = QueryUseCaseImpl::<FullQueryEnv<_, _, _, _, _, _, _>>::new(
-        QueryPorts {
+    let uc = crate::factory::new((
+        QueryPorts::<FullQueryEnv<_, _, _, _, _, _, _>> {
             scan: full_stack::build_scan_service(),
             cross_file: full_stack::build_cross_file_service(),
             language: full_stack::ExtLanguagePort::new(),
@@ -1110,7 +1088,8 @@ fn run_project_only_filesystem_file_scenario() -> Result<OutcomeSummary, QueryEr
             scheduler: rayon_scheduler(WorkersAsked::from(2_u32), instrumentation::Off),
         },
         instrumentation::Off,
-    );
+    ))
+    .query();
     let report = uc
         .query(vec![full_disk_query_request(
             repo_dir.path(),
@@ -1165,8 +1144,8 @@ fn run_mixed_claimed_and_unclaimed_scenario() -> Result<OutcomeSummary, QueryErr
     ))
     .expect("function query parses");
 
-    let uc = QueryUseCaseImpl::<FullQueryEnv<_, _, _, _, _, _, _>>::new(
-        QueryPorts {
+    let uc = crate::factory::new((
+        QueryPorts::<FullQueryEnv<_, _, _, _, _, _, _>> {
             scan: full_stack::build_scan_service(),
             cross_file: full_stack::build_cross_file_service(),
             language: full_stack::ExtLanguagePort::new(),
@@ -1184,7 +1163,8 @@ fn run_mixed_claimed_and_unclaimed_scenario() -> Result<OutcomeSummary, QueryErr
             scheduler: rayon_scheduler(WorkersAsked::from(2_u32), instrumentation::Off),
         },
         instrumentation::Off,
-    );
+    ))
+    .query();
     let report = uc
         .query(vec![full_disk_query_request(
             repo_dir.path(),
@@ -1221,5 +1201,36 @@ fn run_mixed_claimed_and_unclaimed_scenario() -> Result<OutcomeSummary, QueryErr
         numbers: vec![i64::try_from(names.len()).unwrap_or(i64::MAX)],
         load_calls: 0_usize,
         scan_calls: 0_usize,
+    })
+}
+
+/// Exercise the use-case factory with a different pipeline and the caller's recorder.
+fn run_injected_refusal() -> Result<OutcomeSummary, QueryError> {
+    let calls = AtomicUsize::new(0);
+    let recorder = Recorder::default();
+    let operation =
+        super::factory::new(super::fixtures::RefusingPipeline(&calls), recorder.clone());
+    let mut first = single_rule_request(vec![("a.txt", "hi")]);
+    first.root = PathBuf::from("/bad");
+    let mut second = single_rule_request(vec![("b.txt", "there")]);
+    second.root = PathBuf::from("/second");
+    let mut answers = operation.query(vec![first, second]);
+    assert_eq!(answers.len(), 2);
+    assert_eq!(
+        answers.pop(),
+        Some(Err(QueryError::PathNotText {
+            path: PathBuf::from("/second")
+        }))
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let snapshot = recorder.snapshot().expect("balanced query call");
+    let point = &snapshot.threads[&std::thread::current().id()].points["query.call"];
+    assert_eq!(point.calls, 1);
+    assert_eq!(point.outcomes["completed"], 1);
+    let report = answers.remove(0)?;
+    Ok(OutcomeSummary {
+        numbers: sorted_numbers(&report),
+        load_calls: 0,
+        scan_calls: 0,
     })
 }

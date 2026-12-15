@@ -40,9 +40,7 @@ use ryo_programs::{
     LoadedRules, RefusedRule, RuleCoverage, RuleRefusal, programs,
 };
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
-use ryo_query::inbound::use_cases::query::use_case::{QueryEnv, QueryPorts, QueryUseCaseImpl};
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
-use ryo_query::inbound::use_cases::rows::use_case::{RowsEnv, RowsPorts, RowsUseCaseImpl};
 use ryo_query::outbound::cache::types::{Kept, KeptEntry, KeptKey, KeptScope};
 use ryo_query::outbound::corpus::types::{
     CorpusEntry, CorpusInput, CorpusInventory, FileOrigin, FileSize, FileStat, FileVersion,
@@ -59,6 +57,8 @@ use ryo_query::{
     RunReport, RunRequest, SchedulerError, SchedulerOutboundPort, SessionReportOutboundPort,
     SourceLanguage, SourceText, Spread,
 };
+use ryo_query::{QueryEnv, QueryPorts};
+use ryo_query::{RowsEnv, RowsPorts};
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     catalog::types::Relation,
@@ -978,7 +978,7 @@ impl QueryHeadingsOutboundPort for BddHeadings {
     }
 }
 
-/// BDD environment for `QueryUseCaseImpl`.
+/// BDD environment for `QueryUseCase`.
 struct BddQueryEnv;
 
 impl QueryEnv for BddQueryEnv {
@@ -995,7 +995,7 @@ impl QueryEnv for BddQueryEnv {
     type Instruments = Recorder;
 }
 
-/// BDD environment for `RowsUseCaseImpl`.
+/// BDD environment for `RowsUseCase`.
 struct BddRowsEnv;
 
 impl RowsEnv for BddRowsEnv {
@@ -1074,13 +1074,13 @@ fn given_request(rules: BTreeMap<RuleId, NamedQuery>, sources: Vec<(&str, &str)>
     }
 }
 
-/// Executes `world.query_requests` through a fresh `QueryUseCaseImpl` sharing `world.kept_scopes`.
+/// Executes `world.query_requests` through a fresh `QueryUseCase` sharing `world.kept_scopes`.
 fn bdd_query_run(world: &mut Behavior) {
     let scans = Arc::new(AtomicUsize::new(0_usize));
     let loads = Arc::new(AtomicUsize::new(0_usize));
     let kit = Recorder::default();
-    let uc = QueryUseCaseImpl::<BddQueryEnv>::new(
-        QueryPorts {
+    let uc = ryo_query::factory::new((
+        QueryPorts::<BddQueryEnv> {
             scan: BddScan {
                 scans: Arc::clone(&scans),
                 mode: world.scan_mode,
@@ -1106,13 +1106,14 @@ fn bdd_query_run(world: &mut Behavior) {
             },
         },
         kit,
-    );
+    ))
+    .query();
     world.query_results = uc.query(world.query_requests.clone());
     world.last_load_calls = loads.load(Ordering::SeqCst);
     world.last_scan_calls = scans.load(Ordering::SeqCst);
 }
 
-/// Executes `world.rows_queries` through a `RowsUseCaseImpl`.
+/// Executes `world.rows_queries` through a `RowsUseCase`.
 fn bdd_rows_run(world: &mut Behavior) {
     let budget_calls = Arc::new(AtomicUsize::new(0_usize));
     let files = world
@@ -1131,8 +1132,8 @@ fn bdd_rows_run(world: &mut Behavior) {
         })
         .collect();
     let kit = Recorder::default();
-    let uc = RowsUseCaseImpl::<BddRowsEnv>::new(
-        RowsPorts {
+    let uc = ryo_query::factory::new((
+        RowsPorts::<BddRowsEnv> {
             scan: BddScan {
                 scans: Arc::new(AtomicUsize::new(0_usize)),
                 mode: BddScanMode::EmitRows,
@@ -1168,7 +1169,8 @@ fn bdd_rows_run(world: &mut Behavior) {
             },
         },
         kit,
-    );
+    ))
+    .rows();
     world.rows_result = Some(uc.rows(RunRequest {
         root: PathBuf::from("/repo"),
         queries: world.rows_queries.clone(),

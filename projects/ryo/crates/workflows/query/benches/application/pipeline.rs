@@ -36,7 +36,6 @@ use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, Load, LoadEntry,
     LoadRequest, LoadedRules, Programs, RefusedRule, RuleCoverage, RuleRefusal, programs,
 };
-use ryo_query::application::pipeline::service::{PipelineEnv, PipelineParts, PipelineService};
 use ryo_query::domain::admit::types::SourceLanguage;
 use ryo_query::domain::route::types::RequestHosts;
 use ryo_query::outbound::cache::errors::CacheError;
@@ -56,6 +55,7 @@ use ryo_query::outbound::scheduler::factory::sequential as sequential_scheduler;
 use ryo_query::outbound::scheduler::interface::SchedulerOutboundPort;
 use ryo_query::outbound::session_report::factory::off as off_report;
 use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
+use ryo_query::{PipelineEnv, PipelineParts, PipelineServicePort};
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService, catalog::types::Relation,
     cells::service::RowEncoder, description::types::RelationName, form::service::FormService,
@@ -155,8 +155,8 @@ where
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let root_str = state.repo_dir.path().to_string_lossy().into_owned();
-        let service =
-            PipelineService::<ReplayPipelineEnv<_, _, _, _, _, _, _, _>>::new(PipelineParts {
+        let service = ryo_query::factory::new((
+            PipelineParts::<ReplayPipelineEnv<_, _, _, _, _, _, _, _>> {
                 scan: ReplayScan::default(),
                 cross_file: ReplayCrossFile(state.kit.clone()),
                 language: LanguagePortService::new(Languages::default(), state.kit.clone()),
@@ -173,7 +173,11 @@ where
                 refusal: unspanned_refusal(state.kit.clone()),
                 scheduler: sequential_scheduler(state.kit.clone()),
                 instruments: state.kit.clone(),
-            });
+            },
+            ryo_engine::RowKeeping::OnePerKey,
+            ryo_query::application::pipeline::types::UnclaimedPolicy::Ignore,
+        ))
+        .pipeline();
         execute_pipeline(&service, &state.fixture, state.repo_dir.path())
     }
 
@@ -683,14 +687,11 @@ impl Load for ReplayProgramsLoad {
 }
 
 /// Run one clean query and require the captured row payload, subject and location.
-fn execute_pipeline<E>(
-    service: &PipelineService<E>,
+fn execute_pipeline(
+    service: &impl PipelineServicePort,
     fixture: &CorpusFixture,
     root: &Path,
-) -> Result<Vec<String>, ReplayError>
-where
-    E: PipelineEnv,
-{
+) -> Result<Vec<String>, ReplayError> {
     let mut clean_fixture = fixture.clone();
     clean_fixture
         .rules
@@ -730,8 +731,8 @@ where
     I: Instruments,
 {
     let cache = Arc::new(memory_cache(kit.clone()));
-    let service =
-        PipelineService::<ReplayPipelineEnv<_, _, _, _, _, _, _, _>>::new(PipelineParts {
+    let service = ryo_query::factory::new((
+        PipelineParts::<ReplayPipelineEnv<_, _, _, _, _, _, _, _>> {
             scan: ReplayScan::default(),
             cross_file: ReplayCrossFile(kit.clone()),
             language: LanguagePortService::new(Languages::default(), kit.clone()),
@@ -747,7 +748,11 @@ where
             refusal: unspanned_refusal(kit.clone()),
             scheduler: sequential_scheduler(kit.clone()),
             instruments: kit,
-        });
+        },
+        ryo_engine::RowKeeping::OnePerKey,
+        ryo_query::application::pipeline::types::UnclaimedPolicy::Ignore,
+    ))
+    .pipeline();
     let report = execute_pipeline(&service, fixture, Path::new("corpus"))?;
     let kept = cache
         .read()

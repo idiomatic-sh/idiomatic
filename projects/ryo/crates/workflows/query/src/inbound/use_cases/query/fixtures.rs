@@ -6,10 +6,12 @@ use super::constants::{
     FIXTURE_PARSE_EXPECT, FIXTURE_PREPARE_EXPECT, FIXTURE_RELATION_LINE_COUNT,
     FIXTURE_REPO_PARTIAL, FIXTURE_REPO_ROOT, FIXTURE_RULE_ID_EXPECT,
 };
-use crate::application::pipeline::types::{CaseSource, Corpus, CorpusQueryRequest, NamedQuery};
+use crate::application::pipeline::errors::PipelineError;
+use crate::application::pipeline::types::{
+    CaseSource, CheckedBatchResult, Corpus, CorpusQueryRequest, NamedQuery, QueryReport,
+};
 use crate::domain::admit::types::{QueryApplicability, SourceLanguage};
 use crate::domain::route::types::RequestHosts;
-use crate::inbound::use_cases::query::use_case::{QueryEnv, QueryPorts, QueryUseCaseImpl};
 use crate::outbound::cache::fixtures::fake::CacheFake;
 use crate::outbound::corpus::fixtures::fake::CorpusFake;
 use crate::outbound::corpus::types::{ClosedInventory, ProjectAuthorityInputs, RepositorySource};
@@ -20,6 +22,7 @@ use crate::outbound::refusal::fixtures::fake::RefusalFake;
 use crate::outbound::scheduler::fixtures::fake::SchedulerFake;
 use crate::outbound::scheduler::types::WorkerCount;
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
+use crate::{QueryEnv, QueryPorts};
 use instrumentation::recording::Recorder;
 use ryo_engine::{
     AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswer, CrossFileAnswers, CrossFileError,
@@ -698,7 +701,7 @@ impl LoadOutboundPort for CountingKernelLoad {
     }
 }
 
-/// Static test environment for [`QueryUseCaseImpl`].
+/// Static test environment for `QueryUseCase`.
 pub(crate) struct TestQueryEnv;
 
 impl QueryEnv for TestQueryEnv {
@@ -765,29 +768,29 @@ pub(crate) fn named_query(query: RyoQlQuery) -> NamedQuery {
 }
 
 /// Bundle returned by [`build_use_case`] exposing fakes and counters for assertions.
-pub(crate) struct QueryHarness {
+pub(crate) struct QueryHarness<Q> {
     /// Subject under test.
-    pub(crate) use_case: QueryUseCaseImpl<TestQueryEnv>,
+    pub(crate) use_case: Q,
     /// Shared scan counter.
     pub(crate) scans: Arc<AtomicUsize>,
     /// Shared load counter.
     pub(crate) loads: Arc<AtomicUsize>,
 }
 
-/// Constructs a [`QueryUseCaseImpl`] wired with `workers`, `cache`, `refusal`, and `behavior`.
+/// Constructs a `QueryUseCase` wired with `workers`, `cache`, `refusal`, and `behavior`.
 pub(crate) fn build_use_case(
     workers: WorkerCount,
     cache: CacheFake,
     refusal: RefusalFake,
     behavior: ScanBehavior,
-) -> QueryHarness {
+) -> QueryHarness<impl super::interface::QueryUseCase> {
     let scan = FakeScan::with_behavior(behavior);
     let scans = Arc::clone(&scan.scans);
     let load = CountingKernelLoad::new();
     let loads = Arc::clone(&load.calls);
     let rec = Recorder::default();
-    let use_case = QueryUseCaseImpl::<TestQueryEnv>::new(
-        QueryPorts {
+    let use_case = crate::factory::new((
+        QueryPorts::<TestQueryEnv> {
             scan,
             cross_file: FakeCrossFile::new(rec.clone()),
             language: FakeLanguage,
@@ -800,10 +803,43 @@ pub(crate) fn build_use_case(
             scheduler: SchedulerFake::with_workers(workers),
         },
         rec,
-    );
+    ))
+    .query();
     QueryHarness {
         use_case,
         scans,
         loads,
+    }
+}
+
+/// Reject each submitted root so the caller can verify ordered refusal mapping.
+pub(super) struct RefusingPipeline<'a>(pub(super) &'a AtomicUsize);
+
+impl crate::PipelineServicePort for RefusingPipeline<'_> {
+    fn execute(
+        &self,
+        requests: Vec<CorpusQueryRequest>,
+    ) -> Vec<Result<QueryReport, PipelineError>> {
+        self.execute_checked(requests, || Ok::<(), ()>(())).results
+    }
+
+    fn execute_checked<G, E>(
+        &self,
+        requests: Vec<CorpusQueryRequest>,
+        before_publish: G,
+    ) -> CheckedBatchResult<E>
+    where
+        G: FnOnce() -> Result<(), E> + Send,
+        E: Send,
+    {
+        let _prior = self.0.fetch_add(1, Ordering::SeqCst);
+        let results = requests
+            .into_iter()
+            .map(|request| Err(PipelineError::PathNotText { path: request.root }))
+            .collect();
+        CheckedBatchResult {
+            results,
+            publish_gate: before_publish(),
+        }
     }
 }

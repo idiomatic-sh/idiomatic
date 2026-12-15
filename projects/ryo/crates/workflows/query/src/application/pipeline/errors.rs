@@ -1,4 +1,4 @@
-//! Failures returned per request slot by [`super::service::PipelineService`].
+//! Failures returned per request slot by [`super::interface::PipelineServicePort`].
 
 use super::types::Port;
 use crate::domain::admit::types::HostRowNumber;

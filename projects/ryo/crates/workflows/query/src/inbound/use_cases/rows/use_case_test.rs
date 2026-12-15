@@ -1,10 +1,9 @@
-//! Behavioral proofs for [`super::use_case::RowsUseCaseImpl`] and all seven
+//! Behavioral proofs for `RowsUseCase` and all seven
 //! [`super::errors::RowsError`] variants.
 
 use super::errors::RowsError;
 use super::interface::RowsUseCase as _;
 use super::types::RunRequest;
-use super::use_case::{RowsEnv, RowsPorts, RowsUseCaseImpl};
 use crate::application::pipeline::errors::PipelineError;
 use crate::application::pipeline::types::Port;
 use crate::domain::decode::types::{Cell, CellNumber, CellSymbol, QueryPlurality, RowLimit, Slot};
@@ -28,6 +27,7 @@ use crate::outbound::refusal::fixtures::fake::RefusalFake;
 use crate::outbound::scheduler::fixtures::fake::SchedulerFake;
 use crate::outbound::scheduler::types::WorkerCount;
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
+use crate::{RowsEnv, RowsPorts};
 use instrumentation::recording::Recorder;
 use ryo_engine::{
     AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswers, CrossFileError, CrossFileRun,
@@ -630,7 +630,7 @@ impl QueryHeadingsOutboundPort for SequenceHeadings {
     }
 }
 
-/// Static test environment for [`RowsUseCaseImpl`].
+/// Static test environment for `RowsUseCase`.
 struct TestRowsEnv;
 
 impl RowsEnv for TestRowsEnv {
@@ -657,7 +657,7 @@ fn sample_query() -> RyoQlQuery {
     .expect("sample query must parse")
 }
 
-/// Builds a `RowsUseCaseImpl` over the supplied test doubles and an explicit cache double.
+/// Builds a `RowsUseCase` over the supplied test doubles and an explicit cache double.
 fn build_rows_with_cache(
     rows_per_file: usize,
     files: Vec<&str>,
@@ -665,7 +665,7 @@ fn build_rows_with_cache(
     headings: SequenceHeadings,
     cache: CacheFake,
     recorder: Recorder,
-) -> RowsUseCaseImpl<TestRowsEnv> {
+) -> impl super::interface::RowsUseCase {
     let corpus_files: Vec<CorpusFile> = files
         .into_iter()
         .map(|name| CorpusFile {
@@ -674,8 +674,8 @@ fn build_rows_with_cache(
             bytes: OwnedFileBytes::from(b"content".as_slice()),
         })
         .collect();
-    RowsUseCaseImpl::<TestRowsEnv>::new(
-        RowsPorts {
+    crate::factory::new((
+        RowsPorts::<TestRowsEnv> {
             scan: RowsFakeScan { rows_per_file },
             cross_file: RowsFakeCrossFile(recorder.clone()),
             language: RowsFakeLanguage,
@@ -690,16 +690,17 @@ fn build_rows_with_cache(
             headings,
         },
         recorder,
-    )
+    ))
+    .rows()
 }
 
-/// Builds a `RowsUseCaseImpl` over the supplied test doubles.
+/// Builds a `RowsUseCase` over the supplied test doubles.
 fn build_rows(
     rows_per_file: usize,
     files: Vec<&str>,
     memory: SequenceMemory,
     headings: SequenceHeadings,
-) -> RowsUseCaseImpl<TestRowsEnv> {
+) -> impl super::interface::RowsUseCase {
     build_rows_with_cache(
         rows_per_file,
         files,
@@ -1218,8 +1219,8 @@ fn project_only_filesystem_file_query_returns_exact_paths_through_rows_use_case(
     ))
     .expect("project-only query parses");
 
-    let uc = RowsUseCaseImpl::<FullRowsEnv<_, _, _, _, _, _, _>>::new(
-        RowsPorts {
+    let uc = crate::factory::new((
+        RowsPorts::<FullRowsEnv<_, _, _, _, _, _, _>> {
             scan: full_stack::build_scan_service(),
             cross_file: full_stack::build_cross_file_service(),
             language: full_stack::ExtLanguagePort::new(),
@@ -1239,7 +1240,8 @@ fn project_only_filesystem_file_query_returns_exact_paths_through_rows_use_case(
             headings: RegressionHeadings,
         },
         instrumentation::Off,
-    );
+    ))
+    .rows();
     let report = uc
         .rows(RunRequest {
             root: repo_dir.path().to_path_buf(),
@@ -1290,8 +1292,8 @@ fn mixed_claimed_and_unclaimed_repo_runs_language_filled_query_through_rows_use_
     ))
     .expect("function query parses");
 
-    let uc = RowsUseCaseImpl::<FullRowsEnv<_, _, _, _, _, _, _>>::new(
-        RowsPorts {
+    let uc = crate::factory::new((
+        RowsPorts::<FullRowsEnv<_, _, _, _, _, _, _>> {
             scan: full_stack::build_scan_service(),
             cross_file: full_stack::build_cross_file_service(),
             language: full_stack::ExtLanguagePort::new(),
@@ -1311,7 +1313,8 @@ fn mixed_claimed_and_unclaimed_repo_runs_language_filled_query_through_rows_use_
             headings: RegressionHeadings,
         },
         instrumentation::Off,
-    );
+    ))
+    .rows();
     let report = uc
         .rows(RunRequest {
             root: repo_dir.path().to_path_buf(),

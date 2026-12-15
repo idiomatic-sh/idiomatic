@@ -10,7 +10,6 @@ use ryo_query::domain::admit::types::SourceLanguage;
 use ryo_query::domain::route::types::SourceText;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
-use ryo_query::inbound::use_cases::query::use_case::{QueryEnv, QueryPorts, QueryUseCaseImpl};
 use ryo_query::outbound::cache::factory::{discard as discard_cache, file as file_cache};
 use ryo_query::outbound::cache::interface::CacheOutboundPort;
 use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheDirectory, CacheLocation};
@@ -31,6 +30,7 @@ use ryo_query::outbound::session_report::factory::{
     CheckSessionLineConnection, check_session_line, off as off_report,
 };
 use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
+use ryo_query::{QueryEnv, QueryPorts};
 use ryo_relations::description::types::LanguageName;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::collections::BTreeMap;
@@ -94,7 +94,7 @@ pub(crate) struct QueryState<I> {
 /// Replay case for `QueryUseCase::query` across all four corpora.
 pub(crate) struct QueryReplay<I>(PhantomData<I>);
 
-/// Builds one replay [`QueryUseCaseImpl`] over `repo_dir` and `cache_dir`.
+/// Builds one replay `QueryUseCase` over `repo_dir` and `cache_dir`.
 fn build_replay_query_uc<I>(
     repo_dir: &TempDir,
     cache_dir: &TempDir,
@@ -107,8 +107,8 @@ where
 {
     let root_str = repo_dir.path().to_string_lossy().into_owned();
     let conn = CheckSessionLineConnection::new();
-    QueryUseCaseImpl::<ReplayQueryEnv<_, _, _, _, _, _, _, _>>::new(
-        QueryPorts {
+    ryo_query::factory::new((
+        QueryPorts::<ReplayQueryEnv<_, _, _, _, _, _, _, _>> {
             scan,
             cross_file: ReplayCrossFile(kit.clone()),
             language: ryo_language::LanguagePortService::new(
@@ -135,7 +135,8 @@ where
             scheduler: sequential_scheduler(kit.clone()),
         },
         kit.clone(),
-    )
+    ))
+    .query()
 }
 
 /// A single request must produce exactly one successful slot.
@@ -390,8 +391,8 @@ pub(crate) fn query_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result
         corpus: Corpus::Given(given),
         beside: Vec::new(),
     };
-    let uc = QueryUseCaseImpl::<ReplayQueryEnv<_, _, _, _, _, _, _, _>>::new(
-        QueryPorts {
+    let uc = ryo_query::factory::new((
+        QueryPorts::<ReplayQueryEnv<_, _, _, _, _, _, _, _>> {
             scan: ReplayScan::default(),
             cross_file: ReplayCrossFile(InnerOff),
             language: ryo_language::LanguagePortService::new(
@@ -407,7 +408,8 @@ pub(crate) fn query_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result
             scheduler: sequential_scheduler(InnerOff),
         },
         InnerOff,
-    );
+    ))
+    .query();
     bencher
         .with_inputs(|| request.clone())
         .bench_local_values(|req| {

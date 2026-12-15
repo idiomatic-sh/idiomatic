@@ -1,4 +1,4 @@
-//! Composition root for `query run`: wires `RowsUseCaseImpl`, `ScanService`, `CrossFileService`,
+//! Composition root for `query run`: wires `RowsUseCase`, `ScanService`, `CrossFileService`,
 //! `ValidateUseCaseImpl` (for `CliRefusal`), `CliHeadings`, `CliOpeners`, one shared `Stores`,
 //! and one shared `SchedulerOutboundPort` with zero SDK dependency.
 
@@ -772,12 +772,7 @@ where
     S: SchedulerOutboundPort + 'static,
 {
     let ports = build_ports(settings, registered, pool)?;
-    Ok(
-        ryo_query::inbound::use_cases::rows::use_case::RowsUseCaseImpl::new(
-            ports,
-            registered.kit.clone(),
-        ),
-    )
+    Ok(ryo_query::factory::new((ports, registered.kit.clone())).rows())
 }
 
 /// Builds a fresh Rayon worker pool and wires one [`RowsUseCase`] for `query run`.

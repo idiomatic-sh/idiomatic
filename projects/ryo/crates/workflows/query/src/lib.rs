@@ -13,6 +13,7 @@ pub(crate) mod cases;
 pub use crate::outbound::path_globs::types::{
     Glob, GlobPathOrdinal, GlobRefusal, GlobSchema, SortedPaths,
 };
+pub use application::pipeline::interface::PipelineServicePort;
 pub use application::pipeline::types::{
     CaseSource, Corpus, CorpusQueryRequest as QueryRequest, NamedQuery, Port, QueryCount,
     QueryOutcome, QueryPoint, QueryReport, Unread, Unreadable,
@@ -27,11 +28,10 @@ pub use domain::decode::types::{
     SkipDetail, SkipReason, Skipped, Slot, TabularRow, Unknown, UnknownExplanation,
 };
 pub use domain::route::types::{RequestHosts, SourceText};
+pub use factory::{PipelineEnv, PipelineParts, QueryEnv, QueryPorts, RowsEnv, RowsPorts};
 pub use inbound::use_cases::query::errors::QueryError;
-pub use inbound::use_cases::query::use_case::{QueryEnv, QueryPorts};
 pub use inbound::use_cases::rows::errors::RowsError;
 pub use inbound::use_cases::rows::types::{RunReport, RunRequest};
-pub use inbound::use_cases::rows::use_case::{RowsEnv, RowsPorts};
 pub use outbound::cache::errors::CacheError;
 pub use outbound::cache::interface::CacheOutboundPort;
 pub use outbound::cache::types::ScopeIndex;

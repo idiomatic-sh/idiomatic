@@ -41,7 +41,6 @@ use ryo_programs::{
     LoadRequest, LoadedRules, RuleCoverage, programs,
 };
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-use ryo_query::inbound::use_cases::query::use_case::{QueryEnv, QueryPorts, QueryUseCaseImpl};
 use ryo_query::outbound::cache::factory::discard as discard_cache;
 use ryo_query::outbound::corpus::factory::memory as memory_corpus;
 use ryo_query::outbound::corpus::types::{
@@ -56,6 +55,7 @@ use ryo_query::{
     CaseSource, Corpus, ExecutablePermission, NamedQuery, QueryApplicability, QueryRequest,
     RequestHosts, SourceLanguage, SourceText,
 };
+use ryo_query::{QueryEnv, QueryPorts};
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     catalog::types::Relation,
@@ -757,8 +757,8 @@ where
 fn query_allocations_scale_linearly_n_vs_4n_and_session_cache_stays_bounded() {
     let _profiler = dhat::Profiler::builder().testing().build();
 
-    let use_case = QueryUseCaseImpl::<AllocQueryEnv<_, _, _, _, _, _, _>>::new(
-        QueryPorts {
+    let use_case = ryo_query::factory::new((
+        QueryPorts::<AllocQueryEnv<_, _, _, _, _, _, _>> {
             scan: AllocScan,
             cross_file: AllocCrossFile,
             language: AllocLanguage,
@@ -771,7 +771,8 @@ fn query_allocations_scale_linearly_n_vs_4n_and_session_cache_stays_bounded() {
             scheduler: sequential_scheduler(AllocOff),
         },
         AllocOff,
-    );
+    ))
+    .query();
 
     // Warm up SessionCache entries for both scaling shapes and any one-time allocator setup.
     let _warm_files = measure_owned_request(

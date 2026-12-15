@@ -1124,7 +1124,7 @@ impl<K: Instruments> RunComposer<K> {
         }
     }
 
-    /// Builds a `QueryUseCaseImpl` from already-composed shared parts and a concrete `corpus`.
+    /// Builds a `QueryUseCase` from already-composed shared parts and a concrete `corpus`.
     fn instantiate_query_use_case<B, S, CS, Co, M, Ld, Pg, C, R, Rf>(
         &self,
         parts: &ComposedParts<K, B, S, CS, M, Ld, Pg, C, R, Rf>,
@@ -1142,10 +1142,8 @@ impl<K: Instruments> RunComposer<K> {
         R: SessionReportOutboundPort,
         Rf: RefusalOutboundPort,
     {
-        ryo_query::inbound::use_cases::query::use_case::QueryUseCaseImpl::<
-            SdkQueryEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf>,
-        >::new(
-            QueryPorts {
+        ryo_query::factory::new((
+            QueryPorts::<SdkQueryEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf>> {
                 scan: parts.scan.clone(),
                 cross_file: parts.cross_file.clone(),
                 language: parts.language.clone(),
@@ -1158,7 +1156,8 @@ impl<K: Instruments> RunComposer<K> {
                 scheduler: parts.scheduler.clone(),
             },
             self.kit.clone(),
-        )
+        ))
+        .query()
     }
 
     /// Builds a full production [`Linter`] once, emitting `sdk.linter.new` around composition.
@@ -1470,10 +1469,8 @@ where
             }),
         ));
 
-        let rows = ryo_query::inbound::use_cases::rows::use_case::RowsUseCaseImpl::<
-            SdkRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _>,
-        >::new(
-            RowsPorts {
+        let rows = ryo_query::factory::new((
+            RowsPorts::<SdkRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
                 scan: self.scan.clone(),
                 cross_file,
                 language: self.language.clone(),
@@ -1488,7 +1485,8 @@ where
                 headings,
             },
             self.kit.clone(),
-        );
+        ))
+        .rows();
         rows.rows(request)
     }
 }

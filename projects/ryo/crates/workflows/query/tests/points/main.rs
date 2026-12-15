@@ -41,9 +41,7 @@ use ryo_programs::{
     LoadRequest, LoadedRules, RefusedRule, RuleCoverage, RuleRefusal, programs,
 };
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-use ryo_query::inbound::use_cases::query::use_case::{QueryEnv, QueryPorts, QueryUseCaseImpl};
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
-use ryo_query::inbound::use_cases::rows::use_case::{RowsEnv, RowsPorts, RowsUseCaseImpl};
 use ryo_query::outbound::cache::factory::file as file_cache;
 use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheDirectory, CacheLocation};
 use ryo_query::outbound::corpus::factory::ignore as ignore_corpus;
@@ -67,6 +65,8 @@ use ryo_query::{
     RequestHosts, RowLimit, RowsError, RunRequest, SchedulerOutboundPort as _, SourceLanguage,
 };
 use ryo_query::{Glob, GlobSchema};
+use ryo_query::{QueryEnv, QueryPorts};
+use ryo_query::{RowsEnv, RowsPorts};
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     catalog::types::Relation,
@@ -844,7 +844,7 @@ fn named(query: RyoQlQuery) -> NamedQuery {
     }
 }
 
-/// Builds a `QueryUseCaseImpl` over real outbound factories sharing `kit`, `repo_root`, and `cache_dir`.
+/// Builds a `QueryUseCase` over real outbound factories sharing `kit`, `repo_root`, and `cache_dir`.
 fn build_query_use_case(
     repo_root: &Path,
     cache_dir: &Path,
@@ -865,8 +865,8 @@ fn build_query_use_case(
         SkippedDirectories::default(),
         kit.clone(),
     );
-    let uc = QueryUseCaseImpl::<RealQueryEnv<_, _, _, _, _, _, _>>::new(
-        QueryPorts {
+    let uc = ryo_query::factory::new((
+        QueryPorts::<RealQueryEnv<_, _, _, _, _, _, _>> {
             scan: PointsScan,
             cross_file: PointsCrossFile(kit.clone()),
             language: PointsLanguage,
@@ -879,7 +879,8 @@ fn build_query_use_case(
             scheduler: sched,
         },
         kit.clone(),
-    );
+    ))
+    .query();
     Measured(uc)
 }
 
@@ -996,8 +997,8 @@ fn exercise_rows_points(
 ) {
     let conn = CheckSessionLineConnection::default();
     let rows_root = RootPath::from(repo_dir.to_string_lossy().into_owned());
-    let rows_uc = RowsUseCaseImpl::<RealRowsEnv<_, _, _, _, _, _, _, _, _>>::new(
-        RowsPorts {
+    let rows_uc = ryo_query::factory::new((
+        RowsPorts::<RealRowsEnv<_, _, _, _, _, _, _, _, _>> {
             scan: PointsScan,
             cross_file: PointsCrossFile(kit.clone()),
             language: PointsLanguage,
@@ -1026,7 +1027,8 @@ fn exercise_rows_points(
             headings: empty_headings(kit.clone()),
         },
         kit.clone(),
-    );
+    ))
+    .rows();
     let rows_ok = rows_uc.rows(RunRequest {
         root: repo_dir.to_path_buf(),
         queries: vec![local_q.clone()],
@@ -1034,8 +1036,8 @@ fn exercise_rows_points(
     });
     assert!(rows_ok.is_ok(), "rows within budget succeeds");
 
-    let rows_over = RowsUseCaseImpl::<RealRowsEnv<_, _, _, _, _, _, _, _, _>>::new(
-        RowsPorts {
+    let rows_over = ryo_query::factory::new((
+        RowsPorts::<RealRowsEnv<_, _, _, _, _, _, _, _, _>> {
             scan: PointsScan,
             cross_file: PointsCrossFile(kit.clone()),
             language: PointsLanguage,
@@ -1061,7 +1063,8 @@ fn exercise_rows_points(
             headings: empty_headings(kit.clone()),
         },
         kit.clone(),
-    );
+    ))
+    .rows();
     let over_err = rows_over.rows(RunRequest {
         root: repo_dir.to_path_buf(),
         queries: vec![local_q],
