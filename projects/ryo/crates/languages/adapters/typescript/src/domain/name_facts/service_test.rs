@@ -36,7 +36,7 @@ fn subject(service: &impl NameFactsServicePort, raw: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    let (views, syntax) = crate::factory::tree_readers(
+    let (views, syntax) = crate::fixtures::contracts::tree_readers(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))

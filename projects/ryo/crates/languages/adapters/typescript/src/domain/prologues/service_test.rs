@@ -24,7 +24,7 @@ fn subject(service: &impl ProloguesServicePort, (): ()) -> String {
         &FrozenDictionary::default(),
     );
     let mut buf = WordBuffer::default();
-    let (_, syntax) = crate::factory::tree_readers(
+    let (_, syntax) = crate::fixtures::contracts::tree_readers(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))

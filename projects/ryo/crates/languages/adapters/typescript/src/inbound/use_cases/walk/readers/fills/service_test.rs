@@ -58,10 +58,10 @@ fn subject(input: Input) -> Value {
 #[test]
 fn succeeds() {
     let keys = ryo_language::KeysService;
-    let readers = crate::factory::relation_readers(
+    let readers = crate::factory::build_readers(
         &QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        crate::factory::tree_readers(
+        crate::fixtures::contracts::tree_readers(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
             ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))

@@ -4,7 +4,6 @@
 
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
-use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::interface::ScriptParserServicePort;
 use crate::domain::file_view::types::{ParserScratch, ScriptInput, WalkBuffers};
 use crate::domain::file_view::types::{PassState, TypeScriptFile, TypeScriptWalkFile};
@@ -13,7 +12,8 @@ use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
-use crate::domain::syntax::service::kind_names;
+use ryo_language::walk::interface::SyntaxServicePort;
+
 use crate::domain::syntax::types::{Dialect, MaskedScript, PatternNode, ScriptSource, Stretch};
 use crate::domain::syntax::types::{Kind, kind_of};
 use crate::domain::tokens::types::Token;
@@ -27,12 +27,11 @@ use ryo_language::walk::interface::{
 };
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, CountName, Coverage, Demand, Dictionary, Expansions,
-    FieldNames, FileColumns, FileCompleteness, FileRelation, Fill, FillCompleteness, Fillers,
-    FixedNames, Instruments, KindBits, MeasurementCount, NameText, NoSyntaxRenderer,
-    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, PointName,
-    ProjectUse, Recognition, Relation, RelationsItem, Rows, SkippedDirectory, SourcePath,
-    SourceWords, SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest,
-    WalkVocabulary,
+    FileColumns, FileCompleteness, FileRelation, Fill, FillCompleteness, Fillers, Instruments,
+    KindBits, MeasurementCount, NoSyntaxRenderer, OptionalCapability, ParseConfigurationIdentity,
+    ParsedFile, ParsedVisitServicePort, PointName, ProjectUse, Recognition, Relation,
+    RelationsItem, Rows, SkippedDirectory, SourcePath, SourceWords, SyntaxCompleteness,
+    TextCarriage, UnknownName, WalkError, WalkRequest, WalkVocabulary,
 };
 use strum::EnumCount as _;
 
@@ -102,7 +101,7 @@ where
     I: Instruments,
 {
     /// Names in the selected syntax adapter's field-code order, including slot zero.
-    pub(crate) fields: K,
+    pub(crate) vocabulary: K,
     /// Manages the indexes for this worker.
     pub(crate) indexes: M,
     /// Relation readers bound when the worker opens.
@@ -231,7 +230,7 @@ where
     R: FillsServicePort<I>,
     T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     M: ModelServicePort<Instruments = I>,
-    K: FieldsServicePort + Send + Sync + 'static,
+    K: SyntaxServicePort + Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
@@ -280,7 +279,7 @@ where
     R: FillsServicePort<I>,
     T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     M: ModelServicePort<Instruments = I>,
-    K: FieldsServicePort + Send + Sync + 'static,
+    K: SyntaxServicePort + Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
@@ -460,7 +459,7 @@ where
     R: FillsServicePort<I>,
     T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     M: ModelServicePort<Instruments = I>,
-    K: FieldsServicePort + Send + Sync + 'static,
+    K: SyntaxServicePort + Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
@@ -694,15 +693,6 @@ fn spells_of(kind: KindBits) -> TextCarriage {
     }
 }
 
-/// Shared vocabulary declaration for TypeScript.
-fn vocabulary_of(kinds: ryo_language::WalkKinds, fields: FieldNames) -> WalkVocabulary {
-    WalkVocabulary {
-        kinds,
-        fields,
-        fixed: FixedNames(Vec::<NameText<'static>>::new()),
-    }
-}
-
 impl<S, E, H, N, I, L, F, R, K, T, M> Fillers
     for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>
 where
@@ -713,7 +703,7 @@ where
     R: FillsServicePort<I>,
     T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     M: ModelServicePort<Instruments = I>,
-    K: FieldsServicePort + Send + Sync + 'static,
+    K: SyntaxServicePort + Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
@@ -765,9 +755,6 @@ where
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        vocabulary_of(
-            kind_names(&self.ports.instruments),
-            self.ports.fields.names(),
-        )
+        self.ports.vocabulary.vocabulary()
     }
 }

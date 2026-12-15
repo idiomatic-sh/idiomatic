@@ -20,19 +20,36 @@ fn linked_with<I>(
 where
     I: ryo_language::Instruments,
 {
-    let dependencies = ryo_language::ProjectDependencies {
-        files: ryo_language::factory::new(worker.clone()).files(),
-        context: ryo_language::factory::new(worker.clone()).context(),
-    };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(storage.clone());
+    let trees = ryo_language::testing::trees::factory::new(storage);
+    let words = dictionaries.clone();
+    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
+    let project_kit = worker.clone();
+    let dependencies = ryo_language::factory::new(ryo_language::WalkSelection {
+        instruments: worker.clone(),
+        project: move || ryo_language::ProjectDependencies {
+            files: ryo_language::factory::new(project_kit.clone()).files(),
+            context: ryo_language::factory::new(project_kit.clone()).context(),
+        },
+        worker: move |observer: I| ryo_language::TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: ryo_language::CellsService,
+            source: ryo_language::SourceTextService::owned(observer.clone()),
+            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+            relations: ryo_language::FlowRoles {
+                keys: ryo_language::KeysService,
+                flow_source: ryo_language::LosslessTreesService,
+            },
+        },
+    })
+    .registration();
+
     crate::factory::new(
         worker,
         dependencies,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(
-            ryo_language::SymbolTableService,
-            ryo_language::testing::trees::factory::new(storage),
-        ),
+        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, trees),
     )
 }
 
@@ -40,20 +57,7 @@ where
 #[must_use = "caller walks TypeScript files through this use case"]
 pub(crate) fn walk()
 -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit> {
-    crate::factory::build_walk(
-        QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        crate::domain::language::factory::new,
-        |kit| {
-            crate::factory::tree_readers(
-                kit,
-                ryo_language::testing::dictionaries::factory::new(kit),
-                ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(kit))
-                    .clone(),
-            )
-        },
-    )
-    .worker()
+    real_worker(QuietKit)
 }
 
 /// Builds the concrete `ProjectUseCase` with all four TypeScript manifest adapters.
@@ -84,20 +88,45 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
 pub(crate) fn selected_walk()
 -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit> {
-    crate::factory::build_walk(
+    let words = ryo_language::testing::dictionaries::factory::new(QuietKit);
+    let trees = ryo_language::testing::trees::factory::new(QuietKit);
+    let lookup = ryo_language::FileTrees::lookup(&trees);
+    crate::inbound::use_cases::walk::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        |_| SelectedFile,
-        |kit| {
-            crate::factory::tree_readers(
-                kit,
-                ryo_language::testing::dictionaries::factory::new(kit),
-                ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(kit))
-                    .clone(),
-            )
+        ryo_language::WalkParts {
+            roles: ryo_language::TextRoles {
+                dictionaries: words.clone(),
+                lookup: lookup.clone(),
+                cells: ryo_language::CellsService,
+                source: ryo_language::SourceTextService::owned(QuietKit),
+                diagnostics: ryo_language::DiagnosticRowsService::new(QuietKit, words.clone()),
+                relations: ryo_language::FlowRoles {
+                    keys: ryo_language::KeysService,
+                    flow_source: ryo_language::LosslessTreesService,
+                },
+            },
+            constructors: (
+                crate::outbound::syntax::adapters::oxc_parser::factory::new,
+                |_| SelectedFile,
+                crate::domain::syntax::factory::new,
+                crate::inbound::use_cases::walk::readers::fills::factory::new,
+                (
+                    crate::outbound::embedded::adapters::vue::factory::new,
+                    crate::outbound::embedded::adapters::svelte::factory::new,
+                ),
+                crate::outbound::notes::adapters::postcard::factory::new,
+                crate::domain::file_view::factory::new,
+                crate::domain::syntax_reading::factory::new,
+                crate::domain::fields::factory::new,
+                crate::domain::model::factory::new,
+                crate::domain::field_placing::factory::new,
+                crate::domain::field_holding::factory::new,
+                crate::domain::numbered_fields::factory::new,
+                crate::domain::fact_notes::factory::new,
+                crate::factory::build_readers,
+            ),
         },
     )
-    .worker()
 }
 
 /// Bind the worker separately from tree and dictionary storage.
@@ -266,7 +295,7 @@ pub(crate) fn names() -> (
     impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = QuietKit>,
     impl crate::domain::name_facts::interface::NameFactsServicePort<Instruments = QuietKit>,
 ) {
-    let (views, syntax) = crate::factory::tree_readers(
+    let (views, syntax) = tree_readers(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
@@ -344,4 +373,77 @@ pub(crate) fn packages() -> impl crate::domain::packages::interface::ManifestPat
 {
     let manifests = crate::domain::manifests::factory::new(QuietKit);
     crate::domain::packages::factory::new(QuietKit, manifests)
+}
+
+/// Construct both embedded-host readers through production's worker assembly.
+pub(crate) fn real_worker<I>(
+    kit: I,
+) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
++ crate::inbound::use_cases::walk::use_case::EmbeddedReadersServicePort
+where
+    I: ryo_language::Instruments,
+{
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
+    let trees = ryo_language::testing::trees::factory::new(kit.clone());
+    let words = dictionaries.clone();
+    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
+    let project_kit = kit.clone();
+    let dependencies = ryo_language::factory::new(ryo_language::WalkSelection {
+        instruments: kit.clone(),
+        project: move || ryo_language::ProjectDependencies {
+            files: ryo_language::factory::new(project_kit.clone()).files(),
+            context: ryo_language::factory::new(project_kit.clone()).context(),
+        },
+        worker: move |observer: I| ryo_language::TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: ryo_language::CellsService,
+            source: ryo_language::SourceTextService::owned(observer.clone()),
+            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+            relations: ryo_language::FlowRoles {
+                keys: ryo_language::KeysService,
+                flow_source: ryo_language::LosslessTreesService,
+            },
+        },
+    })
+    .registration();
+
+    crate::factory::build_walk(kit, dependencies).worker()
+}
+/// Bind a single file view for both opening the tree and reading it.
+pub(crate) fn tree_readers<I>(
+    instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    lookup: impl ryo_language::TreeLookup,
+) -> (
+    impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
+)
+where
+    I: ryo_language::Instruments,
+{
+    let views = crate::domain::file_view::factory::new(
+        instruments.clone(),
+        dictionaries.clone(),
+        ryo_language::DiagnosticRowsService::new(instruments.clone(), dictionaries.clone()),
+    );
+    let syntax = crate::domain::syntax_reading::factory::new(
+        instruments,
+        dictionaries,
+        lookup,
+        views.clone(),
+    );
+    (views, syntax)
+}
+
+/// Bind child placement and holder classification once for the worker.
+pub(crate) fn numbered_fields<I>(
+    instruments: I,
+) -> impl crate::domain::numbered_fields::interface::NumberedFieldsServicePort<Instruments = I>
+where
+    I: ryo_language::Instruments,
+{
+    let placing = crate::domain::field_placing::factory::new(instruments.clone());
+    let holding = crate::domain::field_holding::factory::new(instruments.clone(), placing.clone());
+    crate::domain::numbered_fields::factory::new(instruments, placing, holding)
 }

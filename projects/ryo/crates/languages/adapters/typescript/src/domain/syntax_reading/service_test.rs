@@ -1,4 +1,4 @@
-//! Unit cases for `crate::factory::tree_readers(QuietKit).1` and `WordSink`.
+//! Unit cases for `crate::fixtures::contracts::tree_readers(QuietKit).1` and `WordSink`.
 
 use super::interface::SyntaxReadingServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};

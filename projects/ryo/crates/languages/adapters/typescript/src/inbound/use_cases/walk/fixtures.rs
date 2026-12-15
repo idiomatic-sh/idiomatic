@@ -1,11 +1,9 @@
 //! Test fixtures for the `walk` use case: fake ports and silent instruments.
 
-use super::use_case::WalkPorts;
 use crate::domain::file_view::interface::ScriptParserServicePort;
 use crate::outbound::embedded::fixtures::fake::EmbeddedFake;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 
-use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::outbound::notes::fixtures::fake::NotesFake;
 use crate::outbound::syntax::fixtures::fake::SyntaxFake;
 use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName};
@@ -56,53 +54,66 @@ where
 {
     let keys = ryo_language::KeysService;
     let indexes = crate::domain::model::factory::new(WalkQuietInstruments, keys);
-    super::factory::new(WalkPorts {
-        fields: SelectedFields,
-        indexes: indexes.clone(),
-        fills: super::readers::fills::factory::new(
-            WalkQuietInstruments,
-            crate::factory::relation_readers(
-                &WalkQuietInstruments,
-                ryo_language::testing::dictionaries::factory::new(WalkQuietInstruments),
-                crate::factory::tree_readers(
-                    WalkQuietInstruments,
-                    ryo_language::testing::dictionaries::factory::new(WalkQuietInstruments),
-                    ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-                        WalkQuietInstruments,
-                    ))
-                    .clone(),
-                ),
-                indexes,
-                keys,
-            ),
-        ),
-        language: crate::domain::language::factory::new(WalkQuietInstruments),
-        views: crate::domain::file_view::factory::new(
-            WalkQuietInstruments,
-            ryo_language::testing::dictionaries::factory::new(WalkQuietInstruments),
-            ryo_language::DiagnosticRowsService::new(
-                WalkQuietInstruments,
-                ryo_language::testing::dictionaries::factory::new(WalkQuietInstruments),
-            ),
-        ),
+    selected_worker(
+        WalkQuietInstruments,
         syntax,
         vue,
         svelte,
-        notes: WalkNotes {
-            facts: crate::domain::fact_notes::factory::new(
-                crate::factory::tree_readers(
-                    WalkQuietInstruments,
-                    ryo_language::testing::dictionaries::factory::new(WalkQuietInstruments),
-                    ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-                        WalkQuietInstruments,
-                    ))
-                    .clone(),
-                )
-                .1,
-                WalkQuietInstruments,
+        SelectedFields,
+        indexes,
+    )
+}
+
+/// Keep the selected parser and host readers on the full worker path.
+pub(super) fn selected_worker<I, S>(
+    kit: I,
+    syntax: S,
+    vue: impl EmbeddedOutboundPort + 'static,
+    svelte: impl EmbeddedOutboundPort + 'static,
+    fields: impl crate::domain::fields::interface::FieldsServicePort + Send + Sync + 'static,
+    indexes: impl crate::domain::model::interface::ModelServicePort<Instruments = I>,
+) -> impl ryo_language::walk::interface::WalkProviderServicePort<
+    Instruments = I,
+    Scratch = super::use_case::TypeScriptScratch<S::Projection>,
+>
+where
+    I: Instruments,
+    S: ScriptParserServicePort<I>,
+{
+    let words = ryo_language::testing::dictionaries::factory::new(kit.clone());
+    let trees = ryo_language::testing::trees::factory::new(kit.clone());
+    let lookup = ryo_language::FileTrees::lookup(&trees);
+    super::factory::new(
+        kit.clone(),
+        ryo_language::WalkParts {
+            roles: ryo_language::TextRoles {
+                dictionaries: words.clone(),
+                lookup: lookup.clone(),
+                cells: ryo_language::CellsService,
+                source: ryo_language::SourceTextService::owned(kit.clone()),
+                diagnostics: ryo_language::DiagnosticRowsService::new(kit, words.clone()),
+                relations: ryo_language::FlowRoles {
+                    keys: ryo_language::KeysService,
+                    flow_source: ryo_language::LosslessTreesService,
+                },
+            },
+            constructors: (
+                move |_, _, _, _| syntax,
+                crate::domain::language::factory::new,
+                crate::domain::syntax::factory::new,
+                crate::inbound::use_cases::walk::readers::fills::factory::new,
+                (move |_| vue, move |_| svelte),
+                |_| NotesFake,
+                crate::domain::file_view::factory::new,
+                crate::domain::syntax_reading::factory::new,
+                move |_| fields,
+                move |_, _| indexes,
+                crate::domain::field_placing::factory::new,
+                crate::domain::field_holding::factory::new,
+                crate::domain::numbered_fields::factory::new,
+                crate::domain::fact_notes::factory::new,
+                crate::factory::build_readers,
             ),
-            codec: NotesFake,
         },
-        instruments: WalkQuietInstruments,
-    })
+    )
 }

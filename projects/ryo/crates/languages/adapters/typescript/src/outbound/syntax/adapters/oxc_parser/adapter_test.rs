@@ -97,7 +97,7 @@ fn diff_root(actual_root: &str, dump: &str) -> Option<String> {
 fn subject(ask: Input) -> Value {
     let adapter = super::factory::new(
         crate::fixtures::contract::QuietKit,
-        crate::factory::numbered_fields(crate::fixtures::contract::QuietKit),
+        crate::fixtures::contracts::numbered_fields(crate::fixtures::contract::QuietKit),
         ryo_language::LosslessTreesService,
         ryo_language::LosslessTreesService,
     );
@@ -389,7 +389,7 @@ fn succeeds() {
     flow_uses_its_own_source_reader();
     let adapter = super::factory::new(
         crate::fixtures::contract::QuietKit,
-        crate::factory::numbered_fields(crate::fixtures::contract::QuietKit),
+        crate::fixtures::contracts::numbered_fields(crate::fixtures::contract::QuietKit),
         ryo_language::LosslessTreesService,
         ryo_language::LosslessTreesService,
     );
@@ -397,7 +397,7 @@ fn succeeds() {
     let log = OxcPassLog::default();
     let measured = super::factory::new(
         crate::fixtures::contract::QuietKit,
-        crate::factory::numbered_fields(crate::fixtures::contract::QuietKit),
+        crate::fixtures::contracts::numbered_fields(crate::fixtures::contract::QuietKit),
         ryo_language::SourceTextService::owned(log.clone()),
         ryo_language::LosslessTreesService,
     );
@@ -417,7 +417,7 @@ fn flow_uses_its_own_source_reader() {
     let log = OxcPassLog::default();
     let adapter = super::factory::new(
         QuietKit,
-        crate::factory::numbered_fields(QuietKit),
+        crate::fixtures::contracts::numbered_fields(QuietKit),
         ryo_language::LosslessTreesService,
         ryo_language::SourceTextService::owned(log.clone()),
     );
@@ -457,7 +457,7 @@ fn recording_adapter(log: &OxcPassLog) -> impl ScriptParserServicePort<OxcPassLo
     let reader = ryo_language::SourceTextService::owned(log.clone());
     super::factory::new(
         log.clone(),
-        crate::factory::numbered_fields(log.clone()),
+        crate::fixtures::contracts::numbered_fields(log.clone()),
         reader,
         ryo_language::LosslessTreesService,
     )

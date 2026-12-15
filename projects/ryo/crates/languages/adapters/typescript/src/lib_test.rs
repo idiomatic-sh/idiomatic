@@ -246,13 +246,8 @@ fn succeeds() {
 /// Measure the vocabulary on both registration paths.
 fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() -> Answer {
     let trace = WorkerTrace::default();
-    let _connection = crate::factory::new(
+    let _connection = register(
         trace.clone(),
-        ryo_language::ProjectDependencies {
-            files: ryo_language::factory::new(trace.clone()).files(),
-            context: ryo_language::factory::new(trace.clone()).context(),
-        },
-        ryo_language::testing::dictionaries::factory::new(trace.clone()),
         &mut ryo_language::OrdinaryRegistration(
             ryo_language::SymbolTableService,
             ryo_language::testing::trees::factory::new(trace.clone()),
@@ -260,13 +255,8 @@ fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() -> Answe
     )
     .expect("link TypeScript");
     let linked = trace.assert_complete();
-    let _name = crate::factory::new(
+    let _name = register(
         trace.clone(),
-        ryo_language::ProjectDependencies {
-            files: ryo_language::factory::new(trace.clone()).files(),
-            context: ryo_language::factory::new(trace.clone()).context(),
-        },
-        ryo_language::testing::dictionaries::factory::new(trace.clone()),
         &mut RootCapturingRegistrar {
             trees: ryo_language::testing::trees::factory::new(RootQuietInstruments),
             names: Vec::new(),
@@ -280,13 +270,8 @@ fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() -> Answe
 
 /// Read the language name of the linked provider.
 fn linked_succeeds() -> Answer {
-    let connection = crate::factory::new(
+    let connection = register(
         RootQuietInstruments,
-        ryo_language::ProjectDependencies {
-            files: ryo_language::factory::new(RootQuietInstruments).files(),
-            context: ryo_language::factory::new(RootQuietInstruments).context(),
-        },
-        ryo_language::testing::dictionaries::factory::new(RootQuietInstruments),
         &mut ryo_language::OrdinaryRegistration(
             ryo_language::SymbolTableService,
             ryo_language::testing::trees::factory::new(RootQuietInstruments),
@@ -304,16 +289,8 @@ fn register_delivers_typescript_walk() -> Answer {
         names: Vec::new(),
         project_uses: Vec::new(),
     };
-    let registered = crate::factory::new(
-        RootQuietInstruments,
-        ryo_language::ProjectDependencies {
-            files: ryo_language::factory::new(RootQuietInstruments).files(),
-            context: ryo_language::factory::new(RootQuietInstruments).context(),
-        },
-        ryo_language::testing::dictionaries::factory::new(RootQuietInstruments),
-        &mut registrar,
-    )
-    .expect("factory::new must succeed");
+    let registered =
+        register(RootQuietInstruments, &mut registrar).expect("factory::new must succeed");
     assert_eq!(registered.as_ref(), "typescript");
     assert_eq!(registrar.names.len(), 1_usize);
     assert_eq!(registrar.project_uses, vec![ProjectUse::Ignores]);
@@ -414,19 +391,7 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() -> Answer {
 fn an_invalid_host_stays_claimed_but_yields_no_partial_script() -> Answer {
     use crate::inbound::use_cases::walk::use_case::EmbeddedReadersServicePort as _;
     use ryo_language::{ByteSlice, SourcePath};
-    let readers = crate::factory::build_worker(
-        RootQuietInstruments,
-        ryo_language::testing::dictionaries::factory::new(RootQuietInstruments),
-        crate::domain::language::factory::new(RootQuietInstruments),
-        crate::factory::tree_readers(
-            RootQuietInstruments,
-            ryo_language::testing::dictionaries::factory::new(RootQuietInstruments),
-            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-                RootQuietInstruments,
-            ))
-            .clone(),
-        ),
-    );
+    let readers = crate::fixtures::contracts::real_worker(RootQuietInstruments);
     let mut recognized = 0_usize;
     let malformed = ByteSlice::from(b"<script>let a;</script>\xff".as_slice());
     let mut blocks = Vec::new();
@@ -529,4 +494,37 @@ fn line_index_uses_the_workers_recorder_inside_the_location_fill() -> Answer {
     );
     assert_eq!(selected(&storage), Vec::<(&str, bool)>::new());
     Answer::Count(selected(&worker).len())
+}
+
+/// Register on the caller's actual tree store and recorder.
+fn register<I, R>(kit: I, registrar: &mut R) -> Result<R::Registered, ryo_language::FixedNamesError>
+where
+    I: Instruments,
+    R: LanguageRegistration<I>,
+{
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
+    let words = dictionaries.clone();
+    let lookup = ryo_language::FileTrees::lookup(registrar.trees()).clone();
+    let project_kit = kit.clone();
+    let dependencies = ryo_language::factory::new(ryo_language::WalkSelection {
+        instruments: kit.clone(),
+        project: move || ryo_language::ProjectDependencies {
+            files: ryo_language::factory::new(project_kit.clone()).files(),
+            context: ryo_language::factory::new(project_kit.clone()).context(),
+        },
+        worker: move |observer: I| ryo_language::TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: ryo_language::CellsService,
+            source: ryo_language::SourceTextService::owned(observer.clone()),
+            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+            relations: ryo_language::FlowRoles {
+                keys: ryo_language::KeysService,
+                flow_source: ryo_language::LosslessTreesService,
+            },
+        },
+    })
+    .registration();
+
+    crate::factory::new(kit, dependencies, dictionaries, registrar)
 }

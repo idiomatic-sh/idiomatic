@@ -20,8 +20,7 @@ use crate::outbound::notes::interface::NotesOutboundPort as _;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     ByteSlice, Bytes, Count, Dictionary, FieldCode, FieldRequest, FileId, Flag, KindBits, NameText,
-    Offset, ParameterKind, Position, PropertyId, SourcePath, Symbol, TreeWrite as _,
-    WalkFactoryServicePort as _, WalkRequest,
+    Offset, ParameterKind, Position, PropertyId, SourcePath, Symbol, TreeWrite as _, WalkRequest,
 };
 use std::sync::{
     Arc,
@@ -112,7 +111,7 @@ fn subject(Given(path, text): Input) -> Result<Value, Failure> {
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
     check(&super::factory::new(
-        crate::factory::tree_readers(
+        crate::fixtures::contracts::tree_readers(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
             ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
@@ -354,30 +353,57 @@ where
 fn check_reader_selection() {
     let decodes = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&decodes);
-    let traced = crate::factory::build_walk(
+    let words = ryo_language::testing::dictionaries::factory::new(QuietKit);
+    let trees = ryo_language::testing::trees::factory::new(QuietKit);
+    let lookup = ryo_language::FileTrees::lookup(&trees);
+    let traced = crate::inbound::use_cases::walk::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        crate::domain::language::factory::new,
-        move |kit| {
-            let (views, reader) = crate::factory::tree_readers(
-                kit,
-                ryo_language::testing::dictionaries::factory::new(kit),
-                ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(kit))
-                    .clone(),
-            );
-            (
-                views,
-                TracedSyntax {
-                    reader,
-                    decodes: Arc::clone(&observed),
+        ryo_language::WalkParts {
+            roles: ryo_language::TextRoles {
+                dictionaries: words.clone(),
+                lookup: lookup.clone(),
+                cells: ryo_language::CellsService,
+                source: ryo_language::SourceTextService::owned(QuietKit),
+                diagnostics: ryo_language::DiagnosticRowsService::new(QuietKit, words.clone()),
+                relations: ryo_language::FlowRoles {
+                    keys: ryo_language::KeysService,
+                    flow_source: ryo_language::LosslessTreesService,
                 },
-            )
+            },
+            constructors: (
+                crate::outbound::syntax::adapters::oxc_parser::factory::new,
+                crate::domain::language::factory::new,
+                crate::domain::syntax::factory::new,
+                crate::inbound::use_cases::walk::readers::fills::factory::new,
+                (
+                    crate::outbound::embedded::adapters::vue::factory::new,
+                    crate::outbound::embedded::adapters::svelte::factory::new,
+                ),
+                postcard::factory::new,
+                crate::domain::file_view::factory::new,
+                move |kit, dictionaries, selected_lookup, views| TracedSyntax {
+                    reader: crate::domain::syntax_reading::factory::new(
+                        kit,
+                        dictionaries,
+                        selected_lookup,
+                        views,
+                    ),
+                    decodes: observed,
+                },
+                crate::domain::fields::factory::new,
+                crate::domain::model::factory::new,
+                crate::domain::field_placing::factory::new,
+                crate::domain::field_holding::factory::new,
+                crate::domain::numbered_fields::factory::new,
+                crate::domain::fact_notes::factory::new,
+                crate::factory::build_readers,
+            ),
         },
     );
     assert_eq!(
         read_note(&crate::fixtures::contracts::walk()),
         ["./a 0..13"]
     );
-    assert_eq!(read_note(&traced.worker()), ["./a 0..13"]);
+    assert_eq!(read_note(&traced), ["./a 0..13"]);
     assert_eq!(decodes.load(Ordering::Relaxed), 1);
 }

@@ -1,7 +1,7 @@
 //! Unit tests for the `walk` use case over fake ports and lazy-pass isolation over a counting spy.
 
 use super::fixtures::{WalkQuietInstruments, fake_walk, host_walk};
-use super::use_case::{SOFT_CAP_TEXT_BYTES, SOFT_CAP_WALK_ITEMS, WalkPorts};
+use super::use_case::{SOFT_CAP_TEXT_BYTES, SOFT_CAP_WALK_ITEMS};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::interface::{LazyFactsServicePort, ScriptParserServicePort};
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
@@ -10,9 +10,9 @@ use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::{ReadIndexes, ShapeTable};
 use crate::domain::syntax::types::{Dialect, Stretch, Written};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::inbound::use_cases::walk::use_case::WalkNotes;
+
 use crate::outbound::embedded::fixtures::fake::EmbeddedFake;
-use crate::outbound::notes::fixtures::fake::NotesFake;
+
 use crate::outbound::syntax::adapters::oxc_parser;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::walk::interface::{
@@ -522,7 +522,7 @@ fn mixed_hosts() -> Result<Outcome, WalkError> {
     let walk = host_walk(
         oxc_parser::factory::new(
             WalkQuietInstruments,
-            crate::factory::numbered_fields(WalkQuietInstruments),
+            crate::fixtures::contracts::numbered_fields(WalkQuietInstruments),
             ryo_language::SourceTextService::owned(WalkQuietInstruments),
             ryo_language::LosslessTreesService,
         ),
@@ -917,7 +917,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
     let syntax = CountingSyntax {
         inner: oxc_parser::factory::new(
             QuietKit,
-            crate::factory::numbered_fields(QuietKit),
+            crate::fixtures::contracts::numbered_fields(QuietKit),
             ryo_language::SourceTextService::owned(QuietKit),
             ryo_language::LosslessTreesService,
         ),
@@ -928,55 +928,14 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
         inner: crate::domain::model::factory::new(QuietKit, keys),
         counts: Arc::clone(&counts),
     };
-    let walk = super::factory::new(WalkPorts {
-        fields: crate::domain::fields::factory::new(QuietKit),
-        indexes: indexes.clone(),
-        fills: super::readers::fills::factory::new(
-            QuietKit,
-            crate::factory::relation_readers(
-                &QuietKit,
-                ryo_language::testing::dictionaries::factory::new(QuietKit),
-                crate::factory::tree_readers(
-                    QuietKit,
-                    ryo_language::testing::dictionaries::factory::new(QuietKit),
-                    ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-                        QuietKit,
-                    ))
-                    .clone(),
-                ),
-                indexes,
-                keys,
-            ),
-        ),
-        views: crate::domain::file_view::factory::new(
-            QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ryo_language::DiagnosticRowsService::new(
-                QuietKit,
-                ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ),
-        ),
-        language: crate::domain::language::factory::new(QuietKit),
+    let walk = super::fixtures::selected_worker(
+        QuietKit,
         syntax,
-        vue: EmbeddedFake,
-        svelte: EmbeddedFake,
-        notes: WalkNotes {
-            facts: crate::domain::fact_notes::factory::new(
-                crate::factory::tree_readers(
-                    QuietKit,
-                    ryo_language::testing::dictionaries::factory::new(QuietKit),
-                    ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-                        QuietKit,
-                    ))
-                    .clone(),
-                )
-                .1,
-                QuietKit,
-            ),
-            codec: NotesFake,
-        },
-        instruments: QuietKit,
-    });
+        EmbeddedFake,
+        EmbeddedFake,
+        crate::domain::fields::factory::new(QuietKit),
+        indexes,
+    );
     let row_counts = visit_counts(&walk, SourcePath::from("lazy.ts"), source, relations)?;
     assert_eq!(
         counts.clears.load(Ordering::Relaxed),
