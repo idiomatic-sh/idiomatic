@@ -1,3 +1,3 @@
 //! Contracts for validation of language-specific query vocabulary.
 
-pub mod validation_languages;
+pub(crate) mod validation_languages;

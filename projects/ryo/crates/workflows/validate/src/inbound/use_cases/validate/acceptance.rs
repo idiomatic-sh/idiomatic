@@ -29,7 +29,7 @@ use ryo_plan::PassesService;
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::types::{JudgedQuery, PlanLoweringError, UnknownKind};
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-use ryo_plan::{LowerParts, LowerService, lower::interface::Lower as _};
+use ryo_plan::{LowerParts, LowerService};
 use ryo_relations::description::types::RelationName;
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
@@ -48,13 +48,10 @@ use ryo_ryoql::{
     SyntaxEnv, SyntaxService,
 };
 use ryo_table::table::types::{CellKind, ColumnName};
-use ryo_validate::factory::ValidationFactory as _;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
 use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
-use ryo_validate::outbound::check::interface::CheckOutboundPort;
-use ryo_validate::outbound::judge::interface::JudgeOutboundPort;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -258,7 +255,15 @@ struct BddCheck {
     place: Option<Attribution>,
 }
 
-impl CheckOutboundPort for BddCheck {
+impl ryo_ryoql::Check for BddCheck {
+    fn check_parsed(
+        &self,
+        _: QueryRequest,
+        _: &ryo_ryoql::ParsedModules,
+    ) -> Result<CheckedQuery, CheckError> {
+        panic!("validation must check the entire query")
+    }
+
     fn check(&self, _request: QueryRequest) -> Result<CheckedQuery, CheckError> {
         self.log
             .lock()
@@ -271,7 +276,7 @@ impl CheckOutboundPort for BddCheck {
             .expect("BDD check response available")
     }
 
-    fn summary(&self, _checked: &CheckedQuery) -> QuerySummary {
+    fn summary(&self, _query: &CheckedQuery) -> QuerySummary {
         self.log
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -283,14 +288,14 @@ impl CheckOutboundPort for BddCheck {
             .expect("BDD summary response available")
     }
 
-    fn locate(&self, checked: &CheckedQuery, word: QueryView<'_>) -> Attribution {
+    fn locate(&self, query: &CheckedQuery, word: QueryView<'_>) -> Attribution {
         self.log
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push("locate");
         match &self.place {
             Some(place) => place.clone(),
-            None => bdd_check_service().locate(checked, word),
+            None => bdd_check_service().locate(query, word),
         }
     }
 }
@@ -307,10 +312,23 @@ struct BddJudge {
     observed: Arc<Mutex<Vec<(CheckedQuery, KindVocabularies)>>>,
 }
 
-impl JudgeOutboundPort for BddJudge {
+impl ryo_plan::lower::interface::Lower for BddJudge {
+    fn logical<T>(
+        &self,
+        _: &ryo_plan::lower::types::Plan,
+        _: &[ryo_plan::lower::types::WorkerRule],
+        _: impl FnOnce(&ryo_operators::LogicalProgram<'_>, ryo_plan::lower::types::StepNodes) -> T,
+    ) -> T {
+        panic!("validation must not assemble a logical program")
+    }
+
+    fn lower(&self, _: ryo_plan::lower::types::LowerRequest<'_>) -> ryo_plan::lower::types::Plan {
+        panic!("validation must not lower a program")
+    }
+
     fn judge(
         &self,
-        checked: &CheckedQuery,
+        query: &CheckedQuery,
         kinds: &KindVocabularies,
     ) -> Result<JudgedQuery, PlanError> {
         self.log
@@ -320,9 +338,9 @@ impl JudgeOutboundPort for BddJudge {
         self.observed
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push((checked.clone(), kinds.clone()));
+            .push((query.clone(), kinds.clone()));
         if self.use_real {
-            bdd_lower_service().judge(checked, kinds)
+            bdd_lower_service().judge(query, kinds)
         } else {
             self.answers
                 .lock()
@@ -441,13 +459,7 @@ fn run_scenario(world: &mut Behavior) {
         log: Arc::clone(&log),
         kinds: KindVocabularies(world.kinds.clone()),
     };
-    let service = ryo_validate::factory::new((
-        check,
-        judge,
-        ryo_validate::factory::new((language, BddInstruments)).languages(),
-        BddInstruments,
-    ))
-    .validate();
+    let service = ryo_validate::factory::new(check, judge, language, BddInstruments);
     let request = ValidateRequest {
         observations: world.observations.clone(),
         text: query,

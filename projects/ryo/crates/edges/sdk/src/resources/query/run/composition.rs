@@ -83,7 +83,6 @@ use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::tables::interface::TablesServicePort;
 use ryo_tree::trees::interface::TreesServicePort;
-use ryo_validate::factory::ValidationFactory as _;
 use std::sync::Arc;
 
 impl<I: Instruments> SchedulerOutboundPort for DefaultScheduler<I> {
@@ -1244,13 +1243,12 @@ impl<K: Instruments> RunComposer<K> {
                 self.kit.clone(),
             ),
         ));
-        let validator = ryo_validate::factory::new((
-            ryo_validate::factory::new((kernels.check.clone(), self.kit.clone())).check(),
-            ryo_validate::factory::new((kernels.lower.clone(), self.kit.clone())).judge(),
-            ryo_validate::factory::new((language.clone(), self.kit.clone())).languages(),
+        let validator = ryo_validate::factory::new(
+            kernels.check.clone(),
+            kernels.lower.clone(),
+            language.clone(),
             self.kit.clone(),
-        ))
-        .validate();
+        );
         let refusal = SharedRefusal(Arc::new(SdkRefusal::new(validator)));
         let path_globs = SharedPathGlobs(Arc::new(
             ryo_query::outbound::path_globs::factory::globset(self.kit.clone()),
