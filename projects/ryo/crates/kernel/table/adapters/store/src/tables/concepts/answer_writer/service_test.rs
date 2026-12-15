@@ -1,9 +1,11 @@
 //! Behavioral proof of `AnswerRows` and `AnswerRowsWriter` construction.
 
-use super::super::answer_reader::interface::AnswerReaderServicePort;
+use super::super::answer_reader::interface::AnswerReaderServicePort as _;
 use super::super::answer_rows::types::LocatedAnswer;
 use crate::tables::types_test::test_shape;
-use ryo_table::answer_write::interface::AnswerWriteServicePort;
+use ryo_table::answer_write::interface::AnswerWriteServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
 use ryo_table::table::types::AnswerLocation;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::CellWord;
@@ -13,18 +15,15 @@ use ryo_table::table::types::RowCount;
 #[test]
 fn answer_writer_publishes_the_submitted_rows() {
     let decl = test_shape(&[("id", CellKind::Number)]);
-    let publish =
-        |shape, rows| super::super::answer_reader::factory::new(shape, rows, &instrumentation::Off);
     check(super::factory::new(
         decl,
         RowCount::from(1),
-        publish,
+        |shape, rows| (shape, rows),
         &instrumentation::Off,
     ));
 }
 fn check(
-    mut writer: impl super::interface::AnswerWriterServicePort
-    + AnswerWriteServicePort<Table: AnswerReaderServicePort>,
+    mut writer: impl super::interface::AnswerWriterServicePort<Table = (Shape, Box<[LocatedAnswer]>)>,
 ) {
     let words: Box<[CellWord]> = Box::from([CellWord::from(9_u64)]);
     let ptr = words.as_ptr();
@@ -48,7 +47,8 @@ fn check(
     );
     assert_eq!(writer.pending(), expected);
     assert_eq!(writer.pending()[0].words.as_ptr(), ptr);
-    assert_eq!(writer.finish().entries(), expected);
+    let published = (test_shape(&[("id", CellKind::Number)]), Box::from(entries));
+    assert_eq!(writer.finish(), published);
 }
 
 #[test]
@@ -72,4 +72,8 @@ fn publication_preserves_the_original_allocation_and_schema() {
     let built = writer.finish();
     assert_eq!(built.shape(), &shape);
     assert_eq!(built.entries()[0].words.as_ptr(), pointer);
+    assert_eq!(built.rows(), RowCount::from(1));
+    for (column, word) in (0_u32..).zip([9_u64, 27, 3, 4]) {
+        assert_eq!(built.cell(0.into(), column.into()), CellWord::from(word));
+    }
 }
