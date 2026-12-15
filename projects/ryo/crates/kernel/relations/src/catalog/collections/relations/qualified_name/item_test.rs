@@ -7,7 +7,7 @@ use crate::{
     cells::types::{FileId, Integer, NodeId},
     terms::types::Symbol,
 };
-use ryo_table::{ByteSpan, CellWord, Offset};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn canonical_name_row_preserves_provenance_and_numeric_version_components() {

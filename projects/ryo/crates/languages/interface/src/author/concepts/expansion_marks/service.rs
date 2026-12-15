@@ -4,8 +4,8 @@ use super::interface::ExpansionMarks;
 use crate::author::concepts::element_reads::interface::ElementReads as _;
 use crate::author::concepts::element_reads::service::ElementReadsService;
 use crate::author::concepts::element_reads::types::{OpenElement, TableBuilder, TableWriting};
-use ryo_table::{Count, Position};
-use ryo_tree::{ChildOrdinal, Expanded, ExpansionId};
+use ryo_table::table::types::{Count, Position};
+use ryo_tree::tree_read::types::{ChildOrdinal, Expanded, ExpansionId};
 
 /// Stateless unit service for `ExpansionMarks` operations.
 #[derive(Clone, Copy, Debug, Default)]
@@ -121,12 +121,12 @@ pub(crate) fn write_embedded(
     builder: &mut TableBuilder<'_>,
     host: Position,
     source: crate::author::types::ByteSlice<'_>,
-    mapping: ryo_tree::EmbeddedMapping,
+    mapping: ryo_tree::tree_read::types::EmbeddedMapping,
     write: impl FnOnce(&mut TableBuilder<'_>),
 ) {
     use crate::author::concepts::element_reads::types::{BuilderEngine, DecodedRetention};
-    use ryo_table::Offset;
-    use ryo_tree::{EmbeddedMapping, EmbeddedSource};
+    use ryo_table::table::types::Offset;
+    use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedSource};
 
     if builder.engine_mut().writing != TableWriting::Writes {
         let engine = builder.engine_mut();
@@ -198,6 +198,6 @@ pub(crate) fn write_embedded(
 #[cfg(test)]
 pub(crate) fn embedded_expressions(
     elements: &crate::author::concepts::element_reads::types::Elements,
-) -> impl Iterator<Item = ryo_tree::EmbeddedSource> + '_ {
+) -> impl Iterator<Item = ryo_tree::tree_read::types::EmbeddedSource> + '_ {
     elements.inner().engine.embedded.iter().copied()
 }

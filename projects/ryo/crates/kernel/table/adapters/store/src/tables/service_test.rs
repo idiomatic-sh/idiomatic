@@ -1,17 +1,27 @@
-//! Unit tests for `Tables` population routing, `same_rows`, `each_key`, empty pack caching, and compact access.
+//! Unit tests for `WorkerTablesServicePort` population routing, `same_rows`, `each_key`, empty pack caching, and compact access.
 
 use super::concepts::packed_table::types::PackedTable;
-use super::concepts::stores::types::Stores;
 use super::constants::NULL_WORD;
 use super::types::StorePoint;
 use super::types_test::{test_node, test_shape};
-use crate::column_pool::service::ColumnPoolService;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, KeyReach, PackTables as _, PackedColumn,
-    PopulationEquality, RowCount, RowHit, RowNumber, StoreFactory as _, StoredRead as _,
-    TableError, TableRead as _, TableWrite as _, Tables as _, WorkerShare,
-};
+use ryo_table::pack_tables::interface::PackTablesServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::KeyReach;
+use ryo_table::table::types::PackedColumn;
+use ryo_table::table::types::PopulationEquality;
+use ryo_table::table::types::RowCount;
+use ryo_table::table::types::RowNumber;
+use ryo_table::table_read::interface::TableReadServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -67,15 +77,15 @@ impl Instruments for LocalCounter {
 }
 
 /// Packs one piece of `(file: File, node: Node, sym: Symbol, num: Number)` rows.
-fn pack_piece<I>(
-    store: &mut super::concepts::store::types::Store<ColumnPoolService<I>, I>,
+fn pack_piece(
+    store: &mut impl ryo_table::worker_tables::interface::WorkerTablesServicePort<
+        Packed = PackedTable,
+        Prepared = crate::tables::concepts::prepared_shape::types::PreparedShape,
+    >,
     prepared: &super::concepts::prepared_shape::types::PreparedShape,
     home: u64,
     rows: &[(u64, CellWord, u64, u64)],
-) -> PackedTable
-where
-    I: Instruments,
-{
+) -> PackedTable {
     let mut writer = store.write(prepared, RowCount::from(rows.len()));
     for &(file_val, node_val, sym_val, num_val) in rows {
         writer.row(&[
@@ -103,7 +113,7 @@ where
 
 #[test]
 fn compact_packed_blocks_decode_rows_and_random_access() {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("file", CellKind::File),
@@ -133,27 +143,21 @@ fn compact_packed_blocks_decode_rows_and_random_access() {
     );
 
     assert_eq!(
-        piece_a.cell(RowNumber::from(2), ColumnNumber::from(3)),
+        crate::tables::concepts::packed_reader::factory::new(&piece_a, &Off)
+            .cell(RowNumber::from(2), ColumnNumber::from(3)),
         CellWord::from(100_000_u64)
     );
     assert_eq!(
-        piece_b.cell(RowNumber::from(1), ColumnNumber::from(2)),
+        crate::tables::concepts::packed_reader::factory::new(&piece_b, &Off)
+            .cell(RowNumber::from(1), ColumnNumber::from(2)),
         CellWord::from(901_u64)
     );
     assert_eq!(
-        piece_b.cell(RowNumber::from(1), ColumnNumber::from(3)),
+        crate::tables::concepts::packed_reader::factory::new(&piece_b, &Off)
+            .cell(RowNumber::from(1), ColumnNumber::from(3)),
         NULL_WORD
     );
 }
-
-/// Worker store alias for population unit tests.
-type TestStore =
-    super::concepts::store::types::Store<ColumnPoolService<LocalCounter>, LocalCounter>;
-/// Worker table alias for population unit tests.
-type TestTable = super::concepts::worker_table::types::WorkerTable<
-    ColumnPoolService<LocalCounter>,
-    LocalCounter,
->;
 
 /// Shorthand `CellWord` constructor for compact test assertions.
 fn word(value: u64) -> CellWord {
@@ -161,13 +165,18 @@ fn word(value: u64) -> CellWord {
 }
 
 /// Checks `same_rows`, `each_key`, and lying-descriptor count rejection on `store`.
-fn assert_population_equality_and_descriptor_checks(
-    store: &mut TestStore,
+fn assert_population_equality_and_descriptor_checks<S>(
+    store: &mut S,
     prepared: &super::concepts::prepared_shape::types::PreparedShape,
     pieces: (&PackedTable, &PackedTable, &PackedTable),
-    pop: &TestTable,
-    pop_again: &TestTable,
-) {
+    pop: &S::Table,
+    pop_again: &S::Table,
+) where
+    S: ryo_table::worker_tables::interface::WorkerTablesServicePort<
+            Packed = PackedTable,
+            Prepared = crate::tables::concepts::prepared_shape::types::PreparedShape,
+        >,
+{
     assert_eq!(store.same_rows(pop, pop_again), PopulationEquality::Same);
     let p3_alt_home = pack_piece(store, prepared, 9, &[(3, test_node(3, 1), 30, 1)]);
     let pop_alt_home = store
@@ -213,12 +222,17 @@ fn assert_population_equality_and_descriptor_checks(
 }
 
 /// Checks `reach` and `pieces` pruning on local-file and foreign-file populations.
-fn assert_reach_and_pruning(
-    store: &mut TestStore,
+fn assert_reach_and_pruning<S>(
+    store: &mut S,
     prepared: &super::concepts::prepared_shape::types::PreparedShape,
     p1: &PackedTable,
-    pop: &TestTable,
-) {
+    pop: &S::Table,
+) where
+    S: ryo_table::worker_tables::interface::WorkerTablesServicePort<
+            Packed = PackedTable,
+            Prepared = crate::tables::concepts::prepared_shape::types::PreparedShape,
+        >,
+{
     assert_eq!(
         store.reach(pop, ColumnNumber::from(0)),
         KeyReach::FilePieces
@@ -266,7 +280,10 @@ fn assert_reach_and_pruning(
 #[test]
 fn a_population_hands_its_pieces_in_hand() {
     let kit = LocalCounter::default();
-    let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
+    let stores = crate::tables::types_test::stores(
+        crate::tables::types_test::pool::new(kit.clone()),
+        kit.clone(),
+    );
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("file", CellKind::File),
@@ -306,15 +323,11 @@ fn a_population_hands_its_pieces_in_hand() {
         .pieces(&pop, ColumnNumber::from(1), node_key_f2)
         .next()
         .expect("piece 2");
-    let hit = piece_2.find(ColumnNumber::from(2), CellWord::from(20_u64), |row| {
-        visited += 1;
-        if row == RowNumber::from(0) {
-            RowHit::Hit
-        } else {
-            RowHit::Miss
-        }
-    });
-    assert_eq!(hit, RowHit::Hit);
+    let hit = piece_2
+        .find(ColumnNumber::from(2), CellWord::from(20_u64))
+        .inspect(|_| visited += 1)
+        .next();
+    assert_eq!(hit, Some(RowNumber::from(0)));
     assert_eq!(visited, 1);
     let postings_after_first = kit.postings();
     assert_eq!(postings_after_first, 1);
@@ -335,9 +348,12 @@ fn a_population_hands_its_pieces_in_hand() {
         .pieces(&pop_again, ColumnNumber::from(1), node_key_f2)
         .next()
         .expect("piece 2 again");
-    let _hit2 = piece_2_again.find(ColumnNumber::from(2), CellWord::from(20_u64), |_| {
-        RowHit::Hit
-    });
+    assert_eq!(
+        piece_2_again
+            .find(ColumnNumber::from(2), CellWord::from(20_u64))
+            .next(),
+        Some(RowNumber::from(0))
+    );
     assert_eq!(kit.postings(), postings_after_first);
 
     assert_population_equality_and_descriptor_checks(
@@ -351,7 +367,7 @@ fn a_population_hands_its_pieces_in_hand() {
 
 #[test]
 fn pack_interns_a_new_path_before_absent_refusal() {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[("file", CellKind::File), ("sym", CellKind::Symbol)]);
     let prepared = store.prepare(&shape);
@@ -370,7 +386,10 @@ fn pack_interns_a_new_path_before_absent_refusal() {
         Ok(block) => block,
         Err(error) => panic!("valid pack failed: {error:?}"),
     };
-    assert_eq!(valid.rows(), RowCount::from(2));
+    assert_eq!(
+        crate::tables::concepts::packed_reader::factory::new(&valid, &Off).rows(),
+        RowCount::from(2)
+    );
 
     let mismatched = store.pack(
         &table,
@@ -381,4 +400,83 @@ fn pack_interns_a_new_path_before_absent_refusal() {
         ],
     );
     assert_eq!(mismatched.err(), Some(TableError::UnequalColumnLengths));
+}
+
+#[test]
+fn factory_and_published_forms_cross_threads() {
+    use ryo_table::table::interface::TableServicePort as _;
+    fn require_send_sync<T>(_: &T)
+    where
+        T: Send + Sync,
+    {
+    }
+    let table = crate::tables::types_test::table();
+    let stores = crate::factory::new(
+        crate::tables::types_test::pool::new(Off),
+        table.clone().row_key(),
+        table.clone().row_lookup(),
+        table,
+        Off,
+    );
+    require_send_sync(&stores);
+    let mut worker = stores.clone().worker(WorkerShare(1.into()));
+    let shape = test_shape(&[("key", CellKind::Number)]);
+    let prepared = worker.prepare(&shape);
+    let mut writer = worker.write(&prepared, 1.into());
+    writer.row(&[CellWord::from(13_u64)]);
+    let source = writer.finish();
+    let packed = worker
+        .pack(&source, CellWord::from(1_u64), [PackedColumn::Original])
+        .expect("valid column");
+    require_send_sync(&packed);
+    let answers = ryo_table::answer_write::interface::AnswerWriteServicePort::finish(
+        worker.write_answers(&prepared, 0.into()),
+    );
+    require_send_sync(&answers);
+    std::thread::scope(|scope| {
+        let _receiver = scope.spawn(move || {
+            let receiver = stores.worker(WorkerShare(1.into()));
+            assert_eq!(
+                receiver.packed(&packed).cell(0.into(), 0.into()),
+                CellWord::from(13_u64)
+            );
+            assert_eq!(answers.rows(), RowCount::from(0));
+        });
+    });
+}
+
+#[test]
+fn worker_opens_independent_storage_for_a_shape() {
+    let selected = super::types_test::stores(super::types_test::pool::new(Off), Off);
+    check(&super::factory::new(
+        move |share| selected.worker(share),
+        Off,
+    ));
+}
+
+fn check(
+    service: &impl ryo_table::tables::interface::TablesServicePort<
+        Store: ryo_table::worker_tables::interface::WorkerTablesServicePort<
+            Prepared = super::concepts::prepared_shape::types::PreparedShape,
+        >,
+    >,
+) {
+    let shape = test_shape(&[("v", CellKind::Number)]);
+    assert_eq!(
+        service.worker(WorkerShare(2.into())).prepare(&shape).shape,
+        shape
+    );
+    let mut first = service.worker(WorkerShare(2.into()));
+    let mut second = service.worker(WorkerShare(2.into()));
+    let prepared = first.prepare(&shape);
+    let mut writer = first.write(&prepared, 1.into());
+    writer.row(&[42_u64.into()]);
+    let table = writer.finish();
+    let other = second.prepare(&shape);
+    let empty = second.write(&other, 0.into()).finish();
+    assert_eq!(
+        first.read(&table).cell(0.into(), 0.into()),
+        CellWord::from(42_u64)
+    );
+    assert_eq!(second.read(&empty).rows(), RowCount::from(0));
 }

@@ -1,6 +1,6 @@
 //! Compact column word encodings and stable column identities for packed transport blocks.
 
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 /// Random 128-bit origin tag scoping monotonic sequence numbers without global state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -59,3 +59,9 @@ pub(crate) struct StoredWords {
     /// Compact word encoding for this column's cells.
     pub words: Words,
 }
+
+use ryo_table::table::types::{RowCount, RowNumber};
+/// Address of one cell within a packed column.
+pub(crate) struct PackedCell<'a>(pub &'a Words, pub RowNumber);
+/// Consecutive prefix of a packed column to append to an output buffer.
+pub(crate) struct PackedPrefix<'a>(pub &'a Words, pub RowCount);

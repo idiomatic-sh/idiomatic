@@ -4,8 +4,12 @@ use crate::support::tables::builder::*;
 use crate::support::tables::fake::CountingStore;
 use crate::{blocks, live_bytes};
 use ryo_table::{
-    CellKind, ColumnRead as _, RowNumber, StoredRead as _, TableColumns as _, TableError,
-    TableFill, TableWrite, Tables as _,
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _, table::errors::TableError,
+    table::types::CellKind, table::types::RowNumber,
+    table_columns::interface::TableColumnsServicePort as _,
+    table_fill::interface::TableFillServicePort, table_write::interface::TableWriteServicePort,
+    worker_tables::interface::WorkerTablesServicePort as _,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -26,12 +30,19 @@ fn constant_extend_reuses_room() {
     for pass in 0_i32..3_i32 {
         let before_live = live_bytes();
         let source = store.read(&table);
-        let mut writer = store.write_prefix(&schema, &source);
-        writer.append(&source);
+        let mut writer = store.write_prefix(&schema, source.width(), source.rows());
+        writer.append(
+            projection(
+                &source,
+                (0..ord(usize::from(source.width()))).map(Into::into),
+                (0..ord(usize::from(source.rows()))).map(Into::into),
+            ),
+            source.rows(),
+        );
         let before = blocks();
-        let mut tail = TableFill::take(&mut writer);
+        let mut tail = TableFillServicePort::take(&mut writer);
         tail.resize(1000, 19.into());
-        TableWrite::column(&mut writer, tail);
+        TableWriteServicePort::column(&mut writer, tail);
         if pass != 0_i32 {
             assert_eq!(blocks(), before, "warm constant tail");
         }
@@ -55,14 +66,21 @@ fn constant_extend_reuses_room() {
         let spans = source.finish();
         let output = shape(&[CellKind::Span, CellKind::Number, CellKind::Number]);
         let read = store.read(&spans);
-        let mut writer = store.write_prefix(&output, &read);
-        writer.append(&read);
+        let mut writer = store.write_prefix(&output, read.width(), read.rows());
+        writer.append(
+            projection(
+                &read,
+                (0..ord(usize::from(read.width()))).map(Into::into),
+                (0..ord(usize::from(read.rows()))).map(Into::into),
+            ),
+            read.rows(),
+        );
         let cursor = read.column(0.into());
         let start_blocks = blocks();
         let starts = (0..ord(count))
             .map(|row| (u64::from(cursor.at(row.into())) >> 32_u32).into())
             .collect();
-        TableWrite::column(&mut writer, starts);
+        TableWriteServicePort::column(&mut writer, starts);
         assert_eq!(
             blocks() - start_blocks,
             1,
@@ -72,7 +90,7 @@ fn constant_extend_reuses_room() {
         let ends = (0..ord(count))
             .map(|row| (u64::from(cursor.at(row.into())) & u64::from(u32::MAX)).into())
             .collect();
-        TableWrite::column(&mut writer, ends);
+        TableWriteServicePort::column(&mut writer, ends);
         assert_eq!(
             blocks() - end_blocks,
             1,
@@ -119,7 +137,13 @@ fn validated_slot_binds_once() {
         let raw = worker.raw(slot);
         for column in 0..ord(usize::from(raw.width())) {
             match raw.kind(column.into()) {
-                CellKind::Symbol => worker.bind_words(slot, make),
+                CellKind::Symbol => {
+                    if usize::from(raw.rows()) > 0
+                        && worker.words_bound(slot) == ryo_table::table::types::WordBinding::Unbound
+                    {
+                        worker.bind_words(slot, make());
+                    }
+                }
                 CellKind::Node if usize::from(raw.rows()) > 0 => {
                     let cursor = raw.column(column.into());
                     for row in 0..ord(usize::from(raw.rows())) {

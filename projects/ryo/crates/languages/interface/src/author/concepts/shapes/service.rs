@@ -18,8 +18,8 @@ use crate::author::concepts::keys::types::{
 };
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_table::{Count, Position};
-use ryo_tree::TOKEN;
+use ryo_table::table::types::{Count, Position};
+
 use std::cell::{Ref, RefCell};
 
 impl ShapeIndex {
@@ -227,7 +227,7 @@ fn build_classes(
         return;
     }
     held.classes.resize(count, None);
-    let token_bit = u16::from(TOKEN);
+    let token_bit = u16::from(ryo_tree::tree_read::types::Flags::TOKEN);
     for raw in (0_usize..count).rev() {
         let Ok(position) = u32::try_from(raw) else {
             held.state = KeyState::Partial;

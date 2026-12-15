@@ -5,8 +5,8 @@ use crate::cells::constants::DIAGNOSTIC_BASE;
 use crate::cells::interface::Cells;
 use crate::cells::types::{FileId, Flag, Integer, Locatedness, NodeId, Value};
 
-use ryo_table::{ByteSpan, CellKind, CellWord, Half, Offset, Position};
-use ryo_tree::ChildOrdinal;
+use ryo_table::table::types::{ByteSpan, CellKind, CellWord, Half, Offset, Position};
+use ryo_tree::tree_read::types::ChildOrdinal;
 
 /// The stateless codec for stored values and source locations.
 #[derive(Clone, Copy, Debug, Default)]
@@ -56,7 +56,7 @@ impl Cells for CellsService {
         )
     }
     fn location(&self, span: ByteSpan) -> Locatedness {
-        if span == ryo_table::NO_SPAN {
+        if span == ByteSpan::NO_SPAN {
             Locatedness::Absent
         } else {
             Locatedness::Located

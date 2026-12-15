@@ -2,7 +2,7 @@
 
 use crate::author::types::FixedNames;
 use ryo_relations::{catalog::types::NameRef, terms::types::UnknownName};
-use ryo_table::NameText;
+use ryo_table::table::types::NameText;
 
 /// Which build of a language crate is linked (its package version).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]

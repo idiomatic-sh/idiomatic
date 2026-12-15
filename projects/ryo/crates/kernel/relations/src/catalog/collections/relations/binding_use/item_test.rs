@@ -5,7 +5,7 @@ use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::BindingUseRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
-use ryo_table::{ByteSpan, CellWord, Offset};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn distinct_identities_and_state_preserve_their_columns() {

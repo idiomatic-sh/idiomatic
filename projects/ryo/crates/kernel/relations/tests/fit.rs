@@ -10,7 +10,7 @@ use ryo_relations::{
     row_writer::interface::{RowWriter, Rows},
     row_writer::types::{Missing, ReportText, RowKind},
 };
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 #[derive(Default)]
 struct FileSink {

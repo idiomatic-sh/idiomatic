@@ -14,8 +14,8 @@ use ryo_relations::{
     row_writer::interface::Rows,
 };
 use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
-use ryo_table::{CellWord, TableFill};
-use ryo_tree::{FileTree, KindBits};
+use ryo_table::{table::types::CellWord, table_fill::interface::TableFillServicePort as TableFill};
+use ryo_tree::tree_read::types::KindBits;
 
 /// Helper operations called by language crates and macro expansions.
 pub trait Connection {
@@ -80,7 +80,7 @@ pub type ParsedNoteWriter<W> = fn(&mut <W as Fillers>::File<'_>, &mut Bytes);
 /// Project notes computed from the file and the original source and tree.
 pub type SourceNoteWriter<W> = fn(
     &mut <W as Fillers>::File<'_>,
-    &FileTree<<W as Fillers>::Instruments>,
+    &ryo_tree::tree_read::types::FileColumns,
     ByteSlice<'_>,
     &mut Bytes,
 );
@@ -143,8 +143,6 @@ pub trait Fillers: Send + Sync + 'static {
 
 /// Lent per-file view through which the engine fills relations, renders findings, and reads notes.
 pub trait FactSource {
-    /// Instruments selected for the worker’s tree and dictionary layers.
-    type Instruments: Instruments;
     /// Reports syntax and lexical completeness of the walked file.
     fn completeness(&self) -> FileCompleteness;
 
@@ -172,7 +170,12 @@ pub trait FactSource {
     ) -> Vec<Result<FileRows, WalkError>>;
 
     /// Writes per-file notes into `out`.
-    fn notes(&mut self, tree: &FileTree<Self::Instruments>, bytes: ByteSlice<'_>, out: &mut Bytes);
+    fn notes(
+        &mut self,
+        tree: &ryo_tree::tree_read::types::FileColumns,
+        bytes: ByteSlice<'_>,
+        out: &mut Bytes,
+    );
 
     /// Renders one requested node into `words`.
     ///

@@ -1,6 +1,7 @@
 //! Schema for position-indexed storage shared by the reader and writer.
-use ryo_table::{ByteSpan, ColumnIndex, Count, IndexSpare, Position};
-use std::sync::{Mutex, OnceLock};
+use ryo_table::row_lookup::types::ColumnIndex;
+use ryo_table::table::types::{ByteSpan, Count, Position};
+use std::sync::OnceLock;
 /// Native address of an item within a contiguous storage column.
 type StorageIndex = usize;
 /// Start offset into the flattened kind-posting array.
@@ -41,8 +42,6 @@ pub(crate) struct Topology {
     pub by_start: OnceLock<ColumnIndex>,
     /// Lazily built posting list by source end offset.
     pub by_end: OnceLock<ColumnIndex>,
-    /// Reusable buffers shared by the two lazy indexes.
-    pub spare: Mutex<IndexSpare>,
     /// Attached roots indexed by host then position.
     pub attached: OnceLock<Vec<AttachedChild>>,
 
@@ -81,18 +80,8 @@ pub(crate) struct ImpliedPositions {
 /// Native representation of one static diagnostic spelling.
 pub(crate) type DiagnosticCodeStorage = &'static str;
 
-/// Little-endian storage for a child ordinal.
-pub(crate) type EncodedOrdinal = [u8; 4];
-
-/// Little-endian storage for a kind bits.
-pub(crate) type EncodedKind = [u8; 2];
-
-/// Little-endian storage for a field code.
-pub(crate) type EncodedField = [u8; 2];
-
-/// Little-endian storage for a property id.
-pub(crate) type EncodedProperty = [u8; 2];
 /// Numbering boundaries for an embedded segment.
+#[derive(Debug)]
 pub(crate) struct SegmentRange {
     /// Position of the host in the outer tree.
     pub host: Position,
@@ -108,6 +97,7 @@ pub(crate) struct SegmentRange {
 type ArenaRange = std::ops::Range<StorageIndex>;
 
 /// A decoded value indexed by its parser identity and kept in the common UTF-8 arena.
+#[derive(Debug)]
 pub(crate) struct TextRecord<Key> {
     /// Element position alone for token text; element and property for named values.
     pub key: Key,
@@ -123,6 +113,3 @@ pub(crate) struct DecodedTokens {
     /// Relative token positions in the single segment currently being written.
     pub pending: Vec<TextRecord<Position>>,
 }
-
-/// Checked UTF-8 bytes of one static parser diagnostic identifier.
-pub(crate) type EncodedCode<const N: usize> = [u8; N];

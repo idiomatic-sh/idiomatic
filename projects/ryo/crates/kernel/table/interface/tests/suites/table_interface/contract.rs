@@ -1,13 +1,20 @@
 //! Public table interface integration tests through the worker factory.
-use ryo_table::{CellWord, ColumnRead as _, RowNumber};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as _, table::types::CellWord,
+    table::types::RowNumber,
+};
 
 use crate::support::store_factory::fake::Factory;
 use crate::support::tables::builder::{shape, written};
-use ryo_table::{CellKind, StoreFactory as _, StoredRead as _, TableRead as _, Tables as _};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _, table::types::CellKind,
+    table_read::interface::TableReadServicePort as _, tables::interface::TablesServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as _,
+};
 
 #[test]
 fn a_worker_store_reads_the_cells_of_its_first_table() {
-    let mut store = Factory.worker(ryo_table::WorkerShare(1.into()));
+    let mut store = Factory.worker(ryo_table::tables::types::WorkerShare(1.into()));
     let schema = shape(&[CellKind::Number]);
     let table = written(&mut store, &schema, 2);
     let view = store.read(&table);
@@ -19,13 +26,13 @@ fn a_worker_store_reads_the_cells_of_its_first_table() {
 fn bound_symbol_lookup_preserves_provider_words_and_adopted_storage() {
     use crate::support::tables::builder::{assert_rows, dictionary, fill, numbers};
 
-    let mut store = Factory.worker(ryo_table::WorkerShare(1.into()));
+    let mut store = Factory.worker(ryo_table::tables::types::WorkerShare(1.into()));
     let schema = shape(&[CellKind::Symbol]);
     let raw = fill(&mut store, &schema, &[numbers(&[0, 3, 0])]).expect("valid provider");
     let storage = raw.payload(0);
     let provider = store.raw(&raw);
     assert_rows(&provider, &[&[0], &[3], &[0]]);
-    store.bind_words(&raw, dictionary);
+    store.bind_words(&raw, dictionary());
     let bound = store.bound(&raw);
     assert!(!bound.translated(0));
     assert_eq!(bound.payload(0), storage);
@@ -40,27 +47,23 @@ fn bound_symbol_lookup_preserves_provider_words_and_adopted_storage() {
     );
     assert_eq!(reader.rows_of(0.into(), 0.into()).0, []);
     assert_eq!(
-        reader.find(0.into(), 77.into(), |row| {
-            if row == 1.into() {
-                ryo_table::RowHit::Hit
-            } else {
-                ryo_table::RowHit::Miss
-            }
-        }),
-        ryo_table::RowHit::Hit
+        reader.find(0.into(), 77.into()).collect::<Vec<_>>(),
+        [RowNumber::from(1)]
     );
 }
 
 #[test]
 fn raw_extent_columns_open_once_and_stop_at_the_first_fault() {
     use crate::support::tables::builder::{fill, numbers, ord};
-    use ryo_table::{ColumnNumber, TableColumns};
+    use ryo_table::{
+        table::schema::ColumnNumber, table_columns::interface::TableColumnsServicePort,
+    };
     use std::sync::atomic::Ordering;
 
     // The extent policy belongs to execute. This checks the original words and the
     // cost of its catalog-order, first-fault traversal through the table interface.
     fn first_mismatch(
-        raw: &impl TableColumns,
+        raw: &impl TableColumnsServicePort,
         expected: &[(CellKind, CellWord)],
     ) -> Option<(ColumnNumber, RowNumber)> {
         for (index, &(kind, word)) in expected.iter().enumerate() {
@@ -77,7 +80,7 @@ fn raw_extent_columns_open_once_and_stop_at_the_first_fault() {
         None
     }
 
-    let mut store = Factory.worker(ryo_table::WorkerShare(1.into()));
+    let mut store = Factory.worker(ryo_table::tables::types::WorkerShare(1.into()));
     let schema = shape(&[CellKind::Node, CellKind::Span, CellKind::File]);
     let node = 0x0000_0009_0000_000b_u64;
     let span = 0x0000_0003_0000_0005_u64;
@@ -116,10 +119,13 @@ fn raw_extent_columns_open_once_and_stop_at_the_first_fault() {
 #[test]
 fn renumbered_file_pieces_are_read_through_the_receiving_worker() {
     use crate::support::tables::builder::{assert_rows, piece};
-    use ryo_table::{FileRenumbering, Half, KeyReach, PopulationEquality, WordRenumbering};
+    use ryo_table::{
+        table::types::FileRenumbering, table::types::Half, table::types::KeyReach,
+        table::types::PopulationEquality, table::types::WordRenumbering,
+    };
 
-    let mut sender = Factory.worker(ryo_table::WorkerShare(1.into()));
-    let mut receiver = Factory.worker(ryo_table::WorkerShare(1.into()));
+    let mut sender = Factory.worker(ryo_table::tables::types::WorkerShare(1.into()));
+    let mut receiver = Factory.worker(ryo_table::tables::types::WorkerShare(1.into()));
     let schema = shape(&[CellKind::File, CellKind::Number]);
     let sent = piece(&mut sender, &schema, 2, &[&[2, 37]]);
     let files = [0, 1, 9].map(Half::from);

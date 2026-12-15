@@ -5,8 +5,8 @@ use divan::Bencher;
 use instrumentation::Instruments;
 use rustc_hash::FxHasher;
 use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
-use ryo_table::row_key::service as row_key;
-use ryo_table::{CellWord, InlineKey};
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::{row_key::types::InlineKey, table::types::CellWord};
 use std::borrow::Borrow;
 use std::hash::{Hash as _, Hasher as _};
 use std::hint::black_box;
@@ -21,11 +21,11 @@ pub(crate) fn inline_key_of(bencher: Bencher<'_, '_>, count: u32) {
     let rows: Vec<_> = (0..count)
         .map(|ordinal| cells([ordinal, ordinal + 1]))
         .collect();
-    let reference = row_key::from_cells(&cells([0, 1]));
+    let reference = InlineKey::from(cells([0, 1]).as_slice());
     bencher.bench_local(|| {
         let mut hash = FxHasher::default();
         for row in &rows {
-            let key = row_key::from_cells(black_box(row));
+            let key = InlineKey::from(black_box(row.as_slice()));
             let _: &[CellWord] = black_box(key.borrow());
             let _observed = black_box(key == reference);
             key.hash(&mut hash);
@@ -66,11 +66,7 @@ impl<I: Instruments> ReplayCase<I> for FromCellsReplay {
         })
     }
     fn run((inputs, keys): &mut Self::Prepared) -> Self::Output<'_> {
-        keys.extend(
-            inputs
-                .iter()
-                .map(|cells| ryo_table::row_key::service::from_cells(cells)),
-        );
+        keys.extend(inputs.iter().map(|cells| InlineKey::from(cells.as_slice())));
         keys
     }
     fn verify<'a>(
@@ -106,14 +102,14 @@ pub(crate) struct FirstRowsReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for FirstRowsReplay {
     const OPERATION: OperationId = OperationId::new("table.row_key.first_rows");
     type Prepared = (
-        row_key::RowGrouping<ryo_replay::ComponentKit>,
+        ryo_replay::ComponentKit,
         usize,
         Vec<Vec<CellWord>>,
-        Vec<ryo_table::RowNumber>,
-        Vec<ryo_table::RowNumber>,
+        Vec<ryo_table::table::types::RowNumber>,
+        Vec<ryo_table::table::types::RowNumber>,
     );
     type Expected = Vec<u32>;
-    type Output<'a> = (&'a [ryo_table::RowNumber], bool);
+    type Output<'a> = (&'a [ryo_table::table::types::RowNumber], bool);
     fn prepare(
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
@@ -141,7 +137,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for FirstRowsReplay {
         }
         Ok(Preparation {
             prepared: (
-                row_key::RowGrouping::new(kit.at_point("table.row_key.first_rows")),
+                kit.at_point("table.row_key.first_rows"),
                 width,
                 data,
                 Vec::new(),
@@ -152,25 +148,24 @@ impl ReplayCase<ryo_replay::RecordingKit> for FirstRowsReplay {
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let (grouping, width, keys, order, kept) = state;
+        let keys = keys.as_slice();
+        let grouping = ryo_table::factory::new(
+            grouping.clone(),
+            ryo_table::row_lookup::types::IndexSpare::default(),
+        )
+        .row_key();
         let valid = std::cell::Cell::new(true);
-        grouping.first_rows(
-            (*width).into(),
-            keys.len().into(),
-            |col, row| {
-                keys.get(usize::try_from(u32::from(row)).unwrap_or(usize::MAX))
-                    .and_then(|cells| {
-                        cells.get(usize::try_from(u32::from(col)).unwrap_or(usize::MAX))
-                    })
-                    .copied()
-                    .unwrap_or_else(|| {
-                        valid.set(false);
-                        CellWord::from(u64::MAX)
-                    })
-            },
-            order,
-            kept,
-        );
-        (kept, valid.get())
+        let status = &valid;
+        let columns = (0..*width).map(|column| {
+            keys.iter().map(move |cells| {
+                cells.get(column).copied().unwrap_or_else(|| {
+                    status.set(false);
+                    CellWord::from(u64::MAX)
+                })
+            })
+        });
+        let count = grouping.first_rows(columns, keys.len().into(), order, kept);
+        (kept, valid.get() && usize::from(count) == kept.len())
     }
     fn verify<'a>(
         expected: &Self::Expected,
@@ -211,3 +206,5 @@ impl ryo_replay::Counterexample<FromCellsReplay> for CellWord {
         Ok(())
     }
 }
+
+use ryo_table::row_key::interface::RowKeyServicePort as _;

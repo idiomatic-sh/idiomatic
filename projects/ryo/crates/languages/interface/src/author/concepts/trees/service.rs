@@ -8,8 +8,8 @@ use crate::author::concepts::element_reads::types::TableBuilder;
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_table::{NameText, Offset};
-use ryo_tree::KindBits;
+use ryo_table::table::types::{NameText, Offset};
+use ryo_tree::tree_read::types::KindBits;
 use std::borrow::Cow;
 
 impl<'b, 'w> Lossless<'b, 'w> {

@@ -3,8 +3,8 @@
 use super::types::{DecodedText, FloatBits, FloatBuffer};
 use crate::author::concepts::element_reads::types::Elements;
 use ryo_relations::cells::types::Flag;
-use ryo_table::{NameText, Position};
-use ryo_tree::PropertyId;
+use ryo_table::table::types::{NameText, Position};
+use ryo_tree::tree_read::types::PropertyId;
 
 /// Reads parser-decoded token values and scalar properties, and spells/checks binary64 values.
 pub trait Decoded {

@@ -1,5 +1,10 @@
-use crate::table::service as table;
-use crate::{CellKind, ColumnNumber, Shape, ShapeColumn};
+use super::interface::TableServicePort as _;
+use super::types as table;
+use crate::table::{
+    schema::{ColumnNumber, Shape},
+    types::{CellKind, ShapeColumn},
+};
+use std::sync::atomic::Ordering;
 
 #[test]
 fn a_shape_is_send_and_sync() {
@@ -13,6 +18,10 @@ fn a_shape_is_send_and_sync() {
 
 #[test]
 fn a_cloned_shape_shares_its_columns() {
+    let service = crate::factory::new(
+        instrumentation::Off,
+        crate::row_lookup::types::IndexSpare::default(),
+    );
     let columns: Vec<_> = (0_u32..200)
         .map(|i| ShapeColumn {
             name: format!("column{i}").into(),
@@ -22,17 +31,17 @@ fn a_cloned_shape_shares_its_columns() {
     let prepared = columns.as_ptr();
     let shape = Shape::from(columns);
     assert_eq!(
-        table::columns(&shape).as_ptr(),
+        shape.as_ref().as_ptr(),
         prepared,
         "adopt the prepared column array"
     );
     let clone = shape.clone();
     assert!(
-        std::ptr::eq(table::columns(&shape), table::columns(&clone)),
+        std::ptr::eq(shape.as_ref(), clone.as_ref()),
         "clones share the full slice"
     );
     assert_eq!(
-        table::column_number(&clone, table::name_literal(b"column199")),
+        service.column_number(&clone, table::NameText("column199")),
         Ok(ColumnNumber::from(199)),
         "last ordinal"
     );
@@ -40,6 +49,10 @@ fn a_cloned_shape_shares_its_columns() {
 
 #[test]
 fn a_wide_shape_keeps_first_match_across_shared_lookups() {
+    let service = crate::factory::new(
+        instrumentation::Off,
+        crate::row_lookup::types::IndexSpare::default(),
+    );
     let declarations = || {
         (0_u32..256)
             .map(|ordinal| ShapeColumn {
@@ -57,15 +70,16 @@ fn a_wide_shape_keeps_first_match_across_shared_lookups() {
     let shape = Shape::from(declarations());
     let other = Shape::from(declarations());
     let representation = format!("{shape:?}");
-    let error = crate::TableError::NoSuchColumn {
+    let error = crate::table::errors::TableError::NoSuchColumn {
         name: "not present".to_owned().into(),
         shape: other.clone(),
     };
     assert_eq!(
-        table::column_number(&shape, "not present".into()),
+        service.column_number(&shape, "not present".into()),
         Err(error.clone())
     );
-    let crate::table::schema::ShapeStorage::Indexed(backing) = shape.as_ref() else {
+    let crate::table::schema::ShapeStorage::Indexed(backing) = std::borrow::Borrow::borrow(&shape)
+    else {
         panic!("wide shape must admit indexing")
     };
     assert!(
@@ -75,6 +89,7 @@ fn a_wide_shape_keeps_first_match_across_shared_lookups() {
     std::thread::scope(|scope| {
         for _reader in 0_u8..4 {
             let reference = &shape;
+            let service = &service;
             let _reader_thread = scope.spawn(move || {
                 for _repeat in 0_u8..32 {
                     for (name, expected) in [
@@ -84,7 +99,7 @@ fn a_wide_shape_keeps_first_match_across_shared_lookups() {
                         ("get_255_id", 255),
                     ] {
                         assert_eq!(
-                            table::column_number(reference, name.into()),
+                            service.column_number(reference, name.into()),
                             Ok(ColumnNumber::from(expected))
                         );
                     }
@@ -100,15 +115,19 @@ fn a_wide_shape_keeps_first_match_across_shared_lookups() {
     assert_eq!(shape, other);
     assert_eq!(format!("{shape:?}"), representation);
     assert_eq!(
-        table::column_number(&shape, "not present".into()),
+        service.column_number(&shape, "not present".into()),
         Err(error)
     );
-    assert_eq!(table::columns(&shape), declarations().as_slice());
+    assert_eq!(shape.as_ref(), declarations().as_slice());
 }
 
 #[test]
 fn a_power_of_two_width_charges_one_more_comparison_per_indexed_lookup() {
-    use std::sync::atomic::Ordering;
+    let service = crate::factory::new(
+        instrumentation::Off,
+        crate::row_lookup::types::IndexSpare::default(),
+    );
+
     for (width, comparisons) in [(255_usize, 8_usize), (256, 9), (257, 9)] {
         let shape = Shape::from(
             (0..width)
@@ -118,14 +137,15 @@ fn a_power_of_two_width_charges_one_more_comparison_per_indexed_lookup() {
                 })
                 .collect::<Vec<_>>(),
         );
-        let super::schema::ShapeStorage::Indexed(backing) = shape.as_ref() else {
+        let super::schema::ShapeStorage::Indexed(backing) = std::borrow::Borrow::borrow(&shape)
+        else {
             panic!("wide schema must be indexable")
         };
         let budget = width * comparisons;
         assert_eq!(backing.remaining_scan_cost.load(Ordering::Relaxed), budget);
         assert_eq!(
-            table::column_number(&shape, "missing".into()),
-            Err(crate::TableError::NoSuchColumn {
+            service.column_number(&shape, "missing".into()),
+            Err(crate::table::errors::TableError::NoSuchColumn {
                 name: "missing".to_owned().into(),
                 shape: shape.clone()
             })

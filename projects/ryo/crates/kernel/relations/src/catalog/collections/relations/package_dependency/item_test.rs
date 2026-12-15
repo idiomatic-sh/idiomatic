@@ -11,7 +11,7 @@ use crate::{
     cells::types::{FileId, Flag},
     terms::types::Optionality,
 };
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 fn row() -> PackageDependencyRow {
     PackageDependencyRow {

@@ -1,7 +1,7 @@
 //! Data types for lossless tree event writers and valid UTF-8 source prefixes.
 
 use crate::author::concepts::element_reads::types::TableBuilder;
-use ryo_table::{NameText, Offset};
+use ryo_table::table::types::{NameText, Offset};
 
 /// Lossless tree cursor pairing a `TableBuilder` with the exclusive end of the last emitted token.
 #[derive(Debug)]

@@ -1,10 +1,9 @@
 //! Stable diagnostic code fallback and query vocabulary names.
 
-use ryo_tree::DiagnosticCode;
+use ryo_tree::tree_read::types::DiagnosticCode;
 
 /// The code of a diagnostic reported without a narrower stable identifier.
-pub(crate) const UNSPECIFIED_CODE: DiagnosticCode =
-    ryo_tree::tree_read::service::diagnostic_code_literal(b"unspecified");
+pub(crate) const UNSPECIFIED_CODE: DiagnosticCode = DiagnosticCode("unspecified");
 
 /// Query name of the parse diagnostic phase.
 pub(crate) const PARSE_PHASE: &str = "parse";

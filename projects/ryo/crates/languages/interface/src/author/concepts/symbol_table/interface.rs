@@ -6,8 +6,8 @@ use ryo_relations::{
     cells::types::{Name, NamePlace},
     terms::types::Symbol,
 };
-use ryo_table::NameText;
-use ryo_tree::KindBits;
+use ryo_table::table::types::NameText;
+use ryo_tree::tree_read::types::KindBits;
 
 /// Per-file symbol interning, derived spellings, vocabulary caching, and place resolution.
 pub trait SymbolTable {

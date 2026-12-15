@@ -1,26 +1,27 @@
 //! Read the complete public columns and child lists of the finished Django tree.
 use crate::builder::{Element, Trace, check, read, restored};
-use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_tree::{FileTree, TreeRead as _};
 
 /// Scalar and child observations returned for one position.
 type Row = (u16, u16, u32, u32, u32, u32, u32, bool, Vec<u32>, bool);
 /// Read each captured finished element.
 pub(crate) struct IndexesReplay;
-impl<I: Instruments> ReplayCase<I> for IndexesReplay {
+impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for IndexesReplay {
     const OPERATION: OperationId = OperationId::new("tree.tree_read.indexes");
-    type Prepared = (FileTree<I>, Vec<Row>, u32);
+    type Prepared = (F::File, Vec<Row>, u32);
     type Expected = Vec<Element>;
     type Output<'a> = &'a [Row];
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let trace = Trace::load(capture)?;
-        let tree = restored(&trace, kit);
-        let n = u32::try_from(capture.operation_count(<Self as ReplayCase<I>>::OPERATION)?)
-            .map_err(|expected| ReplayError::new(expected.to_string()))?;
+        let tree = restored(&trace, &kit);
+        let n = u32::try_from(
+            capture
+                .operation_count(<Self as ReplayCase<ryo_replay::RecordingKit, F>>::OPERATION)?,
+        )
+        .map_err(|expected| ReplayError::new(expected.to_string()))?;
         Ok(Preparation {
             prepared: (tree, Vec::with_capacity(trace.elements.len()), n),
             expected: trace.elements,
@@ -78,8 +79,6 @@ impl<I: Instruments> ReplayCase<I> for IndexesReplay {
         );
     }
 }
-
-use ryo_tree::TreeText as _;
 
 /// Price children of on every addressed element of a prepared file.
 pub(crate) fn children_of(bench: divan::Bencher<'_, '_>, size: u32) {
@@ -360,7 +359,7 @@ pub(crate) fn property_of(bench: divan::Bencher<'_, '_>, size: u32) {
         for ordinal in 0..size {
             let tree = std::hint::black_box(&tree);
             let id = ordinal.into();
-            let _answer = std::hint::black_box(tree.property_of(id, ryo_tree::PropertyId::from(8)));
+            let _answer = std::hint::black_box(tree.property_of(id, PropertyId::from(8)));
         }
     });
 }
@@ -378,20 +377,22 @@ pub(crate) fn syntax_error_count(bench: divan::Bencher<'_, '_>, size: u32) {
 
 /// Cold offset index build followed by reverse-order queries over the same index.
 pub(crate) struct OffsetReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for OffsetReplay {
+impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for OffsetReplay {
     const OPERATION: OperationId = OperationId::new("tree.read.offset_index");
-    type Prepared = (FileTree<ryo_replay::ComponentKit>, Vec<u32>);
+    type Prepared = (F::File, Vec<u32>);
     type Expected = Vec<Vec<u32>>;
     type Output<'a> = (Vec<Vec<u32>>, Vec<Vec<u32>>);
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        if capture.operation_count(Self::OPERATION)? != 1 {
+        if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit, F>>::OPERATION)?
+            != 1
+        {
             return Err(ReplayError::new("expected one offset index build"));
         }
         let trace = Trace::load(capture)?;
-        let tree = restored(&trace, kit.at_point("tree.read.offset_index"));
+        let tree = restored(&trace, &kit);
         let mut postings = std::collections::BTreeMap::<u32, Vec<u32>>::new();
         for (id, element) in trace.elements.into_iter().enumerate() {
             let id = u32::try_from(id).map_err(|err| ReplayError::new(err.to_string()))?;
@@ -432,3 +433,9 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Element {
         Ok(())
     }
 }
+
+use ryo_tree::{
+    tree_read::{interface::TreeReadServicePort as _, types::PropertyId},
+    tree_reports::interface::TreeReportsServicePort as _,
+    trees::interface::TreesServicePort,
+};

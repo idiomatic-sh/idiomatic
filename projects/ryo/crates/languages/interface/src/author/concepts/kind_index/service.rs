@@ -265,7 +265,7 @@ macro_rules! kinds {
 /// Groups element positions by kind into `kind_start`/`kind_order` for O(1) kind slicing.
 #[cfg(test)]
 pub(crate) fn index_kinds(elements: &mut crate::author::concepts::element_reads::types::Elements) {
-    use ryo_table::{Count, Position};
+    use ryo_table::table::types::{Count, Position};
 
     let mut starts = std::mem::take(&mut elements.inner_mut().engine.kind_start);
     let mut order = std::mem::take(&mut elements.inner_mut().engine.kind_order);

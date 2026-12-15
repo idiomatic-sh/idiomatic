@@ -1,6 +1,6 @@
 //! Data types for written targets, reach classification, and resolved repository targets.
 
-use ryo_table::NameText;
+use ryo_table::table::types::NameText;
 
 /// Borrowed target text written inside a file (path, fragment, query, or URL).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

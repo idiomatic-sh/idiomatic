@@ -8,7 +8,7 @@ use ryo_relations::{
     terms::types::AbsenceCause,
 };
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::CellKind;
+use ryo_table::table::types::CellKind;
 
 /// Explanatory sentence attached to a partial fill report.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]

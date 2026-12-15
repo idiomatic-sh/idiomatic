@@ -10,7 +10,7 @@ use crate::{
     cells::types::FileId,
     terms::types::Symbol,
 };
-use ryo_table::{CellKind, CellWord};
+use ryo_table::table::types::{CellKind, CellWord};
 
 /// What the row words and the relation schema answer.
 #[derive(Debug, PartialEq, Eq)]

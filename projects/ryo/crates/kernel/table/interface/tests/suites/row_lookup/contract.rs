@@ -1,5 +1,7 @@
 //! Compare independently captured Django postings with the public lookup functions.
-use ryo_table::{IndexKey, IndexSpare, RowNumber, row_lookup::service};
+use ryo_table::{
+    row_lookup::types::IndexKey, row_lookup::types::IndexSpare, table::types::RowNumber,
+};
 use std::path::Path;
 #[derive(serde::Deserialize)]
 struct Recording {
@@ -27,14 +29,12 @@ fn django_index_returns_captured_rows() {
     .expect("all captured get operations");
     assert_eq!(index.keys.len(), 1_043, "source rows in the pinned index");
     assert_eq!(index.probes.len(), 7, "all observed probes before release");
-    let indexes = ryo_table::IndexBuilder::new(instrumentation::Off);
-    let built = indexes.build(
-        index.keys.into_iter().map(IndexKey::from),
-        &mut IndexSpare::default(),
-    );
+    let mut indexes =
+        ryo_table::factory::new(instrumentation::Off, IndexSpare::default()).row_lookup();
+    let built = indexes.build(index.keys.into_iter().map(IndexKey::from));
     for (key, expected) in index.probes {
         assert_eq!(
-            service::get(&built, key.into()).0,
+            indexes.get(&built, key.into()).0,
             expected
                 .into_iter()
                 .map(RowNumber::from)
@@ -43,7 +43,11 @@ fn django_index_returns_captured_rows() {
         );
     }
     assert!(
-        service::get(&built, u64::MAX.into()).0.is_empty(),
+        indexes.get(&built, u64::MAX.into()).0.is_empty(),
         "separate absent-key contract"
     );
 }
+
+use ryo_table::{
+    row_lookup::interface::RowLookupServicePort as _, table::interface::TableServicePort as _,
+};

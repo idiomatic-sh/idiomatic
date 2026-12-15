@@ -13,8 +13,8 @@ use ryo_relations::{
     terms::interface::Terms as _,
     terms::types::{Symbol, SymbolMeaning},
 };
-use ryo_table::{ByteSpan, Count, NameText, Offset};
-use ryo_tree::KindBits;
+use ryo_table::table::types::{ByteSpan, Count, NameText, Offset};
+use ryo_tree::tree_read::types::KindBits;
 use std::hash::Hasher as _;
 
 impl Symbols {

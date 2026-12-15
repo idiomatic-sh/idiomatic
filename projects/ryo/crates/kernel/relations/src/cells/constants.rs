@@ -5,8 +5,8 @@ use crate::cells::types::{FileId, PlaceNumber, WorkerNumber};
 /// The missing file identifier.
 pub const NO_FILE: FileId = wrap_file_id(u32::MAX);
 /// First diagnostic ordinal.
-pub const DIAGNOSTIC_BASE: ryo_tree::ChildOrdinal =
-    ryo_tree::tree_read::service::child_ordinal_from_le_bytes(0x8000_0000_u32.to_le_bytes());
+pub const DIAGNOSTIC_BASE: ryo_tree::tree_read::types::ChildOrdinal =
+    ryo_tree::tree_read::types::ChildOrdinal(0x8000_0000_u32);
 /// Project worker that owns derived names.
 pub const CROSS_FILE: WorkerNumber = wrap_worker_number(u32::MAX);
 /// High bit of the place of a derived name.

@@ -20,11 +20,11 @@ pub trait Terms {
     /// Every declared word with its symbol and text; walked at load seeding by the caller that holds the instruments.
     fn declared_terms(&self) -> impl Iterator<Item = DeclaredTerm>;
     /// The texts of one word block, in order; Judge traverses this block for each eligible comparison.
-    fn words_of(&self, block: WordBlock) -> Vec<ryo_table::NameText<'static>>;
+    fn words_of(&self, block: WordBlock) -> Vec<ryo_table::table::types::NameText<'static>>;
     /// The name of the block's owner, as reports write it.
-    fn owner_of(&self, block: WordBlock) -> ryo_table::NameText<'static>;
+    fn owner_of(&self, block: WordBlock) -> ryo_table::table::types::NameText<'static>;
     /// The name of an absence cause, as reports write it.
-    fn reason_name(&self, cause: AbsenceCause) -> ryo_table::NameText<'static>;
+    fn reason_name(&self, cause: AbsenceCause) -> ryo_table::table::types::NameText<'static>;
 }
 
 pub use super::collections::vocabularies::interface::Term;

@@ -139,7 +139,9 @@ impl<D: Description> DescribeColumns for D {
     ) -> Vec<ColumnDescription> {
         fields
             .map(|field| ColumnDescription {
-                name: ryo_table::ColumnName::from(<&str>::from(field.name).to_owned()),
+                name: ryo_table::table::types::ColumnName::from(
+                    <&str>::from(field.name).to_owned(),
+                ),
                 kind: field.kind,
                 words: self.vocabulary_of(field.column),
             })

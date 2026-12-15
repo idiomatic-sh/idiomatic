@@ -2,7 +2,7 @@
 
 use crate::author::types::{ByteSlice, SourcePath};
 use core::fmt;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Peak or budgeted heap size measured in bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

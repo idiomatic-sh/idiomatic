@@ -16,7 +16,7 @@ use super::constants::{
     PARAMETER_OWNER, TERM_BASE, UNKNOWN_OWNER, VALUE_OWNER,
 };
 use super::types::{ReasonBytes, ReasonTextBytes, SymbolBytes};
-use ryo_table::NameText;
+use ryo_table::table::types::NameText;
 /// Resolves each closed term to its declared text and number.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TermsService;

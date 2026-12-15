@@ -1,13 +1,8 @@
 //! Decode the frozen source walker trace and replay its recorded calls.
 
-use instrumentation::Instruments;
 use ryo_replay::{Capture, ReplayError};
-use ryo_table::{Count, Position};
-use ryo_tree::{
-    ElementForm, EmbeddedMapping, EmbeddedText, FileTree, FileTreeFactory, FileTrees as _, Implied,
-    SyntaxAcceptance, TreeRead,
-    tree_write::service::{finished, writer},
-};
+use ryo_table::table::types::{Count, Position};
+
 use serde::Deserialize;
 
 /// Trace format, independent of the implementation's private table layout.
@@ -99,17 +94,14 @@ impl Trace {
 }
 
 /// Replay exactly the caller-supplied inputs; expected results live in separate trace sections.
-pub(crate) fn walk<I>(tree: &mut FileTree<I>, vocabulary: usize, events: &[Event])
-where
-    I: Instruments,
-{
-    let mut sink = writer(tree, Count::from(vocabulary));
-    emit(&mut sink, events);
-    let _complete = finished(&mut sink);
+pub(crate) fn walk(tree: &mut impl TreeReadServicePort, vocabulary: usize, events: &[Event]) {
+    let sink = tree.writer(Count::from(vocabulary));
+    emit(sink, events);
+    let _complete = sink.finished();
 }
 
 /// Emit the original parser traversal before field classification or finalization.
-pub(crate) fn emit(sink: &mut impl ryo_tree::TreeWrite, events: &[Event]) {
+pub(crate) fn emit(sink: &mut impl TreeEventsServicePort, events: &[Event]) {
     for event in events {
         match event {
             Event::Accept(status) => {
@@ -148,18 +140,18 @@ pub(crate) fn emit(sink: &mut impl ryo_tree::TreeWrite, events: &[Event]) {
 }
 
 /// Restore a complete tree outside the measured interval.
-pub(crate) fn restored<I>(trace: &Trace, kit: I) -> FileTree<I>
+pub(crate) fn restored<F>(trace: &Trace, trees: &F) -> F::File
 where
-    I: Instruments,
+    F: TreesServicePort,
 {
-    let mut tree = FileTreeFactory::new(kit).empty();
+    let mut tree = trees.empty();
     walk(&mut tree, trace.vocabulary, &trace.events);
     tree
 }
 
 /// Read every scalar tree column and ordered child list through the public contract.
 pub(crate) fn read(
-    tree: &impl TreeRead,
+    tree: &impl TreeReadServicePort,
     id: Position,
 ) -> (u16, u16, u32, u32, u32, u32, u32, bool, Vec<u32>, bool) {
     let span = tree.span_of(id);
@@ -190,3 +182,25 @@ pub(crate) fn check(checks: &mut ryo_replay::OracleChecks, name: &'static str, m
             .ok_or_else(|| ReplayError::new(format!("reference mismatch for {name}"))),
     );
 }
+
+/// Bind the tree and both lazy offset indexes to one test worker.
+pub(crate) fn trees<I>(kit: I) -> impl TreesServicePort
+where
+    I: instrumentation::Instruments,
+{
+    use ryo_table::table::interface::TableServicePort as _;
+    let service = ryo_table::factory::new(
+        kit.clone(),
+        ryo_table::row_lookup::types::IndexSpare::default(),
+    );
+    ryo_tree::factory::new(kit, service.row_lookup())
+}
+
+use ryo_tree::{
+    tree_events::interface::TreeEventsServicePort,
+    tree_read::{
+        interface::TreeReadServicePort,
+        types::{ElementForm, EmbeddedMapping, EmbeddedText, Implied, SyntaxAcceptance},
+    },
+    trees::interface::TreesServicePort,
+};

@@ -5,7 +5,7 @@ use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::{FilesystemExecutableColumn, FilesystemExecutableRow};
 use crate::cells::types::{FileId, Flag};
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 /// What the schema and the words of both flags answer.
 #[derive(Debug, PartialEq, Eq)]
