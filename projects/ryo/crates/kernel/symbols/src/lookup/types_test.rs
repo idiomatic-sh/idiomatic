@@ -272,3 +272,27 @@ fn borrowed_slot_projections_match_live_and_retained_storage() {
     assert_eq!(&words[TextId::from(27)], &[]);
     assert_eq!(&frozen[TextId::from(u32::MAX)], &[]);
 }
+
+#[test]
+fn indexed_file_words_borrow_the_fixed_base_and_tolerate_missing_ids() {
+    let symbols = crate::factory::new(instrumentation::Off);
+    let mut base = symbols.layer(&FrozenDictionary::default());
+    let fixed = symbols.intern(&mut base, b"fixed".as_slice().into());
+    let frozen = symbols.freeze(base);
+    let mut file = symbols.layer(&frozen);
+    let local = symbols.intern(&mut file, b"local".as_slice().into());
+    assert_eq!(&file[fixed], b"fixed");
+    assert!(std::ptr::eq(
+        &raw const file[fixed],
+        &raw const frozen[fixed]
+    ));
+    assert_eq!(&file[local], b"local");
+    for missing in [TextId::from(2), TextId::from(u32::MAX)] {
+        assert_eq!(&file[missing], &[]);
+        assert_eq!(&frozen[missing], &[]);
+        assert_eq!(<&[u8]>::from(symbols.text(&file, missing)), &file[missing]);
+    }
+    symbols.clear(&mut file);
+    assert_eq!(&file[fixed], b"fixed");
+    assert_eq!(&file[local], &[]);
+}

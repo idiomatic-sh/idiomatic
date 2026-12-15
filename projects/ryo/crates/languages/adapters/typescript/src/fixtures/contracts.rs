@@ -193,14 +193,10 @@ where
     I: ryo_language::Instruments,
 {
     use ryo_language::{Dictionaries as _, FrozenDictionary, TextBytes};
-    let mut words = ryo_language::testing::dictionaries::factory::new(storage)
-        .layer(&FrozenDictionary::default());
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(storage);
+    let mut words = dictionaries.layer(&FrozenDictionary::default());
     for (index, text) in spellings.iter().enumerate() {
-        let id = ryo_language::Dictionaries::intern(
-            &ryo_language::testing::dictionaries::factory::new(QuietKit),
-            &mut words,
-            TextBytes::from(text.as_bytes()),
-        );
+        let id = dictionaries.intern(&mut words, TextBytes::from(text.as_bytes()));
         assert_eq!(
             u32::from(id),
             u32::try_from(index).expect("fixture symbol index")
