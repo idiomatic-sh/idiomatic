@@ -44,3 +44,40 @@ fn malformed_graph_reports_a_shape_mismatch() {
         crate::OperatorFault::ShapeMismatch
     );
 }
+
+#[test]
+fn borrowed_edges_preserve_direction_and_publish_only_cyclic_vertices() {
+    use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+    use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
+    use crate::kernels::concepts::storage::schema::{Components, DirectedEdge, Vertex};
+    use crate::kernels::schema::Endpoints;
+    use crate::test_tables::{TestTable, TestWriter};
+    use ryo_table::table_write::interface::TableWriteServicePort as _;
+    let shape = crate::test_dispatch::numeric_shape(2);
+    let table = TestTable::from_rows(&shape, &[&[7, 3], &[3, 7], &[7, 9], &[1, 1]]);
+    let reader = table.reader();
+    let endpoints = Endpoints {
+        start: &"0".to_owned().into(),
+        end: &"1".to_owned().into(),
+    };
+    let mut edges = reader
+        .component_edges(endpoints, &shape)
+        .unwrap()
+        .peekable();
+    assert_eq!(
+        edges.peek(),
+        Some(&DirectedEdge {
+            origin: Vertex(7.into()),
+            successor: Vertex(3.into())
+        })
+    );
+    let mut scratch = Components::default();
+    let mut writer = TestWriter::new(&shape);
+    writer.emit_components(&mut scratch, edges).unwrap();
+    assert_eq!(writer.finish().rows_as_words(), [[1, 1], [3, 3], [7, 7]]);
+    let mut reused = TestWriter::new(&shape);
+    reused
+        .emit_components(&mut scratch, std::iter::empty())
+        .unwrap();
+    assert_eq!(reused.finish().rows_as_words(), Vec::<Vec<u64>>::new());
+}

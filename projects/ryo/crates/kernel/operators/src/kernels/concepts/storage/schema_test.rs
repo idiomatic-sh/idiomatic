@@ -1,5 +1,5 @@
 //! Observe each indexed endpoint read, the stored edges, and the actual emitted component rows.
-use super::schema::Components;
+use super::schema::{Components, DirectedEdge, Vertex};
 use crate::cases::check;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
@@ -84,8 +84,10 @@ fn domain_cycle_adjacency_service_test_succeeds() {
         writer
             .emit_components(
                 &mut graph,
-                (0..u32::try_from(from.len()).unwrap())
-                    .map(|row| (from_words.at(row.into()), to_words.at(row.into()))),
+                (0..u32::try_from(from.len()).unwrap()).map(|row| DirectedEdge {
+                    origin: Vertex(from_words.at(row.into())),
+                    successor: Vertex(to_words.at(row.into())),
+                }),
             )
             .unwrap();
         let stored = graph
@@ -182,7 +184,7 @@ fn domain_adjacency_types_compact_graph_value_test_succeeds() {
     let slot = |word| {
         graph
             .slots
-            .get(&super::schema::Vertex(CellWord::from(word)))
+            .get(&Vertex(CellWord::from(word)))
             .map(|slot| slot.0)
     };
     check(
@@ -247,7 +249,7 @@ fn domain_adjacency_types_forest_parents_value_test_succeeds() {
     let parents = |word| {
         let slot = graph
             .slots
-            .get(&super::schema::Vertex(CellWord::from(word)))
+            .get(&Vertex(CellWord::from(word)))
             .expect("original vertex")
             .0;
         graph

@@ -3,7 +3,8 @@ use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::kernels::concepts::storage::schema::{
-    Components, EdgeOffset, GraphFault, NodeSlot, PartitionedVertex, Vertex, Visit, VisitMark,
+    Components, DirectedEdge, EdgeOffset, GraphFault, NodeSlot, PartitionedVertex, Vertex, Visit,
+    VisitMark,
 };
 use crate::kernels::schema::{Adjacency, Destinations, Endpoints, GraphScratch, Search};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -509,7 +510,7 @@ impl<T: TableColumns> GraphIndexServicePort for T {
         &self,
         endpoints: Endpoints<'_>,
         shape: &Shape,
-    ) -> Result<impl Iterator<Item = (CellWord, CellWord)>, GraphFault> {
+    ) -> Result<impl Iterator<Item = DirectedEdge>, GraphFault> {
         let start = graph_ordinal(shape, endpoints.start)?;
         let end = graph_ordinal(shape, endpoints.end)?;
         if self.kind(start) != self.kind(end) {
@@ -523,7 +524,10 @@ impl<T: TableColumns> GraphIndexServicePort for T {
             .flat_map(|row| 0..=u32::from(row))
             .map(move |ordinal| {
                 let row = RowNumber::from(ordinal);
-                (from.at(row), to.at(row))
+                DirectedEdge {
+                    origin: Vertex(from.at(row)),
+                    successor: Vertex(to.at(row)),
+                }
             }))
     }
 }
@@ -560,14 +564,14 @@ impl<W: RowWriteServicePort> GraphOutputServicePort for W {
     fn emit_components(
         &mut self,
         graph: &mut Components,
-        edges: impl Iterator<Item = (CellWord, CellWord)>,
+        edges: impl Iterator<Item = DirectedEdge>,
     ) -> Result<(), GraphFault> {
         graph.nodes.clear();
         graph.slots.clear();
         graph.cyclic.clear();
-        for (origin, successor) in edges {
-            let origin = node_position(graph, Vertex(origin));
-            let successor = node_position(graph, Vertex(successor));
+        for edge in edges {
+            let origin = node_position(graph, edge.origin);
+            let successor = node_position(graph, edge.successor);
             write_slot(&mut graph.forward, origin)?.push(successor);
             write_slot(&mut graph.reverse, successor)?.push(origin);
             if origin.0 == successor.0 {

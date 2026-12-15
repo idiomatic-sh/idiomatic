@@ -17,6 +17,15 @@ pub(crate) enum GraphFault {
 #[derive(Clone, Copy, Debug, Hash, Eq, Ord, PartialOrd, PartialEq)]
 pub(crate) struct Vertex(pub CellWord);
 
+/// One directed edge in the ordered component input.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct DirectedEdge {
+    /// Vertex where traversal begins.
+    pub(crate) origin: Vertex,
+    /// Vertex reached by this edge.
+    pub(crate) successor: Vertex,
+}
+
 /// A source vertex together with the row identifying its partition.
 #[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
 pub(crate) struct PartitionedVertex(pub RowNumber, pub Vertex);

@@ -1,10 +1,10 @@
 //! Graph publication on the worker-bound sink.
 use crate::kernels::concepts::partitions::schema::GraphColumns;
-use crate::kernels::concepts::storage::schema::GraphFault;
+use crate::kernels::concepts::storage::schema::{DirectedEdge, GraphFault};
 
 use crate::kernels::concepts::storage::schema::Components;
 use crate::kernels::schema::{Destinations, GraphScratch};
-use ryo_table::table::types::CellWord;
+
 /// Publish rows without taking a second writer or a materialized copy of the edges.
 pub(crate) trait GraphOutputServicePort {
     /// Emit all eligible paths using the opened destination cursor and partition keys.
@@ -18,6 +18,6 @@ pub(crate) trait GraphOutputServicePort {
     fn emit_components(
         &mut self,
         graph: &mut Components,
-        edges: impl Iterator<Item = (CellWord, CellWord)>,
+        edges: impl Iterator<Item = DirectedEdge>,
     ) -> Result<(), GraphFault>;
 }

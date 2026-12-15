@@ -310,7 +310,7 @@ impl<C: CompareServicePort, I, Words, Ops, Fns> ExpressionBindingServicePort
 }
 
 /// One outstanding kernel invocation. Suspend and resume keep a single borrow of the live frame.
-pub(super) struct KernelExecutionService<'scope, 'r, I, O, D, Store: Tables, P, R> {
+pub(super) struct KernelExecutionService<'scope, 'r, I: Instruments, O, D, Store: Tables, P, R> {
     /// Existing recorder shared by every transition.
     kit: &'scope I,
     /// Selected worker capabilities.
@@ -318,7 +318,8 @@ pub(super) struct KernelExecutionService<'scope, 'r, I, O, D, Store: Tables, P, 
     /// The exact frame entered by the driver.
     run: &'scope mut Evaluation<'r, D, Store, P, R>,
 }
-impl<'scope, 'r, I, O, D, Store, P, R> KernelExecutionService<'scope, 'r, I, O, D, Store, P, R>
+impl<'scope, 'r, I: Instruments, O, D, Store, P, R>
+    KernelExecutionService<'scope, 'r, I, O, D, Store, P, R>
 where
     Store: Tables,
 {

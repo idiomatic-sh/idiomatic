@@ -1,12 +1,9 @@
 //! Borrowed graph reads over the chosen table.
 use crate::kernels::concepts::partitions::schema::GraphColumns;
-use crate::kernels::concepts::storage::schema::GraphFault;
+use crate::kernels::concepts::storage::schema::{DirectedEdge, GraphFault};
 
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellWord, ColumnName},
-};
+use ryo_table::table::{schema::Shape, types::ColumnName};
 /// Share opened columns between partition indexing and the walk.
 pub(crate) trait GraphIndexServicePort:
     ryo_table::table_columns::interface::TableColumnsServicePort
@@ -25,5 +22,5 @@ pub(crate) trait GraphIndexServicePort:
         &self,
         endpoints: Endpoints<'_>,
         shape: &Shape,
-    ) -> Result<impl Iterator<Item = (CellWord, CellWord)>, GraphFault>;
+    ) -> Result<impl Iterator<Item = DirectedEdge>, GraphFault>;
 }
