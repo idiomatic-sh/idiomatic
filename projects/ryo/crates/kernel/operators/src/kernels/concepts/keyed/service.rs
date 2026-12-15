@@ -22,6 +22,8 @@ use crate::prepare::types::{
     BoundNode, Consumers, FaultRisk, PreparedProgram, ProbeReachability, Producer, StepScope,
 };
 use crate::run::concepts::writers::service as writers;
+use crate::run::interface::FrameAccountingServicePort as _;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase, WriterSlot};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use instrumentation::Instruments as _;
@@ -111,7 +113,7 @@ where
         || producer.lifetime != StepScope::PerFile
         || producer.fault.is_some()
         || buffers.scratch.protected.contains(id)
-        || !matches!(crate::run::service::rows(buffers, *id), NodeRows::Absent)
+        || !matches!(buffers.rows(*id), NodeRows::Absent)
     {
         return Ok(None);
     }
@@ -210,7 +212,7 @@ where
         return Ok(AntiStep::Fallback);
     };
     if usize::from(buffers.store.read(&inner_left).rows()) == 0 {
-        crate::run::service::counted(buffers, id);
+        buffers.counted(id);
         return Ok(AntiStep::Empty(inner_left));
     }
     stack.push(PendingAnti {
@@ -378,10 +380,7 @@ where
         || producer.fault.is_some()
         || producer.profile.subgraph_may_fault != FaultRisk::Clean
         || buffers.scratch.protected.contains(&target_id)
-        || !matches!(
-            crate::run::service::rows(buffers, target_id),
-            NodeRows::Absent
-        )
+        || !matches!(buffers.rows(target_id), NodeRows::Absent)
     {
         return Ok(None);
     }
@@ -674,7 +673,7 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
         };
         buffers.store.release(frame.left);
         let table = next?;
-        crate::run::service::counted(buffers, frame.id);
+        buffers.counted(frame.id);
         Ok(table)
     }
     /// Complete a restricted union probe and transition into unwind.
@@ -692,7 +691,7 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
         let id = target.id;
         let ans = self.finish_restricted_union(buffers, target, mapping, lhs, rhs)?;
         if ans.is_some() {
-            crate::run::service::counted(buffers, id);
+            buffers.counted(id);
         }
         Ok(AntiPhase::Unwind { current: ans })
     }

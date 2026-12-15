@@ -5,6 +5,7 @@ use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepR
 use crate::kernels::schema::GraphScratch;
 use crate::operands::types::FileDomain;
 use crate::run::concepts::row_groups::schema::DistinctRows;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::test_worker::Context;
 use crate::{
@@ -57,10 +58,7 @@ fn execute_unary_preserves_rows_or_fault_across_service_spans() {
                 test_worker::execute(&mut work),
                 Err(OperatorFault::SourceNotText)
             ));
-            assert!(matches!(
-                crate::run::service::table(&work.worker, work.node),
-                NodeTable::Absent
-            ));
+            assert!(matches!(work.worker.table(work.node), NodeTable::Absent));
         } else {
             let NodeTable::Materialized(output) = test_worker::execute(&mut work).unwrap() else {
                 panic!("one input spelling produces three words");

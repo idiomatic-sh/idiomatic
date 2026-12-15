@@ -25,6 +25,7 @@ use crate::operator_catalog::types::{
 };
 use crate::prepare::types::{BoundNode, Consumers, PreparedProgram, Producer};
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::{FileBuffers, NodeRows};
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments as _;
@@ -72,10 +73,7 @@ where
         .get(crate::prepare::concepts::demands::service::plan_index(*closure_id).0)?;
     if closure_node.consumers != Consumers::Single
         || buffers.scratch.protected.contains(closure_id)
-        || !matches!(
-            crate::run::service::rows(buffers, *closure_id),
-            NodeRows::Absent
-        )
+        || !matches!(buffers.rows(*closure_id), NodeRows::Absent)
         || closure_node.fault.is_some()
     {
         return None;

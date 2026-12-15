@@ -73,6 +73,8 @@ use crate::run::concepts::native_keyed::service::NativePartner;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::concepts::writers::service as writers;
+use crate::run::interface::FrameAccountingServicePort as _;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::interface::{PlanInputs, RunServicePort};
 use crate::run::schema::ResolvedInput;
 use crate::run::service as run;
@@ -673,7 +675,7 @@ where
         )?;
         let filtered_rows = self.run.buffers.store.read(&filtered_left).rows();
         if usize::from(filtered_rows) == 0 {
-            crate::run::service::counted(self.run.buffers, target_id);
+            self.run.buffers.counted(target_id);
             probe.phase = Some(PairProbePhase::Unwind {
                 current: Some(filtered_left),
             });
@@ -776,7 +778,7 @@ where
         let filtered_rows = self.run.buffers.store.read(&filtered_source).rows();
         if usize::from(filtered_rows) == 0 {
             self.run.buffers.store.release(filtered_source);
-            crate::run::service::counted(self.run.buffers, target_id);
+            self.run.buffers.counted(target_id);
             let empty = keyed::empty_table_of(self.run.buffers, target_id, &target_node.shape)?;
             probe.phase = Some(PairProbePhase::Unwind {
                 current: Some(empty),
@@ -902,7 +904,7 @@ where
         };
         self.run.buffers.store.release(filtered_left);
         let table = next?;
-        crate::run::service::counted(self.run.buffers, id);
+        self.run.buffers.counted(id);
         Ok(table)
     }
 
@@ -960,7 +962,7 @@ where
         }
         self.run.buffers.store.release(filtered_source);
         let table = result?;
-        crate::run::service::counted(self.run.buffers, frame.id);
+        self.run.buffers.counted(frame.id);
         Ok(table)
     }
 
@@ -1134,10 +1136,7 @@ where
             policy,
         } = descent;
         for ext_id in entry.external_nodes {
-            if matches!(
-                crate::run::service::rows(self.run.buffers, *ext_id),
-                NodeRows::Absent
-            ) {
+            if matches!(self.run.buffers.rows(*ext_id), NodeRows::Absent) {
                 probe.phase = Some(PairProbePhase::Descend {
                     target_id,
                     target_col,
@@ -1174,7 +1173,7 @@ where
                     NodeTable::Empty,
                     StepScope::PerFile,
                 );
-                crate::run::service::counted(self.run.buffers, entry.entry_id);
+                self.run.buffers.counted(entry.entry_id);
                 probe.phase = Some(PairProbePhase::RunSubgraph {
                     target_id,
                     subgraph_nodes: entry.subgraph_nodes,
@@ -1201,7 +1200,7 @@ where
             installed,
             StepScope::PerFile,
         );
-        crate::run::service::counted(self.run.buffers, entry.entry_id);
+        self.run.buffers.counted(entry.entry_id);
         probe.phase = Some(PairProbePhase::RunSubgraph {
             target_id,
             subgraph_nodes: entry.subgraph_nodes,
@@ -1291,7 +1290,7 @@ where
                     target_id,
                     subgraph_nodes,
                 }) => {
-                    let owned = match crate::run::service::table(self.run.buffers, target_id) {
+                    let owned = match self.run.buffers.table(target_id) {
                         NodeTable::Materialized(tbl) => Some(tbl),
                         NodeTable::Empty => {
                             let target_node = evaluate::bound_node(self.run.program, target_id)?;
@@ -1303,7 +1302,7 @@ where
                         }
                         NodeTable::Absent => None,
                     };
-                    crate::run::service::clear_temporary_subgraph(self.run.buffers, subgraph_nodes);
+                    self.run.buffers.clear_temporary_subgraph(subgraph_nodes);
                     probe.phase = Some(PairProbePhase::Unwind { current: owned });
                 }
                 Some(PairProbePhase::Unwind { current }) => {
@@ -1337,10 +1336,7 @@ where
         let Some(Producer::Node(partner_id)) = node.producers.get(usize::from(partner)) else {
             return Ok(PairProbeOutcome::Fallback);
         };
-        if !matches!(
-            crate::run::service::rows(self.run.buffers, *partner_id),
-            NodeRows::Absent
-        ) {
+        if !matches!(self.run.buffers.rows(*partner_id), NodeRows::Absent) {
             return Ok(PairProbeOutcome::Fallback);
         }
         let Some(eq_cols) = keyed::pair_equijoin_columns(select, partner, &node.source_shapes)
@@ -1733,7 +1729,7 @@ where
                 };
                 let ans = self.finish_restricted_select(probe, &readers, &handles)?;
                 if ans.is_some() {
-                    crate::run::service::counted(self.run.buffers, id);
+                    self.run.buffers.counted(id);
                 }
                 AntiPhase::Unwind { current: ans }
             }
@@ -2051,7 +2047,7 @@ where
                     self.run.buffers.store.release(owned);
                 }
                 Some(PairProbePhase::RunSubgraph { subgraph_nodes, .. }) => {
-                    crate::run::service::clear_temporary_subgraph(self.run.buffers, subgraph_nodes);
+                    self.run.buffers.clear_temporary_subgraph(subgraph_nodes);
                 }
                 Some(PairProbePhase::Descend { .. } | PairProbePhase::Unwind { current: None })
                 | None => {}

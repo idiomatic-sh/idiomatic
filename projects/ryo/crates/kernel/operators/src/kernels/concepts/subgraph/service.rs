@@ -8,6 +8,7 @@ use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::subgraph::service::SHARED_PROBE_MAX_DRIVER_ROWS;
 use crate::prepare::types::{Consumers, PartitionTarget, PreparedProgram};
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase};
 use crate::steps::types::PlanNodeId;
 use instrumentation::{Instruments as _, MeasurementCount};
@@ -70,9 +71,7 @@ where
     }
     let state = &buffers.scratch;
     for &id in &static_entry.subgraph_nodes {
-        if state.protected.contains(&id)
-            || !matches!(crate::run::service::rows(buffers, id), NodeRows::Absent)
-        {
+        if state.protected.contains(&id) || !matches!(buffers.rows(id), NodeRows::Absent) {
             return None;
         }
     }
