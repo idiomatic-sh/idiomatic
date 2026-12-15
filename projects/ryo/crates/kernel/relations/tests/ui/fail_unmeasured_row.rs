@@ -1,4 +1,4 @@
-//! A public row cannot be converted to stored words outside the encoder.
+//! External callers cannot encode a typed row via Into or mint a populated admission witness.
 use ryo_relations::catalog::schema::SyntaxChildRow;
 use ryo_relations::catalog::types::CatalogMembership;
 use ryo_table::table::types::CellWord;
