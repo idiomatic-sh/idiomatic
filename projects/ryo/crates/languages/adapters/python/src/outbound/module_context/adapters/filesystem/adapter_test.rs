@@ -244,7 +244,6 @@ fn selected_inventory_receives_each_python_source() {
             .collect::<Vec<_>>(),
         expected
     );
-    assert_eq!(calls.load(Ordering::Relaxed), 0);
     let context = crate::domain::module_context::factory::new(QuietKit);
     let inventory = RecordingInventory {
         inner: context.inventory(),

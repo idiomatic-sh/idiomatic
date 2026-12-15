@@ -192,6 +192,7 @@ impl crate::domain::literals::interface::Literals for RecordingLiterals<'_> {
         &self,
         literal: crate::domain::literals::types::Written<'a>,
     ) -> Option<crate::domain::literals::types::Unquoted<'a>> {
+        assert_eq!(literal.0, r#""example.com/a\u0062""#);
         let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         LiteralsService.unquoted(literal)
     }
@@ -215,7 +216,6 @@ require example.com/other v1.0.0
         );
     };
     read(super::factory::new(LiteralsService, QuietKit).declared(Manifestness::Module, &text));
-    assert_eq!(calls.load(Ordering::Relaxed), 0);
     read(
         super::factory::new(RecordingLiterals(&calls), QuietKit)
             .declared(Manifestness::Module, &text),
