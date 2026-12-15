@@ -2,8 +2,8 @@
 use super::interface::Builders as _;
 use super::service;
 use super::service::{BuildersService, TableBuilderService};
-use crate::author::concepts::decoded::interface::Decoded as _;
-use crate::author::concepts::decoded::service::DecodedService;
+use crate::author::concepts::decoded;
+use crate::author::concepts::decoded::interface::DecodedServicePort as _;
 use crate::author::concepts::decoded::types::DecodedText;
 use crate::author::concepts::diagnostics::constants::UNSPECIFIED_CODE;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
@@ -20,6 +20,7 @@ use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use crate::author::service_test::completion::fixtures;
 use crate::author::service_test::completion::fixtures::LeafLog;
 use crate::author::types::ByteSlice;
+use instrumentation::Off;
 use ryo_relations::row_writer::types::ReportText;
 use ryo_table::table::types::{Count, NameText, Offset, Position};
 use ryo_tree::tree_read::types::{
@@ -69,12 +70,20 @@ fn failed_scalar_formatter_preserves_old_property_and_retained_bytes() {
         .expect("subsequent formatting should reuse storage");
     BuildersService.leave_node(&mut builder, Offset::from(1_u32));
     assert_eq!(
-        DecodedService.property_at(&elements, Position::from(0_u32), PropertyId::from(2_u16)),
+        decoded::factory::new(Off).property_at(
+            &elements,
+            Position::from(0_u32),
+            PropertyId::from(2_u16)
+        ),
         DecodedText::Text(NameText::from("17:23")),
         "previous property value must survive rollback"
     );
     assert_eq!(
-        DecodedService.property_at(&elements, Position::from(0_u32), PropertyId::from(3_u16)),
+        decoded::factory::new(Off).property_at(
+            &elements,
+            Position::from(0_u32),
+            PropertyId::from(3_u16)
+        ),
         DecodedText::Text(NameText::from("42")),
         "later property value must be recorded"
     );
@@ -139,7 +148,11 @@ fn implied_nodes_keep_properties_without_claiming_bytes() {
         "implied ryo_table::table::types::ByteSpan::NO_SPAN marks source order reordered"
     );
     assert_eq!(
-        DecodedService.property_at(&elements, Position::from(1_u32), PropertyId::from(2_u16)),
+        decoded::factory::new(Off).property_at(
+            &elements,
+            Position::from(1_u32),
+            PropertyId::from(2_u16)
+        ),
         DecodedText::Text(NameText::from("markup")),
         "scalar property is preserved on implied node"
     );

@@ -2,11 +2,11 @@
 use super::types::{BaseRoles, ExpansionRoles, FlowRoles, TargetRoles, TextRoles, WalkSelection};
 use crate::author::concepts::targets::service::TargetResolutionService;
 use crate::{
-    BuildersService, ByteSlice, CellsService, DecodedService, DiagnosticRowsService,
-    ElementReadsService, ExpansionMarksService, KeysService, LosslessTreesService, NameText,
-    Names as _, NamesService, ProjectInputsServicePort as _, ShapesService, SourcePath,
-    SourceTextService, SymbolTableService, Targets as _, TargetsService, Terms, TermsService,
-    Trees as _, WrittenTarget,
+    BuildersService, ByteSlice, CellsService, DiagnosticRowsService, ElementReadsService,
+    ExpansionMarksService, KeysService, LosslessTreesService, NameText, Names as _, NamesService,
+    ProjectInputsServicePort as _, ShapesService, SourcePath, SourceTextService,
+    SymbolTableService, Targets as _, TargetsService, Terms, TermsService, Trees as _,
+    WrittenTarget,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -88,7 +88,7 @@ fn flow_reparse_uses_the_valid_utf8_prefix() {
 fn expansion_names_start_with_an_empty_symbol_table() {
     let roles = ExpansionRoles {
         elements: ElementReadsService,
-        decoded: DecodedService,
+        decoded: crate::factory::new(Off).decoded(),
         symbols: SymbolTableService,
         names: NamesService,
         builders: BuildersService,

@@ -1,6 +1,5 @@
 //! Unit tests for `DecodedService`: decoded tokens, binary64 spellings, and exactness checks.
-use super::interface::Decoded as _;
-use super::service::DecodedService;
+use super::interface::DecodedServicePort as _;
 use super::types::{DecodedText, FloatBits, FloatBuffer};
 use crate::author::concepts::builders::interface::Builders as _;
 use crate::author::concepts::builders::service::BuildersService;
@@ -8,6 +7,7 @@ use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::service_test::completion::fixtures::LeafLog;
 use crate::author::types::ByteSlice;
+use instrumentation::Off;
 use instrumentation::PointName;
 use ryo_relations::cells::types::Flag;
 use ryo_table::table::types::{NameText, Offset, Position};
@@ -19,8 +19,10 @@ fn spelled(written: &str) -> String {
         panic!("test fixture writes a valid binary64 value");
     };
     let mut buffer = FloatBuffer::default();
-    <&str>::from(DecodedService.binary64_text(FloatBits::from(value.to_bits()), &mut buffer))
-        .to_owned()
+    <&str>::from(
+        super::factory::new(Off).binary64_text(FloatBits::from(value.to_bits()), &mut buffer),
+    )
+    .to_owned()
 }
 
 /// Parses a decimal or base-prefixed literal into binary64 bits as a parser decodes it.
@@ -54,8 +56,8 @@ fn decoded(literal: &str) -> FloatBits {
 fn assert_all_exactness(rows: &[(&str, &str)], expected: Flag) {
     for &(written, literal) in rows {
         let cleaned = written.replace('_', "");
-        let actual =
-            DecodedService.exact_digits(NameText::from(cleaned.as_str()), decoded(literal));
+        let actual = super::factory::new(Off)
+            .exact_digits(NameText::from(cleaned.as_str()), decoded(literal));
         assert_eq!(actual, expected, "exactness mismatch for literal {literal}");
     }
 }
@@ -85,17 +87,17 @@ fn a_decoded_token_keeps_the_text_its_library_read_and_a_plain_one_has_none() {
     BuildersService.leave_node(&mut builder, Offset::from(10_u32));
 
     assert_eq!(
-        DecodedService.decoded_at(&elements, Position::from(1_u32)),
+        super::factory::new(Off).decoded_at(&elements, Position::from(1_u32)),
         DecodedText::Text(NameText::from("A")),
         "decoded token preserves its decoded text"
     );
     assert_eq!(
-        DecodedService.decoded_at(&elements, Position::from(2_u32)),
+        super::factory::new(Off).decoded_at(&elements, Position::from(2_u32)),
         DecodedText::Unrecorded,
         "plain token has no decoded text"
     );
     assert_eq!(
-        DecodedService.decoded_at(&elements, Position::from(0_u32)),
+        super::factory::new(Off).decoded_at(&elements, Position::from(0_u32)),
         DecodedText::Unrecorded,
         "node without property has no decoded text"
     );
@@ -109,7 +111,7 @@ fn a_decoded_token_keeps_the_text_its_library_read_and_a_plain_one_has_none() {
         *byte = 0xff_u8;
     }
     assert_eq!(
-        DecodedService.decoded_at(&elements, Position::from(1_u32)),
+        super::factory::new(Off).decoded_at(&elements, Position::from(1_u32)),
         DecodedText::NotUtf8,
         "corrupted non-UTF-8 decoded bytes report NotUtf8"
     );
@@ -291,7 +293,8 @@ fn unnormalized_syntax_spellings_are_rejected_while_normalized_ones_match() {
         ("1", "1e2", Flag::Raised),
     ];
     for (written, literal, expected) in cases {
-        let actual = DecodedService.exact_digits(NameText::from(written), decoded(literal));
+        let actual =
+            super::factory::new(Off).exact_digits(NameText::from(written), decoded(literal));
         assert_eq!(
             actual, expected,
             "exact_digits({written:?}, {literal:?}) mismatch"
@@ -318,11 +321,11 @@ fn removing_leading_zeros_preserves_zero_in_each_radix() {
     let normalized = ["", ".", "0x", "0b", "0o"];
     for written in normalized {
         assert_eq!(
-            DecodedService.exact_digits(NameText::from(written), decoded("0")),
+            super::factory::new(Off).exact_digits(NameText::from(written), decoded("0")),
             Flag::Raised
         );
         assert_eq!(
-            DecodedService.exact_digits(NameText::from(written), decoded("1")),
+            super::factory::new(Off).exact_digits(NameText::from(written), decoded("1")),
             Flag::Lowered
         );
     }

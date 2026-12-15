@@ -1,4 +1,5 @@
 //! Independent bindings for project input ports.
+use crate::author::concepts::decoded::interface::DecodedServicePort;
 use crate::author::concepts::files::interface::FilesServicePort;
 use crate::author::concepts::project_context::interface::ProjectContextServicePort;
 use crate::author::concepts::shapes::interface::ShapesServicePort;
@@ -19,4 +20,6 @@ pub trait ProjectInputsServicePort {
 
     /// Select a measured shape index for this worker.
     fn shapes(self) -> impl ShapesServicePort + Send + Sync + 'static;
+    /// Select a decoder using this worker's recorder.
+    fn decoded(self) -> impl DecodedServicePort + Clone + Send + Sync + 'static;
 }

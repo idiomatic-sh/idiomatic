@@ -7,7 +7,7 @@ use ryo_table::table::types::{NameText, Position};
 use ryo_tree::tree_read::types::PropertyId;
 
 /// Reads parser-decoded token values and scalar properties, and spells/checks binary64 values.
-pub trait Decoded {
+pub trait DecodedServicePort {
     /// Formats `bits` into canonical decimal spelling inside `buffer` without heap allocation.
     fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b>;
 

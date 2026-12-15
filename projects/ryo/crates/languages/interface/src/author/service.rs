@@ -1,6 +1,5 @@
 //! Entry service for the language author library and const helpers for `kinds!`.
 use super::concepts::builders::service::BuildersService;
-use super::concepts::decoded::service::DecodedService;
 use super::concepts::element_reads::service::ElementReadsService;
 use super::concepts::expansion_marks::service::ExpansionMarksService;
 use super::concepts::flow::service::FlowService;
@@ -186,13 +185,6 @@ impl AuthorService {
     #[must_use = "discarding the service drops the Builders handle"]
     pub const fn builders() -> BuildersService {
         BuildersService
-    }
-
-    /// Returns the stateless `DecodedService`.
-    #[inline]
-    #[must_use = "discarding the service drops the Decoded handle"]
-    pub const fn decoded() -> DecodedService {
-        DecodedService
     }
 
     /// Returns the stateless `ElementReadsService`.

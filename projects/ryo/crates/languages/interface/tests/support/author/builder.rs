@@ -1,5 +1,6 @@
 //! Prepare independent author requests, invoke the public author services and check their answers.
 use crate::language_capture;
+use ryo_language::Decoded;
 use ryo_language::author::concepts::builders::service::TableBuilderService;
 use ryo_language::author::concepts::element_reads::service::FirstTokenService;
 use ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService;
@@ -7,7 +8,6 @@ use ryo_language::author::concepts::flow::service::FlowWordsService;
 use ryo_language::author::concepts::names::service::NameCompletionService;
 use ryo_language::author::concepts::notes::service::NoteAssignmentService;
 use ryo_language::author::concepts::targets::service::TargetResolutionService;
-use ryo_language::{AuthorInputsServicePort as _, Decoded as _};
 use ryo_language::{
     Builders as _, BuildersService, ByteSlice, ElementReads as _, ElementReadsService, Elements,
     ExpansionMarks as _, FirstToken, FloatBits, FloatBuffer, Flow as _, FlowEdgeKind, FlowStepKind,
@@ -574,32 +574,31 @@ flow_case!(
 /// Format one raw IEEE 754 value, including its sign and the mandatory fractional suffix.
 pub(crate) struct Binary64Replay;
 
-impl ReplayCase<RecordingKit> for Binary64Replay {
+impl<D: Decoded + 'static> ReplayCase<RecordingKit, D> for Binary64Replay {
     const OPERATION: OperationId = OperationId::new("language.decoded.binary64_text");
-    type Prepared = (FloatBits, FloatBuffer, ComponentKit);
+    type Prepared = (FloatBits, FloatBuffer, D);
     type Expected = Vec<u8>;
     type Output<'a> = NameText<'a>;
 
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: D,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(
+            capture,
+            <Self as ReplayCase<RecordingKit, D>>::OPERATION,
+            1,
+        )?;
         let bits = capture.file("bits.bin")?.try_into().map_err(|error| {
             ReplayError::new(format!("expected eight little-endian bytes: {error}"))
         })?;
-        let kit = kit.at_point(
-            "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text",
-        );
         Ok(Preparation {
             prepared: (FloatBits::from_le_bytes(bits), FloatBuffer::default(), kit),
             expected: capture.file("spelling.txt.capture")?.to_vec(),
         })
     }
-    fn run((bits, buffer, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        ryo_language::factory::new(kit.clone())
-            .decoded()
-            .binary64_text(*bits, buffer)
+    fn run((bits, buffer, decoder): &mut Self::Prepared) -> Self::Output<'_> {
+        decoder.binary64_text(*bits, buffer)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

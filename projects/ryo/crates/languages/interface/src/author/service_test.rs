@@ -1,6 +1,6 @@
 //! Unit tests for `AuthorService` entry helpers and `kinds!` const conversions.
 use super::concepts::builders::interface::Builders as _;
-use super::concepts::decoded::interface::Decoded as _;
+use super::concepts::decoded::interface::DecodedServicePort as _;
 use super::concepts::decoded::types::{FloatBits, FloatBuffer};
 use super::concepts::element_reads::interface::ElementReads as _;
 use super::concepts::element_reads::types::{Elements, TableBuilder};
@@ -85,7 +85,8 @@ fn author_service_composes_all_author_concepts() {
     let mut float_buf = FloatBuffer::default();
     assert_eq!(
         <&str>::from(
-            AuthorService::decoded()
+            crate::factory::new(Off)
+                .decoded()
                 .binary64_text(FloatBits::from(2.0_f64.to_bits()), &mut float_buf)
         ),
         "2.0",

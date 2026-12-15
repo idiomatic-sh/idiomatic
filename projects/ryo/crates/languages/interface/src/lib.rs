@@ -4,8 +4,7 @@
 pub use author::concepts::builders::interface::Builders;
 pub use author::concepts::builders::service::BuildersService;
 pub use author::concepts::decoded::constants::{FLOAT_TEXT_BYTES, WRITTEN_DIGITS_BYTES};
-pub use author::concepts::decoded::interface::Decoded;
-pub use author::concepts::decoded::service::DecodedService;
+pub use author::concepts::decoded::interface::DecodedServicePort as Decoded;
 pub use author::concepts::decoded::types::{DecodedText, FloatBits, FloatBuffer};
 pub use author::concepts::diagnostics::interface::DiagnosticRows;
 pub use author::concepts::diagnostics::service::DiagnosticRowsService;
@@ -51,7 +50,6 @@ pub use author::concepts::trees::interface::Trees;
 pub use author::concepts::trees::service::{LosslessTreesService, SourceTextService};
 pub use author::concepts::trees::types::{Lossless, ReadableText};
 pub use author::errors::FixedNamesError;
-pub use author::interface::AuthorInputsServicePort;
 pub use author::types::{
     ByteSlice, Bytes, CheckedNames, DependencyFingerprint, EntryObservation, FilePath, FixedNames,
     FixedWord, GivenProjectInventory, ManifestName, NameNote, ObservedEntries, ObservedEntryState,

@@ -3,14 +3,15 @@ use super::interface::Trees as _;
 use super::service::{LosslessTreesService, SourceTextService};
 use crate::author::concepts::builders::interface::Builders as _;
 use crate::author::concepts::builders::service::BuildersService;
-use crate::author::concepts::decoded::interface::Decoded as _;
-use crate::author::concepts::decoded::service::DecodedService;
+use crate::author::concepts::decoded;
+use crate::author::concepts::decoded::interface::DecodedServicePort as _;
 use crate::author::concepts::decoded::types::DecodedText;
 use crate::author::concepts::element_reads::interface::ElementReads as _;
 use crate::author::concepts::element_reads::service::ElementReadsService;
 use crate::author::concepts::element_reads::types::{Elements, TableBuilder};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
+use instrumentation::Off;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_table::table::types::{NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;
@@ -45,7 +46,7 @@ fn written(text: &[u8], events: fn(&mut TableBuilder<'_>)) -> String {
         .positions(&elements)
         .skip(1_usize)
         .map(|at| {
-            let decoded = match DecodedService.decoded_at(&elements, at) {
+            let decoded = match decoded::factory::new(Off).decoded_at(&elements, at) {
                 DecodedText::Text(value) => format!("={}", <&str>::from(value)),
                 DecodedText::Unrecorded | DecodedText::NotUtf8 => String::new(),
             };

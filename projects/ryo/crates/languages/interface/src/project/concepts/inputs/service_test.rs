@@ -2,15 +2,15 @@
 use super::interface::ProjectInputsServicePort;
 use crate::author::concepts::files::interface::FilesServicePort as _;
 use crate::author::concepts::project_context::interface::ProjectContextServicePort as _;
-use crate::author::concepts::{files, project_context, shapes};
+use crate::author::concepts::{decoded, files, project_context, shapes};
 use crate::author::types::{
     EntryObservation, FilePath, ManifestName, ObservedEntries, ObservedEntryState, PrimaryFileRole,
     SourcePath,
 };
 use crate::{
-    Builders as _, BuildersService, ByteSlice, Elements, Position, PreparedShapes, ShapeClass,
-    ShapeExtent, ShapeIndex, ShapeStep, Shapes as _, ShapesService, ShapesServicePort as _,
-    Symbols,
+    Builders as _, BuildersService, ByteSlice, Decoded as _, Elements, FloatBits, FloatBuffer,
+    Position, PreparedShapes, ShapeClass, ShapeExtent, ShapeIndex, ShapeStep, Shapes as _,
+    ShapesService, ShapesServicePort as _, Symbols,
 };
 use instrumentation::Off;
 use std::cell::Cell;
@@ -36,6 +36,7 @@ fn selecting_one_project_input_never_constructs_its_sibling() {
                 shape_calls.set(shape_calls.get() + 1);
                 shapes::factory::new(kit)
             },
+            decoded::factory::new,
             |_| "registered",
         )
     };
@@ -61,6 +62,7 @@ fn selected_services_classify_manifests_resolve_observations_and_index_syntax() 
             files::factory::new,
             project_context::factory::new,
             shapes::factory::new,
+            decoded::factory::new,
             |_| "registered",
         ),
         super::factory::new(
@@ -68,6 +70,7 @@ fn selected_services_classify_manifests_resolve_observations_and_index_syntax() 
             files::factory::new,
             project_context::factory::new,
             shapes::factory::new,
+            decoded::factory::new,
             |_| "registered",
         ),
         super::factory::new(
@@ -75,6 +78,7 @@ fn selected_services_classify_manifests_resolve_observations_and_index_syntax() 
             files::factory::new,
             project_context::factory::new,
             shapes::factory::new,
+            decoded::factory::new,
             |_| "registered",
         ),
         super::factory::new(
@@ -82,6 +86,15 @@ fn selected_services_classify_manifests_resolve_observations_and_index_syntax() 
             files::factory::new,
             project_context::factory::new,
             shapes::factory::new,
+            decoded::factory::new,
+            |_| "registered",
+        ),
+        super::factory::new(
+            Off,
+            files::factory::new,
+            project_context::factory::new,
+            shapes::factory::new,
+            decoded::factory::new,
             |_| "registered",
         ),
     );
@@ -93,7 +106,14 @@ fn check(
     classifier: impl ProjectInputsServicePort,
     observations: impl ProjectInputsServicePort,
     syntax: impl ProjectInputsServicePort,
+    decoder: impl ProjectInputsServicePort,
 ) {
+    let mut buffer = FloatBuffer::default();
+    let bits = FloatBits::from((-0.0_f64).to_bits());
+    assert_eq!(
+        decoder.decoded().binary64_text(bits, &mut buffer),
+        crate::NameText::from("-0.0")
+    );
     assert_eq!(registration.registration(), "registered");
     let elements = root_elements();
     let index = ShapeIndex::default();

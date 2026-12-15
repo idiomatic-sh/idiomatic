@@ -5,14 +5,14 @@ use author_requests::{
 };
 use divan::{Bencher, Divan};
 use file_roles::{BindingReplay, FileRoleReplay};
-use instrumentation::Instruments;
+use instrumentation::{Instruments, Off};
 use kind_requests::KindReplay;
 use project_requests::{ReceiptReplay, StateReplay};
 use ryo_language::author::service::AuthorService;
 use ryo_language::{
     Builders as _, ByteSlice, Decoded as _, Dictionaries, Elements, FileTrees, FloatBits,
-    FloatBuffer, KindBits, NameText, Offset, Position, RetainedKeyIndex, ShapeIndex, SourcePath,
-    Symbols, Targets as _, WrittenTarget,
+    FloatBuffer, KindBits, NameText, Offset, Position, ProjectInputsServicePort as _,
+    RetainedKeyIndex, ShapeIndex, SourcePath, Symbols, Targets as _, WrittenTarget,
 };
 use ryo_replay::{ReplayError, Suite};
 use std::io::{BufRead, Error as IoError, ErrorKind, Result as IoResult, Write as _};
@@ -141,8 +141,14 @@ fn replay() -> Result<(), ReplayError> {
     suite.run::<ReopenReplay>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author/reopen_table/case.toml"),
     )?;
-    suite.run::<Binary64Replay>(
+    suite.run_with::<Binary64Replay, _>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author/negative_zero/case.toml"),
+        |kit| {
+            ryo_language::factory::new(kit.at_point(
+                "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text",
+            ))
+            .decoded()
+        },
     )?;
     suite.run::<CompleteNameReplay>(
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -250,7 +256,7 @@ fn bench_author_build_and_index(bencher: Bencher<'_, '_>, count: u32) {
         }
         let (classed, distinct) = author::index_shapes_and_keys(&elements, &mut shapes, &mut keys);
         let target_svc = AuthorService::targets();
-        let decoded_svc = AuthorService::decoded();
+        let decoded_svc = ryo_language::factory::new(Off).decoded();
         let mut float_buf = FloatBuffer::default();
         let mut resolved_len = 0_usize;
         for idx in 0_usize..spans.len() {

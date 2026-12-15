@@ -163,7 +163,7 @@ fn verify_file_elements(elements: &Elements, symbols: &mut Symbols, source: Byte
     let sym_svc = AuthorService::symbol_table();
     let name_svc = AuthorService::names();
     let note_svc = AuthorService::notes();
-    let decoded_svc = AuthorService::decoded();
+    let decoded_svc = ryo_language::factory::new(Off).decoded();
 
     assert_eq!(
         usize::from(reads.diagnostic_count(elements)),
@@ -251,7 +251,7 @@ fn exercise_file_services(
     let sym_svc = AuthorService::symbol_table();
     let note_svc = AuthorService::notes();
     let target_svc = AuthorService::targets();
-    let decoded_svc = AuthorService::decoded();
+    let decoded_svc = ryo_language::factory::new(Off).decoded();
     let flow_svc = AuthorService::flow();
     let source = ByteSlice::from(file.source.as_slice());
 
@@ -385,7 +385,7 @@ fn build_lossless_scratch(
 /// `SymbolTable::{clear_symbols,place_of}`, and `Trees`) on scratch buffers without altering
 /// oracle counts.
 fn exercise_author_contract_coverage(file: &FixtureFile) {
-    let decoded_svc = AuthorService::decoded();
+    let decoded_svc = ryo_language::factory::new(Off).decoded();
     let reads = AuthorService::element_reads();
     let files_svc = ryo_language::factory::new(Off).files();
     let name_svc = AuthorService::names();

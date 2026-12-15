@@ -1,9 +1,9 @@
-//! Stateless service implementing decoded property reads and binary64 formatting/exactness.
+//! Worker-bound service implementing decoded property reads and binary64 formatting/exactness.
 use super::constants::{
     BINARY_DIGIT_BITS, EXPONENT_BIAS, EXPONENT_MASK, FLOAT_SUFFIX, FLOAT_TEXT_CAPACITY,
     HEX_DIGIT_BITS, MANTISSA_BITS, MANTISSA_MASK, OCTAL_DIGIT_BITS, PRINTED_DIGITS_LIMIT,
 };
-use super::interface::Decoded;
+use super::interface::DecodedServicePort;
 use super::types::{DecodedText, FloatBits, FloatBuffer};
 use crate::author::concepts::element_reads::types::{ElementPropertyKey, Elements};
 use crate::author::types::ByteSlice;
@@ -49,85 +49,26 @@ impl FloatBuffer {
     }
 }
 
-/// Stateless unit service for `Decoded` operations.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DecodedService;
-
-/// Format binary64 values on the worker which requested the literal rows.
-#[derive(Debug)]
-pub struct Binary64Writer<I> {
-    /// Retained by the selected provider worker.
+/// Shared property reader and binary64 decoder with the worker's recorder.
+#[derive(Clone, Debug)]
+pub(super) struct DecodedService<I: Instruments> {
+    /// Recorder selected when registering the language.
     instruments: I,
 }
-impl<I> Binary64Writer<I> {
-    /// Bind the worker recorder before the first request.
-    #[must_use = "bind the worker to the binary64 writer"]
-    pub const fn new(instruments: I) -> Self {
+
+impl<I: Instruments> DecodedService<I> {
+    /// Bind the recorder once before reading any file.
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> Decoded for Binary64Writer<I> {
-    fn decoded_at<'e>(&self, elements: &'e Elements, at: Position) -> DecodedText<'e> {
-        DecodedService.decoded_at(elements, at)
-    }
-
-    fn exact_digits(&self, written: NameText<'_>, bits: FloatBits) -> Flag {
-        DecodedService.exact_digits(written, bits)
-    }
-
-    fn property_at<'e>(
-        &self,
-        elements: &'e Elements,
-        at: Position,
-        property: PropertyId,
-    ) -> DecodedText<'e> {
-        DecodedService.property_at(elements, at, property)
-    }
-
-    /// Write the canonical spelling into the caller's scratch buffer.
+impl<I: Instruments> DecodedServicePort for DecodedService<I> {
     fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b> {
         self.instruments.measure_leaf(
-            PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(Binary64Writer.binary64_text)
-            )),
-            || DecodedService.binary64_text(bits, buffer),
+            PointName::from(concat!(module_path!(), "::Binary64Writer.binary64_text")),
+            || spell(bits, buffer),
         )
-    }
-}
-
-impl Decoded for DecodedService {
-    fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b> {
-        let value = f64::from_bits(u64::from(bits));
-        let storage = buffer.as_mut_slice();
-        let mut written = {
-            let mut rest: &mut [u8] = storage;
-            if write!(rest, "{value}").is_err() {
-                0_usize
-            } else {
-                FLOAT_TEXT_CAPACITY.saturating_sub(rest.len())
-            }
-        };
-        let needs_suffix = value.is_finite()
-            && !storage
-                .get(..written)
-                .unwrap_or_default()
-                .iter()
-                .any(|byte| matches!(byte, b'.' | b'e' | b'E'));
-        if needs_suffix && let Some(tail) = storage.get_mut(written..) {
-            let mut rest = tail;
-            if rest.write_all(FLOAT_SUFFIX).is_ok() {
-                written = FLOAT_TEXT_CAPACITY.saturating_sub(rest.len());
-            }
-        }
-        let text = storage
-            .get(..written)
-            .map_or_else(Default::default, |slice| {
-                std::str::from_utf8(slice).unwrap_or_default()
-            });
-        NameText::from(text)
     }
 
     fn decoded_at<'e>(&self, elements: &'e Elements, at: Position) -> DecodedText<'e> {
@@ -172,6 +113,40 @@ impl Decoded for DecodedService {
             Ok(valid) => DecodedText::Text(NameText::from(valid)),
             Err(_) => DecodedText::NotUtf8,
         }
+    }
+}
+
+/// Write the canonical decimal spelling directly into caller-owned storage.
+fn spell(bits: FloatBits, buffer: &mut FloatBuffer) -> NameText<'_> {
+    let value = f64::from_bits(u64::from(bits));
+    let storage = buffer.as_mut_slice();
+    let mut written = {
+        let mut rest: &mut [u8] = storage;
+        if write!(rest, "{value}").is_err() {
+            0_usize
+        } else {
+            FLOAT_TEXT_CAPACITY.saturating_sub(rest.len())
+        }
+    };
+    let Some(spelling) = storage.get(..written) else {
+        return NameText::default();
+    };
+    let needs_suffix = value.is_finite()
+        && !spelling
+            .iter()
+            .any(|byte| matches!(byte, b'.' | b'e' | b'E'));
+    if needs_suffix && let Some(tail) = storage.get_mut(written..) {
+        let mut rest = tail;
+        if rest.write_all(FLOAT_SUFFIX).is_ok() {
+            written = FLOAT_TEXT_CAPACITY.saturating_sub(rest.len());
+        }
+    }
+    match storage
+        .get(..written)
+        .and_then(|slice| std::str::from_utf8(slice).ok())
+    {
+        Some(text) => NameText::from(text),
+        None => NameText::default(),
     }
 }
 
