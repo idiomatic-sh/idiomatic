@@ -5,8 +5,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::thread::ThreadId;
 
-pub(crate) mod function_file;
-
 /// The single enclosing physical operation of the captured spelling workloads.
 pub(crate) const SELECT: &str =
     "ryo_operators::operator_catalog::collections::operators::select::item::run";

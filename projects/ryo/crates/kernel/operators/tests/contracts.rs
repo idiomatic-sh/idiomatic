@@ -3,12 +3,20 @@
 
 #[path = "support/run/builder.rs"]
 mod builder;
-#[path = "support/run/operations.rs"]
+#[path = "support/function_file/builder.rs"]
+mod function_file;
+#[path = "support/operations/builder.rs"]
 mod operations;
-#[path = "support/instruments/projection.rs"]
+#[path = "support/operator_catalog/builder.rs"]
+mod operator_catalog;
+#[path = "support/producer/builder.rs"]
+mod producer;
+#[path = "support/projection/recorder.rs"]
 mod projection;
 #[path = "support/instruments/recorder.rs"]
 mod recorder;
+#[path = "support/stops/builder.rs"]
+mod stops;
 #[path = "suites/contracts.rs"]
 mod suites;
 #[path = "support/prefix/builder.rs"]

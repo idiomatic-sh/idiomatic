@@ -10,10 +10,16 @@ static ALLOCATOR: Alloc = Alloc;
 
 #[path = "support/run/builder.rs"]
 mod builder;
-#[path = "support/run/graph_allocations.rs"]
+#[path = "support/graph_allocations/builder.rs"]
 mod graph_allocations;
-#[path = "support/run/row_allocations.rs"]
+#[path = "support/producer/builder.rs"]
+mod producer;
+#[path = "support/row_allocations/builder.rs"]
 mod row_allocations;
+#[path = "support/span_budget/recorder.rs"]
+mod span_budget;
+#[path = "support/stops/builder.rs"]
+mod stops;
 #[path = "suites/allocations.rs"]
 mod suites;
 #[path = "support/prefix/builder.rs"]

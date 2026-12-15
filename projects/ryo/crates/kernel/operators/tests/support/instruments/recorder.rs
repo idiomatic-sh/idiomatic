@@ -123,7 +123,7 @@ fn function_file_is_registered_and_runs_by_name() {
     let mut output = Vec::new();
     let mut suite =
         Suite::from_args(["--case", "function-file", "--samples", "1"], &mut output).unwrap();
-    crate::projection::function_file::register(&mut suite).unwrap();
+    crate::function_file::register(&mut suite).unwrap();
     suite
         .finish()
         .expect("profile selector must match the registered case");
@@ -164,13 +164,10 @@ fn original_function_file_points() {
         assert_eq!(table.rows_as_words(), [vec![0]]);
     };
     let text = capture.file("files/function/input.rs").unwrap();
-    let facts = || crate::projection::function_file::decode(text).unwrap();
-    run(crate::projection::function_file::execute(facts(), Off));
+    let facts = || crate::function_file::decode(text).unwrap();
+    run(crate::function_file::execute(facts(), Off));
     let kit = Recorder::default();
-    run(crate::projection::function_file::execute(
-        facts(),
-        kit.clone(),
-    ));
+    run(crate::function_file::execute(facts(), kit.clone()));
     let captured = kit.snapshot().expect("all service spans closed");
     let points = &captured.threads[&std::thread::current().id()].points;
     let names = include_str!("../../fixtures/profile/function-file/points");

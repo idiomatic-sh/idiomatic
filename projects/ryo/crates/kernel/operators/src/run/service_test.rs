@@ -43,25 +43,25 @@ use test_tables as tables;
 use test_worker as builder;
 use test_worker::Work;
 #[cfg(test)]
-#[path = "../../tests/support/run/admission.rs"]
+#[path = "../../tests/support/admission/builder.rs"]
 pub(crate) mod test_admission;
 #[cfg(test)]
-#[path = "../../tests/support/run/dispatch.rs"]
+#[path = "../../tests/support/dispatch/recorder.rs"]
 pub(crate) mod test_dispatch;
 #[cfg(test)]
-#[path = "../../tests/support/run/feeds.rs"]
+#[path = "../../tests/support/feeds/builder.rs"]
 pub(crate) mod test_feeds;
 #[cfg(test)]
-#[path = "../../tests/support/run/observed.rs"]
+#[path = "../../tests/support/observed/fake.rs"]
 pub(crate) mod test_observed;
 #[cfg(test)]
-#[path = "../../tests/support/run/operations.rs"]
+#[path = "../../tests/support/operations/builder.rs"]
 pub(crate) mod test_operations;
 #[cfg(test)]
-#[path = "../../tests/support/run/probes.rs"]
+#[path = "../../tests/support/probes/builder.rs"]
 pub(crate) mod test_probes;
 #[cfg(test)]
-#[path = "../../tests/support/run/streams.rs"]
+#[path = "../../tests/support/streams/builder.rs"]
 pub(crate) mod test_streams;
 #[cfg(test)]
 #[path = "../../tests/support/tables/fake.rs"]

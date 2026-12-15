@@ -197,9 +197,10 @@ fn restore_partition_subgraphs(
     nodes: &[BoundNode],
 ) -> Result<FxHashMap<PartitionTarget, StaticPartitionEntry>, PreparedRestoreFault> {
     let lookup = |id: PlanNodeId| {
-        usize::try_from(u32::from(id))
-            .ok()
-            .and_then(|index| nodes.get(index))
+        let index = usize::try_from(u32::from(id))
+            .map_err(|_err| PreparedRestoreFault::InvalidNodeIndex)?;
+        nodes
+            .get(index)
             .ok_or(PreparedRestoreFault::InvalidNodeIndex)
     };
     let check_node = |id| lookup(id).map(|_| id);

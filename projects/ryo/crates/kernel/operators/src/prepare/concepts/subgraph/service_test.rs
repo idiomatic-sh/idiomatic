@@ -13,6 +13,8 @@ use crate::prepare::types::{
     FaultRisk, LogicalNode, PartitionTarget, PlanInput, PlanInputList, PreparedProgram,
     ProbeReachability, StepScope,
 };
+use crate::snapshot::interface::SnapshotServicePort as _;
+use crate::worker::interface::WorkerServicePort as _;
 use crate::{
     compare::types::SourceAlias, operator_catalog::types::AntijoinArguments,
     operator_catalog::types::OperatorCall, operator_catalog::types::OrderArguments,
@@ -26,6 +28,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use std::ops::Index;
 
 #[test]
@@ -280,6 +283,16 @@ fn antijoin_publishes_its_right_partition_and_reaches_only_heavy_probes() {
         }];
         assert_eq!(entry.entry_id, 0.into());
         assert_eq!(entry.subgraph_nodes.len(), links.len());
+        let codec =
+            test_worker::worker(Off, test_worker::empty_tree().lookup().clone()).snapshots();
+        let snapshot = codec.snapshot_prepared(&plan);
+        let restored = codec
+            .restore_prepared(snapshot.clone())
+            .expect("the preparer's own partition is valid");
+        assert_eq!(
+            codec.snapshot_prepared(&restored).partition_subgraphs,
+            snapshot.partition_subgraphs
+        );
         assert_eq!(
             Index::index(plan.as_ref(), last).profile.probe_reachable,
             expected

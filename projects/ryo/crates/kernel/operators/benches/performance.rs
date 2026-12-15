@@ -41,11 +41,13 @@ use suites::{compare, kernels, operator_catalog, prepare, run, stops};
 use tables::Store;
 #[path = "../tests/support/run/builder.rs"]
 mod builder;
-#[path = "../tests/support/instruments/projection.rs"]
+#[path = "../tests/support/function_file/builder.rs"]
+mod function_file;
+#[path = "../tests/support/projection/recorder.rs"]
 mod projection;
 #[path = "../tests/support/tables/fake.rs"]
 mod tables;
-#[path = "../tests/support/run/operations.rs"]
+#[path = "../tests/support/operations/builder.rs"]
 mod test_operations;
 
 /// Construct replay fixtures and verify the independent oracles.
@@ -65,7 +67,7 @@ fn replay() -> Result<(), ReplayError> {
     let run_dir = manifest_dir.join("tests/fixtures/run");
     let kernels_dir = manifest_dir.join("tests/fixtures/kernels");
     let mut suite = Suite::from_env(io::stdout())?;
-    projection::function_file::register(&mut suite)?;
+    function_file::register(&mut suite)?;
     let scalar_manifest = Capture::manifest(&manifest_dir.join("tests/fixtures/compare/affix"));
     run::historical_worker_replays(&mut suite, &kernels_dir)?;
     let bind_scan = |kit| {
