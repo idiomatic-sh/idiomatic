@@ -10,4 +10,5 @@ pub mod description;
 pub mod factory;
 pub mod form;
 pub mod row_writer;
+pub mod rows;
 pub mod terms;

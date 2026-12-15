@@ -2,7 +2,7 @@
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
-use ryo_relations::terms::interface::Terms as _;
+use ryo_relations::terms::interface::TermsServicePort as _;
 use ryo_relations::terms::types::{ParameterKind, SymbolMeaning};
 use std::hint;
 

@@ -224,8 +224,9 @@ where
         self.form.clone()
     }
 
-    fn typed_relation<R: RelationsItem>(&self) -> Relation
+    fn typed_relation<R>(&self) -> Relation
     where
+        R: RelationsItem,
         CatalogMembership: From<[R; 0]>,
     {
         R::RELATION

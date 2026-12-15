@@ -2,9 +2,8 @@
 use super::catalog;
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_relations::TermsService;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
-use ryo_relations::terms::interface::{Terms as _, TermsServicePort};
+use ryo_relations::terms::interface::TermsServicePort;
 use ryo_relations::terms::types::{
     AbsenceCause, DeclarationKind, DependencyKind, DependencyOrigin, MappingKind, ParameterKind,
     Symbol, SymbolMeaning, ValueKind, WordBlock,
@@ -23,14 +22,14 @@ pub(crate) struct Input {
     /// Preallocated storage for observed answers.
     answers: Vec<SymbolMeaning>,
 }
-impl<I: Instruments> ReplayCase<I> for TermsReplay {
+impl<I: Instruments, W: TermsServicePort + 'static> ReplayCase<I, W> for TermsReplay {
     const OPERATION: OperationId = OperationId::new("relations.terms");
-    type Prepared = Input;
+    type Prepared = (W, Input);
     type Expected = Vec<String>;
     type Output<'a> = &'a [SymbolMeaning];
     fn prepare(
         capture: &Capture,
-        _kit: I,
+        kit: W,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let inputs = catalog::lines(capture, "symbols.capture")?
             .map(|line| {
@@ -39,22 +38,27 @@ impl<I: Instruments> ReplayCase<I> for TermsReplay {
                     .map_err(|error| ReplayError::new(error.to_string()))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        catalog::check_length(capture, <Self as ReplayCase<I>>::OPERATION, inputs.len())?;
+        catalog::check_length(capture, <Self as ReplayCase<I, W>>::OPERATION, inputs.len())?;
         let expected = catalog::lines(capture, "symbol-meanings.capture")?
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        catalog::check_length(capture, <Self as ReplayCase<I>>::OPERATION, expected.len())?;
+        catalog::check_length(
+            capture,
+            <Self as ReplayCase<I, W>>::OPERATION,
+            expected.len(),
+        )?;
         let answers = Vec::with_capacity(inputs.len());
         Ok(Preparation {
-            prepared: Input { inputs, answers },
+            prepared: (kit, Input { inputs, answers }),
             expected,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        for &input in &state.inputs {
-            state.answers.push(TermsService.symbol_meaning(input));
+        let (worker, input_data) = state;
+        for &input in &input_data.inputs {
+            input_data.answers.push(worker.symbol_meaning(input));
         }
-        &state.answers
+        &input_data.answers
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -78,7 +82,7 @@ impl<I: Instruments> ReplayCase<I> for TermsReplay {
 
 /// Price one `TermsServicePort::words_of` per logical input.
 pub(crate) fn terms_words_of(bencher: Bencher<'_, '_>, size: u32) {
-    let reader = ryo_relations::factory::new(Off).catalog().terms();
+    let reader = ryo_relations::factory::new(Off).terms();
     let inputs = [
         WordBlock::Declaration,
         WordBlock::Parameter,
@@ -98,7 +102,7 @@ pub(crate) fn terms_words_of(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `TermsServicePort::owner_of` per logical input.
 pub(crate) fn terms_owner_of(bencher: Bencher<'_, '_>, size: u32) {
-    let reader = ryo_relations::factory::new(Off).catalog().terms();
+    let reader = ryo_relations::factory::new(Off).terms();
     let inputs = [
         WordBlock::Declaration,
         WordBlock::Parameter,
@@ -118,46 +122,50 @@ pub(crate) fn terms_owner_of(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Every declared word and the ordinary, unknown and unassigned classifications.
 fn meaning_inputs() -> Vec<Symbol> {
-    TermsService
+    let terms_reader = ryo_relations::factory::new(Off).terms();
+    terms_reader
         .declared_terms()
         .map(|term| term.symbol)
         .chain([7_u32.into(), 0xffff_05ff_u32.into(), 0xffff_07ff_u32.into()])
         .collect()
 }
-/// Price one `Terms::symbol_meaning` per logical input.
+/// Price one `TermsServicePort::symbol_meaning` per logical input.
 pub(crate) fn terms_symbol_meaning(bencher: Bencher<'_, '_>, size: u32) {
+    let terms_reader = ryo_relations::factory::new(Off).terms();
     let inputs = meaning_inputs();
     let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(TermsService.symbol_meaning(*input));
+            let _answer = std::hint::black_box(terms_reader.symbol_meaning(*input));
         }
     });
 }
-/// Price one `Terms::is_term` per logical input.
+/// Price one `TermsServicePort::is_term` per logical input.
 pub(crate) fn terms_is_term(bencher: Bencher<'_, '_>, size: u32) {
+    let terms_reader = ryo_relations::factory::new(Off).terms();
     let inputs = meaning_inputs();
     let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(TermsService.is_term(*input));
+            let _answer = std::hint::black_box(terms_reader.is_term(*input));
         }
     });
 }
-/// Price one `Terms::unknown_symbol` per logical input.
+/// Price one `TermsServicePort::unknown_symbol` per logical input.
 pub(crate) fn terms_unknown_symbol(bencher: Bencher<'_, '_>, size: u32) {
+    let terms_reader = ryo_relations::factory::new(Off).terms();
     let inputs = (u8::MIN..=u8::MAX).map(Into::into).collect::<Vec<_>>();
     let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(TermsService.unknown_symbol(*input));
+            let _answer = std::hint::black_box(terms_reader.unknown_symbol(*input));
         }
     });
 }
-/// Price one `Terms::term_symbol` per logical input.
+/// Price one `TermsServicePort::term_symbol` per logical input.
 pub(crate) fn terms_term_symbol(bencher: Bencher<'_, '_>, size: u32) {
     #[derive(Clone, Copy)]
     enum ClosedTerm {
@@ -168,6 +176,7 @@ pub(crate) fn terms_term_symbol(bencher: Bencher<'_, '_>, size: u32) {
         Parameter(ParameterKind),
         Value(ValueKind),
     }
+    let terms_reader = ryo_relations::factory::new(Off).terms();
     let inputs = DeclarationKind::iter()
         .map(ClosedTerm::Declaration)
         .chain(DependencyKind::iter().map(ClosedTerm::Dependency))
@@ -181,19 +190,20 @@ pub(crate) fn terms_term_symbol(bencher: Bencher<'_, '_>, size: u32) {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
             let symbol = match *input {
-                ClosedTerm::Declaration(word) => TermsService.term_symbol(word),
-                ClosedTerm::Dependency(word) => TermsService.term_symbol(word),
-                ClosedTerm::Origin(word) => TermsService.term_symbol(word),
-                ClosedTerm::Mapping(word) => TermsService.term_symbol(word),
-                ClosedTerm::Parameter(word) => TermsService.term_symbol(word),
-                ClosedTerm::Value(word) => TermsService.term_symbol(word),
+                ClosedTerm::Declaration(word) => terms_reader.term_symbol(word),
+                ClosedTerm::Dependency(word) => terms_reader.term_symbol(word),
+                ClosedTerm::Origin(word) => terms_reader.term_symbol(word),
+                ClosedTerm::Mapping(word) => terms_reader.term_symbol(word),
+                ClosedTerm::Parameter(word) => terms_reader.term_symbol(word),
+                ClosedTerm::Value(word) => terms_reader.term_symbol(word),
             };
             let _answer = std::hint::black_box(symbol);
         }
     });
 }
-/// Price one `Terms::reason_name` per logical input.
+/// Price one `TermsServicePort::reason_name` per logical input.
 pub(crate) fn terms_reason_name(bencher: Bencher<'_, '_>, size: u32) {
+    let terms_reader = ryo_relations::factory::new(Off).terms();
     let inputs = [
         AbsenceCause::NoSuchConstruct,
         AbsenceCause::NotCode,
@@ -206,19 +216,20 @@ pub(crate) fn terms_reason_name(bencher: Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(TermsService.reason_name(*input));
+            let _answer = std::hint::black_box(terms_reader.reason_name(*input));
         }
     });
 }
-/// Price one `Terms::declared_terms` per logical input.
+/// Price one `TermsServicePort::declared_terms` per logical input.
 pub(crate) fn terms_declared_terms(bencher: Bencher<'_, '_>, size: u32) {
+    let terms_reader = ryo_relations::factory::new(Off).terms();
     let inputs = [()];
     let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let _input = std::hint::black_box(input);
             let _answer = std::hint::black_box({
-                TermsService
+                terms_reader
                     .declared_terms()
                     .map(std::hint::black_box)
                     .count()

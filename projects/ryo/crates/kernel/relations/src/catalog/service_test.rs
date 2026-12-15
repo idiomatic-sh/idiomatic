@@ -185,7 +185,6 @@ fn node_table_relations() {
 
 #[test]
 fn every_typed_column_has_the_same_dispatch_ordinal() {
-    let catalog = crate::factory::new(Off);
     fn check<I>(catalog: &impl CatalogServicePort, tag: fn(I::Column) -> Column)
     where
         I: RelationsItem,
@@ -203,6 +202,7 @@ fn every_typed_column_has_the_same_dispatch_ordinal() {
             assert_eq!(I::KINDS[index], kind);
         }
     }
+    let catalog = crate::factory::new(Off);
     macro_rules! check_columns {
         ($( $group:ident { $( $item:ident $module:ident $row:ident $col:ident ; )* } )*) => {
             $($(check::<crate::catalog::types::$item>(&catalog, crate::catalog::types::Column::$item);)*)*
@@ -454,8 +454,6 @@ fn catalog_protocol_spellings_match_exported_values() {
 
 #[test]
 fn new_catalog_relations_expose_expected_metadata_and_columns() {
-    let catalog = crate::factory::new(Off);
-    let description = catalog.description();
     struct ExpectedRelation {
         name: &'static str,
         relation: Relation,
@@ -467,6 +465,8 @@ fn new_catalog_relations_expose_expected_metadata_and_columns() {
         columns: &'static [&'static str],
     }
 
+    let catalog = crate::factory::new(Off);
+    let description = catalog.description();
     let cases = [
         ExpectedRelation {
             name: "filesystem.line",

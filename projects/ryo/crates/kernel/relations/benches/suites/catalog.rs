@@ -1,9 +1,8 @@
 //! The actual sequence of table-schema requests during frozen Django analysis.
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::{Catalog as _, ResolveCatalog};
-use ryo_relations::catalog::types::{Column, Relation, RelationLookup, SourceLookup};
+use ryo_relations::catalog::interface::CatalogServicePort;
+use ryo_relations::catalog::types::{Column, Function, Relation, RelationLookup, SourceLookup};
 use ryo_relations::description::types::HostKind;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
@@ -48,8 +47,9 @@ pub(crate) fn verdict(checks: &mut OracleChecks, name: &str, matched: bool) {
 }
 /// Resolve measured input names against the public catalog.
 pub(crate) fn relations(capture: &Capture) -> Result<Vec<Relation>, ReplayError> {
+    let catalog_reader = ryo_relations::factory::new(Off);
     lines(capture, "requests.capture")?
-        .map(|name| match CatalogService.relation_named(name.into()) {
+        .map(|name| match catalog_reader.relation_named(name.into()) {
             RelationLookup::Found(relation) => Ok(relation),
             RelationLookup::NotARelation => Err(ReplayError::new(format!(
                 "unknown captured relation {name}"
@@ -87,20 +87,20 @@ pub(crate) struct Input {
     /// Preallocated storage for observed answers.
     answers: Vec<&'static [Column]>,
 }
-impl<I: Instruments> ReplayCase<I> for CatalogReplay {
+impl<I: Instruments, W: CatalogServicePort + 'static> ReplayCase<I, W> for CatalogReplay {
     const OPERATION: OperationId = OperationId::new("relations.catalog");
-    type Prepared = Input;
+    type Prepared = (W, Input);
     type Expected = Vec<Vec<String>>;
     type Output<'a> = &'a [&'static [Column]];
     fn prepare(
         capture: &Capture,
-        _kit: I,
+        kit: W,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let inputs = relations(capture)?;
         let expected: Vec<Vec<String>> = lines(capture, "columns.capture")?
             .map(|line| line.split(',').map(str::to_owned).collect())
             .collect();
-        check_length(capture, <Self as ReplayCase<I>>::OPERATION, inputs.len())?;
+        check_length(capture, <Self as ReplayCase<I, W>>::OPERATION, inputs.len())?;
         if expected.len() != inputs.len() {
             return Err(ReplayError::new(
                 "reference answer count differs from the input count",
@@ -108,23 +108,25 @@ impl<I: Instruments> ReplayCase<I> for CatalogReplay {
         }
         let answers = Vec::with_capacity(inputs.len());
         Ok(Preparation {
-            prepared: Input { inputs, answers },
+            prepared: (kit, Input { inputs, answers }),
             expected,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        for &input in &state.inputs {
-            state.answers.push(CatalogService.columns(input));
+        let (worker, input_data) = state;
+        for &input in &input_data.inputs {
+            input_data.answers.push(worker.columns(input));
         }
-        &state.answers
+        &input_data.answers
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
+        let catalog_reader = ryo_relations::factory::new(Off);
         let equal = actual.iter().zip(expected).all(|(row, names)| {
             row.iter()
-                .map(|&column| <&str>::from(CatalogService.column_name(column)))
+                .map(|&column| <&str>::from(catalog_reader.column_name(column)))
                 .eq(names.iter().map(String::as_str))
         });
         verdict(
@@ -137,127 +139,138 @@ impl<I: Instruments> ReplayCase<I> for CatalogReplay {
 
 /// Enumerate every column in catalog declaration order.
 pub(crate) fn all_columns() -> Vec<Column> {
-    CatalogService
+    let catalog_reader = ryo_relations::factory::new(Off);
+    catalog_reader
         .all()
         .iter()
-        .flat_map(|&relation| CatalogService.columns(relation))
+        .flat_map(|&relation| catalog_reader.columns(relation))
         .copied()
         .collect()
 }
-/// Price one `Catalog::name` per logical input.
+/// Price one `CatalogServicePort::name` per logical input.
 pub(crate) fn catalog_name(bencher: Bencher<'_, '_>, size: u32) {
-    let inputs = CatalogService.all();
+    let catalog_reader = ryo_relations::factory::new(Off);
+    let inputs = catalog_reader.all();
     let workload = scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(CatalogService.name(*input));
+            let _answer = std::hint::black_box(catalog_reader.name(*input));
         }
     });
 }
-/// Price one `Catalog::columns` per logical input.
+/// Price one `CatalogServicePort::columns` per logical input.
 pub(crate) fn catalog_columns(bencher: Bencher<'_, '_>, size: u32) {
-    let inputs = CatalogService.all();
+    let catalog_reader = ryo_relations::factory::new(Off);
+    let inputs = catalog_reader.all();
     let workload = scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(CatalogService.columns(*input));
+            let _answer = std::hint::black_box(catalog_reader.columns(*input));
         }
     });
 }
-/// Price one `Catalog::kinds` per logical input.
+/// Price one `CatalogServicePort::kinds` per logical input.
 pub(crate) fn catalog_kinds(bencher: Bencher<'_, '_>, size: u32) {
-    let inputs = CatalogService.all();
+    let catalog_reader = ryo_relations::factory::new(Off);
+    let inputs = catalog_reader.all();
     let workload = scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(CatalogService.kinds(*input));
+            let _answer = std::hint::black_box(catalog_reader.kinds(*input));
         }
     });
 }
-/// Price one `Catalog::number_of` per logical input.
+/// Price one `CatalogServicePort::number_of` per logical input.
 pub(crate) fn catalog_number_of(bencher: Bencher<'_, '_>, size: u32) {
-    let inputs = CatalogService.all();
+    let catalog_reader = ryo_relations::factory::new(Off);
+    let inputs = catalog_reader.all();
     let workload = scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(CatalogService.number_of(*input));
+            let _answer = std::hint::black_box(catalog_reader.number_of(*input));
         }
     });
 }
-/// Price one `Catalog::all` per logical input.
+/// Price one `CatalogServicePort::all` per logical input.
 pub(crate) fn catalog_all(bencher: Bencher<'_, '_>, size: u32) {
+    let catalog_reader = ryo_relations::factory::new(Off);
     let inputs = [()];
     let workload = scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let _input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(CatalogService.all().len());
+            let _answer = std::hint::black_box(catalog_reader.all().len());
         }
     });
 }
-/// Price one `Catalog::column_name` per logical input.
+/// Price one `CatalogServicePort::column_name` per logical input.
 pub(crate) fn catalog_column_name(bencher: Bencher<'_, '_>, size: u32) {
+    let catalog_reader = ryo_relations::factory::new(Off);
     let inputs = all_columns();
     let workload = scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(CatalogService.column_name(*input));
+            let _answer = std::hint::black_box(catalog_reader.column_name(*input));
         }
     });
 }
-/// Price one `Catalog::relation_of` per logical input.
+/// Price one `CatalogServicePort::relation_of` per logical input.
 pub(crate) fn catalog_relation_of(bencher: Bencher<'_, '_>, size: u32) {
+    let catalog_reader = ryo_relations::factory::new(Off);
     let inputs = all_columns();
     let workload = scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(CatalogService.relation_of(*input));
+            let _answer = std::hint::black_box(catalog_reader.relation_of(*input));
         }
     });
 }
-/// Price one `Catalog::kind` per logical input.
+/// Price one `CatalogServicePort::kind` per logical input.
 pub(crate) fn catalog_kind(bencher: Bencher<'_, '_>, size: u32) {
+    let catalog_reader = ryo_relations::factory::new(Off);
     let inputs = all_columns();
     let workload = scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(CatalogService.kind(*input));
+            let _answer = std::hint::black_box(catalog_reader.kind(*input));
         }
     });
 }
-/// Price one `Catalog::relation_named` per logical input.
+/// Price one `CatalogServicePort::relation_named` per logical input.
 pub(crate) fn catalog_relation_named(bencher: Bencher<'_, '_>, size: u32) {
-    let inputs = CatalogService
+    let catalog_reader = ryo_relations::factory::new(Off);
+    let inputs = catalog_reader
         .all()
         .iter()
-        .map(|&relation| CatalogService.name(relation))
+        .map(|&relation| catalog_reader.name(relation))
         .chain(std::iter::once("missing relation".into()))
         .collect::<Vec<_>>();
     let workload = scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(CatalogService.relation_named(*input));
+            let _answer = std::hint::black_box(catalog_reader.relation_named(*input));
         }
     });
 }
-/// Price one `Catalog::column_named` per logical input.
+/// Price one `CatalogServicePort::column_named` per logical input.
 pub(crate) fn catalog_column_named(bencher: Bencher<'_, '_>, size: u32) {
-    let inputs = CatalogService
+    let catalog_reader = &ryo_relations::factory::new(Off);
+    let inputs = catalog_reader
         .all()
         .iter()
         .flat_map(|&relation| {
-            CatalogService
+            catalog_reader
                 .columns(relation)
                 .iter()
-                .map(move |&column| (relation, CatalogService.column_name(column)))
+                .map(move |&column| (relation, catalog_reader.column_name(column)))
                 .chain(std::iter::once((relation, "missing column".into())))
         })
         .collect::<Vec<_>>();
@@ -265,19 +278,25 @@ pub(crate) fn catalog_column_named(bencher: Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(CatalogService.column_named(input.0, input.1));
+            let _answer = std::hint::black_box(catalog_reader.column_named(input.0, input.1));
         }
     });
 }
-/// Price one `Catalog::host_cell_kind` per logical input.
+/// Price one `CatalogServicePort::host_cell_kind` per logical input.
 pub(crate) fn catalog_host_cell_kind(bencher: Bencher<'_, '_>, size: u32) {
+    let catalog_reader = ryo_relations::factory::new(Off);
     let inputs = [HostKind::File, HostKind::Number, HostKind::Text];
     // Verify the query-facing view against each hosted kind before timing the catalog.
-    let reader = ryo_relations::factory::new(Off).catalog();
+    let reader = ryo_relations::factory::new(Off);
+    assert_eq!(
+        reader.typed_relation::<Function>(),
+        Relation::Function,
+        "typed function mapped to a different relation"
+    );
     for kind in inputs {
         assert_eq!(
             reader.host_kind(kind),
-            CatalogService.host_cell_kind(kind),
+            catalog_reader.host_cell_kind(kind),
             "hosted kind changed in the query projection"
         );
     }
@@ -285,7 +304,7 @@ pub(crate) fn catalog_host_cell_kind(bencher: Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(CatalogService.host_cell_kind(*input));
+            let _answer = std::hint::black_box(catalog_reader.host_cell_kind(*input));
         }
     });
 }
@@ -334,7 +353,7 @@ impl ResolveReplay {
     /// Select exactly the production point priced by this replay.
     pub(crate) const POINT: &'static str = "relations.catalog.resolve";
 }
-impl<W: ResolveCatalog + 'static> ReplayCase<RecordingKit, W> for ResolveReplay {
+impl<W: CatalogServicePort + 'static> ReplayCase<RecordingKit, W> for ResolveReplay {
     const OPERATION: OperationId = OperationId::new(Self::POINT);
     type Prepared = (W, String);
     type Expected = String;

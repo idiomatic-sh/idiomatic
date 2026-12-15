@@ -4,8 +4,8 @@ use instrumentation::Off;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::{Relation, SyntaxChildRow};
 use ryo_relations::cells::types::{FileId, Integer};
-use ryo_relations::row_writer::interface::{RowWriter, RowsServicePort};
 use ryo_relations::row_writer::types::{Missing, ReportText, RowKind};
+use ryo_relations::rows::interface::{RowWriter, RowsServicePort};
 use ryo_table::table::types::CellWord;
 
 #[derive(Default)]

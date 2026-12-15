@@ -9,7 +9,7 @@ use ryo_relations::catalog::types::{Relation, RowScope, SourceDependency, Source
 use ryo_relations::cells::interface::CellsServicePort;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::form::interface::FormServicePort;
-use ryo_relations::form::types::{EncodedEntry, TypedEntry};
+use ryo_relations::form::schema::{EncodedEntry, TypedEntry};
 use ryo_relations::row_writer::interface::RowWriterServicePort;
 use ryo_relations::row_writer::types::{Missing, PartialReport, ReportScope};
 use ryo_replay::{
@@ -34,7 +34,7 @@ impl<I: Instruments, W: CatalogServicePort + 'static> ReplayCase<I, W> for FormR
     type Output<'a> = &'a [RowScope];
     fn prepare(
         capture: &Capture,
-        worker: W,
+        kit: W,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let inputs = catalog::relations(capture)?;
         let expected: Vec<RowScope> = catalog::lines(capture, "descriptors.capture")?
@@ -57,7 +57,7 @@ impl<I: Instruments, W: CatalogServicePort + 'static> ReplayCase<I, W> for FormR
         }
         let answers = Vec::with_capacity(inputs.len());
         Ok(Preparation {
-            prepared: (worker, Input { inputs, answers }),
+            prepared: (kit, Input { inputs, answers }),
             expected,
         })
     }
@@ -219,7 +219,7 @@ impl<W: CellsServicePort + 'static> ReplayCase<RecordingKit, W> for EncodeReplay
     type Output<'a> = [CellWord; 4];
     fn prepare(
         capture: &Capture,
-        worker: W,
+        kit: W,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         catalog::check_length(capture, <Self as ReplayCase<RecordingKit, W>>::OPERATION, 1)?;
         let expected = catalog::lines(capture, "expected.capture")?
@@ -227,7 +227,7 @@ impl<W: CellsServicePort + 'static> ReplayCase<RecordingKit, W> for EncodeReplay
             .ok_or_else(|| ReplayError::new("missing encoded row"))?
             .to_owned();
         Ok(Preparation {
-            prepared: (worker, dependency(capture)?),
+            prepared: (kit, dependency(capture)?),
             expected,
         })
     }
@@ -260,17 +260,17 @@ pub(crate) struct Batch {
 pub(crate) type Events<'a> = [Option<EncodedEntry<'a>>; 3];
 
 /// Validate the exact sequence, including absence of any extra output.
-fn verify_events(expected: &[String], actual: Events<'_>, checks: &mut OracleChecks) {
+fn verify_events(expected: &[String], actual: &Events<'_>, checks: &mut OracleChecks) {
     let matched = match actual {
         [
             Some(EncodedEntry::SourceDependency(words)),
             Some(EncodedEntry::Partial(source, PartialReport::File(file, report, missing))),
             None,
         ] => {
-            let text = <&str>::from(report);
+            let text = <&str>::from(*report);
             [
-                stored(Relation::SourceDependency, &words),
-                format!("{source:?} {} {text} {missing:?}", u32::from(file)),
+                stored(Relation::SourceDependency, words),
+                format!("{source:?} {} {text} {missing:?}", u32::from(*file)),
             ] == expected
         }
         _ => false,
@@ -328,12 +328,12 @@ impl<W: FormServicePort + 'static> ReplayCase<RecordingKit, W> for ProjectReplay
     type Output<'a> = Events<'a>;
     fn prepare(
         capture: &Capture,
-        worker: W,
+        kit: W,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (batch, expected) =
             project_input(capture, <Self as ReplayCase<RecordingKit, W>>::OPERATION)?;
         Ok(Preparation {
-            prepared: (worker, batch),
+            prepared: (kit, batch),
             expected,
         })
     }
@@ -353,7 +353,7 @@ impl<W: FormServicePort + 'static> ReplayCase<RecordingKit, W> for ProjectReplay
     where
         Self::Prepared: 'a,
     {
-        verify_events(expected, actual, checks);
+        verify_events(expected, &actual, checks);
     }
 }
 
@@ -370,12 +370,12 @@ impl<W: RowWriterServicePort + 'static> ReplayCase<RecordingKit, W> for PartialR
     type Output<'a> = Events<'a>;
     fn prepare(
         capture: &Capture,
-        worker: W,
+        kit: W,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (batch, expected) =
             project_input(capture, <Self as ReplayCase<RecordingKit, W>>::OPERATION)?;
         Ok(Preparation {
-            prepared: (worker, batch),
+            prepared: (kit, batch),
             expected,
         })
     }
@@ -400,6 +400,6 @@ impl<W: RowWriterServicePort + 'static> ReplayCase<RecordingKit, W> for PartialR
     where
         Self::Prepared: 'a,
     {
-        verify_events(expected, actual, checks);
+        verify_events(expected, &actual, checks);
     }
 }

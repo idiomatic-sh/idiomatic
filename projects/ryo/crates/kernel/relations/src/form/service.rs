@@ -1,6 +1,7 @@
 //! Builds each admitted relation schema from its declaration.
 use super::interface::FormServicePort;
-use super::types::{EncodedEntry, ProjectionPoint, TypedEntry};
+use super::schema::{EncodedEntry, TypedEntry};
+use super::types::ProjectionPoint;
 use crate::catalog::collections::relations::interface::ErasedColumns;
 use crate::catalog::interface::RelationsItem;
 use crate::catalog::types::Column;

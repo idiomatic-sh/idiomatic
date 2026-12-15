@@ -1,12 +1,11 @@
 //! Project the captured requests through the original catalog descriptors.
 use super::catalog;
 use divan::Bencher;
-use instrumentation::Instruments;
-use ryo_relations::catalog::interface::{Catalog as _, CatalogServicePort};
+use instrumentation::{Instruments, Off};
+use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::{Class, Relation, RelationLookup};
-use ryo_relations::description::interface::{Description as _, DescriptionServicePort};
+use ryo_relations::description::interface::DescriptionServicePort;
 use ryo_relations::description::types::ColumnDescription;
-use ryo_relations::{CatalogService, DescriptionService};
 use ryo_replay::{
     Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
@@ -21,14 +20,14 @@ pub(crate) struct Input {
     /// Preallocated storage for observed answers.
     answers: Vec<Class>,
 }
-impl<I: Instruments> ReplayCase<I> for DescriptionReplay {
+impl<I: Instruments, W: DescriptionServicePort + 'static> ReplayCase<I, W> for DescriptionReplay {
     const OPERATION: OperationId = OperationId::new("relations.description");
-    type Prepared = Input;
+    type Prepared = (W, Input);
     type Expected = Vec<Class>;
     type Output<'a> = &'a [Class];
     fn prepare(
         capture: &Capture,
-        _kit: I,
+        kit: W,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let inputs = catalog::relations(capture)?;
         let expected: Vec<Class> = catalog::lines(capture, "descriptors.capture")?
@@ -49,7 +48,7 @@ impl<I: Instruments> ReplayCase<I> for DescriptionReplay {
                 }
             })
             .collect::<Result<_, _>>()?;
-        catalog::check_length(capture, <Self as ReplayCase<I>>::OPERATION, inputs.len())?;
+        catalog::check_length(capture, <Self as ReplayCase<I, W>>::OPERATION, inputs.len())?;
         if expected.len() != inputs.len() {
             return Err(ReplayError::new(
                 "reference answer count differs from the input count",
@@ -57,15 +56,16 @@ impl<I: Instruments> ReplayCase<I> for DescriptionReplay {
         }
         let answers = Vec::with_capacity(inputs.len());
         Ok(Preparation {
-            prepared: Input { inputs, answers },
+            prepared: (kit, Input { inputs, answers }),
             expected,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        for &input in &state.inputs {
-            state.answers.push(DescriptionService.class_of(input));
+        let (worker, input_data) = state;
+        for &input in &input_data.inputs {
+            input_data.answers.push(worker.class_of(input));
         }
-        &state.answers
+        &input_data.answers
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -75,69 +75,80 @@ impl<I: Instruments> ReplayCase<I> for DescriptionReplay {
     }
 }
 
-/// Price one `Description::class_of` per logical input.
+/// Price one `DescriptionServicePort::class_of` per logical input.
 pub(crate) fn description_class_of(bencher: Bencher<'_, '_>, size: u32) {
-    let inputs = CatalogService.all();
+    let description_reader = ryo_relations::factory::new(Off).description();
+    let catalog_reader = ryo_relations::factory::new(Off);
+    let inputs = catalog_reader.all();
     let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(DescriptionService.class_of(*input));
+            let _answer = std::hint::black_box(description_reader.class_of(*input));
         }
     });
 }
-/// Price one `Description::folder_of` per logical input.
+/// Price one `DescriptionServicePort::folder_of` per logical input.
 pub(crate) fn description_folder_of(bencher: Bencher<'_, '_>, size: u32) {
-    let inputs = CatalogService.all();
+    let description_reader = ryo_relations::factory::new(Off).description();
+    let catalog_reader = ryo_relations::factory::new(Off);
+    let inputs = catalog_reader.all();
     let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(DescriptionService.folder_of(*input));
+            let _answer = std::hint::black_box(description_reader.folder_of(*input));
         }
     });
 }
-/// Price one `Description::needs_notes` per logical input.
+/// Price one `DescriptionServicePort::needs_notes` per logical input.
 pub(crate) fn description_needs_notes(bencher: Bencher<'_, '_>, size: u32) {
-    let inputs = CatalogService.all();
+    let description_reader = ryo_relations::factory::new(Off).description();
+    let catalog_reader = ryo_relations::factory::new(Off);
+    let inputs = catalog_reader.all();
     let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(DescriptionService.needs_notes(*input));
+            let _answer = std::hint::black_box(description_reader.needs_notes(*input));
         }
     });
 }
-/// Price one `Description::promise_of` per logical input.
+/// Price one `DescriptionServicePort::promise_of` per logical input.
 pub(crate) fn description_promise_of(bencher: Bencher<'_, '_>, size: u32) {
-    let inputs = CatalogService.all();
+    let description_reader = ryo_relations::factory::new(Off).description();
+    let catalog_reader = ryo_relations::factory::new(Off);
+    let inputs = catalog_reader.all();
     let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(DescriptionService.promise_of(*input));
+            let _answer = std::hint::black_box(description_reader.promise_of(*input));
         }
     });
 }
-/// Price one `Description::provenance_of` per logical input.
+/// Price one `DescriptionServicePort::provenance_of` per logical input.
 pub(crate) fn description_provenance_of(bencher: Bencher<'_, '_>, size: u32) {
-    let inputs = CatalogService.all();
+    let description_reader = ryo_relations::factory::new(Off).description();
+    let catalog_reader = ryo_relations::factory::new(Off);
+    let inputs = catalog_reader.all();
     let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(DescriptionService.provenance_of(*input));
+            let _answer = std::hint::black_box(description_reader.provenance_of(*input));
         }
     });
 }
-/// Price one `Description::vocabulary_of` per logical input.
+/// Price one `DescriptionServicePort::vocabulary_of` per logical input.
 pub(crate) fn description_vocabulary_of(bencher: Bencher<'_, '_>, size: u32) {
+    let description_reader = ryo_relations::factory::new(Off).description();
     let inputs = catalog::all_columns();
     let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(DescriptionService.vocabulary_of(*input));
+            let _answer = std::hint::black_box(description_reader.vocabulary_of(*input));
         }
     });
 }

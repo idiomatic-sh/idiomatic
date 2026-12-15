@@ -1,5 +1,5 @@
 //! Stream project rows and partial reports in emission order.
-use super::types::{EncodedEntry, TypedEntry};
+use super::schema::{EncodedEntry, TypedEntry};
 
 /// Project an ordered stream without allocating an intermediate batch.
 pub trait FormServicePort {

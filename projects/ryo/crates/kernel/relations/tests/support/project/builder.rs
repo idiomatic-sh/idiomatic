@@ -5,7 +5,7 @@ use ryo_relations::catalog::types::{Relation, SourceDependency, SourceDependency
 use ryo_relations::cells::interface::CellsServicePort as _;
 
 use ryo_relations::form::interface::FormServicePort as _;
-use ryo_relations::form::types::{EncodedEntry, TypedEntry};
+use ryo_relations::form::schema::{EncodedEntry, TypedEntry};
 use ryo_relations::row_writer::interface::RowWriterServicePort as _;
 use ryo_relations::row_writer::types::{Missing, PartialReport, ReportScope};
 use ryo_table::table::types::{ByteSpan, CellWord};
@@ -36,7 +36,7 @@ pub(crate) fn encode_dependency(kit: impl Instruments) {
     );
 }
 
-/// Resume at the first unread item, and never emit a row or partial twice.
+/// The fixture emits one row and one partial, then supplies an exhausted iterator.
 pub(crate) fn project_dependency(kit: impl Instruments) {
     let worker = ryo_relations::factory::new(kit).form();
     let mut input = [

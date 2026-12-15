@@ -3,7 +3,7 @@ use super::interface::RowWriterServicePort;
 use super::types::{Missing, PartialReport, ReportScope, ReportText};
 use crate::catalog::types::SyntaxTreeRow;
 use crate::cells::types::FileId;
-use crate::row_writer::interface::RowsServicePort;
+use crate::rows::interface::RowsServicePort;
 use instrumentation::recording::Recorder;
 
 #[derive(Default)]
@@ -57,7 +57,7 @@ fn check(service: &impl RowWriterServicePort) {
 }
 
 #[test]
-fn typed_writer_dispatches_to_the_bound_sink() {
+fn typed_writer_dispatches_to_the_selected_sink() {
     let kit = Recorder::default();
     bind(&super::factory::new(kit.clone()));
     let snapshot = kit.snapshot().expect("writer finished");
@@ -67,17 +67,17 @@ fn typed_writer_dispatches_to_the_bound_sink() {
     );
 }
 
-fn bind<W: RowWriterServicePort>(service: &W) {
+fn bind(service: &impl RowWriterServicePort) {
     let mut sink = Reports::default();
     let scope = ReportScope::File(FileId::from(13));
-    {
-        let mut writer = W::Writer::<SyntaxTreeRow, _>::from((service, &mut sink));
-        writer.partial_at(
-            FileId::from(13),
-            ReportText::UNLOCATED,
-            Missing::Kind("token".into()),
-        );
-        writer.partial("partial".into(), Missing::Any);
+    for report in [
+        service.deliver(scope, ReportText::UNLOCATED, Missing::Kind("token".into())),
+        service.deliver(ReportScope::Project, "partial".into(), Missing::Any),
+    ] {
+        match report {
+            PartialReport::Project(text, rows) => sink.partial(text, rows),
+            PartialReport::File(file, text, rows) => sink.partial_at(file, text, rows),
+        }
     }
     assert_eq!(
         sink.0,

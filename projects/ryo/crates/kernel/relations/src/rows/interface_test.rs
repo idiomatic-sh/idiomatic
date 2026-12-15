@@ -2,8 +2,8 @@
 use crate::catalog::types::SyntaxChildRow;
 use crate::{
     cells::types::FileId,
-    row_writer::interface::{RowWriter, RowsServicePort},
     row_writer::types::{Missing, ReportText},
+    rows::interface::{RowWriter, RowsServicePort},
 };
 
 #[derive(Debug, PartialEq)]

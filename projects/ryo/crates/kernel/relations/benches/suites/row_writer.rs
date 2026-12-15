@@ -5,8 +5,8 @@ use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::SyntaxChildRow;
 use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::row_writer::interface::RowsServicePort;
 use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_relations::rows::interface::RowsServicePort;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_table::table::types::CellWord;
 
@@ -70,10 +70,10 @@ impl<I: Instruments> ReplayCase<I> for RowWriterReplay {
                     .map(str::parse::<u64>)
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(|error| ReplayError::new(error.to_string()))?;
-                words.try_into().map_err(|cells: Vec<u64>| {
+                words.try_into().map_err(|captured: Vec<u64>| {
                     ReplayError::new(format!(
                         "reference syntax-child row has {} cells; expected five",
-                        cells.len()
+                        captured.len()
                     ))
                 })
             })

@@ -1,5 +1,5 @@
 //! Form regression cases.
-use super::types::{EncodedEntry, TypedEntry};
+use super::schema::{EncodedEntry, TypedEntry};
 use crate::catalog::interface::CatalogServicePort as _;
 use crate::catalog::types::{
     Expansions, FactForm, FilesystemLineCountRow, NodeExtent, Relation, TreeCoverage,
@@ -8,12 +8,12 @@ use crate::cells;
 use crate::cells::types::FileId;
 use crate::form::interface::FormServicePort;
 use crate::row_writer;
-use crate::row_writer::interface::{RowWriterServicePort, RowsServicePort};
+use crate::row_writer::interface::RowWriterServicePort;
 use crate::row_writer::types::{Missing, PartialReport, ReportScope, ReportText};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::CellWord;
-use std::cell::RefCell;
+use std::sync::Mutex;
 
 #[test]
 fn embedded_coverage_depends_on_language_expansions() {
@@ -143,42 +143,28 @@ fn stopping_a_drain_preserves_unread_input_and_closes_the_span() {
     assert_eq!(points["relations.row_writer.partial"].calls, 1);
     assert_eq!(points["relations.form.project"].calls, 1);
     assert!(!points.contains_key("relations.cells.encode-row"));
-    assert_eq!(form.project_rows(entries).collect::<Vec<_>>(), wanted[1..]);
+    assert_eq!(
+        form.project_rows(&mut entries).collect::<Vec<_>>(),
+        wanted[1..]
+    );
+    assert_eq!(form.project_rows(&mut entries).next(), None);
+    let completed = kit.snapshot().expect("all drains finished");
+    let totals = &completed.threads[&std::thread::current().id()].points;
+    assert_eq!(totals["relations.row_writer.partial"].calls, 2);
+    assert_eq!(totals["relations.form.project"].calls, 3);
+    assert_eq!(totals["relations.cells.encode-row"].calls, 2);
 }
 
-struct ObservedDelivery<'a>(&'a RefCell<Vec<ReportScope>>);
-struct ObservedWriter<'a, W>(&'a RefCell<Vec<ReportScope>>, &'a mut W);
-impl<'a, W> From<(&'a ObservedDelivery<'_>, &'a mut W)> for ObservedWriter<'a, W> {
-    fn from((observer, sink): (&'a ObservedDelivery<'_>, &'a mut W)) -> Self {
-        Self(observer.0, sink)
-    }
-}
-impl<R, W: RowsServicePort<R>> RowsServicePort<R> for ObservedWriter<'_, W> {
-    fn write(&mut self, row: R) {
-        self.1.write(row);
-    }
-    fn partial(&mut self, text: ReportText<'_>, missing: Missing) {
-        self.0.borrow_mut().push(ReportScope::Project);
-        self.1.partial(text, missing);
-    }
-    fn partial_at(&mut self, file: FileId, text: ReportText<'_>, missing: Missing) {
-        self.0.borrow_mut().push(ReportScope::File(file));
-        self.1.partial_at(file, text, missing);
-    }
-}
+#[derive(Clone)]
+struct ObservedDelivery<'a>(&'a Mutex<Vec<ReportScope>>);
 impl RowWriterServicePort for ObservedDelivery<'_> {
-    type Writer<'a, R, W>
-        = ObservedWriter<'a, W>
-    where
-        Self: 'a,
-        W: RowsServicePort<R> + 'a;
     fn deliver<'a>(
         &self,
         scope: ReportScope,
         report: ReportText<'a>,
         missing: Missing,
     ) -> PartialReport<'a> {
-        self.0.borrow_mut().push(scope);
+        self.0.lock().expect("scope log").push(scope);
         match scope {
             ReportScope::Project => PartialReport::Project(report, missing),
             ReportScope::File(file) => PartialReport::File(file, report, missing),
@@ -188,14 +174,14 @@ impl RowWriterServicePort for ObservedDelivery<'_> {
 
 #[test]
 fn projection_uses_the_selected_delivery_for_both_report_scopes() {
-    let scopes = RefCell::default();
+    let scopes = Mutex::default();
     check(&super::factory::new(
         cells::factory::new(Off),
         ObservedDelivery(&scopes),
         Off,
     ));
     assert_eq!(
-        scopes.into_inner(),
+        scopes.into_inner().expect("scope log"),
         [ReportScope::Project, ReportScope::File(FileId::from(4))]
     );
 }

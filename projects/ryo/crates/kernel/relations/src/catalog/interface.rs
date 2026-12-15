@@ -29,8 +29,9 @@ pub trait CatalogServicePort {
     /// The relation `text` names, or `NotARelation` when no relation has that name.
     fn relation_named(&self, text: NameRef<'_>) -> RelationLookup;
     /// Resolve a typed declaration without comparing its spelling.
-    fn typed_relation<R: RelationsItem>(&self) -> Relation
+    fn typed_relation<R>(&self) -> Relation
     where
+        R: RelationsItem,
         CatalogMembership: From<[R; 0]>;
     /// The relation a column belongs to.
     fn relation_of(&self, column: Column) -> Relation;
