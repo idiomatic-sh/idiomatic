@@ -13,6 +13,7 @@ from collections import Counter, defaultdict
 from contextlib import contextmanager
 from dataclasses import replace
 from functools import partial
+from hashlib import file_digest, sha256
 from pathlib import Path
 from uuid import uuid4
 
@@ -79,7 +80,67 @@ def read_clocks(operation, fixtures, output):
     return observations
 
 
-def common_captures(before, after, *, same_package=True):
+def verified_files(directory, files):
+    """Verify every pin and reject physical or logical aliases inside a capture."""
+    names, identities = set(), set()
+    directory = directory.resolve()
+    for item in files:
+        name = item["path"]
+        aliases = {name, item.get("literal_path", name)}
+        if names & aliases:
+            return False
+        names.update(aliases)
+        for alias in aliases:
+            path = Path(alias)
+            if path.is_absolute() or ".." in path.parts or path.as_posix() != alias:
+                return False
+        artifact = directory / name
+        if artifact.resolve() != artifact or not artifact.is_file():
+            return False
+        stat = artifact.stat()
+        identity = stat.st_dev, stat.st_ino
+        if identity in identities:
+            return False
+        identities.add(identity)
+        with artifact.open("rb") as stream:
+            if file_digest(stream, "sha256").hexdigest() != item["sha256"]:
+                return False
+    return True
+
+
+def added_answers(directories, name, before, after):
+    """Require unchanged manifests except additional, independently pinned answers."""
+    manifests = []
+    for directory, capture in zip(directories, (before, after), strict=True):
+        path = directory / "tests/fixtures" / name
+        if path.resolve() != directory.resolve() / "tests/fixtures" / name:
+            return False
+        data = path.read_bytes()
+        if sha256(data).hexdigest() != capture.digest:
+            raise ValueError(f"{path}: capture changed during inventory")
+        manifests.append(tomllib.loads(data.decode()))
+    old, new = manifests
+    original, current = old.pop("files"), new.pop("files")
+    # TOML booleans, integers and floats can compare equal in Python.
+    if len(current) <= len(original) or json.dumps(
+        old, sort_keys=True, default=repr
+    ) != json.dumps(new, sort_keys=True, default=repr):
+        return False
+    known = {item["path"] for item in original}
+    if [item for item in current if item["path"] in known] != original:
+        return False
+    for item in current:
+        if item["path"] not in known and (
+            item["roles"] != ["expected"] or set(item) != {"path", "roles", "sha256"}
+        ):
+            return False
+    return all(
+        verified_files((directory / "tests/fixtures" / name).parent, files)
+        for directory, files in zip(directories, (original, current), strict=True)
+    )
+
+
+def common_captures(before, after, *, same_package=True, directories=None):
     """Map baseline paths to candidate paths, preserving distinct workloads on moves."""
     matched = {
         name: name
@@ -111,6 +172,14 @@ def common_captures(before, after, *, same_package=True):
     for name in sorted(added - retired):
         print(f"NEW {name}")
     for name in sorted(retired & added):
+        if (
+            same_package
+            and directories
+            and added_answers(directories, name, before[name], after[name])
+        ):
+            print(f"ADDED expected artifacts {name}")
+            matched[name] = name
+            continue
         print(
             f"CHANGED {name}: {before[name].workload} -> {after[name].workload}; unpriced"
         )
@@ -438,12 +507,19 @@ def run(reference, candidate, target, package_name, selected):
             if (arm, name) not in built:
                 built[arm, name] = build_binary(root, metadata, ("--release",), env)
             binaries.append(built[arm, name])
+        directories = None
+        if old_dir.is_relative_to(roots[0]):
+            package_path = old_dir.relative_to(roots[0])
+            if new_dir == roots[1] / package_path:
+                directories = (old_dir, new_dir)
         for operation in sorted(old_cases.keys() & new_cases.keys()):
             old_fixtures = old_cases[operation]
             label = f"{pkg}/{operation}"
             fixtures = (old_fixtures, new_cases[operation])
             print(label, flush=True)
-            pairs = common_captures(*fixtures, same_package=old_owner == pkg)
+            pairs = common_captures(
+                *fixtures, same_package=old_owner == pkg, directories=directories
+            )
             scopes = matched_scopes(fixtures, pairs)
             names = {name for name, _ in scopes}
             for source in sorted(old_fixtures):
