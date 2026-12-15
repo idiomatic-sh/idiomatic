@@ -276,7 +276,7 @@ where
     pub slices: FxHashMap<FilePath, K>,
 }
 
-/// Owned per-file project population returned by `CrossFile::project_population` and lent to
+/// Owned per-file project population returned by `CrossFileServicePort::project_population` and lent to
 /// per-file scanning through `ProjectTables`.
 pub struct ProjectPopulation<F, I, Sym, P, D>
 where

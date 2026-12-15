@@ -151,7 +151,7 @@ impl<I: instrumentation::Instruments> FrontierPublisher<I> {
     }
 }
 /// Records at most one partial-free `Empty` witness per `(file, request)` when no frontier has
-/// yet been queued for `enabled.request`, so `CrossFile` can distinguish a completed empty scan
+/// yet been queued for `enabled.request`, so `CrossFileServicePort` can distinguish a completed empty scan
 /// from an aborted or never-visited file without materializing one slot per empty cut rule.
 pub(crate) fn maybe_push_empty_request_witness(
     enabled: &EnabledRule,

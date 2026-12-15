@@ -187,7 +187,6 @@ where
     Lend: FileLendServicePort<<E::Stores as StoreFactory>::Store, E::Instruments>,
 {
     type Instruments = E::Instruments;
-    type Locate = E::Locate;
     type Store = <E::Stores as StoreFactory>::Store;
     type Host = E::Host;
     type Project = E::Project;

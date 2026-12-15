@@ -11,8 +11,8 @@ use crate::scan_builder::{
 };
 use crate::screen_fixture::{available_offer, demo_fields, demo_kinds, screen_language};
 use crate::subject::{
-    AbsentWord, BindingPlace, ClosedPopulations, ClosedRule, CrossFile, CrossFileRequest,
-    CrossFileRun, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
+    AbsentWord, BindingPlace, ClosedPopulations, ClosedRule, CrossFileRequest, CrossFileRun,
+    CrossFileServicePort, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
     FileLanguage, FileRead, Handover, Handovers, JobRules, ProjectAuthority, ProjectInputs,
     ProjectNotes, ProjectRoot, RequestFile, RequestPlace, RowKeeping, ScanFile, ScanInputs,
     ScanLanguage, ScanLoad, ScanServicePort as _, ScanTarget, ScanWorkers as _, ScreenRequirements,
@@ -63,7 +63,7 @@ fn measure_cross_file<C>(
     retained: &mut ClosedPopulations<<C::Store as PackTables>::Packed>,
 ) -> u64
 where
-    C: CrossFile<Host = DemoHost>,
+    C: CrossFileServicePort<Host = DemoHost>,
     <C::Store as PackTables>::Packed: core::fmt::Debug,
 {
     let mut handover = svc.handover(
@@ -283,7 +283,7 @@ fn build_split_select_programs() -> Programs {
 }
 
 fn scan_rows_into_handover(
-    svc: &impl CrossFile<Store = Store, Instruments = Off>,
+    svc: &impl CrossFileServicePort<Store = Store, Instruments = Off>,
     programs: &Programs,
     path: SourcePath<'_>,
     bytes: &[u8],

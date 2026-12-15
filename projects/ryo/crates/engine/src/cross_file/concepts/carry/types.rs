@@ -27,7 +27,7 @@ use std::fmt;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct WordSlot(pub u64);
 
-/// Whether a worker handover's suffix has been finalized by `CrossFile::receive`.
+/// Whether a worker handover's suffix has been finalized by `CrossFileServicePort::receive`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FinalizeState {
     /// Still accepting file intakes.

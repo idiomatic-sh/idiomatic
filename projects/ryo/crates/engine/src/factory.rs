@@ -2,6 +2,10 @@
 
 use crate::ProbeServicePort;
 use crate::cross_file::interface::RuleBudgetServicePort;
+use crate::cross_file::{
+    interface::CrossFileServicePort,
+    service::{CrossFileEnv, CrossFileParts},
+};
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::interface::ScanServicePort;
 use crate::scan::service::ScanEnv;
@@ -39,6 +43,23 @@ struct SelectionService<T> {
 
 impl<T> SelectionServicePort for SelectionService<T> {
     type Inputs = T;
+    fn cross_file<E>(
+        self,
+    ) -> impl CrossFileServicePort<
+        Store = <E::Stores as StoreFactory>::Store,
+        Stores = E::Stores,
+        Host = E::Host,
+        Instruments = E::Instruments,
+        Dictionaries = E::Dictionaries,
+        Symbols = E::Symbols,
+        Projector = E::Projector,
+    >
+    where
+        E: CrossFileEnv,
+        T: Into<CrossFileParts<E>>,
+    {
+        crate::cross_file::factory::new(self.inputs.into())
+    }
     fn screening_pass<Sc, Sym, D, Tab, Lookup, Kit>(self) -> impl ScreeningPassServicePort<Kit>
     where
         Sc: ScreenServicePort,
@@ -55,7 +76,6 @@ impl<T> SelectionServicePort for SelectionService<T> {
         self,
     ) -> impl ScanServicePort<
         Instruments = E::Instruments,
-        Locate = E::Locate,
         Store = <E::Stores as StoreFactory>::Store,
         Host = E::Host,
         Project = E::Project,

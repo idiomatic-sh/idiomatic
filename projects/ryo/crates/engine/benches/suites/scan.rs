@@ -16,9 +16,9 @@ use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    AbsentWord, BindingLayout, BindingPlace, CrossFile, EnabledRule, FileAnswers, FileLanguage,
-    Handover, JobRules, RequestPlace, RowKeeping, RuleAnswer, ScanBinding, ScanEnv, ScanInputs,
-    ScanLanguage, ScanLoad, ScanParts, ScanServicePort, ScanTarget, ScreenRequirements,
+    AbsentWord, BindingLayout, BindingPlace, CrossFileServicePort, EnabledRule, FileAnswers,
+    FileLanguage, Handover, JobRules, RequestPlace, RowKeeping, RuleAnswer, ScanBinding, ScanEnv,
+    ScanInputs, ScanLanguage, ScanLoad, ScanParts, ScanServicePort, ScanTarget, ScreenRequirements,
     ScreeningPassInputs, SyntaxGate, WholeFileOpeners, WorkerState as _,
 };
 use ryo_language::{
@@ -419,7 +419,7 @@ pub(crate) fn carry_files_into_handovers<I, D, O, T, A, Prefix>(
     present: &str,
     raw: &[FixtureFile],
     programs: &Programs,
-    cross_file: &impl CrossFile<Store = BenchStore, Instruments = I>,
+    cross_file: &impl CrossFileServicePort<Store = BenchStore, Instruments = I>,
 ) -> Result<Vec<Handover<BenchStore>>, ReplayError>
 where
     T: TreesServicePort,

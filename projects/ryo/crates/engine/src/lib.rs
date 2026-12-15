@@ -25,8 +25,8 @@ pub use cross_file::concepts::spread::interface::CrossFileSpread;
 pub use cross_file::concepts::spread::service::SerialSpread;
 pub use cross_file::concepts::spread::types::{CrossFileJobs, JobAnswers};
 pub use cross_file::errors::CrossFileError;
-pub use cross_file::interface::CrossFile;
-pub use cross_file::service::{CrossFileEnv, CrossFileParts, CrossFileService};
+pub use cross_file::interface::CrossFileServicePort;
+pub use cross_file::service::{CrossFileEnv, CrossFileParts};
 pub use cross_file::types::{
     BudgetCheck, ClosedRule, CrossFileAnswer, CrossFileAnswers, CrossFileOutcome, CrossFilePartial,
     CrossFileRequest, CrossFileRun, Handovers, PartialPlace, ProjectAuthority, ProjectInputs,

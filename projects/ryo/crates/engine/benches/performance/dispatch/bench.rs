@@ -2,17 +2,14 @@
 
 use crate::corpus::Branch;
 use crate::corpus::check_ops;
-use crate::suites::cross_file::{CrossFileWorkers, cross_file_workers};
+use crate::suites::cross_file::{CrossFileSetup, cross_file_workers};
 use crate::suites::{cross_file, scan, screen};
 use instrumentation::Off;
-use ryo_engine::cross_file::interface::RuleBudgetServicePort;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
 };
 use ryo_symbols::intern::interface::InternServicePort as Words;
-use ryo_table::table::interface::TableServicePort;
 use ryo_tree::trees::interface::TreesServicePort;
 
 /// Reuse the batch's full semantic oracle, charging only the selected production dispatch.
@@ -26,12 +23,8 @@ macro_rules! single_dispatch {
     ($case:ident, cross_file::CrossFileReplay$(<$requests:literal>)?, $op:expr, $point:literal) => {
         single_dispatch!(@impl
             $case, cross_file::CrossFileReplay$(<$requests>)?, $op, $point,
-            <cross_file::CrossFileReplay$(<$requests>)? as ReplayCase<ComponentKit, CrossFileWorkers<ComponentKit,D,O,T,A,Prefix,B>>>::prepare,
-            CrossFileWorkers<ComponentKit,D,O,T,A,Prefix,B>, CrossFileWorkers<
-                ComponentKit, impl Words<Instruments = ComponentKit>,
-                impl Words<Instruments = Off>,impl TreesServicePort,impl TableServicePort+'static,impl PrefixServicePort,
-                impl RuleBudgetServicePort,
-            >, cross_file_workers,O:Words<Instruments=Off>,T:TreesServicePort,D:Words<Instruments=ComponentKit>,A:TableServicePort,Prefix:PrefixServicePort,B: RuleBudgetServicePort
+            <cross_file::CrossFileReplay$(<$requests>)? as ReplayCase<ComponentKit, Setup>>::prepare,
+Setup, impl CrossFileSetup<ComponentKit>+'static, cross_file_workers,Setup:CrossFileSetup<ComponentKit>
         );
     };
     ($case:ident, $batch:path, $point:literal) => {

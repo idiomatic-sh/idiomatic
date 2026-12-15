@@ -1,4 +1,4 @@
-//! Replay and synthetic growth workloads for [`ryo_engine::CrossFileService`].
+//! Replay and synthetic growth workloads for [`ryo_engine::CrossFileServicePort`].
 
 use super::scan::carry_files_into_handovers;
 use crate::corpus::{
@@ -14,10 +14,10 @@ use instrumentation::{Instruments, Off};
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFile as _, CrossFileAnswers,
-    CrossFileEnv, CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileService, FileBytes,
-    Handovers, MissingContribution, ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot,
-    RequestFile, RequestPlace, RowKeeping, RuleAnswer, ScanBinding, SerialSpread,
+    BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFileAnswers, CrossFileEnv,
+    CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileServicePort, FileBytes, Handovers,
+    MissingContribution, ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot, RequestFile,
+    RequestPlace, RowKeeping, RuleAnswer, ScanBinding, SerialSpread,
 };
 use ryo_engine::{
     BuildPopulation as _, PopulationFactory as _, PopulationParts, ProjectPopulationFactory,
@@ -343,7 +343,7 @@ where
 }
 
 /// Inputs for cross-file replay, with the policy selected before timing begins.
-pub(crate) struct CrossFileWorkers<I, D, O, T, A, Prefix, B> {
+struct CrossFileWorkers<I, D, O, T, A, Prefix, B> {
     /// Scan workers sharing the selected recorder.
     workers: Workers<I, D, O, T, A, Prefix>,
     /// Coordinator policy supplied before replay.
@@ -351,7 +351,7 @@ pub(crate) struct CrossFileWorkers<I, D, O, T, A, Prefix, B> {
 }
 
 /// Select the unbounded budget using the coordinator's recorder.
-pub(crate) fn cross_file_workers<I>(
+fn selected_workers<I>(
     kit: I,
 ) -> CrossFileWorkers<
     I,
@@ -379,12 +379,12 @@ pub(crate) struct CrossFilePrepared<
     T: TreesServicePort,
     A: TableServicePort + 'static,
     Prefix: PrefixServicePort + 'static,
-    B: RuleBudgetServicePort,
+    S,
 > where
     I: Instruments + Clone,
 {
     /// Coordinator receiving both workers.
-    service: CrossFileService<BenchCrossFileEnv<I, D, O, T, Prefix, B>>,
+    service: S,
     /// Compiled project rules shared by workers and coordinator.
     programs: Programs,
     /// Corpus word used to construct each scan.
@@ -403,7 +403,20 @@ fn build_cross_file_state<I, D, O, T, A, Prefix, B>(
     files: Vec<FixtureFile>,
     memberships: Vec<(u32, u32)>,
     CrossFileWorkers { workers, budget }: CrossFileWorkers<I, D, O, T, A, Prefix, B>,
-) -> CrossFilePrepared<I, D, O, T, A, Prefix, B>
+) -> CrossFilePrepared<
+    I,
+    D,
+    O,
+    T,
+    A,
+    Prefix,
+    impl CrossFileServicePort<
+        Store = BenchStore,
+        Stores = BenchStores,
+        Host = EmptyHost,
+        Instruments = I,
+    > + use<I, D, O, T, A, Prefix, B>,
+>
 where
     Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort,
@@ -426,28 +439,30 @@ where
         .iter()
         .map(|file| FilePath::from(file.path.clone()))
         .collect();
-    let svc = CrossFileService::new(CrossFileParts {
-        populations: ProjectPopulationFactory::default(),
-        dictionaries: dictionaries.clone(),
-        trees: trees.clone(),
-        language: BenchLanguagePort(memberships, PhantomData),
-        stores: Store::default(),
-        catalog: CatalogService,
-        description: DescriptionService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        symbols: SymbolTableService,
-        run: build_run_service(unmeasured.clone(), prefix),
-        locate: trees.locate(),
-        spread: SerialSpread::new(kit.clone()),
-        budget,
-        missing: BenchMissing,
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(kit.clone()),
-            ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
-            kit.clone(),
-        ),
-        instruments: kit.clone(),
-    });
+    let svc =
+        ryo_engine::factory::new(CrossFileParts::<BenchCrossFileEnv<I, D, O, T, Prefix, B>> {
+            populations: ProjectPopulationFactory::default(),
+            dictionaries: dictionaries.clone(),
+            trees: trees.clone(),
+            language: BenchLanguagePort(memberships, PhantomData),
+            stores: Store::default(),
+            catalog: CatalogService,
+            description: DescriptionService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            symbols: SymbolTableService,
+            run: build_run_service(unmeasured.clone(), prefix),
+            locate: trees.locate(),
+            spread: SerialSpread::new(kit.clone()),
+            budget,
+            missing: BenchMissing,
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(kit.clone()),
+                ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
+                kit.clone(),
+            ),
+            instruments: kit.clone(),
+        })
+        .cross_file();
     CrossFilePrepared {
         service: svc,
         programs,
@@ -459,12 +474,17 @@ where
 }
 
 /// Populate the project, scan the files, receive both workers and evaluate the requests.
-fn run_cross_file_pass<I, D, O, T, A, Prefix, B, const REQUESTS: usize>(
-    state: &CrossFilePrepared<I, D, O, T, A, Prefix, B>,
+fn run_cross_file_pass<I, D, O, T, A, Prefix, S, const REQUESTS: usize>(
+    state: &CrossFilePrepared<I, D, O, T, A, Prefix, S>,
 ) -> Result<CrossFileObserved, ReplayError>
 where
     Prefix: PrefixServicePort + 'static,
-    B: RuleBudgetServicePort,
+    S: CrossFileServicePort<
+            Store = BenchStore,
+            Stores = BenchStores,
+            Host = EmptyHost,
+            Instruments = I,
+        >,
     T: TreesServicePort,
     A: TableServicePort + 'static,
     D: Words<Instruments = I>,
@@ -569,40 +589,67 @@ where
     ))
 }
 
-/// Replay `CrossFileService` (`project_population`, `receive`, `cross_file`) across the four corpora.
-pub(crate) struct CrossFileReplay<const REQUESTS: usize = 2>;
-impl<
-    I,
+/// Bind an opaque coordinator to the replay's worker types before timing.
+pub(crate) trait CrossFileSetup<I> {
+    /// Decoded corpus state shared with the verification pass.
+    type Prepared;
+    /// Prepare the selected coordinator and check the expected population reach.
+    fn prepare(self, fixture: crate::corpus::EngineFixture) -> Result<Self::Prepared, ReplayError>;
+    /// Run one recorded coordinator pass with the selected request count.
+    fn run<const REQUESTS: usize>(state: &Self::Prepared)
+    -> Result<CrossFileObserved, ReplayError>;
+}
+
+impl<F, I, D, O, T, A, Prefix, S> CrossFileSetup<I> for F
+where
+    F: FnOnce(
+        crate::corpus::EngineFixture,
+    ) -> Result<CrossFilePrepared<I, D, O, T, A, Prefix, S>, ReplayError>,
+    I: Instruments,
+    D: Words<Instruments = I>,
+    O: Words<Instruments = Off>,
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
+    Prefix: PrefixServicePort + 'static,
+    S: CrossFileServicePort<
+            Store = BenchStore,
+            Stores = BenchStores,
+            Host = EmptyHost,
+            Instruments = I,
+        >,
+{
+    type Prepared = CrossFilePrepared<I, D, O, T, A, Prefix, S>;
+    fn prepare(self, fixture: crate::corpus::EngineFixture) -> Result<Self::Prepared, ReplayError> {
+        self(fixture)
+    }
+    fn run<const REQUESTS: usize>(
+        state: &Self::Prepared,
+    ) -> Result<CrossFileObserved, ReplayError> {
+        run_cross_file_pass::<_, _, _, _, _, _, _, REQUESTS>(state)
+    }
+}
+
+/// Bind the budget and workers to the same recorder.
+pub(crate) fn cross_file_workers<I>(kit: I) -> impl CrossFileSetup<I> + 'static
+where
+    I: Instruments,
+{
+    bind_workers(selected_workers(kit))
+}
+/// Pair the decoded fixture with the selected coordinator and verify project reach.
+fn bind_workers<I, D, O, T, A, Prefix, B>(
+    kit: CrossFileWorkers<I, D, O, T, A, Prefix, B>,
+) -> impl CrossFileSetup<I> + 'static
+where
+    I: Instruments,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
     T: TreesServicePort,
     A: TableServicePort + 'static,
     Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
-    const REQUESTS: usize,
-> ReplayCase<I, CrossFileWorkers<I, D, O, T, A, Prefix, B>> for CrossFileReplay<REQUESTS>
-where
-    I: Instruments + Clone,
 {
-    const OPERATION: OperationId = OperationId::new("engine.cross_file.receive_and_evaluate");
-    type Prepared = CrossFilePrepared<I, D, O, T, A, Prefix, B>;
-    type Expected = ProjectionAnswers<[u64; 5], 4>;
-    type Output<'a>
-        = Result<CrossFileObserved, ReplayError>
-    where
-        Self::Prepared: 'a;
-    fn prepare(
-        capture: &Capture,
-        kit: CrossFileWorkers<I, D, O, T, A, Prefix, B>,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = decode_capture(capture)?;
-        check_ops(
-            capture,
-            <Self as ReplayCase<I, CrossFileWorkers<I, D, O, T, A, Prefix, B>>>::OPERATION,
-            2,
-        )?;
-        let exp = fixture.expected;
-        let rows = joined_rows(&fixture)?;
+    move |fixture: crate::corpus::EngineFixture| {
         let prepared = build_cross_file_state(
             &fixture.present_word,
             fixture.files,
@@ -614,8 +661,36 @@ where
             &prepared.programs,
             &prepared.inventory,
             fixture.memberships,
-            exp[15],
+            fixture.expected[15],
         )?;
+
+        Ok(prepared)
+    }
+}
+
+/// Replay `CrossFileServicePort` (`project_population`, `receive`, `cross_file`) across the four corpora.
+pub(crate) struct CrossFileReplay<const REQUESTS: usize = 2>;
+impl<I, Setup, const REQUESTS: usize> ReplayCase<I, Setup> for CrossFileReplay<REQUESTS>
+where
+    I: Instruments,
+    Setup: CrossFileSetup<I>,
+{
+    const OPERATION: OperationId = OperationId::new("engine.cross_file.receive_and_evaluate");
+    type Prepared = Setup::Prepared;
+    type Expected = ProjectionAnswers<[u64; 5], 4>;
+    type Output<'a>
+        = Result<CrossFileObserved, ReplayError>
+    where
+        Self::Prepared: 'a;
+    fn prepare(
+        capture: &Capture,
+        kit: Setup,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let fixture = decode_capture(capture)?;
+        check_ops(capture, <Self as ReplayCase<I, Setup>>::OPERATION, 2)?;
+        let exp = fixture.expected;
+        let rows = joined_rows(&fixture)?;
+        let prepared = kit.prepare(fixture)?;
         Ok(Preparation {
             prepared,
             expected: ProjectionAnswers {
@@ -635,7 +710,7 @@ where
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        run_cross_file_pass::<_, _, _, _, _, _, _, REQUESTS>(state)
+        Setup::run::<REQUESTS>(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -668,7 +743,7 @@ pub(crate) fn receive_and_evaluate(bencher: Bencher<'_, '_>, count: u32) {
         .map(|idx| synthetic_file(idx, "target"))
         .collect();
     let memberships: Vec<(u32, u32)> = (0_u32..count).map(|idx| (0_u32, idx)).collect();
-    let state = build_cross_file_state("target", files, memberships, cross_file_workers(Off));
+    let state = build_cross_file_state("target", files, memberships, selected_workers(Off));
     bencher.bench_local(|| {
         let result = run_cross_file_pass::<_, _, _, _, _, _, _, 2>(&state);
         assert!(

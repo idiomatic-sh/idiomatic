@@ -209,7 +209,7 @@ impl From<ShardCount> for u32 {
     }
 }
 
-/// Every worker's finalized hand-over handed once to `CrossFile::cross_file`.
+/// Every worker's finalized hand-over handed once to `CrossFileServicePort::cross_file`.
 pub struct Handovers<S>(pub Vec<Handover<S>>)
 where
     S: Tables;
@@ -248,7 +248,7 @@ pub enum ProjectRoot {
 pub enum ProjectReach {
     /// Each file's visit reads its slice via `ProjectTables`.
     PerFile,
-    /// The rule reads the project only in `CrossFile::cross_file`.
+    /// The rule reads the project only in `CrossFileServicePort::cross_file`.
     WholeProject,
 }
 
@@ -457,7 +457,7 @@ pub struct RequestUnread {
     pub files: Box<[Refused]>,
 }
 
-/// Complete output of `CrossFile::cross_file` for one call.
+/// Complete output of `CrossFileServicePort::cross_file` for one call.
 pub struct CrossFileAnswers<S>
 where
     S: Tables,

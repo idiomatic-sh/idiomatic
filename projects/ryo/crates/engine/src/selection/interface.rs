@@ -21,6 +21,10 @@
 
 use crate::ProbeServicePort;
 use crate::cross_file::interface::RuleBudgetServicePort;
+use crate::cross_file::{
+    interface::CrossFileServicePort,
+    service::{CrossFileEnv, CrossFileParts},
+};
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::interface::ScanServicePort;
 use crate::scan::service::ScanEnv;
@@ -46,6 +50,21 @@ use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 pub trait SelectionServicePort {
     /// Dependencies supplied to the constructor.
     type Inputs;
+    /// Bind a coordinator to the selected worker graph and project population policy.
+    fn cross_file<E>(
+        self,
+    ) -> impl CrossFileServicePort<
+        Store = <E::Stores as StoreFactory>::Store,
+        Stores = E::Stores,
+        Host = E::Host,
+        Instruments = E::Instruments,
+        Dictionaries = E::Dictionaries,
+        Symbols = E::Symbols,
+        Projector = E::Projector,
+    >
+    where
+        E: CrossFileEnv,
+        Self::Inputs: Into<CrossFileParts<E>>;
     /// Assemble the per-file pass with the supplied screening and lookup policies.
     fn screening_pass<Sc, Sym, D, Tab, Lookup, Kit>(self) -> impl ScreeningPassServicePort<Kit>
     where
@@ -62,7 +81,6 @@ pub trait SelectionServicePort {
         self,
     ) -> impl ScanServicePort<
         Instruments = E::Instruments,
-        Locate = E::Locate,
         Store = <E::Stores as StoreFactory>::Store,
         Host = E::Host,
         Project = E::Project,

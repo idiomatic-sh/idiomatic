@@ -2,8 +2,9 @@
 
 use crate::fake_store::Store;
 use crate::scan_builder::DemoHost;
+use crate::subject::selection::interface::SelectionServicePort as _;
 use crate::subject::{
-    CrossFileEnv, CrossFileParts, CrossFileService, CrossFileSpread, MissingContribution,
+    CrossFileEnv, CrossFileParts, CrossFileServicePort, CrossFileSpread, MissingContribution,
 };
 use instrumentation::{Instruments, Off};
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
@@ -254,16 +255,11 @@ pub(crate) fn cross_file_service<Sp, B, I>(
     spread: Sp,
     budget: B,
     instruments: I,
-) -> CrossFileService<
-    DemoCrossFileEnv<
-        impl PrefixServicePort,
-        Sp,
-        B,
-        I,
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-        impl TreesServicePort,
-    >,
+) -> impl CrossFileServicePort<
+    Store = ProjectStore,
+    Stores = ProjectStores,
+    Host = DemoHost,
+    Instruments = I,
 >
 where
     Sp: CrossFileSpread<ProjectStore>,
@@ -272,7 +268,7 @@ where
 {
     let trees = crate::fake_store::trees(instruments.clone());
     let prefix = ryo_operators::factory::new(instruments.clone(), trees.lookup().clone()).prefix();
-    CrossFileService::new(CrossFileParts {
+    crate::subject::factory::new(CrossFileParts::<DemoCrossFileEnv<_, Sp, B, I, _, _, _>> {
         populations: ryo_engine::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(instruments.clone()),
         locate: trees.locate(),
@@ -304,4 +300,5 @@ where
         ),
         instruments,
     })
+    .cross_file()
 }

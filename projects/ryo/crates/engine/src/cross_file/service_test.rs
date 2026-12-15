@@ -8,9 +8,9 @@ use super::concepts::spread::interface::CrossFileSpread;
 use super::concepts::spread::service::SerialSpread;
 use super::concepts::spread::types::{CrossFileJobs, JobAnswers};
 use super::errors::CrossFileError;
-use super::interface::CrossFile as _;
+use super::interface::CrossFileServicePort;
 use super::interface::RuleBudgetServicePort;
-use super::service::{CrossFileEnv, CrossFileParts, CrossFileService};
+use super::service::{CrossFileEnv, CrossFileParts};
 use super::types::{
     BudgetCheck, ClosedRule, CrossFileRequest, CrossFileRun, Handovers, ProjectAuthority,
     ProjectInputs, ProjectReach, ProjectRoot, RequestFile, ShardCount, ShardOrdinal,
@@ -308,21 +308,13 @@ fn make_service<Sp, B>(
     spread: Sp,
     budget: B,
     populations: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-) -> CrossFileService<
-    TestEnv<
-        impl PrefixServicePort,
-        Sp,
-        B,
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-        impl ryo_tree::trees::interface::TreesServicePort,
-    >,
->
+) -> impl CrossFileServicePort<Store = TestStore, Stores = TestStores, Host = TestHost, Instruments = Off>
 where
     Sp: CrossFileSpread<TestStore>,
     B: RuleBudgetServicePort,
 {
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    CrossFileService::new(CrossFileParts {
+    super::factory::new(CrossFileParts::<TestEnv<_, Sp, B, _, _>> {
         populations: crate::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(Off),
         trees: trees.clone(),
@@ -422,7 +414,7 @@ fn make_programs(rule_count: u32) -> Programs {
 }
 
 fn handover_with_empty_frontier(
-    svc: &impl super::interface::CrossFile<Store = TestStore, Instruments = Off>,
+    svc: &impl CrossFileServicePort<Store = TestStore, Instruments = Off>,
 ) -> Handover<TestStore> {
     let mut handover = Handover::<TestStore>::new(
         &FrozenDictionary::default(),
@@ -716,19 +708,17 @@ fn make_programs_with_bases(base_names: &[&str]) -> Programs {
 fn make_counting_service(
     refuse_relation: Option<ryo_relations::catalog::types::Relation>,
 ) -> (
-    CrossFileService<
-        CountingEnv<
-            impl PrefixServicePort,
-            impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-            impl ryo_tree::trees::interface::TreesServicePort,
-            impl RuleBudgetServicePort,
-        >,
+    impl CrossFileServicePort<
+        Store = TestStore,
+        Stores = TestStores,
+        Host = TestHost,
+        Instruments = Off,
     >,
     std::sync::Arc<std::sync::atomic::AtomicUsize>,
 ) {
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0_usize));
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    let svc = CrossFileService::<CountingEnv<_, _, _, _>>::new(CrossFileParts {
+    let svc = super::factory::new(CrossFileParts::<CountingEnv<_, _, _, _>> {
         populations: crate::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(Off),
         trees: trees.clone(),

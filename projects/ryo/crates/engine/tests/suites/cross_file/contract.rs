@@ -9,8 +9,8 @@ use crate::recorder::PointLog;
 use crate::rule_builder::{build_mixed_programs, project_cols, split_planned_rule};
 use crate::scan_builder::{DemoHost, assert_rows, make_scan_binding};
 use crate::subject::{
-    AnswerWord, BindingPlace, ClosedPopulations, ClosedRule, CrossFile as _, CrossFileAnswers,
-    CrossFileError, CrossFileRequest, CrossFileRun, FileBytes, FileRefusal, Handovers,
+    AnswerWord, BindingPlace, ClosedPopulations, ClosedRule, CrossFileAnswers, CrossFileError,
+    CrossFileRequest, CrossFileRun, CrossFileServicePort as _, FileBytes, FileRefusal, Handovers,
     ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot, RequestFile, RequestPlace,
     RowKeeping, RuleAnswer, SerialSpread,
 };
@@ -439,7 +439,7 @@ fn run_single_project_request<C>(
     bindings: &[crate::subject::ScanBinding],
     retained: &mut ClosedPopulations<<C::Store as PackTables>::Packed>,
 ) where
-    C: crate::subject::CrossFile<Host = DemoHost>,
+    C: crate::subject::CrossFileServicePort<Host = DemoHost>,
     <C::Store as PackTables>::Packed: core::fmt::Debug,
 {
     let reqs = [CrossFileRequest {

@@ -97,7 +97,7 @@ where
     I: Instruments,
 {
     /// Builds a serial spread service instrumented with `kit`.
-    #[must_use = "Pass SerialSpread into CrossFileService::new for single-threaded execution."]
+    #[must_use = "Select SerialSpread in CrossFileParts for single-threaded execution."]
     pub const fn new(kit: I) -> Self {
         Self { instruments: kit }
     }

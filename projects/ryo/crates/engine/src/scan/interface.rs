@@ -13,7 +13,6 @@ use ryo_table::{
     table::errors::TableError, tables::types::WorkerShare,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-use ryo_tree::locate::interface::LocateServicePort as Locate;
 
 /// Scans one file version so a request's rules run over each file once and hand answers up once.
 pub trait ScanServicePort: ScanWorkers + Send + Sync {
@@ -34,8 +33,6 @@ pub trait ScanServicePort: ScanWorkers + Send + Sync {
 pub trait ScanWorkers {
     /// Instruments retained on dictionaries and trees throughout the scan.
     type Instruments: Instruments;
-    /// Concrete mutable placement cache retained on each worker.
-    type Locate: Locate + Clone + Send + Sync;
     /// Worker table store fixed by the injected factory.
     type Store: Tables;
     /// Host table provider fixed by the composing edge.

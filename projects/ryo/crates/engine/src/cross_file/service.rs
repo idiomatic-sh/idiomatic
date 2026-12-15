@@ -24,7 +24,7 @@ use super::concepts::source_read::interface::CrossFileSource;
 use super::concepts::spread::interface::CrossFileSpread;
 use super::concepts::spread::types::CrossFileJobs;
 use super::errors::CrossFileError;
-use super::interface::CrossFile;
+use super::interface::CrossFileServicePort;
 use super::interface::RuleBudgetServicePort;
 use super::types::{
     CrossFileAnswers, CrossFileCount, CrossFilePoint, CrossFileRun, Handovers, ProjectAuthority,
@@ -187,8 +187,8 @@ type EnvEvaluateService<E> = EvaluateService<
     <E as CrossFileEnv>::Dictionaries,
 >;
 
-/// Concrete [`CrossFile`] service owning its constructed sub-services and collaborators.
-pub struct CrossFileService<E>
+/// Concrete [`CrossFileServicePort`] service owning its constructed sub-services and collaborators.
+pub(super) struct CrossFileService<E>
 where
     E: CrossFileEnv,
 {
@@ -378,8 +378,8 @@ where
     E: CrossFileEnv,
 {
     /// Receives every cross-file collaborator at composition time through [`CrossFileParts`].
-    #[must_use = "Constructing CrossFileService has no effect unless CrossFile methods are called."]
-    pub fn new(parts: CrossFileParts<E>) -> Self {
+    #[must_use = "Constructing CrossFileService has no effect unless CrossFileServicePort methods are called."]
+    pub(super) fn new(parts: CrossFileParts<E>) -> Self {
         let language = Arc::new(parts.language);
         let stores = Arc::new(parts.stores);
         let catalog = Arc::new(parts.catalog);
@@ -656,7 +656,7 @@ where
     }
 }
 
-impl<E> CrossFile for CrossFileService<E>
+impl<E> CrossFileServicePort for CrossFileService<E>
 where
     E: CrossFileEnv,
 {

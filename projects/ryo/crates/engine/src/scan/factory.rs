@@ -9,7 +9,6 @@ pub(crate) fn new<E, Pass>(
     parts: ScanParts<E, Pass>,
 ) -> impl ScanServicePort<
     Instruments = E::Instruments,
-    Locate = E::Locate,
     Store = <E::Stores as StoreFactory>::Store,
     Host = E::Host,
     Project = E::Project,

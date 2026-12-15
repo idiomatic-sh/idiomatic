@@ -99,7 +99,7 @@ where
     K: Send + Sync + 'static,
 {
     /// Starts an empty retained collection set.
-    #[must_use = "Pass ClosedPopulations to CrossFile::cross_file to retain validated closed reads across calls."]
+    #[must_use = "Pass ClosedPopulations to CrossFileServicePort::cross_file to retain validated closed reads across calls."]
     pub fn new() -> Self {
         Self {
             entries: Vec::new(),

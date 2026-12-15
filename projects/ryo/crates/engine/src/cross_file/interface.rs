@@ -1,4 +1,4 @@
-//! Primary cross-file evaluation contract (`CrossFile`).
+//! Primary cross-file evaluation contract (`CrossFileServicePort`).
 
 use super::concepts::carry::types::Handover;
 use super::concepts::population::types::{ClosedPopulations, ProjectPopulation};
@@ -17,16 +17,16 @@ use ryo_table::{
 
 /// Per-file population bound to the services selected for one cross-file coordinator.
 type PopulationFor<C> = ProjectPopulation<
-    <C as CrossFile>::Stores,
-    <C as CrossFile>::Instruments,
-    <C as CrossFile>::Symbols,
-    <C as CrossFile>::Projector,
-    <C as CrossFile>::Dictionaries,
+    <C as CrossFileServicePort>::Stores,
+    <C as CrossFileServicePort>::Instruments,
+    <C as CrossFileServicePort>::Symbols,
+    <C as CrossFileServicePort>::Projector,
+    <C as CrossFileServicePort>::Dictionaries,
 >;
 
 /// Owns the cross-file phase of a call: pre-scan per-file project population, shard handover
 /// suffix finalization, and coordinator cross-file evaluation.
-pub trait CrossFile: Send + Sync {
+pub trait CrossFileServicePort: Send + Sync {
     /// Worker table store fixed by the injected factory.
     type Store: Tables;
     /// Shared factory for borrowing packed populations on any worker.
