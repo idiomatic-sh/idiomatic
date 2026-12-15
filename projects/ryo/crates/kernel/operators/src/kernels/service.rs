@@ -48,7 +48,7 @@ use crate::kernels::concepts::subgraph::schema::{PartitionEntry, SlotAvailabilit
 use crate::kernels::concepts::subgraph::service as subgraph;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::schema::SelectScratch;
-use crate::kernels::types::{Evaluation, KernelRun, Replacements, Swapped};
+use crate::kernels::types::{Evaluation, KernelRun};
 use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::interface::{
@@ -199,20 +199,6 @@ impl<
     }
 }
 
-impl<C, I, Words, Ops, Fns> KernelsService<C, I, Words, Ops, Fns> {
-    /// Replace precisely one operator's preparation and execution.
-    pub fn with<X>(self, name: OperatorName, replacement: X) -> Swapped<Self, X>
-    where
-        X: KernelPrepareServicePort,
-    {
-        Swapped::from(Replacements {
-            primary: self,
-            name,
-            replacement,
-        })
-    }
-}
-
 impl<
     Store: Tables,
     C: CompareServicePort + Clone + Send + Sync,
@@ -234,22 +220,6 @@ impl<
     {
         self.execution(run.as_mut()).execute(step)
     }
-}
-
-/// Chain a second replacement without erasing the nested types.
-pub fn with<K, X, Y>(
-    primary: Swapped<K, X>,
-    name: OperatorName,
-    replacement: Y,
-) -> Swapped<Swapped<K, X>, Y>
-where
-    Y: KernelPrepareServicePort,
-{
-    Swapped::from(Replacements {
-        primary,
-        name,
-        replacement,
-    })
 }
 
 impl<C, I, Ops, Fns, Words: InternServicePort> BindingWordsServicePort

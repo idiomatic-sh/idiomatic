@@ -166,7 +166,7 @@ fn open_probed_work(
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let tree = crate::builder::empty_tree();
     Work {
-        driver: crate::run::factory::new::<Store, _, _, _>(
+        driver: crate::run::factory::new::<Store, Store, _, _, _>(
             kernels,
             StopsService::new(
                 FunctionItems::all(),

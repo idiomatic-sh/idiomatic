@@ -1,6 +1,5 @@
 //! Prepared ordinals and the live loans for evaluating one operator.
 pub use crate::kernels::concepts::recipe::types::PreparedStep;
-use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::{FileBuffers, NodeTable, TableHandle};
 use crate::steps::types::PlanNodeId;
@@ -59,32 +58,5 @@ impl<'r, D, S: Tables, P, R> AsRef<Evaluation<'r, D, S, P, R>> for KernelRun<'r,
 impl<'r, D, S: Tables, P, R> AsMut<Evaluation<'r, D, S, P, R>> for KernelRun<'r, D, S, P, R> {
     fn as_mut(&mut self) -> &mut Evaluation<'r, D, S, P, R> {
         &mut self.0
-    }
-}
-
-/// Replace exactly one operation, dispatching every other call to the primary kernel set.
-#[derive(Clone, Debug)]
-pub struct Swapped<K, X>(Replacements<K, X>);
-
-/// Kernel selection held by the composition service.
-#[derive(Clone, Debug)]
-pub(super) struct Replacements<K, X> {
-    /// Kernel driver for all other operator names.
-    pub primary: K,
-    /// Operator identity associated with this binding or replacement.
-    pub name: OperatorName,
-    /// Kernel driver for the selected operator name.
-    pub replacement: X,
-}
-
-impl<K, X> From<Replacements<K, X>> for Swapped<K, X> {
-    fn from(value: Replacements<K, X>) -> Self {
-        Self(value)
-    }
-}
-
-impl<K, X> AsRef<Replacements<K, X>> for Swapped<K, X> {
-    fn as_ref(&self) -> &Replacements<K, X> {
-        &self.0
     }
 }

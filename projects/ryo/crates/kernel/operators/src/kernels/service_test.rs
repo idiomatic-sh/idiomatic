@@ -142,7 +142,11 @@ fn swapped_shape_routes_only_the_selected_operator() {
     ));
     let normal_union = primary.shape_of(&union, &[]);
     assert!(!matches!(normal_union, Err(OperatorFault::WrongBinding)));
-    let swapped = primary.with(OperatorName::Project, RefusingProject);
+    let swapped = crate::kernel_prepare::factory::new::<Store, _, _>(
+        primary,
+        OperatorName::Project,
+        RefusingProject,
+    );
     assert!(matches!(
         swapped.shape_of(&project, &[]),
         Err(OperatorFault::WrongBinding)
@@ -179,9 +183,12 @@ fn swapped_kernel_answers_its_operator() {
             },
         )
     });
-    let swapped = test_worker::kernels(ryo_symbols::factory::new(Off), Off)
-        .with(OperatorName::Project, RefusingProject);
-    let swapped = crate::kernels::service::with(
+    let swapped = crate::kernel_prepare::factory::new::<Store, _, _>(
+        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        OperatorName::Project,
+        RefusingProject,
+    );
+    let swapped = crate::kernel_prepare::factory::new::<Store, _, _>(
         swapped,
         OperatorName::Rows,
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
@@ -194,7 +201,7 @@ fn swapped_kernel_answers_its_operator() {
     )
     .prepare(&logical, &[], work.context.symbols())
     .unwrap();
-    let driver = crate::run::factory::new::<Store, _, _, _>(
+    let driver = crate::run::factory::new::<Store, Store, _, _, _>(
         swapped,
         StopsService::new(
             FunctionItems::all(),

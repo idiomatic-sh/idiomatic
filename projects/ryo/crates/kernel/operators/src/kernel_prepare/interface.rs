@@ -1,5 +1,5 @@
 //! Compile immutable kernel recipes using the supplied dictionary.
-use crate::kernels::concepts::recipe::types::PreparedStep;
+use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::collections::operators::interface::OperatorShape;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;

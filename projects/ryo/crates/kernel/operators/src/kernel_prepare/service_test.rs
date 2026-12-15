@@ -1,0 +1,70 @@
+//! Preparation and execution must select the same worker.
+use crate::kernels::interface::KernelsServicePort;
+use crate::kernels::types::{Evaluation, KernelRun};
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorName;
+use crate::run::types::NodeTable;
+use crate::test_tables::Store;
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use std::cell::OnceCell;
+
+#[test]
+fn replacement_handles_both_binding_and_dispatch() {
+    let primary = Recorder::default();
+    let selected = Recorder::default();
+    let first = crate::test_worker::kernels(ryo_symbols::factory::new(Off), primary.clone());
+    let second = crate::test_worker::kernels(ryo_symbols::factory::new(Off), selected.clone());
+    check(&super::factory::new::<Store, _, _>(
+        first,
+        OperatorName::Project,
+        second,
+    ));
+    assert!(primary.snapshot().expect("idle worker").threads.is_empty());
+    let snapshot = selected.snapshot().expect("all operations finished");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["operators.prepare.project"].calls, 2);
+    assert_eq!(points["ryo_operators::kernels::service::kernel"].calls, 1);
+}
+
+fn check(service: &impl KernelsServicePort<Store>) {
+    let mut work =
+        crate::test_operations::workload(OperatorName::Project, 1, Off).expect("project");
+    let shape = &crate::prepare::service::bound_node(&work.plan, work.node).source_shapes[0];
+    assert!(matches!(
+        service.prepare(
+            &work.plan,
+            work.node,
+            &[],
+            &[],
+            &mut work.context.dictionary
+        ),
+        Err(OperatorFault::MissingInput)
+    ));
+    let step = service
+        .prepare(
+            &work.plan,
+            work.node,
+            &[shape],
+            &[],
+            &mut work.context.dictionary,
+        )
+        .expect("bound projection");
+    assert_eq!(step.as_ref().name, OperatorName::Project);
+    let slots = [const { OnceCell::new() }; 2];
+    let mut run = KernelRun::from(Evaluation {
+        driver: &work.driver,
+        program: &work.plan,
+        node: u32::MAX.into(),
+        buffers: &mut work.worker,
+        inputs: &mut work.input,
+        resources: &mut work.context,
+        excluded: None,
+        frame_slots: &slots,
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    });
+    assert_eq!(service.kernel(&step, &mut run), Err(OperatorFault::NotRun));
+    assert!(matches!(run.as_ref().output, NodeTable::Absent));
+}

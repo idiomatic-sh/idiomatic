@@ -1,5 +1,4 @@
-//! Operator catalog identity lookup, item binding, regex compilation, and `Swapped` routing.
-use crate::compare::collections::functions::interface::ScalarFamily;
+//! Operator catalog identity lookup, item binding, regex compilation.
 use crate::compare::concepts::binding::interface::BindingServicePort as _;
 use crate::compare::concepts::binding::schema::{BoundColumns, SelectBindStep, SelectBinder};
 use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort as _;
@@ -11,11 +10,10 @@ use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep};
 use crate::kernels::concepts::select::interface::SelectServicePort as _;
 use crate::kernels::concepts::select::service as select_kernel;
-use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::service::KernelsService;
-use crate::kernels::types::{KernelRun, Swapped};
+use crate::kernels::types::KernelRun;
 use crate::operator_catalog::collections::operators::interface::{
-    OperatorBindings, OperatorRecipeServicePort as _, OperatorShape,
+    OperatorBindings, OperatorRecipeServicePort as _,
 };
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
@@ -23,8 +21,6 @@ use crate::operator_catalog::service as operator_catalog;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::service as prepare;
 use crate::prepare::types::PreparedProgram;
-use crate::run::concepts::resources::interface::Resources;
-use crate::run::interface::{PlanInputs, RunServicePort};
 use crate::run::types::OperatorsPoint;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
@@ -187,64 +183,6 @@ fn store_cached_globs(
         let _prior = guard
             .multi_globs
             .insert(GlobPatternList(Box::from(patterns)), globs.clone());
-    }
-}
-
-impl<K: KernelPrepareServicePort, X: KernelPrepareServicePort> OperatorShape<Call>
-    for Swapped<K, X>
-{
-    fn shape_of(&self, call: &Call, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
-        if operator_catalog::identity(call) == self.as_ref().name {
-            self.as_ref().replacement.shape_of(call, inputs)
-        } else {
-            self.as_ref().primary.shape_of(call, inputs)
-        }
-    }
-}
-impl<K: ScalarFamily, X: ScalarFamily<Selection = K::Selection>> ScalarFamily for Swapped<K, X> {
-    type Selection = K::Selection;
-}
-impl<K: KernelPrepareServicePort, X: KernelPrepareServicePort> KernelPrepareServicePort
-    for Swapped<K, X>
-{
-    fn prepare(
-        &self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        inputs: &[&Shape],
-        kind_words: &[CellWord],
-        symbols: &mut Dictionary,
-    ) -> Result<PreparedStep, OperatorFault> {
-        if operator_catalog::identity(prepare::call(program, node)) == self.as_ref().name {
-            self.as_ref()
-                .replacement
-                .prepare(program, node, inputs, kind_words, symbols)
-        } else {
-            self.as_ref()
-                .primary
-                .prepare(program, node, inputs, kind_words, symbols)
-        }
-    }
-}
-
-impl<Store: Tables, K: KernelsServicePort<Store>, X: KernelsServicePort<Store>>
-    KernelsServicePort<Store> for Swapped<K, X>
-{
-    fn kernel<D, P, R>(
-        &self,
-        step: &PreparedStep,
-        run: &mut KernelRun<'_, D, Store, P, R>,
-    ) -> Result<(), OperatorFault>
-    where
-        D: RunServicePort<Store>,
-        P: PlanInputs<Store>,
-        R: Resources,
-    {
-        if step.as_ref().name == self.as_ref().name {
-            self.as_ref().replacement.kernel(step, run)
-        } else {
-            self.as_ref().primary.kernel(step, run)
-        }
     }
 }
 
