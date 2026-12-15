@@ -6,6 +6,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::run::types::FileBuffers;
+use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -13,7 +14,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 pub(crate) fn new<'a, S>(
     instruments: &'a impl Instruments,
     prefix: &'a impl PrefixServicePort,
-    evaluator: &'a impl EvaluationBindingServicePort,
+    owner: &'a (impl EvaluationBindingServicePort + SetsBindingServicePort<S>),
     buffers: &'a mut FileBuffers<S>,
     inputs: &'a impl PlanInputsServicePort<S>,
     resources: &'a mut impl FileResourcesServicePort,
@@ -21,5 +22,5 @@ pub(crate) fn new<'a, S>(
 where
     S: Tables,
 {
-    DecisionService::new(instruments, prefix, evaluator, buffers, inputs, resources)
+    DecisionService::new(instruments, prefix, owner, buffers, inputs, resources)
 }

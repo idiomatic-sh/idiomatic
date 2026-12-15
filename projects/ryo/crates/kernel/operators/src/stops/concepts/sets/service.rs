@@ -576,7 +576,6 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsServicePort
 {
     fn excludes_kinds(
         &self,
-
         program: &PreparedProgram,
         bound: &BoundNode,
         test: &Scalar,

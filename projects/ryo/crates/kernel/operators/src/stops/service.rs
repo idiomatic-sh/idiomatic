@@ -14,6 +14,8 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::run::types::FileBuffers;
 use crate::stops::concepts::decision::interface::DecisionServicePort;
+use crate::stops::concepts::sets::interface::SetsServicePort;
+use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
 use crate::stops::interface::StopsServicePort;
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::TextBytes;
@@ -128,5 +130,17 @@ impl<
         text: TextBytes<'_>,
     ) -> PredicateOutcome {
         crate::compare::service::holds(comparison, text)
+    }
+}
+
+impl<S: Tables, I: Instruments, Prefix, Fns, G> SetsBindingServicePort<S>
+    for StopsService<I, Prefix, Fns, G>
+{
+    fn sets<'a>(
+        &'a self,
+        buffers: &'a FileBuffers<S>,
+        inputs: &'a impl PlanInputsServicePort<S>,
+    ) -> impl SetsServicePort + 'a {
+        crate::stops::concepts::sets::factory::new(&self.instruments, buffers, inputs)
     }
 }

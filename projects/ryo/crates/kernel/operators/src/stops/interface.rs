@@ -4,7 +4,6 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::run::types::FileBuffers;
 use crate::stops::concepts::decision::interface::DecisionServicePort;
-
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// Checks whether a node is already known empty in the current file.
 pub trait StopsServicePort<S: WorkerTablesServicePort>: Send + Sync {

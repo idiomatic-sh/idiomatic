@@ -41,6 +41,8 @@ use crate::run::types::NodeTable;
 use crate::run::types::Publication;
 use crate::run::types::TableHandle;
 use crate::stops::concepts::decision::interface::DecisionServicePort as _;
+use crate::stops::concepts::sets::interface::SetsServicePort as _;
+use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
@@ -785,6 +787,7 @@ fn selected_policy_binds_globs_and_records_file_stops() {
 fn check(
     service: &(
          impl StopsServicePort<Store>
+         + SetsBindingServicePort<Store>
          + ExpressionBindingServicePort
          + GlobCompilerServicePort
          + ScalarBindingsServicePort<Selection = FunctionItems>
@@ -833,6 +836,13 @@ fn check(
         Err(OperatorFault::WrongTest)
     ));
     work.input.fail_next_fill = true;
+    let node = Index::index(work.plan.as_ref(), work.node);
+    assert_eq!(
+        service
+            .sets(work.worker.frame(), &work.input)
+            .excludes_facts(&work.plan, node, None, None),
+        StopAnswer::Proceed
+    );
     let mut probe = service.for_file(work.worker.frame_mut(), &work.input, &mut work.context);
     assert_eq!(probe.stopped(&work.plan, work.node), StopAnswer::Empty);
     drop(probe);
