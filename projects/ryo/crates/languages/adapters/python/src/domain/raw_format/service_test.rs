@@ -101,6 +101,15 @@ fn check(service: &impl RawFormatServicePort) {
     );
     let file = fixture.file();
     let id = literal_id(&file);
+    assert_eq!(
+        service.decoded(file.table, id),
+        ryo_language::TokenText::AsWritten
+    );
+    let encoded_tree = crate::fixtures::syntax_files::decoded_literal();
+    assert_eq!(
+        service.decoded(encoded_tree.as_ref(), ryo_language::Position::from(1_u32)),
+        ryo_language::TokenText::Decoded(ryo_language::NameText::from("A"))
+    );
 
     let mut words = crate::fixtures::contracts::projection_words();
     let mut memo = crate::domain::model_names::types::FixedWords::default();

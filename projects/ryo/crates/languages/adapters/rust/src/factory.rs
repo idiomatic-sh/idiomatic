@@ -313,7 +313,10 @@ where
         let elements = ryo_language::ElementReadsService;
         build_worker(
             instruments.clone(),
-            (lookup.clone(), language(instruments.clone())),
+            crate::types::RustLanguageInputs {
+                lookup: lookup.clone(),
+                language: language(instruments.clone()),
+            },
             file_view(instruments.clone(), dictionaries.clone(), elements),
             elements,
             ryo_language::CellsService,
@@ -326,10 +329,10 @@ where
 /// Builds the concrete Rust walk wired with its parser, notes codec, and measuring kit.
 pub(crate) fn build_worker<I>(
     instruments: I,
-    (lookup, language): (
+    language_inputs: crate::types::RustLanguageInputs<
         impl ryo_language::TreeLookup,
         impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    ),
+    >,
     view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync + 'static,
     elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
     cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
@@ -349,7 +352,7 @@ where
     );
     worker_with_syntax(
         instruments,
-        (lookup, language),
+        language_inputs,
         view,
         elements,
         cells,
@@ -365,10 +368,10 @@ where
 /// Bind the selected syntax adapter to the same worker graph as the catalog readers.
 pub(crate) fn worker_with_syntax<I>(
     instruments: I,
-    (lookup, language): (
+    crate::types::RustLanguageInputs { lookup, language }: crate::types::RustLanguageInputs<
         impl ryo_language::TreeLookup,
         impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    ),
+    >,
     view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync + 'static,
     elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
     cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,

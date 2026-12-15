@@ -106,6 +106,8 @@ fn check(service: &impl FieldsServicePort<Instruments = QuietKit>) {
     );
     assert_eq!(service.leaf_at(&[], Position::from(1_u32)), Leaf::Node);
     let table = classified_function(service);
+    let name = service.field_bits(Field::Name);
+    assert_eq!(&table.as_ref()[name], &[Position::from(1_u32)]);
     assert_eq!(
         service.classify(&[])(table.as_ref(), Position::from(1_u32)),
         ryo_language::FieldCode(1_u16)

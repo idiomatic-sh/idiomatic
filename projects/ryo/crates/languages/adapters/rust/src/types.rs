@@ -95,3 +95,11 @@ pub(crate) struct RustSyntaxInputs<S, D> {
     /// Decode the properties written by this parser.
     pub(crate) decoded: D,
 }
+
+/// Syntax lookup and language vocabulary selected for one Rust worker.
+pub(crate) struct RustLanguageInputs<Q, L> {
+    /// Interpret the columns yielded by the registered tree worker.
+    pub(crate) lookup: Q,
+    /// Resolve the vocabulary supplied by the language registration.
+    pub(crate) language: L,
+}

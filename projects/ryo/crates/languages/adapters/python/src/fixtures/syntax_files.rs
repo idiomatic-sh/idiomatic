@@ -163,3 +163,23 @@ pub(crate) fn literal_id(file: &SyntaxFile<'_>) -> Position {
         .expect("source literal");
     Position::from(u32::try_from(place).expect("fixture position"))
 }
+
+/// Build a token with a logical spelling distinct from the source span.
+/// The lookup under test is selected independently of the writer used here.
+pub(crate) fn decoded_literal() -> impl ryo_language::TreeRead {
+    use ryo_language::{FileTrees as _, TreeRead as _, TreeWrite as _};
+    let trees = ryo_language::testing::trees::factory::new(crate::fixtures::contract::QuietKit);
+    let mut tree = trees.empty();
+    let writer = tree.writer(ryo_language::Count::from(2_usize));
+    writer.enter_node(1_u16.into(), 0_u16.into(), 0_u32.into());
+    writer.decoded_token(
+        0_u16.into(),
+        0_u16.into(),
+        0_u32.into(),
+        4_u32.into(),
+        NameText::from("A"),
+    );
+    writer.leave_node(4_u32.into());
+    let _published = writer.finished();
+    tree
+}

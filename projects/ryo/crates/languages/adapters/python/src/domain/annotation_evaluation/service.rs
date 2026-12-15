@@ -91,51 +91,35 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
         let limit = u32::try_from(total).unwrap_or(u32::MAX);
         for raw in 0..limit {
             let pos = Position::from(raw);
-            let kind = kind_of(ryo_language::Element::from((tree, pos)).kind);
+            let element = ryo_language::Element::from((tree, pos));
+            let kind = kind_of(element.kind);
             if kind == Kind::Node(Node::Arg) || is_function(kind) == Flag::Raised {
                 self.mark_signature_annotations(tree, target, pos, kind, count, class);
             } else if kind == Kind::Node(Node::AnnAssign) {
                 self.mark_ann_assign(tree, target, pos, count, class);
             } else if kind == Kind::Node(Node::Lambda) {
-                bodies.extend(
-                    ryo_language::Element::from((tree, pos))
-                        .children
-                        .iter()
-                        .copied()
-                        .filter(|&child| {
-                            self.within(child, count) == Flag::Raised
-                                && ryo_language::Element::from((tree, child)).field == body_field
-                        }),
-                );
+                bodies.extend(element.children.iter().copied().filter(|&child| {
+                    self.within(child, count) == Flag::Raised
+                        && ryo_language::Element::from((tree, child)).field == body_field
+                }));
             } else if kind == Kind::Node(Node::GeneratorExp) {
-                bodies.extend(
-                    ryo_language::Element::from((tree, pos))
-                        .children
-                        .iter()
-                        .copied()
-                        .filter(|&child| {
-                            self.within(child, count) == Flag::Raised
-                                && ryo_language::Element::from((tree, child)).field == elt_field
-                        }),
-                );
+                bodies.extend(element.children.iter().copied().filter(|&child| {
+                    self.within(child, count) == Flag::Raised
+                        && ryo_language::Element::from((tree, child)).field == elt_field
+                }));
                 clauses.clear();
-                clauses.extend(
-                    ryo_language::Element::from((tree, pos))
-                        .children
-                        .iter()
-                        .copied()
-                        .filter(|&child| {
-                            self.within(child, count) == Flag::Raised
-                                && ryo_language::Element::from((tree, child)).field == gens_field
-                        }),
-                );
+                clauses.extend(element.children.iter().copied().filter(|&child| {
+                    self.within(child, count) == Flag::Raised
+                        && ryo_language::Element::from((tree, child)).field == gens_field
+                }));
                 let first = clauses
                     .iter()
                     .map(|&clause| ryo_language::Element::from((tree, clause)).span.start)
                     .min();
                 for &clause in clauses.iter() {
-                    let clause_start = ryo_language::Element::from((tree, clause)).span.start;
-                    for &sub in ryo_language::Element::from((tree, clause)).children {
+                    let clause_element = ryo_language::Element::from((tree, clause));
+                    let clause_start = clause_element.span.start;
+                    for &sub in clause_element.children {
                         if self.within(sub, count) == Flag::Raised
                             && !(Some(clause_start) == first
                                 && ryo_language::Element::from((tree, sub)).field == iter_field)
@@ -233,21 +217,19 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
             .is_some_and(|sk| sk == Kind::Node(Node::Lambda) || is_function(sk) == Flag::Raised);
         let outer =
             scope_kind.is_some_and(|sk| matches!(sk, Kind::Node(Node::Module | Node::ClassDef)));
-        let stmt_start = ryo_language::Element::from((tree, pos)).span.start;
-        let simple = ryo_language::Element::from((tree, pos))
-            .children
-            .iter()
-            .copied()
-            .any(|child| {
-                self.within(child, count) == Flag::Raised
-                    && ryo_language::Element::from((tree, child)).field == target_field
-                    && kind_of(ryo_language::Element::from((tree, child)).kind)
-                        == Kind::Node(Node::Name)
-                    && ryo_language::Element::from((tree, child)).span.start == stmt_start
-            });
+        let statement = ryo_language::Element::from((tree, pos));
+        let simple = statement.children.iter().copied().any(|child| {
+            if self.within(child, count) != Flag::Raised {
+                return false;
+            }
+            let element = ryo_language::Element::from((tree, child));
+            element.field == target_field
+                && kind_of(element.kind) == Kind::Node(Node::Name)
+                && element.span.start == statement.span.start
+        });
         let lazy_mode = target.future == PostponeFuture::Enabled
             || (target.future == PostponeFuture::Disabled && target.timing == TargetTiming::Native);
-        for &child in ryo_language::Element::from((tree, pos)).children {
+        for &child in statement.children {
             if self.within(child, count) != Flag::Raised
                 || ryo_language::Element::from((tree, child)).field != ann_field
             {

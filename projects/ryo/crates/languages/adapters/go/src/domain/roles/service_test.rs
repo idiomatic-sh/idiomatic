@@ -112,8 +112,8 @@ fn check(service: &impl RolesServicePort) {
         ),
         Count::from(2_usize)
     );
-    assert_eq!(
-        ryo_language::TreeRead::finished(builder).field_of(Position::from(1_u32)),
-        FieldCode::from(44_u16)
-    );
+    let finished = ryo_language::TreeRead::finished(builder);
+    let name = FieldCode::from(44_u16);
+    assert_eq!(finished.field_of(Position::from(1_u32)), name);
+    assert_eq!(&finished.as_ref()[name], &[Position::from(1_u32)]);
 }

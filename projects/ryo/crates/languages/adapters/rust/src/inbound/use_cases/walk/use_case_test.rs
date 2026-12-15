@@ -538,10 +538,10 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
     ));
     let worker = crate::factory::build_worker(
         QuietKit,
-        (
-            trees.lookup().clone(),
-            crate::domain::language::factory::new(QuietKit),
-        ),
+        crate::types::RustLanguageInputs {
+            lookup: trees.lookup().clone(),
+            language: crate::domain::language::factory::new(QuietKit),
+        },
         selected.clone(),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
@@ -913,13 +913,13 @@ fn check_path_readers() {
     ));
     let worker = crate::factory::build_worker(
         kit.clone(),
-        (
-            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+        crate::types::RustLanguageInputs {
+            lookup: ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
                 kit.clone(),
             ))
             .clone(),
-            crate::domain::language::factory::new(kit.clone()),
-        ),
+            language: crate::domain::language::factory::new(kit.clone()),
+        },
         selected.clone(),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
@@ -989,11 +989,13 @@ fn check_numeric_decoder() {
     let decoder = RewrittenNumber::default();
     let worker = crate::factory::build_worker(
         QuietKit,
-        (
-            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
-                .clone(),
-            crate::domain::language::factory::new(QuietKit),
-        ),
+        crate::types::RustLanguageInputs {
+            lookup: ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                QuietKit,
+            ))
+            .clone(),
+            language: crate::domain::language::factory::new(QuietKit),
+        },
         crate::factory::file_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),

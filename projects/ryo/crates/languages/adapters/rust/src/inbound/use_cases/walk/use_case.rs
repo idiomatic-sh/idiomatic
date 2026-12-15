@@ -176,8 +176,9 @@ where
                 self.expansion_marks
                     .mark_expansion(table_builder, pos, origin.host, origin.id);
             }
-            let kind = ryo_language::Element::from((tree, pos)).kind;
-            let span = ryo_language::Element::from((tree, pos)).span;
+            let element = ryo_language::Element::from((tree, pos));
+            let kind = element.kind;
+            let span = element.span;
             if self.fields.leaf_at(token_bits, pos) == Leaf::Token {
                 match self.lookup.property_of(tree, pos, PropertyId::from(0_u16)) {
                     PropertyText::Recorded(decoded) => {
@@ -206,7 +207,7 @@ where
                     }
                 }
                 open.push(OpenHydrateFrame {
-                    subtree_end: ryo_language::Element::from((tree, pos)).subtree_end,
+                    subtree_end: element.subtree_end,
                     end: span.end,
                 });
             }
