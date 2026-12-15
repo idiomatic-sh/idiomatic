@@ -38,6 +38,7 @@ fn worker_owns_each_backing_and_recycles_fill_buffers() {
         concepts::population::factory::new(Rc::clone(&rooms), Rc::clone(&indexes), probe.clone());
     let columns = concepts::worker_column::factory::new(probe.clone());
     let pool = types_test::pool::new(probe.clone());
+    // Check that equality distinguishes fresh handles with identical initial state.
     assert_ne!(probe, types_test::SpanProbe::default());
     assert_ne!(pool, types_test::pool::new(probe.clone()));
     check(
@@ -59,6 +60,7 @@ use super::super::population::interface::PopulationServicePort as _;
 use super::super::worker_column::{interface::WorkerColumnServicePort as _, types::ColumnCache};
 use super::super::worker_room::interface::WorkerRoomServicePort as _;
 use super::types::{FilledInner, TableStorage};
+use crate::tables::types_test::row_span;
 use instrumentation::{Instruments as _, point_literal};
 use ryo_table::column_pool::interface::ColumnPoolServicePort;
 use ryo_table::column_pool::types::PoolColumns;
@@ -91,20 +93,19 @@ fn check<P>(
     let cells = vec![CellWord::from(11_u64); 17];
     let expected = cells.capacity();
     let allocation = cells.as_ptr();
-    let returned = Some(crate::tables::types_test::row_span(
+    let returned = Some(row_span(
         point_literal(b"store.pool.give"),
         1,
-        17,
+        u64::try_from(expected).expect("small column capacity"),
     ));
     assert_ne!(probe.last(), returned);
     service.return_fill_columns(vec![cells]);
     assert_eq!(probe.last(), returned);
-    let mut recycled = selected.list(1.into());
-    selected.take(0.into(), 1.into(), &mut recycled);
-    assert_eq!(recycled, PoolColumns(vec![Vec::new()]));
-    assert_eq!(recycled.0[0].as_ptr(), allocation);
-    selected.give(recycled);
+    verify_recycled(selected, allocation);
+    let taken = Some(row_span(point_literal(b"store.pool.take"), 0, 1));
+    assert_ne!(probe.last(), taken);
     let acquired = service.take_fill_columns(1.into());
+    assert_eq!(probe.last(), taken);
     assert_eq!(acquired[0].capacity(), expected);
     assert_eq!(acquired[0].as_ptr(), allocation);
     let point = point_literal(b"store.table.owned");
@@ -179,6 +180,14 @@ fn check<P>(
         RowCount::from(&service.wrap_population(empty)),
         RowCount::from(0)
     );
+}
+
+fn verify_recycled(selected: &impl ColumnPoolServicePort, allocation: *const CellWord) {
+    let mut recycled = selected.list(1.into());
+    selected.take(0.into(), 1.into(), &mut recycled);
+    assert_eq!(recycled, PoolColumns(vec![Vec::new()]));
+    assert_eq!(recycled.0[0].as_ptr(), allocation);
+    selected.give(recycled);
 }
 
 fn single_fill(shape: &Shape, cache: ColumnCache, indexes: KeptIndexes) -> Rc<FilledInner> {
