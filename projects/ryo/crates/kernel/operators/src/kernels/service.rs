@@ -127,7 +127,15 @@ impl<
         inputs: &[&ryo_table::Shape],
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
-        match self.operators.bind_item(call, inputs)? {
+        self.bind_selected(self.operators.bind_item(call, inputs)?, symbols)
+    }
+
+    fn bind_selected(
+        &self,
+        selection: crate::operator_catalog::types::SelectedRecipe,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
+    ) -> Result<PreparedStep, OperatorFault> {
+        match selection {
             crate::operator_catalog::types::SelectedRecipe::Ready(step) => Ok(step),
             crate::operator_catalog::types::SelectedRecipe::Rows(shared) => {
                 let arguments = crate::operator_catalog::service::arguments(&shared);
