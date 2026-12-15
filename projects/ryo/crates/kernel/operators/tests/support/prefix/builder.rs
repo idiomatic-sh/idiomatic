@@ -98,8 +98,13 @@ where
         .expect("valid element query");
     (plan, node)
 }
-/// Scan a file whose only token is either an identifier or a number.
-pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
+/// Prepare the two-node kind selection and its matching vocabulary.
+pub(crate) fn kind_filter() -> (
+    builder::Context<impl ryo_symbols::intern::interface::InternServicePort>,
+    TestTable,
+    ops::PreparedProgram,
+    ops::PlanNodeId,
+) {
     let words = ryo_symbols::factory::new(Off);
     let mut dictionary = words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let kinds = TestTable::vocabulary(["root", "ident", "number"].map(|name| {
@@ -115,6 +120,12 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
         bytes: b"x".to_vec(),
     };
     let (plan, node) = program(&mut context, &kinds);
+    (context, kinds, plan, node)
+}
+
+/// Scan a file whose only token is either an identifier or a number.
+pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
+    let (mut context, kinds, plan, node) = kind_filter();
     let mut tree = builder::empty_tree();
     let writer = tree.writer(2.into());
     writer.enter_node(0.into(), 0.into(), 0.into());

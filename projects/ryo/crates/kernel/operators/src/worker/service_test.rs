@@ -1,22 +1,62 @@
-//! Exercise the public worker closures with an empty plan.
+//! Select one constructor per request and inspect its returned production graph.
 use super::interface::WorkerServicePort;
-use crate::{PreparedProgram, SnapshotServicePort as _, prefix::interface::PrefixServicePort as _};
+use crate::{
+    EmissionModeSnapshot, PreparedProgram, PreparedSnapshot, SnapshotServicePort as _,
+    prefix::interface::PrefixServicePort as _,
+};
 use instrumentation::Off;
 use ryo_tree::tree_read::{interface::TreeReadServicePort as _, types::Presence};
 
 #[test]
-fn the_same_plan_round_trips_without_syntax() {
+fn each_selection_builds_only_the_requested_graph() {
     let tree = crate::builder::empty_tree();
+    let calls = std::cell::Cell::new((0_usize, 0_usize));
+    let codec = |kit| {
+        let (codecs, prefixes) = calls.get();
+        calls.set((codecs + 1, prefixes));
+        crate::factory::new(kit, tree.lookup().clone()).snapshots()
+    };
+    let prefix = |kit| {
+        let (codecs, prefixes) = calls.get();
+        calls.set((codecs, prefixes + 1));
+        crate::factory::new(kit, tree.lookup().clone()).prefix()
+    };
     check(
-        crate::factory::new(Off, tree.lookup().clone()),
-        crate::factory::new(Off, tree.lookup().clone()),
+        super::factory::new(Off, codec, prefix),
+        super::factory::new(Off, codec, prefix),
     );
+    assert_eq!(calls.get(), (1, 1));
 }
+
+/// Independent wire image of a fresh ad hoc plan.
+#[derive(Debug)]
+struct EmptyPlan;
+
+impl PartialEq<EmptyPlan> for PreparedSnapshot {
+    fn eq(&self, _: &EmptyPlan) -> bool {
+        self.shapes.is_empty()
+            && self.regexes.is_empty()
+            && self.globs.is_empty()
+            && self.calls.is_empty()
+            && self.symbol_sets.is_empty()
+            && self.nodes.is_empty()
+            && self.demands.is_empty()
+            && self.rule_demands.is_empty()
+            && self.refused.is_empty()
+            && self.emission == EmissionModeSnapshot::AdHoc
+            && self.partition_subgraphs.is_empty()
+            && self.prefix.prefix_fingerprint.0 == 0
+            && self.prefix.kind_words.is_empty()
+            && self.prefix.byte_predicates.is_empty()
+            && self.prefix.const_texts.is_empty()
+            && self.prefix.matchers.is_empty()
+            && self.prefix.node_bindings.is_empty()
+            && self.prefix.node_matchers.is_empty()
+    }
+}
+
 fn check(codec: impl WorkerServicePort, worker: impl WorkerServicePort) {
-    let snapshots = codec.snapshots();
-    let prefix = worker.prefix();
     let empty = PreparedProgram::default();
-    let saved = snapshots.snapshot_prepared(&empty);
-    let restored = snapshots.restore_prepared(saved).expect("valid empty plan");
-    assert_eq!(prefix.has_matchers(&restored), Presence::Absent);
+    assert_eq!(codec.snapshots().snapshot_prepared(&empty), EmptyPlan);
+    assert_eq!(worker.prefix().has_matchers(&empty), Presence::Absent);
 }

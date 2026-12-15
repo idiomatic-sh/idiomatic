@@ -6,3 +6,4 @@ pub(crate) mod prefix;
 pub(crate) mod prepare;
 pub(crate) mod run;
 pub(crate) mod stops;
+pub(crate) mod worker;

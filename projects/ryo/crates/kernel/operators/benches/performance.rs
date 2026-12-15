@@ -300,6 +300,9 @@ fn syntax_replays(
 ) -> Result<(), ReplayError> {
     edge_replays(suite, directory)?;
     let aliases = ryo_replay::Capture::manifest(&directory.join("prefix-aliases"));
+    let bind_worker = |kit| fixtures::bind_scan(builder::empty_tree(), kit, suites::worker::bind);
+    suite.run_with::<suites::worker::WorkerReplay<true>, _>(&aliases, bind_worker)?;
+    suite.run_with::<suites::worker::WorkerReplay<false>, _>(&aliases, bind_worker)?;
     let union = ryo_replay::Capture::manifest(&directory.join("prefix-union"));
     let sibling = ryo_replay::Capture::manifest(&directory.join("prefix-sibling"));
     syntax_case!(suite;
