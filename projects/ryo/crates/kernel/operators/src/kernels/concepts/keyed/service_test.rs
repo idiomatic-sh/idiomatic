@@ -162,11 +162,15 @@ fn open_probed_work(
     node: PlanNodeId,
     tables: Vec<TestTable>,
     dictionary: Dictionary,
-) -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
+) -> Work<
+    impl TreeReadServicePort,
+    impl InternServicePort,
+    impl RunServicePort<Store> + RunServicePort<Store<true>>,
+> {
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let tree = crate::builder::empty_tree();
     Work {
-        driver: crate::run::factory::new::<Store, Store, _, _, _>(
+        driver: crate::run::factory::new::<Store, Store<true>, _, _, _>(
             kernels,
             StopsService::new(
                 FunctionItems::all(),
