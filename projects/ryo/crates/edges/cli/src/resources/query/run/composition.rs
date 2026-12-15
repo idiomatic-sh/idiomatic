@@ -623,7 +623,7 @@ fn build_query_tools<I, Words, Trees>(
 ) -> QueryTools<
     I,
     Words,
-    impl LowerServicePort + use<I, Words>,
+    impl LowerServicePort + use<I, Words, Trees>,
     impl PrefixServicePort + use<I, Words, Trees>,
 >
 where

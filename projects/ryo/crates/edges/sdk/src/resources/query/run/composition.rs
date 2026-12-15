@@ -295,7 +295,7 @@ type SdkPrepare<K, Words> = PrepareService<KernelsService<CompareService<K>, K, 
 
 /// Concrete cross-file service specialized for the SDK composition root.
 type SdkCrossFileService<K, Words, Trees, Prefix, Stores, B, CS, M> =
-    CrossFileService<SdkCrossFileEnv<K, Words, Trees, Prefix, Stores, B, CS, M>>;
+    SharedCrossFile<CrossFileService<SdkCrossFileEnv<K, Words, Trees, Prefix, Stores, B, CS, M>>>;
 
 /// Static [`BindEnv`] binding lowering, preparation, relation catalog, and kit `K`.
 #[derive(Debug)]
@@ -753,8 +753,7 @@ where
     R: SessionReportOutboundPort,
     Rf: RefusalOutboundPort,
 {
-    type CrossFile =
-        SharedCrossFile<SdkCrossFileService<K, Words, Trees, Prefix, Stores, B, CS, M>>;
+    type CrossFile = SdkCrossFileService<K, Words, Trees, Prefix, Stores, B, CS, M>;
     type Scan = SdkScan<K, Words, L, Trees, Prefix, Table, Stores>;
     type Language = SharedLanguage<LanguagePortService<K>>;
     type Load = SharedLoad<Ld>;
@@ -856,8 +855,7 @@ where
     Rf: RefusalOutboundPort,
     Mem: MemoryOutboundPort,
 {
-    type CrossFile =
-        SharedCrossFile<SdkCrossFileService<K, Words, Trees, Prefix, Stores, B, CS, M>>;
+    type CrossFile = SdkCrossFileService<K, Words, Trees, Prefix, Stores, B, CS, M>;
     type Scan = SdkScan<K, Words, L, Trees, Prefix, Table, Stores>;
     type Language = SharedLanguage<LanguagePortService<K>>;
     type Load = SharedLoad<Ld>;
@@ -910,7 +908,6 @@ pub(crate) struct ComposedParts<
     CS,
     M,
     Ports,
-    Outputs,
 > where
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
@@ -926,13 +923,11 @@ pub(crate) struct ComposedParts<
     /// Constructed per-file scan engine.
     scan: SdkScan<K, Words, L, Trees, Prefix, Table, Stores>,
     /// Constructed cross-file engine.
-    cross_file: SharedCrossFile<SdkCrossFileService<K, Words, Trees, Prefix, Stores, B, CS, M>>,
+    cross_file: SdkCrossFileService<K, Words, Trees, Prefix, Stores, B, CS, M>,
     /// Linked languages port shared across query and cross-file execution.
     language: SharedLanguage<LanguagePortService<K>>,
-    /// Shared program loading, refusal and path matching.
+    /// Input and output ports shared across this query worker.
     ports: Ports,
-    /// Destinations for cached findings and run reports.
-    outputs: Outputs,
     /// Worker scheduler port.
     scheduler: S,
     /// Measuring kit.
@@ -969,8 +964,7 @@ impl<
         S,
         CS,
         M,
-        SharedRunPorts<Ld, Rf, Pg>,
-        QueryOutputs<C, R>,
+        QueryPorts<SharedRunPorts<Ld, Rf, Pg>, QueryOutputs<C, R>>,
     >
 where
     K: Instruments,
@@ -1022,17 +1016,25 @@ where
             scan: self.scan.clone(),
             cross_file: self.cross_file.clone(),
             language: self.language.clone(),
-            load: self.ports.load.clone(),
+            load: self.ports.inputs.load.clone(),
             corpus,
-            path_globs: self.ports.path_globs.clone(),
-            cache: self.outputs.cache.clone(),
-            session_report: self.outputs.session_report.clone(),
-            refusal: self.ports.refusal.clone(),
+            path_globs: self.ports.inputs.path_globs.clone(),
+            cache: self.ports.outputs.cache.clone(),
+            session_report: self.ports.outputs.session_report.clone(),
+            refusal: self.ports.inputs.refusal.clone(),
             scheduler: self.scheduler.clone(),
             instruments: self.kit.clone(),
         })
         .bind_findings()
     }
+}
+
+/// Shared ports needed to create each rooted query use case.
+struct QueryPorts<Inputs, Outputs> {
+    /// Program loading, refusals and path matching.
+    inputs: Inputs,
+    /// Cache and session reports.
+    outputs: Outputs,
 }
 
 /// Supplied collaborators handed into the single [`compose`] function.
@@ -1049,7 +1051,6 @@ pub(crate) struct QueryRunParts<
     CS,
     M,
     Ports,
-    Outputs,
 > where
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
@@ -1074,12 +1075,10 @@ pub(crate) struct QueryRunParts<
     scheduler: S,
     /// Cross-file spread bound to the selected closed-worker pool.
     spread: CS,
-    /// Shared program loading, refusal and path matching.
+    /// Input and output ports shared across this query worker.
     ports: Ports,
     /// Shared linked-languages port.
     language: SharedLanguage<LanguagePortService<K>>,
-    /// Destinations for cached findings and run reports.
-    outputs: Outputs,
     /// Measuring kit.
     kit: K,
 }
@@ -1088,9 +1087,9 @@ pub(crate) struct QueryRunParts<
 type SdkClosedScheduler<S, K> = ClosedSpreadScheduler<S, SequentialScheduler<K>>;
 
 /// Wire the scan and cross-file services from the ports chosen by the SDK.
-pub(crate) fn compose<K, Words, L, Trees, Prefix, Table, Stores, B, S, CS, M, Ports, Outputs>(
-    parts: QueryRunParts<K, Words, L, Trees, Prefix, Table, Stores, B, S, CS, M, Ports, Outputs>,
-) -> ComposedParts<K, Words, L, Trees, Prefix, Table, Stores, B, S, CS, M, Ports, Outputs>
+pub(crate) fn compose<K, Words, L, Trees, Prefix, Table, Stores, B, S, CS, M, Ports>(
+    parts: QueryRunParts<K, Words, L, Trees, Prefix, Table, Stores, B, S, CS, M, Ports>,
+) -> ComposedParts<K, Words, L, Trees, Prefix, Table, Stores, B, S, CS, M, Ports>
 where
     L: LowerServicePort + 'static,
     K: Instruments,
@@ -1173,7 +1172,6 @@ where
         cross_file,
         language: parts.language,
         ports: parts.ports,
-        outputs: parts.outputs,
         scheduler: parts.scheduler,
         kit,
     }
@@ -1237,7 +1235,7 @@ impl<K: Instruments> RunComposer<K> {
         &self,
         workers: &WorkerFactories<Trees, Words>,
     ) -> KernelServices<
-        impl LowerServicePort + use<K, Words>,
+        impl LowerServicePort + use<K, Words, Trees>,
         impl PrefixServicePort + use<K, Words, Trees>,
         K,
         Words,
@@ -1452,11 +1450,13 @@ impl<K: Instruments> RunComposer<K> {
             budget: ryo_engine::factory::new(self.kit.clone()),
             scheduler,
             spread: ryo_query::factory::new((closed_scheduler, self.kit.clone())).spread(),
-            ports: shared_ports,
             language,
-            outputs: QueryOutputs {
-                cache: shared_cache.clone(),
-                session_report: SharedSessionReport(Arc::new(report)),
+            ports: QueryPorts {
+                inputs: shared_ports,
+                outputs: QueryOutputs {
+                    cache: shared_cache.clone(),
+                    session_report: SharedSessionReport(Arc::new(report)),
+                },
             },
             kit: self.kit.clone(),
         });
