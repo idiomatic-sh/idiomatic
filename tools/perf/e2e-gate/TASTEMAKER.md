@@ -4,8 +4,8 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 4 | 2 in Ryo |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 67 | 0 |
-| [Asset updates](#asset-updates) | 1 | 8 |
+| [Asset bugs](#asset-bugs) | 68 | 0 |
+| [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
 
@@ -39,6 +39,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [x] **An isolated port accepted a fake test using a different port’s checker** · Verified locally. The reusable port now selects the fake and test by placement and applies the existing contract rule. Real examples from all 11 workflow ports passed. Replacing the checker or the entire test failed in 22 controls. In a generated workflow with two ports, changing just the checker owner produced one diagnostic on the affected fake.
 - [x] **An unrelated type could replace the provider factory test** · Verified locally. The template requires the success test. The owning language spec applies the case table and runner checks. Removing either rule breaks the native missing-table scenario. Eight existing root test files passed in isolation. Python still needs the shared runner and cases.
 - [x] **The provider test support tree could lose its relation registry and expectation types** · Verified locally. The support root must register its generated modules. Removing Reading, the relation fixture or its registry fails. A generated unit and integration pair read the same filled expectation and rejected an edited span.
 - [x] **Measuring one operation hides unmeasured work in its siblings** · Verified locally. Empty, getter-only and partly measured implementations fail. Across 25 non-syntax adapters, 29 of 56 methods measure their work, nine are direct getters and 18 methods in 16 adapters require migration. The operation check rejects a helper, disabled branch or unused closure as the sole measurement.
@@ -118,7 +119,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 - [ ] **[23. Show the import path behind each cycle](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L96)** · Proposed. Show the imports that close a dependency cycle. Distinguish nested test modules from actual production cycles.
 - [ ] **[26. Distinguish generated API coverage](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L99)** · Compiler probes only. Separate source inventory from compiler evidence for generated APIs. Existing probes accepted 248 names and rejected 496 imports. Verify a new generated sibling inherits both checks.
 - [ ] **[27. Explain proof gaps for opaque job batches](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L100)** · Proposed. Explain missing proofs for opaque job batches. Exercise the selected implementation and verify ordered answers and the exact shard failure.
-- [ ] **28. Generate and check structural requirements from one declaration** · Partial. TM 0.1.7 already compares declarations. Keep author choices for domain inputs and behavior. Use the enclosing spec to enforce the obligations that span files.
+- [x] **28. Generate and check structural requirements from one declaration** · Verified locally for the migration designs. Use the same declaration for generation and validation. The governing spec checks cross-file obligations and the roles whose names come from domain inputs. See the evidence below for the scope and limits.
 
 ### Verification for asset update 28
 
@@ -134,7 +135,10 @@ Use the tool sections for behavior shared across projects. Use the asset section
 | Additional provider ports | All three selections generated four files each with the same ownership. Proof cases rejected the wrong contract, widened factory visibility, a renamed factory and missing operation measurements. | Verified locally |
 | Provider tests | All nine real root tests were exercised. Empty, unrelated and disconnected controls failed. Evidence from the generated shared fixture includes compilation with warnings denied and a wrong span. | Verified locally |
 | Benchmark and replay registrations | Replacing the benchmark entry, indexes, suite modules, suite tests or the workflow replay module with a comment or unrelated type failed in all 12 positive-context pairs. | Verified locally |
-| Remaining roles | Re-render each affected role, check a second instance and replace a required declaration. Document which template or enclosing rule rejects the replacement. | Open |
+| Port proof ownership | The port selects its own placed fake and test. The adapter contract and active-checker rules check real calls. Two freshly generated ports and 11 real workflow fakes passed the owning checker. The wrong checker failed only on its own fake. | Verified locally |
+| Discovered collections and modules | The enclosing module, collection and role checks cover names derived from directories. The ordinary and nested item controls rejected replacements of implementations and proofs. A passive declaration has no executable factory obligation. | Verified locally |
+| Data and provider-specific names | The enclosing type, schema and role checks rejected missing point vocabularies, syntax types and schema declarations. Domain-owned nominal types remain valid. Fixture data can contain arbitrary syntax. | Verified locally |
+| Repeated generation | With different operation, concept, port, parser and relation names, each of two six-design runs generated 280 files. A second pass preserved all files including edits to 20 factories in each run. | Verified locally |
 
 At the initial checkpoint, of 335 pinned template files, a source scan flagged 62 candidates. At template scope alone, 60 accepted both a comment and an unrelated type. That result requires verification in the enclosing spec. In clean workflow, domain and domain-adapter scenarios, TM rejected 137 of 140 file replacements before the data fix. Two replacements supplied legal nominal types. The third exposed the empty module fixed in #1000. CLI, SDK and language examples select particular rules, so each comparison needs its own unmodified control.
 

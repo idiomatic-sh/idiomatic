@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Standalone port contracts.** Before this change, an independent port accepted an active fake test calling another port’s checker. Placing the existing contract rule directly on the discovered fake and test fixed both negative controls. All 11 existing workflow port fakes passed. In a generated workflow, switching only the archive fake to the catalog checker raised exactly one finding on the archive fake. The archive and catalog adapter tests both passed the contract check once the scaffold import blanks were filled.
+
+The focused port, Nu-Hex and workflow checks passed, followed by 395 validated definitions and the four scoped Asymptote checks. Opus reviewed ownership, duplicate diagnostics and the negative fixture. This batch has focused evidence. The [last integrated scan](https://github.com/idiomatic-sh/idiomatic/pull/1016) remains 9,986 active and 30 suppressed. Repeat the full comparison with the published tools. Keep production work paused for the engine and TM release checks.
+
 **Provider adapters and migration inventory.** Three provider selections now generate all four files and preserve edits. Both direct and parent selections passed. The 25 non-syntax adapters contain 56 active methods. Of these, 29 measure work, nine return constant metadata, and 18 in 16 adapters still need measurement. Python accounts for seven, TypeScript for six and Rust for five. Opus review prompted the per-method check and a regression with a measured sibling.
 
 TM 0.1.7 validated 395 packages after two specialized specs were replaced by the common provider spec. Six fresh designs preserved all 280 files on a second generation. Asymptote 0.2.4 passed the four scoped repository checks. [#1013](https://github.com/idiomatic-sh/idiomatic/pull/1013) has 9,953 active findings and 30 suppressed. [#1014](https://github.com/idiomatic-sh/idiomatic/pull/1014) added the 18 missing measurements and removed no findings, bringing the count to 9,971 with 30 suppressed.

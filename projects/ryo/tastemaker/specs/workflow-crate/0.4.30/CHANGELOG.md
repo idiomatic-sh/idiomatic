@@ -1,3 +1,7 @@
+## 0.4.30
+
+Require each port fake to test its own contract even outside a product workspace.
+
 ## 0.4.29
 
 Render the implementation prompt when scaffolding a selected member. Keep the constructor declaration visible to the checker.
