@@ -16,8 +16,8 @@ const HEAD: &str = "// this file is the command line's one registry of languages
 //! registration, which discovery finds, and is named nowhere else.
 
 use instrumentation::Instruments;
-#[cfg(test)]
 use ryo_language::LanguageConnection;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{FilesServicePort, FixedNamesError, Languages, OrdinaryRegistration};
 use ryo_table::table::interface::TableServicePort as _;
 
@@ -109,17 +109,98 @@ const TAIL: &str = "        ]);
             kit: self.kit,
         })
     }
-}
 ";
 
 /// The public settings module signals a provider with typed configuration.
 /// This edge chooses the defaults. Other callers may supply their own values.
 fn settings(provider: &Path, name: &str) -> String {
     if provider.join("src/settings.rs").is_file() {
-        format!("\n                ryo_{name}::settings::Settings::default(),")
+        format!("\n            ryo_{name}::settings::Settings::default(),")
     } else {
         String::new()
     }
+}
+
+/// Select the relation policies here, keeping discovery and the worker lifetime
+/// identical for standalone and production registrations.
+fn registration(text: &mut String, provider: &Path, name: &str) -> std::fmt::Result {
+    let relations = match name {
+        "css" => "ryo_language::TargetRoles {
+                    targets: ryo_language::TargetsService,
+                    unknown_symbol: |reason| {
+                        ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason)
+                    },
+                }",
+        "json" => "ryo_language::DecodedService",
+        "html" => "ryo_language::BaseRoles {
+                    links: ryo_language::TargetsService,
+                    base: ryo_language::author::concepts::targets::service::TargetResolutionService::owned(observer),
+                }",
+        _ => "",
+    };
+    writeln!(
+        text,
+        "
+    /// Bind the {name} provider to this registry's selected policies.
+    fn link_{name}(
+        &self,
+        dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+        registrar: &mut OrdinaryRegistration<
+            ryo_language::SymbolTableService,
+            impl ryo_language::FileTrees,
+        >,
+    ) -> Result<LanguageConnection, FixedNamesError> {{
+        let project = || ryo_language::ProjectDependencies {{
+            files: (self.files)(self.kit.clone()),
+            context: (self.context)(self.kit.clone()),
+        }};"
+    )?;
+    let input = if relations.is_empty() {
+        "project()"
+    } else {
+        let kit = if name == "html" {
+            "observer.clone()"
+        } else {
+            "observer"
+        };
+        writeln!(
+            text,
+            "        let words = dictionaries.clone();
+        let lookup = ryo_language::FileTrees::lookup(&registrar.1).clone();
+        let selected = ryo_language::factory::new(ryo_language::WalkSelection {{
+            instruments: self.kit.clone(),
+            project,
+            worker: move |observer: I| ryo_language::TextRoles {{
+                dictionaries: words.clone(),
+                lookup: lookup.clone(),
+                cells: ryo_language::CellsService,
+                source: ryo_language::SourceTextService::owned(observer.clone()),
+                diagnostics: ryo_language::DiagnosticRowsService::new({kit}, words.clone()),
+                relations: {relations},
+            }},
+        }})
+        .registration();"
+        )?;
+        "selected"
+    };
+    let config = settings(provider, name);
+    if config.is_empty() {
+        writeln!(
+            text,
+            "        ryo_{name}::factory::new(self.kit.clone(), {input}, dictionaries, registrar)"
+        )?;
+    } else {
+        writeln!(
+            text,
+            "        ryo_{name}::factory::new(
+            self.kit.clone(),
+            {input},
+            dictionaries,
+            registrar,{config}
+        )"
+        )?;
+    }
+    writeln!(text, "    }}")
 }
 
 /// Discovers every language adapter crate and regenerates `src/languages.rs` when needed.
@@ -160,20 +241,16 @@ fn main() -> Result<(), String> {
         }
         writeln!(
             text,
-            "            ryo_{name}::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {{
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                }},
-                dictionaries.clone(),
-                &mut registrar,{}
-            )?,",
-            settings(&crate_dir.join(LANGUAGES).join(name), name),
+            "            self.link_{name}(dictionaries.clone(), &mut registrar)?,"
         )
         .map_err(|error| error.to_string())?;
     }
     text.push_str(TAIL);
+    for name in &names {
+        registration(&mut text, &crate_dir.join(LANGUAGES).join(name), name)
+            .map_err(|error| error.to_string())?;
+    }
+    text.push_str("}\n");
     text.push_str(
         "
 #[cfg(test)]
@@ -197,20 +274,8 @@ where
 ",
     );
     for name in &names {
-        writeln!(
-            text,
-            "            ryo_{name}::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {{
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                }},
-                ryo_symbols::factory::new(self.kit.clone()),
-                &mut registrar,{}
-            )?,",
-            settings(&crate_dir.join(LANGUAGES).join(name), name),
-        )
-        .map_err(|error| error.to_string())?;
+        writeln!(text, "            self.link_{name}(ryo_symbols::factory::new(self.kit.clone()), &mut registrar)?,")
+            .map_err(|error| error.to_string())?;
     }
     text.push_str("        ])\n    }\n}\n");
     let file = crate_dir.join("src/languages.rs");

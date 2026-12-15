@@ -3,8 +3,8 @@
 //! registration, which discovery finds, and is named nowhere else.
 
 use instrumentation::Instruments;
-#[cfg(test)]
 use ryo_language::LanguageConnection;
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{FilesServicePort, FixedNamesError, Languages, OrdinaryRegistration};
 use ryo_table::table::interface::TableServicePort as _;
 
@@ -85,88 +85,15 @@ where
         let trees = ryo_tree::factory::new(self.kit.clone(), table.row_lookup());
         let mut registrar = OrdinaryRegistration(ryo_language::SymbolTableService, trees.clone());
         let connections = Vec::from([
-            ryo_css::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                },
-                dictionaries.clone(),
-                &mut registrar,
-            )?,
-            ryo_go::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                },
-                dictionaries.clone(),
-                &mut registrar,
-            )?,
-            ryo_html::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                },
-                dictionaries.clone(),
-                &mut registrar,
-            )?,
-            ryo_json::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                },
-                dictionaries.clone(),
-                &mut registrar,
-            )?,
-            ryo_markdown::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                },
-                dictionaries.clone(),
-                &mut registrar,
-            )?,
-            ryo_python::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                },
-                dictionaries.clone(),
-                &mut registrar,
-                ryo_python::settings::Settings::default(),
-            )?,
-            ryo_rust::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                },
-                dictionaries.clone(),
-                &mut registrar,
-            )?,
-            ryo_toml::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                },
-                dictionaries.clone(),
-                &mut registrar,
-            )?,
-            ryo_typescript::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                },
-                dictionaries.clone(),
-                &mut registrar,
-            )?,
+            self.link_css(dictionaries.clone(), &mut registrar)?,
+            self.link_go(dictionaries.clone(), &mut registrar)?,
+            self.link_html(dictionaries.clone(), &mut registrar)?,
+            self.link_json(dictionaries.clone(), &mut registrar)?,
+            self.link_markdown(dictionaries.clone(), &mut registrar)?,
+            self.link_python(dictionaries.clone(), &mut registrar)?,
+            self.link_rust(dictionaries.clone(), &mut registrar)?,
+            self.link_toml(dictionaries.clone(), &mut registrar)?,
+            self.link_typescript(dictionaries.clone(), &mut registrar)?,
         ]);
         Ok(Registered {
             languages: Languages(connections),
@@ -174,6 +101,209 @@ where
             trees,
             kit: self.kit,
         })
+    }
+
+    /// Bind the css provider to this registry's selected policies.
+    fn link_css(
+        &self,
+        dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+        registrar: &mut OrdinaryRegistration<
+            ryo_language::SymbolTableService,
+            impl ryo_language::FileTrees,
+        >,
+    ) -> Result<LanguageConnection, FixedNamesError> {
+        let project = || ryo_language::ProjectDependencies {
+            files: (self.files)(self.kit.clone()),
+            context: (self.context)(self.kit.clone()),
+        };
+        let words = dictionaries.clone();
+        let lookup = ryo_language::FileTrees::lookup(&registrar.1).clone();
+        let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+            instruments: self.kit.clone(),
+            project,
+            worker: move |observer: I| ryo_language::TextRoles {
+                dictionaries: words.clone(),
+                lookup: lookup.clone(),
+                cells: ryo_language::CellsService,
+                source: ryo_language::SourceTextService::owned(observer.clone()),
+                diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+                relations: ryo_language::TargetRoles {
+                    targets: ryo_language::TargetsService,
+                    unknown_symbol: |reason| {
+                        ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason)
+                    },
+                },
+            },
+        })
+        .registration();
+        ryo_css::factory::new(self.kit.clone(), selected, dictionaries, registrar)
+    }
+
+    /// Bind the go provider to this registry's selected policies.
+    fn link_go(
+        &self,
+        dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+        registrar: &mut OrdinaryRegistration<
+            ryo_language::SymbolTableService,
+            impl ryo_language::FileTrees,
+        >,
+    ) -> Result<LanguageConnection, FixedNamesError> {
+        let project = || ryo_language::ProjectDependencies {
+            files: (self.files)(self.kit.clone()),
+            context: (self.context)(self.kit.clone()),
+        };
+        ryo_go::factory::new(self.kit.clone(), project(), dictionaries, registrar)
+    }
+
+    /// Bind the html provider to this registry's selected policies.
+    fn link_html(
+        &self,
+        dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+        registrar: &mut OrdinaryRegistration<
+            ryo_language::SymbolTableService,
+            impl ryo_language::FileTrees,
+        >,
+    ) -> Result<LanguageConnection, FixedNamesError> {
+        let project = || ryo_language::ProjectDependencies {
+            files: (self.files)(self.kit.clone()),
+            context: (self.context)(self.kit.clone()),
+        };
+        let words = dictionaries.clone();
+        let lookup = ryo_language::FileTrees::lookup(&registrar.1).clone();
+        let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+            instruments: self.kit.clone(),
+            project,
+            worker: move |observer: I| ryo_language::TextRoles {
+                dictionaries: words.clone(),
+                lookup: lookup.clone(),
+                cells: ryo_language::CellsService,
+                source: ryo_language::SourceTextService::owned(observer.clone()),
+                diagnostics: ryo_language::DiagnosticRowsService::new(observer.clone(), words.clone()),
+                relations: ryo_language::BaseRoles {
+                    links: ryo_language::TargetsService,
+                    base: ryo_language::author::concepts::targets::service::TargetResolutionService::owned(observer),
+                },
+            },
+        })
+        .registration();
+        ryo_html::factory::new(self.kit.clone(), selected, dictionaries, registrar)
+    }
+
+    /// Bind the json provider to this registry's selected policies.
+    fn link_json(
+        &self,
+        dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+        registrar: &mut OrdinaryRegistration<
+            ryo_language::SymbolTableService,
+            impl ryo_language::FileTrees,
+        >,
+    ) -> Result<LanguageConnection, FixedNamesError> {
+        let project = || ryo_language::ProjectDependencies {
+            files: (self.files)(self.kit.clone()),
+            context: (self.context)(self.kit.clone()),
+        };
+        let words = dictionaries.clone();
+        let lookup = ryo_language::FileTrees::lookup(&registrar.1).clone();
+        let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+            instruments: self.kit.clone(),
+            project,
+            worker: move |observer: I| ryo_language::TextRoles {
+                dictionaries: words.clone(),
+                lookup: lookup.clone(),
+                cells: ryo_language::CellsService,
+                source: ryo_language::SourceTextService::owned(observer.clone()),
+                diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+                relations: ryo_language::DecodedService,
+            },
+        })
+        .registration();
+        ryo_json::factory::new(self.kit.clone(), selected, dictionaries, registrar)
+    }
+
+    /// Bind the markdown provider to this registry's selected policies.
+    fn link_markdown(
+        &self,
+        dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+        registrar: &mut OrdinaryRegistration<
+            ryo_language::SymbolTableService,
+            impl ryo_language::FileTrees,
+        >,
+    ) -> Result<LanguageConnection, FixedNamesError> {
+        let project = || ryo_language::ProjectDependencies {
+            files: (self.files)(self.kit.clone()),
+            context: (self.context)(self.kit.clone()),
+        };
+        ryo_markdown::factory::new(self.kit.clone(), project(), dictionaries, registrar)
+    }
+
+    /// Bind the python provider to this registry's selected policies.
+    fn link_python(
+        &self,
+        dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+        registrar: &mut OrdinaryRegistration<
+            ryo_language::SymbolTableService,
+            impl ryo_language::FileTrees,
+        >,
+    ) -> Result<LanguageConnection, FixedNamesError> {
+        let project = || ryo_language::ProjectDependencies {
+            files: (self.files)(self.kit.clone()),
+            context: (self.context)(self.kit.clone()),
+        };
+        ryo_python::factory::new(
+            self.kit.clone(),
+            project(),
+            dictionaries,
+            registrar,
+            ryo_python::settings::Settings::default(),
+        )
+    }
+
+    /// Bind the rust provider to this registry's selected policies.
+    fn link_rust(
+        &self,
+        dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+        registrar: &mut OrdinaryRegistration<
+            ryo_language::SymbolTableService,
+            impl ryo_language::FileTrees,
+        >,
+    ) -> Result<LanguageConnection, FixedNamesError> {
+        let project = || ryo_language::ProjectDependencies {
+            files: (self.files)(self.kit.clone()),
+            context: (self.context)(self.kit.clone()),
+        };
+        ryo_rust::factory::new(self.kit.clone(), project(), dictionaries, registrar)
+    }
+
+    /// Bind the toml provider to this registry's selected policies.
+    fn link_toml(
+        &self,
+        dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+        registrar: &mut OrdinaryRegistration<
+            ryo_language::SymbolTableService,
+            impl ryo_language::FileTrees,
+        >,
+    ) -> Result<LanguageConnection, FixedNamesError> {
+        let project = || ryo_language::ProjectDependencies {
+            files: (self.files)(self.kit.clone()),
+            context: (self.context)(self.kit.clone()),
+        };
+        ryo_toml::factory::new(self.kit.clone(), project(), dictionaries, registrar)
+    }
+
+    /// Bind the typescript provider to this registry's selected policies.
+    fn link_typescript(
+        &self,
+        dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+        registrar: &mut OrdinaryRegistration<
+            ryo_language::SymbolTableService,
+            impl ryo_language::FileTrees,
+        >,
+    ) -> Result<LanguageConnection, FixedNamesError> {
+        let project = || ryo_language::ProjectDependencies {
+            files: (self.files)(self.kit.clone()),
+            context: (self.context)(self.kit.clone()),
+        };
+        ryo_typescript::factory::new(self.kit.clone(), project(), dictionaries, registrar)
     }
 }
 
@@ -195,88 +325,15 @@ where
         let trees = ryo_tree::factory::new(self.kit.clone(), table.row_lookup());
         let mut registrar = OrdinaryRegistration(ryo_language::SymbolTableService, trees);
         Ok(vec![
-            ryo_css::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                },
-                ryo_symbols::factory::new(self.kit.clone()),
-                &mut registrar,
-            )?,
-            ryo_go::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                },
-                ryo_symbols::factory::new(self.kit.clone()),
-                &mut registrar,
-            )?,
-            ryo_html::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                },
-                ryo_symbols::factory::new(self.kit.clone()),
-                &mut registrar,
-            )?,
-            ryo_json::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                },
-                ryo_symbols::factory::new(self.kit.clone()),
-                &mut registrar,
-            )?,
-            ryo_markdown::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                },
-                ryo_symbols::factory::new(self.kit.clone()),
-                &mut registrar,
-            )?,
-            ryo_python::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                },
-                ryo_symbols::factory::new(self.kit.clone()),
-                &mut registrar,
-                ryo_python::settings::Settings::default(),
-            )?,
-            ryo_rust::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                },
-                ryo_symbols::factory::new(self.kit.clone()),
-                &mut registrar,
-            )?,
-            ryo_toml::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                },
-                ryo_symbols::factory::new(self.kit.clone()),
-                &mut registrar,
-            )?,
-            ryo_typescript::factory::new(
-                self.kit.clone(),
-                ryo_language::ProjectDependencies {
-                    files: (self.files)(self.kit.clone()),
-                    context: (self.context)(self.kit.clone()),
-                },
-                ryo_symbols::factory::new(self.kit.clone()),
-                &mut registrar,
-            )?,
+            self.link_css(ryo_symbols::factory::new(self.kit.clone()), &mut registrar)?,
+            self.link_go(ryo_symbols::factory::new(self.kit.clone()), &mut registrar)?,
+            self.link_html(ryo_symbols::factory::new(self.kit.clone()), &mut registrar)?,
+            self.link_json(ryo_symbols::factory::new(self.kit.clone()), &mut registrar)?,
+            self.link_markdown(ryo_symbols::factory::new(self.kit.clone()), &mut registrar)?,
+            self.link_python(ryo_symbols::factory::new(self.kit.clone()), &mut registrar)?,
+            self.link_rust(ryo_symbols::factory::new(self.kit.clone()), &mut registrar)?,
+            self.link_toml(ryo_symbols::factory::new(self.kit.clone()), &mut registrar)?,
+            self.link_typescript(ryo_symbols::factory::new(self.kit.clone()), &mut registrar)?,
         ])
     }
 }
