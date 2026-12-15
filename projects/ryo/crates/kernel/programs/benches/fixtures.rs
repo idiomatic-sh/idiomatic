@@ -14,7 +14,7 @@ use ryo_plan::{
     },
     partition::types::RuleCut,
 };
-use ryo_programs::load::service::{LoadEnv, LoadService};
+
 use ryo_programs::{LinkedLanguage, LoadRequest, LoadedRules, PackSource, RuleSource};
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
@@ -31,7 +31,6 @@ use ryo_table::table::{
     schema::Shape,
     types::{CellKind, Count, ShapeColumn},
 };
-use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 /// Locate the multi-corpus replay subject directory.
@@ -111,20 +110,6 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for BenchLowerEnv {
     }
 }
 
-/// Production [`LoadEnv`] wiring real domain collaborators over measuring adapter `I`.
-pub(crate) struct BenchLoadEnv<I, D>(PhantomData<(I, D)>);
-
-impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>> LoadEnv
-    for BenchLoadEnv<I, D>
-{
-    type Dictionaries = D;
-    type Parse = ParseService<RyoQlSyntaxService<BenchSyntaxEnv>, Off>;
-    type Lower = LowerService<BenchLowerEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
-    type Terms = TermsService;
-    type Instruments = I;
-}
-
 /// Construct the production [`LowerService`] with zero-cost instrumentation.
 pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
     ryo_plan::factory::new(LowerParts {
@@ -165,8 +150,8 @@ pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
     .lower()
 }
 
-/// Construct the production [`LoadService`] over measuring adapter `kit`.
-pub(crate) fn build_loader<I>(kit: I) -> impl ryo_programs::Load
+/// Construct the production [`LoadServicePort`] over measuring adapter `kit`.
+pub(crate) fn build_loader<I>(kit: I) -> impl ryo_programs::load::interface::LoadServicePort
 where
     I: Instruments,
 {
@@ -199,17 +184,18 @@ where
         dictionaries.clone(),
         Off,
     );
-    LoadService::<BenchLoadEnv<I, _>>::new(
+    ryo_programs::factory::new(
         parse,
         build_lower(),
         prepare,
         TermsService,
+        CatalogService,
         dictionaries,
         kit,
     )
 }
 
-/// Restored multi-corpus workload for [`LoadService`] and [`ryo_programs::BindService`] replay.
+/// Restored multi-corpus workload for [`LoadServicePort`] and [`ryo_programs::BindService`] replay.
 pub(crate) struct CorpusInputs {
     /// Shared module catalog parsed once per load.
     pub modules: QueryModuleCatalog,
@@ -394,9 +380,9 @@ pub(crate) fn generate_rules(size: u32) -> Result<CorpusInputs, ReplayError> {
     })
 }
 
-/// Execute one [`LoadService::load`] call over `inputs`.
+/// Execute one [`LoadServicePort::load`] call over `inputs`.
 pub(crate) fn run_corpus_load(
-    loader: &impl ryo_programs::Load,
+    loader: &impl ryo_programs::load::interface::LoadServicePort,
     inputs: &CorpusInputs,
 ) -> LoadedRules {
     let sources: Vec<RuleSource<'_>> = inputs

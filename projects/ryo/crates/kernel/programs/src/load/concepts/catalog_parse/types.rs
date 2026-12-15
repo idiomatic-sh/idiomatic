@@ -6,6 +6,7 @@ use ryo_plan::lower::types::{PackPrograms, RuleRole};
 use std::collections::HashMap;
 
 /// Metadata retained for each rule in original request order across parse and lowering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RuleOrderEntry {
     /// Original load ordinal.
     pub ordinal: RuleOrdinal,

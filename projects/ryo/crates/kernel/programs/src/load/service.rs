@@ -4,78 +4,50 @@ use super::constants::{
     ACCEPTED_NAME, LOAD_ASSEMBLE_POINT_NAME, LOAD_LOWER_POINT_NAME, LOAD_PARSE_POINT_NAME,
     LOAD_POINT_NAME, REFUSED_NAME, ROWS_IN_NAME, ROWS_OUT_NAME,
 };
-use super::interface::Load;
+use super::interface::LoadServicePort;
 use super::types::{
     Admission, AdmittedRecord, CompactCatalog, CompactPlannedRule, LoadEntry, LoadRequest,
     LoadedRules, PlanLocation, PoolStepIndex, ProgramBase, Programs, ProgramsCount,
     ProgramsOutcome, ProgramsPoint, ProgramsState, RuleCoverage, RuleRefusal, SharedPrograms,
 };
 use crate::bind::constants::{BIND_POINT_NAME, BIND_RULE_POINT_NAME};
-use crate::load::concepts::assembly::service::{LoadAssembly, compact_plan};
-use crate::load::concepts::catalog_parse::service::CatalogParser;
+use crate::load::concepts::{
+    assembly::interface::AssemblyServicePort, catalog_parse::interface::CatalogParseServicePort,
+};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName, count_literal,
     outcome_literal, point_literal,
 };
-use ryo_operators::{HostedNumber, OperatorCall, Prepare, PreparedProgram, RuleOrdinal};
+use ryo_operators::{HostedNumber, OperatorCall, PreparedProgram, RuleOrdinal};
 use ryo_plan::{
-    lower::interface::Lower,
-    lower::types::{BindingSlice, Plan, PlanEmit, RuleEmit, WorkerRule},
+    lower::types::{BindingSlice, Plan, PlanEmit, PlannedRule, RuleEmit, WorkerRule},
     partition::types::RuleCut,
 };
-use ryo_relations::terms::interface::Terms;
-use ryo_ryoql::Parse;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::table::types::Count;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-/// Collaborator environment injected into [`LoadService`].
-pub trait LoadEnv: Send + Sync {
-    /// RyoQL's parser: each catalog parsed once, each pack's rules parsed.
-    type Parse: Parse;
-    /// Plan's lowering, called once per load over every pack.
-    type Lower: Lower;
-    /// Operators' prepare, which prepares each rule's own plan once at load.
-    type Prepare: Prepare + Send + Sync;
-    /// The declared terms used to seed ordinary public words.
-    type Terms: Terms + Send + Sync;
-    /// Opens writable symbol layers with the worker kit.
-    type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
-    /// The measuring adapter.
-    type Instruments: Instruments;
-}
-
-/// Concrete [`Load`] service holding its injected collaborators.
+/// Load compatible packs in a single parse and assembly session.
 #[derive(Debug)]
-pub struct LoadService<E: LoadEnv> {
-    /// Parser collaborator.
-    parse: CatalogParser<E::Parse, E::Instruments>,
-    /// Lowers compatible packs and assembles the shared prepared program.
-    assembly: LoadAssembly<E::Lower, E::Prepare, E::Terms, E::Dictionaries>,
-    /// Measuring adapter.
-    instruments: E::Instruments,
+pub(super) struct LoadService<P, A, I> {
+    /// Parses each distinct catalog once.
+    parse: P,
+    /// Admits rules into the shared program.
+    assembly: A,
+    /// Measures the complete load.
+    instruments: I,
 }
-
-impl<E: LoadEnv> LoadService<E> {
-    /// Receives the dependencies used to parse, lower, prepare, seed, and measure a load.
-    #[must_use = "Constructing LoadService has no effect unless Load::load is called."]
-    pub fn new(
-        parse: E::Parse,
-        lower: E::Lower,
-        prepare: E::Prepare,
-        terms: E::Terms,
-        dictionaries: E::Dictionaries,
-        instruments: E::Instruments,
-    ) -> Self {
+impl<P: CatalogParseServicePort, A: AssemblyServicePort, I: Instruments> LoadService<P, A, I> {
+    /// Bind the dependencies chosen at construction.
+    pub(super) fn new(parse: P, assembly: A, instruments: I) -> Self {
         Self {
-            parse: CatalogParser::new(parse, instruments.clone()),
-            assembly: LoadAssembly::new(lower, prepare, terms, dictionaries, instruments.clone()),
+            parse,
+            assembly,
             instruments,
         }
     }
 }
-
 /// Borrowed catalog plan and planned rule resolved for an original load ordinal.
 pub(crate) struct PlannedEntry<'a> {
     /// Owning compacted catalog plan.
@@ -83,23 +55,58 @@ pub(crate) struct PlannedEntry<'a> {
     /// Compact planned rule inside `plan`.
     pub rule: &'a CompactPlannedRule,
 }
-
-/// Reconstruct a temporary [`Plan`] for `workers` from a [`CompactCatalog`].
+/// Reconstruct a temporary [`Plan`] containing only the rules referenced by `workers` so fallback
+/// `Lower::logical` calls run without keeping all rule steps expanded in memory.
 pub(crate) fn materialize_plan_for_workers(
     catalog: &CompactCatalog,
     workers: &[WorkerRule],
 ) -> Plan {
-    crate::load::concepts::assembly::service::materialize_plan_for_workers(catalog, workers)
+    let mut rules = Vec::with_capacity(workers.len());
+    let mut indices = HashMap::with_capacity(workers.len());
+    for worker in workers {
+        if indices.contains_key(&worker.rule) {
+            continue;
+        }
+        let Some(&plan_pos) = catalog.indices.get(&worker.rule) else {
+            continue;
+        };
+        let Some(compact_rule) = catalog.rules.get(usize::from(plan_pos)) else {
+            continue;
+        };
+        let mut steps = Vec::with_capacity(compact_rule.step_indices.len());
+        for &pool_idx in &compact_rule.step_indices {
+            if let Some(call) = compact_step_call(catalog, pool_idx) {
+                steps.push(call.clone());
+            }
+        }
+        let next_pos = Count::from(rules.len());
+        let _prev = indices.insert(compact_rule.rule, next_pos);
+        rules.push(PlannedRule {
+            rule: compact_rule.rule,
+            steps,
+            emit: compact_rule.emit.clone(),
+            cut: compact_rule.cut.clone(),
+            slice: compact_rule.slice.clone(),
+            scopes: compact_rule.scopes.clone(),
+        });
+    }
+    Plan {
+        relations: catalog.relations.clone(),
+        rules,
+        unplanned: catalog.unplanned.clone(),
+        indices,
+    }
 }
-
-/// Look up one pooled [`OperatorCall`] by its [`PoolStepIndex`].
+/// Look up one pooled [`OperatorCall`] by its compact [`PoolStepIndex`].
 pub(crate) fn compact_step_call(
     catalog: &CompactCatalog,
     pool_index: PoolStepIndex,
 ) -> Option<&OperatorCall> {
-    crate::load::concepts::admission::service::step_call(catalog, pool_index)
+    let Ok(idx) = usize::try_from(pool_index.0) else {
+        return None;
+    };
+    catalog.step_pool.get(idx)
 }
-
 impl ProgramsCount {
     /// Build `rows_in` and `rows_out` measurement counts.
     pub(crate) fn rows(input: Count, output: Count) -> [MeasurementCount; 2] {
@@ -147,7 +154,9 @@ impl From<ProgramsOutcome> for OutcomeName {
     }
 }
 
-impl<E: LoadEnv> Load for LoadService<E> {
+impl<P: CatalogParseServicePort, A: AssemblyServicePort, I: Instruments> LoadServicePort
+    for LoadService<P, A, I>
+{
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
         let load_start = self.instruments.enter(ProgramsPoint::Load.into());
         let total_rules: usize = request.packs.iter().map(|pack| pack.rules.len()).sum();
@@ -171,7 +180,7 @@ pub fn programs(
     catalogs: Vec<Plan>,
     rules: Vec<LoadEntry>,
 ) -> Programs {
-    let catalogs: Vec<CompactCatalog> = catalogs.into_iter().map(compact_plan).collect();
+    let catalogs: Vec<CompactCatalog> = catalogs.into_iter().map(CompactCatalog::from).collect();
     let mut refusals = BTreeMap::new();
     let mut admitted_index = BTreeMap::new();
     let mut admitted = Vec::new();
@@ -372,4 +381,44 @@ pub fn cut(programs: &Programs, rule: RuleOrdinal) -> &RuleCut {
     let catalog = std::ops::Index::index(&state.catalogs, usize::from(location.catalog));
     let planned = std::ops::Index::index(&catalog.rules, usize::from(location.planned));
     &planned.cut
+}
+
+impl From<Plan> for CompactCatalog {
+    /// Deduplicate all per-rule `OperatorCall` vectors in `plan` into a shared pool, freeing duplicate
+    /// call storage while keeping lossless on-demand reconstruction for fallback `Bind::bind` calls.
+    fn from(plan: Plan) -> Self {
+        let mut step_pool: Vec<OperatorCall> = Vec::new();
+        let mut pool_index: HashMap<OperatorCall, PoolStepIndex> = HashMap::new();
+        let mut compact_rules = Vec::with_capacity(plan.rules.len());
+        for planned in plan.rules {
+            let mut indices = Vec::with_capacity(planned.steps.len());
+            for call in planned.steps {
+                let id = if let Some(&existing) = pool_index.get(&call) {
+                    existing
+                } else {
+                    let next_id = PoolStepIndex(u32::try_from(step_pool.len()).unwrap_or(u32::MAX));
+                    let _prev = pool_index.insert(call.clone(), next_id);
+                    step_pool.push(call);
+                    next_id
+                };
+                indices.push(id);
+            }
+            compact_rules.push(CompactPlannedRule {
+                rule: planned.rule,
+                step_indices: indices.into_boxed_slice(),
+                emit: planned.emit,
+                cut: planned.cut,
+                slice: planned.slice,
+                scopes: planned.scopes,
+            });
+        }
+        step_pool.shrink_to_fit();
+        Self {
+            relations: plan.relations,
+            step_pool,
+            rules: compact_rules,
+            unplanned: plan.unplanned,
+            indices: plan.indices,
+        }
+    }
 }

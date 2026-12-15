@@ -300,20 +300,7 @@ impl Prepare for CountingPrepare {
 
 /// Real load + counting bind environment to verify `SharedSlicePlan` reuse across sibling groups.
 struct CountingBindEnv<D>(std::marker::PhantomData<D>);
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>
-    crate::load::service::LoadEnv for CountingBindEnv<D>
-{
-    type Dictionaries = D;
-    type Parse = ryo_ryoql::ParseService<ryo_ryoql::RyoQlSyntaxService<TestEnv>, Off>;
-    type Lower = ryo_plan::LowerService<TestEnv>;
-    type Prepare = ryo_operators::PrepareService<
-        ryo_operators::KernelsService<ryo_operators::CompareService<Off>, Off, D>,
-        Off,
-        D,
-    >;
-    type Terms = ryo_relations::TermsService;
-    type Instruments = Off;
-}
+
 impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> BindEnv
     for CountingBindEnv<D>
 {
@@ -358,8 +345,8 @@ fn real_lower_for_test() -> ryo_plan::LowerService<TestEnv> {
 }
 
 fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
-    use crate::load::interface::Load as _;
-    use crate::load::service::LoadService;
+    use crate::load::interface::LoadServicePort as _;
+
     use crate::load::types::{LoadRequest, PackSource, RuleSource};
     use ryo_plan::lower::types::RuleRole;
     use ryo_relations::TermsService;
@@ -367,7 +354,7 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
         ParseService, QueryText, RuleText, RyoQlSyntaxService, query_module_catalog_try_new,
     };
 
-    let load_svc = LoadService::<CountingBindEnv<_>>::new(
+    let load_svc = crate::factory::new(
         ParseService::new(
             RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
@@ -387,6 +374,7 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
             Off,
         ),
         TermsService,
+        CatalogService,
         ryo_symbols::factory::new(Off),
         Off,
     );

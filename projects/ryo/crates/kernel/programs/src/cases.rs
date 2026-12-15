@@ -3,8 +3,7 @@
 use crate::bind::interface::Bind as _;
 use crate::bind::service::{BindEnv, BindService};
 use crate::bind::types::{BindLanguage, BindRequest, BoundPrograms};
-use crate::load::interface::Load as _;
-use crate::load::service::{LoadEnv, LoadService};
+
 use crate::load::types::{
     LinkedLanguage, LoadRequest, LoadedRules, PackSource, Programs, RelationSupply, RuleSource,
     Supply,
@@ -124,16 +123,7 @@ pub(crate) fn expansion(
 }
 /// Bind the selected dictionary operations to the fixture.
 pub(crate) struct ServiceEnv<D>(std::marker::PhantomData<D>);
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> LoadEnv
-    for ServiceEnv<D>
-{
-    type Dictionaries = D;
-    type Parse = ParseService<RyoQlSyntaxService<TestEnv>, Off>;
-    type Lower = MockLower;
-    type Prepare = Scripted<D>;
-    type Terms = TermsService;
-    type Instruments = Off;
-}
+
 impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> BindEnv
     for ServiceEnv<D>
 {
@@ -269,7 +259,7 @@ pub(crate) fn ordinary_worker(rule: RuleOrdinal, binding: BindingNumber) -> Work
     }
 }
 
-/// Build a [`Programs`] admitting every rule in `rules` via [`LoadService`].
+/// Build a [`Programs`] admitting every rule in `rules` via [`LoadServicePort`].
 pub(crate) fn build_programs(relations: Vec<PlanRelation>, rules: Vec<PlannedRule>) -> Programs {
     let ords: Vec<RuleOrdinal> = rules.iter().map(|rule| rule.rule).collect();
     load_plan(make_plan(relations, rules, Vec::new()), &ords, &[]).programs
@@ -306,6 +296,8 @@ pub(crate) struct MockLower {
     pub plan: Plan,
     /// Captured `packs` per `lower` call.
     pub lower_calls: Arc<Mutex<Vec<Vec<PackPrograms>>>>,
+    /// Number of merged relation declarations forwarded in each request.
+    pub declaration_counts: Arc<Mutex<Vec<usize>>>,
     /// Captured `rules` per `logical` call.
     pub logical_calls: Arc<Mutex<Vec<Vec<WorkerRule>>>>,
     /// Count of `judge` calls.
@@ -318,6 +310,7 @@ impl MockLower {
         Self {
             plan,
             lower_calls: Arc::default(),
+            declaration_counts: Arc::default(),
             logical_calls: Arc::default(),
             judge_calls: Arc::default(),
         }
@@ -331,6 +324,7 @@ impl MockLower {
 impl Lower for MockLower {
     fn lower(&self, request: LowerRequest<'_>) -> Plan {
         lock(&self.lower_calls).push(request.packs.to_vec());
+        lock(&self.declaration_counts).push(request.declared.len());
         self.plan.clone()
     }
     fn logical<T>(
@@ -472,15 +466,12 @@ pub(crate) fn prepared_with_refused_rule(rule: RuleOrdinal) -> PreparedProgram {
 }
 
 /// Run a single-pack load over `names`, `ordinals`, and `languages`.
-pub(crate) fn load_pack<E>(
-    svc: &LoadService<E>,
+pub(crate) fn load_pack(
+    svc: &impl crate::load::interface::LoadServicePort,
     names: &[&str],
     ords: &[RuleOrdinal],
     langs: &[LinkedLanguage],
-) -> LoadedRules
-where
-    E: LoadEnv,
-{
+) -> LoadedRules {
     let cat = empty_catalog();
     let text = RuleText::Written(SAMPLE_QUERY.to_owned().into());
     let ids: Vec<RuleId> = names.iter().map(|name| rule_id(name)).collect();
@@ -508,13 +499,14 @@ where
     })
 }
 
-/// Run a single-pack load with a fresh `LoadService` returning `plan`.
+/// Run a single-pack load with a fresh `LoadServicePort` returning `plan`.
 pub(crate) fn load_plan(plan: Plan, ords: &[RuleOrdinal], langs: &[LinkedLanguage]) -> LoadedRules {
-    let svc = LoadService::<ServiceEnv<_>>::new(
+    let svc = crate::factory::new(
         ParseService::new(RyoQlSyntaxService::<TestEnv>::new(grammar(), Off), Off),
         MockLower::with_plan(plan),
         MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
         TermsService,
+        CatalogService,
         ryo_symbols::factory::new(Off),
         Off,
     );
@@ -557,4 +549,36 @@ pub(crate) const fn grammar() -> <TestEnv as RyoQlSyntaxEnv>::Documents {
         ryo_ryoql::ProgramIdentityService::new(Off),
         Off,
     )
+}
+
+/// Expected outcomes of loads with no accepted plans, in original rule order.
+#[derive(Debug)]
+pub(crate) enum ExpectedLoad {
+    /// No rules to publish.
+    Empty,
+    /// The specified rule had no emit in its planned catalog.
+    MissingEmit(RuleOrdinal),
+}
+
+impl PartialEq<ExpectedLoad> for LoadedRules {
+    fn eq(&self, other: &ExpectedLoad) -> bool {
+        use crate::load::types::RuleRefusal;
+
+        let state = self.programs.as_ref();
+        if !state.admitted.is_empty() || !state.admitted_index.is_empty() {
+            return false;
+        }
+        match other {
+            ExpectedLoad::Empty => self.refused.is_empty() && state.refusals.is_empty(),
+            ExpectedLoad::MissingEmit(rule) => {
+                matches!(self.refused.as_slice(),[entry]
+                if entry.rule==*rule && matches!(entry.refusal, RuleRefusal::Plan(PlanError::MissingEmit)))
+                    && state.refusals.len() == 1
+                    && matches!(
+                        state.refusals.get(rule),
+                        Some(RuleRefusal::Plan(PlanError::MissingEmit))
+                    )
+            }
+        }
+    }
 }
