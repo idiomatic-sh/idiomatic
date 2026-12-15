@@ -301,7 +301,7 @@ fn check_axis(service: &impl PrefixProbesServicePort) {
     let work = crate::test_worker::restore(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
-        &OperatorCall::Axis(args.clone()),
+        &OperatorCall::Axis(args),
         [source, link, source],
         &[nodes, edges],
         Vec::new(),
