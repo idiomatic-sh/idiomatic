@@ -239,7 +239,7 @@ fn mismatched_cell_kind_key_pair_is_not_dropped_under_single_file_clean()
         ryo_symbols::factory::new(instrumentation::Off),
         instrumentation::Off,
     )
-    .antijoin_with_elision(
+    .antijoin(
         &args,
         &left.reader(),
         &right.reader(),
@@ -247,7 +247,7 @@ fn mismatched_cell_kind_key_pair_is_not_dropped_under_single_file_clean()
             left: &left_shape,
             right: &right_shape,
         },
-        FileDomain::SingleFileClean,
+        FileDomain::SingleFileClean.into(),
         &mut writer,
     )?;
     let out = writer.finish();
@@ -404,7 +404,7 @@ fn skewed_multikey_antijoin_probes_trigger_composite_fallback_n_vs_4n()
             ryo_symbols::factory::new(instrumentation::Off),
             instrumentation::Off,
         )
-        .antijoin_with_elision(
+        .antijoin(
             &args,
             &left.reader(),
             &counted_right,
@@ -412,7 +412,7 @@ fn skewed_multikey_antijoin_probes_trigger_composite_fallback_n_vs_4n()
                 left: &schema,
                 right: &schema,
             },
-            FileDomain::General,
+            FileDomain::General.into(),
             &mut writer,
         )?;
         let out = writer.finish();
@@ -556,7 +556,7 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
         ryo_symbols::factory::new(instrumentation::Off),
         instrumentation::Off,
     )
-    .antijoin_with_elision(
+    .antijoin(
         &args,
         &left,
         &right,
@@ -564,7 +564,7 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
             left: &shape,
             right: &shape,
         },
-        FileDomain::General,
+        FileDomain::General.into(),
         &mut writer,
     )?;
     assert_eq!(writer.finish().rows_as_words(), vec![vec![1_u64]]);
@@ -708,7 +708,7 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
         ryo_symbols::factory::new(instrumentation::Off),
         instrumentation::Off,
     )
-    .antijoin_with_context(
+    .antijoin(
         &args,
         &left,
         &right,
@@ -744,7 +744,7 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
         ryo_symbols::factory::new(instrumentation::Off),
         instrumentation::Off,
     )
-    .antijoin_with_context(
+    .antijoin(
         &args,
         &left,
         &right_early,
@@ -781,4 +781,74 @@ fn operator_contract() {
 /// Fail at cursor creation even when a caller never advances the cursor.
 fn forbidden_postings(reason: &str) -> std::iter::Empty<ryo_table::table::types::RowNumber> {
     panic!("{reason}")
+}
+
+#[test]
+fn cross_file_translated_scan_skips_postings_on_both_sides_of_the_tiny_buffer_limit()
+-> Result<(), crate::OperatorFault> {
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "k".to_owned().into(),
+        kind: CellKind::Symbol,
+    }]);
+    let args = crate::AntijoinArguments {
+        left: 0.into(),
+        right: 1.into(),
+        left_on: vec!["k".to_owned().into()],
+        right_on: vec!["k".to_owned().into()],
+    };
+    let left = ZeroPostingsRawTable {
+        kinds: &[CellKind::Symbol],
+        cols: &[&[7, 9, u64::MAX, 3, 9, 8, 7]],
+        rows: 7,
+    };
+    let mut store = crate::test_tables::Store::<false>::default();
+    let prepared = store.prepare(&shape);
+    let worker = crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
+    for (rows, expected) in [(4_usize, vec![9, 9, 8]), (5, vec![9, 9])] {
+        let right = ZeroPostingsRawTable {
+            kinds: &[CellKind::Symbol],
+            cols: &[&[7, 3, u64::MAX, 7, 8]],
+            rows,
+        };
+        let mut writer = store.write(&prepared, 7.into());
+        worker.antijoin(
+            &args,
+            &left,
+            &right,
+            super::types::AntijoinShapes {
+                left: &shape,
+                right: &shape,
+            },
+            AntijoinContext {
+                file_domain: FileDomain::General,
+                phase: PairPhase::CrossFile,
+                right_reaches: &[KeyReach::EveryPiece],
+            },
+            &mut writer,
+        )?;
+        assert_eq!(
+            writer.finish().rows_as_words(),
+            expected
+                .into_iter()
+                .map(|key| vec![key])
+                .collect::<Vec<_>>()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn local_antijoin_context_inherits_the_clean_file_guarantee_only_from_its_domain() {
+    for (domain, phase) in [
+        (FileDomain::General, PairPhase::SingleFile),
+        (FileDomain::SingleFileClean, PairPhase::SingleFileClean),
+    ] {
+        let context = AntijoinContext::from(domain);
+        assert_eq!(context.file_domain, domain);
+        assert_eq!(context.phase, phase);
+        assert_eq!(context.right_reaches, &[]);
+    }
 }

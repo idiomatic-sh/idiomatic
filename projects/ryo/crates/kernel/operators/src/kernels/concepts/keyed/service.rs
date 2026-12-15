@@ -606,8 +606,11 @@ impl<Owner: ObservationServicePort> KeyedServicePort for Owner {
             args,
             &left_read,
             right,
-            left_shape,
-            right_shape,
+            crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes {
+                left: left_shape,
+                right: right_shape,
+            },
+            crate::operands::types::FileDomain::General.into(),
             &mut writer,
         );
         finish(&mut buffers.store, writer, outcome)
@@ -730,7 +733,7 @@ impl<Owner: ObservationServicePort> KeyedServicePort for Owner {
             &node.shape,
             left_read.rows(),
         )?;
-        let outcome = self.antijoin_with_elision(
+        let outcome = self.antijoin(
             args,
             &left_read,
             right,
@@ -738,7 +741,7 @@ impl<Owner: ObservationServicePort> KeyedServicePort for Owner {
                 left: left_shape,
                 right: right_shape,
             },
-            node.profile.file_domain,
+            node.profile.file_domain.into(),
             &mut writer,
         );
         finish(&mut buffers.store, writer, outcome)

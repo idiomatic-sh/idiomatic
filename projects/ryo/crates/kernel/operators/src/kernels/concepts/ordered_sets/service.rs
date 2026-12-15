@@ -294,7 +294,7 @@ impl<Owner: ObservationServicePort> OrderedSetsServicePort for Owner {
             Vec::new()
         };
         let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
-        let answer = self.antijoin_with_context(
+        let answer = self.antijoin(
             arguments,
             left,
             right,

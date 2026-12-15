@@ -134,31 +134,9 @@ use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 pub(crate) trait AntijoinKernelServicePort {
     /// Bound arguments supplied for this item.
     type Arguments;
-    /// Exclude a left row when the right-hand store finds its complete key.
-    fn antijoin(
-        &self,
-        arguments: &Self::Arguments,
-        left: &impl TableColumns,
-        right: &impl TableRead,
-        left_shape: &Shape,
-        right_shape: &Shape,
-        writer: &mut impl RowWriteServicePort,
-    ) -> Result<(), OperatorFault>;
-    /// Exclude a left row when the right-hand store finds its complete key, with optional `File` elision.
-    fn antijoin_with_elision(
-        &self,
-        arguments: &Self::Arguments,
-        left: &impl TableColumns,
-        right: &impl TableRead,
-        shapes: crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes<
-            '_,
-        >,
-        file_domain: FileDomain,
-        writer: &mut impl RowWriteServicePort,
-    ) -> Result<(), OperatorFault>;
     /// Exclude a left row when the right-hand store finds its complete key, honoring cross-file
     /// `KeyReach` metadata to flip asymmetric `EveryPiece` probes to build-left / stream-scan-right.
-    fn antijoin_with_context(
+    fn antijoin(
         &self,
         arguments: &Self::Arguments,
         left: &impl TableColumns,

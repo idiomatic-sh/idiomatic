@@ -74,6 +74,20 @@ pub(crate) struct AntijoinContext<'a> {
     pub right_reaches: &'a [KeyReach],
 }
 
+/// A file-local operation has no cross-file piece routing information.
+impl From<FileDomain> for AntijoinContext<'_> {
+    fn from(file_domain: FileDomain) -> Self {
+        Self {
+            file_domain,
+            phase: match file_domain {
+                FileDomain::SingleFileClean => PairPhase::SingleFileClean,
+                FileDomain::General => PairPhase::SingleFile,
+            },
+            right_reaches: &[],
+        }
+    }
+}
+
 /// One aligned `(left, right)` antijoin key column pair with its kind and right-hand reach.
 #[derive(Clone, Copy)]
 pub(super) struct KeyPair {
