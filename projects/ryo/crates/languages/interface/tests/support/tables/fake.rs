@@ -529,6 +529,13 @@ impl<I: Instruments> Store<I> {
 impl<I: Instruments> StoreFactory for Store<I> {
     type Store = Self;
 
+    fn packed<'a>(&self, packed: &'a TestTable) -> impl StoredRead + 'a + use<'a, I>
+    where
+        Self: 'a,
+    {
+        ryo_table::pack_tables::interface::PackTablesServicePort::packed(self, packed)
+    }
+
     fn worker(&self, _share: WorkerShare) -> Self {
         Self {
             shapes: Arc::clone(&self.shapes),

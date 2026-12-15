@@ -110,6 +110,15 @@ fn file_buffers_keep_their_tables_on_the_worker() {
     struct Factory(std::sync::Mutex<Vec<std::thread::ThreadId>>);
     impl ryo_table::tables::interface::TablesServicePort for Factory {
         type Store = Store;
+        fn packed<'a>(
+            &self,
+            packed: &'a TestTable,
+        ) -> impl ryo_table::stored_read::interface::StoredReadServicePort + 'a + use<'a>
+        where
+            Self: 'a,
+        {
+            packed.reader()
+        }
         fn worker(&self, share: WorkerShare) -> Store {
             assert_eq!(usize::from(share.0), 1);
             self.0.lock().unwrap().push(std::thread::current().id());

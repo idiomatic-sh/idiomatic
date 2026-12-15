@@ -394,6 +394,13 @@ pub(crate) struct DistinctKeys {
 }
 impl<const COUNTED: bool> ryo_table::tables::interface::TablesServicePort for Store<COUNTED> {
     type Store = Self;
+    fn packed<'a>(&self, packed: &'a TestTable) -> impl StoredRead + 'a + use<'a, COUNTED>
+    where
+        Self: 'a,
+    {
+        ryo_table::pack_tables::interface::PackTablesServicePort::packed(self, packed)
+    }
+
     fn worker(&self, _: ryo_table::tables::types::WorkerShare) -> Self {
         Self::default()
     }
