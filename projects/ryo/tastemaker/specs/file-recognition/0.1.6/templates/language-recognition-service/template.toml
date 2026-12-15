@@ -7,6 +7,7 @@ content = '''
 use ryo_language::walk::interface::LanguageServicePort;
 compile_error!("TM: import the instrument, source path and recognition types from the shared language interface");
 
+{% endif -%}
 pub(super) struct LanguageService<I> {
     instruments: I,
 }
@@ -22,7 +23,6 @@ impl<I: Instruments> LanguageServicePort for LanguageService<I> {
         compile_error!("TM: classify the path under the supplied instruments using the provider policy")
     }
 }
-{% endif -%}
 '''
 
 [params]
@@ -81,3 +81,42 @@ impl<I: ryo_language::Instruments> LanguageServicePort for LanguageService<I> {
 id = 'file-missing'
 scenario = 'The provider is missing its recognition component.'
 then.findings = [{ rule = 'language-recognition-service#count', path = '.' }]
+
+[[scenarios]]
+id = "renamed-operation"
+scenario = "The service must retain its operation declaration."
+given.files.'src/domain/language/service.rs' = '''
+pub(super) struct LanguageService;
+impl LanguageService { pub(super) const fn new() -> Self { Self } }
+impl LanguageServicePort for LanguageService {
+    fn changed(&self) {}
+}
+'''
+then.findings = [{ rule = "language-recognition-service#template", path = "src/domain/language/service.rs" }]
+
+[[scenarios]]
+id = "renamed-constructor"
+scenario = "The service must retain its constructor declaration."
+given.files.'src/domain/language/service.rs' = '''
+pub(super) struct LanguageService;
+impl LanguageService { pub(super) const fn bind() -> Self { Self } }
+impl LanguageServicePort for LanguageService {
+    fn recognizes(&self) {}
+}
+'''
+then.findings = [{ rule = "language-recognition-service#template", path = "src/domain/language/service.rs" }]
+
+[[scenarios]]
+id = "renamed-port"
+scenario = "The service must retain its port declaration."
+given.files.'src/domain/language/service.rs' = '''
+pub(super) struct LanguageService;
+impl LanguageService { pub(super) const fn new() -> Self { Self } }
+impl OtherServicePort for LanguageService {
+    fn recognizes(&self) {}
+}
+'''
+then.findings = [
+  { rule = "language-recognition-service#template", path = "src/domain/language/service.rs" },
+  { rule = "language-recognition-service#template", path = "src/domain/language/service.rs" },
+]

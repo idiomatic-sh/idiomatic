@@ -7,7 +7,7 @@ specs = [
   { spec = "idiomatic.ryo/provider-port@0.1.1", include = ["src/outbound/{port}"], exclude = ["src/outbound/syntax"], count = { min = 0 }, description = "A parser-only language needs no extra ports. Each additional port owns an interface, registry and shared proof." },
   { spec = "idiomatic.ryo/provider-implementation@0.1.2", include = ["src/outbound/{port}/adapters/{implementation}"], exclude = ["src/outbound/syntax/adapters/*", "src/outbound/manifest_reading/adapters/*", "src/outbound/embedded/adapters/*"], count = { min = 0 }, description = "Require the implementation and proof of each adapter without a specialized parser, manifest reader or embedding scaffold." },
   { alias = "relation-member", spec = "idiomatic.ryo/relation-member@0.1.5", include = ["src/domain/relations/collections/relations/{relation}"], exclude = ["src/domain/relations/collections/relations/fixtures"], description = "Every relation owns a private implementation, an injected factory and the collection proof." },
-  { spec = "idiomatic.ryo/file-recognition@0.1.5", include = ["src/domain/language"], params = { lang = { param = "lang" } }, description = "Native path classification with the shared domain concept checks." },
+  { spec = "idiomatic.ryo/file-recognition@0.1.6", include = ["src/domain/language"], params = { lang = { param = "lang" } }, description = "Native path classification with the shared domain concept checks." },
   { spec = "idiomatic.ryo/provider-adapter@0.1.2", include = ["src/outbound/{port}/adapters/{implementation}"], count = { min = 0 }, description = "Discover each adapter and apply the same shared contract proof to every port." },
   { alias = "domain-concept", spec = "idiomatic.arch/concept@0.2.13", include = ["src/domain/{concept}"], exclude = ["src/domain/extras", "src/domain/language", "src/domain/nodes", "src/domain/relations", "src/domain/syntax", "src/domain/tokens"], count = { min = 0 }, params = { item-trait = ["relations=ryo_language::FillItem", "manifests=ryo_language::ManifestItem", "links=ryo_language::ManifestItem"], implements = [], contracts = [] }, description = "Every other domain concept of the language is a concept, with its nested parts and groups of cases: the five this spec places itself (the extras, the nodes, the relations, the syntax and the tokens) are left to it." },
   { alias = "benchmark", spec = "idiomatic.ryo/benchmark@0.2.19", include = ["benchmarks"], count = { min = 1 }, params = { lang = { param = "lang" } }, description = "Comparative lint benchmarks, when this language has begun its rollout; the shared harness audits completeness." },
@@ -23876,3 +23876,19 @@ mod tests;
 '''
 then.only = ["idiomatic.ryo/language/language-outbound-syntax-fixtures-fake#template"]
 then.findings = [{ rule = "idiomatic.ryo/language/language-outbound-syntax-fixtures-fake#template", path = "demo/src/outbound/syntax/fixtures/fake.rs" }]
+
+[[scenarios]]
+id = "service-without-constructor"
+scenario = "A provider cannot rename the service constructor called by its factory."
+given.files.'demo/src/domain/syntax/service.rs' = '''
+pub(super) struct SyntaxService;
+impl SyntaxService { pub(super) const fn bind() -> Self { Self } }
+impl SyntaxServicePort for SyntaxService {
+    fn vocabulary(&self) {}
+    fn node(&self) {}
+    fn kind(&self) {}
+    fn token_text(&self) {}
+}
+'''
+then.only = ["idiomatic.ryo/language/language-domain-syntax-service#template"]
+then.findings = [{ rule = "idiomatic.ryo/language/language-domain-syntax-service#template", path = "demo/src/domain/syntax/service.rs" }]

@@ -1,3 +1,7 @@
+## 0.1.6
+
+Check the generated recognition and syntax service declarations, constructors and port operations in completed providers.
+
 ## 0.1.5
 
 Bind the worker to caller-selected implementations through shared, statically dispatched contracts.

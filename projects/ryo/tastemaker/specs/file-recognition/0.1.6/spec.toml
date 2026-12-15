@@ -73,3 +73,16 @@ then.findings = [
   { rule = "idiomatic.arch/unfilled-scaffold", path = "src/domain/language/service.rs", line = 1 },
   { rule = "idiomatic.arch/unfilled-scaffold", path = "src/domain/language/service.rs", line = 3 },
 ]
+
+[[scenarios]]
+id = "service-without-constructor"
+scenario = "A provider cannot rename the service constructor called by its factory."
+given.files.'src/domain/language/service.rs' = '''
+pub(super) struct LanguageService;
+impl LanguageService { pub(super) const fn bind() -> Self { Self } }
+impl LanguageServicePort for LanguageService {
+    fn recognizes(&self) {}
+}
+'''
+then.only = ["idiomatic.ryo/file-recognition/language-recognition-service#template"]
+then.findings = [{ rule = "idiomatic.ryo/file-recognition/language-recognition-service#template", path = "src/domain/language/service.rs" }]

@@ -1,3 +1,7 @@
+## 0.5.54
+
+Check the generated recognition and syntax service declarations, constructors and port operations in completed providers.
+
 ## 0.5.53
 
 Check the service port beside each application service, domain concept service, nested service or reader discovered by these placements. Preserve passive contracts without a service.

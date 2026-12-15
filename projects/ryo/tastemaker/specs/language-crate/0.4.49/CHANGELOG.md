@@ -1,3 +1,7 @@
+## 0.4.49
+
+Check the generated recognition and syntax service declarations, constructors and port operations in completed providers.
+
 ## 0.4.48
 
 Attribute concrete selections in macro arguments to the calling scope. Resolve imported implementations and preserve calls on injected values.
