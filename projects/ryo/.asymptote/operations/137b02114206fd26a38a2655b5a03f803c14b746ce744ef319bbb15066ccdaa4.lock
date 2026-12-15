@@ -1,0 +1,9 @@
+version = 1
+parents = ["5fe9e438e785a6b05b28e9d76a690e62ae804fb2f7d98ab0d4d558006acbb859"]
+
+[[perf]]
+reasons = ["Seed two zero-allocation counters for 1024 completeness classifications under the injected policy"]
+records = [
+  { tool = "memory-allocation", benchmark = "completeness/sensitivity_of", measure = "max-bytes", best = 0.0 },
+  { tool = "memory-allocation", benchmark = "completeness/sensitivity_of", measure = "total-blocks", best = 0.0 },
+]
