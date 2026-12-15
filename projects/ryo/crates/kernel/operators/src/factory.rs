@@ -21,6 +21,8 @@ use crate::kernels::concepts::band::schema::PairContext;
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
+use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
@@ -270,7 +272,12 @@ where
         P: PlanInputs<Store>,
         R: Resources,
     {
-        crate::kernels::factory::new(self, run)
+        let kit = self.operation_observer();
+        let evaluator = crate::run::concepts::evaluate::factory::new(kit.clone());
+        let resolver = crate::run::concepts::inputs::factory::new(kit);
+        let native = crate::run::concepts::native_keyed::factory::new(kit);
+        let order = crate::kernels::concepts::select_order::factory::new(kit);
+        crate::kernels::factory::new(self, evaluator, resolver, native, order, run)
     }
 }
 
@@ -283,5 +290,15 @@ impl<K, I: Instruments, Words: InternServicePort, C> PrepareService<K, I, Words,
         let joins = prefix_joins::factory::new(kit, self, semijoins.clone());
         let expand = prefix_expand::factory::new(kit, self.literals(), self, self);
         prefix_compilation::factory::new(kit, self, self, probes, semijoins, joins, expand)
+    }
+}
+
+impl<'scope, 'frame, S, T> OrderedSetsBindingServicePort<'scope, 'frame, S> for T
+where
+    S: Tables + 'frame,
+    T: KernelExecutionServicePort<'scope, 'frame, Store = S>,
+{
+    fn ordered_sets(&mut self) -> impl OrderedSetsServicePort<'scope, 'frame, S> {
+        crate::kernels::concepts::ordered_sets::factory::new(self)
     }
 }

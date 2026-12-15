@@ -1,6 +1,5 @@
 //! Construct a kernel execution with the selected worker and its recorder.
-use super::concepts::ordered_sets::interface::OrderedSetsServicePort;
-use super::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
+use super::concepts::select_order::interface::SelectOrderServicePort;
 use super::service::KernelExecutionService;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
@@ -9,6 +8,9 @@ use crate::kernels::concepts::selection_binding::interface::SelectionBindingServ
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::run::concepts::evaluate::interface::EvaluateServicePort;
+use crate::run::concepts::inputs::interface::InputsServicePort;
+use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::{PlanInputs, RunServicePort};
 use instrumentation::Instruments;
@@ -17,6 +19,10 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Borrow one frame for a complete invocation, including recursive producer requests.
 pub(crate) fn new<'scope, 'r, I, O, D, Store, P, R>(
     owner: &'scope O,
+    evaluator: impl EvaluateServicePort + 'scope,
+    resolver: impl InputsServicePort + 'scope,
+    native: impl NativeKeyedServicePort + 'scope,
+    order: impl SelectOrderServicePort + 'scope,
     run: &'scope mut Evaluation<'r, D, Store, P, R>,
 ) -> impl KernelExecutionServicePort<'scope, 'r, Store = Store> + 'scope
 where
@@ -32,19 +38,5 @@ where
     R: Resources,
 {
     let kit = owner.operation_observer();
-    let evaluator = crate::run::concepts::evaluate::factory::new(kit.clone());
-    let resolver = crate::run::concepts::inputs::factory::new(kit);
-    let native = crate::run::concepts::native_keyed::factory::new(kit);
-    let order = super::concepts::select_order::factory::new(kit);
     KernelExecutionService::new(kit, owner, evaluator, resolver, native, order, run)
-}
-
-impl<'scope, 'frame, S, T> OrderedSetsBindingServicePort<'scope, 'frame, S> for T
-where
-    S: Tables + 'frame,
-    T: KernelExecutionServicePort<'scope, 'frame, Store = S>,
-{
-    fn ordered_sets(&mut self) -> impl OrderedSetsServicePort<'scope, 'frame, S> {
-        super::concepts::ordered_sets::factory::new(self)
-    }
 }
