@@ -5,7 +5,11 @@ use crate::projection::ProjectionKit;
 use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use divan::Bencher;
+use glob_matching::interface::GlobMatchingServicePort as _;
+use glob_pattern::interface::GlobPatternServicePort as _;
+use glob_pattern::types::{GlobText, TextGlobProgram};
 use instrumentation::Off;
+use op::compare::concepts::{glob_matching, glob_pattern};
 use op::match_binding::interface::MatchBindingServicePort;
 use op::scalar_match::interface::ScalarMatchServicePort as _;
 use ryo_operators as op;
@@ -21,8 +25,8 @@ use ryo_operators::{
     prepare::types::PlanInput, run::types::NodeTable,
 };
 use ryo_replay::{
-    Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError, Suite,
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError, Suite,
 };
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -203,14 +207,24 @@ impl<C: CompareServicePort + 'static> ReplayCase<RecordingKit, C> for CompareRep
     }
 }
 
+/// Production operation that prepares the predicate for a captured set of subjects.
+enum Binding {
+    /// Exercise the worker's configured function table.
+    Scalar,
+    /// Prepare one pattern for the Unicode interpreter.
+    Interpreted,
+    /// Compile all the alternatives in a brace expression.
+    Compiled,
+}
+
 /// Typed selection shared by the capture, oracle and production caller.
 trait ScalarCase {
     /// Closed compiler identifier supplied to the production port.
     const FUNCTION: Function;
     /// Independent replay selector.
     const OPERATION: OperationId;
-    /// A nested production service selected independently from its scalar operation.
-    const POINT: Option<&'static str> = None;
+    /// Bind through the scalar worker unless measuring a compiler directly.
+    const BINDING: Binding = Binding::Scalar;
 }
 
 /// Price interpreted pattern preparation and check both Unicode subjects.
@@ -218,8 +232,7 @@ struct InterpretedGlob;
 impl ScalarCase for InterpretedGlob {
     const FUNCTION: Function = Function::GlobAny;
     const OPERATION: OperationId = OperationId::new("compare.interpreted-glob");
-    const POINT: Option<&'static str> =
-        Some("ryo_operators::compare::concepts::glob_pattern::service::prepare_pattern");
+    const BINDING: Binding = Binding::Interpreted;
 }
 
 /// Price compiled brace alternatives against independent historical verdicts.
@@ -227,8 +240,7 @@ struct GlobCompiler;
 impl ScalarCase for GlobCompiler {
     const FUNCTION: Function = Function::GlobAny;
     const OPERATION: OperationId = OperationId::new("compare.compile-globs");
-    const POINT: Option<&'static str> =
-        Some("ryo_operators::compare::concepts::glob_matching::service::compile_globs");
+    const BINDING: Binding = Binding::Compiled;
 }
 
 /// One binding and the subjects on which its result must be correct.
@@ -242,16 +254,16 @@ struct PredicateInput {
 
 /// Bind once with the selected kit. Evaluate the resulting predicate on independent subject spellings.
 struct PredicateReplay<T>(PhantomData<T>);
-impl<T: ScalarCase, C: CompareServicePort + 'static> ReplayCase<RecordingKit, C>
+impl<T: ScalarCase, C: CompareServicePort + 'static> ReplayCase<RecordingKit, (C, ComponentKit)>
     for PredicateReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = (C, PredicateInput);
+    type Prepared = (C, ComponentKit, PredicateInput);
     type Expected = Vec<bool>;
     type Output<'a> = Result<Vec<bool>, OperatorFault>;
     fn prepare(
         capture: &Capture,
-        kit: C,
+        (service, observer): (C, ComponentKit),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let input: PredicateInput =
             serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
@@ -263,12 +275,24 @@ impl<T: ScalarCase, C: CompareServicePort + 'static> ReplayCase<RecordingKit, C>
             ));
         }
         Ok(Preparation {
-            prepared: (kit, input),
+            prepared: (service, observer, input),
             expected,
         })
     }
-    fn run((service, input): &mut Self::Prepared) -> Self::Output<'_> {
-        let bound = service.bind(T::FUNCTION, input.right.as_bytes().into())?;
+    fn run((service, observer, input): &mut Self::Prepared) -> Self::Output<'_> {
+        let bound = match T::BINDING {
+            Binding::Scalar => service.bind(T::FUNCTION, input.right.as_bytes().into())?,
+            Binding::Interpreted => {
+                let pattern =
+                    glob_pattern::factory::new(observer).prepare_pattern(GlobText(&input.right));
+                BoundComparison::from(TextGlobProgram::from(pattern))
+            }
+            Binding::Compiled => {
+                let patterns = glob_pattern::factory::new(observer);
+                let compiler = glob_matching::factory::new(observer, patterns);
+                BoundComparison::from(compiler.compile_globs([GlobText(&input.right)]))
+            }
+        };
         Ok(input
             .subjects
             .iter()
@@ -425,12 +449,23 @@ impl<
 }
 
 /// Bind the public comparison port with the measured scalar or its selected compiler.
-fn predicate<T>(kit: &RecordingKit) -> impl CompareServicePort + use<T>
+fn predicate<T>(kit: &RecordingKit) -> (impl CompareServicePort + use<T>, ComponentKit)
 where
     T: ScalarCase,
 {
-    let observer = T::POINT.map_or_else(|| kit.component(), |point| kit.at_point(point));
-    op::compare::factory::new(FunctionItems, observer)
+    let observer = match T::BINDING {
+        Binding::Scalar => kit.component(),
+        Binding::Interpreted => {
+            kit.at_point("ryo_operators::compare::concepts::glob_pattern::service::prepare_pattern")
+        }
+        Binding::Compiled => {
+            kit.at_point("ryo_operators::compare::concepts::glob_matching::service::compile_globs")
+        }
+    };
+    (
+        op::compare::factory::new(FunctionItems, observer.clone()),
+        observer,
+    )
 }
 
 /// Each selected operation has a distinct typed case and digest-pinned input/output.

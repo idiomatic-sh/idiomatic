@@ -2,7 +2,7 @@
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem, PredicateInput};
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
 use crate::compare::concepts::glob_pattern::types::GlobText;
-use crate::compare::types::{BoundComparison, BoundPredicate, Function};
+use crate::compare::types::{BoundComparison, Function};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
@@ -33,9 +33,7 @@ impl<Owner: ObservationServicePort, Compiler: GlobMatchingServicePort> Functions
                         .compiler
                         .compile_globs(patterns.iter().map(|pattern| GlobText(pattern.as_ref()))),
                 };
-                Ok(FunctionResult::Bound(BoundComparison::from(
-                    BoundPredicate::Globs(compiled),
-                )))
+                Ok(FunctionResult::Bound(BoundComparison::from(compiled)))
             },
         )
     }
