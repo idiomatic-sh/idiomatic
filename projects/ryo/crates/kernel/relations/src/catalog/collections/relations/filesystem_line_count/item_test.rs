@@ -5,7 +5,7 @@ use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::FilesystemLineCountRow;
 use crate::cells::types::{FileId, Integer};
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 fn row() -> FilesystemLineCountRow {
     FilesystemLineCountRow {

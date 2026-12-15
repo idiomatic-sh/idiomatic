@@ -7,7 +7,7 @@ use crate::{
     cells::types::{FileId, NodeId},
     terms::types::Symbol,
 };
-use ryo_table::{ByteSpan, CellWord, Offset};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn attribute_path_keeps_its_columns() {

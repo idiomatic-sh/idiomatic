@@ -5,7 +5,7 @@ use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::FlowMemberRow;
 
 use crate::cells::types::{FileId, Integer, NodeId};
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn flow_member_preserves_typed_columns() {

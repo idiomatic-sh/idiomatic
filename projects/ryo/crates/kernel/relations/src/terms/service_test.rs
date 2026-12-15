@@ -164,14 +164,14 @@ fn typing_and_stateless_vocabularies_agree_at_every_wire_ordinal() {
     for (block, words) in blocks.into_iter().zip(input.lines()) {
         let expected = words
             .split_ascii_whitespace()
-            .map(ryo_table::NameText::from)
+            .map(ryo_table::table::types::NameText::from)
             .collect::<Vec<_>>();
         assert_eq!(reader.words_of(block), expected);
         assert_eq!(TermsService.words_of(block), expected);
     }
     assert_eq!(
         reader.words_of(WordBlock::Unknown),
-        Vec::<ryo_table::NameText<'static>>::new()
+        Vec::<ryo_table::table::types::NameText<'static>>::new()
     );
     let snapshot = kit.snapshot().expect("closed spans");
     let points = &snapshot.threads[&std::thread::current().id()].points;

@@ -14,7 +14,7 @@ pub trait TypedBatch {
 /// Destination for encoded relation rows and their partial reports.
 pub trait EncodedRows {
     /// Consume one row's words before the row buffer is reused.
-    fn words(&mut self, relation: Relation, words: &[ryo_table::CellWord]);
+    fn words(&mut self, relation: Relation, words: &[ryo_table::table::types::CellWord]);
     /// Preserve the reported scope and any affected file.
     fn report(
         &mut self,

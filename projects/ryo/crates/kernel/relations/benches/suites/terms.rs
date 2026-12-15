@@ -272,7 +272,7 @@ macro_rules! projection {
             const OPERATION: OperationId = OperationId::new($point);
             type Prepared = BlockInput;
             type Expected = Vec<String>;
-            type Output<'a> = Vec<ryo_table::NameText<'static>>;
+            type Output<'a> = Vec<ryo_table::table::types::NameText<'static>>;
             fn prepare(
                 capture: &Capture,
                 kit: RecordingKit,

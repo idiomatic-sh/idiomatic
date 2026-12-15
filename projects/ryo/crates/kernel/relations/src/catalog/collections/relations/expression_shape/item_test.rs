@@ -4,7 +4,7 @@ use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::ExpressionShapeRow;
 use crate::cells::types::{FileId, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn opaque_class_retains_original_occurrence_span() {

@@ -7,7 +7,7 @@ use crate::catalog::types::DefinesRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::DeclarationKind;
 use crate::terms::types::Symbol;
-use ryo_table::{ByteSpan, CellWord, Offset};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> DefinesRow {
     DefinesRow {

@@ -58,15 +58,15 @@ fn host_columns_and_language_vocabularies_keep_the_declared_spellings() {
     };
     assert_eq!(
         CatalogService.host_cell_kind(relation.columns[0].kind),
-        ryo_table::CellKind::Number
+        ryo_table::table::types::CellKind::Number
     );
     assert_eq!(
         CatalogService.host_cell_kind(HostKind::Text),
-        ryo_table::CellKind::Symbol
+        ryo_table::table::types::CellKind::Symbol
     );
     assert_eq!(
         CatalogService.host_cell_kind(HostKind::File),
-        ryo_table::CellKind::File
+        ryo_table::table::types::CellKind::File
     );
     assert_eq!(relation.name.as_ref(), "events");
     assert_eq!(relation.columns[0].name.as_ref(), "code");
@@ -88,7 +88,7 @@ fn bound_description_preserves_order_types_and_both_dependency_blocks() {
     use super::interface::DescribeColumns as _;
     use super::service::DescriptionReader;
     use crate::catalog::interface::ResolveCatalog as _;
-    use ryo_table::CellKind;
+    use ryo_table::table::types::CellKind;
     let kit = instrumentation::recording::Recorder::default();
     let reader = DescriptionReader::new(DescriptionService, kit.clone());
     let columns = reader.describe(

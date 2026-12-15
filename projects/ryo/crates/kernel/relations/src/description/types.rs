@@ -190,9 +190,9 @@ impl AsRef<str> for RelationName {
 #[derive(Clone, Debug)]
 pub struct ColumnDescription {
     /// Column name.
-    pub name: ryo_table::ColumnName,
+    pub name: ryo_table::table::types::ColumnName,
     /// Storage cell kind.
-    pub kind: ryo_table::CellKind,
+    pub kind: ryo_table::table::types::CellKind,
     /// Whether the declared column admits only a closed block of words.
     pub words: crate::terms::types::Vocabulary,
 }

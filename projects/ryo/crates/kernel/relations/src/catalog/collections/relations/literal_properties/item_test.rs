@@ -5,7 +5,7 @@ use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::LiteralPropertiesRow;
 use crate::cells::types::{FileId, Flag, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn literal_property_flags_stay_independent_of_the_literal_category() {

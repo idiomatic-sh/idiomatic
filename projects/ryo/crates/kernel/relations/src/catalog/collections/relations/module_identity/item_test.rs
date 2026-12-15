@@ -4,7 +4,7 @@ use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::ModuleIdentityRow;
 use crate::{cells::types::FileId, terms::types::Symbol};
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn row_words_preserve_column_order() {

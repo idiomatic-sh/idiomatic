@@ -11,7 +11,7 @@ use crate::catalog::types::{
 use crate::description::types::HostKind;
 
 use crate::catalog::collections::relations;
-use ryo_table::{CellKind, Count};
+use ryo_table::table::types::{CellKind, Count};
 
 /// Answers catalog lookups from static declarations.
 #[derive(Clone, Copy, Debug, Default)]

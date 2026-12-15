@@ -274,7 +274,7 @@ pub enum SymbolMeaning {
     /// The reasons a language declares for a value it cannot resolve statically, by their place in its list.
     Unknown(UnknownReason),
     /// Word.
-    Word(ryo_table::NameText<'static>),
+    Word(ryo_table::table::types::NameText<'static>),
 }
 
 /// The words a column of a catalog relation can hold.
@@ -352,7 +352,7 @@ pub struct DeclaredTerm {
     /// The symbol that a language writes for this word.
     pub symbol: Symbol,
     /// Public spelling of this entry.
-    pub text: ryo_table::NameText<'static>,
+    pub text: ryo_table::table::types::NameText<'static>,
 }
 
 /// A name, interned once: the same text is the same symbol everywhere.

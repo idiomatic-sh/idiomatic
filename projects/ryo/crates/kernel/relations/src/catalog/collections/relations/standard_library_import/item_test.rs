@@ -5,7 +5,7 @@ use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::StandardLibraryImportRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn an_import_membership_keeps_its_occurrence_target_and_file() {
