@@ -50,6 +50,8 @@ pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
 pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = ryo_symbols::factory::new(Off);
     let compare = CompareService::new(FunctionItems::all(), Off);
+    let select = ops::kernels::concepts::select::factory::new(Off);
+    let uniqueness = ops::kernels::concepts::select_uniqueness::factory::new(Off);
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
             KernelsService::new(
@@ -57,6 +59,8 @@ pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
                 hint::black_box(compare.clone()),
                 dictionaries.clone(),
                 Off,
+                select.clone(),
+                uniqueness.clone(),
             )
         });
     });
