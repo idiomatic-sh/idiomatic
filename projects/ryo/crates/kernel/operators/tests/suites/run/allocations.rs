@@ -11,13 +11,15 @@ use ryo_table::table::{
 };
 use std::io::Write as _;
 
-/// The global DHAT allocator admits exactly one live sampling session per process.
-static SESSION: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 #[test]
 fn allocations_independent_of_cell_count() {
+    if !crate::isolated(concat!(
+        module_path!(),
+        "::allocations_independent_of_cell_count"
+    )) {
+        return;
+    }
     type Price = fn(usize, bool) -> u64;
-    let _guard = SESSION.lock().expect("completed previous allocation case");
     let _session = dhat::Profiler::builder().testing().build();
     let measurements: [(&str, Price); 3] = [
         ("two keyed selects", keyed),
@@ -65,7 +67,12 @@ fn allocations_independent_of_cell_count() {
 }
 #[test]
 fn allocations_do_not_grow_with_rows_or_the_graph() {
-    let _guard = SESSION.lock().expect("completed previous allocation case");
+    if !crate::isolated(concat!(
+        module_path!(),
+        "::allocations_do_not_grow_with_rows_or_the_graph"
+    )) {
+        return;
+    }
     let _session = dhat::Profiler::builder().testing().build();
     let seeded = [100, 10_000].map(|chains| seeded_closure(chains, false));
     let whole = [100, 10_000].map(|chains| seeded_closure(chains, true));
@@ -98,7 +105,9 @@ fn allocations_do_not_grow_with_rows_or_the_graph() {
 /// nor the owning index depends on the number of source rows.
 #[test]
 fn groups_hold_no_cell() {
-    let _guard = SESSION.lock().expect("completed previous allocation case");
+    if !crate::isolated(concat!(module_path!(), "::groups_hold_no_cell")) {
+        return;
+    }
     let _session = dhat::Profiler::builder().testing().build();
     let measure = |size: usize, distinct: bool| {
         let shape = shape(&["first", "second", "third"]);
@@ -168,10 +177,15 @@ fn groups_hold_no_cell() {
 
 #[test]
 fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
+    if !crate::isolated(concat!(
+        module_path!(),
+        "::capturing_two_groups_does_not_copy_the_resident_vocabulary"
+    )) {
+        return;
+    }
     use ryo_symbols::intern::interface::InternServicePort as _;
 
     let fixture_words = ryo_symbols::factory::new(Off);
-    let _guard = SESSION.lock().expect("completed previous allocation case");
     let schema: Shape = vec![ShapeColumn {
         name: name("path"),
         kind: CellKind::Symbol,
@@ -439,7 +453,12 @@ fn expr_col(alias: ops::SourceAlias, col: &str) -> ops::PlanExpression {
 /// proving bounded O(1) postings probes instead of O(N^2) bucket scans).
 #[test]
 fn skewed_multikey_antijoin_scales_linearly_n_vs_4n() {
-    let _guard = SESSION.lock().expect("completed previous allocation case");
+    if !crate::isolated(concat!(
+        module_path!(),
+        "::skewed_multikey_antijoin_scales_linearly_n_vs_4n"
+    )) {
+        return;
+    }
     let schema = Shape::from(vec![
         ShapeColumn {
             name: name("grp"),
@@ -592,10 +611,15 @@ fn blind_select_operators() -> (ops::OperatorCall, ops::OperatorCall) {
 /// guarantees dedup prevents quadratic blowup.
 #[test]
 fn blind_key_dropping_select_scales_linearly_n_vs_4n() {
+    if !crate::isolated(concat!(
+        module_path!(),
+        "::blind_key_dropping_select_scales_linearly_n_vs_4n"
+    )) {
+        return;
+    }
     use ryo_symbols::intern::interface::InternServicePort as _;
 
     let fixture_words = ryo_symbols::factory::new(Off);
-    let _guard = SESSION.lock().expect("completed previous allocation case");
     let parent_schema = Shape::from(vec![
         ShapeColumn {
             name: name("parent"),
@@ -790,7 +814,12 @@ fn build_pushdown_steps() -> (Vec<ops::OperatorCall>, Vec<Vec<ops::PlanInput<'st
 /// guarantees pushdown prevents evaluating the toxic `N`-row non-matching partition self-join.
 #[test]
 fn selective_driver_partition_keyed_pushdown_scales_linearly_n_vs_4n() {
-    let _guard = SESSION.lock().expect("completed previous allocation case");
+    if !crate::isolated(concat!(
+        module_path!(),
+        "::selective_driver_partition_keyed_pushdown_scales_linearly_n_vs_4n"
+    )) {
+        return;
+    }
     let data_schema = Shape::from(vec![
         ShapeColumn {
             name: name("grp"),
