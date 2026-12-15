@@ -4,8 +4,6 @@ use ryo_table::table::types::CellWord;
 
 /// Worker data read or written while evaluating a scalar expression.
 pub(crate) trait ScalarWords {
-    /// Measurements selected for this worker’s symbol dictionary.
-    type Instruments: instrumentation::Instruments;
     /// Read the current file's path bytes.
     fn path(&self, file: CellWord) -> TextBytes<'_>;
     /// Retain a spelling in the worker dictionary.

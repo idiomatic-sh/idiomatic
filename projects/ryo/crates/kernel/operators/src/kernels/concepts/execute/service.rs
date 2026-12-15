@@ -547,7 +547,7 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
     where
         S: Tables,
         P: PlanInputs<S>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         self.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::run_unary)).into(),
@@ -625,7 +625,7 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
     where
         S: Tables + 'r,
         P: PlanInputs<S>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         match &node.call {
             Call::Rows(_) => self.rows(run, step),

@@ -459,7 +459,6 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort>
     ) -> ryo_symbols::lookup::types::TextId {
         self.dictionaries.intern(&mut self.dict, text)
     }
-    type Instruments = Off;
     fn symbols(&mut self) -> &mut ryo_symbols::intern::types::Dictionary {
         &mut self.dict
     }

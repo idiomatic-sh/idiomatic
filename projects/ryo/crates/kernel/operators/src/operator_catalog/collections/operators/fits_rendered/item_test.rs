@@ -82,7 +82,6 @@ impl crate::Resources for InvalidDocument {
         panic!("empty input cannot access row words")
     }
 
-    type Instruments = instrumentation::Off;
     type Render<'a> = Self;
     fn path(
         &self,

@@ -25,7 +25,6 @@ pub(super) struct Host<'a, Tree, const COUNTED: bool = false> {
 impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort, const COUNTED: bool>
     PlanInputs<Store<COUNTED>> for Host<'_, Tree, COUNTED>
 {
-    type Instruments = Off;
     type TreeReader = Tree::Lookup;
     fn hosted(&self, number: HostedNumber) -> HeldRows<TestTable> {
         self.calls.set(self.calls.get() + 1);

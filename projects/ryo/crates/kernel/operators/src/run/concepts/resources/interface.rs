@@ -4,8 +4,6 @@ use crate::operator_catalog::errors::OperatorFault;
 
 /// What a kernel borrows from the engine besides rows: the complete inventory.
 pub trait Resources {
-    /// Measurements selected for this worker’s symbol dictionary.
-    type Instruments: instrumentation::Instruments;
     /// Renderer borrowed for one batch of rows.
     type Render<'a>: RenderRows
     where

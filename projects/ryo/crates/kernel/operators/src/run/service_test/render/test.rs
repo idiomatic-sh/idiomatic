@@ -79,7 +79,6 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for Fil
         &self.context.dictionary
     }
 
-    type Instruments = Off;
     type Render<'a>
         = &'a mut Self
     where

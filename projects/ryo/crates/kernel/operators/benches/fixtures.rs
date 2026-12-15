@@ -697,7 +697,7 @@ impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort, K: op::Ker
         T: op::stops::interface::Stops<S>,
         M: Instruments,
         P: op::PlanInputs<S>,
-        R: op::Resources<Instruments = P::Instruments>,
+        R: op::Resources,
     {
         self.0.kernel(step, run)
     }

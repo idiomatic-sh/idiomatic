@@ -23,7 +23,6 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> super::interface:
     ) -> ryo_symbols::lookup::types::TextId {
         self.1.intern(&mut self.0, text)
     }
-    type Instruments = instrumentation::Off;
     fn path(
         &self,
         _file: ryo_table::table::types::CellWord,
