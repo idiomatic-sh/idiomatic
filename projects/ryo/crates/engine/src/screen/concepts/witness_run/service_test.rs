@@ -1,10 +1,10 @@
 //! Tests for `WitnessRunService`, witness domain/need evaluation, lazy fact index, and exact certificates.
 
-use super::interface::WitnessRun;
-use super::service::{WitnessEvaluator, WitnessRunService, eval_domain};
+use super::interface::WitnessRunServicePort;
+use super::service::{WitnessEvaluator, eval_domain};
 use super::types::{BitHit, DomainMemoAnswer, DomainPrecision, NeedMemoAnswer, WitnessEvalState};
 use crate::screen::concepts::clauses::types::ClauseTable;
-use crate::screen::concepts::compile::types::SyntaxOnlyFlag::{ReadsFacts, SyntaxOnly};
+use crate::screen::concepts::compact::interface::CompactServicePort as _;
 use crate::screen::concepts::compile::types::{
     BindingWitnessPlan, CrossingDomainRoot, DomainId, ExactEligibility, FactAvailability,
     FactColumnFilter, FactSlot, NEED_EMPTY, NeedId, RootCertificate, RootIndex, ScreenDomain,
@@ -14,13 +14,13 @@ use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::distinct_words::interface::DistinctWords as _;
 use crate::screen::concepts::evaluate_need::interface::EvaluateNeed as _;
 use crate::screen::concepts::exact::types::LocationColumn;
-use crate::screen::concepts::fact_words::service::FactWordProbe;
 use crate::screen::concepts::literal_positions::interface::LiteralPositions as _;
 use crate::screen::concepts::patterns::types::PatternText;
 use crate::screen::concepts::position_set::interface::PositionSet as _;
 use crate::screen::concepts::proved_nodes::interface::ProvedNodes as _;
 use crate::screen::concepts::screen_results::interface::ScreenResults as _;
 use crate::screen::concepts::witness_scratch::interface::WitnessScratch as _;
+use crate::screen::concepts::{fact_words, probe};
 use crate::screen::interface::ScreenFile;
 use crate::screen::service_test::RecordingKit;
 use crate::screen::types::{
@@ -394,12 +394,21 @@ fn fixture_screens() -> Screens {
 
 #[test]
 fn checks_preserves_skip_handles_unknown_facts_and_certifies_exact_candidate() {
-    assert_witness_verdicts(&WitnessRunService::new(Off));
-    assert_witness_verdicts(&WitnessRunService::new(RecordingKit::default()));
+    check(&super::factory::new(
+        probe::factory::new(Off),
+        fact_words::factory::new(Off),
+        Off,
+    ));
+    let kit = RecordingKit::default();
+    check(&super::factory::new(
+        probe::factory::new(kit.clone()),
+        fact_words::factory::new(kit.clone()),
+        kit,
+    ));
 }
 
 /// Recorded and unrecorded passes must produce the same verdicts and certified node positions.
-fn assert_witness_verdicts(service: &impl WitnessRun) {
+fn check(service: &impl WitnessRunServicePort) {
     let screens = fixture_screens();
     let mut scratch = ScreenScratch::default();
     let bindings = [
@@ -416,6 +425,8 @@ fn assert_witness_verdicts(service: &impl WitnessRun) {
         domain_demand: DomainDemand::Unneeded,
     };
     let mut verdicts = [Verdict::Skip, Verdict::Run, Verdict::Run];
+    let expected = [Verdict::Skip, Verdict::Run, Verdict::ExactCandidate];
+    assert_ne!(verdicts, expected);
     service.checks(
         &screens,
         &bindings,
@@ -424,8 +435,7 @@ fn assert_witness_verdicts(service: &impl WitnessRun) {
         &mut verdicts,
     );
     assert_eq!(
-        verdicts,
-        [Verdict::Skip, Verdict::Run, Verdict::ExactCandidate],
+        verdicts, expected,
         "checks must keep Skip, never skip Facts::Unknown, and certify ExactCandidate"
     );
     let located: Vec<_> = scratch
@@ -448,7 +458,7 @@ fn assert_witness_verdicts(service: &impl WitnessRun) {
 #[test]
 fn recovered_parse_suppresses_witnesses_and_charges_zero_distinct_pairs() {
     let screens = fixture_screens();
-    let service = WitnessRunService::new(Off);
+    let service = super::factory::new(probe::factory::new(Off), fact_words::factory::new(Off), Off);
     let mut scratch = ScreenScratch::default();
     let bindings = [
         BindingNumber(Count::from(0_usize)),
@@ -486,7 +496,7 @@ fn recovered_parse_suppresses_witnesses_and_charges_zero_distinct_pairs() {
 #[test]
 fn recovered_parse_deferred_excluded_binding_returns_run_never_skip() {
     let screens = fixture_screens();
-    let service = WitnessRunService::new(Off);
+    let service = super::factory::new(probe::factory::new(Off), fact_words::factory::new(Off), Off);
     let mut scratch = ScreenScratch::default();
     let binding = BindingNumber(Count::from(1_usize));
     let _inserted = scratch.clauses.deferred_excluded.insert(binding);
@@ -546,7 +556,7 @@ fn cut_binding_respects_projection_domain_demand_for_absent_verdict() {
         word_intern_bindings: rustc_hash::FxHashSet::default(),
         requirement_programs: Count::from(0_usize),
     };
-    let service = WitnessRunService::new(Off);
+    let service = super::factory::new(probe::factory::new(Off), fact_words::factory::new(Off), Off);
     let mut scratch = ScreenScratch::default();
 
     let unneeded = MockWitnessFile {
@@ -668,7 +678,7 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
         DomainMemoAnswer::Unconstrained | DomainMemoAnswer::Pending => false,
     };
     assert!(located_four, "first filter must locate node 4");
-    let second = WitnessEvaluator::new(FactWordProbe::new(Off))
+    let second = WitnessEvaluator::new(fact_words::factory::new(Off))
         .eval_need(&program, need_b, &file, &mut eval);
     assert_eq!(
         second,
@@ -774,7 +784,7 @@ fn partial_projection_coverage_returns_unconstrained_and_may_hold() {
         "partial kind coverage must yield Unconstrained"
     );
     assert_eq!(
-        WitnessEvaluator::new(FactWordProbe::new(Off)).eval_need(
+        WitnessEvaluator::new(fact_words::factory::new(Off)).eval_need(
             &program,
             text_need,
             &partial_words_file,
@@ -855,12 +865,15 @@ fn both_domain_evaluates_syntax_before_facts_and_skips_fill_when_empty() {
         right: absent_kind,
     });
 
-    program.syntax_only = vec![
-        SyntaxOnly, SyntaxOnly, SyntaxOnly, SyntaxOnly, ReadsFacts, ReadsFacts, SyntaxOnly,
-        ReadsFacts, ReadsFacts,
-    ];
+    let selected = NeedId(program.needs.len());
+    program.needs.push(ScreenNeed::Some(both_dom));
+    program.roots.push(selected);
+    crate::screen::concepts::compact::factory::new(Off).compact(&mut program, &[]);
+    let root = program.roots.last().expect("selected witness").0;
+    let Some(ScreenNeed::Some(compacted_domain)) = program.needs.get(root) else {
+        panic!("compacted domain witness")
+    };
     assert_eq!(program.syntax_only.len(), program.domains.len());
-    program.edges = vec![None; program.domains.len()];
     let mut tree = ryo_tree::factory::new(
         Off,
         ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
@@ -896,7 +909,7 @@ fn both_domain_evaluates_syntax_before_facts_and_skips_fill_when_empty() {
         Count::from(program.domains.len()),
         Count::from(program.facts.len()),
     );
-    let answer = eval_domain(&program, both_dom, &file, &mut eval);
+    let answer = eval_domain(&program, *compacted_domain, &file, &mut eval);
     assert!(
         matches!(answer, DomainMemoAnswer::Nodes { mask, .. } if mask.has_any() == BitHit::Absent)
     );
@@ -967,4 +980,63 @@ fn literal_pos_index_skips_zero_sentinel_entries() {
         !eval.literal_positions.heads.contains_key(&zero),
         "TextId(0) internal AST nodes must never be inserted into LiteralPosIndex::heads"
     );
+}
+
+/// An admission policy that excludes a selected binding before the production guard runs.
+struct ExcludingGuard<G> {
+    excluded: BindingNumber,
+    rest: G,
+}
+
+impl<G: crate::ProbeServicePort> crate::ProbeServicePort for ExcludingGuard<G> {
+    fn resolve<F>(
+        &self,
+        screens: &Screens,
+        bindings: &[BindingNumber],
+        file: &F,
+        scratch: &mut ScreenScratch,
+        verdicts: &mut [Verdict],
+    ) -> Count
+    where
+        F: ScreenFile,
+    {
+        for (binding, verdict) in bindings.iter().zip(verdicts.iter_mut()) {
+            if *binding == self.excluded {
+                *verdict = Verdict::Skip;
+            }
+        }
+        self.rest
+            .resolve(screens, bindings, file, scratch, verdicts)
+    }
+}
+
+#[test]
+fn selected_guard_can_exclude_an_otherwise_certified_binding() {
+    let selected = BindingNumber(Count::from(2_usize));
+    let file = MockWitnessFile {
+        tree: tree_with_kind(5_u16),
+        parse: ParseRecovery::Whole,
+        words: Some(vec![TextId::from(1_u32)]),
+        partials: Vec::new(),
+        fact_rows_unknown: true,
+        domain_demand: DomainDemand::Unneeded,
+    };
+    let screens = fixture_screens();
+    let mut scratch = ScreenScratch::default();
+    let ordinary =
+        super::factory::new(probe::factory::new(Off), fact_words::factory::new(Off), Off);
+    let mut actual = [Verdict::Run];
+    ordinary.checks(&screens, &[selected], &file, &mut scratch, &mut actual);
+    assert_eq!(actual, [Verdict::ExactCandidate]);
+    let modified = super::factory::new(
+        ExcludingGuard {
+            excluded: selected,
+            rest: probe::factory::new(Off),
+        },
+        fact_words::factory::new(Off),
+        Off,
+    );
+    let mut adjusted = [Verdict::Run];
+    modified.checks(&screens, &[selected], &file, &mut scratch, &mut adjusted);
+    assert_eq!(adjusted, [Verdict::Skip]);
 }

@@ -1,6 +1,6 @@
 //! Owner-side screen preparation and two-pass per-file screening service.
 
-use super::concepts::clauses::interface::Clauses;
+use super::concepts::clauses::interface::ClausesServicePort;
 use super::concepts::clauses::service::ClauseBinder;
 use super::concepts::clauses::types::{ClauseBinding, ClauseTable};
 use super::concepts::compile::service::WitnessCompiler;
@@ -8,14 +8,14 @@ use super::concepts::compile::types::{
     CompileTarget, FactAvailability, ScopeTag, ScreenDomain, TargetOffer, WitnessProgram,
 };
 use super::concepts::cost::interface::CostServicePort;
-use super::concepts::evaluate::constants::BITS_PER_WORD;
-use super::concepts::evaluate::interface::WitnessRun;
-use super::concepts::evaluate::types::BitWord;
 use super::concepts::exact::interface::ExactAnalysis;
 use super::concepts::patterns::types::PatternText;
 use super::concepts::roots::service::{
     AdmittedBinding, ExactCertificates, collect_word_intern_bindings,
 };
+use super::concepts::witness_run::constants::BITS_PER_WORD;
+use super::concepts::witness_run::interface::WitnessRunServicePort;
+use super::concepts::witness_run::types::BitWord;
 use super::interface::{ScreenFile, ScreenServicePort};
 use super::types::{
     Availability, LocatedNodes, NodeSet, Occupancy, ScreenCount, ScreenPoint, ScreenRequirements,
@@ -49,8 +49,8 @@ pub(super) struct ScreenService<P, D, C, W, M, A, R, I>
 where
     P: CostServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    C: Clauses,
-    W: WitnessRun,
+    C: ClausesServicePort,
+    W: WitnessRunServicePort,
     M: Compare + Send + Sync + 'static,
     A: ExactAnalysis + Send + Sync,
     R: Description + Send + Sync,
@@ -78,8 +78,8 @@ impl<P, D, C, W, M, A, R, I> core::fmt::Debug for ScreenService<P, D, C, W, M, A
 where
     P: CostServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    C: Clauses,
-    W: WitnessRun,
+    C: ClausesServicePort,
+    W: WitnessRunServicePort,
     M: Compare + Send + Sync + 'static,
     A: ExactAnalysis + Send + Sync,
     R: Description + Send + Sync,
@@ -107,15 +107,15 @@ impl<P, D, C, W, M, A, R, I> ScreenService<P, D, C, W, M, A, R, I>
 where
     P: CostServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    C: Clauses,
-    W: WitnessRun,
+    C: ClausesServicePort,
+    W: WitnessRunServicePort,
     M: Compare + Send + Sync + 'static,
     A: ExactAnalysis + Send + Sync,
     R: Description + Send + Sync,
     I: Instruments,
 {
     /// Constructs the screen service from its injected collaborator bundle.
-    #[must_use = "Constructing ScreenService has no effect unless Screen methods are called."]
+    #[must_use = "Constructing ScreenService has no effect unless its operations are called."]
     pub(super) fn new(
         price: P,
         binder: ClauseBinder<D>,
@@ -232,8 +232,8 @@ impl<P, D, C, W, M, A, R, I> ScreenServicePort for ScreenService<P, D, C, W, M, 
 where
     P: CostServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    C: Clauses,
-    W: WitnessRun,
+    C: ClausesServicePort,
+    W: WitnessRunServicePort,
     M: Compare + Send + Sync + 'static,
     A: ExactAnalysis + Send + Sync,
     R: Description + Send + Sync,
@@ -537,13 +537,13 @@ impl ScreenCleanup for ScreenScratch {
         let limit = u64::from(base_count);
         for slot in &mut self.eval.tag_cache.slots {
             if u64::from(u32::from(slot.subject)) >= limit {
-                *slot = super::concepts::evaluate::types::TaggedSlot::default();
+                *slot = super::concepts::witness_run::types::TaggedSlot::default();
             }
         }
     }
 
     fn end_file_and_shrink(&mut self) {
-        use super::concepts::evaluate::constants::SOFT_CAP_VERDICT_MAPS;
+        use super::concepts::witness_run::constants::SOFT_CAP_VERDICT_MAPS;
         self.clauses.end_file_and_shrink();
         self.eval.end_file_and_shrink();
         self.absent.clear();
@@ -556,10 +556,10 @@ impl ScreenCleanup for ScreenScratch {
         }
         self.symbol_word_cache.clear();
         if self.symbol_word_cache.capacity()
-            > super::concepts::evaluate::constants::SOFT_CAP_LITERAL_PREVIOUS
+            > super::concepts::witness_run::constants::SOFT_CAP_LITERAL_PREVIOUS
         {
             self.symbol_word_cache
-                .shrink_to(super::concepts::evaluate::constants::SOFT_CAP_LITERAL_PREVIOUS);
+                .shrink_to(super::concepts::witness_run::constants::SOFT_CAP_LITERAL_PREVIOUS);
         }
         self.non_ascii_bare_word = super::types::NonAsciiBareWord::Absent;
     }

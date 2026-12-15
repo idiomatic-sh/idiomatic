@@ -1,13 +1,15 @@
 //! Bind the selected engine component to its caller-supplied inputs.
 
+use crate::ProbeServicePort;
 use crate::cross_file::interface::RuleBudgetServicePort;
 use crate::screen::concepts::compact::interface::CompactServicePort;
 use crate::screen::concepts::cost::interface::CostServicePort;
-use crate::screen::concepts::{compact, cost};
+use crate::screen::concepts::{clauses, compact, cost, probe, witness_run};
 use crate::screen::interface::ScreenServicePort;
+use crate::screen::types::CostInputs;
 use crate::screen::types::ScreenParts;
-use crate::selection::types::CostInputs;
-use crate::{Clauses, ExactAnalysis, WitnessFamily, WitnessRun};
+use crate::selection::types::WitnessRunInputs;
+use crate::{ClausesServicePort, ExactAnalysis, WitnessFamily, WitnessRunServicePort};
 use instrumentation::Instruments;
 use ryo_operators::Compare;
 use ryo_relations::description::interface::Description;
@@ -59,13 +61,38 @@ impl<T> SelectionServicePort for SelectionService<T> {
         T: Into<ScreenParts<P, D, C, W, M, A, R, I>>,
         P: CostServicePort,
         D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-        C: Clauses,
-        W: WitnessRun,
+        C: ClausesServicePort,
+        W: WitnessRunServicePort,
         M: Compare + Send + Sync + 'static,
         A: ExactAnalysis + Send + Sync,
         R: Description + Send + Sync,
         I: Instruments,
     {
         crate::screen::factory::new(self.inputs.into())
+    }
+    fn clauses(self) -> impl ClausesServicePort
+    where
+        T: Instruments,
+    {
+        clauses::factory::new(self.inputs)
+    }
+    fn probe(self) -> impl ProbeServicePort
+    where
+        T: Instruments,
+    {
+        probe::factory::new(self.inputs)
+    }
+    fn witness_run<G, I>(self) -> impl WitnessRunServicePort
+    where
+        T: Into<WitnessRunInputs<G, I>>,
+        G: ProbeServicePort,
+        I: Instruments,
+    {
+        let WitnessRunInputs {
+            guards,
+            instruments,
+        } = self.inputs.into();
+        let words = crate::screen::concepts::fact_words::factory::new(instruments.clone());
+        witness_run::factory::new(guards, words, instruments)
     }
 }

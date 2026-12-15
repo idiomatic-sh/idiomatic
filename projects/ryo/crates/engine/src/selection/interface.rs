@@ -1,12 +1,14 @@
 //! Bind the selected engine component to its caller-supplied inputs.
 
+use crate::ProbeServicePort;
 use crate::cross_file::interface::RuleBudgetServicePort;
 use crate::screen::concepts::compact::interface::CompactServicePort;
 use crate::screen::concepts::cost::interface::CostServicePort;
 use crate::screen::interface::ScreenServicePort;
+use crate::screen::types::CostInputs;
 use crate::screen::types::ScreenParts;
-use crate::selection::types::CostInputs;
-use crate::{Clauses, ExactAnalysis, WitnessFamily, WitnessRun};
+use crate::selection::types::WitnessRunInputs;
+use crate::{ClausesServicePort, ExactAnalysis, WitnessFamily, WitnessRunServicePort};
 use instrumentation::Instruments;
 use ryo_operators::Compare;
 use ryo_relations::description::interface::Description;
@@ -17,14 +19,17 @@ pub trait SelectionServicePort {
     /// Dependencies supplied to the constructor.
     type Inputs;
     /// Select the unbounded budget with its own recorder.
+    #[must_use = "use the selected budget component"]
     fn budget(self) -> impl RuleBudgetServicePort
     where
         Self::Inputs: Instruments;
     /// Select the compactor for reachable screen instructions.
+    #[must_use = "use the selected compact component"]
     fn compact(self) -> impl CompactServicePort + Clone
     where
         Self::Inputs: Instruments;
     /// Select the price policy and its caller-supplied compactor.
+    #[must_use = "use the selected cost component"]
     fn cost<C, P, I>(self) -> impl CostServicePort
     where
         Self::Inputs: Into<CostInputs<C, P, I>>,
@@ -32,15 +37,33 @@ pub trait SelectionServicePort {
         P: Fn(WitnessFamily) -> Count + Send + Sync,
         I: Instruments;
     /// Construct a screen from the selected preparation and execution policies.
+    #[must_use = "use the selected screen component"]
     fn screen<P, D, C, W, M, A, R, I>(self) -> impl ScreenServicePort
     where
         Self::Inputs: Into<ScreenParts<P, D, C, W, M, A, R, I>>,
         P: CostServicePort,
         D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-        C: Clauses,
-        W: WitnessRun,
+        C: ClausesServicePort,
+        W: WitnessRunServicePort,
         M: Compare + Send + Sync + 'static,
         A: ExactAnalysis + Send + Sync,
         R: Description + Send + Sync,
+        I: Instruments;
+    /// Bind content clauses to the supplied recorder.
+    #[must_use = "use the selected clauses component"]
+    fn clauses(self) -> impl ClausesServicePort
+    where
+        Self::Inputs: Instruments;
+    /// Bind the pre-witness row guards.
+    #[must_use = "use the selected probe component"]
+    fn probe(self) -> impl ProbeServicePort
+    where
+        Self::Inputs: Instruments;
+    /// Evaluate witnesses using the selected row guards and recorder.
+    #[must_use = "use the selected evaluate component"]
+    fn witness_run<G, I>(self) -> impl WitnessRunServicePort
+    where
+        Self::Inputs: Into<WitnessRunInputs<G, I>>,
+        G: ProbeServicePort,
         I: Instruments;
 }

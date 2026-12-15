@@ -1,15 +1,14 @@
 //! Unit tests for per-file distinct fact-word caching in `eval_fact_column_need`.
 
-use super::interface::MatchFactWords as _;
-use super::service::FactWordProbe;
+use super::interface::FactWordsServicePort;
 use crate::screen::concepts::compile::types::{
     ExactEligibility, FactAvailability, FactSlot, PatternSlot, Polarity, ScopeTag, WitnessFact,
     WitnessProgram,
 };
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::evaluate::types::{NeedMemoAnswer, WitnessEvalState};
 use crate::screen::concepts::patterns::types::{CompiledMatcher, CompiledOutcome, CompiledPattern};
 use crate::screen::concepts::probe::types::PatternCheck;
+use crate::screen::concepts::witness_run::types::{NeedMemoAnswer, WitnessEvalState};
 use crate::screen::concepts::witness_scratch::interface::WitnessScratch as _;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
@@ -198,27 +197,17 @@ fn make_program(scope: u64, patterns: &[&str]) -> WitnessProgram {
     program
 }
 
-fn probe_need(
-    program: &WitnessProgram,
-    pattern: usize,
-    file: &CountingWordFile<impl TreeReadServicePort>,
-    eval: &mut WitnessEvalState,
-) -> NeedMemoAnswer {
-    FactWordProbe::new(Off).evaluate(
-        program,
-        FactSlot(0_usize),
-        ColumnNumber::from(1_u32),
-        PatternCheck {
-            slot: PatternSlot(pattern),
-            polarity: Polarity::Positive,
-        },
-        file,
-        eval,
-    )
+fn positive(index: usize) -> PatternCheck {
+    PatternCheck {
+        slot: PatternSlot(index),
+        polarity: Polarity::Positive,
+    }
 }
-
 #[test]
 fn fact_column_need_caches_distinct_words_after_miss_and_resets_per_file() {
+    check(&super::factory::new(Off));
+}
+fn check(service: &impl FactWordsServicePort) {
     let program = make_program(7_u64, &["^missing$", "^beta$", "^gamma$"]);
     let mut words = Vec::with_capacity(1000_usize);
     for idx in 0_usize..1000_usize {
@@ -247,17 +236,38 @@ fn fact_column_need_caches_distinct_words_after_miss_and_resets_per_file() {
     );
 
     assert_eq!(
-        probe_need(&program, 0_usize, &file, &mut eval),
+        service.evaluate(
+            &program,
+            FactSlot(0_usize),
+            ColumnNumber::from(1_u32),
+            positive(0_usize),
+            &file,
+            &mut eval
+        ),
         NeedMemoAnswer::Empty
     );
     assert_eq!(file.any_word_calls.get(), 1_usize);
     assert_eq!(file.test_text_calls.get(), 2_usize);
     assert_eq!(
-        probe_need(&program, 1_usize, &file, &mut eval),
+        service.evaluate(
+            &program,
+            FactSlot(0_usize),
+            ColumnNumber::from(1_u32),
+            positive(1_usize),
+            &file,
+            &mut eval
+        ),
         NeedMemoAnswer::MayHold
     );
     assert_eq!(
-        probe_need(&program, 2_usize, &file, &mut eval),
+        service.evaluate(
+            &program,
+            FactSlot(0_usize),
+            ColumnNumber::from(1_u32),
+            positive(2_usize),
+            &file,
+            &mut eval
+        ),
         NeedMemoAnswer::Empty
     );
     assert_eq!(file.any_word_calls.get(), 1_usize);
@@ -283,7 +293,14 @@ fn fact_column_need_caches_distinct_words_after_miss_and_resets_per_file() {
         Count::from(1_usize),
     );
     assert_eq!(
-        probe_need(&program, 2_usize, &next_file, &mut eval),
+        service.evaluate(
+            &program,
+            FactSlot(0_usize),
+            ColumnNumber::from(1_u32),
+            positive(2_usize),
+            &next_file,
+            &mut eval
+        ),
         NeedMemoAnswer::MayHold
     );
     assert_eq!(next_file.any_word_calls.get(), 1_usize);
@@ -291,6 +308,9 @@ fn fact_column_need_caches_distinct_words_after_miss_and_resets_per_file() {
 
 #[test]
 fn fact_column_need_promotes_on_second_hit_and_handles_raw_text_uncacheable() {
+    check_promotion(&super::factory::new(Off));
+}
+fn check_promotion(service: &impl FactWordsServicePort) {
     let program = make_program(9_u64, &["^alpha$", "^beta$", "^gamma$"]);
     let file = CountingWordFile {
         tree: ryo_tree::factory::new(
@@ -315,17 +335,38 @@ fn fact_column_need_promotes_on_second_hit_and_handles_raw_text_uncacheable() {
     );
 
     assert_eq!(
-        probe_need(&program, 0_usize, &file, &mut eval),
+        service.evaluate(
+            &program,
+            FactSlot(0_usize),
+            ColumnNumber::from(1_u32),
+            positive(0_usize),
+            &file,
+            &mut eval
+        ),
         NeedMemoAnswer::MayHold
     );
     assert_eq!(file.any_word_calls.get(), 1_usize);
     assert_eq!(
-        probe_need(&program, 1_usize, &file, &mut eval),
+        service.evaluate(
+            &program,
+            FactSlot(0_usize),
+            ColumnNumber::from(1_u32),
+            positive(1_usize),
+            &file,
+            &mut eval
+        ),
         NeedMemoAnswer::MayHold
     );
     assert_eq!(file.any_word_calls.get(), 2_usize);
     assert_eq!(
-        probe_need(&program, 2_usize, &file, &mut eval),
+        service.evaluate(
+            &program,
+            FactSlot(0_usize),
+            ColumnNumber::from(1_u32),
+            positive(2_usize),
+            &file,
+            &mut eval
+        ),
         NeedMemoAnswer::Empty
     );
     assert_eq!(file.any_word_calls.get(), 2_usize);
@@ -351,11 +392,25 @@ fn fact_column_need_promotes_on_second_hit_and_handles_raw_text_uncacheable() {
         Count::from(1_usize),
     );
     assert_eq!(
-        probe_need(&program, 0_usize, &raw_file, &mut eval),
+        service.evaluate(
+            &program,
+            FactSlot(0_usize),
+            ColumnNumber::from(1_u32),
+            positive(0_usize),
+            &raw_file,
+            &mut eval
+        ),
         NeedMemoAnswer::MayHold
     );
     assert_eq!(
-        probe_need(&program, 2_usize, &raw_file, &mut eval),
+        service.evaluate(
+            &program,
+            FactSlot(0_usize),
+            ColumnNumber::from(1_u32),
+            positive(2_usize),
+            &raw_file,
+            &mut eval
+        ),
         NeedMemoAnswer::Empty
     );
 }
@@ -415,7 +470,7 @@ fn predicate_result_precedes_independent_domain_rejection() {
         Count::from(1_usize),
     );
     let results = PredicateResults::default();
-    let probe = FactWordProbe::new(results.clone());
+    let probe = super::factory::new(results.clone());
     for (slot, expected) in [NeedMemoAnswer::Empty, NeedMemoAnswer::MayHold]
         .into_iter()
         .enumerate()

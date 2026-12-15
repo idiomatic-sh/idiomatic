@@ -66,6 +66,7 @@ impl From<WitnessFamily> for FamilyMask {
         FamilyMask(1_u16 << shift)
     }
 }
+/// Fixed rank of each family in the build 139 scheduling order.
 impl From<WitnessFamily> for Count {
     fn from(family: WitnessFamily) -> Self {
         let rank: usize = match family {

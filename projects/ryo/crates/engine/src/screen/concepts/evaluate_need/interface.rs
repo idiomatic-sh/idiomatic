@@ -1,7 +1,7 @@
 //! Resolve a witness requirement against a file.
 
 use crate::screen::concepts::compile::types::{NeedId, WitnessProgram};
-use crate::screen::concepts::evaluate::types::{NeedMemoAnswer, WitnessEvalState};
+use crate::screen::concepts::witness_run::types::{NeedMemoAnswer, WitnessEvalState};
 use crate::screen::interface::ScreenFile;
 
 /// Resolve a witness requirement against a file.

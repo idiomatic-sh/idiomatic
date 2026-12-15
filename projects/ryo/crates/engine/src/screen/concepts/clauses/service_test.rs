@@ -1,7 +1,7 @@
 //! Tests for `ClausesService`, clause interning, B1 gate narrowing, B2 plain-glob provenance, and early skip.
 
-use super::interface::Clauses;
-use super::service::{ClausesService, intern_shape_clause};
+use super::interface::ClausesServicePort;
+use super::service::intern_shape_clause;
 use super::types::{
     BindingClausePlan, ClauseSpelling, ClauseTable, CutStatus, EarlyRetireEligibility, RawClause,
     UnsatisfiableFlag,
@@ -600,7 +600,7 @@ fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
         },
         core::slice::from_ref(&word_zero),
     );
-    let service = ClausesService::new(Off);
+    let service = super::factory::new(Off);
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
     service.contents(&screens, &[binding], &file, &mut scratch, &mut verdicts);
@@ -625,13 +625,13 @@ fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
 
 #[test]
 fn incomplete_alternatives_cannot_prove_absence_and_sparse_field_codes_work() {
-    assert_contents_verdicts(&ClausesService::new(Off));
-    assert_contents_verdicts(&ClausesService::new(
+    check(&super::factory::new(Off));
+    check(&super::factory::new(
         crate::screen::service_test::RecordingKit::default(),
     ));
 }
 
-fn assert_contents_verdicts(service: &impl Clauses) {
+fn check(service: &impl ClausesServicePort) {
     let mut table = ClauseTable::default();
     let mut shape_dedup = FxHashMap::default();
     let kinds_vocab = [NameText::from("left")];
@@ -719,6 +719,21 @@ fn assert_contents_verdicts(service: &impl Clauses) {
         [Verdict::Run],
         "sparse field code 300 outside dense prefix must satisfy clause"
     );
+
+    let absent = counting_file(
+        build_tree(&[1_u16], &[0_u16]),
+        Completeness {
+            kinds: ProjectionCoverage::Complete,
+            fields: ProjectionCoverage::Complete,
+            words: ProjectionCoverage::Complete,
+        },
+        field_words,
+    );
+    let mut complete = [Verdict::Run];
+    let expected = [Verdict::Skip];
+    assert_ne!(complete, expected);
+    service.contents(&screens, &[binding], &absent, &mut scratch, &mut complete);
+    assert_eq!(complete, expected);
 }
 
 #[test]
@@ -755,7 +770,7 @@ fn cut_bindings_are_never_skipped_by_contents() {
         },
         &[],
     );
-    let service = ClausesService::new(Off);
+    let service = super::factory::new(Off);
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
     service.contents(&cut_screens, &[binding], &file, &mut scratch, &mut verdicts);
@@ -851,7 +866,7 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
         },
         &[],
     );
-    let service = ClausesService::new(Off);
+    let service = super::factory::new(Off);
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
     service.contents(
@@ -951,7 +966,7 @@ fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
         },
         &[],
     );
-    let service = ClausesService::new(Off);
+    let service = super::factory::new(Off);
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
     service.contents(
@@ -1048,7 +1063,7 @@ fn fact_column_word_clause_bypasses_exclusion_on_non_ascii_bare_word_file() {
         },
         &[],
     );
-    let service = ClausesService::new(Off);
+    let service = super::factory::new(Off);
 
     // Pure ASCII file: FactColumn word clause excludes the binding.
     let mut ascii_scratch = ScreenScratch::default();

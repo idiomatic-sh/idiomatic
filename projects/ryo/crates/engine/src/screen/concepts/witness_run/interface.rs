@@ -4,9 +4,8 @@ use crate::screen::interface::ScreenFile;
 use crate::screen::types::{ScreenScratch, Screens, Verdict};
 use ryo_plan::lower::types::BindingNumber;
 
-/// The checks pass, swappable through `ScreenService::new`.
-/// For an unrecorded pass, bind `WitnessRunService` to `Off` at the root.
-pub trait WitnessRun: Send + Sync {
+/// The checks pass, selected by the caller in the screen inputs.
+pub trait WitnessRunServicePort: Send + Sync {
     /// Evaluates witness programs after fact filling, keeping every `Skip` of `contents`.
     fn checks<F>(
         &self,

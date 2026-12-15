@@ -1,4 +1,4 @@
-//! Witness test pricing contract and default implementation.
+//! Witness test pricing contract and caller-selected pricing and compaction policies.
 
 pub(crate) mod factory;
 pub mod interface;

@@ -5,12 +5,13 @@ use super::constants::{
     BITS_PER_WORD, LITERAL_LIST_END, PREDICATE_HASH_MUL, SCOPE_HASH_MUL, TAG_CACHE_MASK,
     TAG_CACHE_SLOTS, UNSUPPORTED_SCOPE,
 };
-use super::interface::WitnessRun;
+use super::interface::WitnessRunServicePort;
 use super::types::{
     BitHit, BitWord, DistinctWordScan, DomainMemoAnswer, DomainPrecision, FactSlotStatus,
     LazyFactIndex, LazyFactWordCache, LiteralPosIndex, NeedMemoAnswer, PosLink, PredicateTag,
     PreparedTagProbe, SlotVerdict, TagSlotTable, TaggedSlot, WitnessBitMask, WitnessEvalState,
 };
+use crate::ProbeServicePort;
 use crate::screen::concepts::combine_precision::interface::CombinePrecision;
 use crate::screen::concepts::compile::types::{
     BindingWitnessPlan, ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId, NEED_ANY, NEED_EMPTY,
@@ -19,16 +20,15 @@ use crate::screen::concepts::compile::types::{
 };
 use crate::screen::concepts::distinct_words::interface::DistinctWords;
 use crate::screen::concepts::evaluate_need::interface::EvaluateNeed;
-use crate::screen::concepts::fact_words::interface::MatchFactWords;
-use crate::screen::concepts::fact_words::service::FactWordProbe;
+use crate::screen::concepts::fact_words::interface::FactWordsServicePort;
 use crate::screen::concepts::file_cache::interface::FileCache;
 use crate::screen::concepts::literal_positions::interface::LiteralPositions;
 use crate::screen::concepts::patterns::service::match_bytes_direct;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, PatternMatch};
 use crate::screen::concepts::position_set::interface::PositionSet;
 use crate::screen::concepts::probe::service::{
-    CompiledWordMatcher, RowGuardProbe, eval_fact_column_scalar, eval_fact_domain,
-    eval_syntax_matches, for_each_position, match_compiled_word_in_cache, probe_fact_exists,
+    CompiledWordMatcher, eval_fact_column_scalar, eval_fact_domain, eval_syntax_matches,
+    for_each_position, match_compiled_word_in_cache, probe_fact_exists,
 };
 use crate::screen::concepts::probe::types::PatternCheck;
 use crate::screen::concepts::tag_probe::interface::TagProbe;
@@ -1355,7 +1355,7 @@ pub(super) struct WitnessEvaluator<M> {
     words: M,
 }
 
-impl<M: MatchFactWords> EvaluateNeed for WitnessEvaluator<M> {
+impl<M: FactWordsServicePort> EvaluateNeed for WitnessEvaluator<M> {
     /// Evaluates one [`ScreenNeed`] with per-file memoization and short-circuiting.
     fn eval_need<F>(
         &self,
@@ -1486,7 +1486,7 @@ impl<M> WitnessEvaluator<M> {
     ) -> CutBindingOutcome
     where
         F: ScreenFile,
-        M: MatchFactWords,
+        M: FactWordsServicePort,
     {
         let program = &screens.program;
         let prog_state = program;
@@ -1549,7 +1549,7 @@ impl<M> WitnessEvaluator<M> {
     ) -> Presence
     where
         F: ScreenFile,
-        M: MatchFactWords,
+        M: FactWordsServicePort,
     {
         let program = &screens.program;
         let prog_state = program;
@@ -1612,7 +1612,7 @@ impl<M> WitnessEvaluator<M> {
     ) -> UncutRootOutcome
     where
         F: ScreenFile,
-        M: MatchFactWords,
+        M: FactWordsServicePort,
     {
         let program = &screens.program;
         let prog_state = program;
@@ -1636,27 +1636,27 @@ impl<M> WitnessEvaluator<M> {
     }
 }
 
-/// Default [`WitnessRun`] service executing the post-fill checks pass.
+/// Default [`WitnessRunServicePort`] service executing the post-fill checks pass.
 #[derive(Clone, Debug)]
-pub struct WitnessRunService<I> {
+pub(super) struct WitnessRunService<I, G, M> {
     /// Resolve row guards before evaluating live witnesses.
-    guards: RowGuardProbe<I>,
+    guards: G,
     /// Evaluate fact column word predicates on demand.
-    evaluator: WitnessEvaluator<FactWordProbe<I>>,
+    evaluator: WitnessEvaluator<M>,
     /// Measuring adapter injected at composition time.
     instruments: I,
 }
 
-impl<I> WitnessRunService<I>
+impl<I, G: ProbeServicePort, M: FactWordsServicePort> WitnessRunService<I, G, M>
 where
     I: Instruments,
 {
     /// Builds the checks-pass service with its measuring kit.
-    #[must_use = "Constructing WitnessRunService has no effect unless handed to ScreenService or WitnessRun::checks is called."]
-    pub fn new(instruments: I) -> Self {
+    #[must_use = "Constructing WitnessRunService has no effect unless handed to ScreenService or WitnessRunServicePort::checks is called."]
+    pub(super) fn new(guards: G, words: M, instruments: I) -> Self {
         Self {
-            evaluator: WitnessEvaluator::new(FactWordProbe::new(instruments.clone())),
-            guards: RowGuardProbe::new(instruments.clone()),
+            evaluator: WitnessEvaluator::new(words),
+            guards,
             instruments,
         }
     }
@@ -1773,7 +1773,8 @@ where
     }
 }
 
-impl<I> WitnessRun for WitnessRunService<I>
+impl<I, G: ProbeServicePort, M: FactWordsServicePort> WitnessRunServicePort
+    for WitnessRunService<I, G, M>
 where
     I: Instruments,
 {

@@ -1,9 +1,9 @@
 //! Bind the caller's screening collaborators and allocate an independent preparation scope.
 
-use crate::screen::concepts::clauses::interface::Clauses;
+use crate::screen::concepts::clauses::interface::ClausesServicePort;
 use crate::screen::concepts::cost::interface::CostServicePort;
-use crate::screen::concepts::evaluate::interface::WitnessRun;
 use crate::screen::concepts::exact::interface::ExactAnalysis;
+use crate::screen::concepts::witness_run::interface::WitnessRunServicePort;
 use crate::screen::interface::ScreenServicePort;
 use crate::screen::types::ScreenParts;
 use instrumentation::Instruments;
@@ -17,8 +17,8 @@ pub(crate) fn new<P, D, C, W, M, A, R, I>(
 where
     P: CostServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    C: Clauses,
-    W: WitnessRun,
+    C: ClausesServicePort,
+    W: WitnessRunServicePort,
     M: Compare + Send + Sync + 'static,
     A: ExactAnalysis + Send + Sync,
     R: Description + Send + Sync,
