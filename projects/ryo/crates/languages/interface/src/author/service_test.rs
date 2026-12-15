@@ -182,3 +182,16 @@ pub(super) mod completion;
 mod flow_table;
 #[cfg(test)]
 mod words;
+
+#[cfg(feature = "testing")]
+#[test]
+fn provider_dictionary_fixture_keeps_file_writes_out_of_the_shared_vocabulary() {
+    use crate::{FrozenDictionary, Lookup as _, TextBytes, TextLookup};
+    let dictionaries = crate::testing::dictionaries::factory::new(instrumentation::Off);
+    let frozen = FrozenDictionary::default();
+    let mut file = dictionaries.layer(&frozen);
+    let local = TextBytes::from(b"file-local".as_slice());
+    let id = dictionaries.intern(&mut file, local);
+    assert_eq!(dictionaries.find(&file, local), TextLookup::Found(id));
+    assert_eq!(dictionaries.find(&frozen, local), TextLookup::Missing);
+}

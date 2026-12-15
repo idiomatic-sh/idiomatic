@@ -16,7 +16,6 @@ use ryo_language::{
     SymbolTable as _, SymbolText, Symbols, TableBuilder, TargetReach, Targets as _, Trees as _,
     WrittenTarget,
 };
-use ryo_language::{Dictionaries as _, DictionaryFactory};
 use ryo_relations::cells::types::{Name, PlaceNumber, TextHash};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 
@@ -568,36 +567,48 @@ impl<I: Instruments> ReplayCase<I> for AuthorReplay {
 use crate::connection_fake::DiagnosticBatch;
 use ryo_language::{DiagnosticRows as _, DiagnosticRowsService, FileId, FileTree};
 use ryo_replay::{ComponentKit, RecordingKit};
-use ryo_symbols::{Dictionary, FrozenDictionary};
+use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
 
 /// Project the captured parser diagnostic of the last file in each corpus.
 pub(crate) struct DiagnosticsReplay;
-impl ReplayCase<RecordingKit> for DiagnosticsReplay {
+impl<D: ryo_language::Dictionaries> ReplayCase<RecordingKit, (ComponentKit, D)>
+    for DiagnosticsReplay
+{
     const OPERATION: OperationId = OperationId::new("language.diagnostics.rows");
     type Prepared = (
         FileTree<ComponentKit>,
         FileId,
-        Dictionary<ComponentKit>,
+        Dictionary,
         DiagnosticBatch,
-        ComponentKit,
+        DiagnosticRowsService<ComponentKit, D>,
     );
-    type Output<'a> = (&'a DiagnosticBatch, &'a Dictionary<ComponentKit>);
+    type Output<'a> = (&'a DiagnosticBatch, &'a Dictionary);
     type Expected = Vec<String>;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        (kit, dictionaries): (ComponentKit, D),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
-        let kit = kit.at_point("language.diagnostics.rows");
+        check_operation_count(
+            capture,
+            <Self as ReplayCase<RecordingKit, (ComponentKit, D)>>::OPERATION,
+            1,
+        )?;
+
         let (tree, id, expected) = crate::connection_fake::diagnostic_input(&kit, capture)?;
-        let words = DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default());
+        let words = dictionaries.layer(&FrozenDictionary::default());
         Ok(Preparation {
-            prepared: (tree, id, words, DiagnosticBatch::default(), kit),
+            prepared: (
+                tree,
+                id,
+                words,
+                DiagnosticBatch::default(),
+                DiagnosticRowsService::new(kit, dictionaries),
+            ),
             expected,
         })
     }
-    fn run((tree, file, words, rows, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        DiagnosticRowsService::new(kit).write_diagnostics(tree, *file, words, rows);
+    fn run((tree, file, words, rows, service): &mut Self::Prepared) -> Self::Output<'_> {
+        service.write_diagnostics(tree, *file, words, rows);
         (rows, words)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

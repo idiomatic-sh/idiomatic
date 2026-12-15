@@ -1,6 +1,5 @@
 //! Captured connection adapter for language interface replays.
 
-use ryo_language::DictionaryFactory;
 use ryo_language::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory,
 };
@@ -16,7 +15,7 @@ use ryo_language::{
 };
 use ryo_language::{Expansions, Symbol};
 use ryo_language::{FileTreeFactory, FileTrees as _};
-use ryo_symbols::{Dictionary, Intern as _, TextBytes};
+use ryo_symbols::{intern::types::Dictionary, lookup::types::TextBytes};
 use ryo_table::Count;
 
 /// Declared columns for the benchmark named file-scope relation.
@@ -49,7 +48,9 @@ pub(crate) static MANIFEST_NAMES: &[ManifestName] = &[
 ];
 
 /// Per-file state lent to `ConnectionService::file_source` during connection benchmarks.
-pub(crate) struct ConnFileState {
+pub(crate) struct ConnFileState<D> {
+    /// Worker-owned spelling operations.
+    pub(crate) dictionaries: D,
     /// Numeric file identifier.
     pub(crate) file: FileId,
     /// Token-link `(source, target)` position pairs to emit.
@@ -59,26 +60,30 @@ pub(crate) struct ConnFileState {
 }
 
 /// Benchmark `Fillers` + `WalkUseCase` exercising `fills!`, `named`, `render`, and `link!`.
-pub(crate) struct ConnWalk<I>(pub(crate) I);
+pub(crate) struct ConnWalk<I, D>(pub(crate) I, pub(crate) D);
 
 /// Binds the same kit for metadata and each replay worker.
-pub(crate) struct ConnFactory<I>(pub(crate) I);
+pub(crate) struct ConnFactory<I, D>(pub(crate) I, pub(crate) D);
 
-impl<I: instrumentation::Instruments> ryo_language::WalkFactoryServicePort for ConnFactory<I> {
-    type Worker = ConnWalk<I>;
+impl<I: instrumentation::Instruments, D: ryo_language::Dictionaries>
+    ryo_language::WalkFactoryServicePort for ConnFactory<I, D>
+{
+    type Worker = ConnWalk<I, D>;
     fn worker(&self) -> Self::Worker {
-        ConnWalk(self.0.clone())
+        ConnWalk(self.0.clone(), self.1.clone())
     }
 }
 
 /// Keyed `TokenLink` filler declared via `ryo_language::fills!`.
-pub(crate) struct ConnTokenLinkFill<'a, I> {
+pub(crate) struct ConnTokenLinkFill<'a, I, D> {
+    /// Select the same file model as the worker.
+    pub(crate) words: std::marker::PhantomData<D>,
     /// Recorder borrowed from this connection's worker.
     pub(crate) instruments: &'a I,
 }
 
 ryo_language::fills! {
-    ConnTokenLinkFill<'_, I> => TokenLink, file<'f>(<ConnWalk<I> as ryo_language::Fillers>::File<'f>) |file, _words, rows| {
+    ConnTokenLinkFill<'_, I,D:ryo_language::Dictionaries> => TokenLink, file<'f>(<ConnWalk<I,D> as ryo_language::Fillers>::File<'f>) |file, _words, rows| {
         for &(src, dst) in &file.links {
             rows.write(TokenLinkRow {
                 source: CellsService.node_id(file.file, Position::from(src)),
@@ -111,16 +116,20 @@ ryo_language::fills! {
     }
 }
 
-impl<I: instrumentation::Instruments> ryo_language::SyntaxRenderer<ConnWalk<I>> for ConnWalk<I> {
+impl<I: instrumentation::Instruments, D: ryo_language::Dictionaries>
+    ryo_language::SyntaxRenderer<ConnWalk<I, D>> for ConnWalk<I, D>
+{
     const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
 
     fn render(
-        _file: &mut ConnFileState,
+        file: &mut ConnFileState<D>,
         request: RenderRequest<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
         if u32::from(request.node).is_multiple_of(2_u32) {
-            let text = words.intern(TextBytes::from(&b"rendered-expr"[..]));
+            let text = file
+                .dictionaries
+                .intern(words, TextBytes::from(&b"rendered-expr"[..]));
             Ok(RenderOutcome::Rendered(text))
         } else {
             Ok(RenderOutcome::Unsupported(RenderReason::from(1_u8)))
@@ -140,7 +149,9 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl<I: instrumentation::Instruments> WalkProviderServicePort for ConnWalk<I> {
+impl<I: instrumentation::Instruments, D: ryo_language::Dictionaries> WalkProviderServicePort
+    for ConnWalk<I, D>
+{
     type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
         &'a Self,
         &'a mut FileTreeWriter<'tree, Self::Instruments>,
@@ -189,8 +200,11 @@ impl<I: instrumentation::Instruments> WalkProviderServicePort for ConnWalk<I> {
     }
 }
 
-impl<I: instrumentation::Instruments, V: ParsedVisitServicePort<ConnWalk<I>>> WalkUseCase
-    for WalkUseCaseImpl<(&ConnWalk<I>, &mut FileTreeWriter<'_, I>, &mut (), &mut V)>
+impl<
+    I: instrumentation::Instruments,
+    D: ryo_language::Dictionaries,
+    V: ParsedVisitServicePort<ConnWalk<I, D>>,
+> WalkUseCase for WalkUseCaseImpl<(&ConnWalk<I, D>, &mut FileTreeWriter<'_, I>, &mut (), &mut V)>
 {
     fn walk(&mut self, _request: WalkRequest<'_>) -> Result<(), WalkError> {
         Ok(())
@@ -487,13 +501,10 @@ impl Rows<SyntaxErrorRow> for DiagnosticBatch {
 
 impl DiagnosticBatch {
     /// Decode all referenced symbol IDs before comparing the complete ordered row sequence.
-    pub(crate) fn decoded(
-        &self,
-        words: &Dictionary<ComponentKit>,
-    ) -> Result<Vec<String>, ReplayError> {
-        use ryo_symbols::{Lookup as _, TextId};
+    pub(crate) fn decoded(&self, words: &Dictionary) -> Result<Vec<String>, ReplayError> {
+        use ryo_symbols::lookup::types::TextId;
         let text = |id: Symbol| {
-            let bytes = <&[u8]>::from(words.text(TextId::from(u32::from(id))));
+            let bytes = &words[TextId::from(u32::from(id))];
             str::from_utf8(bytes).map_err(|error| ReplayError::new(error.to_string()))
         };
         self.rows
@@ -568,12 +579,13 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
     } else {
         "language.linked_vocabularies"
     });
+    let dictionaries = ryo_symbols::factory::new(kit.clone());
     let numbered = link!(
         tree,
         walk: crate::numbered_fake::BatchWalkFactory::new(kit.clone(),
             std::collections::HashMap::new()),
         project: ConnProject,
-        dictionaries: DictionaryFactory::new(kit.clone()),
+        dictionaries: dictionaries.clone(),
         instruments: kit.clone(),
         register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
@@ -582,9 +594,9 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
     if let Some(facts) = facts {
         let connection = link!(
             facts,
-            walk: ConnFactory(kit.clone()),
+            walk: ConnFactory(kit.clone(),dictionaries),
             project: ConnProject,
-            dictionaries: DictionaryFactory::new(kit.clone()),
+            dictionaries: dictionaries.clone(),
             instruments: kit.clone(),
             register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         )
@@ -622,33 +634,32 @@ pub(crate) fn grammar_lines(
 }
 
 /// Checked inputs consumed once by the ordinary registration boundary.
-pub(crate) type Registration = (
+pub(crate) type Registration<D> = (
     LanguageName,
     LanguageBuild,
-    NumberedWalk<
-        ConnFactory<ComponentKit>,
-        ComponentKit,
-        DictionaryFactory<ComponentKit>,
-        ryo_language::SymbolTableService,
-    >,
+    NumberedWalk<ConnFactory<ComponentKit, D>, ComponentKit, D, ryo_language::SymbolTableService>,
     LinkedProject<ConnProject, ComponentKit>,
 );
 
 /// Prepare the checked engines before timing their shared registration.
-pub(crate) fn registration(
+pub(crate) fn registration<D>(
     capture: &Capture,
     kit: ComponentKit,
-) -> Result<Preparation<Option<Registration>, String>, ReplayError> {
+    dictionaries: D,
+) -> Result<Preparation<Option<Registration<D>>, String>, ReplayError>
+where
+    D: ryo_language::Dictionaries<Instruments = ComponentKit>,
+{
     let request = str::from_utf8(capture.file("request.txt")?)
         .map_err(|error| ReplayError::new(error.to_string()))?;
     let mut fields = request.lines();
     let (Some(name), Some(build), None) = (fields.next(), fields.next(), fields.next()) else {
         return Err(ReplayError::new("expected registration name and build"));
     };
-    let factory = ConnFactory(kit.clone());
+    let factory = ConnFactory(kit.clone(), dictionaries.clone());
     let walk = NumberedWalk::try_from((
         factory,
-        DictionaryFactory::new(kit.clone()),
+        dictionaries,
         || ryo_language::SymbolTableService,
         kit.clone(),
     ))
