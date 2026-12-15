@@ -588,3 +588,33 @@ fn assert_incomplete_receipt_rejected(
         "project observation receipt differs from the engine's batch"
     );
 }
+
+/// Run the shipping generator with a partial provider checkout, isolated from the workspace.
+#[test]
+fn discovery_names_the_provider_missing_its_manifest() {
+    let checkout = tempfile::tempdir().expect("scratch checkout");
+    let cli = checkout.path().join("edges/cli");
+    let adapter = checkout.path().join("languages/adapters/example");
+    std::fs::create_dir_all(&cli).expect("CLI directory");
+    std::fs::create_dir_all(adapter.join("src")).expect("provider sources");
+    std::fs::write(cli.join("Cargo.toml"), "[dependencies]\n").expect("CLI manifest");
+    let generator = cli.join(format!("generate{}", std::env::consts::EXE_SUFFIX));
+    let built = std::process::Command::new("rustc")
+        .env("CARGO_MANIFEST_DIR", &cli)
+        .arg("--edition=2024")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/build.rs"))
+        .arg("-o")
+        .arg(&generator)
+        .status()
+        .expect("compile the registry generator");
+    assert!(built.success());
+    let output = std::process::Command::new(generator)
+        .output()
+        .expect("discover providers");
+    assert!(!output.status.success());
+    let diagnostic = String::from_utf8(output.stderr).expect("registry diagnostic");
+    assert!(
+        diagnostic.contains("missing ../../languages/adapters/example/Cargo.toml"),
+        "{diagnostic}"
+    );
+}

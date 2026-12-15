@@ -6,8 +6,12 @@ use instrumentation::Instruments;
 #[cfg(test)]
 use ryo_language::LanguageConnection;
 use ryo_language::ProjectInputsServicePort as _;
-use ryo_language::{FilesServicePort, FixedNamesError, Languages, OrdinaryRegistration};
+use ryo_language::{
+    Dictionaries, FileTrees, FilesServicePort, FixedNamesError, LanguageRegistration, Languages,
+    OrdinaryRegistration, ProjectContextServicePort, TreeLookup, WalkDependenciesServicePort,
+};
 use ryo_table::table::interface::TableServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort;
 
 /// Paired language connections registered once from the linked providers.
 #[derive(Clone, Debug)]
@@ -51,7 +55,7 @@ where
     F: Fn(I) -> Classifier,
     C: Fn(I) -> Context,
     Classifier: FilesServicePort + Send + Sync + 'static,
-    Context: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
+    Context: ProjectContextServicePort + Send + Sync + 'static,
 {
     /// Select the kit used by both providers and their workers.
     #[must_use = "call connect() on LanguageRegistry to register the linked languages"]
@@ -71,11 +75,7 @@ where
     pub(crate) fn connect(
         self,
     ) -> Result<
-        Registered<
-            I,
-            impl ryo_language::Dictionaries<Instruments = I>,
-            impl ryo_tree::trees::interface::TreesServicePort,
-        >,
+        Registered<I, impl Dictionaries<Instruments = I>, impl TreesServicePort>,
         FixedNamesError,
     > {
         let dictionaries = ryo_symbols::factory::new(self.kit.clone());
@@ -130,8 +130,8 @@ struct Selection<I, P, W, L, S, D, R> {
 impl<I, P, W, L, S, D, R> Selection<I, P, W, L, S, D, R>
 where
     I: Instruments,
-    W: ryo_language::Dictionaries<Instruments = I>,
-    L: ryo_language::TreeLookup,
+    W: Dictionaries<Instruments = I>,
+    L: TreeLookup,
 {
     /// Bind the shared graph and the provider's worker policy once.
     fn new(
@@ -155,7 +155,7 @@ where
     /// Preserve each provider's role types while sharing the worker lifetime.
     fn bind<Source, Diagnostics, Relations>(
         self,
-    ) -> impl ryo_language::WalkDependenciesServicePort<
+    ) -> impl WalkDependenciesServicePort<
         I,
         Project = P,
         Worker = impl Fn(I) -> Roles<W, L, Source, Diagnostics, Relations> + Send + Sync + 'static,
@@ -185,7 +185,7 @@ where
 /// Connect the selected workers and their project classifiers in directory order.
 pub(crate) fn register<I, F, C, Classifier, Context, Words>(
     root: &LanguageRegistry<I, F, C>,
-    trees: &impl ryo_language::FileTrees,
+    trees: &impl FileTrees,
     dictionary: impl Fn() -> Words,
 ) -> Result<Languages, FixedNamesError>
 where
@@ -193,8 +193,8 @@ where
     F: Fn(I) -> Classifier,
     C: Fn(I) -> Context,
     Classifier: FilesServicePort + Send + Sync + 'static,
-    Context: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
-    Words: ryo_language::Dictionaries<Instruments = I>,
+    Context: ProjectContextServicePort + Send + Sync + 'static,
+    Words: Dictionaries<Instruments = I>,
 {
     let mut registrar = OrdinaryRegistration(ryo_language::SymbolTableService, trees.clone());
     let kit = &root.kit;
@@ -202,9 +202,7 @@ where
         files: (root.files)(kit.clone()),
         context: (root.context)(kit.clone()),
     };
-    let lookup =
-        ryo_language::FileTrees::lookup(ryo_language::LanguageRegistration::<I>::trees(&registrar))
-            .clone();
+    let lookup = FileTrees::lookup(LanguageRegistration::<I>::trees(&registrar)).clone();
     let inputs = || (kit.clone(), project, lookup.clone());
     let text = ryo_language::SourceTextService::owned;
     let diag = ryo_language::DiagnosticRowsService::new;
