@@ -13,6 +13,33 @@ and again for the wrong-answer audit. Only the operation contributes to the meas
 A disconnected service fails when the runner checks its required points. Cases that take the recorder
 directly keep their existing registration.
 
+To time one private component through its public workflow, inject `kit.at_point("reader.read")`.
+For a batch, inject `kit.at_batch_point("reader.read")` at the same edge and declare the selected
+point for the operation in the capture. The batch must have at least two calls.
+
+```toml
+[operations]
+"reader.batch" = 8
+
+[components]
+"reader.batch" = "src/reader/service.rs"
+
+[batch_clocks]
+"reader.batch" = "reader.read"
+
+[[points]]
+operation = "reader.batch"
+point = "reader.read"
+calls = 8
+counts = {}
+```
+
+Keep the input digests and independent output checks in the same manifest. The runner adds the
+inclusive wall and thread CPU times of the eight disjoint calls. Work outside them is excluded.
+The suite rejects missing, extra and overlapping calls, the wrong source or a different point.
+CI requires both clock and count receipts and checks both reported durations against the point.
+One kit selects one point for its lifetime. Create a new kit to measure a different component.
+
 The tool owns the Django span used to verify the Ryo adapter. Table and symbols own their own production workload
 fixtures. During preparation, the case binds the suite’s recorder to an `IndexSpan` and verifies the audit against the captured point. The timed workload binds `Off` at construction. Each dispatch takes only the captured input.
 Run the span verification from the repository root:
