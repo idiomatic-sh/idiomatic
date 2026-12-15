@@ -55,6 +55,15 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · frame ownership and contract checks** · 2026-12-15
+
+- [Prior published run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49675461109) on 4688166b5 was still in progress when the next batch was recorded. The previous completed red run includes a Language manifest consumer of the old Relations contract. Leave that migration for the Language PR.
+- [Workspace scan](https://github.com/idiomatic-sh/idiomatic/commit/42e7d74d52a1ff86de642e2ff0771464f7789331) moved from 7,293 to 7,121 findings with 28 suppressed. Operators moved from 1,612 to 1,507 with 4 suppressed. Relations has 0 findings. This independent scan preceded the final frame and constructor changes.
+- [Focused Operators scan](https://github.com/idiomatic-sh/idiomatic/commit/bc255ea22c48b26ad2c87803ce38551b60c8d26f) moved from 1,544 to 1,421. Four existing file-length suppressions remain. TM found no issues in service test files, while 270 shared behavioral proofs remain missing on implementations. Other open work includes 361 operation dependency findings, eight factory forwarding violations and 58 replay findings.
+- The private frame loan excludes outside wrappers even when they implement all four standard borrow and reference conversions. Only the runner gets raw slot replacement. Kernels and the driver use the accounting and cleanup contract. The router retains the two kernel sets chosen by the caller. Shared tests cover real prefix projections, witness polarity, matcher retention, first failing conjunct, and output reuse after rejection.
+- Local checks at bc255ea22 passed strict all-target Clippy, strict rustdoc, Asymptote formatting, 761 unit tests, 19 allocation tests, 29 contracts, four scenario runs, six doc examples, all 38 negative examples with exact diagnostics and 2,505 replay audit checks. Opus reviewed the storage scope and router follow-up. Remote CI for this batch is separate.
+- Continue with the binding contracts in Operators. The largest remaining groups by source directory are run (421), kernels (369) and operator_catalog (251). Do not move their consumers into this PR.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · injected execution and prefix compilation** · 2026-12-15
 
 - [Prior remote CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49671310892) failed on ceb664dad. Language still expects the removed Relations row type in `connection/concepts/manifest/service.rs:36` (E0220). That consumer belongs to the Language PR. No consumer was changed.
