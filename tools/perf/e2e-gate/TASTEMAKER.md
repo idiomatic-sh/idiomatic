@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 81 | 4 |
+| [Asset bugs](#asset-bugs) | 81 | 5 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [ ] **Direct replays of private operations lack a supported workflow entry** · The workflow surface and replay checks currently disagree on visibility of direct bench callers. The validator needs its independently measured private operations, including precomputed input for judging. Require public composition contracts where selection really belongs to the edge. Preserve private implementation types. Do not recompile source in a bench or skip direct operation evidence.
 - [ ] **Language binding examples reference missing shared capabilities** · The language factory scaffold expects WalkDependenciesServicePort and BoundWalkServicePort. The shared language crate has neither. Confirm an actual generic edge-to-worker construction path for all nine providers before treating the scaffold as ready.
 - [ ] **Terminal publication and multi-step reader checks still lack evidence** · The store verifies the published entries after finish and columns through a second cursor projection. Require a complete chain through the declared associated types and exact operation. Keep unverified paths red.
 - [ ] **External unit paths lack verified package identity** · A public unit with the same leaf name in a different workspace package does not identify an imported Rust path. Keep the finding until a role can be tied to the actual import, including aliases.
