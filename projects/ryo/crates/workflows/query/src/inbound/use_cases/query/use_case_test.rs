@@ -45,8 +45,8 @@ use ryo_operators::prefix::interface::PrefixServicePort;
 use instrumentation::recording::Recorder;
 use ryo_engine::{
     AnswerWords, CrossFileSink, FileAnswers, FileRead, JobRules, PartialCause, PartialRead,
-    PartialRelation, ProjectPopulation, ProviderFault, RuleAnswer, RuleOutcome, Scan, ScanCounters,
-    ScanFile, ScanInputs, ScanResult, ScanWorkers,
+    PartialRelation, ProjectPopulation, ProviderFault, RuleAnswer, RuleOutcome, ScanCounters,
+    ScanFile, ScanInputs, ScanResult, ScanServicePort, ScanWorkers,
 };
 use ryo_language::FileTrees;
 use ryo_language::{FilePath, FileProject, SymbolTableService};
@@ -166,7 +166,7 @@ impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> Sc
     }
 }
 
-impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> Scan
+impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> ScanServicePort
     for RichScan<Trees, D>
 {
     fn scan<'s, X, O>(
@@ -956,36 +956,20 @@ fn fails() {
     run(&cases(), Word::Fails, subject);
 }
 
-struct FullQueryEnv<
-    Screening,
-    Prefix,
-    ScanPrefix,
-    B,
-    CrossTrees,
-    ScanTrees,
-    Tab,
-    D,
-    Ca,
-    Co,
-    L,
-    P,
-    R,
-    Sc,
-    Sr,
-> {
-    screen: core::marker::PhantomData<Screening>,
-    dictionaries: core::marker::PhantomData<(Prefix, ScanPrefix, B, D, CrossTrees, ScanTrees, Tab)>,
+struct FullQueryEnv<Scanner, Prefix, B, CrossTrees, D, Ca, Co, L, P, R, Sc, Sr> {
+    scan: core::marker::PhantomData<Scanner>,
+    dictionaries: core::marker::PhantomData<(Prefix, B, D, CrossTrees)>,
     _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
 }
 
 impl<
     Prefix: PrefixServicePort + 'static,
-    Screening: ryo_engine::ScreenServicePort + 'static,
-    ScanPrefix: PrefixServicePort + 'static,
+    Scanner:ScanServicePort<Instruments=instrumentation::Off,Store=FakeStore,Host=RequestHosts,Project=crate::domain::route::concepts::engine_plan::service_test::FullProjectPopulation<D>>,
+
     B: RuleBudgetServicePort + 'static,
     CrossTrees: FileTrees,
-    ScanTrees: FileTrees,
-    Tab: ryo_table::table::interface::TableServicePort,
+
+
     D: ryo_language::Dictionaries<Instruments = instrumentation::Off>,
     Ca,
     Co,
@@ -996,13 +980,13 @@ impl<
     Sr,
 > PipelineEnv
     for FullQueryEnv<
-        Screening,
+        Scanner,
         Prefix,
-        ScanPrefix,
+
         B,
         CrossTrees,
-        ScanTrees,
-        Tab,
+
+
         D,
         Ca,
         Co,
@@ -1029,15 +1013,7 @@ where
             CrossTrees,
         >,
     >;
-    type Scan = ryo_engine::ScanService<
-        crate::domain::route::concepts::engine_plan::service_test::FullScanEnv<
-            Screening,
-            ScanPrefix,
-            D,
-            ScanTrees,
-            Tab,
-        >,
-    >;
+    type Scan = Scanner;
     type Language = crate::domain::route::concepts::engine_plan::service_test::ExtLanguagePort;
     type Load = L;
     type Corpus = Co;
@@ -1174,28 +1150,28 @@ fn run_project_only_filesystem_file_scenario() -> Result<OutcomeSummary, QueryEr
     ))
     .expect("project-only query parses");
 
-    let uc = crate::factory::new(PipelineParts::<
-        FullQueryEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _, _>,
-    > {
-        scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
-        cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
-            instrumentation::Off,
-        )),
-        language: full_stack::ExtLanguagePort::new(),
-        load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
-        corpus: ignore_corpus(
-            RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
-            Vec::new(),
-            SkippedDirectories::default(),
-            instrumentation::Off,
-        ),
-        path_globs: globset_globs(instrumentation::Off),
-        cache: CacheFake::new(),
-        session_report: SessionReportFake::default(),
-        refusal: RefusalFake::unspanned(),
-        scheduler: rayon_scheduler(WorkersAsked::from(2_u32), instrumentation::Off),
-        instruments: instrumentation::Off,
-    })
+    let uc = crate::factory::new(
+        PipelineParts::<FullQueryEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
+            scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
+            cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
+                instrumentation::Off,
+            )),
+            language: full_stack::ExtLanguagePort::new(),
+            load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
+            corpus: ignore_corpus(
+                RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
+                Vec::new(),
+                SkippedDirectories::default(),
+                instrumentation::Off,
+            ),
+            path_globs: globset_globs(instrumentation::Off),
+            cache: CacheFake::new(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: rayon_scheduler(WorkersAsked::from(2_u32), instrumentation::Off),
+            instruments: instrumentation::Off,
+        },
+    )
     .bind_findings();
     let report = uc
         .query(vec![full_disk_query_request(
@@ -1251,28 +1227,28 @@ fn run_mixed_claimed_and_unclaimed_scenario() -> Result<OutcomeSummary, QueryErr
     ))
     .expect("function query parses");
 
-    let uc = crate::factory::new(PipelineParts::<
-        FullQueryEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _, _>,
-    > {
-        scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
-        cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
-            instrumentation::Off,
-        )),
-        language: full_stack::ExtLanguagePort::new(),
-        load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
-        corpus: ignore_corpus(
-            RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
-            Vec::new(),
-            SkippedDirectories::default(),
-            instrumentation::Off,
-        ),
-        path_globs: globset_globs(instrumentation::Off),
-        cache: CacheFake::new(),
-        session_report: SessionReportFake::default(),
-        refusal: RefusalFake::unspanned(),
-        scheduler: rayon_scheduler(WorkersAsked::from(2_u32), instrumentation::Off),
-        instruments: instrumentation::Off,
-    })
+    let uc = crate::factory::new(
+        PipelineParts::<FullQueryEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
+            scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
+            cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
+                instrumentation::Off,
+            )),
+            language: full_stack::ExtLanguagePort::new(),
+            load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
+            corpus: ignore_corpus(
+                RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
+                Vec::new(),
+                SkippedDirectories::default(),
+                instrumentation::Off,
+            ),
+            path_globs: globset_globs(instrumentation::Off),
+            cache: CacheFake::new(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: rayon_scheduler(WorkersAsked::from(2_u32), instrumentation::Off),
+            instruments: instrumentation::Off,
+        },
+    )
     .bind_findings();
     let report = uc
         .query(vec![full_disk_query_request(

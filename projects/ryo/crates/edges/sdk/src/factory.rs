@@ -33,7 +33,7 @@ use core::marker::PhantomData;
 use instrumentation::Instruments;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    CrossFileParts, CrossFileService, ScanParts, ScanService, ScreenParts, ScreenServicePort,
+    CrossFileParts, CrossFileService, ScanParts, ScreenParts, ScreenServicePort,
     ScreeningPassService,
 };
 use ryo_language::{
@@ -48,7 +48,6 @@ use ryo_operators::{
 use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::lower::types::LowerParts;
 use ryo_plan::passes::service::PassesService;
-use ryo_programs::bind::interface::BindServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use ryo_query::inbound::use_cases::query::types::PipelineParts;
@@ -612,8 +611,8 @@ fn stores(
 type SdkRun<K, Words, Prefix> =
     RunService<KernelsService<CompareService<K>, K, Words>, StopsService<K, Prefix>, K>;
 /// Shared scan bound to the selected worker graph.
-type SdkScan<Sc, K, Words, Binder, Trees, Prefix, Table, Stores> = ScanBinding<
-    SharedScan<ScanService<SdkScanEnv<Sc, K, Words, Binder, Trees, Prefix, Table, Stores>>>,
+type SdkScan<Scanner, K, Words, Trees, Prefix> = ScanBinding<
+    SharedScan<Scanner>,
     <Trees as TreesServicePort>::Locate,
     K,
     SdkRun<K, Words, Prefix>,
@@ -901,25 +900,24 @@ where
         instruments: kit.clone(),
     })));
 
-    let parts = PipelineParts::<
-        SdkQueryEnv<K, Words, _, _, Trees, _, _, _, _, _, _, _, _, _, _, _, _, _>,
-    > {
-        scan,
-        cross_file,
-        language,
-        scheduler,
-        load: shared_ports.load,
-        path_globs: shared_ports.path_globs,
-        refusal: shared_ports.refusal,
-        cache: shared_cache.clone(),
-        session_report: SharedSessionReport(Arc::new(report)),
-        corpus: ryo_query::outbound::corpus::factory::memory(
-            Vec::new(),
-            GivenProjectInventory::default(),
-            kit.clone(),
-        ),
-        instruments: kit.clone(),
-    };
+    let parts =
+        PipelineParts::<SdkQueryEnv<K, Words, _, Trees, _, _, _, _, _, _, _, _, _, _, _, _>> {
+            scan,
+            cross_file,
+            language,
+            scheduler,
+            load: shared_ports.load,
+            path_globs: shared_ports.path_globs,
+            refusal: shared_ports.refusal,
+            cache: shared_cache.clone(),
+            session_report: SharedSessionReport(Arc::new(report)),
+            corpus: ryo_query::outbound::corpus::factory::memory(
+                Vec::new(),
+                GivenProjectInventory::default(),
+                kit.clone(),
+            ),
+            instruments: kit.clone(),
+        };
     let roots = RootPorts::new(&parts);
     let given_use_case = ryo_query::factory::new(parts).bind_findings();
 
@@ -1026,7 +1024,7 @@ where
             ryo_query::factory::new((
                 RowsPorts::<
                     SdkRowsEnv<
-                        SdkQueryEnv<K, Words, _, _, Trees, _, _, _, _, _, _, _, _, _, _, _, _, _>,
+                        SdkQueryEnv<K, Words, _, Trees, _, _, _, _, _, _, _, _, _, _, _, _>,
                         _,
                         _,
                     >,
@@ -1078,14 +1076,11 @@ fn scan<Sc, K, Words, Prefix, L, Trees, Table, Stores>(
     language: &SharedLanguage<LanguagePortService<K>>,
     kit: &K,
 ) -> SdkScan<
-    Sc,
+    impl run::types::SdkScanner<K, Words, Stores> + use<Sc, K, Words, Prefix, L, Trees, Table, Stores>,
     K,
     Words,
-    impl BindServicePort + 'static + use<Sc, K, Words, Prefix, L, Trees, Table, Stores>,
     Trees,
     Prefix,
-    Table,
-    Stores,
 >
 where
     Sc: ScreenServicePort + 'static,
@@ -1118,25 +1113,28 @@ where
 
     let openers = RegisteredOpeners::from_shared(Arc::clone(&language.0));
     let locate = workers.trees.locate();
-    let scan = SharedScan(Arc::new(ScanService::<
-        SdkScanEnv<Sc, K, Words, _, Trees, Prefix, Table, Stores>,
-    >::new(ScanParts {
-        pass,
-        run: kernels.run.clone(),
-        stores: stores.clone(),
-        bind,
-        prepare_screens: screen,
-        locate: locate.clone(),
-        catalog: CatalogService,
-        terms: TermsService,
-        operators: kernels.operators.clone(),
-        symbols: SymbolTableService,
-        openers,
-        table,
-        dictionaries: workers.dictionaries.clone(),
-        trees: workers.trees.clone(),
-        instruments: kit.clone(),
-    })));
+    let scan = SharedScan(Arc::new(
+        ryo_engine::factory::new(ScanParts::<
+            SdkScanEnv<Sc, K, Words, _, Trees, Prefix, Table, Stores>,
+        > {
+            pass,
+            run: kernels.run.clone(),
+            stores: stores.clone(),
+            bind,
+            prepare_screens: screen,
+            locate: locate.clone(),
+            catalog: CatalogService,
+            terms: TermsService,
+            operators: kernels.operators.clone(),
+            symbols: SymbolTableService,
+            openers,
+            table,
+            dictionaries: workers.dictionaries.clone(),
+            trees: workers.trees.clone(),
+            instruments: kit.clone(),
+        })
+        .scan(),
+    ));
     ScanBinding {
         operators: kernels.operators,
         run: kernels.run,

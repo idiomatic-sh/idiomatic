@@ -12,8 +12,8 @@ use ryo_engine::{
     AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswer, CrossFileAnswers, CrossFileEnv,
     CrossFileError, CrossFileParts, CrossFileRun, CrossFileService, CrossFileSink, FileAnswers,
     FileRead, Handover, Handovers, JobRules, MissingContribution, OpenCounters, ProjectInputs,
-    ProjectPopulation, RuleAnswer, RuleOutcome, Scan, ScanCounters, ScanFile, ScanInputs,
-    ScanResult, ScanWorkers, SerialSpread, WorkerState,
+    ProjectPopulation, RuleAnswer, RuleOutcome, ScanCounters, ScanFile, ScanInputs, ScanResult,
+    ScanServicePort, ScanWorkers, SerialSpread, WorkerState,
 };
 use ryo_language::FileTrees;
 use ryo_language::{
@@ -299,7 +299,7 @@ impl<Trees: FileTrees, I: Instruments, D: Dictionaries<Instruments = I>> ScanWor
     }
 }
 
-impl<Trees: FileTrees, I: Instruments, D: Dictionaries<Instruments = I>> Scan
+impl<Trees: FileTrees, I: Instruments, D: Dictionaries<Instruments = I>> ScanServicePort
     for ReplayScan<Trees, I, D>
 {
     fn scan<'s, X, O>(

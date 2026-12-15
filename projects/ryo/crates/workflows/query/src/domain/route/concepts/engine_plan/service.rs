@@ -508,7 +508,7 @@ fn stagger_shards(shards: &mut Vec<Shard>, route_files: &[RouteFile]) {
     }
 }
 
-/// Builds per-language [`ScreenLanguage`] views for `Scan::share`.
+/// Builds per-language [`ScreenLanguage`] views for `ScanWorkers::share`.
 #[must_use = "pass screen languages into ScanInputs"]
 pub fn build_screen_languages<'a>(
     connections: &'a [LanguageConnection],

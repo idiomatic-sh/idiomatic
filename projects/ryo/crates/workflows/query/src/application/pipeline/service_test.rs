@@ -60,8 +60,8 @@ use ryo_engine::{
     AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswers, CrossFileEnv, CrossFileError,
     CrossFileParts, CrossFileRun, CrossFileService, CrossFileSink, FileAnswers, FileRead, Handover,
     Handovers, JobRules, MissingContribution, OpenCounters, ProjectInputs, ProjectPopulation,
-    ProviderFault, RuleAnswer, RuleOutcome, Scan, ScanCounters, ScanFile, ScanInputs, ScanResult,
-    ScanWorkers, SerialSpread, WorkerState,
+    ProviderFault, RuleAnswer, RuleOutcome, ScanCounters, ScanFile, ScanInputs, ScanResult,
+    ScanServicePort, ScanWorkers, SerialSpread, WorkerState,
 };
 use ryo_language::FileTrees;
 use ryo_language::{
@@ -346,7 +346,7 @@ impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> Sc
     }
 }
 
-impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> Scan
+impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> ScanServicePort
     for MatrixScan<Trees, D>
 {
     fn scan<'s, X, O>(
@@ -824,7 +824,7 @@ where
     S: SchedulerOutboundPort + 'static,
     R: SessionReportOutboundPort + 'static,
     Ca: crate::outbound::cache::interface::CacheOutboundPort + 'static,
-    Sc: Scan<
+    Sc: ScanServicePort<
             Instruments = Recorder,
             Store = FakeStore,
             Host = RequestHosts,
@@ -1505,36 +1505,20 @@ fn soundness_matrix_covers_m2_and_m4() {
     );
 }
 
-struct FullPipelineEnv<
-    Screening,
-    Prefix,
-    ScanPrefix,
-    B,
-    CrossTrees,
-    ScanTrees,
-    Tab,
-    D,
-    Ca,
-    Co,
-    L,
-    P,
-    R,
-    Sc,
-    Sr,
-> {
-    screen: core::marker::PhantomData<Screening>,
-    dictionaries: core::marker::PhantomData<(Prefix, ScanPrefix, B, D, CrossTrees, ScanTrees, Tab)>,
+struct FullPipelineEnv<Scanner, Prefix, B, CrossTrees, D, Ca, Co, L, P, R, Sc, Sr> {
+    scan: core::marker::PhantomData<Scanner>,
+    dictionaries: core::marker::PhantomData<(Prefix, B, D, CrossTrees)>,
     _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
 }
 
 impl<
     Prefix: PrefixServicePort + 'static,
-    Screening: ryo_engine::ScreenServicePort + 'static,
-    ScanPrefix: PrefixServicePort + 'static,
+    Scanner:ScanServicePort<Instruments=instrumentation::Off,Store=FakeStore,Host=RequestHosts,Project=crate::domain::route::concepts::engine_plan::service_test::FullProjectPopulation<D>>,
+
     B: RuleBudgetServicePort + 'static,
     CrossTrees: FileTrees,
-    ScanTrees: FileTrees,
-    Tab: ryo_table::table::interface::TableServicePort,
+
+
     D: ryo_language::Dictionaries<Instruments = instrumentation::Off>,
     Ca,
     Co,
@@ -1545,13 +1529,13 @@ impl<
     Sr,
 > PipelineEnv
     for FullPipelineEnv<
-        Screening,
+        Scanner,
         Prefix,
-        ScanPrefix,
+
         B,
         CrossTrees,
-        ScanTrees,
-        Tab,
+
+
         D,
         Ca,
         Co,
@@ -1578,15 +1562,7 @@ where
             CrossTrees,
         >,
     >;
-    type Scan = ryo_engine::ScanService<
-        crate::domain::route::concepts::engine_plan::service_test::FullScanEnv<
-            Screening,
-            ScanPrefix,
-            D,
-            ScanTrees,
-            Tab,
-        >,
-    >;
+    type Scan = Scanner;
     type Language = crate::domain::route::concepts::engine_plan::service_test::ExtLanguagePort;
     type Load = L;
     type Corpus = Co;
@@ -1644,7 +1620,7 @@ fn project_only_filesystem_file_query_returns_exact_paths_through_pipeline() {
     .expect("project-only query parses");
 
     let svc = crate::factory::new((
-        PipelineParts::<FullPipelineEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _, _>> {
+        PipelineParts::<FullPipelineEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
             cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
                 instrumentation::Off,
@@ -1714,7 +1690,7 @@ fn mixed_claimed_and_unclaimed_repo_runs_language_filled_query_through_pipeline(
     .expect("function query parses");
 
     let svc = crate::factory::new((
-        PipelineParts::<FullPipelineEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _, _>> {
+        PipelineParts::<FullPipelineEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
             cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
                 instrumentation::Off,
@@ -1834,7 +1810,7 @@ impl<S: ScanWorkers> ScanWorkers for RecordingScan<S> {
     }
 }
 
-impl<S: Scan> Scan for RecordingScan<S> {
+impl<S: ScanServicePort> ScanServicePort for RecordingScan<S> {
     fn scan<'s, X, O>(
         &'s self,
         file: ScanFile<'_, Self::Project, O>,
@@ -1871,7 +1847,7 @@ impl<
     Sr,
 > PipelineEnv for RecordingPipelineEnv<Prefix, B, CrossTrees, D, S, Ca, Co, L, P, R, Sc, Sr>
 where
-    S: Scan<
+    S: ScanServicePort<
             Instruments = instrumentation::Off,
             Store = FakeStore,
             Host = RequestHosts,
@@ -2216,7 +2192,7 @@ fn split_cut_cross_file_rules_with_distinct_include_globs_isolate_frontiers() {
     };
 
     let svc = crate::factory::new((
-        PipelineParts::<FullPipelineEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _, _>> {
+        PipelineParts::<FullPipelineEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
             cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
                 instrumentation::Off,
@@ -2945,7 +2921,7 @@ impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> Sc
     }
 }
 
-impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> Scan
+impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> ScanServicePort
     for OverBudgetScan<Trees, D>
 {
     fn scan<'s, X, O>(

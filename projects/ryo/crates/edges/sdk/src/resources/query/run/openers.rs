@@ -2,8 +2,8 @@
 //! `ryo_engine`'s `WholeFileOpeners`.
 
 use ryo_engine::{
-    CrossFileSink, FileAnswers, JobRules, Scan, ScanFile, ScanInputs, ScanResult, ScanWorkers,
-    WholeFileOpeners,
+    CrossFileSink, FileAnswers, JobRules, ScanFile, ScanInputs, ScanResult, ScanServicePort,
+    ScanWorkers, WholeFileOpeners,
 };
 use ryo_language::{
     FileProject, LanguageNumber, LanguagePort, NumberedConsumer, NumberedReader, Symbols,
@@ -12,7 +12,7 @@ use ryo_language::{
 use ryo_table::tables::types::WorkerShare;
 use std::sync::Arc;
 
-/// Shareable wrapper around a composed [`Scan`] service so both `PipelineParts` and `RowsPorts`
+/// Shareable wrapper around a composed [`ScanServicePort`] service so both `PipelineParts` and `RowsPorts`
 /// can borrow the same scan service cleanly.
 #[derive(Debug)]
 pub(crate) struct SharedScan<T>(pub(crate) Arc<T>);
@@ -58,7 +58,7 @@ impl<T: ScanWorkers> ScanWorkers for SharedScan<T> {
     }
 }
 
-impl<T: Scan> Scan for SharedScan<T> {
+impl<T: ScanServicePort> ScanServicePort for SharedScan<T> {
     fn scan<'s, X, O>(
         &'s self,
         file: ScanFile<'_, Self::Project, O>,

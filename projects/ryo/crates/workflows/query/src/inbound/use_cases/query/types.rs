@@ -8,7 +8,7 @@ use crate::{
 use core::fmt;
 use instrumentation::Instruments;
 use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
-use ryo_engine::{CrossFile, ProjectPopulation, Scan};
+use ryo_engine::{CrossFile, ProjectPopulation, ScanServicePort};
 use ryo_language::LanguagePort;
 
 /// Measuring points recorded directly at the `query` use-case boundary.
@@ -47,7 +47,7 @@ pub trait PipelineEnv: Send + Sync {
     /// Cross-file execution engine.
     type CrossFile: CrossFile<Host = RequestHosts, Instruments = Self::Instruments>;
     /// Per-file scan engine sharing the same table store and project population type.
-    type Scan: Scan<
+    type Scan: ScanServicePort<
             Instruments = Self::Instruments,
             Store = <Self::CrossFile as CrossFile>::Store,
             Host = RequestHosts,

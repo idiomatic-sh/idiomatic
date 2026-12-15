@@ -13,8 +13,8 @@ use ryo_engine::{
     AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswers, CrossFileEnv, CrossFileError,
     CrossFileParts, CrossFileRun, CrossFileSink, FileAnswers, FileRead, Handover, Handovers,
     JobRules, MissingContribution, OpenCounters, ProjectInputs, ProjectPopulation, RuleAnswer,
-    RuleOutcome, Scan, ScanCounters, ScanFile, ScanInputs, ScanResult, ScanWorkers, SerialSpread,
-    WorkerState,
+    RuleOutcome, ScanCounters, ScanFile, ScanInputs, ScanResult, ScanServicePort, ScanWorkers,
+    SerialSpread, WorkerState,
 };
 use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError, LanguagePort,
@@ -154,7 +154,7 @@ impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Inst
 }
 
 impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Instruments = AllocOff>>
-    Scan for AllocScan<Trees, D>
+    ScanServicePort for AllocScan<Trees, D>
 {
     fn scan<'s, X, O>(
         &'s self,

@@ -11,7 +11,7 @@ use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
     BindingPlace, CrossFileEnv, CrossFileParts, CrossFileService, MissingContribution,
-    ProjectPopulation, ScanEnv, ScanParts, ScanService, ScreenParts, ScreenServicePort,
+    ProjectPopulation, ScanEnv, ScanParts, ScanServicePort, ScreenParts, ScreenServicePort,
     ScreeningPassEnv, ScreeningPassService, SerialSpread, WholeFileOpeners,
 };
 use ryo_language::FileTrees;
@@ -764,7 +764,7 @@ impl<
     type Instruments = Off;
 }
 
-type FullProjectPopulation<D> = ProjectPopulation<
+pub(crate) type FullProjectPopulation<D> = ProjectPopulation<
     FakeStore,
     Off,
     SymbolTableService,
@@ -811,7 +811,7 @@ impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Off>> WholeFi
     }
 }
 
-pub(crate) struct FullScanEnv<Sc, Prefix, D, Trees, Tab>(
+struct FullScanEnv<Sc, Prefix, D, Trees, Tab>(
     std::marker::PhantomData<(Sc, Prefix, D, Trees, Tab)>,
 );
 
@@ -955,14 +955,11 @@ fn build_lower_service() -> impl ryo_plan::lower::interface::LowerServicePort {
 
 pub(crate) fn build_scan_service<D>(
     dictionaries: D,
-) -> ScanService<
-    FullScanEnv<
-        impl ScreenServicePort,
-        impl PrefixServicePort,
-        D,
-        impl FileTrees,
-        impl TableServicePort,
-    >,
+) -> impl ScanServicePort<
+    Instruments = Off,
+    Store = FakeStore,
+    Host = RequestHosts,
+    Project = FullProjectPopulation<D>,
 >
 where
     D: ryo_language::Dictionaries<Instruments = Off>,
@@ -983,7 +980,7 @@ where
         Off,
     );
     let table = ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
-    ScanService::new(ScanParts {
+    ryo_engine::factory::new(ScanParts::<FullScanEnv<_, _, D, _, _>> {
         table: table.clone(),
         dictionaries: dictionaries.clone(),
         trees: trees.clone(),
@@ -1016,6 +1013,7 @@ where
         openers: FullOpeners::new(dictionaries, trees),
         instruments: Off,
     })
+    .scan()
 }
 
 pub(crate) fn build_cross_file_service<D>(

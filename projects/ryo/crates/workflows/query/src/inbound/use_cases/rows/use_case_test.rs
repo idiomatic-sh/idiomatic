@@ -38,8 +38,8 @@ use instrumentation::recording::Recorder;
 use ryo_engine::{
     AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswers, CrossFileError, CrossFileRun,
     CrossFileSink, FileAnswers, Handover, Handovers, JobRules, OpenCounters, ProjectInputs,
-    ProjectPopulation, RuleAnswer, RuleOutcome, Scan, ScanCounters, ScanFile, ScanInputs,
-    ScanResult, ScanWorkers, WorkerState,
+    ProjectPopulation, RuleAnswer, RuleOutcome, ScanCounters, ScanFile, ScanInputs, ScanResult,
+    ScanServicePort, ScanWorkers, WorkerState,
 };
 use ryo_language::FileTrees;
 use ryo_language::{
@@ -159,7 +159,7 @@ impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Inst
 }
 
 impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>>
-    Scan for RowsFakeScan<Trees, D>
+    ScanServicePort for RowsFakeScan<Trees, D>
 {
     fn scan<'s, X, O>(
         &'s self,
@@ -1213,36 +1213,20 @@ impl QueryHeadingsOutboundPort for RegressionHeadings {
     }
 }
 
-struct FullRowsEnv<
-    Screening,
-    Prefix,
-    ScanPrefix,
-    B,
-    CrossTrees,
-    ScanTrees,
-    Tab,
-    D,
-    Ca,
-    Co,
-    L,
-    P,
-    R,
-    Sc,
-    Sr,
-> {
-    screen: core::marker::PhantomData<Screening>,
-    dictionaries: core::marker::PhantomData<(Prefix, ScanPrefix, B, D, CrossTrees, ScanTrees, Tab)>,
+struct FullRowsEnv<Scanner, Prefix, B, CrossTrees, D, Ca, Co, L, P, R, Sc, Sr> {
+    scan: core::marker::PhantomData<Scanner>,
+    dictionaries: core::marker::PhantomData<(Prefix, B, D, CrossTrees)>,
     _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
 }
 
 impl<
     Prefix: PrefixServicePort + 'static,
-    Screening: ryo_engine::ScreenServicePort + 'static,
-    ScanPrefix: PrefixServicePort + 'static,
+    Scanner:ScanServicePort<Instruments=instrumentation::Off,Store=RowsFakeStore,Host=RequestHosts,Project=crate::domain::route::concepts::engine_plan::service_test::FullProjectPopulation<D>>,
+
     B: RuleBudgetServicePort + 'static,
     CrossTrees: FileTrees,
-    ScanTrees: FileTrees,
-    Tab: ryo_table::table::interface::TableServicePort,
+
+
     D: ryo_language::Dictionaries<Instruments = instrumentation::Off>,
     Ca,
     Co,
@@ -1253,13 +1237,13 @@ impl<
     Sr,
 > RowsEnv
     for FullRowsEnv<
-        Screening,
+        Scanner,
         Prefix,
-        ScanPrefix,
+
         B,
         CrossTrees,
-        ScanTrees,
-        Tab,
+
+
         D,
         Ca,
         Co,
@@ -1286,15 +1270,7 @@ where
             CrossTrees,
         >,
     >;
-    type Scan = ryo_engine::ScanService<
-        crate::domain::route::concepts::engine_plan::service_test::FullScanEnv<
-            Screening,
-            ScanPrefix,
-            D,
-            ScanTrees,
-            Tab,
-        >,
-    >;
+    type Scan = Scanner;
     type Language = crate::domain::route::concepts::engine_plan::service_test::ExtLanguagePort;
     type Load = L;
     type Corpus = Co;
@@ -1330,7 +1306,7 @@ fn project_only_filesystem_file_query_returns_exact_paths_through_rows_use_case(
     .expect("project-only query parses");
 
     let uc = crate::factory::new((
-        RowsPorts::<FullRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _, _>> {
+        RowsPorts::<FullRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
             cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
                 instrumentation::Off,
@@ -1405,7 +1381,7 @@ fn mixed_claimed_and_unclaimed_repo_runs_language_filled_query_through_rows_use_
     .expect("function query parses");
 
     let uc = crate::factory::new((
-        RowsPorts::<FullRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _, _, _, _>> {
+        RowsPorts::<FullRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
             cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
                 instrumentation::Off,

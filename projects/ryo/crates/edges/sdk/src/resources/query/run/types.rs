@@ -11,8 +11,8 @@ use core::marker::PhantomData;
 use instrumentation::Instruments;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::{
-    CrossFileEnv, CrossFileService, MissingContribution, ProjectPopulation, ScanEnv, ScanService,
-    ScreenServicePort, ScreeningPassEnv, ScreeningPassService,
+    CrossFileEnv, CrossFileService, MissingContribution, ProjectPopulation, ScanEnv,
+    ScanServicePort, ScreenServicePort, ScreeningPassEnv, ScreeningPassService,
 };
 use ryo_language::{LanguagePortService, SymbolTableService};
 use ryo_operators::prefix::interface::PrefixServicePort;
@@ -106,6 +106,26 @@ type SdkProjector<I> = ryo_relations::form::service::FormService<
 /// Concrete project population type shared by `ScanService` and `CrossFileService`.
 type SdkProjectPopulation<K, Words, Stores> =
     ProjectPopulation<Stores, K, SymbolTableService, SdkProjector<K>, Words>;
+
+/// Scan contract with the SDK's request hosts and project tables.
+pub(crate) trait SdkScanner<K: Instruments, Words, Stores: TablesServicePort + Send>:
+    ScanServicePort<
+        Host = RequestHosts,
+        Store = Stores::Store,
+        Project = SdkProjectPopulation<K, Words, Stores>,
+        Instruments = K,
+    >
+{
+}
+impl<K: Instruments, Words, Stores: TablesServicePort + Send, S> SdkScanner<K, Words, Stores> for S where
+    S: ScanServicePort<
+            Host = RequestHosts,
+            Store = Stores::Store,
+            Project = SdkProjectPopulation<K, Words, Stores>,
+            Instruments = K,
+        >
+{
+}
 
 /// Concrete operator runner type wired into scan and cross-file services.
 type SdkRun<K, Words, Prefix> =
@@ -228,11 +248,9 @@ where
 pub(crate) struct SdkQueryEnv<
     K,
     Words,
-    Sc,
-    Binder,
+    Scanner,
     Trees,
     Prefix,
-    Table,
     Stores,
     B,
     S,
@@ -246,9 +264,9 @@ pub(crate) struct SdkQueryEnv<
     Rf,
 > {
     /// Measuring kit type marker.
-    kit: PhantomData<(K, Words, Binder, Trees, Prefix, Table, Stores)>,
-    /// Selected screen implementation.
-    screen: PhantomData<fn() -> Sc>,
+    kit: PhantomData<(K, Words, Trees, Prefix, Stores)>,
+    /// Selected scanner.
+    scan: PhantomData<fn() -> Scanner>,
     /// Rule budget type marker.
     budget: PhantomData<B>,
     /// Worker scheduler type marker.
@@ -274,11 +292,9 @@ pub(crate) struct SdkQueryEnv<
 impl<
     K,
     Words,
-    Sc: ScreenServicePort + 'static,
-    Binder: BindServicePort + 'static,
+    Scanner: SdkScanner<K, Words, Stores>,
     Trees,
     Prefix,
-    Table,
     Stores,
     B,
     S,
@@ -291,32 +307,12 @@ impl<
     R,
     Rf,
 > PipelineEnv
-    for SdkQueryEnv<
-        K,
-        Words,
-        Sc,
-        Binder,
-        Trees,
-        Prefix,
-        Table,
-        Stores,
-        B,
-        S,
-        CS,
-        Co,
-        M,
-        Ld,
-        Pg,
-        C,
-        R,
-        Rf,
-    >
+    for SdkQueryEnv<K, Words, Scanner, Trees, Prefix, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
     Prefix: PrefixServicePort,
-    Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
     B: RuleBudgetServicePort,
     S: SchedulerOutboundPort,
@@ -332,8 +328,7 @@ where
     type CrossFile = SharedCrossFile<
         CrossFileService<SdkCrossFileEnv<K, Words, Trees, Prefix, Stores, B, CS, M>>,
     >;
-    type Scan =
-        SharedScan<ScanService<SdkScanEnv<Sc, K, Words, Binder, Trees, Prefix, Table, Stores>>>;
+    type Scan = SharedScan<Scanner>;
     type Language = SharedLanguage<LanguagePortService<K>>;
     type Load = SharedLoad<Ld>;
     type Corpus = Co;

@@ -92,9 +92,9 @@ use ryo_engine::{
     ExecutablePermission as EngineExecutable, FileAnswers, FileBytes as EngineFileBytes,
     FileLanguage, FileRead, Handover, Handovers, InputReadFailure, JobRules, ManifestRole,
     ProjectAuthority, ProjectInputs, ProjectNotes, ProjectReach, ProjectRoot, ProjectSource,
-    RequestFile, RequestPlace, RowKeeping, RuleAnswer, Scan as _, ScanBinding, ScanCounters,
-    ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanWorkers, ScreenRequirements, SelectionNumber,
-    TransferVocabulary, WorkerState as _,
+    RequestFile, RequestPlace, RowKeeping, RuleAnswer, ScanBinding, ScanCounters, ScanFile,
+    ScanInputs, ScanLanguage, ScanLoad, ScanServicePort as _, ScanWorkers, ScreenRequirements,
+    SelectionNumber, TransferVocabulary, WorkerState as _,
 };
 use ryo_language::{
     Bytes, Coverage, EntryObservation, FilePath, FileProject, GivenProjectInventory,

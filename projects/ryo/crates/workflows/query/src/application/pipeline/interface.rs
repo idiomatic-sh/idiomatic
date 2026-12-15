@@ -5,7 +5,7 @@ use crate::{
     RefusalOutboundPort, RequestHosts, SchedulerOutboundPort, SessionReportOutboundPort,
 };
 use instrumentation::Instruments;
-use ryo_engine::{CrossFile, ProjectPopulation, Scan};
+use ryo_engine::{CrossFile, ProjectPopulation, ScanServicePort};
 use ryo_language::LanguagePort;
 
 use super::errors::PipelineError;
@@ -57,7 +57,7 @@ pub(crate) trait PipelineEnv: Send + Sync {
     /// Cross-file execution engine.
     type CrossFile: CrossFile<Host = RequestHosts, Instruments = Self::Instruments>;
     /// Per-file scan engine sharing the same table store and project population type.
-    type Scan: Scan<
+    type Scan: ScanServicePort<
             Instruments = Self::Instruments,
             Store = <Self::CrossFile as CrossFile>::Store,
             Host = RequestHosts,

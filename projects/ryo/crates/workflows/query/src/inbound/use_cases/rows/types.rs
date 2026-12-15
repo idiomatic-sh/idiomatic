@@ -18,7 +18,7 @@ use instrumentation::Instruments;
 use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
 };
-use ryo_engine::{CrossFile, ProjectPopulation, Scan};
+use ryo_engine::{CrossFile, ProjectPopulation, ScanServicePort};
 use ryo_language::LanguagePort;
 use ryo_plan::lower::types::RuleId;
 use ryo_ryoql::RyoQlQuery;
@@ -153,7 +153,7 @@ pub trait RowsEnv: Send + Sync {
     /// Cross-file execution engine.
     type CrossFile: CrossFile<Host = RequestHosts, Instruments = Self::Instruments>;
     /// Per-file scan engine sharing store and project population types with `CrossFile`.
-    type Scan: Scan<
+    type Scan: ScanServicePort<
             Instruments = Self::Instruments,
             Store = <Self::CrossFile as CrossFile>::Store,
             Host = RequestHosts,

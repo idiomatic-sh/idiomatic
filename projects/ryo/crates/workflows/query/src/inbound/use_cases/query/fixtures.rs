@@ -34,8 +34,8 @@ use ryo_engine::{
     AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswer, CrossFileAnswers, CrossFileError,
     CrossFileRun, CrossFileSink, FileAnswers, Handover, Handovers, JobRules, OpenCounters,
     PartialCause, PartialPlace, PartialRead, PartialRelation, ProjectInputs, ProjectPopulation,
-    RuleAnswer, RuleCount, RuleOutcome, Scan, ScanCounters, ScanFile, ScanInputs, ScanResult,
-    ScanWorkers, WorkerState,
+    RuleAnswer, RuleCount, RuleOutcome, ScanCounters, ScanFile, ScanInputs, ScanResult,
+    ScanServicePort, ScanWorkers, WorkerState,
 };
 use ryo_language::FileTrees;
 use ryo_language::{
@@ -105,7 +105,7 @@ impl WorkerState for FakeScratch {
     fn close(self) {}
 }
 
-/// Self-contained fake [`Scan`] counting scan invocations and emitting deterministic rows.
+/// Self-contained fake [`ScanServicePort`] counting scan invocations and emitting deterministic rows.
 #[derive(Clone, Debug)]
 pub(crate) struct FakeScan<Trees, D> {
     dictionaries: core::marker::PhantomData<fn() -> (Trees, D)>,
@@ -167,7 +167,7 @@ impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> Sc
     }
 }
 
-impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> Scan
+impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> ScanServicePort
     for FakeScan<Trees, D>
 {
     fn scan<'s, X, O>(
