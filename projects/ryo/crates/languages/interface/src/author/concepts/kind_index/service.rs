@@ -38,8 +38,17 @@ impl<'i, I: instrumentation::Instruments> KindIndexService<'i, I> {
 }
 
 /// Generates `kind_bits`, `kind_of`, `kind_name`, `kinds`, and `kind_names` for a language's kind vocabulary.
+///
+/// A provider can place the pure code conversions with its types using
+/// `kinds!(@codes pub(super) Kind { ... } unknown ...)`. In the measuring
+/// service, import `kinds` and `kind_name`, then invoke `kinds!(@names pub(super))`.
+/// The service module owns the `kind_names` point in either layout.
 #[macro_export]
 macro_rules! kinds {
+    ($vis:vis $kind:ident { $($variants:tt)* } unknown $unknown:expr) => {
+        $crate::kinds!(@codes $vis $kind { $($variants)* } unknown $unknown);
+        $crate::kinds!(@names $vis);
+    };
     (@names $vis:vis) => {
         /// Collect names in numeric order under the registering walk's instruments.
         $vis fn kind_names(instruments: &impl $crate::Instruments) -> $crate::WalkKinds {
@@ -83,7 +92,7 @@ macro_rules! kinds {
     (@assert_limit $total:expr) => {
         const _: () = $crate::author::service::assert_within_kind_limit($total);
     };
-    ($vis:vis $kind:ident { Node($node:ident), Token($token:ident), Extra($extra:ident) $(,)? } unknown $unknown:expr) => {
+    (@codes $vis:vis $kind:ident { Node($node:ident), Token($token:ident), Extra($extra:ident) $(,)? } unknown $unknown:expr) => {
         /// Numeric grammar kind stored in the tree: nodes first, then tokens, then extras.
         #[must_use]
         $vis const fn kind_bits(kind: $kind) -> $crate::KindBits {
@@ -128,8 +137,6 @@ macro_rules! kinds {
             $crate::NameText::from(text)
         }
 
-        $crate::kinds!(@names $vis);
-
         /// Iterates every kind in ascending numeric order.
         $vis fn kinds() -> impl ::core::iter::Iterator<Item = $kind> {
             const NODES: u16 = $crate::kinds!(@count $node);
@@ -142,7 +149,7 @@ macro_rules! kinds {
                 .chain((0_u16..EXTRAS).filter_map($extra::from_repr).map($kind::Extra))
         }
     };
-    ($vis:vis $kind:ident { Node($node:ident), Token($token:ident), Extra($extra:ident), $more:ident($further:ident) $(,)? } unknown $unknown:expr) => {
+    (@codes $vis:vis $kind:ident { Node($node:ident), Token($token:ident), Extra($extra:ident), $more:ident($further:ident) $(,)? } unknown $unknown:expr) => {
         /// Numeric grammar kind stored in the tree: nodes, tokens, extras, then the further vocabulary.
         #[must_use]
         $vis const fn kind_bits(kind: $kind) -> $crate::KindBits {
@@ -194,8 +201,6 @@ macro_rules! kinds {
             $crate::NameText::from(text)
         }
 
-        $crate::kinds!(@names $vis);
-
         /// Iterates every kind in ascending numeric order.
         $vis fn kinds() -> impl ::core::iter::Iterator<Item = $kind> {
             const NODES: u16 = $crate::kinds!(@count $node);
@@ -210,7 +215,7 @@ macro_rules! kinds {
                 .chain((0_u16..FURTHER).filter_map($further::from_repr).map($kind::$more))
         }
     };
-    ($vis:vis $kind:ident { Node($node:ident), Token($token:ident) $(,)? } unknown $unknown:expr) => {
+    (@codes $vis:vis $kind:ident { Node($node:ident), Token($token:ident) $(,)? } unknown $unknown:expr) => {
         /// Numeric grammar kind stored in the tree: nodes first, then tokens.
         #[must_use]
         $vis const fn kind_bits(kind: $kind) -> $crate::KindBits {
@@ -247,8 +252,6 @@ macro_rules! kinds {
             };
             $crate::NameText::from(text)
         }
-
-        $crate::kinds!(@names $vis);
 
         /// Iterates every kind in ascending numeric order.
         $vis fn kinds() -> impl ::core::iter::Iterator<Item = $kind> {
