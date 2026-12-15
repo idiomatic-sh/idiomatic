@@ -124,6 +124,8 @@ def _verify_points(rows, index, contract, clocks, single):
         values, elapsed = _metrics(row)
         if values != points.pop(row[1], None):
             raise ValueError(f"unexpected point measurement {row}")
+        if contract.batch_clock == row[1] and elapsed != clocks:
+            raise ValueError("did not time the production batch")
         if single == row[1] and (values["calls"] != "1" or elapsed != clocks):
             raise ValueError("did not time the production call")
         index += 1

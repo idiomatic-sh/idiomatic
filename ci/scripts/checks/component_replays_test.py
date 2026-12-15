@@ -318,3 +318,26 @@ def test_byte_identical_manifests_are_ambiguous_in_both_readers(tmp_path):
     for reader in (component_replays, replay_audit):
         with pytest.raises(ValueError, match="duplicate capture"):
             reader.inventory(tmp_path)
+
+
+def test_batch_clock_matches_both_production_durations():
+    digest = "a" * 64
+    rows = sample(digest, "worker")
+    rows.insert(
+        3, "CHECK\tPASS\tprobe\tcomponent-batch-clock\tcorpus=worker sample=1 matched"
+    )
+    rows[-2] = "OPERATIONS\tprobe\tcount=2"
+    rows.append("POINT\tworker.fill\tcalls=2\twall_ns=5\tthread_cpu_ns=4")
+    contract = replace(
+        COMPONENT,
+        points={"worker.fill": {"calls": "2"}},
+        operations=2,
+        batch_clock="worker.fill",
+        receipts={**COMPONENT.receipts, "component-batch-clock": "matched"},
+    )
+    verify_report("probe", {digest: contract}, finished(rows))
+    for clock in ("wall_ns", "thread_cpu_ns"):
+        changed = rows.copy()
+        changed[-2] = rows[-2].replace(f"{clock}=", f"{clock}=9")
+        with pytest.raises(ValueError, match="did not time the production batch"):
+            verify_report("probe", {digest: contract}, finished(changed))

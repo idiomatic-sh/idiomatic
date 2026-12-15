@@ -11,6 +11,7 @@ class Contract:
     points: dict[str, dict[str, str]] = field(default_factory=dict)
     outcomes: dict[tuple[str, str], str] = field(default_factory=dict)
     optional_dispatch: bool = False
+    batch_clock: str | None = None
 
 
 def recording_contract(capture, operation, outputs):
@@ -78,7 +79,7 @@ def recording_contract(capture, operation, outputs):
             # Only Rust knows whether this multi-point run lent its enclosing clock.
             optional_dispatch = count == 1 and len(calls) > 1
     return Contract(
-        frozenset(outputs), receipts, count, points, outcomes, optional_dispatch
+        frozenset(outputs), receipts, count, points, outcomes, optional_dispatch, batch
     )
 
 
