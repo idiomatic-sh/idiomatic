@@ -1,5 +1,5 @@
 description = "Only the owning component’s factory constructs a concrete collaborator. Consumers use contracts."
-why = "A crate-visible factory::new may bind a type declared and implemented in a sibling file when its opaque return names the same contract. Use super::module::Type directly or through an import. An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. A type parameter belongs to its declaring item and its associated items. An enum can prove its variant in the same lexical module, through an explicit inline module or a resolved Self type. For explicit imports through crate, super or super::super, require a unique chain of unconditional flat file modules from src/lib.rs to the consumer and to the exact enum. Package layouts with custom library roots or mod.rs need separate evidence. An imported enum proves its own type only at a resolved binding and its values only at exact declared variants. Keep constructor calls, suffix checks, alternate roots, redirects, re-exports and uncertain bindings visible. Local imports can shadow a parameter in their enclosing block. The head of a trait bound names a contract. Check the types supplied to that contract separately. Treat unresolved associated selections as concrete dependencies. For declared methods, identify receiverless constructors returning Self or the owner directly or inside standard owning wrappers. Custom wrappers and aliases beyond direct imports require compiler evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. Outside these proofs, identical leaf names can still match across crates. This syntax check does not resolve inferred types or macro expansions."
+why = "A crate-visible factory::new may bind a type declared and implemented in a sibling file when its opaque return names the same contract. Use super::module::Type directly or through an import. An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. A type parameter belongs to its declaring item and its associated items. An enum can prove its variant in the same lexical module, through an explicit inline module or a resolved Self type. For explicit imports through crate, super or super::super, require a unique chain of unconditional flat file modules from src/lib.rs to the consumer and to the exact enum. Package layouts with custom library roots or mod.rs need separate evidence. An imported enum proves its own type only at a resolved binding and its values only at exact declared variants. Keep constructor calls, suffix checks, alternate roots, redirects, re-exports and uncertain bindings visible. Local imports can shadow a parameter in their enclosing block. The head of a trait bound names a contract. Check the types supplied to that contract separately, including associated type bindings. A lifetime-bearing associated type may name its local operation when a reciprocal role implementation substitutes its owner for Self. Require both roles to resolve to declarations in the same module. Match the owner’s type tokens in order and require each argument position to forward a declared lifetime, Self or a type parameter. A reverse lifetime must be anonymous or declared on that implementation. Only the same written unary visitor bound on a forwarded parameter can repeat the owner. This checks the written relationship and does not infer borrowing or type equivalence. Treat unresolved associated selections as concrete dependencies. For declared methods, identify receiverless constructors returning Self or the owner directly or inside standard owning wrappers. Custom wrappers and aliases beyond direct imports require compiler evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. Outside these proofs, identical leaf names can still match across crates. This syntax check does not resolve inferred types or macro expansions."
 
 query = '''
 param roles: set<string>;
@@ -202,7 +202,7 @@ let type-names = replace(from=nominal, text="target", pattern="^.*::", replaceme
 let named = select id, file, span, leaf from type-names where glob_any(leaf, "{?*Service,?*Adapter,?*UseCaseImpl}");
 let discovered = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from type-names as l join selected as r on l.leaf = r.leaf;
 let dependencies = union(left=named, right=discovered);
-let slots = select id from nodes where glob_any(kind, "{record-field,tuple-field,param,ret-type,type-alias,type-param,let-stmt,type-arg,type-anchor,cast-expr}");
+let slots = select id from nodes where glob_any(kind, "{record-field,tuple-field,param,ret-type,type-alias,type-param,let-stmt,type-arg,assoc-type-arg,type-anchor,cast-expr}");
 let exposed = axis(from=dependencies, relation="syntax-child", direction=ancestor, domain=slots);
 let annotated = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from dependencies as l join exposed as r on l.id = r.id;
 let qualified-uses = select l.id as id from qualified-paths as l join uses as r on l.id = r.id;
@@ -248,7 +248,127 @@ let direct-sites = antijoin(left=inside-bindings, right=helper-uses, left-on=["r
 let binding-sites = select l.related as id, r.leaf as leaf, r.module as module from direct-sites as l join bindings as r on l.id = r.id;
 let built = select l.id as id, l.leaf as leaf from binding-sites as l join leaves as r on l.id = r.id and l.leaf = r.leaf where r.target = concat("super::", l.module, "::", l.leaf);
 let choices = antijoin(left=constructed, right=built, left-on=["id","leaf"], right-on=["id","leaf"]);
-let candidates = union(left=choices, right=typed);
+let named-data = select l.id as id, l.name as leaf, r.scope as scope from "defines" as l join module-items as r on l.id = r.id where glob_any(l.kind, "{struct,enum}");
+let local-data-types = antijoin(left=named-data, right=gates, left-on=["id"], right-on=["id"]);
+let local-roles = select l.impl as impl, l.leaf as leaf, r.scope as scope from role-pairs as l join module-items as r on l.impl = r.id;
+let role-sites = antijoin(left=local-roles, right=gates, left-on=["impl"], right-on=["id"]);
+let role-declarations = select l.impl as impl, l.leaf as leaf, l.scope as scope, r.declaration as definition from role-sites as l join resolved-impls as r on l.impl = r.impl;
+let local-impls = select l.impl as impl, l.leaf as leaf, l.scope as scope, l.definition as definition from role-declarations as l join local-data-types as r on l.scope = r.scope and l.definition = r.id and l.leaf = r.leaf;
+let receiver-paths = select l.impl as impl, l.id as path from paths as l join owners as r on l.impl = r.impl and l.pos = r.pos;
+let local-receivers = select l.impl as impl, r.path as path, l.leaf as leaf, l.scope as scope, l.definition as definition from local-impls as l join receiver-paths as r on l.impl = r.impl;
+let associated-types = select l.item as impl, l.member as alias from associated-items as l join nodes as r on l.member = r.id where r.kind = "type-alias";
+let enabled-aliases = antijoin(left=associated-types, right=gates, left-on=["alias"], right-on=["id"]);
+let role-aliases = select l.alias as alias, r.path as instance, r.definition as worker, r.scope as scope from enabled-aliases as l join local-receivers as r on l.impl = r.impl;
+let handle-types = select l.alias as alias, l.worker as worker, l.scope as scope, r.id as id from role-aliases as l join children-of as r on l.alias = r.parent where r.kind = "path-type";
+let handle-definitions = select l.alias as alias, l.worker as worker, l.scope as scope, l.id as id, r.definition as handle from handle-types as l join "resolves" as r on l.id = r.occurrence where l.worker != r.definition;
+let handle-paths = select l.alias as alias, l.worker as worker, l.scope as scope, l.handle as handle, r.id as path from handle-definitions as l join children-of as r on l.id = r.parent where r.kind = "path";
+let reciprocal-impls = select l.alias as alias, l.path as path, l.worker as worker, r.leaf as handle, r.impl as impl, r.path as receiver from handle-paths as l join local-receivers as r on l.scope = r.scope and l.handle = r.definition;
+
+let associated-sites = select alias as item from reciprocal-impls;
+let reverse-sites = select impl as item from reciprocal-impls;
+let paired-sites = union(left=associated-sites, right=reverse-sites);
+let paired-params = select l.item as item, r.param as param, r.name as name from paired-sites as l join type-parameters as r on l.item = r.item;
+let clauses = select l.item as item, r.id as clause from paired-sites as l join children-of as r on l.item = r.parent where r.kind = "where-clause";
+let predicates = select l.item as item, r.id as pred from clauses as l join children-of as r on l.clause = r.parent where r.kind = "where-pred";
+let predicate-types = select l.item as item, l.pred as pred, r.id as id from predicates as l join children-of as r on l.pred = r.parent where r.kind = "path-type";
+let predicate-paths = select l.item as item, l.pred as pred, r.id as id from predicate-types as l join children-of as r on l.id = r.parent where r.kind = "path";
+let predicate-names = select l.item as item, l.pred as pred, r.target as name from predicate-paths as l join type-refs as r on l.id = r.id;
+let where-params = select r.param as param, l.pred as id from predicate-names as l join paired-params as r on l.item = r.item and l.name = r.name;
+let inline-params = select param, param as id from paired-params;
+let bound-sites = union(left=inline-params, right=where-params);
+let bound-lists = select l.param as param, r.id as id from bound-sites as l join children-of as r on l.id = r.parent where r.kind = "type-bound-list";
+let param-bounds = select l.param as param, r.id as id from bound-lists as l join children-of as r on l.id = r.parent where r.kind = "type-bound";
+let param-types = select l.param as param, r.id as id from param-bounds as l join children-of as r on l.id = r.parent where r.kind = "path-type";
+let param-paths = select l.param as param, r.id as id from param-types as l join children-of as r on l.id = r.parent where r.kind = "path";
+let param-traits = select l.param as param, l.id as path, r.target as trait from param-paths as l join type-refs as r on l.id = r.id;
+
+let alias-types = select path from reciprocal-impls;
+let receiver-types = select receiver as path from reciprocal-impls;
+let operation-types = union(left=alias-types, right=receiver-types);
+let trait-paths = select path from param-traits;
+let specialized-paths = union(left=operation-types, right=trait-paths);
+let direct-segments = select l.path as path, r.id as segment from specialized-paths as l join children-of as r on l.path = r.parent where r.kind = "path-segment";
+let argument-lists = select l.path as path, r.id as id from direct-segments as l join children-of as r on l.segment = r.parent where r.kind = "generic-arg-list";
+let argument-nodes = select l.id as list, r.id as id, r.kind as kind from argument-lists as l join children-of as r on l.id = r.parent where glob_any(r.kind, "{type-arg,lifetime-arg,const-arg,assoc-type-arg}");
+let numbered-args = select l.list as list, l.id as id, r.ordinal as pos from argument-nodes as l join "syntax-child" as r on l.id = r.child;
+let through-arg = select l.id as id, r.id as prior from numbered-args as l join numbered-args as r on l.list = r.list where r.pos <= l.pos;
+let arg-positions = group-count(from=through-arg, keys=["id"], count="position");
+let lifetime-args = select l.path as path, r.id as arg from argument-lists as l join children-of as r on l.id = r.parent where r.kind = "lifetime-arg";
+let lifetimes = select l.path as path, l.arg as arg, r.id as id from lifetime-args as l join children-of as r on l.arg = r.parent where r.kind = "lifetime";
+let lifetime-tokens = select l.path as path, l.arg as arg, r.child as id from lifetimes as l join "syntax-child" as r on l.id = r.parent;
+let lifetime-words = select l.path as path, l.arg as arg, r.text as name from lifetime-tokens as l join tree as r on l.id = r.id where r.kind = "lifetime-ident";
+let lifetime-names = select l.path as path, l.name as name, r.position as pos from lifetime-words as l join arg-positions as r on l.arg = r.id;
+let lifetime-params = select l.item as item, r.name as name from parameters-of as l join "defines" as r on l.param = r.id where r.refinement = "lifetime-parameter";
+let forwarded = select l.alias as alias, l.path as path, r.name as name, r.pos as pos from reciprocal-impls as l join lifetime-names as r on l.path = r.path;
+let borrowed-paths = select l.alias as alias, l.path as path, l.pos as pos from forwarded as l join lifetime-params as r on l.alias = r.item and l.name = r.name;
+let borrowed = select l.alias as alias, l.path as path, l.worker as worker, l.handle as handle, l.impl as impl, l.receiver as receiver, r.pos as pos from reciprocal-impls as l join borrowed-paths as r on l.alias = r.alias and l.path = r.path;
+let anonymous-lifetimes = select path, pos from lifetime-names where name = "'_";
+let receiver-lifetimes = select l.impl as impl, l.path as path, r.name as name, r.pos as pos from local-receivers as l join lifetime-names as r on l.path = r.path;
+let named-lifetimes = select l.path as path, l.pos as pos from receiver-lifetimes as l join lifetime-params as r on l.impl = r.item and l.name = r.name;
+let declared-lifetimes = union(left=anonymous-lifetimes, right=named-lifetimes);
+let reverse-borrows = select l.alias as alias, l.path as path, l.worker as worker, l.handle as handle, l.impl as impl, l.receiver as receiver, l.pos as lifetime from borrowed as l join declared-lifetimes as r on l.receiver = r.path and l.pos = r.pos;
+
+let argument-types = select l.id as arg, r.id as id from argument-nodes as l join children-of as r on l.id = r.parent where l.kind = "type-arg" and r.kind = "path-type";
+let argument-paths = select l.arg as arg, r.id as id from argument-types as l join children-of as r on l.id = r.parent where r.kind = "path";
+let argument-sites = select l.parent as list, r.id as id, r.arg as arg from "syntax-child" as l join argument-paths as r on l.child = r.arg;
+let positional = select l.list as list, l.id as id, r.position as pos from argument-sites as l join arg-positions as r on l.arg = r.id;
+let direct-args = select l.path as path, r.id as id, r.pos as pos from argument-lists as l join positional as r on l.id = r.list;
+let argument-targets = select l.path as path, l.id as id, l.pos as pos, r.target as name from direct-args as l join type-refs as r on l.id = r.id;
+let resolved-args = select l.arg as id, r.definition as definition from argument-types as l join "resolves" as r on l.id = r.occurrence;
+let arg-definitions = select l.id as id, r.definition as definition from argument-paths as l join resolved-args as r on l.arg = r.id;
+let resolved-slots = select l.path as path, l.id as id, l.pos as pos, l.name as name, r.definition as definition from argument-targets as l join arg-definitions as r on l.id = r.id;
+
+let candidate-owners = select l.alias as alias, l.instance as instance, l.worker as worker from role-aliases as l join associated-sites as r on l.alias = r.item;
+let instance-slots = select l.alias as alias, l.instance as instance, r.id as arg from candidate-owners as l join resolved-slots as r on l.worker = r.definition;
+let source-types = select instance as id from instance-slots;
+let target-types = select arg as id from instance-slots;
+let instance-types = union(left=source-types, right=target-types);
+let significant = select id from tree where text != "" and not glob_any(kind, "{whitespace,comment}");
+let syntax-of = axis(from=instance-types, relation="syntax-child", direction=descendant, domain=significant);
+let symbols = select l.id as path, l.related as id, r.text as text, r.span as span from syntax-of as l join "syntax-tree" as r on l.related = r.id;
+let offsets = span-bounds(from=symbols, span="span", start-output="start", end-output="end");
+let through-symbol = select l.path as path, l.id as id, l.text as text, r.id as prior from offsets as l join offsets as r on l.path = r.path where r.start <= l.start;
+let ordered = group-count(from=through-symbol, keys=["path","id","text"], count="pos");
+let lengths = group-count(from=ordered, keys=["path"], count="size");
+let source-lengths = select l.alias as alias, l.instance as instance, l.arg as arg, r.size as size from instance-slots as l join lengths as r on l.instance = r.path;
+let same-length = select l.alias as alias, l.instance as instance, l.arg as arg from source-lengths as l join lengths as r on l.arg = r.path and l.size = r.size;
+let expected-symbols = select l.alias as alias, l.arg as arg, r.pos as pos, r.text as text from same-length as l join ordered as r on l.instance = r.path;
+let differing = select l.alias as alias, l.arg as arg from expected-symbols as l join ordered as r on l.arg = r.path and l.pos = r.pos where l.text != r.text;
+let same-instance = antijoin(left=same-length, right=differing, left-on=["alias","arg"], right-on=["alias","arg"]);
+
+let handle-self = select l.alias as alias, l.path as path, l.worker as worker, l.handle as handle, l.impl as impl, l.receiver as receiver, r.pos as pos from reverse-borrows as l join argument-targets as r on l.path = r.path where r.name = "Self";
+let reverse-slots = select l.alias as alias, l.path as path, l.worker as worker, l.handle as handle, l.impl as impl, l.receiver as receiver, r.id as arg, r.name as leaf, l.pos as pos from handle-self as l join resolved-slots as r on l.receiver = r.path and l.pos = r.pos and l.worker = r.definition;
+let owner-slots = select l.alias as alias, l.path as path, l.handle as handle, l.impl as impl, l.receiver as receiver, l.arg as arg, l.leaf as leaf, l.pos as pos from reverse-slots as l join same-instance as r on l.alias = r.alias and l.arg = r.arg;
+let visitor-args = select l.alias as alias, l.impl as impl, l.receiver as receiver, r.pos as pos, r.name as name from owner-slots as l join argument-targets as r on l.path = r.path;
+let visitor-params = select l.alias as alias, l.impl as impl, l.receiver as receiver, l.pos as pos, r.param as param from visitor-args as l join scoped as r on l.alias = r.item and l.name = r.name;
+let passed-params = select l.alias as alias, l.impl as impl, l.pos as pos, l.param as param, r.name as name from visitor-params as l join argument-targets as r on l.receiver = r.path and l.pos = r.pos;
+let paired-variables = select l.alias as alias, l.impl as impl, l.pos as pos, l.param as source, r.param as dest from passed-params as l join type-parameters as r on l.impl = r.item and l.name = r.name;
+let variable-places = select alias, impl, pos from paired-variables;
+let owner-places = select alias, impl, pos from owner-slots;
+let lifetime-places = select alias, impl, lifetime as pos from reverse-borrows;
+let type-places = union(left=owner-places, right=variable-places);
+let forwarded-places = union(left=type-places, right=lifetime-places);
+let forwarded-counts = group-count(from=forwarded-places, keys=["alias","impl"], count="arity", distinct="pos");
+let arg-counts = group-count(from=argument-nodes, keys=["list"], count="arity");
+let path-counts = select l.path as path, r.arity as arity from argument-lists as l join arg-counts as r on l.id = r.list;
+let receiver-counts = select l.alias as alias, l.impl as impl, l.path as path, r.arity as arity from owner-slots as l join path-counts as r on l.receiver = r.path;
+let equal-counts = select l.alias as alias, l.impl as impl, l.arity as arity from receiver-counts as l join path-counts as r on l.path = r.path and l.arity = r.arity;
+let complete-pairs = select l.alias as alias, l.impl as impl from equal-counts as l join forwarded-counts as r on l.alias = r.alias and l.impl = r.impl and l.arity = r.arity;
+let paired-borrows = select l.path as path, l.handle as handle, l.arg as arg, l.leaf as leaf from owner-slots as l join complete-pairs as r on l.alias = r.alias and l.impl = r.impl;
+let paired-aliases = select path as id, handle as leaf from paired-borrows;
+let paired-args = select arg as id, leaf from paired-borrows;
+let paired-uses = union(left=paired-aliases, right=paired-args);
+
+let linked-params = select l.alias as alias, l.source as source, l.dest as dest from paired-variables as l join complete-pairs as r on l.alias = r.alias and l.impl = r.impl;
+let unary-paths = select path from path-counts where arity = 1;
+let unary-traits = select l.path as path, l.param as param, l.trait as trait from param-traits as l join unary-paths as r on l.path = r.path;
+let param-arguments = select l.param as param, l.trait as trait, r.pos as pos, r.id as id, r.name as name from unary-traits as l join argument-targets as r on l.path = r.path;
+let self-bounds = select l.alias as alias, l.dest as param, r.trait as trait, r.pos as pos from linked-params as l join param-arguments as r on l.source = r.param where r.name = "Self";
+let forwarded-bounds = select l.alias as alias, r.id as id, r.name as leaf from self-bounds as l join param-arguments as r on l.param = r.param and l.trait = r.trait and l.pos = r.pos;
+let visitor-uses = select l.id as id, l.leaf as leaf from forwarded-bounds as l join same-instance as r on l.alias = r.alias and l.id = r.arg;
+let borrowed-uses = union(left=paired-uses, right=visitor-uses);
+let other-types = antijoin(left=typed, right=borrowed-uses, left-on=["id","leaf"], right-on=["id","leaf"]);
+let candidates = union(left=choices, right=other-types);
 let testing = axis(from=tests, relation="syntax-child", direction=descendant, domain=candidates);
 let production = antijoin(left=candidates, right=testing, left-on=["id"], right-on=["related"]);
 let contained = axis(from=impls, relation="syntax-child", direction=descendant, domain=production);
@@ -1307,4 +1427,261 @@ fn read() { let _ = Event::Stream; }
 then.findings = [
   { path = "crates/client/src/service.rs", line = 2 },
   { path = "crates/tool/src/service.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "associated-operation-borrows-owner"
+scenario = "A local role returns its lifetime-bearing operation. Its implementation binds the same owner and forwards the visitor contract, even when the parameter is renamed."
+given.files.'crates/provider/src/service.rs' = '''
+struct Store;
+struct Cursor<'a, S, V>(&'a S, V);
+impl ReadPort for Store {
+    type Reading<'a, V: Visit<Self> + 'a> = Cursor<'a, Self, V>;
+}
+impl<F> ScanUseCase for Cursor<'_,Store,F> where F: Visit<Store> {}
+struct Pool;
+struct Lease<'a, T, P>(&'a P, T);
+impl<T> PoolPort<T> for Pool {
+    type Item<'a> = Lease<'a, T, Self>;
+}
+impl<T> LeasePort for Lease<'_, T, Pool> {}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "associated-operation-still-hides-concrete-roles"
+scenario = "The operation pairing covers neither sibling aliases and method signatures nor local types, constructors and other consumers."
+given.files.'crates/provider/src/service.rs' = '''
+struct Store;
+struct Cursor<'a, S, V>(&'a S, V);
+impl ReadPort for Store {
+    type Reading<'a, V: Visit<Self>> = Cursor<'a, Self, V>;
+    type Other = Cursor<'static, Self, Sink>;
+    fn direct(&self) -> Cursor<'_, Self, Sink> { Cursor::new() }
+}
+impl<V> ScanUseCase for Cursor<'_, Store, V> where V: Visit<Store> {
+    fn read(&self, store: Store) {
+        let _: Store = input;
+        let _ = Store {};
+        let _ = Store::new();
+    }
+}
+type Other<'a, V> = Cursor<'a, Store, V>;
+fn take(store: Store) {}
+'''
+then.findings = [
+  { path = "crates/provider/src/service.rs", line = 5 },
+  { path = "crates/provider/src/service.rs", line = 6 },
+  { path = "crates/provider/src/service.rs", line = 6 },
+  { path = "crates/provider/src/service.rs", line = 9 },
+  { path = "crates/provider/src/service.rs", line = 10 },
+  { path = "crates/provider/src/service.rs", line = 11 },
+  { path = "crates/provider/src/service.rs", line = 12 },
+  { path = "crates/provider/src/service.rs", line = 15 },
+  { path = "crates/provider/src/service.rs", line = 15 },
+  { path = "crates/provider/src/service.rs", line = 16 },
+]
+
+[[scenarios]]
+id = "visitor-must-forward-the-owner"
+scenario = "Require the same bound and owner slot on the visitor passed to the operation. Other parameters and unrelated predicates remain visible."
+given.files.'crates/provider/src/service.rs' = '''
+struct Store;
+struct Cursor<'a, S, V>(&'a S, V);
+impl ReadPort for Store {
+    type Reading<'a, V: Visit<Self>> = Cursor<'a, Self, V>;
+}
+impl<V, W> ScanUseCase<W> for Cursor<'_, Store, V>
+where
+    V: Visit<Store>,
+    V: Other<Store>,
+    V: Visit<Tag, Store>,
+    W: Visit<Store>,
+{}
+'''
+then.findings = [
+  { path = "crates/provider/src/service.rs", line = 9 },
+  { path = "crates/provider/src/service.rs", line = 10 },
+  { path = "crates/provider/src/service.rs", line = 11 },
+]
+
+[[scenarios]]
+id = "operation-requires-reciprocal-owner"
+scenario = "Report a different owner, an owner in the wrong slot and an operation that does not borrow through the alias lifetime."
+given.files.'crates/provider/src/service.rs' = '''
+struct Store;
+struct Other;
+struct Cursor<'a, S, V>(&'a S, V);
+impl ReadPort for Store {
+    type Reading<'a, V> = Cursor<'a, Self, V>;
+    type Static<'a, V> = Cursor<'static, V, Self>;
+}
+impl ReadPort for Other {}
+impl<V> ScanUseCase for Cursor<'_, Other, V> {}
+impl<V> NextUseCase for Cursor<'_, V, Store> {}
+'''
+then.findings = [
+  { path = "crates/provider/src/service.rs", line = 5 },
+  { path = "crates/provider/src/service.rs", line = 6 },
+  { path = "crates/provider/src/service.rs", line = 9 },
+  { path = "crates/provider/src/service.rs", line = 10 },
+]
+
+[[scenarios]]
+id = "operation-requires-local-nominal-types"
+scenario = "Imported types, qualified names and an identically named operation in another module cannot establish a reciprocal pair."
+given.files.'crates/provider/src/service.rs' = '''
+use remote::Cursor;
+use remote::Store;
+impl ReadPort for Store {
+    type Reading<'a, V> = Cursor<'a, Self, V>;
+}
+impl<V> ScanUseCase for Cursor<'_, Store, V> {}
+'''
+given.files.'crates/provider/src/types.rs' = '''
+struct Store;
+struct Cursor<'a, S, V>(&'a S, V);
+impl ReadPort for Store {
+    type Reading<'a, V> = remote::Cursor<'a, Self, V>;
+}
+impl<V> ScanUseCase for Cursor<'_, remote::Store, V> {}
+mod nested {
+    use remote::{Cursor, Store};
+    impl ReadPort for Store {
+        type Reading<'a, V> = Cursor<'a, Self, V>;
+    }
+    impl<V> ScanUseCase for Cursor<'_, Store, V> {}
+}
+'''
+then.findings = [
+  { path = "crates/provider/src/service.rs", line = 4 },
+  { path = "crates/provider/src/service.rs", line = 6 },
+  { path = "crates/provider/src/types.rs", line = 4 },
+  { path = "crates/provider/src/types.rs", line = 6 },
+  { path = "crates/provider/src/types.rs", line = 10 },
+  { path = "crates/provider/src/types.rs", line = 12 },
+]
+
+[[scenarios]]
+id = "specializations-must-match"
+scenario = "Compare the owner’s ordered type arguments in both positions, independent of formatting. Associated bindings and wider contracts are separate dependencies."
+given.files.'crates/provider/src/service.rs' = '''
+struct Store<T>(T);
+struct Cursor<'a, S, V>(&'a S, V);
+impl ReadPort for Store<Pair<u8, u16>> {
+    type Reading<'a, V: Visit<Self>> = Cursor<'a, Self, V>;
+}
+impl<V: Visit<Out = Store<Pair<u8, u16>>>> ScanUseCase for Cursor<'_, Store<Pair<u8,u16>>, V>
+where
+    V: Visit<Store<Pair<u8, u16>>>,
+    V: Visit<Store<Pair<u16, u8>>>,
+    V: Visit<Out = Store<Pair<u8, u16>>>,
+    V: Visit<Store<Pair<u8, u16>>, Tag>,
+{}
+impl<V> OtherUseCase for Cursor<'_, Store<Pair<u16, u8>>, V>
+where V: Visit<Store<Pair<u16, u8>>> {}
+'''
+then.findings = [
+  { path = "crates/provider/src/service.rs", line = 6 },
+  { path = "crates/provider/src/service.rs", line = 9 },
+  { path = "crates/provider/src/service.rs", line = 10 },
+  { path = "crates/provider/src/service.rs", line = 11 },
+  { path = "crates/provider/src/service.rs", line = 13 },
+  { path = "crates/provider/src/service.rs", line = 14 },
+]
+
+[[scenarios]]
+id = "associated-operation-lifetime-slot"
+scenario = "A static specialization and an alias lifetime in a different position cannot justify an operation pair."
+given.files.'crates/provider/src/service.rs' = '''
+struct Store;
+struct Cursor<'a, 'b, S>(&'a S, &'b str);
+impl ReadPort for Store {
+    type Reading<'a> = Cursor<'a, 'static, Self>;
+}
+impl ScanUseCase for Cursor<'static, '_, Store> {}
+'''
+then.findings = [
+  { path = "crates/provider/src/service.rs", line = 4 },
+  { path = "crates/provider/src/service.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "operation-cannot-select-a-different-argument"
+scenario = "A second associated alias or receiver selecting a concrete argument is not the operation that forwards a generic parameter."
+given.files.'crates/provider/src/service.rs' = '''
+struct Store;
+struct Cursor<'a, S, V>(&'a S, V);
+impl ReadPort for Store {
+    type Reading<'a, V: Visit<Self>> = Cursor<'a, Self, V>;
+    type Other<'a> = Cursor<'a, Self, Sink>;
+}
+impl<V> ScanUseCase for Cursor<'_, Store, V> where V: Visit<Store> {}
+impl LoadPort for Cursor<'_, Store, Source> {}
+'''
+then.findings = [
+  { path = "crates/provider/src/service.rs", line = 5 },
+  { path = "crates/provider/src/service.rs", line = 8 },
+]
+
+[[scenarios]]
+id = "associated-operation-preserves-nested-dependencies"
+scenario = "Exclude only the owner path in the reciprocal receiver and visitor. Still check concrete dependencies inside both occurrences of the owner."
+given.files.'crates/provider/src/service.rs' = '''
+struct Driver;
+impl DriverPort for Driver {}
+struct Store<D>(D);
+struct Cursor<'a, S, V>(&'a S, V);
+impl ReadPort for Store<
+    Driver
+> {
+    type Reading<'a, V: Visit<Self>> = Cursor<'a, Self, V>;
+}
+impl<V> ScanUseCase for Cursor<'_, Store<
+    Driver
+>, V>
+where V: Visit<Store<
+    Driver
+>> {}
+'''
+then.findings = [
+  { path = "crates/provider/src/service.rs", line = 6 },
+  { path = "crates/provider/src/service.rs", line = 11 },
+  { path = "crates/provider/src/service.rs", line = 14 },
+]
+
+[[scenarios]]
+id = "associated-operation-impl-lifetimes"
+scenario = "A lifetime parameter declared on the reverse impl can occupy the forwarded slot. A static lifetime and an undeclared name cannot."
+given.files.'crates/provider/src/service.rs' = '''
+struct Store;
+struct Cursor<'a, S, V>(&'a S, V);
+impl ReadPort for Store {
+    type Reading<'a, V: Visit<Self>> = Cursor<'a, Self, V>;
+}
+impl<'x, V> ScanUseCase for Cursor<'x, Store, V> where V: Visit<Store> {}
+impl<'x, V> OtherPort for Cursor<'static, Store, V> {}
+impl<'x, V> LoadPort for Cursor<'a, Store, V> {}
+'''
+then.findings = [
+  { path = "crates/provider/src/service.rs", line = 7 },
+  { path = "crates/provider/src/service.rs", line = 8 },
+]
+
+[[scenarios]]
+id = "associated-operation-visitor-path"
+scenario = "The visitor bound must keep its written path. A trait from another module with the same last segment cannot select the owner."
+given.files.'crates/provider/src/service.rs' = '''
+struct Store;
+struct Cursor<'a, S, V>(&'a S, V);
+impl ReadPort for Store {
+    type Reading<'a, V: Visit<Self>> = Cursor<'a, Self, V>;
+}
+impl<V> ScanUseCase for Cursor<'_, Store, V> where
+    V: Visit<Store>,
+    V: other::Visit<Store>,
+{}
+'''
+then.findings = [
+  { path = "crates/provider/src/service.rs", line = 8 },
 ]

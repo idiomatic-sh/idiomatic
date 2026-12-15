@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 4 | 1 in Ryo |
 | [TM tool updates](#tm-tool-updates) | 0 | 15 |
-| [Asset bugs](#asset-bugs) | 47 | 2 |
+| [Asset bugs](#asset-bugs) | 48 | 1 |
 | [Asset updates](#asset-updates) | 1 | 12 |
 
 A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,12 +39,12 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
-- [ ] **[An associated operation looked like a concrete selection](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L39)** · Rule · in progress. Nine providers produced 27 reports. Prove the associated declaration and reciprocal implementation belong together. Reject an unrelated caller choosing that concrete type.
 - [ ] **[A macro keyword became a replay identity](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L35)** · Rule · workaround [#887](https://github.com/idiomatic-sh/idiomatic/pull/887). The supported method form cleared 34 spurious captures. The alternative spelling remains unsupported.
 
 ### Verified on the stack
 
-- [x] **[A worker and its reader share a type](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L16)** · Verified locally. The [dependency rule](../../../tastemaker/rules/no-operation-dependency-params/0.1.4/rule.toml) accepted direct worker and buffer borrows for all five providers. The [test rule](../../../tastemaker/rules/service-contract-test/0.1.6/rule.toml) still rejected their original helper-only proofs. Independent direct assertions passed. Seven construction mutations and nine checker mutations failed in every provider.
+- [x] **[An associated operation looked like a concrete selection](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L39)** · Verified locally. [Rule 0.3.5](../../../tastemaker/rules/role-construction-at-root/0.3.5/rule.toml) requires matching declarations, owner arguments, lifetimes and visitor bounds. The workspace check removed three reports per provider across nine languages. Independent selections, substituted owners and nested dependencies remain checked.
+- [x] **[A worker and its reader share a type](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L16)** · Open PR [#993](https://github.com/idiomatic-sh/idiomatic/pull/993). The [dependency rule](../../../tastemaker/rules/no-operation-dependency-params/0.1.4/rule.toml) accepted direct worker and buffer borrows for all five providers. The [test rule](../../../tastemaker/rules/service-contract-test/0.1.6/rule.toml) still rejected their original helper-only proofs. Independent direct assertions passed. Seven construction mutations and nine checker mutations failed in every provider.
 
 - [x] **[CI ignored pinned selector variables](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L13)** · CI · open PR [#980](https://github.com/idiomatic-sh/idiomatic/pull/980). The reader resolves both manifests independently and rejects malformed selectors and lost coverage.
 - [x] **[A local adapter looked like an external library](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L14)** · Open PR [#990](https://github.com/idiomatic-sh/idiomatic/pull/990). All 20 client-at-adapter 0.3.1 scenarios passed. The two original providers went from four reports to zero. External alias and absolute imports still failed.

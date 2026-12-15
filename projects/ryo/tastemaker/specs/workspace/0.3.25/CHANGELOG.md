@@ -1,3 +1,7 @@
+## 0.3.25
+
+Verify reciprocal associated operations and their visitor bounds without exempting concrete selections.
+
 ## 0.3.24
 
 Verify paired worker and scratch borrows in reader construction. Keep worker state off public operation parameters.
