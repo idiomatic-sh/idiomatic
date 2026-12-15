@@ -1,0 +1,43 @@
+description = "The command factory."
+why = "Expose the operation through its contract. Only its component factory names the implementation."
+content = '''
+use super::command::{{ part | pascal }}CommandService;
+use super::interface::{ {{ part | pascal }}CommandServicePort, Settings, Output };
+compile_error!("TM: import the workflow contract for {{ part | pascal }}UseCase");
+
+pub(crate) fn new(operation: impl {{ part | pascal }}UseCase, settings: Settings, output: Output) -> impl {{ part | pascal }}CommandServicePort {
+    {{ part | pascal }}CommandService::new(operation, settings, output)
+}
+'''
+[params]
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[[scenarios]]
+id = "present"
+scenario = "A discovered operation owns its factory."
+given.file = "src/resources/greeting/show/factory.rs"
+given.params = { part = "show" }
+given.files.'src/resources/greeting/show/factory.rs' = "pub(crate) fn new(value: Input) -> impl ShowCommandServicePort { ShowCommandService::new(value) }"
+
+[[scenarios]]
+id = "missing"
+scenario = "The operation cannot omit this role."
+given.file = "src/resources/greeting/show/factory.rs"
+given.params = { part = "show" }
+then.findings = [{ rule = "factory#count", path = "." }]
+
+[[scenarios]]
+id = "wrong-constructor"
+scenario = "A component constructor cannot be public outside the crate."
+given.file = "src/resources/greeting/show/factory.rs"
+given.params = { part = "show" }
+given.files."src/resources/greeting/show/factory.rs" = "pub fn new(input: Input) -> impl Contract { Service::new(input) }"
+then.findings = [{ rule = "factory#template", path = "src/resources/greeting/show/factory.rs" }]
+
+[[scenarios]]
+id = "renamed"
+scenario = "An alternate name cannot replace the crate-private entry point."
+given.file = "src/resources/greeting/show/factory.rs"
+given.params = { part = "show" }
+given.files."src/resources/greeting/show/factory.rs" = "pub(crate) fn build(input: Input) -> impl Contract { Service::new(input) }"
+then.findings = [{ rule = "factory#template", path = "src/resources/greeting/show/factory.rs" }]

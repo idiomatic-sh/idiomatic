@@ -1,0 +1,43 @@
+description = "The entry factory."
+why = "Expose the operation through its contract. Only its component factory names the implementation."
+content = '''
+use super::entry::{{ part | pascal }}EntryService;
+use super::interface::{ {{ part | pascal }}EntryServicePort, {{ part | pascal }}Inputs };
+compile_error!("TM: import the workflow contract for {{ part | pascal }}UseCase");
+
+pub(crate) fn new(workflow: impl {{ part | pascal }}UseCase, inputs: {{ part | pascal }}Inputs) -> impl {{ part | pascal }}EntryServicePort {
+    {{ part | pascal }}EntryService::new(workflow, inputs)
+}
+'''
+[params]
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[[scenarios]]
+id = "present"
+scenario = "A discovered operation owns its factory."
+given.file = "src/resources/greeting/show/factory.rs"
+given.params = { part = "show" }
+given.files.'src/resources/greeting/show/factory.rs' = "pub(crate) fn new(value: Input) -> impl ShowEntryServicePort { ShowEntryService::new(value) }"
+
+[[scenarios]]
+id = "missing"
+scenario = "The operation cannot omit this role."
+given.file = "src/resources/greeting/show/factory.rs"
+given.params = { part = "show" }
+then.findings = [{ rule = "factory#count", path = "." }]
+
+[[scenarios]]
+id = "wrong-constructor"
+scenario = "A component constructor cannot be public outside the crate."
+given.file = "src/resources/greeting/show/factory.rs"
+given.params = { part = "show" }
+given.files."src/resources/greeting/show/factory.rs" = "pub fn new(input: Input) -> impl Contract { Service::new(input) }"
+then.findings = [{ rule = "factory#template", path = "src/resources/greeting/show/factory.rs" }]
+
+[[scenarios]]
+id = "renamed"
+scenario = "An alternate name cannot replace the crate-private entry point."
+given.file = "src/resources/greeting/show/factory.rs"
+given.params = { part = "show" }
+given.files."src/resources/greeting/show/factory.rs" = "pub(crate) fn build(input: Input) -> impl Contract { Service::new(input) }"
+then.findings = [{ rule = "factory#template", path = "src/resources/greeting/show/factory.rs" }]

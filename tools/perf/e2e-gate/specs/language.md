@@ -203,7 +203,7 @@ mod paths;
 include!("../../../tests/fixtures/relations/paths/expected.rs");
 ```
 
-The [registry rule](../../../../projects/ryo/tastemaker/specs/language/0.5.47/rules/external-oracles/rule.toml) rejects inline modules and redirects through `path` or `cfg_attr`. Keep the fixture folder as the key. Two fixtures can exercise one catalog relation. Rust's `extern_crate` input exercises `Defines` and has its own row set. During fixture updates, the bundle omits pinned rows. Unit cases still compile the typed answers and require valid source files.
+The [registry rule](../../../../projects/ryo/tastemaker/specs/language/0.5.49/rules/external-oracles/rule.toml) rejects inline modules and redirects through `path` or `cfg_attr`. Keep the fixture folder as the key. Two fixtures can exercise one catalog relation. Rust's `extern_crate` input exercises `Defines` and has its own row set. During fixture updates, the bundle omits pinned rows. Unit cases still compile the typed answers and require valid source files.
 
 The local proof exercises the collection contract and checks the member's expected rows. The production replay and its independent oracle remain separate obligations. An unknown sibling, a missing local proof and a constructor returning the concrete item fail separate checks.
 
@@ -256,7 +256,7 @@ Each directory has `factory.rs`, `item.rs` and `item_test.rs`. These names illus
 
 Across nine providers, 26 outbound ports have 34 adapter implementations. Each implementation needs a local constructor. The shared syntax contract lives in the language interface. Each additional port declares its own interface. An adapter and its fake both run that port's shared cases.
 
-The [port](../../../../projects/ryo/tastemaker/specs/provider-port/0.1.1/spec.toml) discovers each adapter module and checks its registry. The [ordinary implementation](../../../../projects/ryo/tastemaker/specs/provider-implementation/0.1.1/spec.toml) owns its factory, adapter and contract test. The [manifest](../../../../projects/ryo/tastemaker/specs/provider-manifest-port/0.1.0/spec.toml) and [embedded](../../../../projects/ryo/tastemaker/specs/provider-embedded-port/0.1.0/spec.toml) templates contribute the same files at port scope so their format-specific code and schema tests stay visible. The [layout rule](../../../../tastemaker/rules/port-layout/0.1.2/rule.toml) checks every implementation independently. Moving a factory up to the port or keeping only a sibling's constructor fails.
+The [port](../../../../projects/ryo/tastemaker/specs/provider-port/0.1.1/spec.toml) discovers each adapter module and checks its registry. The [ordinary implementation](../../../../projects/ryo/tastemaker/specs/provider-implementation/0.1.2/spec.toml) owns its factory, adapter and contract test. The [manifest](../../../../projects/ryo/tastemaker/specs/provider-manifest-port/0.1.1/spec.toml) and [embedded](../../../../projects/ryo/tastemaker/specs/provider-embedded-port/0.1.1/spec.toml) templates contribute the same files at port scope so their format-specific code and schema tests stay visible. The [layout rule](../../../../tastemaker/rules/port-layout/0.1.2/rule.toml) checks every implementation independently. Moving a factory up to the port or keeping only a sibling's constructor fails.
 
 
 ```text
@@ -372,7 +372,7 @@ The [implementation](../../../../projects/ryo/crates/languages/adapters/json/src
 
 Providers that read manifests bind additional collaborators at the same boundary. Their factory can expose a constraint such as `impl ProjectUseCase<Derived = Linked>` so the compiler can check the selected manifest readers against the provider’s model. The concrete use case stays private. The nine existing replays retain the historical `ProjectContract.primary_role` clock name so comparisons across the rename keep the same measurement.
 
-The [project forwarding rule](../../../../projects/ryo/tastemaker/specs/language/0.5.47/rules/project-construction/rule.toml) rejects a discarded or substituted input. The Rust contract requires a borrowed receipt even when no requested relation needs resolution.
+The [project forwarding rule](../../../../projects/ryo/tastemaker/specs/language/0.5.49/rules/project-construction/rule.toml) rejects a discarded or substituted input. The Rust contract requires a borrowed receipt even when no requested relation needs resolution.
 
 ```rust
 // Inside the project use case
@@ -403,7 +403,7 @@ let connection = ryo_python::factory::new(
 )?;
 ```
 
-A fixed grammar needs no settings file. When a provider has a real configuration choice, scaffold `provider-settings` at the provider root. Declare `pub mod settings;` in `src/lib.rs`. The only new file is `src/settings.rs`. The [record rule](../../../../projects/ryo/tastemaker/specs/language/0.5.47/rules/provider-settings/rule.toml) requires a public `Settings` struct with typed fields and a derived default. The [input rule](../../../../projects/ryo/tastemaker/specs/language/0.5.47/rules/settings-input/rule.toml) checks that the factory receives `settings: crate::settings::Settings` as its fifth argument. The CLI generator discovers this file and passes the provider’s default. Other callers can select a different value.
+A fixed grammar needs no settings file. When a provider has a real configuration choice, scaffold `provider-settings` at the provider root. Declare `pub mod settings;` in `src/lib.rs`. The only new file is `src/settings.rs`. The [record rule](../../../../projects/ryo/tastemaker/specs/language/0.5.49/rules/provider-settings/rule.toml) requires a public `Settings` struct with typed fields and a derived default. The [input rule](../../../../projects/ryo/tastemaker/specs/language/0.5.49/rules/settings-input/rule.toml) checks that the factory receives `settings: crate::settings::Settings` as its fifth argument. The CLI generator discovers this file and passes the provider’s default. Other callers can select a different value.
 
 The caller chooses the symbol table through the registrar. A custom `LanguageRegistration` supplies its `Table` through `symbol_table(&self)`. The same provider factory accepts either registrar. The worker uses the selected table when the query requests token spellings.
 
@@ -431,7 +431,7 @@ pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo
 }
 ```
 
-The [fixture rule](../../../../projects/ryo/tastemaker/specs/language/0.5.47/rules/fixture-registration/rule.toml) requires the returned connection to come from the provider factory. A different registrar is allowed. Dropping the factory result and returning a separate connection fails.
+The [fixture rule](../../../../projects/ryo/tastemaker/specs/language/0.5.49/rules/fixture-registration/rule.toml) requires the returned connection to come from the provider factory. A different registrar is allowed. Dropping the factory result and returning a separate connection fails.
 
 ### Checked worker construction
 
@@ -696,7 +696,7 @@ self.ports.fills.assigns(&mut file.file, words, demand, rows);
 
 The [Go worker](../../../../projects/ryo/crates/languages/adapters/go/src/inbound/use_cases/walk/use_case.rs) uses this path for all 19 relations. The [Python worker](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/use_case.rs) binds 40 typed readers. Direct and provider walks share them. The direct walk reports the eight port-backed relations as absent. The [Rust worker](../../../../projects/ryo/crates/languages/adapters/rust/src/inbound/use_cases/walk/use_case.rs) holds 21 relation readers. All nine providers now use the same instance contract. The reader owns its collaborators. The shared dispatch returns `Asked` for a whole request or a matched key and `Whole` when it must scan the relation for an unsupported key. All 147 relation collection members have a factory and a private implementation. The [member proofs](https://github.com/idiomatic-sh/idiomatic/tree/9b860d73e/projects/ryo/crates/languages/adapters) exercise all 147 through the worker. The tests compare decoded rows, preserving duplicates under the conformance suite’s normalization. They do not establish row emission order. Changing one expected file cell per reader caused all 147 tests to fail at the row comparison.
 
-The [member rule](../../../../projects/ryo/tastemaker/specs/relation-member/0.1.4/rules/measured-reader/rule.toml) checks that each local test takes both recorders from one probe and checks the result of a measured call. Every provider runs `verify_once` in its compiled tests. For each input, the probe requires one complete span for the named whole fill on the worker and zero spans for that name on storage. Other storage operations may run. Separating the recorders catches incorrect wiring even if the rows are right.
+The [member rule](../../../../projects/ryo/tastemaker/specs/relation-member/0.1.5/rules/measured-reader/rule.toml) checks that each local test takes both recorders from one probe and checks the result of a measured call. Every provider runs `verify_once` in its compiled tests. For each input, the probe requires one complete span for the named whole fill on the worker and zero spans for that name on storage. Other storage operations may run. Separating the recorders catches incorrect wiring even if the rows are right.
 
 All 147 readers across nine providers passed the worker check. Swapping the recorders in a disposable checkout made all 147 fail. The [Python fixture](../../../../projects/ryo/crates/languages/adapters/python/src/fixtures/contracts.rs) uses the same provider factory for quiet and measured tests. The fixture chooses ordinary registration. Keyed fills and end-to-end heap attribution need separate evidence. Rust hydration and notes still carry collaborators in file data.
 
@@ -746,7 +746,7 @@ where
 }
 ```
 
-The [interface template](../../../../projects/ryo/tastemaker/specs/contract/0.8.20/templates/fills-interface/template.toml) declares the supported relations once. The following example expands the comment operation for a provider that reads comments. The caller supplies the current file view, dictionary, demand and row sink. The service owns recorder and reader selection.
+The [interface template](../../../../projects/ryo/tastemaker/specs/contract/0.8.22/templates/fills-interface/template.toml) declares the supported relations once. The following example expands the comment operation for a provider that reads comments. The caller supplies the current file view, dictionary, demand and row sink. The service owns recorder and reader selection.
 
 ```rust
 // Inside the implementation of FillsServicePort<I>.
@@ -768,7 +768,7 @@ A keyed reader uses `filled_keyed` to preserve indexed lookup and fallback. Retu
 
 Across the nine providers, the service tests expand each worker’s own reader list and require every registered relation to report `Coverage::Answers`. This checks all 147 typed readers. It does not cover additional relations supplied by the engine or by separate port-backed operations. The linked tests distinguish those cases separately.
 
-The [service test](../../../../projects/ryo/tastemaker/specs/contract/0.8.20/templates/fills-test/template.toml) checks the same coverage table against the service and the linked worker. The cases distinguish a supported relation, one delegated to another subsystem and an absent relation with an exact cause. A measured comment read checks every pinned row and requires a single dispatch on the worker's recorder and none on storage. The replay must attribute the measured call to the source that implements it.
+The [service test](../../../../projects/ryo/tastemaker/specs/contract/0.8.22/templates/fills-test/template.toml) checks the same coverage table against the service and the linked worker. The cases distinguish a supported relation, one delegated to another subsystem and an absent relation with an exact cause. A measured comment read checks every pinned row and requires a single dispatch on the worker's recorder and none on storage. The replay must attribute the measured call to the source that implements it.
 
 ## Additional services and readers
 

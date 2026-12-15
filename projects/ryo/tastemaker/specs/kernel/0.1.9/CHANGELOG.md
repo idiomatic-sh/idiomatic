@@ -1,0 +1,35 @@
+## 0.1.9
+
+Check the generated factory constructor name and visibility while leaving its typed inputs and return contract to the role.
+
+## 0.1.8
+
+Check that a borrowed reader exercises the selected worker with local scratch and an independent expected answer.
+
+## 0.1.7
+
+Discover typed relation declarations independently of executable domain members.
+
+## 0.1.6
+
+Follow an immutable local from a component factory to its borrowed service checker.
+
+## 0.1.5
+
+Apply the updated service proof rules to kernel packages.
+
+## 0.1.4
+
+Check borrowed service results and outputs in both kernel crate designs.
+
+## 0.1.3
+
+Require returned-port checks in both kernel crate designs.
+
+## 0.1.2
+
+Use the service test scaffold that shows how to verify commands returning unit.
+
+## 0.1.1
+
+Require observable, independently checked effects for service operations that return unit.
