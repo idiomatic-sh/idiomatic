@@ -1,33 +1,35 @@
 //! Lower compatible packs, classify their rules and assemble a shared prepared program.
 
+use super::interface::AssemblyServicePort;
 use super::types::{
     AssembledEntry, AssembledLoad, PreparedRuleAdmission, SharedPlanBuild, SliceRuleCoverage,
 };
-use crate::load::concepts::admission::service::{
-    CandidateAdmission, compute_admission, compute_coverage, relation_index, step_call,
-};
+use crate::load::concepts::admission::interface::AdmissionServicePort;
 use crate::load::concepts::admission::types::{CandidateSlot, ClassifiedCandidates};
-use crate::load::concepts::catalog_parse::service::merge_declared_shapes;
 use crate::load::concepts::catalog_parse::types::{ParsedLoad, RuleOrderEntry};
 use crate::load::constants::{EMPTY_BYTES, LINK_WORDS};
+use crate::load::service::compact_step_call as step_call;
+use crate::load::types::LinkedLanguage;
 use crate::load::types::{
     AdmittedRecord, CompactCatalog, CompactPlannedRule, LayoutUse, LoadRequest, LoadedRules,
-    PlanLocation, PoolStepIndex, ProgramBase, Programs, ProgramsCount, ProgramsOutcome,
-    ProgramsPoint, ProgramsState, RefusedRule, RuleRefusal, SharedLoadedPlan, SharedPrograms,
+    PlanLocation, ProgramBase, Programs, ProgramsCount, ProgramsOutcome, ProgramsPoint,
+    ProgramsState, RefusedRule, RuleRefusal, SharedLoadedPlan, SharedPrograms,
 };
-use instrumentation::Instruments as _;
+
 use ryo_operators::{
     OperatorCall, OperatorFault, PlanNodeId, Prepare, PreparedProgram, RuleOrdinal, StepNumber,
 };
+use ryo_plan::lower::types::DeclaredShape;
 use ryo_plan::{
     lower::errors::PlanError,
     lower::interface::Lower,
     lower::types::{
-        BindingNumber, BindingSlice, LowerRequest, Plan, PlanEmit, PlannedRule, RelationSource,
-        RuleEmit, StepNodes, WorkerRule,
+        BindingNumber, BindingSlice, LowerRequest, Plan, PlanEmit, RelationSource, RuleEmit,
+        StepNodes,
     },
     partition::types::{Crossing, Cut, RuleCut, RuleSlice},
 };
+use ryo_relations::description::types::RelationName;
 use ryo_relations::{
     description::types::{HostedRelation, KindVocabularies},
     terms::interface::Terms,
@@ -38,6 +40,7 @@ use ryo_symbols::{
     lookup::types::{FrozenDictionary, TextBytes, TextId},
 };
 use ryo_table::table::types::Count;
+use std::collections::HashSet;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -73,205 +76,47 @@ fn remap_cut(cut: &RuleCut, nodes: &StepNodes, binding: BindingNumber) -> RuleCu
     }
 }
 
-/// Deduplicate all per-rule `OperatorCall` vectors in `plan` into a shared pool, freeing duplicate
-/// call storage while keeping lossless on-demand reconstruction for fallback `Bind::bind` calls.
-pub(crate) fn compact_plan(plan: Plan) -> CompactCatalog {
-    let mut step_pool: Vec<OperatorCall> = Vec::new();
-    let mut pool_index: HashMap<OperatorCall, PoolStepIndex> = HashMap::new();
-    let mut compact_rules = Vec::with_capacity(plan.rules.len());
-    for planned in plan.rules {
-        let mut indices = Vec::with_capacity(planned.steps.len());
-        for call in planned.steps {
-            let id = if let Some(&existing) = pool_index.get(&call) {
-                existing
+/// Merge linked language declarations by name, dropping names whose shapes disagree.
+fn merge_declared_shapes(languages: &[LinkedLanguage]) -> Vec<DeclaredShape> {
+    let mut merged: Vec<DeclaredShape> = Vec::new();
+    let mut by_name: HashMap<&RelationName, Count> = HashMap::new();
+    let mut conflicted: HashSet<&RelationName> = HashSet::new();
+    for language in languages {
+        for declared in &language.declares {
+            if conflicted.contains(&declared.name) {
+                continue;
+            }
+            if let Some(&position) = by_name.get(&declared.name) {
+                if let Some(existing) = merged.get(usize::from(position))
+                    && existing.shape != declared.shape
+                {
+                    let _inserted = conflicted.insert(&declared.name);
+                }
             } else {
-                let next_id = PoolStepIndex(u32::try_from(step_pool.len()).unwrap_or(u32::MAX));
-                let _prev = pool_index.insert(call.clone(), next_id);
-                step_pool.push(call);
-                next_id
-            };
-            indices.push(id);
-        }
-        compact_rules.push(CompactPlannedRule {
-            rule: planned.rule,
-            step_indices: indices.into_boxed_slice(),
-            emit: planned.emit,
-            cut: planned.cut,
-            slice: planned.slice,
-            scopes: planned.scopes,
-        });
-    }
-    step_pool.shrink_to_fit();
-    CompactCatalog {
-        relations: plan.relations,
-        step_pool,
-        rules: compact_rules,
-        unplanned: plan.unplanned,
-        indices: plan.indices,
-    }
-}
-
-/// Reconstruct a temporary [`Plan`] containing only the rules referenced by `workers` so fallback
-/// `Lower::logical` calls run without keeping all rule steps expanded in memory.
-pub(crate) fn materialize_plan_for_workers(
-    catalog: &CompactCatalog,
-    workers: &[WorkerRule],
-) -> Plan {
-    let mut rules = Vec::with_capacity(workers.len());
-    let mut indices = HashMap::with_capacity(workers.len());
-    for worker in workers {
-        if indices.contains_key(&worker.rule) {
-            continue;
-        }
-        let Some(&plan_pos) = catalog.indices.get(&worker.rule) else {
-            continue;
-        };
-        let Some(compact_rule) = catalog.rules.get(usize::from(plan_pos)) else {
-            continue;
-        };
-        let mut steps = Vec::with_capacity(compact_rule.step_indices.len());
-        for &pool_idx in &compact_rule.step_indices {
-            if let Some(call) = step_call(catalog, pool_idx) {
-                steps.push(call.clone());
-            }
-        }
-        let next_pos = Count::from(rules.len());
-        let _prev = indices.insert(compact_rule.rule, next_pos);
-        rules.push(PlannedRule {
-            rule: compact_rule.rule,
-            steps,
-            emit: compact_rule.emit.clone(),
-            cut: compact_rule.cut.clone(),
-            slice: compact_rule.slice.clone(),
-            scopes: compact_rule.scopes.clone(),
-        });
-    }
-    Plan {
-        relations: catalog.relations.clone(),
-        rules,
-        unplanned: catalog.unplanned.clone(),
-        indices,
-    }
-}
-
-/// Derive per-rule bases, hosted declarations, admission, coverage, remapped emit, and remapped
-/// cut for one rule sharing `shared_plan`.
-pub(crate) fn admit_shared_rule(
-    catalog: &CompactCatalog,
-    planned: &CompactPlannedRule,
-    emit_info: &PlanEmit,
-    hosted_declarations: &[HostedRelation],
-    shared_plan: &Arc<PreparedProgram>,
-    nodes: &StepNodes,
-    binding: BindingNumber,
-) -> PreparedRuleAdmission {
-    let mut rule_bases = Vec::new();
-    let mut rule_hosted = Vec::new();
-    for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
-        if let Some(OperatorCall::Base(input)) = step_call(catalog, pool_idx)
-            && let Some(relation) = catalog.relations.get(usize::from(relation_index(*input)))
-        {
-            let node = ryo_plan::lower::service::node(nodes, binding, StepNumber::from(step_index));
-            rule_bases.push(ProgramBase {
-                name: relation.name.clone(),
-                input: *input,
-                node,
-            });
-            if let RelationSource::Hosted(number) = relation.source
-                && !rule_hosted.contains(&number)
-            {
-                rule_hosted.push(number);
+                let position = Count::from(merged.len());
+                let _prev = by_name.insert(&declared.name, position);
+                merged.push(declared.clone());
             }
         }
     }
-
-    let rule_admission = compute_admission(catalog, planned, &rule_hosted, hosted_declarations);
-    let mut coverages = vec![SliceRuleCoverage {
-        slice: BindingSlice::Ordinary,
-        coverage: compute_coverage(catalog, planned, emit_info, &planned.scopes),
-    }];
-    if rule_admission.layout == LayoutUse::Proved
-        && let RuleSlice::Sliced(slice) = &planned.slice
-    {
-        coverages.push(SliceRuleCoverage {
-            slice: BindingSlice::FileSlice,
-            coverage: compute_coverage(catalog, planned, emit_info, &slice.steps),
-        });
+    if !conflicted.is_empty() {
+        merged.retain(|declared| !conflicted.contains(&declared.name));
     }
-
-    let mapped_emit_node = ryo_plan::lower::service::node(nodes, binding, emit_info.step);
-    let mapped_emit = PlanEmit {
-        step: node_to_step(mapped_emit_node),
-        subject: emit_info.subject.clone(),
-        key: emit_info.key.clone(),
-        subject_column: emit_info.subject_column,
-    };
-    let mapped_cut = remap_cut(&planned.cut, nodes, binding);
-
-    PreparedRuleAdmission {
-        record: AdmittedRecord {
-            plan: Arc::clone(shared_plan),
-            bases: rule_bases.into_boxed_slice(),
-            hosted: rule_hosted.into_boxed_slice(),
-            admission: rule_admission,
-            cut: Some(mapped_cut),
-        },
-        coverage: coverages,
-        emit: mapped_emit,
-    }
+    merged
 }
 
-/// Resolve one classified [`CandidateSlot`] against the shared prepared graph and partial faults.
-pub(crate) fn resolve_candidate_slot(
-    catalog: &CompactCatalog,
-    hosted_declarations: &[HostedRelation],
-    shared_build: Option<&SharedPlanBuild>,
-    refused_by_dense: &HashMap<RuleOrdinal, OperatorFault>,
-    slot: CandidateSlot,
-) -> AssembledEntry {
-    match slot {
-        CandidateSlot::Refused { rule, refusal } => AssembledEntry {
-            rule,
-            result: Err(refusal),
-        },
-        CandidateSlot::Ready {
-            rule,
-            plan_pos,
-            dense,
-        } => {
-            let result = match (shared_build, catalog.rules.get(usize::from(plan_pos))) {
-                (Some(build), Some(planned)) => match (&build.prepared, &planned.emit) {
-                    (Err(fault), _) => Err(RuleRefusal::Operator(fault.clone())),
-                    (Ok(shared_plan), RuleEmit::Written(emit_info)) => {
-                        let dense_ordinal = RuleOrdinal::from(
-                            u32::try_from(usize::from(dense)).unwrap_or(u32::MAX),
-                        );
-                        if let Some(fault) = refused_by_dense.get(&dense_ordinal) {
-                            Err(RuleRefusal::Operator(fault.clone()))
-                        } else {
-                            Ok(admit_shared_rule(
-                                catalog,
-                                planned,
-                                emit_info,
-                                hosted_declarations,
-                                shared_plan,
-                                &build.nodes,
-                                BindingNumber(dense),
-                            ))
-                        }
-                    }
-                    (Ok(_), RuleEmit::Unwritten) => Err(RuleRefusal::Plan(PlanError::MissingEmit)),
-                },
-                _ => Err(RuleRefusal::Plan(PlanError::MissingEmit)),
-            };
-            AssembledEntry { rule, result }
-        }
-    }
+/// Prepared graph and node map shared across the admitted rules in a batch.
+#[derive(Clone, Copy)]
+struct SharedGraph<'a> {
+    /// Graph shared by all workers.
+    plan: &'a Arc<PreparedProgram>,
+    /// Per-binding mapping from plan steps to shared graph nodes.
+    nodes: &'a StepNodes,
 }
 
 /// Builds one program pool for a collection of parsed packs.
 #[derive(Debug)]
-pub(crate) struct LoadAssembly<L, P, T, D: Dictionaries> {
+pub(super) struct AssemblyService<L, P, T, D, A, I> {
     /// Opens a dictionary for each assembly.
     dictionaries: D,
     /// Shared lowering service used for both catalog and worker plans.
@@ -281,13 +126,40 @@ pub(crate) struct LoadAssembly<L, P, T, D: Dictionaries> {
     /// Seeds the load dictionary.
     terms: T,
     /// Classifies rules for the shared batch in request order.
-    admission: CandidateAdmission<D::Instruments>,
+    admission: A,
     /// Receives the loader's measurements.
-    instruments: D::Instruments,
+    instruments: I,
 }
-impl<L: Lower, P: Prepare, T: Terms, D: Dictionaries> LoadAssembly<L, P, T, D> {
+impl<
+    L: Lower,
+    P: Prepare + Send,
+    T: Terms + Send + Sync,
+    D: Dictionaries<Instruments = I>,
+    A: AdmissionServicePort,
+    I: instrumentation::Instruments,
+> AssemblyService<L, P, T, D, A, I>
+{
+    /// Construct the assembly owner when the application creates a loader.
+    pub(super) fn new(
+        lower: L,
+        prepare: P,
+        terms: T,
+        dictionaries: D,
+        admission: A,
+        instruments: I,
+    ) -> Self {
+        Self {
+            dictionaries,
+            lower,
+            prepare,
+            terms,
+            admission,
+            instruments,
+        }
+    }
+
     /// Seed the load dictionary with ordinary empty, link words, declared terms, and the absent sentinel.
-    pub(super) fn seed_dictionary(
+    fn seed_dictionary(
         &self,
         dictionary: &mut ryo_symbols::intern::types::Dictionary,
         declared_terms: impl Iterator<Item = DeclaredTerm>,
@@ -308,26 +180,266 @@ impl<L: Lower, P: Prepare, T: Terms, D: Dictionaries> LoadAssembly<L, P, T, D> {
             .reserve(dictionary, TextBytes::from(EMPTY_BYTES))
     }
 
-    /// Construct the assembly owner when the application creates a loader.
-    pub(crate) fn new(
-        lower: L,
-        prepare: P,
-        terms: T,
-        dictionaries: D,
-        instruments: D::Instruments,
-    ) -> Self {
-        Self {
-            dictionaries,
-            lower,
-            prepare,
-            terms,
-            admission: CandidateAdmission::new(instruments.clone()),
-            instruments,
+    /// Derive per-rule bases, hosted declarations, admission, coverage, remapped emit, and remapped
+    /// cut for one rule sharing `shared_plan`.
+    fn admit_shared_rule(
+        &self,
+        catalog: &CompactCatalog,
+        planned: &CompactPlannedRule,
+        emit_info: &PlanEmit,
+        hosted_declarations: &[HostedRelation],
+        graph: SharedGraph<'_>,
+        binding: BindingNumber,
+    ) -> PreparedRuleAdmission {
+        let SharedGraph {
+            plan: shared_plan,
+            nodes,
+        } = graph;
+        let mut rule_bases = Vec::new();
+        let mut rule_hosted = Vec::new();
+        for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
+            if let Some(OperatorCall::Base(input)) = step_call(catalog, pool_idx)
+                && let Some(relation) = catalog
+                    .relations
+                    .get(usize::try_from(u32::from(*input)).unwrap_or(usize::MAX))
+            {
+                let node =
+                    ryo_plan::lower::service::node(nodes, binding, StepNumber::from(step_index));
+                rule_bases.push(ProgramBase {
+                    name: relation.name.clone(),
+                    input: *input,
+                    node,
+                });
+                if let RelationSource::Hosted(number) = relation.source
+                    && !rule_hosted.contains(&number)
+                {
+                    rule_hosted.push(number);
+                }
+            }
+        }
+
+        let rule_admission =
+            self.admission
+                .compute_admission(catalog, planned, &rule_hosted, hosted_declarations);
+        let mut coverages = vec![SliceRuleCoverage {
+            slice: BindingSlice::Ordinary,
+            coverage: self
+                .admission
+                .compute_coverage(catalog, planned, emit_info, &planned.scopes),
+        }];
+        if rule_admission.layout == LayoutUse::Proved
+            && let RuleSlice::Sliced(slice) = &planned.slice
+        {
+            coverages.push(SliceRuleCoverage {
+                slice: BindingSlice::FileSlice,
+                coverage: self.admission.compute_coverage(
+                    catalog,
+                    planned,
+                    emit_info,
+                    &slice.steps,
+                ),
+            });
+        }
+
+        let mapped_emit_node = ryo_plan::lower::service::node(nodes, binding, emit_info.step);
+        let mapped_emit = PlanEmit {
+            step: node_to_step(mapped_emit_node),
+            subject: emit_info.subject.clone(),
+            key: emit_info.key.clone(),
+            subject_column: emit_info.subject_column,
+        };
+        let mapped_cut = remap_cut(&planned.cut, nodes, binding);
+
+        PreparedRuleAdmission {
+            record: AdmittedRecord {
+                plan: Arc::clone(shared_plan),
+                bases: rule_bases.into_boxed_slice(),
+                hosted: rule_hosted.into_boxed_slice(),
+                admission: rule_admission,
+                cut: Some(mapped_cut),
+            },
+            coverage: coverages,
+            emit: mapped_emit,
         }
     }
 
+    /// Resolve one classified [`CandidateSlot`] against the shared prepared graph and partial faults.
+    fn resolve_candidate_slot(
+        &self,
+        catalog: &CompactCatalog,
+        hosted_declarations: &[HostedRelation],
+        shared_build: Option<&SharedPlanBuild>,
+        refused_by_dense: &HashMap<RuleOrdinal, OperatorFault>,
+        slot: CandidateSlot,
+    ) -> AssembledEntry {
+        match slot {
+            CandidateSlot::Refused { rule, refusal } => AssembledEntry {
+                rule,
+                result: Err(refusal),
+            },
+            CandidateSlot::Ready {
+                rule,
+                plan_pos,
+                dense,
+            } => {
+                let result = match (shared_build, catalog.rules.get(usize::from(plan_pos))) {
+                    (Some(build), Some(planned)) => match (&build.prepared, &planned.emit) {
+                        (Err(fault), _) => Err(RuleRefusal::Operator(fault.clone())),
+                        (Ok(shared_plan), RuleEmit::Written(emit_info)) => {
+                            let dense_ordinal = RuleOrdinal::from(
+                                u32::try_from(usize::from(dense)).unwrap_or(u32::MAX),
+                            );
+                            if let Some(fault) = refused_by_dense.get(&dense_ordinal) {
+                                Err(RuleRefusal::Operator(fault.clone()))
+                            } else {
+                                Ok(self.admit_shared_rule(
+                                    catalog,
+                                    planned,
+                                    emit_info,
+                                    hosted_declarations,
+                                    SharedGraph {
+                                        plan: shared_plan,
+                                        nodes: &build.nodes,
+                                    },
+                                    BindingNumber(dense),
+                                ))
+                            }
+                        }
+                        (Ok(_), RuleEmit::Unwritten) => {
+                            Err(RuleRefusal::Plan(PlanError::MissingEmit))
+                        }
+                    },
+                    _ => Err(RuleRefusal::Plan(PlanError::MissingEmit)),
+                };
+                AssembledEntry { rule, result }
+            }
+        }
+    }
+    /// Assemble the frozen dictionary, catalogs, shared prepared program, entries, and refusals
+    /// while recording per-rule `LoadAssemble` outcomes inline.
+    fn assemble_load(
+        &self,
+        plan: Plan,
+        order: &[RuleOrderEntry],
+        pre_refused: &HashMap<RuleOrdinal, RuleRefusal>,
+        hosted_declarations: &[HostedRelation],
+    ) -> AssembledLoad {
+        let mut dictionary = self.dictionaries.layer(&FrozenDictionary::default());
+        let absent = self.seed_dictionary(&mut dictionary, self.terms.declared_terms());
+        let ClassifiedCandidates { slots, workers } =
+            self.admission
+                .classify_load_candidates(&plan, order, pre_refused);
+        // Snapshot the merged LogicalProgram first, then immediately compact `plan` (deduplicating
+        // all per-rule OperatorCall vectors) so `Prepare::prepare` runs without 35+ MB of duplicate
+        // per-rule plan steps live on the heap simultaneously.
+        let captured = if workers.is_empty() {
+            None
+        } else {
+            Some(self.lower.logical(&plan, &workers, |logical, nodes| {
+                (
+                    ryo_operators::prepare::service::capture_logical(logical),
+                    nodes,
+                )
+            }))
+        };
+        let compact = CompactCatalog::from(plan);
+        let shared_build = captured.map(|(owned_logical, nodes)| {
+            let lists = ryo_operators::prepare::service::borrow_owned_lists(&owned_logical);
+            let logical =
+                ryo_operators::prepare::service::build_borrowed_logical(&owned_logical, &lists);
+            let prepared = self.prepare.prepare(&logical, &[], &mut dictionary);
+            drop(logical);
+            drop(lists);
+            drop(owned_logical);
+            SharedPlanBuild {
+                prepared: prepared.map(Arc::new),
+                nodes,
+            }
+        });
+
+        let mut refused_by_dense: HashMap<RuleOrdinal, OperatorFault> = HashMap::new();
+        if let Some(build) = &shared_build
+            && let Ok(shared_plan) = &build.prepared
+        {
+            for fault in ryo_operators::prepare::service::refused(shared_plan) {
+                let _entry = refused_by_dense
+                    .entry(fault.rule)
+                    .or_insert_with(|| fault.fault.clone());
+            }
+        }
+
+        let mut entries = Vec::with_capacity(slots.len());
+        let mut refused = Vec::new();
+        for slot in slots {
+            let entry = self.resolve_candidate_slot(
+                &compact,
+                hosted_declarations,
+                shared_build.as_ref(),
+                &refused_by_dense,
+                slot,
+            );
+            let label = if entry.result.is_ok() {
+                ProgramsOutcome::Accepted.into()
+            } else {
+                ProgramsOutcome::Refused.into()
+            };
+            self.instruments
+                .outcome(ProgramsPoint::LoadAssemble.into(), label);
+
+            if let Err(refusal) = &entry.result {
+                refused.push(RefusedRule {
+                    rule: entry.rule,
+                    refusal: refusal.clone(),
+                });
+            }
+            entries.push(entry);
+        }
+
+        let frozen = self.dictionaries.freeze(dictionary);
+        let catalogs = vec![compact];
+        let reusable_build = shared_build.and_then(|build| {
+            let Ok(shared_plan) = build.prepared else {
+                return None;
+            };
+            let mut rule_bindings = HashMap::with_capacity(workers.len());
+            for (dense_idx, worker) in workers.iter().enumerate() {
+                if let Ok(dense_raw) = u32::try_from(dense_idx) {
+                    let _prev = rule_bindings.insert(
+                        worker.rule,
+                        crate::load::types::LoadedRuleBinding {
+                            binding: worker.binding,
+                            dense: RuleOrdinal::from(dense_raw),
+                        },
+                    );
+                }
+            }
+            Some(SharedLoadedPlan {
+                plan: shared_plan,
+                nodes: build.nodes,
+                rule_bindings,
+            })
+        });
+        AssembledLoad {
+            symbols: frozen,
+            absent,
+            catalogs,
+            entries,
+            refused,
+            shared_build: reusable_build,
+        }
+    }
+}
+impl<
+    L: Lower,
+    P: Prepare + Send,
+    T: Terms + Send + Sync,
+    D: Dictionaries<Instruments = I>,
+    A: AdmissionServicePort,
+    I: instrumentation::Instruments,
+> AssemblyServicePort for AssemblyService<L, P, T, D, A, I>
+{
     /// Lower the parsed packs and materialize the admitted rule pool.
-    pub(crate) fn build(&self, request: &LoadRequest<'_>, parsed: ParsedLoad) -> LoadedRules {
+    fn build(&self, request: &LoadRequest<'_>, parsed: ParsedLoad) -> LoadedRules {
         let ParsedLoad {
             packs,
             pre_refused,
@@ -387,123 +499,9 @@ impl<L: Lower, P: Prepare, T: Terms, D: Dictionaries> LoadAssembly<L, P, T, D> {
 
         loaded
     }
-
-    /// Assemble the frozen dictionary, catalogs, shared prepared program, entries, and refusals
-    /// while recording per-rule `LoadAssemble` outcomes inline.
-    fn assemble_load(
-        &self,
-        plan: Plan,
-        order: &[RuleOrderEntry],
-        pre_refused: &HashMap<RuleOrdinal, RuleRefusal>,
-        hosted_declarations: &[HostedRelation],
-    ) -> AssembledLoad {
-        let mut dictionary = self.dictionaries.layer(&FrozenDictionary::default());
-        let absent = self.seed_dictionary(&mut dictionary, self.terms.declared_terms());
-        let ClassifiedCandidates { slots, workers } =
-            self.admission
-                .classify_load_candidates(&plan, order, pre_refused);
-        // Snapshot the merged LogicalProgram first, then immediately compact `plan` (deduplicating
-        // all per-rule OperatorCall vectors) so `Prepare::prepare` runs without 35+ MB of duplicate
-        // per-rule plan steps live on the heap simultaneously.
-        let captured = if workers.is_empty() {
-            None
-        } else {
-            Some(self.lower.logical(&plan, &workers, |logical, nodes| {
-                (
-                    ryo_operators::prepare::service::capture_logical(logical),
-                    nodes,
-                )
-            }))
-        };
-        let compact = compact_plan(plan);
-        let shared_build = captured.map(|(owned_logical, nodes)| {
-            let lists = ryo_operators::prepare::service::borrow_owned_lists(&owned_logical);
-            let logical =
-                ryo_operators::prepare::service::build_borrowed_logical(&owned_logical, &lists);
-            let prepared = self.prepare.prepare(&logical, &[], &mut dictionary);
-            drop(logical);
-            drop(lists);
-            drop(owned_logical);
-            SharedPlanBuild {
-                prepared: prepared.map(Arc::new),
-                nodes,
-            }
-        });
-
-        let mut refused_by_dense: HashMap<RuleOrdinal, OperatorFault> = HashMap::new();
-        if let Some(build) = &shared_build
-            && let Ok(shared_plan) = &build.prepared
-        {
-            for fault in ryo_operators::prepare::service::refused(shared_plan) {
-                let _entry = refused_by_dense
-                    .entry(fault.rule)
-                    .or_insert_with(|| fault.fault.clone());
-            }
-        }
-
-        let mut entries = Vec::with_capacity(slots.len());
-        let mut refused = Vec::new();
-        for slot in slots {
-            let entry = resolve_candidate_slot(
-                &compact,
-                hosted_declarations,
-                shared_build.as_ref(),
-                &refused_by_dense,
-                slot,
-            );
-            let label = if entry.result.is_ok() {
-                ProgramsOutcome::Accepted.into()
-            } else {
-                ProgramsOutcome::Refused.into()
-            };
-            self.instruments
-                .outcome(ProgramsPoint::LoadAssemble.into(), label);
-
-            if let Err(refusal) = &entry.result {
-                refused.push(RefusedRule {
-                    rule: entry.rule,
-                    refusal: refusal.clone(),
-                });
-            }
-            entries.push(entry);
-        }
-
-        let frozen = self.dictionaries.freeze(dictionary);
-        let catalogs = vec![compact];
-        let reusable_build = shared_build.and_then(|build| {
-            let Ok(shared_plan) = build.prepared else {
-                return None;
-            };
-            let mut rule_bindings = HashMap::with_capacity(workers.len());
-            for (dense_idx, worker) in workers.iter().enumerate() {
-                if let Ok(dense_raw) = u32::try_from(dense_idx) {
-                    let _prev = rule_bindings.insert(
-                        worker.rule,
-                        crate::load::types::LoadedRuleBinding {
-                            binding: worker.binding,
-                            dense: RuleOrdinal::from(dense_raw),
-                        },
-                    );
-                }
-            }
-            Some(SharedLoadedPlan {
-                plan: shared_plan,
-                nodes: build.nodes,
-                rule_bindings,
-            })
-        });
-        AssembledLoad {
-            symbols: frozen,
-            absent,
-            catalogs,
-            entries,
-            refused,
-            shared_build: reusable_build,
-        }
-    }
 }
 
-/// Construct [`Programs`] from shared-plan assembly entries produced by `LoadService::load`.
+/// Construct [`Programs`] from shared-plan assembly entries produced by `LoadServicePort::load`.
 fn build_programs(
     symbols: FrozenDictionary,
     absent: TextId,

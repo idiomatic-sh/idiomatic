@@ -1,25 +1,24 @@
 //! Parse compatible catalogs and rule texts at most once per load.
+use super::interface::CatalogParseServicePort;
 use super::types::{ParsedLoad, RuleOrderEntry};
 use crate::load::types::{ProgramsCount, ProgramsPoint};
 use ryo_ryoql::{Parse, ParsedModules, QueryModuleCatalog, UnreadFragment};
 
 use crate::load::constants::MISSING_QUERY_MESSAGE;
-use crate::load::types::{LinkedLanguage, LoadRequest, RuleRefusal, RuleSource};
+use crate::load::types::{LoadRequest, RuleRefusal, RuleSource};
 use ryo_operators::{ParameterName, PlanConstant, RuleOrdinal};
 use ryo_plan::{
     lower::errors::PlanError,
-    lower::types::{
-        DeclaredShape, PackPrograms, PackRule, PlanLoweringError, RuleContext, WrittenText,
-    },
+    lower::types::{PackPrograms, PackRule, PlanLoweringError, RuleContext, WrittenText},
 };
-use ryo_relations::description::types::RelationName;
+
 use ryo_ryoql::{QuerySourceId, QueryView, RuleProgram, RuleText, UnreadQuery};
 use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Whether a rule's source text carries a non-blank query body.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RuleTextState {
+enum RuleTextState {
     /// Missing or whitespace-only query text.
     Blank,
     /// Non-empty written query text.
@@ -27,15 +26,15 @@ pub(crate) enum RuleTextState {
 }
 
 /// Non-blank rules extracted from one pack ready for a single batched `Parse::rules` call.
-pub(crate) struct RulesToParse<'a> {
+struct RulesToParse<'a> {
     /// Source descriptors in request order.
-    pub rules: Vec<&'a RuleSource<'a>>,
+    rules: Vec<&'a RuleSource<'a>>,
     /// Borrowed texts matching `rules` one-for-one.
-    pub texts: Vec<&'a RuleText>,
+    texts: Vec<&'a RuleText>,
 }
 
 /// Check whether a rule's source text is missing or blank.
-pub(crate) fn classify_rule_text(text: &RuleText) -> RuleTextState {
+fn classify_rule_text(text: &RuleText) -> RuleTextState {
     match text {
         RuleText::Missing => RuleTextState::Blank,
         RuleText::Written(written) => {
@@ -52,7 +51,7 @@ pub(crate) fn classify_rule_text(text: &RuleText) -> RuleTextState {
 }
 
 /// Build an unread-query refusal from a parser message.
-pub(crate) fn unread_refusal(message: WrittenText) -> RuleRefusal {
+fn unread_refusal(message: WrittenText) -> RuleRefusal {
     RuleRefusal::Plan(PlanError::Unplanned(PlanLoweringError::Unread(message)))
 }
 
@@ -73,7 +72,7 @@ fn rule_context(source: &RuleSource<'_>) -> RuleContext {
 }
 
 /// Build a [`PackRule`] from a rule source and its parsed or unread program.
-pub(crate) fn pack_rule(source: &RuleSource<'_>, program: RuleProgram) -> PackRule {
+fn pack_rule(source: &RuleSource<'_>, program: RuleProgram) -> PackRule {
     let rule_text = source.rule.to_string();
     let source_id = QuerySourceId::from(QueryView::from(rule_text.as_str()));
     PackRule {
@@ -87,7 +86,7 @@ pub(crate) fn pack_rule(source: &RuleSource<'_>, program: RuleProgram) -> PackRu
 }
 
 /// Collect ordinals referenced as observation producers anywhere in the load.
-pub(crate) fn observed_producers(request: &LoadRequest<'_>) -> HashSet<RuleOrdinal> {
+fn observed_producers(request: &LoadRequest<'_>) -> HashSet<RuleOrdinal> {
     let mut producers = HashSet::new();
     for pack in request.packs {
         for rule in pack.rules {
@@ -102,7 +101,7 @@ pub(crate) fn observed_producers(request: &LoadRequest<'_>) -> HashSet<RuleOrdin
 }
 
 /// Separate blank rules (pre-refused immediately) from non-blank rules requiring parsing.
-pub(crate) fn partition_pack_rules<'a>(
+fn partition_pack_rules<'a>(
     rules: &'a [RuleSource<'a>],
     producers: &HashSet<RuleOrdinal>,
     target: &mut PackPrograms,
@@ -135,7 +134,7 @@ pub(crate) fn partition_pack_rules<'a>(
 }
 
 /// Record parsed and unread rule programs returned by `Parse::rules` into `target` and `pre_refused`.
-pub(crate) fn record_parsed_rules(
+fn record_parsed_rules(
     rules: &[&RuleSource<'_>],
     programs: Vec<RuleProgram>,
     producers: &HashSet<RuleOrdinal>,
@@ -169,51 +168,25 @@ pub(crate) fn record_parsed_rules(
     Count::from(parsed_count)
 }
 
-/// Merge linked language declarations by name, dropping names whose shapes disagree.
-pub(crate) fn merge_declared_shapes(languages: &[LinkedLanguage]) -> Vec<DeclaredShape> {
-    let mut merged: Vec<DeclaredShape> = Vec::new();
-    let mut by_name: HashMap<&RelationName, Count> = HashMap::new();
-    let mut conflicted: HashSet<&RelationName> = HashSet::new();
-    for language in languages {
-        for declared in &language.declares {
-            if conflicted.contains(&declared.name) {
-                continue;
-            }
-            if let Some(&position) = by_name.get(&declared.name) {
-                if let Some(existing) = merged.get(usize::from(position))
-                    && existing.shape != declared.shape
-                {
-                    let _inserted = conflicted.insert(&declared.name);
-                }
-            } else {
-                let position = Count::from(merged.len());
-                let _prev = by_name.insert(&declared.name, position);
-                merged.push(declared.clone());
-            }
-        }
-    }
-    if !conflicted.is_empty() {
-        merged.retain(|declared| !conflicted.contains(&declared.name));
-    }
-    merged
-}
-
 /// Loads each distinct catalog once and retains rule order across packs.
 #[derive(Debug)]
-pub(crate) struct CatalogParser<P, I> {
+pub(super) struct CatalogParseService<P, I> {
     /// Parser chosen by the application.
     parse: P,
     /// Recorder shared with the load service.
     instruments: I,
 }
-impl<P: Parse, I: instrumentation::Instruments> CatalogParser<P, I> {
+impl<P: Parse, I: instrumentation::Instruments> CatalogParseService<P, I> {
     /// Bind the parser and recorder for this loader.
-    pub(crate) const fn new(parse: P, instruments: I) -> Self {
+    pub(super) fn new(parse: P, instruments: I) -> Self {
         Self { parse, instruments }
     }
-
+}
+impl<P: Parse, I: instrumentation::Instruments> CatalogParseServicePort
+    for CatalogParseService<P, I>
+{
     /// Parse each distinct catalog once and each non-blank rule once, grouping by compatible catalog.
-    pub(crate) fn parse_packs(&self, request: &LoadRequest<'_>) -> ParsedLoad {
+    fn parse_packs(&self, request: &LoadRequest<'_>) -> ParsedLoad {
         let start = self.instruments.enter(ProgramsPoint::LoadParse.into());
         let producers = observed_producers(request);
         let mut order = Vec::new();

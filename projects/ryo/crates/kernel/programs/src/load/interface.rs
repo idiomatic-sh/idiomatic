@@ -1,9 +1,9 @@
-//! Use-case contract for loading a compatible rule group.
+//! Load compatible packs into one set of prepared programs.
 
-use crate::load::types::{LoadRequest, LoadedRules};
+use super::types::{LoadRequest, LoadedRules};
 
-/// Prepares one group of rules sharing referenced host declarations.
-pub trait Load: Send + Sync {
-    /// Lowers every rule of the call, preparing each accepted rule's own plan and recording refusals.
+/// Load compatible packs into one set of prepared programs.
+pub trait LoadServicePort: Send + Sync {
+    /// Lower all rules, preparing the accepted ones and recording the refusals.
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules;
 }

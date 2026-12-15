@@ -1,14 +1,14 @@
 //! Unit tests for dictionary seeding, own-plan preparation, bases, and refusal isolation
-//! exercised through the real production [`LoadService`] wiring.
+//! exercised through the real production [`LoadServicePort`] wiring.
 
-use super::service::LoadAssembly;
+use super::interface::AssemblyServicePort;
 use crate::cases::{
     MockLower, MockPrepare, SAMPLE_QUERY, TestEnv, assert_refused_ordinals, base, catalog_rel,
     empty_catalog, local_rule, lock, make_plan, plan_rel, prepared_with_refused_rules, rule_id,
     simple_rule,
 };
-use crate::load::interface::Load as _;
-use crate::load::service::{LoadEnv, LoadService, absent_word, bases, emit, hosted, plan, symbols};
+use crate::load::interface::LoadServicePort as _;
+use crate::load::service::{absent_word, bases, emit, hosted, plan, symbols};
 use crate::load::types::{LoadRequest, LoadedRules, PackSource, RuleRefusal, RuleSource};
 use instrumentation::Off;
 use ryo_operators::{
@@ -76,27 +76,14 @@ impl Terms for SampleTerms {
     }
 }
 
-/// Production [`LoadEnv`] wired with [`SampleTerms`], [`MockLower`], and [`MockPrepare`].
-struct AssemblyTestEnv<D>(std::marker::PhantomData<D>);
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> LoadEnv
-    for AssemblyTestEnv<D>
-{
-    type Dictionaries = D;
-    type Parse = ParseService<RyoQlSyntaxService<TestEnv>, Off>;
-    type Lower = MockLower;
-    type Prepare = crate::cases::Scripted<D>;
-    type Terms = SampleTerms;
-    type Instruments = Off;
-}
-
-/// Run real [`LoadService::load`] with scripted `plan_data`, rule descriptors, `prepare`, and `hosted`.
+/// Run real [`LoadServicePort::load`] with scripted `plan_data`, rule descriptors, `prepare`, and `hosted`.
 fn load_with_specs(
     plan_data: Plan,
     specs: &[(RuleOrdinal, RuleRole, RuleText)],
     prepare: MockPrepare,
     hosted_decls: &[HostedRelation],
 ) -> LoadedRules {
-    let loader = LoadService::<AssemblyTestEnv<_>>::new(
+    let loader = crate::factory::new(
         ParseService::new(
             RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
@@ -104,6 +91,7 @@ fn load_with_specs(
         MockLower::with_plan(plan_data),
         prepare.bind(ryo_symbols::factory::new(Off)),
         SampleTerms,
+        ryo_relations::CatalogService,
         ryo_symbols::factory::new(Off),
         Off,
     );
@@ -140,7 +128,7 @@ fn load_with_specs(
     })
 }
 
-/// Run real [`LoadService::load`] for emitting `ordinals` with valid sample query texts.
+/// Run real [`LoadServicePort::load`] for emitting `ordinals` with valid sample query texts.
 fn load_emitting(
     plan_data: Plan,
     ordinals: &[RuleOrdinal],
@@ -188,25 +176,6 @@ fn adm_unplanned(
 
 #[test]
 fn seed_words_are_the_declared_words() {
-    use ryo_symbols::intern::interface::InternServicePort as _;
-    let mut words = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
-    let assembly = LoadAssembly::new(
-        MockLower::empty(),
-        MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
-        SampleTerms,
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
-    let sentinel = assembly.seed_dictionary(&mut words, SampleTerms.declared_terms());
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        words,
-    );
-    assert_eq!(
-        TextBytes::from(&frozen[sentinel]),
-        TextBytes::from(&b""[..])
-    );
     let empty = make_plan(Vec::new(), Vec::new(), Vec::new());
     let loaded = load_emitting(empty, &[], MockPrepare::default(), &[]).programs;
     let (dict, absent) = (symbols(&loaded), absent_word(&loaded));
@@ -473,7 +442,7 @@ fn compact_plan_deduplicates_shared_steps_and_materializes_losslessly() {
         Vec::new(),
     );
     let expected_steps = plan_data.rules[0].steps.clone();
-    let compact = super::service::compact_plan(plan_data);
+    let compact = crate::load::types::CompactCatalog::from(plan_data);
     assert_eq!(
         compact.step_pool.len(),
         expected_steps.len(),
@@ -487,7 +456,7 @@ fn compact_plan_deduplicates_shared_steps_and_materializes_losslessly() {
         )),
         slice: ryo_plan::lower::types::BindingSlice::Ordinary,
     };
-    let materialized = super::service::materialize_plan_for_workers(&compact, &[worker]);
+    let materialized = crate::load::service::materialize_plan_for_workers(&compact, &[worker]);
     assert_eq!(materialized.rules.len(), 1);
     assert_eq!(materialized.rules[0].rule, ord1);
     assert_eq!(materialized.rules[0].steps, expected_steps);
@@ -496,14 +465,27 @@ fn compact_plan_deduplicates_shared_steps_and_materializes_losslessly() {
 #[test]
 fn build_reports_empty_lowering_and_assembly_once() {
     let kit = instrumentation::recording::Recorder::default();
-    let owner = LoadAssembly::new(
+    let owner = super::factory::new(
         MockLower::empty(),
         MockPrepare::default().bind(ryo_symbols::factory::new(kit.clone())),
         SampleTerms,
         ryo_symbols::factory::new(kit.clone()),
+        crate::load::concepts::admission::factory::new(ryo_relations::CatalogService, kit.clone()),
         kit.clone(),
     );
-    let loaded = owner.build(
+    check_empty(&owner);
+    let recording = kit.snapshot().unwrap();
+    let points = &recording.threads[&std::thread::current().id()].points;
+    assert!(points["symbols.intern"].calls > 0);
+    for name in ["programs.load.lower", "programs.load.assemble"] {
+        assert_eq!(points[name].calls, 1);
+        assert_eq!(points[name].counts["rows_in"], 0);
+        assert_eq!(points[name].counts["rows_out"], 0);
+    }
+}
+
+fn check_empty(service: &impl AssemblyServicePort) {
+    let loaded = service.build(
         &LoadRequest {
             packs: &[],
             hosted: &[],
@@ -516,12 +498,44 @@ fn build_reports_empty_lowering_and_assembly_once() {
         },
     );
     assert_eq!(loaded.refused.len(), 0);
-    let recording = kit.snapshot().unwrap();
-    let points = &recording.threads[&std::thread::current().id()].points;
-    assert!(points["symbols.intern"].calls > 0);
-    for name in ["programs.load.lower", "programs.load.assemble"] {
-        assert_eq!(points[name].calls, 1);
-        assert_eq!(points[name].counts["rows_in"], 0);
-        assert_eq!(points[name].counts["rows_out"], 0);
-    }
+}
+
+#[test]
+fn assembles_the_missing_emit_refusal() {
+    check(&super::factory::new(
+        MockLower::empty(),
+        MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
+        SampleTerms,
+        ryo_symbols::factory::new(Off),
+        crate::load::concepts::admission::factory::new(ryo_relations::CatalogService, Off),
+        Off,
+    ));
+}
+fn check(service: &impl AssemblyServicePort) {
+    use crate::cases::ExpectedLoad;
+    use crate::load::concepts::catalog_parse::types::{ParsedLoad, RuleOrderEntry};
+    let ordinal = RuleOrdinal::from(17_u32);
+    let request = LoadRequest {
+        packs: &[],
+        hosted: &[],
+        languages: &[],
+    };
+    let empty = ParsedLoad {
+        packs: Vec::new(),
+        order: Vec::new(),
+        pre_refused: std::collections::HashMap::new(),
+    };
+    let missing = ParsedLoad {
+        packs: Vec::new(),
+        order: vec![RuleOrderEntry {
+            ordinal,
+            role: RuleRole::Emits,
+        }],
+        pre_refused: std::collections::HashMap::new(),
+    };
+    assert_eq!(service.build(&request, empty), ExpectedLoad::Empty);
+    assert_eq!(
+        service.build(&request, missing),
+        ExpectedLoad::MissingEmit(ordinal)
+    );
 }

@@ -11,7 +11,7 @@ use ryo_programs::bind::service::{
     BindEnv, BindService, crossings, cut as bound_cut, emit as bound_emit, input as bound_input,
     reads as bound_reads,
 };
-use ryo_programs::load::service::symbols;
+use ryo_programs::symbols;
 use ryo_programs::{
     Bind as _, BindLanguage, BindRequest, BoundPrograms, InputSource, LinkedLanguage, Programs,
     RelationSupply, Supply, TreeNeed,

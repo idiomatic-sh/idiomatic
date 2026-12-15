@@ -1,9 +1,8 @@
-//! Unit tests for `LoadService` orchestration, `Programs` sharing, immutability, and points.
+//! Unit tests for `LoadServicePort` orchestration, `Programs` sharing, immutability, and points.
 
-use super::interface::Load as _;
+use super::interface::LoadServicePort;
 use super::service::{
-    LoadEnv, LoadService, absent_word, admission, bases, coverage, cut, emit, hosted, plan,
-    programs, symbols,
+    absent_word, admission, bases, coverage, cut, emit, hosted, plan, programs, symbols,
 };
 use super::types::{LoadRequest, PackSource, Programs, ProgramsPoint, RuleSource};
 use crate::bind::interface::Bind as _;
@@ -81,16 +80,7 @@ impl Instruments for EventKit {
 
 /// Recording test environment wiring [`EventKit`].
 struct RecordingEnv<D>(std::marker::PhantomData<D>);
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = EventKit>> LoadEnv
-    for RecordingEnv<D>
-{
-    type Dictionaries = D;
-    type Parse = ryo_ryoql::ParseService<ryo_ryoql::RyoQlSyntaxService<TestEnv>, Off>;
-    type Lower = MockLower;
-    type Prepare = crate::cases::Scripted<D>;
-    type Terms = TermsService;
-    type Instruments = EventKit;
-}
+
 impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = EventKit>> BindEnv
     for RecordingEnv<D>
 {
@@ -101,24 +91,18 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = EventKit
     type Instruments = EventKit;
 }
 
-/// Construct a [`LoadService`] wired to `TestEnv` with explicit `lower` and `prepare`.
-fn load_svc(
-    lower: MockLower,
-    prepare: MockPrepare,
-) -> LoadService<
-    crate::cases::ServiceEnv<
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    >,
-> {
+/// Construct a [`LoadServicePort`] wired to `TestEnv` with explicit `lower` and `prepare`.
+fn load_svc(lower: MockLower, prepare: MockPrepare) -> impl LoadServicePort {
     let parse = ryo_ryoql::ParseService::new(
         ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
         Off,
     );
-    LoadService::new(
+    crate::factory::new(
         parse,
         lower,
         prepare.bind(ryo_symbols::factory::new(Off)),
         TermsService,
+        CatalogService,
         ryo_symbols::factory::new(Off),
         Off,
     )
@@ -322,7 +306,7 @@ fn load_enters_its_points() {
         Ok(prepared_with_refused_rule(RuleOrdinal::from(1_u32))),
     ]);
     let dictionaries = ryo_symbols::factory::new(kit.clone());
-    let svc = LoadService::<RecordingEnv<_>>::new(
+    let svc = crate::factory::new(
         ryo_ryoql::ParseService::new(
             ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
@@ -330,6 +314,7 @@ fn load_enters_its_points() {
         lower.clone(),
         prepare.clone().bind(dictionaries.clone()),
         TermsService,
+        CatalogService,
         dictionaries.clone(),
         kit.clone(),
     );
@@ -515,18 +500,9 @@ fn multi_rule_pack_preserves_pack_wide_relation_input_on_program_base() {
     );
 }
 
-/// Real production [`LoadEnv`] / [`BindEnv`] recording `Prepare::prepare` node counts.
+/// Real production [`BindEnv`] recording `Prepare::prepare` node counts.
 struct RealPrepareEnv<D>(std::marker::PhantomData<D>);
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> LoadEnv
-    for RealPrepareEnv<D>
-{
-    type Dictionaries = D;
-    type Parse = ryo_ryoql::ParseService<ryo_ryoql::RyoQlSyntaxService<TestEnv>, Off>;
-    type Lower = LowerService<TestEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, EventKit, D>;
-    type Terms = TermsService;
-    type Instruments = Off;
-}
+
 impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> BindEnv
     for RealPrepareEnv<D>
 {
@@ -568,13 +544,9 @@ fn real_lower() -> LowerService<TestEnv> {
     .lower()
 }
 
-/// Build a real [`LoadService`] whose `PrepareService` records events into `kit`.
-fn real_load_svc(
-    kit: EventKit,
-) -> LoadService<
-    RealPrepareEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
-> {
-    LoadService::new(
+/// Build a real [`LoadServicePort`] whose `PrepareService` records events into `kit`.
+fn real_load_svc(kit: EventKit) -> impl LoadServicePort {
+    crate::factory::new(
         ryo_ryoql::ParseService::new(
             ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
@@ -591,6 +563,7 @@ fn real_load_svc(
             kit,
         ),
         TermsService,
+        CatalogService,
         ryo_symbols::factory::new(Off),
         Off,
     )
@@ -1006,4 +979,61 @@ fn shared_prepared_program_preserves_observed_producer_consumer_and_split_rules(
     assert!(!split_cut.crossing.is_empty());
 
     assert_real_bind_succeeds(&loaded.programs, &[r_cons, r_split]);
+}
+
+#[test]
+fn load_preserves_missing_emit_and_empty_results() {
+    use super::concepts::{admission, assembly, catalog_parse};
+    let parser = ryo_ryoql::ParseService::new(
+        ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+        Off,
+    );
+    let parse = catalog_parse::factory::new(parser, Off);
+    let admit = admission::factory::new(CatalogService, Off);
+    let assemble = assembly::factory::new(
+        MockLower::empty(),
+        MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
+        TermsService,
+        ryo_symbols::factory::new(Off),
+        admit,
+        Off,
+    );
+    check(&super::factory::new(parse, assemble, Off));
+}
+fn check(service: &impl LoadServicePort) {
+    use crate::cases::{ExpectedLoad, SAMPLE_QUERY, empty_catalog};
+    let empty = LoadRequest {
+        packs: &[],
+        hosted: &[],
+        languages: &[],
+    };
+    let ordinal = RuleOrdinal::from(17_u32);
+    let id = rule_id("missing");
+    let text = RuleText::Written(SAMPLE_QUERY.to_owned().into());
+    let rules = [simple_rule_source(
+        &id,
+        RuleRole::Emits,
+        &text,
+        &[],
+        ordinal,
+    )];
+    let modules = empty_catalog();
+    let packs = [PackSource {
+        modules: &modules,
+        rules: &rules,
+    }];
+    let request = LoadRequest {
+        packs: &packs,
+        ..empty
+    };
+    assert_eq!(service.load(empty), ExpectedLoad::Empty);
+    assert_eq!(service.load(request), ExpectedLoad::MissingEmit(ordinal));
+}
+#[test]
+fn missing_emit_oracle_rejects_a_different_rule_and_an_empty_report() {
+    use crate::cases::ExpectedLoad;
+    let subject = load_svc(MockLower::empty(), MockPrepare::default());
+    let loaded = load_pack(&subject, &["missing"], &[RuleOrdinal::from(17_u32)], &[]);
+    assert_ne!(loaded, ExpectedLoad::MissingEmit(RuleOrdinal::from(18_u32)));
+    assert_ne!(loaded, ExpectedLoad::Empty);
 }

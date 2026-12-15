@@ -106,7 +106,7 @@ pub enum Supply {
     Unavailable,
 }
 
-/// What [`crate::Load::load`] answers for one call.
+/// What [`crate::load::interface::LoadServicePort::load`] answers for one call.
 #[derive(Debug)]
 pub struct LoadedRules {
     /// The accepted rules, lowered and prepared.
@@ -241,7 +241,7 @@ pub struct LoadEntry {
 
 /// Shared immutable load plans, refusals, host declarations, admission, coverage, and seed words.
 ///
-/// Only [`crate::load::service::programs`] or [`crate::Load::load`] can construct `Programs`.
+/// Only [`crate::load::service::programs`] or [`crate::load::interface::LoadServicePort::load`] can construct `Programs`.
 ///
 /// ```compile_fail,E0423
 /// use ryo_programs::Programs;
@@ -268,7 +268,7 @@ pub(crate) struct LoadedRuleBinding {
 /// Reusable load-time merged prepared graph and rule-to-binding map for zero-copy `Bind::bind` reuse.
 #[derive(Debug)]
 pub(crate) struct SharedLoadedPlan {
-    /// Merged prepared operator graph built once during `LoadService::load`.
+    /// Merged prepared operator graph built once during `LoadServicePort::load`.
     pub plan: Arc<PreparedProgram>,
     /// Step-to-node mapping indexed by load-time dense `BindingNumber`.
     pub nodes: StepNodes,

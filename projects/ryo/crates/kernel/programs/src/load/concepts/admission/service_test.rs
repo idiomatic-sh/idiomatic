@@ -1,6 +1,6 @@
 //! Unit tests for load-time admission flags, reverse coverage, and lowering refusal propagation.
 
-use super::service::{compute_admission, compute_coverage};
+use super::interface::AdmissionServicePort;
 use crate::cases::{
     base, catalog_rel, file_span_shape, load_plan, make_plan, plan_rel, sample_language,
     simple_emit, simple_rule,
@@ -120,6 +120,7 @@ fn keyed_split_rule(rule: RuleOrdinal) -> PlannedRule {
 
 /// Verify all five admission flag rows for the synthetic admission matrix plan.
 fn assert_admission_matrix(
+    service: &impl AdmissionServicePort,
     plan_data: &crate::load::types::CompactCatalog,
     hosted_decls: &[HostedRelation],
 ) {
@@ -178,7 +179,7 @@ fn assert_admission_matrix(
     ];
     for (idx, hosts, expected) in expected_flags {
         assert_eq!(
-            compute_admission(plan_data, &plan_data.rules[idx], hosts, hosted_decls),
+            service.compute_admission(plan_data, &plan_data.rules[idx], hosts, hosted_decls),
             expected
         );
     }
@@ -186,99 +187,97 @@ fn assert_admission_matrix(
 
 #[test]
 fn admission_flags_as_build_139() {
-    let [ord0, ord1, ord2, ord3, ord4] = [0_u32, 1, 2, 3, 4].map(RuleOrdinal::from);
-    let hosted_decls = [HostedRelation {
-        name: HostRelationName::from("keyed-host".to_owned()),
-        columns: vec![HostedColumn {
-            name: HostColumnName::from("file".to_owned()),
-            kind: HostKind::File,
-        }],
-    }];
-    let emit5 = simple_emit(StepNumber::from(5_usize));
-    let mixed_keyed = PlannedRule {
-        rule: ord1,
-        steps: vec![base(0), base(0)],
-        emit: RuleEmit::Written(simple_emit(StepNumber::from(1_usize))),
-        cut: RuleCut::FileLocal,
-        slice: RuleSlice::Unsliced,
-        scopes: vec![StepScope::PerFile, StepScope::CrossFile],
-    };
-    let mut proj_local = simple_rule(ord3, 0, RuleCut::ProjectOnly);
-    proj_local.scopes = vec![StepScope::PerFile];
-    let plan_data = crate::load::concepts::assembly::service::compact_plan(make_plan(
-        vec![
-            plan_rel(
-                "keyed-host",
-                RelationSource::Hosted(HostedNumber::from(0_u32)),
-            ),
-            catalog_rel(Relation::FilesystemFile),
-            catalog_rel(Relation::PackageDependency),
-            catalog_rel(Relation::Function),
-        ],
-        vec![
-            keyed_split_rule(ord0),
-            mixed_keyed,
-            simple_rule(ord2, 3, RuleCut::FileLocal),
-            proj_local,
-            simple_rule(ord4, 0, RuleCut::ProjectOnly),
-        ],
-        Vec::new(),
+    check(&super::factory::new(
+        ryo_relations::CatalogService,
+        instrumentation::Off,
     ));
-    assert_admission_matrix(&plan_data, &hosted_decls);
-    let ord_cov = compute_coverage(
+}
+fn check(service: &impl AdmissionServicePort) {
+    use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
+    use ryo_plan::lower::types::{RuleRole, WorkerRule};
+    let ordinal = RuleOrdinal::from(17_u32);
+    let planned = make_plan(
+        Vec::new(),
+        vec![simple_rule(ordinal, 0, RuleCut::FileLocal)],
+        Vec::new(),
+    );
+    let refused = std::collections::HashMap::new();
+    let observed = [RuleOrderEntry {
+        ordinal,
+        role: RuleRole::Observed,
+    }];
+    let emitted = [RuleOrderEntry {
+        ordinal,
+        role: RuleRole::Emits,
+    }];
+    assert_eq!(
+        service
+            .classify_load_candidates(&planned, &observed, &refused)
+            .workers,
+        Vec::<WorkerRule>::new()
+    );
+    assert_eq!(
+        service
+            .classify_load_candidates(&planned, &emitted, &refused)
+            .workers,
+        [crate::cases::ordinary_worker(
+            ordinal,
+            ryo_plan::lower::types::BindingNumber(ryo_table::table::types::Count::from(0_usize))
+        )]
+    );
+
+    let (plan_data, hosted_decls) = admission_fixture();
+    let emit5 = simple_emit(StepNumber::from(5_usize));
+    assert_admission_matrix(service, &plan_data, &hosted_decls);
+    let keyed = [HostedNumber::from(0_u32)];
+    assert_eq!(
+        service
+            .compute_admission(&plan_data, &plan_data.rules[0], &keyed, &hosted_decls)
+            .file_inventory,
+        InventoryNeed::Needed
+    );
+    assert_eq!(
+        service
+            .compute_admission(&plan_data, &plan_data.rules[1], &keyed, &hosted_decls)
+            .file_inventory,
+        InventoryNeed::Unneeded
+    );
+    let ord_cov = service.compute_coverage(
         &plan_data,
         &plan_data.rules[0],
         &emit5,
         &plan_data.rules[0].scopes,
     );
-    let slice_cov = compute_coverage(
+    let slice_cov = service.compute_coverage(
         &plan_data,
         &plan_data.rules[0],
         &emit5,
         &[StepScope::PerFile; 6],
     );
-    assert_eq!(
-        (ord_cov.emit, slice_cov.emit),
-        (StepScope::CrossFile, StepScope::PerFile)
-    );
-    assert_eq!(
-        ord_cov.frontiers.as_ref(),
-        &[StepNumber::from(0_usize), StepNumber::from(4_usize)]
-    );
-    assert!(slice_cov.frontiers.is_empty() && slice_cov.negative_project.is_empty());
-    assert_eq!(
-        ord_cov.negative_file.as_ref(),
-        &[RelationName::from("filesystem.file".to_owned())]
-    );
-    assert_eq!(
-        ord_cov.negative_project.as_ref(),
-        &[RelationName::from("package-dependency".to_owned())]
-    );
-    assert_eq!(
-        slice_cov.negative_file.as_ref(),
-        &[
-            RelationName::from("filesystem.file".to_owned()),
-            RelationName::from("package-dependency".to_owned())
-        ]
-    );
+    assert_coverage(&ord_cov, &slice_cov);
     let emit0 = simple_emit(StepNumber::from(0_usize));
-    let proj_emits = (
-        compute_coverage(
-            &plan_data,
-            &plan_data.rules[3],
-            &emit0,
-            &plan_data.rules[3].scopes,
-        )
-        .emit,
-        compute_coverage(
-            &plan_data,
-            &plan_data.rules[4],
-            &emit0,
-            &plan_data.rules[4].scopes,
-        )
-        .emit,
+    assert_eq!(
+        service
+            .compute_coverage(
+                &plan_data,
+                &plan_data.rules[3],
+                &emit0,
+                &plan_data.rules[3].scopes
+            )
+            .emit,
+        StepScope::PerFile
     );
-    assert_eq!(proj_emits, (StepScope::PerFile, StepScope::CrossFile));
+    assert_eq!(
+        service
+            .compute_coverage(
+                &plan_data,
+                &plan_data.rules[4],
+                &emit0,
+                &plan_data.rules[4].scopes
+            )
+            .emit,
+        StepScope::CrossFile
+    );
 }
 
 #[test]
@@ -413,7 +412,7 @@ fn classify_load_candidates_preserves_early_refusals_and_dense_worker_order() {
     use crate::load::types::RuleRefusal;
     use ryo_plan::lower::types::RuleRole;
     let kit = instrumentation::recording::Recorder::default();
-    let service = super::service::CandidateAdmission::new(kit.clone());
+    let service = super::factory::new(ryo_relations::CatalogService, kit.clone());
     let ids = [0_u32, 1, 2, 3, 4, 5].map(RuleOrdinal::from);
     let mut unwritten = simple_rule(ids[2], 0, RuleCut::FileLocal);
     unwritten.emit = RuleEmit::Unwritten;
@@ -456,4 +455,77 @@ fn classify_load_candidates_preserves_early_refusals_and_dense_worker_order() {
     let recorded = kit.snapshot().unwrap();
     let point = &recorded.threads[&std::thread::current().id()].points["ryo_programs::load::concepts::admission::service::classify_load_candidates"];
     assert_eq!(point.calls, 1);
+}
+
+/// A compact plan with keyed hosts, mixed scopes and ordinary project inputs.
+fn admission_fixture() -> (crate::load::types::CompactCatalog, [HostedRelation; 1]) {
+    let [ord0, ord1, ord2, ord3, ord4] = [0_u32, 1, 2, 3, 4].map(RuleOrdinal::from);
+    let hosted_decls = [HostedRelation {
+        name: HostRelationName::from("keyed-host".to_owned()),
+        columns: vec![HostedColumn {
+            name: HostColumnName::from("file".to_owned()),
+            kind: HostKind::File,
+        }],
+    }];
+
+    let mixed_keyed = PlannedRule {
+        rule: ord1,
+        steps: vec![base(0), base(0)],
+        emit: RuleEmit::Written(simple_emit(StepNumber::from(1_usize))),
+        cut: RuleCut::FileLocal,
+        slice: RuleSlice::Unsliced,
+        scopes: vec![StepScope::PerFile, StepScope::CrossFile],
+    };
+    let mut proj_local = simple_rule(ord3, 0, RuleCut::ProjectOnly);
+    proj_local.scopes = vec![StepScope::PerFile];
+    let plan_data = crate::load::types::CompactCatalog::from(make_plan(
+        vec![
+            plan_rel(
+                "keyed-host",
+                RelationSource::Hosted(HostedNumber::from(0_u32)),
+            ),
+            catalog_rel(Relation::FilesystemFile),
+            catalog_rel(Relation::PackageDependency),
+            catalog_rel(Relation::Function),
+        ],
+        vec![
+            keyed_split_rule(ord0),
+            mixed_keyed,
+            simple_rule(ord2, 3, RuleCut::FileLocal),
+            proj_local,
+            simple_rule(ord4, 0, RuleCut::ProjectOnly),
+        ],
+        Vec::new(),
+    ));
+    (plan_data, hosted_decls)
+}
+/// Check frontiers and negated reads for both execution layouts.
+fn assert_coverage(
+    ord_cov: &crate::load::types::RuleCoverage,
+    slice_cov: &crate::load::types::RuleCoverage,
+) {
+    assert_eq!(
+        (ord_cov.emit, slice_cov.emit),
+        (StepScope::CrossFile, StepScope::PerFile)
+    );
+    assert_eq!(
+        ord_cov.frontiers.as_ref(),
+        &[StepNumber::from(0_usize), StepNumber::from(4_usize)]
+    );
+    assert!(slice_cov.frontiers.is_empty() && slice_cov.negative_project.is_empty());
+    assert_eq!(
+        ord_cov.negative_file.as_ref(),
+        &[RelationName::from("filesystem.file".to_owned())]
+    );
+    assert_eq!(
+        ord_cov.negative_project.as_ref(),
+        &[RelationName::from("package-dependency".to_owned())]
+    );
+    assert_eq!(
+        slice_cov.negative_file.as_ref(),
+        &[
+            RelationName::from("filesystem.file".to_owned()),
+            RelationName::from("package-dependency".to_owned())
+        ]
+    );
 }
