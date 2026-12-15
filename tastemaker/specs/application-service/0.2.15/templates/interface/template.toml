@@ -1,0 +1,34 @@
+description = "The crate-visible contract of an application operation."
+why = "The use case invokes the service through this trait. Only the workflow's inbound contract crosses the crate boundary."
+content = '''
+//! The `{{ operation }}` contract.
+pub(crate) trait {{ operation | pascal }}ServicePort {
+{%- if scaffold | default(false) %}
+    fn {{ operation }}(
+        &self,
+        request: compile_error!("TM: choose the {{ operation }} request type"),
+    ) -> Result<
+        compile_error!("TM: choose the {{ operation }} report type"),
+        compile_error!("TM: choose the {{ operation }} error type"),
+    >;
+{%- endif %}
+}
+'''
+
+[params]
+operation = { type = "identifier", from = "directory-name", description = "The application operation." }
+
+[given]
+file = "src/application/weigh/interface.rs"
+params = { operation = "weigh" }
+
+[[scenarios]]
+id = "internal-contract"
+scenario = "Sibling modules can use the application contract."
+given.files.'src/application/weigh/interface.rs' = 'pub(crate) trait WeighServicePort { fn weigh(&self, value: Weight) -> Report; }'
+
+[[scenarios]]
+id = "public-contract"
+scenario = "The application operation cannot export its own contract."
+given.files.'src/application/weigh/interface.rs' = 'pub trait WeighServicePort { fn weigh(&self, value: Weight) -> Report; }'
+then.findings = [{ rule = "interface#template", path = "src/application/weigh/interface.rs" }]
