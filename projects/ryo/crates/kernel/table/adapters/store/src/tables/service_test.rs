@@ -51,14 +51,22 @@ impl ExactSizeIterator for LyingDescriptorIter {
     }
 }
 
-/// Local instruments counter observing `PopulationPostings` builds.
+/// Shared observations of worker allocation and block reading.
+#[derive(Default)]
+struct Events {
+    postings: AtomicUsize,
+    workers: AtomicUsize,
+    readers: AtomicUsize,
+}
+
+/// Local instruments counter observing worker and population activity.
 #[derive(Clone, Default)]
-struct LocalCounter(Arc<AtomicUsize>);
+struct LocalCounter(Arc<Events>);
 
 impl LocalCounter {
     /// Returns how many times `PopulationPostings` was entered.
     fn postings(&self) -> usize {
-        self.0.load(Ordering::Relaxed)
+        self.0.postings.load(Ordering::Relaxed)
     }
 }
 
@@ -67,8 +75,18 @@ impl Instruments for LocalCounter {
 
     fn enter(&self, point: PointName) -> Self::Start {
         if point == PointName::from(StorePoint::PopulationPostings) {
-            let _prev = self.0.fetch_add(1, Ordering::Relaxed);
+            let _prev = self.0.postings.fetch_add(1, Ordering::Relaxed);
         }
+        if point == PointName::from(StorePoint::FactoryWorker) {
+            let _prev = self.0.workers.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
+        if point == PointName::from(StorePoint::PackedOpen) {
+            let _prev = self.0.readers.fetch_add(1, Ordering::Relaxed);
+        }
+        operation()
     }
 
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
@@ -446,10 +464,46 @@ fn factory_and_published_forms_cross_threads() {
 }
 
 #[test]
+fn shared_reader_lends_encoded_columns_without_opening_a_worker() {
+    let kit = LocalCounter::default();
+    let stores = super::types_test::stores(super::types_test::pool::new(Off), kit.clone());
+    let packed = {
+        let mut producer = stores.worker(WorkerShare(1.into()));
+        let shape = test_shape(&[("n", CellKind::Number)]);
+        let prepared = producer.prepare(&shape);
+        let mut writer = producer.write(&prepared, 2.into());
+        writer.row(&[11_u64.into()]);
+        writer.row(&[19_u64.into()]);
+        let table = writer.finish();
+        producer
+            .pack(&table, 1_u64.into(), [PackedColumn::Original])
+            .expect("one column")
+    };
+    assert_eq!(kit.0.workers.load(Ordering::Relaxed), 1);
+    let handles = Arc::strong_count(&packed.columns);
+    std::thread::scope(|scope| {
+        let shared = stores.clone();
+        let block = &packed;
+        let _reader = scope.spawn(move || {
+            let view = shared.packed(block);
+            assert_eq!(view.rows(), RowCount::from(2));
+            assert_eq!(view.width(), Count::from(1));
+            assert_eq!(view.kind(0.into()), CellKind::Number);
+            assert_eq!(view.cell(1.into(), 0.into()), CellWord::from(19_u64));
+            assert_eq!(Arc::strong_count(&block.columns), handles + 1);
+        });
+    });
+    assert_eq!(Arc::strong_count(&packed.columns), handles);
+    assert_eq!(kit.0.readers.load(Ordering::Relaxed), 1);
+    assert_eq!(kit.0.workers.load(Ordering::Relaxed), 1);
+}
+
+#[test]
 fn worker_opens_independent_storage_for_a_shape() {
     let selected = super::types_test::stores(super::types_test::pool::new(Off), Off);
     check(&super::factory::new(
         move |share| selected.worker(share),
+        |block| super::concepts::packed_reader::factory::new(block, &Off),
         Off,
     ));
 }
@@ -472,6 +526,13 @@ fn check(
     let mut writer = first.write(&prepared, 1.into());
     writer.row(&[42_u64.into()]);
     let table = writer.finish();
+    let packed = first
+        .pack(&table, CellWord::from(1_u64), [PackedColumn::Original])
+        .expect("one original column");
+    assert_eq!(
+        service.packed(&packed).cell(0.into(), 0.into()),
+        CellWord::from(42_u64)
+    );
     let other = second.prepare(&shape);
     let empty = second.write(&other, 0.into()).finish();
     assert_eq!(

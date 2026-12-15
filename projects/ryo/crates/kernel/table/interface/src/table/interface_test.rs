@@ -255,6 +255,12 @@ struct NullFactory;
 
 impl TablesServicePort for NullFactory {
     type Store = NullStore;
+    fn packed<'a>(&self, packed: &'a NullReader) -> impl StoredReadServicePort + 'a + use<'a>
+    where
+        Self: 'a,
+    {
+        *packed
+    }
     fn worker(&self, _: WorkerShare) -> Self::Store {
         NullStore
     }
