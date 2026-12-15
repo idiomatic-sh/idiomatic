@@ -1,11 +1,12 @@
 //! Unit tests for 1-to-1 base-projection unfolding.
 
 use crate::cases::{TestEventLog, count_enters, count_leaves};
-use crate::cases::{lower_service, pack_rule, parse_modules, sample_kinds, worker_rule};
+use crate::cases::{sample_kinds, worker_rule};
 use crate::expansion::types::{Steps, StepsInner};
 use crate::lower::concepts::unfold::service::BaseProjections;
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms};
+use crate::lower_fixture::{lower_service, pack_rule, parse_modules};
 use ryo_operators::StepNumber;
 use ryo_table::table::types::Count;
 

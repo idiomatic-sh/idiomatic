@@ -1,7 +1,8 @@
 //! Unit tests for graph and tree axis operator typing.
 
 use super::interface::GraphServicePort;
-use crate::cases::{check_query, typing_state};
+use crate::cases::check_query;
+use crate::lower_fixture::typing_state;
 use crate::typing::concepts::select::interface::SelectServicePort as _;
 use ryo_ryoql::Expression;
 

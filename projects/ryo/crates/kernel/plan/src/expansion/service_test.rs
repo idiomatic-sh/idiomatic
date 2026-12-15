@@ -1,10 +1,9 @@
 //! Unit tests for expansion: operator vocabulary coverage and constant `rows` parameters.
 
-use crate::cases::{
-    check_query, lower_service, pack_rule, parse_modules, sample_kinds, single_pack,
-};
+use crate::cases::{check_query, sample_kinds};
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::{LowerRequest, PackPrograms, RuleContext, RuleId, WrittenText};
+use crate::lower_fixture::{lower_service, pack_rule, parse_modules, single_pack};
 use crate::{ArgKeyRef, GivenArgPresence, GivenArgs, lower::types::PlanLoweringError};
 use instrumentation::Instruments as _;
 use ryo_operators::{
@@ -277,7 +276,7 @@ fn expand_records_one_pack_and_preserves_the_ordinal_of_a_refused_root() {
         fragments: parse_modules(&[]),
     };
     let log = TestEventLog::default();
-    let service = crate::cases::expansion(
+    let service = crate::lower_fixture::expansion(
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         log.clone(),

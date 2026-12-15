@@ -249,7 +249,7 @@ compact_methods! {
     fn dep(path: &str, state: ProjectDependencyState) -> ProjectDependency { ProjectDependency { path: file_path(path), state } }
     fn verify_linked_adapter() {
         macro_rules! unk {
-            ($code:expr, $text:expr) => { UnknownName { reason: ryo_relations::terms::types::UnknownReason($code), text: ryo_relations::terms::types::ReasonName($text) } };
+            ($code:literal, $text:literal) => { UnknownName { reason: ryo_relations::terms::types::UnknownReason::declared::<$code>(), text: ryo_relations::terms::types::ReasonName::literal($text) } };
         }
         static REASONS_A: &[UnknownName] = &[unk!(1_u8, "dynamic-ref")];
         static REASONS_B: &[UnknownName] = &[unk!(1_u8, "dynamic-ref"), unk!(2_u8, "macro-ref")];

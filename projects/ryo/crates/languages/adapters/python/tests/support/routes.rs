@@ -1003,7 +1003,7 @@ fn walk_route_samples(
     let named_decls: &[FileRelation] = walk.named_declarations();
     let indent_region_decl = named_decls
         .iter()
-        .find(|decl| decl.name == ryo_language::NameRef("indent-region"));
+        .find(|decl| decl.name == ryo_language::NameRef::literal("indent-region"));
     let indent_region_kinds: Vec<CellKind> = indent_region_decl
         .map(|decl| decl.columns.iter().map(|col| col.kind).collect())
         .unwrap_or_default();

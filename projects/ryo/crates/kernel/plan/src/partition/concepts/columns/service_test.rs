@@ -1,7 +1,8 @@
 //! Unit tests for partition column lookup and shape matching helpers.
 
-use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, single_pack};
+use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::lower_fixture::single_pack;
 use crate::partition::concepts::columns::service::{
     SubjectColumns, find_column_index, find_column_kind, same_column_names, shape_column,
 };
@@ -46,12 +47,13 @@ fn column_lookup_and_shape_matching_resolve_by_name() {
 fn propagate_file_subject_back_to_the_input() {
     let pack = single_pack("r0", ALPHA_ROOT_QUERY);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-        pack: &pack,
-        hosted: &[],
-        declared: &[],
-        bound_observations: &[],
-    });
+    let expanded =
+        crate::lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+            pack: &pack,
+            hosted: &[],
+            declared: &[],
+            bound_observations: &[],
+        });
     let rule = RuleOrdinal::from(0_u32);
     let log = TestEventLog::default();
     let owner = SubjectColumns::new(log.clone());

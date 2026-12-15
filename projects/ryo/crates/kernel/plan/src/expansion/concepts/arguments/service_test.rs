@@ -61,7 +61,8 @@ fn argument_consumers_extract_step_text_column_and_whole() {
 
 #[test]
 fn last_value_replaces_the_first_argument_without_changing_its_position() {
-    use crate::cases::{TestEventLog, count_enters, count_leaves, single_pack};
+    use crate::cases::{TestEventLog, count_enters, count_leaves};
+    use crate::lower_fixture::single_pack;
     use ryo_ryoql::{Expression, RuleProgram};
     let pack = single_pack(
         "r0",

@@ -1,8 +1,6 @@
 //! Sibling type proofs for `lower/types.rs` wrappers and conversions.
 
-use crate::cases::{
-    lower_service, pack_rule, parse_modules, sample_kinds, single_pack, worker_rule,
-};
+use crate::cases::{sample_kinds, worker_rule};
 use crate::lower::errors::PlanError;
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::{
@@ -10,6 +8,7 @@ use crate::lower::types::{
     EmitSubject, LowerRequest, ObservationProducer, PackAlias, PackPrograms, RuleContext, RuleRole,
     StepNodes,
 };
+use crate::lower_fixture::{lower_service, pack_rule, parse_modules, single_pack};
 use crate::partition::types::{RuleCut, RuleSlice};
 use ryo_operators::{OperatorCall, PlanNodeId, RuleOrdinal, StepNumber};
 use ryo_ryoql::ObservationName;

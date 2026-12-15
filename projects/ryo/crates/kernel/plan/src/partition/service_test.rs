@@ -1,9 +1,10 @@
 //! Unit tests for rule partitioning (`FileLocal`, `ProjectOnly`, `Split`), crossings, and cuts.
 
-use crate::cases::{LogEvent, TestEventLog, lower_service, sample_kinds, single_pack};
+use crate::cases::{LogEvent, TestEventLog, sample_kinds};
 use crate::expansion::service::{bases, calls, emit, emitted, readers};
 use crate::expansion::types::Steps;
 use crate::lower::interface::LowerServicePort as _;
+use crate::lower_fixture::{lower_service, single_pack};
 
 use crate::lower::types::{LowerRequest, RuleEmit};
 use crate::partition::interface::Partition;
@@ -206,7 +207,7 @@ emit j subject \"file\" key(\"span\");";
 
 #[test]
 fn fixture_partition_is_carried() {
-    let service = crate::cases::lower_with(
+    let service = crate::lower_fixture::lower_with(
         Off,
         crate::factory::new(&Off).canonical(),
         PassesService::new(Off),
@@ -230,7 +231,7 @@ emit p subject \"tag\" key(\"group\");";
 #[test]
 fn cut_distinguishes_base_scope_and_records_partition_point() {
     let log = TestEventLog::default();
-    let service = crate::cases::lower_with(
+    let service = crate::lower_fixture::lower_with(
         Off,
         crate::factory::new(&Off).canonical(),
         PassesService::new(Off),
@@ -324,7 +325,7 @@ fn cut_provenance_inspects_bases_and_emits() {
         ],
     }];
     let _unused_hosted_num = HostedNumber::from(0_u32);
-    let service = crate::cases::lower_with(
+    let service = crate::lower_fixture::lower_with(
         Off,
         crate::factory::new(&Off).canonical(),
         PassesService::new(Off),

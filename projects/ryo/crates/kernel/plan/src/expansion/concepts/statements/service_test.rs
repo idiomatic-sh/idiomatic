@@ -1,11 +1,12 @@
 //! Unit tests for statement and memoized fragment lowering.
 
-use crate::cases::{TestEventLog, count_enters, count_leaves, pack_rule, parse_modules};
+use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::concepts::state::types::ModuleRef;
 use crate::expansion::concepts::statements::service::lookup_fragment;
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
 use crate::lower::types::PackPrograms;
+use crate::lower_fixture::{pack_rule, parse_modules};
 use instrumentation::Off;
 use ryo_operators::OperatorCatalogService;
 use ryo_relations::CatalogService;
@@ -31,7 +32,7 @@ fn lowering_inlines_and_memoizes_imported_fragment_calls() {
     };
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let log = TestEventLog::default();
-    let owner = crate::cases::expansion(CatalogService, ops, log.clone());
+    let owner = crate::lower_fixture::expansion(CatalogService, ops, log.clone());
     let point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope";
     assert_eq!(count_enters(&log.events(), point), 0);
     let expanded = owner.expand(ExpandRequest {

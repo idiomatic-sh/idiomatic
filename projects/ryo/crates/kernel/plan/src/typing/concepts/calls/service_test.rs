@@ -1,7 +1,8 @@
 //! Unit tests for call operator dispatch and set/antijoin/join typing.
 
 use super::interface::CallsServicePort;
-use crate::cases::{check_query, typing_state};
+use crate::cases::check_query;
+use crate::lower_fixture::typing_state;
 use crate::typing::concepts::select::interface::SelectServicePort as _;
 use ryo_ryoql::Expression;
 

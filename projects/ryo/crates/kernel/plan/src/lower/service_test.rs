@@ -1,15 +1,20 @@
 //! Unit tests for `LowerService`: lowering, splitting, logical merging, judging, and observations.
 
+#[path = "../../tests/support/lower/fixtures.rs"]
+pub(crate) mod lower_fixture;
+
 use crate::cases::{
     ALPHA_ROOT_QUERY, LogEvent, TestEventLog, check_events, check_query, check_query_with,
-    count_enters, count_leaves, find_rows, lower_service, pack_rule, parse_modules,
-    recording_lower_service, sample_kinds, single_pack, worker_rule,
+    count_enters, count_leaves, find_rows, sample_kinds, worker_rule,
 };
 use crate::lower::errors::PlanError;
 use crate::lower::interface::LowerServicePort;
 use crate::lower::types::{
     BindingNumber, BindingSlice, ContextObservation, LowerRequest, ObservationProducer,
     PackPrograms, RuleContext, RuleRole,
+};
+use crate::lower_fixture::{
+    lower_service, pack_rule, parse_modules, recording_lower_service, single_pack,
 };
 use crate::partition::types::{RuleCut, RuleSlice};
 use ryo_operators::{OperatorCall, PlanNodeId, RuleOrdinal, StepNumber, StepScope};
@@ -25,7 +30,7 @@ use std::collections::BTreeMap;
 #[test]
 fn lower_judge_and_merge_a_single_syntax_selection() {
     use instrumentation::Off;
-    check(&super::factory::new(crate::cases::lower_parts(
+    check(&super::factory::new(lower_fixture::lower_parts(
         Off,
         crate::factory::new(&Off).canonical(),
         crate::passes::service::PassesService::new(Off),

@@ -267,7 +267,7 @@ impl From<Folder> for &'static str {
 
 /// The name a relation or a column is called in the query language, borrowed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NameRef<'a>(pub NameSpelling<'a>);
+pub struct NameRef<'a>(NameSpelling<'a>);
 
 impl<'a> From<&'a str> for NameRef<'a> {
     fn from(value: &'a str) -> Self {

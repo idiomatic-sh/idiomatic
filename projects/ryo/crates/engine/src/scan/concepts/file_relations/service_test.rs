@@ -371,9 +371,9 @@ fn extent_validation_detects_all_four_provider_faults() {
         elements: Count::from(4_usize),
         bytes: Count::from(8_usize),
     };
-    let node_name = ryo_relations::catalog::types::NameRef("node");
-    let span_name = ryo_relations::catalog::types::NameRef("span");
-    let file_name = ryo_relations::catalog::types::NameRef("file");
+    let node_name = ryo_relations::catalog::types::NameRef::literal("node");
+    let span_name = ryo_relations::catalog::types::NameRef::literal("span");
+    let file_name = ryo_relations::catalog::types::NameRef::literal("file");
     assert_eq!(
         check_column_extent(
             CellKind::Node,
@@ -428,11 +428,11 @@ fn extent_validation_detects_all_four_provider_faults() {
 #[test]
 fn host_tables_and_named_reads_retain_per_source_outcomes() {
     static COLS: [FileColumn; 1] = [FileColumn {
-        name: ryo_relations::catalog::types::NameRef("file"),
+        name: ryo_relations::catalog::types::NameRef::literal("file"),
         kind: CellKind::File,
     }];
     static SCHEMA: FileRelation = FileRelation {
-        name: ryo_relations::catalog::types::NameRef("custom.rel"),
+        name: ryo_relations::catalog::types::NameRef::literal("custom.rel"),
         columns: &COLS,
     };
     let factory = Store::default();

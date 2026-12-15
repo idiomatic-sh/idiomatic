@@ -3,17 +3,17 @@
 use ryo_language::{CellKind, FileColumn, FileRelation, NameRef};
 
 /// Name of the `mention` file-scope relation.
-pub(crate) const RELATION_NAME: NameRef<'static> = NameRef("mention");
+pub(crate) const RELATION_NAME: NameRef<'static> = NameRef::literal("mention");
 /// Column name for the identifier node in the token tree.
-pub(crate) const COLUMN_OCCURRENCE: NameRef<'static> = NameRef("occurrence");
+pub(crate) const COLUMN_OCCURRENCE: NameRef<'static> = NameRef::literal("occurrence");
 /// Column name for the enclosing owner node.
-pub(crate) const COLUMN_OWNER: NameRef<'static> = NameRef("owner");
+pub(crate) const COLUMN_OWNER: NameRef<'static> = NameRef::literal("owner");
 /// Column name for the mentioned identifier text.
-pub(crate) const COLUMN_TARGET: NameRef<'static> = NameRef("target");
+pub(crate) const COLUMN_TARGET: NameRef<'static> = NameRef::literal("target");
 /// Column name for the containing file id.
-pub(crate) const COLUMN_FILE: NameRef<'static> = NameRef("file");
+pub(crate) const COLUMN_FILE: NameRef<'static> = NameRef::literal("file");
 /// Column name for the source byte span.
-pub(crate) const COLUMN_SPAN: NameRef<'static> = NameRef("span");
+pub(crate) const COLUMN_SPAN: NameRef<'static> = NameRef::literal("span");
 
 /// Columns of the `mention` relation in emission order.
 const COLUMNS: [FileColumn; 5] = [

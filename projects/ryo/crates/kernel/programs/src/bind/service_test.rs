@@ -9,9 +9,10 @@ use super::types::{
     FilledRead, InputSource, RuleReads, TreeNeed,
 };
 use crate::cases::{
-    MockLower, MockPrepare, TestEnv, base, bind_with, build_programs, catalog_rel, local_rule,
-    lock, ordinary_worker, plan_rel, sample_language,
+    MockLower, MockPrepare, TestEnv, base, catalog_rel, local_rule, lock, ordinary_worker,
+    plan_rel, sample_language,
 };
+use crate::lower_fixture::{bind_with, build_programs};
 use instrumentation::Off;
 use ryo_operators::{
     ColumnSet, HostedNumber, LogicalProgram, OperatorFault, PlanNodeId, Prepare, PreparedProgram,
@@ -192,8 +193,11 @@ fn two_binds_give_equal_reads() {
         vec![local_rule(ord, vec![base(0), base(1)], 0)],
     );
     let binder = BindService::<crate::cases::ServiceEnv<_, _, _>>::new(
-        MockLower::empty(crate::cases::real_lower()),
-        crate::cases::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
+        MockLower::empty(crate::lower_fixture::real_lower()),
+        crate::lower_fixture::scripted_prepare(
+            MockPrepare::default(),
+            ryo_symbols::factory::new(Off),
+        ),
         CatalogService,
         ryo_symbols::factory::new(Off),
         Off,
@@ -234,7 +238,7 @@ fn bind_passes_kind_words_only_for_claimed_language() {
     );
     let prepare = KindWordsPrepare::default();
     let binder = BindService::<KindWordsBindEnv<_, _>>::new(
-        MockLower::empty(crate::cases::real_lower()),
+        MockLower::empty(crate::lower_fixture::real_lower()),
         prepare.clone(),
         CatalogService,
         ryo_symbols::factory::new(Off),
@@ -328,7 +332,7 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
             RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
-        crate::cases::real_lower(),
+        crate::lower_fixture::real_lower(),
         ryo_operators::PrepareService::new(
             ryo_operators::KernelsService::new(
                 &ryo_operators::OperatorCatalogService::new(
@@ -418,7 +422,7 @@ fn file_slice_bindings_share_one_prepared_program_across_sibling_groups() {
     let b1 = BindingNumber(Count::from(1_usize));
     let prepare = CountingPrepare::default();
     let binder = BindService::<CountingBindEnv<_, _>>::new(
-        crate::cases::real_lower(),
+        crate::lower_fixture::real_lower(),
         prepare.clone(),
         CatalogService,
         ryo_symbols::factory::new(Off),

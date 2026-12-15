@@ -1,4 +1,7 @@
 //! Unit tests for `LoadServicePort` orchestration, `Programs` sharing, immutability, and points.
+
+#[path = "../../tests/support/lower/fixtures.rs"]
+pub(crate) mod lower_fixture;
 mod substitution;
 
 use super::interface::LoadServicePort;
@@ -10,9 +13,10 @@ use crate::bind::interface::Bind as _;
 use crate::bind::service::{BindEnv, BindService};
 use crate::bind::types::{BindLanguage, BindRequest};
 use crate::cases::{
-    MockLower, MockPrepare, TestEnv, base, catalog_rel, load_pack, load_plan, local_rule, lock,
-    make_plan, ordinary_worker, prepared_with_refused_rule, rule_id, sample_language, simple_rule,
+    MockLower, MockPrepare, TestEnv, base, catalog_rel, load_pack, local_rule, lock, make_plan,
+    ordinary_worker, rule_id, sample_language, simple_rule,
 };
+use crate::lower_fixture::{load_plan, prepared_with_refused_rule};
 use instrumentation::{
     Instruments, MeasurementCount, Off, OutcomeName, PointName, count_literal, outcome_literal,
 };
@@ -106,7 +110,7 @@ fn load_svc(
     crate::factory::new(
         parse,
         lower,
-        crate::cases::scripted_prepare(prepare, ryo_symbols::factory::new(Off)),
+        lower_fixture::scripted_prepare(prepare, ryo_symbols::factory::new(Off)),
         TermsService,
         CatalogService,
         ryo_symbols::factory::new(Off),
@@ -143,7 +147,7 @@ fn succeeds() {
         vec![simple_rule(ord, 0, RuleCut::FileLocal)],
         Vec::new(),
     );
-    let lower = MockLower::with_plan(crate::cases::real_lower(), plan_data);
+    let lower = MockLower::with_plan(lower_fixture::real_lower(), plan_data);
     let svc = load_svc(lower.clone(), MockPrepare::default());
     assert!(
         load_pack(&svc, &["named-rule"], &[ord], &[])
@@ -175,7 +179,7 @@ fn distinct_rules_compile() {
 
 #[test]
 fn an_empty_request_is_prepared() {
-    let lower = MockLower::empty(crate::cases::real_lower());
+    let lower = MockLower::empty(lower_fixture::real_lower());
     let svc = load_svc(lower.clone(), MockPrepare::default());
     let loaded = svc.load(LoadRequest {
         packs: &[],
@@ -198,7 +202,7 @@ fn lowerable_typed_fault_runs() {
         vec![simple_rule(ord, 0, RuleCut::FileLocal)],
         Vec::new(),
     );
-    let lower = MockLower::with_plan(crate::cases::real_lower(), plan_data);
+    let lower = MockLower::with_plan(lower_fixture::real_lower(), plan_data);
     let svc = load_svc(lower.clone(), MockPrepare::default());
     assert!(
         load_pack(&svc, &["typed-fault"], &[ord], &[])
@@ -228,7 +232,7 @@ fn programs_is_send_sync_and_shares() {
     }
     assert_send_sync::<Programs>();
     let svc = load_svc(
-        MockLower::empty(crate::cases::real_lower()),
+        MockLower::empty(lower_fixture::real_lower()),
         MockPrepare::default(),
     );
     let loaded = svc.load(LoadRequest {
@@ -249,7 +253,7 @@ fn nothing_changes_after_load() {
         vec![simple_rule(ord, 0, RuleCut::FileLocal)],
         Vec::new(),
     );
-    let lower = MockLower::with_plan(crate::cases::real_lower(), plan_data);
+    let lower = MockLower::with_plan(lower_fixture::real_lower(), plan_data);
     let svc = load_svc(lower.clone(), MockPrepare::default());
     let loaded = load_pack(&svc, &["immutable"], &[ord], &[]);
     let before = (
@@ -260,7 +264,7 @@ fn nothing_changes_after_load() {
     );
     let binder = BindService::<crate::cases::ServiceEnv<_, _, _>>::new(
         lower,
-        crate::cases::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
+        lower_fixture::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
         CatalogService,
         ryo_symbols::factory::new(Off),
         Off,
@@ -296,7 +300,7 @@ fn load_enters_its_points() {
     let kit = EventKit::default();
     let [o0, o1, o2] = [0_u32, 1, 2].map(RuleOrdinal::from);
     let lower = MockLower::with_plan(
-        crate::cases::real_lower(),
+        lower_fixture::real_lower(),
         make_plan(
             vec![
                 catalog_rel(Relation::Function),
@@ -324,7 +328,7 @@ fn load_enters_its_points() {
             Off,
         ),
         lower.clone(),
-        crate::cases::scripted_prepare(prepare.clone(), dictionaries.clone()),
+        lower_fixture::scripted_prepare(prepare.clone(), dictionaries.clone()),
         TermsService,
         CatalogService,
         dictionaries.clone(),
@@ -345,7 +349,7 @@ fn load_enters_its_points() {
     let mut dict = dictionaries.seeded(symbols(&loaded.programs));
     let _bound = BindService::<RecordingEnv<_, _, _>>::new(
         lower,
-        crate::cases::scripted_prepare(prepare, dictionaries.clone()),
+        lower_fixture::scripted_prepare(prepare, dictionaries.clone()),
         CatalogService,
         dictionaries,
         kit.clone(),
@@ -434,7 +438,7 @@ fn keyless_join_loads() {
     ];
     let svc = load_svc(
         MockLower::with_plan(
-            crate::cases::real_lower(),
+            lower_fixture::real_lower(),
             make_plan(rels, vec![planned], Vec::new()),
         ),
         prepare,
@@ -537,7 +541,7 @@ fn real_load_svc(kit: EventKit) -> impl LoadServicePort {
             ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
-        crate::cases::real_lower(),
+        lower_fixture::real_lower(),
         PrepareService::new(
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
@@ -734,7 +738,7 @@ fn assert_shared_emit_shapes(programs: &Programs, ordinals: &[RuleOrdinal]) {
 /// Bind `ordinals` against [`sample_language`] using real lowering/preparation and verify every rule binds.
 fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
     let binder = BindService::<RealPrepareEnv<_, _>>::new(
-        crate::cases::real_lower(),
+        lower_fixture::real_lower(),
         PrepareService::new(
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
@@ -977,8 +981,8 @@ fn load_preserves_missing_emit_and_empty_results() {
     let parse = catalog_parse::factory::new(parser, Off);
     let admit = admission::factory::new(CatalogService, Off);
     let assemble = assembly::factory::new(
-        MockLower::empty(crate::cases::real_lower()),
-        crate::cases::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
+        MockLower::empty(lower_fixture::real_lower()),
+        lower_fixture::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
         TermsService,
         ryo_symbols::factory::new(Off),
         admit,
@@ -1019,7 +1023,7 @@ fn check(service: &impl LoadServicePort) {
 fn missing_emit_oracle_checks_the_ordinal_and_the_refusal_in_both_reports() {
     use crate::cases::ExpectedLoad;
     let subject = load_svc(
-        MockLower::empty(crate::cases::real_lower()),
+        MockLower::empty(lower_fixture::real_lower()),
         MockPrepare::default(),
     );
     let rule = RuleOrdinal::from(17_u32);

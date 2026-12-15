@@ -1,9 +1,10 @@
 //! Unit tests for syntax kind vocabulary validation (`domain/plan/tests.tsv` `kind_check` rows).
 
-use crate::cases::{check_query, lower_service, sample_kinds, single_pack};
+use crate::cases::{check_query, sample_kinds};
 use crate::lower::errors::PlanError;
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::LowerRequest;
+use crate::lower_fixture::{lower_service, single_pack};
 use ryo_relations::description::types::KindVocabularies;
 
 #[test]
@@ -141,7 +142,8 @@ fn assert_empty_vocab_behaviour(service: &impl crate::lower::interface::LowerSer
 
 #[test]
 fn kind_check_reports_the_first_unrecognized_word_with_one_balanced_entry() {
-    use crate::cases::{TestEventLog, count_enters, count_leaves, recording_lower_service};
+    use crate::cases::{TestEventLog, count_enters, count_leaves};
+    use crate::lower_fixture::recording_lower_service;
     let log = TestEventLog::default();
     let planner = recording_lower_service(&log);
     let pack = single_pack(

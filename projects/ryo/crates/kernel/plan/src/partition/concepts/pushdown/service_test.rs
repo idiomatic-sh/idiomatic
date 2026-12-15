@@ -1,13 +1,13 @@
 //! Unit tests for cut-boundary single-source selection pushdown.
 
 use crate::cases::{
-    ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, lower_service, pack_rule,
-    parse_modules, sample_kinds, single_pack, worker_rule,
+    ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, sample_kinds, worker_rule,
 };
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms};
+use crate::lower_fixture::{lower_service, pack_rule, parse_modules, single_pack};
 use crate::partition::concepts::pushdown::service::CutFilters;
 use crate::partition::types::{RuleCut, RuleSlice};
 use crate::passes::interface::Passes as _;
@@ -23,7 +23,7 @@ use ryo_tree::tree_read::types::Presence;
 #[test]
 fn pushdown_cut_filters_is_noop_on_file_local_query() {
     let pack = single_pack("local-only", ALPHA_ROOT_QUERY);
-    let mut expanded = crate::cases::expansion(
+    let mut expanded = crate::lower_fixture::expansion(
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         Off,
@@ -267,7 +267,7 @@ let joined = select l.id, l.file, l.span, l.kind, r.path from nodes as l join mo
 let only_roots = select id, file, span, path from joined where kind = \"alpha-root\";
 emit only_roots subject \"file\" key(\"span\");";
     let fp_pack = single_pack("probe-filtered", filtered_probe_q);
-    let mut fp_expanded = crate::cases::expansion(
+    let mut fp_expanded = crate::lower_fixture::expansion(
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         Off,

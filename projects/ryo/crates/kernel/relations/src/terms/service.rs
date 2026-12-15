@@ -198,6 +198,24 @@ const fn vocabulary_owner(block: WordBlock) -> NameText<'static> {
 }
 
 impl Symbol {
+    /// The symbol reserved for empty text by the file facts contract.
+    pub const EMPTY_WORD: Self = super::types::wrap_symbol(0);
     /// The absence of a file symbol.
-    pub const NO_SYMBOL: Self = Self(u32::MAX);
+    pub const NO_SYMBOL: Self = super::types::wrap_symbol(u32::MAX);
+}
+
+impl super::types::ReasonName {
+    /// Name a reason in a language declaration.
+    #[must_use = "the declared name is returned by value"]
+    pub const fn literal(value: super::types::ReasonSpelling) -> Self {
+        super::types::wrap_reason_name(value)
+    }
+}
+
+impl UnknownReason {
+    /// Construct a constant reason code. The language owns the allocation of codes.
+    #[must_use = "the declared reason is returned by value"]
+    pub const fn declared<const CODE: u8>() -> Self {
+        super::types::wrap_unknown_reason(CODE)
+    }
 }

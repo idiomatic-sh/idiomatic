@@ -3,36 +3,36 @@
 use ryo_language::{CellKind, FileColumn, FileRelation, NameRef};
 
 /// Query name of Python's lexical indentation-region relation.
-pub(crate) const RELATION_NAME: NameRef<'static> = NameRef("indent-region");
+pub(crate) const RELATION_NAME: NameRef<'static> = NameRef::literal("indent-region");
 
 /// Columns of `indent-region` in emission order.
 pub(crate) const COLUMNS: &[FileColumn] = &[
     FileColumn {
-        name: NameRef("id"),
+        name: NameRef::literal("id"),
         kind: CellKind::Node,
     },
     FileColumn {
-        name: NameRef("parent"),
+        name: NameRef::literal("parent"),
         kind: CellKind::Node,
     },
     FileColumn {
-        name: NameRef("indentation"),
+        name: NameRef::literal("indentation"),
         kind: CellKind::Symbol,
     },
     FileColumn {
-        name: NameRef("start-byte"),
+        name: NameRef::literal("start-byte"),
         kind: CellKind::Number,
     },
     FileColumn {
-        name: NameRef("end-byte"),
+        name: NameRef::literal("end-byte"),
         kind: CellKind::Number,
     },
     FileColumn {
-        name: NameRef("file"),
+        name: NameRef::literal("file"),
         kind: CellKind::File,
     },
     FileColumn {
-        name: NameRef("span"),
+        name: NameRef::literal("span"),
         kind: CellKind::Span,
     },
 ];

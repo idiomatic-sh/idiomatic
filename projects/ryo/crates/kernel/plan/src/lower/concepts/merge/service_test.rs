@@ -1,8 +1,7 @@
 //! Unit tests for worker logical graph merging and node deduplication.
 
 use crate::cases::{
-    ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, recording_lower_service,
-    sample_kinds, single_pack, worker_rule,
+    ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, sample_kinds, worker_rule,
 };
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::lower::interface::LowerServicePort as _;
@@ -10,6 +9,7 @@ use crate::lower::interface::MergeServicePort;
 use crate::lower::types::SharedPlanData;
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest};
 use crate::lower::types::{Plan, PlannedRule, RuleEmit};
+use crate::lower_fixture::{recording_lower_service, single_pack};
 use crate::partition::types::{RuleCut, RuleSlice};
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, RelationInput, StepNumber, StepScope};
@@ -68,7 +68,7 @@ fn merge_contract() {
 fn check(service: &impl MergeServicePort) {
     use ryo_operators::{AliasName, SourceAlias};
     let pack = single_pack("root", ALPHA_ROOT_QUERY);
-    let mut expanded = crate::cases::expansion(
+    let mut expanded = crate::lower_fixture::expansion(
         CatalogService,
         OperatorCatalogService::new(OperatorItems::all(), Off),
         Off,
@@ -202,7 +202,8 @@ fn assert_stored_alias(service: &impl MergeServicePort, plan: &mut Plan) {
 
 #[test]
 fn repeated_lowering_uses_the_normalizer_chosen_for_each_fixture() {
-    use crate::cases::{NORMALIZE_SELECT, lower_with};
+    use crate::cases::NORMALIZE_SELECT;
+    use crate::lower_fixture::lower_with;
     use ryo_operators::{AliasName, SourceAlias};
 
     let shared = TestEventLog::default();

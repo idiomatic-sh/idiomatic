@@ -241,15 +241,19 @@ where
 
 impl NameRef<'static> {
     /// Shared catalog spelling `context`.
-    pub const CONTEXT: Self = Self(super::constants::CONTEXT);
+    pub const CONTEXT: Self = Self::literal(super::constants::CONTEXT);
     /// Shared catalog spelling `number`.
-    pub const NUMBER: Self = Self(super::constants::NUMBER);
+    pub const NUMBER: Self = Self::literal(super::constants::NUMBER);
     /// Shared catalog spelling `parent`.
-    pub const PARENT: Self = Self(super::constants::PARENT);
+    pub const PARENT: Self = Self::literal(super::constants::PARENT);
     /// Shared catalog spelling `source`.
-    pub const SOURCE: Self = Self(super::constants::SOURCE);
-    /// Shared catalog spelling `the file could not be parsed`.
-    pub const UNPARSED: Self = Self(super::constants::UNPARSED);
-    /// Shared catalog spelling `the file has syntax errors`.
-    pub const SYNTAX_ERRORS: Self = Self(super::constants::SYNTAX_ERRORS);
+    pub const SOURCE: Self = Self::literal(super::constants::SOURCE);
+}
+
+impl<'a> NameRef<'a> {
+    /// Borrow a spelling without allocating or checking catalog membership.
+    #[must_use = "the name is returned by value"]
+    pub const fn literal(value: super::types::NameSpelling<'a>) -> Self {
+        super::types::wrap_name_ref(value)
+    }
 }

@@ -1,12 +1,11 @@
 //! Unit tests for per-rule step splitting and reachability counting.
 
-use crate::cases::{
-    ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, pack_rule, parse_modules,
-};
+use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
 use crate::lower::concepts::split::service::{StepReachability, split_rule_steps};
 use crate::lower::types::{PackPrograms, RuleEmit};
+use crate::lower_fixture::{pack_rule, parse_modules};
 use instrumentation::Off;
 use ryo_operators::{OperatorCatalogService, RuleOrdinal};
 use ryo_relations::CatalogService;
@@ -25,12 +24,13 @@ fn split_extracts_only_reachable_steps_for_target_rule() {
         fragments: parse_modules(&[]),
     };
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-        pack: &pack,
-        hosted: &[],
-        declared: &[],
-        bound_observations: &[],
-    });
+    let expanded =
+        crate::lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+            pack: &pack,
+            hosted: &[],
+            declared: &[],
+            bound_observations: &[],
+        });
     let rule_b = &expanded.rules[1];
     let split = split_rule_steps(&expanded.steps, RuleOrdinal::from(1_u32), &rule_b.emit);
     assert!(calls(&split.steps).len() < calls(&expanded.steps).len());

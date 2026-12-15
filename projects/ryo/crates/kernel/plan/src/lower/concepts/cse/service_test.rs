@@ -1,12 +1,12 @@
 //! Unit tests for cross-rule multi-query CSE: base-projection unfolding and projection-widening.
 
 use crate::cases::{
-    ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, lower_service, pack_rule,
-    parse_modules, recording_lower_service, sample_kinds, worker_rule,
+    ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, sample_kinds, worker_rule,
 };
 use crate::lower::concepts::cse::service::build_wrapper_projection;
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms};
+use crate::lower_fixture::{lower_service, pack_rule, parse_modules, recording_lower_service};
 use ryo_operators::{
     CountMark, ExpressionColumn, OperatorCall, PlanExpression, PlanNodeId, ProbeMark, RowCondition,
     SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias, StepNumber,

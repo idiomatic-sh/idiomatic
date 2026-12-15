@@ -104,7 +104,7 @@ where
     }
 
     fn unknown(&self) -> Symbol {
-        TermsService.unknown_symbol(UnknownReason(0_u8))
+        TermsService.unknown_symbol(UnknownReason::from(0_u8))
     }
 
     fn identifier(

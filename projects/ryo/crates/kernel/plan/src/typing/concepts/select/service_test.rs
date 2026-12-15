@@ -1,7 +1,8 @@
 //! Unit tests for `select`, `join`, and fragment relation contract typing.
 
 use super::interface::SelectServicePort;
-use crate::cases::{ALPHA_ROOT_QUERY, check_query, typing_state};
+use crate::cases::{ALPHA_ROOT_QUERY, check_query};
+use crate::lower_fixture::typing_state;
 use ryo_ryoql::Expression;
 
 #[test]

@@ -16,9 +16,10 @@ fn fold_expressions_combines_aliased_columns_with_and() {
 
 #[test]
 fn unbound_parameter_closes_the_condition_measurement() {
-    use crate::cases::{TestEventLog, count_enters, count_leaves, single_pack};
+    use crate::cases::{TestEventLog, count_enters, count_leaves};
     use crate::expansion::concepts::filters::service::SelectConditions;
     use crate::lower::types::PlanLoweringError;
+    use crate::lower_fixture::single_pack;
     use ryo_ryoql::{Expression, RuleProgram};
     let pack = single_pack(
         "r0",

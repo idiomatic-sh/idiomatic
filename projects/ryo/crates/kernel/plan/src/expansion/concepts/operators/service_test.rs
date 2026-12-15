@@ -12,8 +12,10 @@ use ryo_operators::{OperatorCall, OperatorLookup, OperatorName, StepNumber};
 fn build_operator_call_builds_union_and_refuses_unknown_operator() {
     let point = "ryo_plan::expansion::concepts::operators::service::build_operator_call";
     let log = TestEventLog::default();
-    let owner =
-        crate::cases::operator_calls(crate::ArgumentsService::new(log.clone()), log.clone());
+    let owner = crate::lower_fixture::operator_calls(
+        crate::ArgumentsService::new(log.clone()),
+        log.clone(),
+    );
     assert_eq!(count_enters(&log.events(), point), 0);
     let call = owner
         .build_operator_call(
@@ -45,8 +47,10 @@ fn build_operator_call_builds_union_and_refuses_unknown_operator() {
 #[test]
 fn project_requires_a_list_of_column_names() {
     let log = TestEventLog::default();
-    let owner =
-        crate::cases::operator_calls(crate::ArgumentsService::new(log.clone()), log.clone());
+    let owner = crate::lower_fixture::operator_calls(
+        crate::ArgumentsService::new(log.clone()),
+        log.clone(),
+    );
     let args = vec![LoweredArg {
         name: ArgKey("from".to_owned()),
         value: LoweredArgValue::Step(StepNumber::from(2_usize)),

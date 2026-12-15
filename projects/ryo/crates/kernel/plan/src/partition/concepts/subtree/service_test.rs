@@ -1,8 +1,9 @@
 //! Unit tests for local `subtree-class` verification.
 
-use crate::cases::{TestEventLog, count_enters, count_leaves, single_pack};
+use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
+use crate::lower_fixture::single_pack;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::subtree::service::{ClassConfinement, subtree_class_has_node_keys};
 use crate::partition::concepts::subtree::types::{ClassCheck, NodeKeys};
@@ -19,12 +20,13 @@ fn subtree_class_checks_node_keys_and_locality() {
                  emit pairs subject \"file\" key(\"span\");";
     let pack = single_pack("r0", query);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-        pack: &pack,
-        hosted: &[],
-        declared: &[],
-        bound_observations: &[],
-    });
+    let expanded =
+        crate::lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+            pack: &pack,
+            hosted: &[],
+            declared: &[],
+            bound_observations: &[],
+        });
     let (idx, subtree) = calls(&expanded.steps)
         .iter()
         .enumerate()

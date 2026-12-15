@@ -1,7 +1,8 @@
 //! Unit tests for grouping, ordering, semantic rendering, and span projection typing.
 
 use super::interface::GroupingServicePort;
-use crate::cases::{check_query, typing_state};
+use crate::cases::check_query;
+use crate::lower_fixture::typing_state;
 use crate::typing::concepts::select::interface::SelectServicePort as _;
 use crate::typing::types::OpName;
 use ryo_ryoql::Expression;

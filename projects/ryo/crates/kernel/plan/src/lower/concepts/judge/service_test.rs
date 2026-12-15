@@ -1,13 +1,13 @@
 //! Unit tests for standalone checked-query judgment and plan identifier conversions.
 
 use crate::cases::{
-    ALPHA_ROOT_QUERY, TestEventLog, check_query, count_enters, count_leaves, lower_service,
-    sample_kinds,
+    ALPHA_ROOT_QUERY, TestEventLog, check_query, count_enters, count_leaves, sample_kinds,
 };
 use crate::lower::concepts::judge::service::QueryPacks;
 use crate::lower::constants::PlanPoint;
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::{RuleId, WrittenText};
+use crate::lower_fixture::lower_service;
 use instrumentation::PointName;
 
 #[test]
