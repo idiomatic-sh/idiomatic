@@ -14,10 +14,10 @@ use ryo_relations::{
     terms::types::Symbol,
 };
 use ryo_symbols::{intern::types::Dictionary, lookup::types::TextBytes};
-use ryo_table::ByteSpan;
-use ryo_table::{Count, NameText, Offset};
-use ryo_tree::{ChildOrdinal, FileTree, TreeText as _};
-use ryo_tree::{Diagnostic, DiagnosticMetadata, DiagnosticPhase, TreeImpact};
+use ryo_table::table::types::ByteSpan;
+use ryo_table::table::types::{Count, NameText, Offset};
+use ryo_tree::tree_read::types::ChildOrdinal;
+use ryo_tree::tree_read::types::{Diagnostic, DiagnosticMetadata, DiagnosticPhase, TreeImpact};
 
 /// Maximum diagnostic entry capacity retained between files.
 const SOFT_CAP_DIAGNOSTICS: usize = 256;
@@ -189,7 +189,7 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort> Diagn
 {
     fn write_diagnostics(
         &self,
-        tree: &FileTree<impl Instruments>,
+        tree: &impl crate::TreeRead,
         file: FileId,
         words: &mut Dictionary,
         rows: &mut impl Rows<SyntaxErrorRow>,
@@ -213,7 +213,7 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort> Diagn
 
     fn syntax_error_rows(
         &self,
-        tree: &FileTree<impl Instruments>,
+        tree: &impl crate::TreeRead,
         file: FileId,
         words: &mut Dictionary,
         rows: &mut impl Rows<SyntaxErrorRow>,

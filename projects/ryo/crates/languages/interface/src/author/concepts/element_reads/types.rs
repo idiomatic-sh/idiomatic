@@ -5,8 +5,8 @@ use crate::author::concepts::flow::types::FlowGraph;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, Bytes};
 use ryo_relations::{cells::types::FileId, terms::types::Symbol};
-use ryo_table::{Count, Offset, Position};
-use ryo_tree::{
+use ryo_table::table::types::{Count, Offset, Position};
+use ryo_tree::tree_read::types::{
     ChildOrdinal, EmbeddedSource, Expanded, Extent, FieldCode, Flags, KindBits, PropertyId,
     SyntaxAcceptance,
 };
@@ -134,7 +134,7 @@ impl<T> Default for Numbers<T> {
 pub(crate) struct ElementsInner {
     /// Language kind code per element.
     pub kind: Numbers<KindBits>,
-    /// Structural bit flags per element (`TOKEN`, `IMPLIED`).
+    /// Structural bit flags per element (`ryo_tree::tree_read::types::Flags::TOKEN`, `ryo_tree::tree_read::types::Flags::IMPLIED`).
     pub flags: Numbers<Flags>,
     /// Starting source byte offset per element.
     pub start: Numbers<Offset>,
@@ -146,7 +146,7 @@ pub(crate) struct ElementsInner {
     pub parent: Numbers<Position>,
     /// Zero-based sibling ordinal per element.
     pub ordinal: Numbers<ChildOrdinal>,
-    /// Field role code per element (`NO_FIELD` when unset).
+    /// Field role code per element (`ryo_tree::tree_read::types::FieldCode::NO_FIELD` when unset).
     pub field: Numbers<FieldCode>,
     /// Interned spelling symbol per element (`NO_SYMBOL` for plain nodes).
     pub text: Numbers<Symbol>,

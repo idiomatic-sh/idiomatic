@@ -15,8 +15,7 @@ use ryo_relations::{
     cells::types::{FileId, NodeId},
     terms::types::UnknownName,
 };
-use ryo_table::{Count, NameText, Position};
-use ryo_tree::{FileTree, FileTreeWriter};
+use ryo_table::table::types::{Count, NameText, Position};
 
 /// Lifecycle contract for per-worker scratch buffers reused across file walks.
 ///
@@ -45,12 +44,12 @@ pub trait SyntaxServicePort {
     fn node(&self, file: FileId, at: Position) -> NodeId;
 
     /// Look up the grammar name for a tree element.
-    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> NameText<'static>;
+    fn kind(&self, table: &impl crate::TreeRead, at: Position) -> NameText<'static>;
 
     /// Borrow a token's exact bytes. Return an empty slice for non-tokens or unavailable spans.
     fn token_text<'a>(
         &self,
-        table: &FileTree<impl Instruments>,
+        table: &impl crate::TreeRead,
         source: ByteSlice<'a>,
         at: Position,
     ) -> ByteSlice<'a>;
@@ -62,12 +61,8 @@ pub trait SyntaxOutboundPort<I: Instruments>: Sized + Send + Sync + 'static {
     /// Private parser buffers kept across files by the owning worker.
     type Scratch: Default + 'static;
     /// The writer and scratch stay borrowed until this reader is dropped.
-    type Reader<'a, 'tree: 'a>: SyntaxReadServicePort
-        + From<(
-            &'a Self,
-            &'a mut FileTreeWriter<'tree, I>,
-            &'a mut Self::Scratch,
-        )>;
+    type Reader<'a, Tree: crate::TreeRead>: SyntaxReadServicePort
+        + From<(&'a Self, &'a mut Tree, &'a mut Self::Scratch)>;
 }
 
 /// Reads one file through a parser already bound to its output and workspace.
@@ -96,10 +91,10 @@ pub trait WalkFactoryServicePort: Send + Sync + 'static {
 /// for the lifetime of the borrowed output tree and downstream consumer.
 pub trait WalkProviderServicePort: Fillers + Sized {
     /// Bound operation. The tree storage can outlive the shorter visit that writes it.
-    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a>: WalkUseCase
+    type UseCase<'a, V: ParsedVisitServicePort<Self> + 'a>: WalkUseCase
         + From<(
             &'a Self,
-            &'a mut FileTreeWriter<'tree, Self::Instruments>,
+            &'a mut Self::Tree,
             &'a mut Self::Scratch,
             &'a mut V,
         )>;

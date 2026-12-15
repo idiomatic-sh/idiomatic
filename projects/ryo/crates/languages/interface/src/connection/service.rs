@@ -22,8 +22,7 @@ use ryo_relations::{
     row_writer::interface::Rows, terms::types::AbsenceCause,
 };
 use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
-use ryo_table::TableFill;
-use ryo_tree::FileTree;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 
 /// Unit service implementing `Connection` for language crates and macro expansions.
 #[derive(Clone, Copy, Debug, Default)]
@@ -162,7 +161,7 @@ macro_rules! file_source_answers {
             W: Fillers<Instruments=I>,
             I: Instruments,
         {
-            type Instruments = I;
+            type Tree=W::Tree;
             fn completeness(&self) -> FileCompleteness {
                 W::completeness(self.file)
             }
@@ -226,7 +225,7 @@ macro_rules! file_source_answers {
                 replies
             }
 
-            fn notes(&mut self, tree: &FileTree<I>, bytes: ByteSlice<'_>, out: &mut Bytes) {
+            fn notes(&mut self, tree: &W::Tree, bytes: ByteSlice<'_>, out: &mut Bytes) {
                 match W::notes() {
                     FileNotes::Absent => {}
                     FileNotes::FromFile(write) => write(self.file, out),
@@ -275,7 +274,7 @@ macro_rules! link {
                 where
                     I: $crate::Instruments,
                     R: $crate::LanguageRegistration<I>,
-                    W: $crate::WalkFactoryServicePort<Worker: $crate::walk::interface::WalkProviderServicePort<Instruments = I>>,
+                    W: $crate::WalkFactoryServicePort<Worker: $crate::walk::interface::WalkProviderServicePort<Instruments=I,Tree=R::Tree>>,
                     D: $crate::Dictionaries<Instruments = I>,
                     P: $crate::ProjectEngine + 'static,
                 {

@@ -1,7 +1,7 @@
 //! Shared value types owned by the language interface (`ByteSlice`, `Bytes`, `FilePath`,
 //! `SourcePath`, `ManifestName`, `ObservedEntries`, `FixedNames`, `CheckedNames`, etc.).
 
-use ryo_table::NameText;
+use ryo_table::table::types::NameText;
 use std::sync::Arc;
 
 /// Implements bidirectional `From` conversions for a single-field tuple wrapper.

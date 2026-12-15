@@ -3,8 +3,8 @@
 use super::types::{Lossless, ReadableText};
 use crate::author::concepts::element_reads::types::TableBuilder;
 use crate::author::types::ByteSlice;
-use ryo_table::{NameText, Offset};
-use ryo_tree::KindBits;
+use ryo_table::table::types::{NameText, Offset};
+use ryo_tree::tree_read::types::KindBits;
 
 /// Writes a lossless syntax tree from parser events and a caller-supplied gap tokenizer.
 pub trait Trees {

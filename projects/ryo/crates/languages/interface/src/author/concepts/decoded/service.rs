@@ -9,8 +9,8 @@ use super::types::{DecodedText, FloatBits, FloatBuffer};
 use crate::author::concepts::element_reads::types::{ElementPropertyKey, Elements};
 use crate::author::types::ByteSlice;
 use ryo_relations::cells::types::Flag;
-use ryo_table::{NameText, Position};
-use ryo_tree::PropertyId;
+use ryo_table::table::types::{NameText, Position};
+use ryo_tree::tree_read::types::PropertyId;
 use std::io::Write as _;
 
 /// Bit width of one digit in a prefixed binary, octal, or hexadecimal literal.

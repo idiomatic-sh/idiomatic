@@ -13,9 +13,11 @@ use ryo_symbols::intern::types::Dictionary;
 
 /// Request a connection that can be placed in the ordinary language registry.
 #[derive(Clone, Copy, Debug)]
-pub struct OrdinaryRegistration<S>(
+pub struct OrdinaryRegistration<S, Tree>(
     /// Symbol policy selected by the caller for each registered language.
     pub S,
+    /// Type selected by the owner of the file buffers.
+    pub core::marker::PhantomData<fn() -> Tree>,
 );
 
 impl<W, I, D, S> fmt::Debug for NumberedWalk<W, I, D, S>

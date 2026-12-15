@@ -37,6 +37,7 @@ use instrumentation::{
 const fn count_metric(name: CountName, value: CountAmount) -> [MeasurementCount; 1] {
     [MeasurementCount { name, value }]
 }
+use crate::TreeRead as _;
 use ryo_operators::TextCarriage;
 use ryo_relations::{
     CatalogService, DescriptionService,
@@ -46,8 +47,8 @@ use ryo_relations::{
     description::types::LanguageName,
     terms::types::{AbsenceCause, Symbol, UnknownName},
 };
-use ryo_table::Count;
-use ryo_tree::{FileTree, KindBits};
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::KindBits;
 
 impl<F, T> WalkFactoryServicePort for F
 where
@@ -78,7 +79,8 @@ where
     pub(super) project: P,
 }
 
-impl<I: Instruments, S> LanguageRegistration<I> for OrdinaryRegistration<S>
+impl<I: Instruments, S, Tree: crate::TreeRead> LanguageRegistration<I>
+    for OrdinaryRegistration<S, Tree>
 where
     S: SymbolTable + Clone + Send + Sync + 'static,
 {
@@ -88,12 +90,13 @@ where
         self.0.clone()
     }
 
-    type Registered = LanguageConnection<I>;
+    type Tree = Tree;
+    type Registered = LanguageConnection<Tree>;
     type Pending<'a, W, P, D>
         = RegistrationService<W, I, D, P, S>
     where
         Self: 'a,
-        W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+        W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I, Tree = Tree>>,
         D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
         P: ProjectEngine + 'static;
 }
@@ -106,7 +109,7 @@ where
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     P: ProjectEngine + 'static,
 {
-    type Registered = LanguageConnection<I>;
+    type Registered = LanguageConnection<<W::Worker as Fillers>::Tree>;
 
     fn register(self) -> Self::Registered {
         ConnectionBuilder::new(self.walk.instruments.clone()).connect(
@@ -191,7 +194,7 @@ where
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments,
 {
-    type Instruments = I;
+    type Tree = <W::Worker as Fillers>::Tree;
     fn capabilities(&self) -> Vec<OptionalCapability> {
         let mut promised: Vec<OptionalCapability> = CatalogService
             .all()
@@ -226,7 +229,7 @@ where
         self.walk.named_declarations()
     }
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-    fn open(&self) -> Box<dyn NumberedReader<Instruments = I> + '_> {
+    fn open(&self) -> Box<dyn NumberedReader<Tree = Self::Tree> + '_> {
         Box::new(self.open_typed())
     }
     fn projections(&self) -> &'static [Relation] {
@@ -265,13 +268,13 @@ where
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments,
 {
-    type Instruments = I;
+    type Tree = <W::Worker as Fillers>::Tree;
     fn visit(
         &mut self,
         visit: VisitRequest<'_>,
-        tree: &mut FileTree<I>,
+        tree: &mut Self::Tree,
         symbols: &mut Symbols,
-        consume: &mut impl NumberedConsumer<Instruments = I>,
+        consume: &mut impl NumberedConsumer<Tree = Self::Tree>,
     ) -> Result<(), WalkError> {
         let VisitRequest {
             request,
@@ -309,7 +312,7 @@ where
         instruments.leave(clear_start, &[]);
 
         let writer_start = instruments.enter(PointName::from(LanguagePoint::WalkWriter));
-        let mut writer = ryo_tree::tree_write::service::writer(tree, W::Worker::KIND_COUNT);
+        let writer = tree.writer(W::Worker::KIND_COUNT);
         instruments.leave(writer_start, &[]);
 
         let (outcome, elements, visits) = {
@@ -333,8 +336,7 @@ where
                     &self.tokens,
                     instruments,
                 );
-                crate::walk::factory::new(walk, &mut writer, &mut self.scratch, &mut lend)
-                    .walk(request)
+                crate::walk::factory::new(walk, writer, &mut self.scratch, &mut lend).walk(request)
             };
             (outcome, state.elements, state.visits)
         };
@@ -371,14 +373,14 @@ where
     }
 }
 
-impl<I: Instruments, C: FnMut(NumberedFile<'_, I>, &mut Symbols) + ?Sized> NumberedConsumer
-    for ClosureConsumer<'_, I, C>
+impl<Tree: crate::TreeRead, C: FnMut(NumberedFile<'_, Tree>, &mut Symbols) + ?Sized>
+    NumberedConsumer for ClosureConsumer<'_, Tree, C>
 {
-    type Instruments = I;
-    fn consume<'file, F>(&mut self, file: NumberedFile<'file, I, F>, symbols: &mut Symbols)
+    type Tree = Tree;
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, Tree, F>, symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = I> + ?Sized,
-        NumberedFile<'file, I, F>: Into<NumberedFile<'file, I>>,
+        F: FactSource<Tree = Tree> + ?Sized,
+        NumberedFile<'file, Tree, F>: Into<NumberedFile<'file, Tree>>,
     {
         (self.0)(file.into(), symbols);
     }
@@ -391,13 +393,13 @@ where
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments,
 {
-    type Instruments = I;
+    type Tree = <W::Worker as Fillers>::Tree;
     fn visit(
         &mut self,
         visit: VisitRequest<'_>,
-        tree: &mut FileTree<I>,
+        tree: &mut Self::Tree,
         symbols: &mut Symbols,
-        consume: &mut dyn FnMut(NumberedFile<'_, I>, &mut Symbols),
+        consume: &mut dyn FnMut(NumberedFile<'_, Self::Tree>, &mut Symbols),
     ) -> Result<(), WalkError> {
         let mut adapter = ClosureConsumer(consume, core::marker::PhantomData);
         TypedReader::visit(self, visit, tree, symbols, &mut adapter)

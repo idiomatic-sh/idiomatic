@@ -12,8 +12,11 @@ use crate::connection::interface::{FactSource as _, Fillers};
 use crate::connection::types::{NoteRequest, WordRequest};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_operators::TextCarriage;
-use ryo_table::{Count, NameText, Position};
-use ryo_tree::{ElementForm, FileTree, TokenText, TreeRead as _, TreeText as _};
+use ryo_table::table::types::{Count, NameText, Position};
+use ryo_tree::tree_read::{
+    interface::TreeReadServicePort as _,
+    types::{ElementForm, TokenText},
+};
 
 /// Bridge a provider's parsed model to a numbered file.
 pub(super) struct NumberedVisitService<'a, 'buffers, W, I, C, T> {
@@ -34,7 +37,7 @@ pub(super) struct NumberedVisitService<'a, 'buffers, W, I, C, T> {
 impl<'a, 'buffers, W, I, C, T> NumberedVisitService<'a, 'buffers, W, I, C, T>
 where
     W: Fillers<Instruments = I>,
-    C: NumberedConsumer<Instruments = I>,
+    C: NumberedConsumer<Tree = W::Tree>,
     I: Instruments,
 {
     /// Bind the borrowed worker state for one file.
@@ -61,10 +64,10 @@ impl<W, I, C, T: TokenWordsServicePort> ParsedVisitServicePort<W>
     for NumberedVisitService<'_, '_, W, I, C, T>
 where
     W: Fillers<Instruments = I>,
-    C: NumberedConsumer<Instruments = I>,
+    C: NumberedConsumer<Tree = W::Tree>,
     I: Instruments,
 {
-    fn visit<'file>(&mut self, file: ParsedFile<'file, I, &mut W::File<'file>>)
+    fn visit<'file>(&mut self, file: ParsedFile<'file, W::Tree, &mut W::File<'file>>)
     where
         W: 'file,
     {
@@ -139,7 +142,7 @@ where
 
 /// Borrows the decoded or as-written spelling of a text-bearing leaf.
 fn token_spelling<'a>(
-    tree: &'a FileTree<impl Instruments>,
+    tree: &'a impl crate::TreeRead,
     source: ByteSlice<'a>,
     at: Position,
     carriage: TextCarriage,

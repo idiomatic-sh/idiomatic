@@ -16,13 +16,13 @@ use ryo_relations::{
     catalog::types::{Expansions, OptionalCapability, Relation},
     terms::types::UnknownName,
 };
-use ryo_table::Count;
-use ryo_tree::{FileTree, KindBits};
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::KindBits;
 
 /// Erased per-worker reader opened from `WalkEngine::open`.
 pub trait NumberedReader {
-    /// Instruments selected for the worker’s tree and dictionary layers.
-    type Instruments: instrumentation::Instruments;
+    /// File storage selected for this worker.
+    type Tree: crate::TreeRead;
     /// Walks one file into `tree` and passes the numbered file to `consume`.
     ///
     /// # Errors
@@ -32,17 +32,17 @@ pub trait NumberedReader {
     fn visit(
         &mut self,
         visit: VisitRequest<'_>,
-        tree: &mut FileTree<Self::Instruments>,
+        tree: &mut Self::Tree,
         symbols: &mut Symbols,
         // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
-        consume: &mut dyn FnMut(NumberedFile<'_, Self::Instruments>, &mut Symbols),
+        consume: &mut dyn FnMut(NumberedFile<'_, Self::Tree>, &mut Symbols),
     ) -> Result<(), WalkError>;
 }
 
 /// Erased per-file walk engine stored inside `LanguageConnection`.
 pub trait WalkEngine: Send + Sync {
-    /// Instruments selected for the worker’s tree and dictionary layers.
-    type Instruments: instrumentation::Instruments;
+    /// File storage selected for this worker.
+    type Tree: crate::TreeRead;
     /// Optional capabilities promised by the language merged with catalog tree capabilities.
     fn capabilities(&self) -> Vec<OptionalCapability>;
 
@@ -63,7 +63,7 @@ pub trait WalkEngine: Send + Sync {
 
     /// Opens one per-worker reader over this language's frozen fixed-name base.
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-    fn open(&self) -> Box<dyn NumberedReader<Instruments = Self::Instruments> + '_>;
+    fn open(&self) -> Box<dyn NumberedReader<Tree = Self::Tree> + '_>;
 
     /// Native tree relations projected directly from the file tree.
     fn projections(&self) -> &'static [Relation];

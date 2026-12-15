@@ -5,26 +5,25 @@ use crate::author::concepts::symbol_table::types::Symbols;
 use crate::connection::errors::WalkError;
 use crate::connection::interface::FactSource;
 use crate::connection::types::VisitRequest;
-use ryo_tree::FileTree;
 
 /// Typed consumer receiving a walked `NumberedFile` with a borrowed `FactSource`.
 pub trait NumberedConsumer {
-    /// Instruments selected for the worker’s tree and dictionary layers.
-    type Instruments: instrumentation::Instruments;
+    /// File storage selected for this worker.
+    type Tree: crate::TreeRead;
     /// Consumes one walked file and its fact source without wrapping the borrowed source.
     fn consume<'file, F>(
         &mut self,
-        file: NumberedFile<'file, Self::Instruments, F>,
+        file: NumberedFile<'file, Self::Tree, F>,
         symbols: &mut Symbols,
     ) where
-        F: FactSource<Instruments = Self::Instruments> + ?Sized,
-        NumberedFile<'file, Self::Instruments, F>: Into<NumberedFile<'file, Self::Instruments>>;
+        F: FactSource<Tree = Self::Tree> + ?Sized,
+        NumberedFile<'file, Self::Tree, F>: Into<NumberedFile<'file, Self::Tree>>;
 }
 
 /// Un-erased worker reader opened from `NumberedWalk::open_typed`.
 pub trait TypedReader {
-    /// Instruments selected for the worker’s tree and dictionary layers.
-    type Instruments: instrumentation::Instruments;
+    /// File storage selected for this worker.
+    type Tree: crate::TreeRead;
     /// Walks one file into `tree` and passes the numbered file to `consume`.
     ///
     /// # Errors
@@ -34,8 +33,8 @@ pub trait TypedReader {
     fn visit(
         &mut self,
         visit: VisitRequest<'_>,
-        tree: &mut FileTree<Self::Instruments>,
+        tree: &mut Self::Tree,
         symbols: &mut Symbols,
-        consume: &mut impl NumberedConsumer<Instruments = Self::Instruments>,
+        consume: &mut impl NumberedConsumer<Tree = Self::Tree>,
     ) -> Result<(), WalkError>;
 }

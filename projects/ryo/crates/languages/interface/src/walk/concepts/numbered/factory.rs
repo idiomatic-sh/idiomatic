@@ -10,17 +10,18 @@ use crate::{
 };
 
 /// Bind the checked engines. The ordinary registrar needs its concrete pending type for From.
-pub(crate) fn new<I, W, P, D, S>(
+pub(crate) fn new<I, W, P, D, S, Tree>(
     name: LanguageName,
     build: LanguageBuild,
     walk: NumberedWalk<W, I, D, S>,
     project: P,
-) -> impl RegistrationServicePort<Registered = LanguageConnection<I>>
-+ for<'a> Into<<OrdinaryRegistration<S> as LanguageRegistration<I>>::Pending<'a, W, P, D>>
+) -> impl RegistrationServicePort<Registered = LanguageConnection<Tree>>
++ for<'a> Into<<OrdinaryRegistration<S, Tree> as LanguageRegistration<I>>::Pending<'a, W, P, D>>
 where
     I: Instruments,
+    Tree: crate::TreeRead,
     S: SymbolTable + Clone + Send + Sync + 'static,
-    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I, Tree = Tree>>,
     D: Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
 {
@@ -32,9 +33,9 @@ where
     }
 }
 
-impl<W, I, D, P, S>
+impl<W, I, D, P, S, Tree>
     From<(
-        &mut OrdinaryRegistration<S>,
+        &mut OrdinaryRegistration<S, Tree>,
         LanguageName,
         LanguageBuild,
         NumberedWalk<W, I, D, S>,
@@ -42,14 +43,15 @@ impl<W, I, D, P, S>
     )> for RegistrationService<W, I, D, P, S>
 where
     I: Instruments,
+    Tree: crate::TreeRead,
     S: SymbolTable + Clone + Send + Sync + 'static,
     D: Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
-    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I, Tree = Tree>>,
 {
     fn from(
         (_, name, build, walk, project): (
-            &mut OrdinaryRegistration<S>,
+            &mut OrdinaryRegistration<S, Tree>,
             LanguageName,
             LanguageBuild,
             NumberedWalk<W, I, D, S>,

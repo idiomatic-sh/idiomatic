@@ -6,7 +6,7 @@ use crate::author::concepts::symbol_table::service::{bytes_of, hash_of, insert_n
 use crate::author::concepts::symbol_table::types::{SymbolStorage, Symbols, SymbolsEngine};
 use crate::author::types::{ByteSlice, Bytes};
 use ryo_relations::{cells::types::NamePlace, terms::types::Symbol};
-use ryo_table::{ByteSpan, Count, NameText, Offset};
+use ryo_table::table::types::{ByteSpan, Count, NameText, Offset};
 
 impl NameStart {
     /// Wraps a derived buffer length as a `NameStart`.

@@ -8,7 +8,7 @@ use instrumentation::Instruments;
 pub fn new<'a, 'f, W, I>(
     worker: &'a W,
     file: &'a mut W::File<'f>,
-) -> impl FactSource<Instruments = I> + 'a
+) -> impl FactSource<Tree = W::Tree> + 'a
 where
     W: Fillers<Instruments = I>,
     I: Instruments,

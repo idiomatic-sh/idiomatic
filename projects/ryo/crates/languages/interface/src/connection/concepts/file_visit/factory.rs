@@ -21,7 +21,7 @@ pub(crate) fn new<'a, 'buffers, W, I, C>(
 where
     'buffers: 'a,
     W: Fillers<Instruments = I>,
-    C: NumberedConsumer<Instruments = I>,
+    C: NumberedConsumer<Tree = W::Tree>,
     I: Instruments,
 {
     NumberedVisitService::new(provider, fields, state, consume, tokens, instruments)
