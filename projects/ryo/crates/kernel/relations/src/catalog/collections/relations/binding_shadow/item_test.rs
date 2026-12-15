@@ -16,7 +16,7 @@ fn distinct_identities_and_state_preserve_their_columns() {
         CellWord::from(13_u64),
         CellWord::from(15_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(BindingShadowRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(BindingShadowRow {
         binding: NodeId::from(3_u64),
         previous: NodeId::from(5_u64),
         scope: NodeId::from(7_u64),

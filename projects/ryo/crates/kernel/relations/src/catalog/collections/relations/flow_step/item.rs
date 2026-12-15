@@ -20,6 +20,7 @@ macro_rules! flow_step {
         ///
         /// ```
         /// use ryo_relations::{
+        ///     cells::interface::RelationsItem,
         ///     catalog::schema::FlowStep,
         ///     factory, catalog::interface::CatalogServicePort,
         ///     catalog::types::{OptionalCapability, RelationPromise},
@@ -28,7 +29,7 @@ macro_rules! flow_step {
         ///
         /// let catalog = factory::new(instrumentation::Off);
         /// let description = catalog.description();
-        /// assert_eq!(description.promise_of(catalog.typed_relation::<FlowStep>()), RelationPromise::Optional(OptionalCapability::FlowStep));
+        /// assert_eq!(description.promise_of(FlowStep::RELATION), RelationPromise::Optional(OptionalCapability::FlowStep));
         /// ```
         ///
         /// ```
@@ -44,6 +45,7 @@ macro_rules! flow_step {
         ///
         /// ```
         /// use ryo_relations::{
+        ///     cells::interface::RelationsItem,
         ///     catalog::schema::FlowStepColumn,
         ///     factory,
         ///     catalog::interface::CatalogServicePort,

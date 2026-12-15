@@ -1,11 +1,11 @@
 //! Relation descriptions and promises.
 use super::interface::DescriptionServicePort;
 use super::types::{ColumnDescription, DescriptionPoint};
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::{
     CatalogField, Class, Column, Folder, OptionalCapability, Provenance, Relation, RelationNotes,
     RelationPromise,
 };
+use crate::cells::interface::RelationsItem as _;
 use crate::description::types::HostRelationName;
 use crate::terms::types::{Vocabulary, WordBlock};
 use core::fmt::{Display, Formatter, Result as FmtResult};

@@ -6,14 +6,15 @@ Ryo’s relation catalog defines the columns, encodings and scope of built-in fa
 
 ```rust
 use ryo_relations::{
-    catalog::interface::{CatalogServicePort},
+    catalog::interface::CatalogServicePort,
     catalog::{schema::Function, types::{Relation, RowScope}},
+    cells::interface::RelationsItem,
     terms::interface::TermsServicePort,
     terms::types::WordBlock,
 };
 
 let catalog = ryo_relations::factory::new(instrumentation::Off);
-assert_eq!(catalog.scope_of(catalog.typed_relation::<Function>()), RowScope::File);
+assert_eq!(catalog.scope_of(Function::RELATION), RowScope::File);
 assert_eq!(
     catalog.scope_of(Relation::PackageDependency),
     RowScope::Project

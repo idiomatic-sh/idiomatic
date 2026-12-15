@@ -23,7 +23,7 @@ fn raw_segment_preserves_identity_and_outcome() {
         CellWord::from(13_u64),
         CellWord::from((0xe_u64 << 32_u32) | 0xf),
     ];
-    let actual = crate::cases::encode::<Declaration>(RawFormatSegmentRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(RawFormatSegmentRow {
         id: NodeId::from(1_u64),
         segment: NodeId::from(2_u64),
         segment_ordinal: Integer::from(3_i64),

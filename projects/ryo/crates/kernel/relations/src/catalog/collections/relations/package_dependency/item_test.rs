@@ -52,18 +52,21 @@ fn a_row_is_16_numbers_in_column_order() {
         CellWord::from(41_u64),
         CellWord::from(43_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }
 
 #[test]
 fn required_dependency_changes_only_the_optional_flag() {
-    let mut expected = crate::cases::encode::<Declaration>(row());
+    let mut expected = crate::cells::service_test::encode::<Declaration>(row());
     assert_eq!(expected[6], CellWord::from(1_u64));
     expected[6] = CellWord::from(0_u64);
     let required = PackageDependencyRow {
         optional: Optionality::Required,
         ..row()
     };
-    crate::cases::words(&crate::cases::encode::<Declaration>(required), &expected);
+    crate::cases::words(
+        &crate::cells::service_test::encode::<Declaration>(required),
+        &expected,
+    );
 }

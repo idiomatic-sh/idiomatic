@@ -21,7 +21,34 @@ rules = [
 
 [given]
 at = "catalog"
-files.'catalog/interface.rs' = 'use crate::catalog::interface::RelationsItem; pub(crate) trait RelationDeclaration { type Item: ErasedColumns; } pub(crate) trait ErasedColumns: RelationsItem { const ID: Relation; }'
+files.'catalog/interface.rs' = '''
+//! Private column operations used by the catalog.
+use crate::catalog::types::{CatalogMembership, Relation};
+use crate::cells::interface::RelationsItem;
+use core::num::NonZeroU32;
+
+/// Bind the catalog identity to the marker that owns the columns and row encoding.
+pub(crate) trait RelationDeclaration
+where
+    CatalogMembership: From<[Self::Item; 0]>,
+{
+    /// The registered relation accepted by this declaration.
+    type Item: ErasedColumns + RelationsItem;
+    /// Catalog identity in declaration order.
+    const ID: Relation = <Self::Item as ErasedColumns>::ID;
+}
+
+/// The catalog borrows these erased identities without allocating a column vector.
+pub(crate) trait ErasedColumns: Sized
+where
+    CatalogMembership: From<[Self; 0]>,
+{
+    /// Relation to which the erased columns belong.
+    const ID: Relation;
+    /// One-based position of the column whose values are unique under the declared form.
+    const UNIQUE_ORDINAL: Option<NonZeroU32>;
+}
+'''
 files.'catalog/call.rs' = 'pub(crate) mod constants; mod item; #[cfg(test)] mod item_test;'
 files.'catalog/call/constants.rs' = 'pub(crate) const NAME: &str = "call";'
 files.'catalog/call/item.rs' = '''
@@ -35,7 +62,7 @@ macro_rules! call {
     ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item Call, row { CallRow }, column { CallColumn }, expected { CallExpectedRow }, class Code, scope File, notes Unneeded, form Filled(Many(Id)), size PerElement, keys [], columns { id Id: NodeId => Node; } } };
 }
 '''
-files.'catalog/call/item_test.rs' = 'use super::item::Declaration; #[test] fn row_order() { let actual = crate::cases::encode::<Declaration>(row()); crate::cases::words(&actual, &[1, 2]); }'
+files.'catalog/call/item_test.rs' = 'use super::item::Declaration; #[test] fn row_order() { let actual = crate::cells::service_test::encode::<Declaration>(row()); crate::cases::words(&actual, &[1, 2]); }'
 
 [[scenarios]]
 id = "one-entry"
@@ -101,7 +128,7 @@ given.files.'catalog/parcel/constants.rs' = '''
 
 use super::item::Declaration;
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem;
+use crate::cells::interface::RelationsItem;
 use crate::catalog::types::{NameRef, Relation};
 
 /// Identity paired with this spelling in the catalog.
@@ -171,7 +198,7 @@ use crate::catalog::schema::ParcelRow;
 fn encodes_row_in_column_order() {
     let row: ParcelRow = compile_error!("TM: construct a representative parcel row");
     let expected = [compile_error!("TM: state the independent expected parcel cells")];
-    let actual = crate::cases::encode::<Declaration>(row);
+    let actual = crate::cells::service_test::encode::<Declaration>(row);
     crate::cases::words(&actual, &expected);
 }
 '''

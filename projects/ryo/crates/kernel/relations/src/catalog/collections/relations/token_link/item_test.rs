@@ -14,7 +14,7 @@ fn token_edges_preserve_ids_and_source_token_span() {
         CellWord::from(7_u64),
         CellWord::from(47_244_640_269_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(TokenLinkRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(TokenLinkRow {
         source: NodeId::from(3_u64),
         target: NodeId::from(9_u64),
         link_kind: Symbol::from(17_u32),

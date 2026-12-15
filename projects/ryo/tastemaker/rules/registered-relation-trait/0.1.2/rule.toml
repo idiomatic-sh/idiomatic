@@ -2,14 +2,14 @@ description = "The sealed relation trait and the service that generates implemen
 why = "The local relation types define the data. A single form generator implements the closed interface for all items, so none of the individual declarations needs to import the behavior. The catalog membership test and compiler check every expansion."
 query = '''
 let files = select path as file from "filesystem.file";
-let local = select file from files where glob_any(file, "**/catalog/interface.rs");
+let local = select file from files where glob_any(file, "**/cells/interface.rs");
 let private = select file from files where glob_any(file, "**/catalog/collections/relations/interface.rs");
 let service = select file from files where glob_any(file, "**/form/service.rs");
 let definitions = select id,file from "defines" where kind = "trait" and name = "RelationsItem";
 let traits = select d.file as file from definitions as d join "visibility" as v on d.id=v.declaration where v.text="pub";
 let duplicate = select p.file as file from private as p join definitions as d on p.file=d.file;
 let missing-local = antijoin(left=local,right=traits,left-on=["file"],right-on=["file"]);
-let imports = select file from "static-import" where target = "crate::catalog::interface::RelationsItem";
+let imports = select file from "static-import" where target = "crate::cells::interface::RelationsItem";
 let consumer = select l.file as file from service as l join imports as r on l.file=r.file;
 let nodes = select id,file,kind from "syntax-tree" where text = "";
 let tokens = select id,text from "syntax-tree" where text != "";
@@ -46,16 +46,16 @@ emit errors subject "file" key("file");
 [diagnostic]
 primary = "file"
 message = "the closed catalog and generated form implementation must share the local RelationsItem contract"
-help = "Declare RelationsItem in the public catalog interface, import that trait in the form service, implement it in the declared row expansion, and apply the implementation to every entry with each_relation!(implement_rows)."
+help = "Declare RelationsItem in the public encoder interface, import that trait in the form service, implement it in the declared row expansion, and apply the implementation to every entry with each_relation!(implement_rows)."
 [given]
 include = ["src/**"]
-files.'src/catalog/interface.rs' = 'pub trait RelationsItem {}'
+files.'src/cells/interface.rs' = 'pub trait RelationsItem {}'
 
 [[scenarios]]
 id = "local-generated-owner"
 scenario = "The closed catalog implements its declared interface for every member."
 given.files.'src/form/service.rs' = """
-use crate::catalog::interface::RelationsItem;
+use crate::cells::interface::RelationsItem;
 macro_rules! row { ($m:ident) => { impl RelationsItem for $m {} } }
 macro_rules! implement_rows { ($m:ident) => { row!($m); } }
 each_relation!(implement_rows);
@@ -75,7 +75,7 @@ then.findings = [{ path = "src/form/service.rs" }]
 id = "unregistered-implementation"
 scenario = "A matching implementation macro cannot supply rows unless the catalog actually invokes it."
 given.files.'src/form/service.rs' = """
-use crate::catalog::interface::RelationsItem;
+use crate::cells::interface::RelationsItem;
 macro_rules! row { ($m:ident) => { impl RelationsItem for $m {} } }
 """
 then.findings = [{ path = "src/form/service.rs" }]
@@ -84,7 +84,7 @@ then.findings = [{ path = "src/form/service.rs" }]
 id = "disconnected-generator"
 scenario = "A real implementation hidden in an unused macro cannot satisfy the live enumeration."
 given.files.'src/form/service.rs' = """
-use crate::catalog::interface::RelationsItem;
+use crate::cells::interface::RelationsItem;
 macro_rules! row { ($m:ident) => { impl RelationsItem for $m {} } }
 macro_rules! implement_rows { ($m:ident) => {} }
 each_relation!(implement_rows);
@@ -95,8 +95,8 @@ then.findings = [{ path = "src/form/service.rs" }]
 [[scenarios]]
 id = "private-owner"
 scenario = "Only the immediate catalog interface publishes the admitted trait."
-given.files.'src/catalog/interface.rs' = 'pub(crate) trait RelationsItem {}'
-then.findings = [{ path = "src/catalog/interface.rs" }]
+given.files.'src/cells/interface.rs' = 'pub(crate) trait RelationsItem {}'
+then.findings = [{ path = "src/cells/interface.rs" }]
 
 [[scenarios]]
 id = "parallel-owner"

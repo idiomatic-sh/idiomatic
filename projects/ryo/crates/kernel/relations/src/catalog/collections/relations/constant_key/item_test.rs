@@ -7,7 +7,7 @@ use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 #[test]
 fn constant_keys_retain_occurrence_and_representative_identities() {
     let expected = [2, 5, 3, (11_u64 << 32_u32) | 0x0011].map(CellWord::from);
-    let actual = crate::cases::encode::<Declaration>(ConstantKeyRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(ConstantKeyRow {
         id: NodeId::from(2_u64),
         key: NodeId::from(5_u64),
         file: FileId::from(3_u32),

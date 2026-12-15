@@ -18,7 +18,7 @@ fn format_field_retains_its_conversion_and_consumption_modes() {
         CellWord::from(8_u64),
         CellWord::from((0x9_u64 << 32_u32) | 0x9),
     ];
-    let actual = crate::cases::encode::<Declaration>(FormatFieldRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(FormatFieldRow {
         id: NodeId::from(1_u64),
         ordinal: Integer::from(2_i64),
         argument_kind: Symbol::from(3_u32),

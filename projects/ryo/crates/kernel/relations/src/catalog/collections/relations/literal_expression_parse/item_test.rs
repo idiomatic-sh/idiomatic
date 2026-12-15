@@ -15,7 +15,7 @@ fn literal_parse_row_layout() {
         CellWord::from(11_u64),
         CellWord::from(73_014_444_051_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(LiteralExpressionParseRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(LiteralExpressionParseRow {
         id: NodeId::from(3_u64),
         dialect: Symbol::from(5_u32),
         outcome: Symbol::from(7_u32),

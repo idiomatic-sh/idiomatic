@@ -16,7 +16,7 @@ fn distinct_identities_and_depths_preserve_their_columns() {
         CellWord::from(13_u64),
         CellWord::from(64_424_509_457_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(LookupScopeRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(LookupScopeRow {
         reference: NodeId::from(3_u64),
         name: Symbol::from(5_u32),
         scope: NodeId::from(7_u64),

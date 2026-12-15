@@ -1,6 +1,6 @@
 //! Streaming inputs and outputs of the typed relation projector.
-use crate::catalog::interface::RelationsItem;
 use crate::catalog::types::Relation;
+use crate::cells::interface::RelationsItem;
 use crate::row_writer::types::{Missing, PartialReport, ReportScope, ReportText};
 
 /// Preserve each relation's exact input and output widths, including mixed batches.

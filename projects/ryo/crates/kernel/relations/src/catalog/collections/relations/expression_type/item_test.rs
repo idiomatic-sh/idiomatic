@@ -14,7 +14,7 @@ fn expression_type_row_retains_resolution_and_type() {
         CellWord::from(7_u64),
         CellWord::from(47_244_640_269_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(ExpressionTypeRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(ExpressionTypeRow {
         id: NodeId::from(3_u64),
         resolution: Symbol::from(17_u32),
         type_: Symbol::from(23_u32),

@@ -2,10 +2,7 @@
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_relations::catalog::interface::CatalogServicePort;
-use ryo_relations::catalog::{
-    schema::Function,
-    types::{Column, Relation, RelationLookup, SourceLookup},
-};
+use ryo_relations::catalog::types::{Column, Relation, RelationLookup, SourceLookup};
 use ryo_relations::description::types::HostKind;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
@@ -289,20 +286,6 @@ pub(crate) fn catalog_column_named(bencher: Bencher<'_, '_>, size: u32) {
 pub(crate) fn catalog_host_cell_kind(bencher: Bencher<'_, '_>, size: u32) {
     let catalog_reader = ryo_relations::factory::new(Off);
     let inputs = [HostKind::File, HostKind::Number, HostKind::Text];
-    // Verify the query-facing view against each hosted kind before timing the catalog.
-    let reader = ryo_relations::factory::new(Off);
-    assert_eq!(
-        reader.typed_relation::<Function>(),
-        Relation::Function,
-        "typed function mapped to a different relation"
-    );
-    for kind in inputs {
-        assert_eq!(
-            reader.host_kind(kind),
-            catalog_reader.host_cell_kind(kind),
-            "hosted kind changed in the query projection"
-        );
-    }
     let workload = scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {

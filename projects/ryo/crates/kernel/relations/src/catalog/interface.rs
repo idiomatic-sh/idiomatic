@@ -1,9 +1,8 @@
 //! The catalog contract.
 use super::types::{CatalogField, SourceLookup};
 use crate::catalog::types::{
-    CatalogMembership, Class, Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, NameRef,
-    NodeExtent, Relation, RelationLookup, RelationNotes, RowScope, TreeColumn, TreeCoverage,
-    TreeReading,
+    Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, NameRef, NodeExtent, Relation,
+    RelationLookup, RowScope, TreeCoverage, TreeReading,
 };
 use crate::cells::interface::CellsServicePort;
 use crate::description::interface::DescriptionServicePort;
@@ -11,8 +10,7 @@ use crate::description::types::HostKind;
 use crate::form::interface::FormServicePort;
 use crate::row_writer::interface::RowWriterServicePort;
 use crate::terms::interface::TermsServicePort;
-use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellKind, CellWord, Count};
+use ryo_table::table::types::{CellKind, Count};
 
 /// Read declared schemas and select the worker's vocabulary and description services.
 pub trait CatalogServicePort {
@@ -28,11 +26,6 @@ pub trait CatalogServicePort {
     fn name(&self, relation: Relation) -> NameRef<'static>;
     /// The relation `text` names, or `NotARelation` when no relation has that name.
     fn relation_named(&self, text: NameRef<'_>) -> RelationLookup;
-    /// Resolve a typed declaration without comparing its spelling.
-    fn typed_relation<R>(&self) -> Relation
-    where
-        R: RelationsItem,
-        CatalogMembership: From<[R; 0]>;
     /// The relation a column belongs to.
     fn relation_of(&self, column: Column) -> Relation;
     /// The relation's number, its index in `all()`.
@@ -157,44 +150,8 @@ pub trait CatalogServicePort {
     fn declared_fields(&self, relation: Relation) -> &'static [Column];
     /// Resolve a column's spelling and storage kind.
     fn field(&self, column: Column) -> CatalogField;
-    /// Map the public representation of a hosted cell to its storage kind.
-    fn host_kind(&self, kind: HostKind) -> CellKind;
     /// Describe the schema of a resolved source.
     fn description(&self) -> impl DescriptionServicePort + Send + Sync + use<Self>;
     /// Project closed vocabulary blocks for typed columns.
     fn terms(&self) -> impl TermsServicePort + Send + Sync + use<Self>;
-}
-
-/// One relation's declaration, sealed to this crate's items. Languages write rows through
-/// a generic item so the compiler can specialize each writer.
-pub trait RelationsItem: Sized + 'static
-where
-    CatalogMembership: From<[Self; 0]>,
-{
-    /// The relation's row struct, one pub field per column.
-    type Row: Into<Self::Words>;
-    /// The relation's column enum, one unit variant per column.
-    type Column: Copy + Into<ColumnNumber> + Into<CellKind>;
-    /// A row's cells as table words (`[CellWord; N]` on the stack).
-    type Words: AsRef<[CellWord]>;
-    /// The relation's class.
-    const CLASS: Class;
-    /// Per file or per project.
-    const SCOPE: RowScope;
-    /// Whether filling needs the reader's notes.
-    const NOTES: RelationNotes;
-    /// How rows come about; carries the extent or the size.
-    const FORM: FactForm;
-    /// Columns in the order encoded by this relation.
-    const TYPED_COLUMNS: &'static [Self::Column];
-    /// The same column order as the typed item, tagged with the relation.
-    const COLUMNS: &'static [Column];
-    /// The columns a fill by key is promised on (not uniqueness).
-    const KEYS: &'static [Column];
-    /// Which columns map to which tree node column, for node tables.
-    const NODE_COLUMNS: &'static [TreeColumn<Self::Column>];
-    /// Stable identity of this relation in the catalog.
-    const RELATION: Relation;
-    /// The cell kinds in column order.
-    const KINDS: &'static [CellKind];
 }

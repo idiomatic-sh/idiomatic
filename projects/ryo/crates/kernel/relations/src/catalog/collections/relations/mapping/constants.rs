@@ -2,11 +2,11 @@
 use super::item::Declaration;
 use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::constants;
-use crate::catalog::interface::RelationsItem;
 use crate::catalog::{
     schema::MappingColumn,
     types::{NameRef, Relation},
 };
+use crate::cells::interface::RelationsItem;
 
 /// Identity paired with this spelling in the catalog.
 pub(crate) const ID: Relation = Declaration::ID;

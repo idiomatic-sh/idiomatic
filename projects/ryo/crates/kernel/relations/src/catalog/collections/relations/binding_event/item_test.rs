@@ -18,7 +18,7 @@ fn distinct_identities_and_state_preserve_their_columns() {
         CellWord::from(47_244_640_269_u64),
         CellWord::from(17_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(BindingEventRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(BindingEventRow {
         occurrence: NodeId::from(3_u64),
         name: Symbol::from(5_u32),
         scope: NodeId::from(7_u64),

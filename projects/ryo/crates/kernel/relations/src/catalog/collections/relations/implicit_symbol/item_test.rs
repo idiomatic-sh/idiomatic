@@ -15,7 +15,7 @@ fn catalog_name_version_and_file_occupy_distinct_cells() {
         CellWord::from(11_u64),
         CellWord::from(17_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(ImplicitSymbolRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(ImplicitSymbolRow {
         name: Symbol::from(5_u32),
         kind: Symbol::from(7_u32),
         scope: NodeId::from(13_u64),

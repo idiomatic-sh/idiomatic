@@ -10,7 +10,7 @@ use crate::catalog::schema::{{ entry | pascal }}Row;
 fn encodes_row_in_column_order() {
     let row: {{ entry | pascal }}Row = compile_error!("TM: construct a representative {{ entry }} row");
     let expected = [compile_error!("TM: state the independent expected {{ entry }} cells")];
-    let actual = crate::cases::encode::<Declaration>(row);
+    let actual = crate::cells::service_test::encode::<Declaration>(row);
     crate::cases::words(&actual, &expected);
 }
 {% endif %}
@@ -28,7 +28,7 @@ id = "present"
 scenario = "The catalog member supplies this role."
 given.files.'call/item_test.rs' = '''
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration; #[test] fn row_order() { let actual = crate::cases::encode::<Declaration>(row()); crate::cases::words(&actual, &[1, 2]); }
+use crate::catalog::collections::relations::interface::RelationDeclaration; #[test] fn row_order() { let actual = crate::cells::service_test::encode::<Declaration>(row()); crate::cases::words(&actual, &[1, 2]); }
 '''
 
 [[scenarios]]

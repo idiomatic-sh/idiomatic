@@ -15,7 +15,7 @@ fn a_fragment_keeps_its_owner_text_file_and_span() {
         CellWord::from(11_u64),
         CellWord::from(55_834_574_861_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(InterpolatedStringLiteralRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(InterpolatedStringLiteralRow {
         id: NodeId::from(3_u64),
         owner: NodeId::from(5_u64),
         value: Symbol::from(7_u32),

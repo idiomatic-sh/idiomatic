@@ -21,7 +21,7 @@ fn row_codec_preserves_field_ancestry_and_origin() {
         CellWord::from(10_u64),
         CellWord::from(38_654_705_674_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(FormatSpecificationRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(FormatSpecificationRow {
         id: NodeId::from(1_u64),
         ordinal: Integer::from(2_i64),
         parent_ordinal: Integer::from(-1_i64),

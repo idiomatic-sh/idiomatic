@@ -18,7 +18,7 @@ fn coordinates_have_distinct_columns() {
         CellWord::from(2_u64),
         CellWord::from(4_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(SourceLocationRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(SourceLocationRow {
         id: NodeId::from(3_u64),
         file: FileId::from(5_u32),
         span: ByteSpan {

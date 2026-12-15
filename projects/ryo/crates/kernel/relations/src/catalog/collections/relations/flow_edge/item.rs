@@ -20,6 +20,7 @@ macro_rules! flow_edge {
         ///
         /// ```
         /// use ryo_relations::{
+        ///     cells::interface::RelationsItem,
         ///     catalog::schema::FlowEdge,
         ///     factory, catalog::interface::CatalogServicePort,
         ///     catalog::types::{OptionalCapability, RelationPromise},
@@ -28,7 +29,7 @@ macro_rules! flow_edge {
         ///
         /// let catalog = factory::new(instrumentation::Off);
         /// let description = catalog.description();
-        /// assert_eq!(description.promise_of(catalog.typed_relation::<FlowEdge>()), RelationPromise::Optional(OptionalCapability::FlowEdge));
+        /// assert_eq!(description.promise_of(FlowEdge::RELATION), RelationPromise::Optional(OptionalCapability::FlowEdge));
         /// ```
         ///
         /// ```
@@ -44,6 +45,7 @@ macro_rules! flow_edge {
         ///
         /// ```
         /// use ryo_relations::{
+        ///     cells::interface::RelationsItem,
         ///     catalog::schema::FlowEdgeColumn,
         ///     factory,
         ///     catalog::interface::CatalogServicePort,

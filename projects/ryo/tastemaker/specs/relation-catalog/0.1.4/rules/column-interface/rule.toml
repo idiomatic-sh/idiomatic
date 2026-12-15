@@ -3,7 +3,7 @@ why = "An entry's names cannot define traits, and the private interface must ref
 query = '''
 let paths = select path as file from "filesystem.file" where glob_any(path,"{interface.rs,**/interface.rs}");
 let traits = select file,name from "defines" where kind="trait";
-let shared = select file from "static-import" where target="crate::catalog::interface::RelationsItem";
+let shared = select file from "static-import" where target="crate::cells::interface::RelationsItem";
 let markers = select file from traits where name="RelationDeclaration";
 let columns = select file from traits where name="ErasedColumns";
 let linked = select l.file as file from shared as l join markers as r on l.file=r.file;
@@ -16,11 +16,11 @@ emit bad subject file key(file);
 [diagnostic]
 primary = "file"
 message = "Only the private declaration and column contracts belong in this collection's interface."
-help = "Import crate::catalog::interface::RelationsItem, define RelationDeclaration and ErasedColumns in interface.rs and keep constants.rs free of traits."
+help = "Import crate::cells::interface::RelationsItem, define RelationDeclaration and ErasedColumns in interface.rs and keep constants.rs free of traits."
 
 [given]
 include = ["interface.rs", "*/constants.rs"]
-files.'interface.rs' = 'use crate::catalog::interface::RelationsItem; pub(crate) trait RelationDeclaration { type Item: ErasedColumns; } pub(crate) trait ErasedColumns: RelationsItem { const ID: Relation; }'
+files.'interface.rs' = 'use crate::cells::interface::RelationsItem; pub(crate) trait RelationDeclaration { type Item: ErasedColumns + RelationsItem; } pub(crate) trait ErasedColumns: Sized { const ID: Relation; }'
 
 [[scenarios]]
 id = "private-contract"

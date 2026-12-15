@@ -14,7 +14,7 @@ fn pattern_child_preserves_typed_columns() {
         CellWord::from(4_u64),
         CellWord::from(5_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(PatternChildRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(PatternChildRow {
         parent: NodeId::from(1_u64),
         child: NodeId::from(2_u64),
         ordinal: Integer::from(3_i64),

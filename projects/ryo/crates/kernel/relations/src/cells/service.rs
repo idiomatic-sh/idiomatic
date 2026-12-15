@@ -1,8 +1,8 @@
 //! Encode and decode the typed table cells.
 use super::interface::CellsServicePort;
 use super::types::{EncodingPoint, PlaceNumber, WorkerNumber};
-use crate::catalog::interface::RelationsItem;
 use crate::catalog::types::CatalogMembership;
+use crate::cells::interface::RelationsItem;
 use crate::cells::types::{FileId, Flag, Integer, Locatedness, Name, NodeId, Value};
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::{Instruments, PointName};

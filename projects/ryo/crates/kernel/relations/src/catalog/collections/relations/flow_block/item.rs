@@ -20,6 +20,7 @@ macro_rules! flow_block {
         ///
         /// ```
         /// use ryo_relations::{
+        ///     cells::interface::RelationsItem,
         ///     catalog::schema::FlowBlock,
         ///     factory, catalog::interface::CatalogServicePort,
         ///     catalog::types::{OptionalCapability, RelationPromise},
@@ -28,7 +29,7 @@ macro_rules! flow_block {
         ///
         /// let catalog = factory::new(instrumentation::Off);
         /// let description = catalog.description();
-        /// assert_eq!(description.promise_of(catalog.typed_relation::<FlowBlock>()), RelationPromise::Optional(OptionalCapability::FlowBlock));
+        /// assert_eq!(description.promise_of(FlowBlock::RELATION), RelationPromise::Optional(OptionalCapability::FlowBlock));
         /// ```
         ///
         /// ```
@@ -44,6 +45,7 @@ macro_rules! flow_block {
         ///
         /// ```
         /// use ryo_relations::{
+        ///     cells::interface::RelationsItem,
         ///     catalog::schema::FlowBlockColumn,
         ///     factory,
         ///     catalog::interface::CatalogServicePort,

@@ -19,7 +19,7 @@ fn brace_format_field_preserves_typed_columns() {
         CellWord::from(9_u64),
         CellWord::from((0xa_u64 << 32_u32) | 0xa),
     ];
-    let actual = crate::cases::encode::<Declaration>(BraceFormatFieldRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(BraceFormatFieldRow {
         id: NodeId::from(1_u64),
         ordinal: Integer::from(2_i64),
         context: Symbol::from(3_u32),

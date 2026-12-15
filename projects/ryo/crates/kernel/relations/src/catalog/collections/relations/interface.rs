@@ -1,6 +1,6 @@
 //! Private column operations used by the catalog.
-use crate::catalog::interface::RelationsItem;
 use crate::catalog::types::{CatalogMembership, Relation};
+use crate::cells::interface::RelationsItem;
 use core::num::NonZeroU32;
 
 /// Bind the catalog identity to the marker that owns the columns and row encoding.

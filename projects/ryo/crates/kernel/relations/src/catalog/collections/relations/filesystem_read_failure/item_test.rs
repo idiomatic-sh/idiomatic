@@ -12,7 +12,7 @@ fn the_primary_file_detail_and_origin_have_distinct_columns() {
         CellWord::from(5_u64),
         CellWord::from(0_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(FilesystemReadFailureRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(FilesystemReadFailureRow {
         path: FileId::from(3_u32),
         detail: Symbol::from(5_u32),
         span: ByteSpan {

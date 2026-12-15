@@ -12,7 +12,7 @@ fn an_import_membership_keeps_its_occurrence_target_and_file() {
         CellWord::from(5_u64),
         CellWord::from(7_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(StandardLibraryImportRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(StandardLibraryImportRow {
         occurrence: NodeId::from(3_u64),
         target: Symbol::from(5_u32),
         file: FileId::from(7_u32),

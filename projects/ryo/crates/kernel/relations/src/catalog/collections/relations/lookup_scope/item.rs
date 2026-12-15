@@ -21,6 +21,7 @@ macro_rules! lookup_scope {
         ///
         /// ```
         /// use ryo_relations::{
+        ///     cells::interface::RelationsItem,
         ///     catalog::schema::LookupScope,
         ///     factory, catalog::interface::CatalogServicePort,
         ///     catalog::types::{OptionalCapability, RelationPromise},
@@ -29,7 +30,7 @@ macro_rules! lookup_scope {
         ///
         /// let catalog = factory::new(instrumentation::Off);
         /// let description = catalog.description();
-        /// assert_eq!(description.promise_of(catalog.typed_relation::<LookupScope>()), RelationPromise::Optional(OptionalCapability::LookupScope));
+        /// assert_eq!(description.promise_of(LookupScope::RELATION), RelationPromise::Optional(OptionalCapability::LookupScope));
         /// ```
         ///
         /// ```
@@ -45,6 +46,7 @@ macro_rules! lookup_scope {
         ///
         /// ```
         /// use ryo_relations::{
+        ///     cells::interface::RelationsItem,
         ///     catalog::schema::LookupScopeColumn,
         ///     factory,
         ///     catalog::interface::CatalogServicePort,

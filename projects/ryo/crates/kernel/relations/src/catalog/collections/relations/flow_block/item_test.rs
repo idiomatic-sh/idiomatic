@@ -14,7 +14,7 @@ fn flow_block_preserves_typed_columns() {
         CellWord::from(1_u64),
         CellWord::from(5_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(FlowBlockRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(FlowBlockRow {
         block: Integer::from(1_i64),
         reachable: Flag::Raised,
         live: Flag::Raised,

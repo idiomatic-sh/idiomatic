@@ -16,7 +16,7 @@ fn embedded_provenance_row_layout() {
         CellWord::from(13_u64),
         CellWord::from(73_014_444_051_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(EmbeddedExpressionRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(EmbeddedExpressionRow {
         root: NodeId::from(3_u64),
         host: NodeId::from(5_u64),
         context: Symbol::from(7_u32),

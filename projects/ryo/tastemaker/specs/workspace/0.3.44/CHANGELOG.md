@@ -1,3 +1,7 @@
+## 0.3.44
+
+Check the sealed row contract at its own interface so encoders can depend on it independently of the catalog service.
+
 ## 0.3.43
 
 Keep generated bindings and contract checks aligned with the Rust module import rules.

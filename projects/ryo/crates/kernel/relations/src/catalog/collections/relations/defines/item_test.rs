@@ -33,6 +33,6 @@ fn a_row_is_7_numbers_in_column_order() {
         CellWord::from(17_u64),
         CellWord::from(81_604_378_647_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(row());
+    let actual = crate::cells::service_test::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

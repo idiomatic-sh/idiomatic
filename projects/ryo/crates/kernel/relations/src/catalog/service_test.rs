@@ -1,5 +1,5 @@
 //! Catalog regression cases.
-use super::interface::{CatalogServicePort, RelationsItem};
+use super::interface::CatalogServicePort;
 use super::types::{RelationShape, SourceLookup};
 use crate::catalog::{
     schema::{
@@ -12,13 +12,22 @@ use crate::catalog::{
         RelationNotes, RelationPromise, RelationSize, RowScope, TreeReading,
     },
 };
+use crate::cells::interface::CellsServicePort as _;
+use crate::cells::interface::RelationsItem;
+use crate::cells::types::Locatedness;
 use crate::description::interface::DescriptionServicePort as _;
 use crate::description::types::{ColumnDescription, HostKind};
+use crate::form::interface::FormServicePort as _;
+use crate::form::schema::{EncodedEntry, TypedEntry};
+use crate::row_writer::interface::RowWriterServicePort as _;
+use crate::row_writer::types::{Missing, PartialReport, ReportScope};
+use crate::terms::collections::vocabularies;
 use crate::terms::interface::TermsServicePort as _;
 use crate::terms::types::{Vocabulary, WordBlock};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::ByteSpan;
 use ryo_table::table::types::{CellKind, ColumnName, NameText};
 
 fn count(predicate: impl Fn(Relation) -> bool) -> usize {
@@ -194,7 +203,7 @@ fn every_typed_column_has_the_same_dispatch_ordinal() {
         I: RelationsItem,
         CatalogMembership: From<[I; 0]>,
     {
-        let relation = catalog.typed_relation::<I>();
+        let relation = I::RELATION;
         assert_eq!(catalog.columns(relation), I::COLUMNS);
         assert_eq!(catalog.kinds(relation), I::KINDS);
         assert_eq!(I::COLUMNS.len(), I::TYPED_COLUMNS.len());
@@ -572,7 +581,7 @@ fn bound_sources_keep_scope_tree_strategy_and_misses_distinct() {
         sources.resolve("package-dependenc".into()),
         SourceLookup::Missing
     );
-    assert_eq!(sources.host_kind(HostKind::Text), CellKind::Symbol);
+    assert_eq!(sources.host_cell_kind(HostKind::Text), CellKind::Symbol);
     assert_eq!(
         sources.declared_fields(Relation::PackageDependency).len(),
         16
@@ -637,15 +646,52 @@ fn each_bound_reader_uses_the_selected_query_recorder() {
 
 #[test]
 fn bound_readers_preserve_the_declared_vocabulary_and_owner() {
-    check(&crate::factory::new(Off));
+    let terms = crate::terms::factory::new(
+        Off,
+        vocabularies::declaration_kind::factory::new(Off),
+        vocabularies::parameter_kind::factory::new(Off),
+        vocabularies::value_kind::factory::new(Off),
+        vocabularies::mapping_kind::factory::new(Off),
+        vocabularies::dependency_kind::factory::new(Off),
+        vocabularies::dependency_origin::factory::new(Off),
+    );
+    let cells = crate::cells::factory::new(Off);
+    let writer = crate::row_writer::factory::new(Off);
+    let form = crate::form::factory::new(cells.clone(), writer.clone(), Off);
+    check(&super::factory::new(
+        crate::description::factory::new(Off),
+        terms,
+        cells,
+        writer,
+        form,
+        Off,
+    ));
 }
 
 fn check(service: &impl CatalogServicePort) {
-    assert_eq!(service.typed_relation::<Function>(), Relation::Function);
     assert_eq!(
-        service.typed_relation::<SyntaxChild>(),
-        Relation::SyntaxChild
+        service.cells().location(ByteSpan::NO_SPAN),
+        Locatedness::Absent
     );
+    let partial = PartialReport::Project("unavailable".into(), Missing::Any);
+    assert_eq!(
+        service
+            .row_writer()
+            .deliver(ReportScope::Project, "unavailable".into(), Missing::Any),
+        partial
+    );
+    let entry = TypedEntry::Partial {
+        relation: Relation::Function,
+        scope: ReportScope::Project,
+        report: "unavailable".into(),
+        missing: Missing::Any,
+    };
+    assert_eq!(
+        service.form().project_rows([entry]).collect::<Vec<_>>(),
+        [EncodedEntry::Partial(Relation::Function, partial)]
+    );
+    assert_eq!(Function::RELATION, Relation::Function);
+    assert_eq!(SyntaxChild::RELATION, Relation::SyntaxChild);
     let function_fields = [
         Column::Function(FunctionColumn::Id),
         Column::Function(FunctionColumn::Name),
@@ -681,9 +727,9 @@ fn check(service: &impl CatalogServicePort) {
             .kind,
         CellKind::Number
     );
-    assert_eq!(service.host_kind(HostKind::Text), CellKind::Symbol);
-    assert_eq!(service.host_kind(HostKind::Number), CellKind::Number);
-    assert_eq!(service.host_kind(HostKind::File), CellKind::File);
+    assert_eq!(service.host_cell_kind(HostKind::Text), CellKind::Symbol);
+    assert_eq!(service.host_cell_kind(HostKind::Number), CellKind::Number);
+    assert_eq!(service.host_cell_kind(HostKind::File), CellKind::File);
 
     let kind = CatalogField {
         column: Column::Defines(DefinesColumn::Kind),

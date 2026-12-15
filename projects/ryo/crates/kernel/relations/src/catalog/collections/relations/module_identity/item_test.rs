@@ -13,7 +13,7 @@ fn row_words_preserve_column_order() {
         CellWord::from(9_u64),
         CellWord::from(11_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(ModuleIdentityRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(ModuleIdentityRow {
         file: FileId::from(3_u32),
         path: Symbol::from(5_u32),
         module_name: Symbol::from(7_u32),

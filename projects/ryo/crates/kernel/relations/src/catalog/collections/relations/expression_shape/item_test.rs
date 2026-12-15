@@ -12,7 +12,7 @@ fn opaque_class_retains_original_occurrence_span() {
         CellWord::from(7_u64),
         CellWord::from(47_244_640_269_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(ExpressionShapeRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(ExpressionShapeRow {
         id: NodeId::from(3_u64),
         shape: NodeId::from(11_u64),
         file: FileId::from(7_u32),

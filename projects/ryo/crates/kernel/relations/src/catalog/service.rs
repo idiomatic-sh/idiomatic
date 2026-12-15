@@ -1,13 +1,14 @@
 //! Static catalog access.
-use super::interface::{CatalogServicePort, RelationsItem};
+use super::interface::CatalogServicePort;
 use super::types::{CatalogField, LookupPoint, NameSpelling, RelationShape, SourceLookup};
 use crate::catalog::collections::relations;
 use crate::catalog::collections::relations::interface::ErasedColumns as _;
 use crate::catalog::types::{
-    CatalogMembership, Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, Folder, NameRef,
-    NodeExtent, Relation, RelationLookup, RowScope, TreeCoverage, TreeReading,
+    Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, Folder, NameRef, NodeExtent,
+    Relation, RelationLookup, RowScope, TreeCoverage, TreeReading,
 };
 use crate::cells::interface::CellsServicePort;
+use crate::cells::interface::RelationsItem;
 use crate::description::interface::DescriptionServicePort;
 use crate::description::types::HostKind;
 use crate::form::interface::FormServicePort;
@@ -224,14 +225,6 @@ where
         self.form.clone()
     }
 
-    fn typed_relation<R>(&self) -> Relation
-    where
-        R: RelationsItem,
-        CatalogMembership: From<[R; 0]>,
-    {
-        R::RELATION
-    }
-
     fn resolve(&self, name: NameRef<'_>) -> SourceLookup {
         self.instruments.measure(LookupPoint::Resolve.into(), || {
             let RelationLookup::Found(relation) = self.relation_named(name) else {
@@ -254,10 +247,6 @@ where
             kind: self.kind(column),
         }
     }
-    fn host_kind(&self, kind: HostKind) -> CellKind {
-        self.host_cell_kind(kind)
-    }
-
     fn description(&self) -> impl DescriptionServicePort + Send + Sync + use<D, T, C, W, F, I> {
         self.description.clone()
     }

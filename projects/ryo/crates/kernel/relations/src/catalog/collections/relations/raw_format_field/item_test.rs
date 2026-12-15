@@ -22,7 +22,7 @@ fn raw_field_preserves_both_ordinals() {
         CellWord::from((0xc_u64 << 32_u32) | 0xd),
         CellWord::from(14_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(RawFormatFieldRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(RawFormatFieldRow {
         id: NodeId::from(1_u64),
         segment: NodeId::from(2_u64),
         segment_ordinal: Integer::from(3_i64),

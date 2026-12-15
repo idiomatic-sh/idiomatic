@@ -3,8 +3,8 @@
 use super::constants;
 use super::item::Declaration;
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::schema::ProjectNamespaceMembershipRow;
+use crate::cells::interface::RelationsItem as _;
 use crate::{
     catalog::types::{Class, Relation},
     cells::types::FileId,
@@ -64,6 +64,9 @@ fn file_root_path_membership_kind_keep_five_distinct_cells() {
             .unwrap_or_default(),
         kinds: <Declaration as RelationDeclaration>::Item::KINDS,
     };
-    crate::cases::words(&crate::cases::encode::<Declaration>(row()), &expected_words);
+    crate::cases::words(
+        &crate::cells::service_test::encode::<Declaration>(row()),
+        &expected_words,
+    );
     assert_eq!(actual, expected);
 }

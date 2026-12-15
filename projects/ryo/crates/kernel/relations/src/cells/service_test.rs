@@ -1,13 +1,16 @@
 //! Cells regression cases.
 use super::interface::CellsServicePort;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::schema::{SourceDependency, SourceDependencyRow};
+use crate::catalog::types::CatalogMembership;
+use crate::cells::interface::RelationsItem;
 use crate::cells::types::{
     FileId, Flag, Integer, Locatedness, Name, NamePlace, NodeId, Origin, PlaceNumber, Value,
     WorkerNumber,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_table::table::types::{ByteSpan, CellKind, Position};
+use ryo_table::table::types::{ByteSpan, CellKind, CellWord, Position};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 #[test]
@@ -124,6 +127,20 @@ fn check(encoder: &impl CellsServicePort) {
     let file = FileId::from(23_u32);
     let position = Position::from(91_u32);
     let node = encoder.node_id(file, position);
+    let expected_node = NodeId::from(0x0000_0017_0000_005b_u64);
+    assert_eq!(encoder.node_id(file, position), expected_node);
+    assert_eq!(
+        encoder.diagnostic_id(file, 2_u32.into()),
+        NodeId::from(0x0000_0017_8000_0002_u64)
+    );
+    assert_eq!(
+        encoder.to_bits(Value::Node(node)),
+        0x0000_0017_0000_005b_u64.into()
+    );
+    assert_eq!(
+        encoder.decode(CellKind::Node, 0x0000_0017_0000_005b_u64.into()),
+        Value::Node(expected_node)
+    );
     assert_eq!(encoder.node_file(node), file);
     assert_eq!(encoder.node_position(node), position);
     let diagnostic = encoder.diagnostic_id(file, 2_u32.into());
@@ -140,10 +157,16 @@ fn check(encoder: &impl CellsServicePort) {
         },
         written: 97_u32.into(),
     };
-    for words in [
-        dependency.into(),
-        encoder.encode_row::<SourceDependency>(dependency),
-    ] {
-        assert_eq!(words.map(u64::from), [3, 7, 8_589_934_603, 97]);
-    }
+    let expected = [3_u64, 7, 8_589_934_603, 97].map(CellWord::from);
+    assert_eq!(encoder.encode_row::<SourceDependency>(dependency), expected);
+    assert_eq!(<[CellWord; 4]>::from(dependency), expected);
+}
+
+/// Exercise the production encoder selected for this exact registered declaration.
+pub(crate) fn encode<D>(row: <D::Item as RelationsItem>::Row) -> <D::Item as RelationsItem>::Words
+where
+    D: RelationDeclaration,
+    CatalogMembership: From<[D::Item; 0]>,
+{
+    super::factory::new(Off).encode_row::<D::Item>(row)
 }

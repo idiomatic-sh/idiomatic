@@ -14,7 +14,7 @@ fn a_row_holds_its_element_annotation_and_words_beside_its_file() {
         CellWord::from(23_u64),
         CellWord::from(7_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(AnnotationEvaluationRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(AnnotationEvaluationRow {
         id: NodeId::from(3_u64),
         root: NodeId::from(1_u64),
         evaluation: Symbol::from(19_u32),

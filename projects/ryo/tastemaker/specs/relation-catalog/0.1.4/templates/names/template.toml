@@ -5,7 +5,7 @@ content = '''
 {% if scaffold | default(false) %}
 use super::item::Declaration;
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem;
+use crate::cells::interface::RelationsItem;
 use crate::catalog::types::{NameRef, Relation};
 
 /// Identity paired with this spelling in the catalog.

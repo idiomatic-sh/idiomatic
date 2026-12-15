@@ -15,7 +15,7 @@ fn flow_edge_preserves_typed_columns() {
         CellWord::from(4_u64),
         CellWord::from(5_u64),
     ];
-    let actual = crate::cases::encode::<Declaration>(FlowEdgeRow {
+    let actual = crate::cells::service_test::encode::<Declaration>(FlowEdgeRow {
         source: Integer::from(1_i64),
         target: Integer::from(2_i64),
         edge_kind: Symbol::from(3_u32),

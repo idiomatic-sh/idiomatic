@@ -1,12 +1,12 @@
 //! Rule-language spellings of this relation and its columns.
 use super::item::Declaration;
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem;
 use crate::catalog::{constants, types as catalog_types};
 use crate::catalog::{
     schema::RawFormatSegmentColumn,
     types::{NameRef, Relation},
 };
+use crate::cells::interface::RelationsItem;
 
 /// Identity paired with this spelling in the catalog.
 pub(crate) const ID: Relation = Declaration::ID;
