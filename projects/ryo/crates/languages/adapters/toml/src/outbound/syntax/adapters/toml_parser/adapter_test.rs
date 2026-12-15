@@ -286,7 +286,7 @@ fn differences(mine: &Shape, theirs: &Shape, path: &str) -> Option<String> {
 /// must say it is refused, with a piece of text it could not read or a diagnostic.
 fn against(bytes: &[u8], dump: &str) -> Option<String> {
     let tree = tree_of(
-        &crate::factory::build_syntax(
+        &crate::fixtures::contracts::build_syntax(
             crate::fixtures::contract::QuietKit,
             crate::domain::file_view::factory::new(
                 crate::fixtures::contract::QuietKit,
@@ -354,7 +354,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Diagnostics(bytes) => {
             let tree = tree_of(
-                &crate::factory::build_syntax(
+                &crate::fixtures::contracts::build_syntax(
                     crate::fixtures::contract::QuietKit,
                     crate::domain::file_view::factory::new(
                         crate::fixtures::contract::QuietKit,
@@ -372,7 +372,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
         }
         Given::Tree(text) => {
             let shown = elements_of(
-                &crate::factory::build_syntax(
+                &crate::fixtures::contracts::build_syntax(
                     crate::fixtures::contract::QuietKit,
                     crate::domain::file_view::factory::new(
                         crate::fixtures::contract::QuietKit,
@@ -612,7 +612,7 @@ fn parse_with(
 
 /// The recursion limit applies to nested values. A flat key can have more parts.
 fn check_depth_boundaries() {
-    let adapter = crate::factory::build_syntax(
+    let adapter = crate::fixtures::contracts::build_syntax(
         crate::fixtures::contract::QuietKit,
         crate::domain::file_view::factory::new(
             crate::fixtures::contract::QuietKit,
@@ -660,7 +660,7 @@ fn check_depth_boundaries() {
 fn succeeds() {
     check_depth_boundaries();
     check_source_reader();
-    check(&crate::factory::build_syntax(
+    check(&crate::fixtures::contracts::build_syntax(
         crate::fixtures::contract::QuietKit,
         crate::domain::file_view::factory::new(
             crate::fixtures::contract::QuietKit,

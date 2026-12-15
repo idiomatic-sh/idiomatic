@@ -1,12 +1,13 @@
 //! Unit cases for `ModelService`.
 
-use super::interface::Model as _;
-use super::service::ModelService;
+use super::interface::ModelServicePort;
+
 use super::types::{ElementFact, EntryFact, MappingFact, Readability, TomlModel};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::key_slots::types::{Child, ChildKey, KeyId, KeyProbe, NamedKey};
 use ryo_language::ValueKind;
 use ryo_language::{Integer, MappingKind, Position};
+use std::collections::HashMap;
 
 /// Case input type.
 type Input = ();
@@ -76,7 +77,11 @@ fn subject((): Input) -> Value {
         ]
     };
     let before = capacities(&model);
-    ModelService::new(crate::fixtures::contract::QuietKit).clear(&mut model);
+    super::factory::new(
+        crate::fixtures::contract::QuietKit,
+        crate::domain::key_slots::factory::new(crate::fixtures::contract::QuietKit),
+    )
+    .clear(&mut model);
     model.mappings.is_empty()
         && model.entries.is_empty()
         && model.elements.is_empty()
@@ -85,7 +90,26 @@ fn subject((): Input) -> Value {
         && capacities(&model) == before
 }
 
+/// A model containing only ordinal state also needs to be cleared.
+fn check(service: &impl ModelServicePort) {
+    let mut model = TomlModel::default();
+    assert!(
+        model
+            .counts
+            .insert(Position::from(2_u32), Integer::from(5_i64))
+            .is_none()
+    );
+    let expected = HashMap::new();
+    assert_ne!(model.counts, expected);
+    service.clear(&mut model);
+    assert_eq!(model.counts, expected);
+}
+
 #[test]
 fn succeeds() {
+    check(&super::factory::new(
+        crate::fixtures::contract::QuietKit,
+        crate::domain::key_slots::factory::new(crate::fixtures::contract::QuietKit),
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

@@ -68,10 +68,3 @@ pub(crate) struct KeyId(pub u64);
 /// The text of a key of one file, decoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct KeyText<'a>(pub &'a str);
-
-/// A document operation borrowing its caller's selected worker kit.
-#[derive(Debug)]
-pub(crate) struct SlotReset<'i, I> {
-    /// The requesting worker's instrumentation.
-    pub(crate) instruments: &'i I,
-}

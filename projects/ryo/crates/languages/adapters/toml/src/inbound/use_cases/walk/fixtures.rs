@@ -69,23 +69,34 @@ pub(crate) fn failing_walk_with<I>(
 where
     I: Instruments,
 {
-    let views = crate::domain::file_view::factory::new(
+    let words = ryo_language::testing::dictionaries::factory::new(instruments.clone());
+    let lookup = ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
         instruments.clone(),
-        ryo_language::testing::dictionaries::factory::new(instruments.clone()),
-        ryo_language::CellsService,
-    );
-    let model = crate::domain::model::service::ModelService::new(instruments.clone());
-    let readers = crate::factory::build_readers(
+    ))
+    .clone();
+    super::factory::new(
         instruments.clone(),
-        ryo_language::testing::dictionaries::factory::new(instruments.clone()),
-        views.clone(),
-        crate::domain::key_slots::service::KeySlotsService,
-        model.clone(),
-    );
-    let fills = super::readers::fills::factory::new(instruments.clone(), readers);
-
-    let language = crate::domain::language::factory::new(instruments.clone());
-    super::factory::new(instruments, FailingSyntax, language, views, model, fills)
+        ryo_language::WalkParts {
+            roles: ryo_language::TextRoles {
+                dictionaries: words.clone(),
+                lookup: lookup.clone(),
+                cells: ryo_language::CellsService,
+                source: ryo_language::SourceTextService::owned(instruments.clone()),
+                diagnostics: ryo_language::DiagnosticRowsService::new(instruments, words.clone()),
+                relations: (),
+            },
+            constructors: (
+                |_, _, _| FailingSyntax,
+                crate::domain::language::factory::new,
+                crate::domain::syntax::factory::new,
+                super::readers::fills::factory::new,
+                crate::domain::file_view::factory::new,
+                crate::domain::key_slots::factory::new,
+                crate::domain::model::factory::new,
+                crate::factory::build_readers,
+            ),
+        },
+    )
 }
 
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.

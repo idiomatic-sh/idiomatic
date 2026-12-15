@@ -123,10 +123,10 @@ fn subject((text, token, end, decodings): Input) -> Value {
         QuietKit,
         view.clone(),
         documents::factory::new(QuietKit, view.clone()),
-        key_slots::service::KeySlotsService,
+        key_slots::factory::new(QuietKit),
         CountedReset {
             calls: Arc::clone(&calls),
-            model: model::service::ModelService::new(QuietKit),
+            model: model::factory::new(QuietKit, key_slots::factory::new(QuietKit)),
         },
     );
     let mut file = TomlFile {
@@ -169,7 +169,7 @@ where
         ryo_language::testing::dictionaries::factory::new(storage.clone()),
         ryo_language::CellsService,
     );
-    let syntax = crate::factory::build_syntax(storage.clone(), view.clone());
+    let syntax = crate::fixtures::contracts::build_syntax(storage.clone(), view.clone());
     let mut tree =
         ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(storage));
     let writer = ryo_language::TreeRead::writer(&mut tree, Count::from(32_usize));
@@ -208,8 +208,8 @@ fn succeeds() {
             QuietKit,
             view.clone(),
             documents::factory::new(QuietKit, view),
-            key_slots::service::KeySlotsService,
-            model::service::ModelService::new(QuietKit),
+            key_slots::factory::new(QuietKit),
+            model::factory::new(QuietKit, key_slots::factory::new(QuietKit)),
         ),
         QuietKit,
     );
@@ -227,8 +227,8 @@ fn succeeds() {
                     point.worker(),
                     measured_view.clone(),
                     documents::factory::new(point.worker(), measured_view),
-                    key_slots::service::KeySlotsService,
-                    model::service::ModelService::new(point.worker()),
+                    key_slots::factory::new(point.worker()),
+                    model::factory::new(point.worker(), key_slots::factory::new(point.worker())),
                 ),
                 point.storage(),
             );
@@ -243,7 +243,7 @@ struct CountedReset<M> {
     model: M,
     calls: Arc<AtomicUsize>,
 }
-impl<M: model::interface::Model> model::interface::Model for CountedReset<M> {
+impl<M: model::interface::ModelServicePort> model::interface::ModelServicePort for CountedReset<M> {
     fn clear(&self, model: &mut TomlModel) {
         let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
         self.model.clear(model);

@@ -7,10 +7,9 @@ use crate::domain::file_view::interface::FileViewReadServicePort as _;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{ParserScratch, TomlFile, TomlScratch};
 use crate::domain::language::constants::SKIPS;
-use crate::domain::model::interface::Model;
+use crate::domain::model::interface::ModelServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
-use crate::domain::syntax::service::{field_name, fields, kind_names};
 use crate::domain::syntax::types::{Kind, kind_of};
 use crate::domain::tokens::types::Token;
 use crate::types::TomlPoint;
@@ -18,9 +17,9 @@ use ryo_language::walk::interface::LanguageServicePort;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
-    FillCompleteness, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, RelationsItem,
-    Rows, SyntaxCompleteness, TextCarriage, WalkVocabulary,
+    AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness, Fillers,
+    KindBits, NoSyntaxRenderer, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
+    WalkVocabulary,
 };
 use ryo_language::{
     Count, Expansions, FileRelation, Instruments, OptionalCapability, ParseConfigurationIdentity,
@@ -31,7 +30,7 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the TOML walk use case.
 #[derive(Debug)]
-pub(super) struct WalkPorts<S, I, L, R, F, M>
+pub(super) struct WalkPorts<S, I, L, R, F, M, G>
 where
     I: Instruments,
 {
@@ -43,6 +42,8 @@ where
     pub(super) instruments: I,
     /// File views selected by the provider.
     pub(super) views: F,
+    /// Vocabulary and storage conventions selected at worker creation.
+    pub(super) grammar: G,
     /// Reusable table reset.
     pub(super) model: M,
     /// Coverage and dispatch for the worker's typed relation readers.
@@ -128,12 +129,14 @@ impl WalkScratch for TomlScratch {
     }
 }
 
-impl<S, I, L, R, F, M> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, R, F, M>>
+impl<S, I, L, R, F, M, G> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, I, L, R, F, M, G>>
 where
     R: FillsServicePort<I>,
     F: FileViewServicePort<Instruments = I>,
-    M: Model + Send + Sync + 'static,
+    M: ModelServicePort + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
+    G: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     I: Instruments,
 {
@@ -291,17 +294,18 @@ impl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, R, F, M, V, Tree> WalkUseCase
-    for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, R, F, M>>, V>
+impl<S, I, L, R, F, M, G, V, Tree> WalkUseCase
+    for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, R, F, M, G>>, V>
 where
     Tree: ryo_language::TreeRead,
     R: FillsServicePort<I>,
     F: FileViewServicePort<Instruments = I>,
-    M: Model + Send + Sync + 'static,
+    M: ModelServicePort + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
+    G: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     I: Instruments,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, R, F, M>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, R, F, M, G>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -374,14 +378,15 @@ macro_rules! absent {
     };
 }
 
-impl<S, I, L, R, F, M> Fillers for WalkProviderService<WalkPorts<S, I, L, R, F, M>>
+impl<S, I, L, R, F, M, G> Fillers for WalkProviderService<WalkPorts<S, I, L, R, F, M, G>>
 where
     I: Instruments,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
+    G: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
     F: FileViewServicePort<Instruments = I>,
-    M: Model + Send + Sync + 'static,
+    M: ModelServicePort + Send + Sync + 'static,
 {
     type Instruments = I;
     fn instruments(&self) -> &Self::Instruments {
@@ -514,10 +519,6 @@ where
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary {
-            kinds: kind_names(&self.ports.instruments),
-            fields: FieldNames(fields().map(field_name).collect()),
-            fixed: FixedNames(Vec::<NameText<'static>>::new()),
-        }
+        self.ports.grammar.vocabulary()
     }
 }

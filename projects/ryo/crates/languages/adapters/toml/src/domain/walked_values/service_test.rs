@@ -108,8 +108,8 @@ where
         storage.clone(),
         view.clone(),
         documents::factory::new(storage.clone(), view),
-        key_slots::service::KeySlotsService,
-        model::service::ModelService::new(storage),
+        key_slots::factory::new(storage.clone()),
+        model::factory::new(storage.clone(), key_slots::factory::new(storage)),
     )
 }
 
@@ -157,7 +157,7 @@ where
         ryo_language::testing::dictionaries::factory::new(storage.clone()),
         ryo_language::CellsService,
     );
-    let parser = crate::factory::build_syntax(storage.clone(), view.clone());
+    let parser = crate::fixtures::contracts::build_syntax(storage.clone(), view.clone());
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
         storage.clone(),
     ));

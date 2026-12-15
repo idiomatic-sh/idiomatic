@@ -97,7 +97,7 @@ fn tree_piece(tree: &FileColumns, at: Position) -> Walked {
 /// The adapter's tree of `text`.
 fn adapter_tree(text: &str) -> Walked {
     let tree = tree_of(
-        &crate::factory::build_syntax(
+        &crate::fixtures::contracts::build_syntax(
             crate::fixtures::contract::QuietKit,
             crate::domain::file_view::factory::new(
                 crate::fixtures::contract::QuietKit,

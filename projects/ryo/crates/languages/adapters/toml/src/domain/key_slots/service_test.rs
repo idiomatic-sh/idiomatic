@@ -1,7 +1,8 @@
 //! Unit cases for `KeySlotsService`.
 
-use super::interface::{ClearSlots as _, KeySlots as _};
-use super::service::KeySlotsService;
+use super::interface::{ClearSlots as _, KeySlotsServicePort};
+
+use super::types::KeyId;
 use super::types::{Child, ChildKey, KeyDigestKind, KeyProbe, KeySlot, KeyText, NamedKey};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::Position;
@@ -49,6 +50,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `key_slots` scenario.
 fn subject(scenario: Input) -> Value {
+    let slots = super::factory::new(crate::fixtures::contract::QuietKit);
     match scenario {
         Scenario::ClearsSlots => {
             let mut map = HashMap::new();
@@ -56,36 +58,34 @@ fn subject(scenario: Input) -> Value {
                 let part = Position::from(index);
                 let key = ChildKey {
                     owner: part,
-                    key: KeySlotsService.hashed(KeyDigestKind::Standard, KeyText("child")),
+                    key: slots.hashed(KeyDigestKind::Standard, KeyText("child")),
                     probe: KeyProbe(0),
                 };
-                KeySlotsService.put(&mut map, KeySlot { key, child: None }, part, Child::Value);
+                slots.put(&mut map, KeySlot { key, child: None }, part, Child::Value);
             }
             assert_eq!(map.len(), 3);
             let before = map.capacity();
-            KeySlotsService
-                .reset(&crate::fixtures::contract::QuietKit)
-                .clear(&mut map);
+            slots.clear(&mut map);
             map.is_empty() && map.capacity() == before
         }
         Scenario::DeterministicHash => {
-            let first = KeySlotsService.hashed(KeyDigestKind::Standard, KeyText("package"));
-            let second = KeySlotsService.hashed(KeyDigestKind::Standard, KeyText("package"));
-            let other = KeySlotsService.hashed(KeyDigestKind::Standard, KeyText("dependencies"));
+            let first = slots.hashed(KeyDigestKind::Standard, KeyText("package"));
+            let second = slots.hashed(KeyDigestKind::Standard, KeyText("package"));
+            let other = slots.hashed(KeyDigestKind::Standard, KeyText("dependencies"));
             first == second && first != other
         }
         Scenario::PreservesFirstPosition => {
             let mut map: HashMap<ChildKey, NamedKey> = HashMap::new();
             let key = ChildKey {
                 owner: Position::from(0_u32),
-                key: KeySlotsService.hashed(KeyDigestKind::Standard, KeyText("a")),
+                key: slots.hashed(KeyDigestKind::Standard, KeyText("a")),
                 probe: KeyProbe(0),
             };
             let slot = KeySlot { key, child: None };
             let first = Position::from(3_u32);
             let second = Position::from(9_u32);
-            KeySlotsService.put(&mut map, slot, first, Child::Table(first));
-            KeySlotsService.put(&mut map, slot, second, Child::Value);
+            slots.put(&mut map, slot, first, Child::Table(first));
+            slots.put(&mut map, slot, second, Child::Value);
             map.get(&key)
                 == Some(&NamedKey {
                     at: first,
@@ -95,7 +95,48 @@ fn subject(scenario: Input) -> Value {
     }
 }
 
+/// Standard hashes match Rust text hashing. Rebinding retains the first position.
+fn check(service: &impl KeySlotsServicePort) {
+    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+    let mut hash = DefaultHasher::new();
+    "server".hash(&mut hash);
+    let id = KeyId(hash.finish());
+    assert_eq!(
+        service.hashed(KeyDigestKind::Standard, KeyText("server")),
+        id
+    );
+    let first = Position::from(3_u32);
+    let key = ChildKey {
+        owner: Position::from(2_u32),
+        key: id,
+        probe: KeyProbe(0),
+    };
+    let mut map = HashMap::from([(
+        key,
+        NamedKey {
+            at: first,
+            child: Child::Table(first),
+        },
+    )]);
+    let expected = HashMap::from([(
+        key,
+        NamedKey {
+            at: first,
+            child: Child::Value,
+        },
+    )]);
+    assert_ne!(map, expected);
+    service.put(
+        &mut map,
+        KeySlot { key, child: None },
+        Position::from(8_u32),
+        Child::Value,
+    );
+    assert_eq!(map, expected);
+}
+
 #[test]
 fn succeeds() {
+    check(&super::factory::new(crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

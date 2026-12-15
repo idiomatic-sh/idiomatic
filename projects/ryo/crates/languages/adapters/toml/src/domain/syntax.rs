@@ -1,6 +1,7 @@
 //! The toml domain's `syntax` concept.
 
 pub(crate) mod constants;
+pub(crate) mod factory;
 pub(crate) mod service;
 pub(crate) mod types;
 

@@ -5,14 +5,7 @@ use ryo_language::Position;
 use std::collections::HashMap;
 
 /// Operations hashing decoded key text and updating key-to-child mappings.
-pub(crate) trait KeySlots {
-    /// The file-wide operation bound to a worker.
-    type Reset<'i, I: ryo_language::Instruments + 'i>: ClearSlots;
-    /// Borrow the requesting worker's kit for one document.
-    fn reset<'i, I>(&self, instruments: &'i I) -> Self::Reset<'i, I>
-    where
-        I: ryo_language::Instruments;
-
+pub(crate) trait KeySlotsServicePort: ClearSlots {
     /// The hash of a key's text, as `how` hashes it.
     fn hashed(&self, how: KeyDigestKind, text: KeyText<'_>) -> KeyId;
 

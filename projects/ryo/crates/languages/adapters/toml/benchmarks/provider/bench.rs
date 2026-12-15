@@ -330,7 +330,7 @@ where
 /// Choose the worker dependencies and run one workload.
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
-    let dependencies = ryo_language::ProjectDependencies {
+    let dependencies = || ryo_language::ProjectDependencies {
         files: ryo_language::factory::new(kit).files(),
         context: ryo_language::factory::new(kit).context(),
     };
@@ -346,7 +346,22 @@ fn link_provider(workload: Workload<'_, '_>) {
         SymbolTableService,
         ryo_language::testing::trees::factory::new(kit),
     );
-    let linked = ryo_toml::factory::new(kit, dependencies, dictionaries, &mut registrar);
+    let words = dictionaries.clone();
+    let lookup = ryo_language::FileTrees::lookup(&registrar.2).clone();
+    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+        instruments: QuietKit,
+        project: dependencies,
+        worker: move |observer: QuietKit| ryo_language::TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: ryo_language::CellsService,
+            source: ryo_language::SourceTextService::owned(observer),
+            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+            relations: (),
+        },
+    })
+    .registration();
+    let linked = ryo_toml::factory::new(kit, selected, dictionaries, &mut registrar);
     assert!(
         matches!(linked, Ok(Some(()))),
         "register workload once: {linked:?}"

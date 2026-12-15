@@ -12,8 +12,8 @@ where
     I: ryo_language::Instruments,
     V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     D: crate::domain::documents::interface::DocumentsServicePort<I>,
-    K: crate::domain::key_slots::interface::KeySlots + Clone + Send + Sync + 'static,
-    M: crate::domain::model::interface::Model + Clone + Send + Sync + 'static,
+    K: crate::domain::key_slots::interface::KeySlotsServicePort + Clone + Send + Sync + 'static,
+    M: crate::domain::model::interface::ModelServicePort + Clone + Send + Sync + 'static,
 {
     super::service::WalkedDocumentsService::new(instruments, view, documents, slots, model)
 }
