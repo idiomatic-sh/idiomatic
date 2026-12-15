@@ -1,19 +1,21 @@
 //! The `syntax` service's cases.
 use super::constants::TARGET_PROPERTY;
+use super::types;
 use super::types::{Kind, Property};
-use super::{service, types};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::Field;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::SyntaxServicePort;
 use ryo_language::{
     ByteSlice, CellsService, Count, FieldCode, FieldNames, FileId, FileTrees, FixedNames, NameText,
-    NodeId, Offset, Position, TreeRead, TreeWrite as _, WalkKinds, WalkVocabulary,
+    NodeId, Offset, Position, PropertyId, TreeRead, TreeWrite as _, WalkKinds, WalkVocabulary,
 };
 use ryo_replay::PointProbe;
+use strum::IntoEnumIterator as _;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy, Debug)]
@@ -86,11 +88,11 @@ fn subject(question: Input) -> Value {
             "error",
         ),
         Question::Fields => {
-            let numbered = service::fields()
+            let numbered = Field::iter()
                 .enumerate()
-                .all(|(place, field)| usize::from(u16::from(service::field_bits(field))) == place);
-            let names = service::fields()
-                .map(|field| <&str>::from(service::field_name(field)))
+                .all(|(place, field)| usize::from(u16::from(FieldCode::from(field))) == place);
+            let names = Field::iter()
+                .map(|field| <&str>::from(NameText::from(field)))
                 .collect::<Vec<_>>()
                 .join("|");
             (
@@ -108,7 +110,7 @@ fn subject(question: Input) -> Value {
                 Property::SystemId,
                 Property::DocumentMode,
             ]
-            .map(|property| u16::from(service::property_id(property)));
+            .map(|property| u16::from(PropertyId::from(property)));
             let target_raw = u16::from(TARGET_PROPERTY);
             let after = dom.iter().max().map(|last| last + 1_u16);
             (

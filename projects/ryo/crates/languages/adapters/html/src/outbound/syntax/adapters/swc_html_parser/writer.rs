@@ -6,8 +6,8 @@ use crate::domain::bases::types::{Targeting, Whose};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{BASE, EMPTY, TARGET_PROPERTY};
-use crate::domain::syntax::types::{Kind, Property, Reference};
-use crate::domain::syntax::{service as syntax, types as syntax_types};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Field, Kind, Property, Reference};
 use ryo_language::{
     ByteSpan, FieldCode, Instruments, NameText, Offset, PointName, PropertyId, TreeRead,
     WrittenTarget,
@@ -48,8 +48,8 @@ impl<'a, Tree, I, B> Numbered<'a, Tree, I, B> {
 }
 
 /// The role a node of `kind` has under its parent, as the code the tree holds.
-const fn field(kind: Kind) -> FieldCode {
-    syntax::field_bits(syntax::field_of_kind(kind))
+fn field(kind: Kind) -> FieldCode {
+    FieldCode::from(Field::from(kind))
 }
 
 impl<Tree: TreeRead, I: Instruments, B: BasesServicePort> Numbered<'_, Tree, I, B> {
@@ -112,13 +112,13 @@ impl<Tree: TreeRead, I: Instruments, B: BasesServicePort> Numbered<'_, Tree, I, 
     /// comment always have.
     pub(super) fn properties(&mut self, values: &[PropertyValue<'_>]) {
         for PropertyValue { key, value } in values {
-            self.property(syntax::property_id(*key), *value);
+            self.property(PropertyId::from(*key), *value);
         }
         for PropertyValue { key, value } in values {
             if <&str>::from(*value).is_empty() && *key != Property::Value {
                 continue;
             }
-            self.leaf(Kind::Node(syntax::property_node(*key)), *value);
+            self.leaf(Kind::Node(Node::from(*key)), *value);
         }
     }
 
@@ -155,13 +155,13 @@ impl<Tree: TreeRead, I: Instruments, B: BasesServicePort> Numbered<'_, Tree, I, 
             },
         ]);
         // What a URL-valued attribute points at is resolved as a link is; its value as written stays its `value`.
-        if syntax::url_valued(
+        if Reference::from((
             [namespace, tag_name],
             [
                 NameText::from(attribute_namespace),
                 NameText::from(attribute.name.as_ref()),
             ],
-        ) == Reference::Url
+        )) == Reference::Url
         {
             let whose = if <&str>::from(tag_name) == BASE {
                 Whose::Base

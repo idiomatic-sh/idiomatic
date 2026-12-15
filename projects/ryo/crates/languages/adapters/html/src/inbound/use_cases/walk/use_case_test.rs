@@ -7,19 +7,20 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Matched, Word};
 use crate::domain::file_view::types::HtmlScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::Kind;
-use crate::domain::syntax::{service as syntax, types as syntax_types};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
-    AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
+    AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldCode, FieldRequest, FileId,
     FileRelation, FileTrees, FillExtent, Fillers, Flag, KindBits, LanguageNaming, NameRef,
-    NoteRequest, Recognition, Relation, SourcePath, Symbols, TextCarriage, TreeRead, VisitRequest,
-    WalkError, WalkRequest, WalkVocabulary, WordRequest,
+    NameText, NoteRequest, Recognition, Relation, SourcePath, Symbols, TextCarriage, TreeRead,
+    VisitRequest, WalkError, WalkRequest, WalkVocabulary, WordRequest,
 };
 use std::sync::atomic::Ordering;
+use strum::IntoEnumIterator as _;
 
 /// Scenarios exercised against `WalkUseCase` and `Fillers`.
 #[derive(Clone, Copy, Debug)]
@@ -284,12 +285,12 @@ where
                 .get(usize::from(u16::from(syntax_types::kind_bits(kind))))
                 == Some(&syntax_types::kind_name(kind))
     });
-    let fields_ok = syntax::fields().all(|field| {
+    let fields_ok = Field::iter().all(|field| {
         vocab
             .fields
             .0
-            .get(usize::from(u16::from(syntax::field_bits(field))))
-            == Some(&syntax::field_name(field))
+            .get(usize::from(u16::from(FieldCode::from(field))))
+            == Some(&NameText::from(field))
     });
     if kinds_ok && fields_ok {
         "aligned"

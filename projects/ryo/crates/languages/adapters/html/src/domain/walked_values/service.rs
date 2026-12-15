@@ -8,10 +8,10 @@ use crate::domain::syntax::constants::{
     ANCHOR, ARTICLE, ASIDE, BREAK, CODE, HEADINGS, HTML_NAMESPACE, ID, INLINE, NAME, NAV, SCRIPT,
     SECTION, STYLE, TEMPLATE, WORD_SPACE,
 };
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{
     Anchor, Defined, Flow, Kind, Property, Readability, Reference, Rootness, Section, Wording,
 };
-use crate::domain::syntax::{service as syntax, types as syntax_types};
 use ryo_language::{
     DeclarationKind, DefinesRow, Dictionary, FileColumns, Instruments, NameText, PointName,
     Position, ProseRow, ReferenceRow, ScopeRow,
@@ -210,7 +210,7 @@ impl<I: Instruments, V: FileViewServicePort<I>> WalkedValuesService<I, V> {
     /// Classify URL attributes.
     fn reference(&self, tree: &FileColumns, at: Position) -> Reference {
         let element = self.view.parent(tree, at);
-        syntax::url_valued(
+        Reference::from((
             [
                 self.view.property(tree, element, Property::Namespace),
                 self.view.property(tree, element, Property::Name),
@@ -219,7 +219,7 @@ impl<I: Instruments, V: FileViewServicePort<I>> WalkedValuesService<I, V> {
                 self.view.property(tree, at, Property::Namespace),
                 self.view.property(tree, at, Property::Name),
             ],
-        )
+        ))
     }
 
     /// Find the section that owns this prose.

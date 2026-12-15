@@ -88,7 +88,7 @@ pub(crate) const EMPTY: &str = "";
 /// The number a URL-valued attribute keeps its target under, resolved to a path of the run as the language contract resolves a link:
 /// the adapter writes it where it builds the tree, which is given the file's path, and `reference` reads it back. It is no DOM
 /// property: it is published nowhere and has no node, so the tree and its numbering are the DOM's alone. Its number, 8, is the one
-/// after the DOM scalar properties, which `property_id` numbers 1 to 7 and a value under `PropertyId(0)` is the attribute's own; a
+/// after the DOM scalar properties, which `PropertyId` numbers 1 to 7 and a value under `PropertyId(0)` is the attribute's own; a
 /// test holds it apart from all of them.
 pub(crate) const TARGET_PROPERTY: PropertyId = PropertyId(8_u16);
 /// HTML vocabulary spelling `code`: its text is code, which a reader of prose does not read.

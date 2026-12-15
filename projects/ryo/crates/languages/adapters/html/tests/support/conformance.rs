@@ -4,7 +4,7 @@
 //! - walks every pinned `.html` file in `tests/fixtures/suite/`, `tests/fixtures/corpus/`,
 //!   `tests/fixtures/spelled/`, and `tests/fixtures/allocation/`,
 //! - verifies every spelled kind in `vocabulary().kinds` is observed with text.
-use super::contract::{Cell, QuietKit, span_cell};
+use super::contract::{Cell, QuietKit, Reading, span_cell};
 use super::tables_fake::ColumnSink;
 use super::{contract, relations};
 use crate::support::contract::FixtureLanguage;
@@ -15,6 +15,7 @@ use ryo_language::{
     SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, VisitRequest,
     WalkRequest, WordRequest,
 };
+use ryo_replay::rows;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -199,7 +200,7 @@ pub(super) fn read_catalog_fixture(
     shown: &str,
     source: &[u8],
     seen_spelled: &mut BTreeSet<String>,
-) -> Result<Vec<Vec<Cell>>, String> {
+) -> Result<Reading, String> {
     let walk = linked.walk();
     let vocabulary = walk.vocabulary();
     let unknowns = walk.unknown_reasons();
@@ -216,7 +217,7 @@ pub(super) fn read_catalog_fixture(
         notes: NoteRequest::Unwanted,
         words: WordRequest::Wanted,
     };
-    let mut out = Vec::new();
+    let mut out = None;
     reader
         .visit(visit, &mut symbols, &mut |file, syms| {
             contract::record_spelled_kinds(
@@ -248,7 +249,10 @@ pub(super) fn read_catalog_fixture(
                     shown,
                     dfs_map: &dfs_map,
                 };
-                out = project_tree_relation(native, &view);
+                out = Some(Reading {
+                    rows: project_tree_relation(native, &view),
+                    answer: None,
+                });
                 return;
             }
             let kinds = CatalogService.kinds(relation);
@@ -257,7 +261,7 @@ pub(super) fn read_catalog_fixture(
             let answer = file
                 .facts
                 .fill(relation, &demand, file.fact_words, &mut sink);
-            let shape = ryo_replay::rows::validate_fill(
+            let shape = rows::validate_fill(
                 relation,
                 &answer,
                 &FactAnswer::Answered(FillExtent::Asked),
@@ -267,10 +271,13 @@ pub(super) fn read_catalog_fixture(
             assert!(shape.is_ok(), "{shown}: {shape:?}");
             let lookup = &*file.fact_words;
             let decoded = contract::decode_columns(&sink, kinds, lookup, source, shown, unknowns);
-            out = remap_nodes(decoded, &dfs_map);
+            out = Some(Reading {
+                rows: remap_nodes(decoded, &dfs_map),
+                answer: Some(answer),
+            });
         })
         .map_err(|err| format!("walk of {shown} for {relation:?} failed: {err:?}"))?;
-    Ok(out)
+    out.ok_or_else(|| format!("visit did not run for {shown}"))
 }
 
 /// Exact expected `(walk, project)` coverage pair for every catalog relation of HTML.
@@ -527,7 +534,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
         let actual =
             read_catalog_fixture(&linked, item.relation, &shown, &bytes, &mut seen_spelled)?;
         assert_eq!(
-            actual, item.expected.rows,
+            actual, item.expected.reading,
             "conformance row mismatch for {folder} ({:?})",
             item.relation
         );

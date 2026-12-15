@@ -2,11 +2,11 @@
 use super::interface::{FileViewReadServicePort, FileViewServicePort};
 use super::types::{HtmlFile, HtmlScratch, ViewPorts};
 use crate::domain::syntax::constants::{EMPTY, TARGET_PROPERTY};
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, Property};
-use crate::domain::syntax::{service as syntax, types as syntax_types};
 use ryo_language::{
     ByteSpan, Dictionaries, Dictionary, Element, FileColumns, FileId, FileSummary, Instruments,
-    NameText, NodeId, PointName, Position, PropertyText, Symbol, TextBytes, TreeLookup,
+    NameText, NodeId, PointName, Position, PropertyId, PropertyText, Symbol, TextBytes, TreeLookup,
     WalkRequest,
 };
 
@@ -78,7 +78,7 @@ impl<
         match self
             .state
             .lookup
-            .property_of(tree, at, syntax::property_id(property))
+            .property_of(tree, at, PropertyId::from(property))
         {
             PropertyText::Recorded(text) => text,
             PropertyText::Unrecorded => NameText::from(EMPTY),
