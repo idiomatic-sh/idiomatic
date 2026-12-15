@@ -48,6 +48,7 @@ struct PooledFillState<'f> {
 
 /// Whole-relation filler emitting one `FunctionRow` per `KIND_FUNC` token and optional partial reports.
 struct PooledFunctionItem<I> {
+    /// Recorder used by the generated fill implementation.
     instruments: I,
 }
 
@@ -94,6 +95,7 @@ fn write_link(file: &PooledFillState<'_>, src: u32, dst: u32, rows: &mut impl Ro
 
 /// Keyed filler for `TokenLink` answering whole, source-keyed, and target-keyed demands.
 struct PooledTokenLinkItem<I> {
+    /// Recorder used by the generated fill implementation.
     instruments: I,
 }
 
@@ -116,18 +118,21 @@ ryo_language::fills! {
     }
 }
 
+/// Emit an absent filler for a relation unless this fixture serves it.
 macro_rules! all_but_pooled_entry {
     (function $row:ident) => {};
     (token_link $row:ident) => {};
     ($module:ident $row:ident) => { ryo_language::no_fillers!(@entry $module $row); };
 }
 
+/// Apply the pooled fixture’s exclusions to the complete relation catalog.
 macro_rules! all_but_pooled {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
         $( $( all_but_pooled_entry!($module $row); )* )*
     };
 }
 
+/// Expand the fixture’s compact method declarations into ordinary trait methods.
 macro_rules! compact_methods {
     ($(fn $name:ident($($params:tt)*) $(-> $ret:ty)? { $($body:tt)* })*) => {
         $(fn $name($($params)*) $(-> $ret)? { $($body)* })*

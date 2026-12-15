@@ -230,37 +230,28 @@ where
     assert_single_column(&retained_table, CellWord::from(4_u64), Count::from(2));
     let submitted = vec![single_word];
     let blank = service.open_filler(&prepared);
-    assert_eq!(
-        blank.filled().map(|validated| validated.inner.rows),
-        Ok(empty)
-    );
+    assert_eq!(blank.filled().map(|table| table.inner.rows), Ok(empty));
     let mut single_fill = service.open_filler(&prepared);
     single_fill.column(submitted);
-    assert_eq!(
-        single_fill.filled().map(|validated| validated.inner.rows),
-        Ok(one)
-    );
+    assert_eq!(single_fill.filled().map(|table| table.inner.rows), Ok(one));
     let pair = test_shape(&[("left", CellKind::Number), ("right", CellKind::Number)]);
     let two_columns = shapes.open(&pair);
     let mut balanced = service.open_filler(&two_columns);
     balanced.column(vec![single_word]);
     balanced.column(vec![gathered_words[0]]);
-    assert_eq!(
-        balanced.filled().map(|validated| validated.inner.rows),
-        Ok(one)
-    );
+    assert_eq!(balanced.filled().map(|table| table.inner.rows), Ok(one));
     let mut uneven = service.open_filler(&two_columns);
     uneven.column(vec![single_word]);
     uneven.column(gathered_words.to_vec());
     assert_eq!(
-        uneven.filled().map(|validated| validated.inner.rows),
+        uneven.filled().map(|table| table.inner.rows),
         Err(TableError::UnequalColumnLengths)
     );
     let mut excess = service.open_filler(&prepared);
     excess.column(vec![1_u64.into()]);
     excess.column(vec![2_u64.into()]);
     assert_eq!(
-        excess.filled().map(|validated| validated.inner.rows),
+        excess.filled().map(|table| table.inner.rows),
         Err(TableError::WrongColumnCount {
             filled: 2.into(),
             shape: 1.into()
