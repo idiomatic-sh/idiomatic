@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**The application proof is now enforced at its own placement.** The standalone service and enclosing workflow both rejected eight substitutions across interface, implementation, factory and test. Rust alone still compiled both test-file replacements. The workflow also rejected a disconnected checker. The generated, filled service passed TM and three compiled tests. Reopening each of the 22 required slots failed both Rust and TM. Two further controls failed the substitution test when the service ignored its dependency or its recorder. Claude Opus reviewed the patch. The [workflow example](specs/workflow.md#computing-a-weight) shows an injected fake and independent answers.
+
+All 394 definitions validated. The local workspace report was unchanged from [#998](https://github.com/idiomatic-sh/idiomatic/pull/998) at **9,338 findings and 30 suppressions**. No production edits. The [ledger](TASTEMAKER.md#asset-bugs) separates locally verified fixes from open issues and proposed improvements.
+
 **Shared concept declarations · [asset update 28](TASTEMAKER.md#asset-updates).** The generated service type, constructor and imported port implementation are mandatory for the owning concept. TM 0.1.7 validated 394/394 definitions. A filled nested scaffold passed TM and its compiled test. All three unfilled slots failed both gates. A substituted port failed the template. Claude Opus reviewed the change.
 
 Compared with [#997](https://github.com/idiomatic-sh/idiomatic/pull/997), the full report gained **1,099 diagnostics in 311 files** and lost none. TM reports each missing declaration separately. The additions cover 297 structs or visibilities, 201 inherent implementation blocks, 294 constructors and 307 port implementations. In 13 files, a qualified trait path was the only mismatch. The canonical spelling imports the port explicitly. Total **9,338 findings and 30 suppressions**. These counts describe local migration work. No production code or baseline changed.

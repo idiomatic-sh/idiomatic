@@ -1,0 +1,131 @@
+## 0.4.23
+
+Require the generated application checker in the completed test file. Keep the independent workflow check that the test exercises the contract.
+
+## 0.4.22
+
+Generate and check the component-private service, constructor and port implementation for each concept, including nested services.
+
+## 0.4.21
+
+Check the generated factory constructor name and visibility while leaving its typed inputs and return contract to the role.
+
+## 0.4.20
+
+Generate and check the same application service type, constructor and port implementation. Keep the operation signature specific to its contract.
+
+## 0.4.19
+
+Check that a borrowed reader exercises the selected worker with local scratch and an independent expected answer.
+
+## 0.4.18
+
+Follow an immutable local from a component factory to its borrowed service checker.
+
+## 0.4.17
+
+Recognize direct checks of values computed by returned Rust functions.
+
+## 0.4.16
+
+Check projected results, collected iterators and changes to borrowed outputs.
+
+## 0.4.15
+
+Check consuming service selectors through independently verified operations on the returned port.
+
+## 0.4.14
+
+Use the service test scaffold that shows how to verify commands returning unit.
+
+## 0.4.13
+
+Require observable, independently checked effects for service operations that return unit.
+
+## 0.4.12
+
+Apply unit and replay obligations to the same set of executable roles.
+
+## 0.4.11
+
+Apply unit and replay obligations to the same set of executable roles.
+
+## 0.4.10
+
+Require unit tests, independent replay selectors and pinned expected comparisons for each discovered implementation.
+
+## 0.4.9
+
+Keep caller-selected implementations behind the contracts owned by their consumers.
+
+## 0.4.8
+
+Generate and check component wiring for each discovered instance.
+
+## 0.4.7
+
+Enforce one factory per injectable component, static dispatch and caller-selected dependencies.
+
+## 0.4.6
+
+Expose construction through src/factory.rs and keep implementation choices at the edge.
+
+## 0.4.5
+
+Use the updated contracts for independently scaffolded roles.
+
+## 0.4.4
+
+Use the updated contracts for independently scaffolded roles.
+
+## 0.4.3
+
+Use the updated contracts for independently scaffolded roles.
+
+## 0.4.2
+
+Use the updated contracts for independently scaffolded roles.
+
+# workflow-crate 0.4.1
+
+Use wiring template placements for concrete selection. Treat ordinary factories, connections and entry points as consumers.
+
+# workflow-crate 0.4.0
+
+Expose inbound use cases, their data and errors, and construction. Keep implementation layers private.
+
+# workflow-crate 0.3.4
+
+Require a distinct OutboundPort contract for each outbound adapter. Keep domain services separate from outbound registration.
+
+# 0.3.3
+
+Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.
+
+# 0.3.2
+
+Check for discarded constructor inputs on services, adapters, use cases and executable items.
+
+# workflow-crate 0.3.1
+
+- Check injected inbound and application services under the shared hexagonal roles.
+
+# 0.3.0
+
+Discover services at any nesting depth and apply the same interface and construction checks in all six crate families.
+
+# 0.2.3
+
+Recognize a borrowed instrument parameter when its generic has an Instruments bound on the same implementation.
+
+# 0.2.2
+
+Require complete port and adapter layouts, including their interfaces and shared contracts.
+
+# 0.2.1
+
+Require every outbound adapter to run its own port contract directly from an active test.
+
+# 0.2.0
+
+Require independently runnable captured operations at the executable placements of this crate.

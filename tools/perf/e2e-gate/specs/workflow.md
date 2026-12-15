@@ -484,7 +484,7 @@ pub trait WeighServicePort {
 }
 ```
 
-The [application service template](../../../../tastemaker/specs/application-service/0.2.10/templates/service/template.toml) generates and checks `WeighService`, its `pub(super) fn new` and its implementation of the imported `WeighServicePort`. The domain chooses the operations and their typed inputs. Keep shared declarations visible when `scaffold` is false. A generation-only branch is appropriate for the initial method body and its required blanks.
+The [application service template](../../../../tastemaker/specs/application-service/0.2.11/templates/service/template.toml) generates and checks `WeighService`, its `pub(super) fn new` and its implementation of the imported `WeighServicePort`. The domain chooses the operations and their typed inputs. Keep shared declarations visible when `scaffold` is false. A generation-only branch is appropriate for the initial method body and its required blanks.
 
 ```rust
 // src/application/weigh/service.rs
@@ -525,6 +525,39 @@ impl<D: DependencyPort, I: Instruments> WeighServicePort for WeighService<D, I> 
                     })
             })
     }
+}
+```
+
+The [test template](../../../../tastemaker/templates/service-test/0.1.4/template.toml) requires a private `check` function. The workflow checks that a test invokes it against the application contract. The test supplies the input and the expected result independently.
+
+```rust
+// src/application/weigh/service_test.rs
+use super::errors::WeighError;
+use super::interface::WeighServicePort;
+use super::types::{WeighReport, WeighRequest};
+use crate::outbound::archive::{
+    errors::ArchiveError, interface::ArchiveOutboundPort, types::{ArchiveReport, ArchiveRequest},
+};
+
+struct OneRecord;
+
+impl ArchiveOutboundPort for OneRecord {
+    fn archive(&self, request: ArchiveRequest) -> Result<ArchiveReport, ArchiveError> {
+        match request.0 {
+            0 => Ok(ArchiveReport(42)),
+            _ => Err(ArchiveError::Failure(std::io::ErrorKind::UnexpectedEof)),
+        }
+    }
+}
+
+fn check(service: &impl WeighServicePort) {
+    assert_eq!(service.weigh(WeighRequest(0)), Ok(WeighReport(84)));
+    assert_eq!(service.weigh(WeighRequest(1)), Err(WeighError::Missing));
+}
+
+#[test]
+fn weighs_one_record() {
+    check(&super::factory::new(OneRecord, instrumentation::Off));
 }
 ```
 
