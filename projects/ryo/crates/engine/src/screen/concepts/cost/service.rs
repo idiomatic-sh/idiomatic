@@ -1,77 +1,14 @@
 //! Fixed-price witness ordering service, family classification, and recursive cost scheduling.
 
-use super::interface::Price;
+use super::interface::CostServicePort;
 use super::types::{FamilyMask, TestPrice, WitnessFamily};
-use crate::screen::concepts::compact::service::WitnessCompactor;
+use crate::screen::concepts::compact::interface::CompactServicePort;
 use crate::screen::concepts::compile::types::{
     DomainId, NeedId, ScreenDomain, ScreenNeed, WitnessFact, WitnessProgram,
 };
 use crate::screen::types::ScreenPoint;
 use instrumentation::Instruments;
 use ryo_table::table::types::Count;
-
-impl TestPrice {
-    /// Constructs a price for a single family with its assigned cost.
-    #[must_use = "Use the constructed TestPrice to compare and order witness branches."]
-    pub(crate) const fn of_family(family: WitnessFamily, cost: Count) -> Self {
-        Self {
-            mask: family_bit(family),
-            cost,
-        }
-    }
-
-    /// Combines two branch prices by unioning masks and taking the maximum cost.
-    #[must_use = "Use the combined TestPrice to propagate parent expression cost."]
-    pub(crate) fn combined(self, other: Self) -> Self {
-        let left_cost = usize::from(self.cost);
-        let right_cost = usize::from(other.cost);
-        Self {
-            mask: FamilyMask(self.mask.0 | other.mask.0),
-            cost: Count::from(left_cost.max(right_cost)),
-        }
-    }
-}
-
-/// Returns the one-bit mask representing `family`.
-#[must_use = "Use the bitmask to record reached witness families."]
-pub(crate) const fn family_bit(family: WitnessFamily) -> FamilyMask {
-    let shift: u8 = match family {
-        WitnessFamily::Logic => 0_u8,
-        WitnessFamily::Shape => 1_u8,
-        WitnessFamily::Text => 2_u8,
-        WitnessFamily::Fact => 3_u8,
-        WitnessFamily::Parent => 4_u8,
-        WitnessFamily::Child => 5_u8,
-        WitnessFamily::Exclusion => 6_u8,
-        WitnessFamily::Row => 7_u8,
-        WitnessFamily::Schedule => 8_u8,
-        WitnessFamily::Count => 9_u8,
-        WitnessFamily::Sets => 10_u8,
-        WitnessFamily::Filename => 11_u8,
-        WitnessFamily::Project => 12_u8,
-    };
-    FamilyMask(1_u16 << shift)
-}
-
-/// Default fixed cost per witness family, matching build 139's cost order.
-#[must_use = "Pass the default family cost to WitnessProgram::arrange_by."]
-pub(crate) fn default_family_cost(family: WitnessFamily) -> Count {
-    let rank: usize = match family {
-        WitnessFamily::Logic => 0_usize,
-        WitnessFamily::Shape => 1_usize,
-        WitnessFamily::Filename => 2_usize,
-        WitnessFamily::Project => 3_usize,
-        WitnessFamily::Text => 4_usize,
-        WitnessFamily::Parent | WitnessFamily::Child => 5_usize,
-        WitnessFamily::Row => 6_usize,
-        WitnessFamily::Exclusion => 7_usize,
-        WitnessFamily::Sets => 8_usize,
-        WitnessFamily::Count => 9_usize,
-        WitnessFamily::Fact => 10_usize,
-        WitnessFamily::Schedule => 11_usize,
-    };
-    Count::from(rank)
-}
 
 /// Scored term used when ordering `ScreenNeed::Terms` without bare tuples.
 #[derive(Clone, Copy, Debug)]
@@ -84,7 +21,7 @@ struct ScoredNeed {
 
 /// Classifies the witness family of a single node domain instruction.
 #[must_use = "Use the family classification to price a domain instruction."]
-pub(crate) fn domain_family(domain: &ScreenDomain, facts: &[WitnessFact]) -> WitnessFamily {
+fn domain_family(domain: &ScreenDomain, facts: &[WitnessFact]) -> WitnessFamily {
     match *domain {
         ScreenDomain::Any
         | ScreenDomain::Empty
@@ -106,7 +43,7 @@ pub(crate) fn domain_family(domain: &ScreenDomain, facts: &[WitnessFact]) -> Wit
 
 /// Classifies the witness family of a single file need instruction.
 #[must_use = "Use the family classification to price a file need instruction."]
-pub(crate) fn need_family(
+fn need_family(
     need: &ScreenNeed,
     domains: &[ScreenDomain],
     facts: &[WitnessFact],
@@ -135,7 +72,7 @@ pub(crate) fn need_family(
 struct CostScheduler<'a, F> {
     /// Program state being ordered in place.
     state: &'a mut WitnessProgram,
-    /// Pricing callback supplied by `Price`.
+    /// Pricing callback bound at construction.
     price: F,
     /// Memoized prices per domain index.
     domain_prices: Vec<Option<TestPrice>>,
@@ -156,12 +93,15 @@ where
             return TestPrice::default();
         };
         let family = need_family(&need, &self.state.domains, &self.state.facts);
-        let mut total = TestPrice::of_family(family, (self.price)(family));
+        let mut total = TestPrice {
+            mask: FamilyMask::from(family),
+            cost: (self.price)(family),
+        };
         match need {
             ScreenNeed::Both { left, right } | ScreenNeed::Either { left, right } => {
                 let left_p = self.schedule_need(left);
                 let right_p = self.schedule_need(right);
-                total = total.combined(left_p).combined(right_p);
+                total = total | left_p | right_p;
                 if usize::from(left_p.cost) > usize::from(right_p.cost)
                     && let Some(
                         ScreenNeed::Both {
@@ -181,7 +121,7 @@ where
                 let mut scored = Vec::with_capacity(terms.len());
                 for item in terms {
                     let item_p = self.schedule_need(item);
-                    total = total.combined(item_p);
+                    total = total | item_p;
                     scored.push(ScoredNeed {
                         cost: item_p.cost,
                         id: item,
@@ -194,7 +134,7 @@ where
                     *target = scored.into_iter().map(|entry| entry.id).collect();
                 }
             }
-            ScreenNeed::Some(domain) => total = total.combined(self.schedule_domain(domain)),
+            ScreenNeed::Some(domain) => total = total | self.schedule_domain(domain),
             ScreenNeed::Any
             | ScreenNeed::Empty
             | ScreenNeed::PathMatches { .. }
@@ -219,12 +159,15 @@ where
             return TestPrice::default();
         };
         let family = domain_family(&domain, &self.state.facts);
-        let mut total = TestPrice::of_family(family, (self.price)(family));
+        let mut total = TestPrice {
+            mask: FamilyMask::from(family),
+            cost: (self.price)(family),
+        };
         match domain {
             ScreenDomain::Both { left, right } | ScreenDomain::Either { left, right } => {
                 let left_p = self.schedule_domain(left);
                 let right_p = self.schedule_domain(right);
-                total = total.combined(left_p).combined(right_p);
+                total = total | left_p | right_p;
                 if usize::from(left_p.cost) > usize::from(right_p.cost)
                     && let Some(
                         ScreenDomain::Both {
@@ -241,7 +184,7 @@ where
                 }
             }
             ScreenDomain::Parents(inner) | ScreenDomain::Children(inner) => {
-                total = total.combined(self.schedule_domain(inner));
+                total = total | self.schedule_domain(inner);
             }
             ScreenDomain::Any
             | ScreenDomain::Empty
@@ -263,7 +206,7 @@ where
 
 /// Visits exact outputs first, then positive roots, ordering tests and returning per-need costs.
 #[must_use = "Pass the returned per-need cost table into compaction and associative grouping."]
-pub(crate) fn schedule_program(
+fn schedule_program(
     state: &mut WitnessProgram,
     price: impl Fn(WitnessFamily) -> Count,
 ) -> Vec<Count> {
@@ -295,37 +238,53 @@ pub(crate) fn schedule_program(
         .collect()
 }
 
-/// Default [`Price`] service applying build 139's fixed cost per witness family.
-#[derive(Clone, Debug)]
-pub struct PriceService<I> {
-    /// Reachability pass applied after scheduling.
-    compactor: WitnessCompactor<I>,
-    /// Measuring adapter injected at composition time.
-    instruments: I,
+/// Order witness branches and then compact the reachable instructions.
+#[derive(Debug)]
+pub(super) struct CostService<I, C, P> {
+    /// Caller-selected schedule, compaction pass and recorder.
+    inputs: crate::selection::types::CostInputs<C, P, I>,
 }
 
-impl<I> PriceService<I>
+impl<I, C, P> CostService<I, C, P>
 where
     I: Instruments,
 {
-    /// Builds the fixed-price cost-ordering service with its measuring kit.
-    #[must_use = "Constructing PriceService has no effect unless handed to ScreenService or Price::arrange is called."]
-    pub fn new(instruments: I) -> Self {
+    /// Bind both ordering choices before a program is prepared.
+    pub(super) const fn new(compactor: C, price: P, instruments: I) -> Self {
         Self {
-            compactor: WitnessCompactor::new(instruments.clone()),
-            instruments,
+            inputs: crate::selection::types::CostInputs {
+                compactor,
+                price,
+                instruments,
+            },
         }
     }
 }
 
-impl<I> Price for PriceService<I>
+impl<I, C, P> CostServicePort for CostService<I, C, P>
 where
     I: Instruments,
+    C: CompactServicePort,
+    P: Fn(WitnessFamily) -> Count + Send + Sync,
 {
     fn arrange(&self, program: &mut WitnessProgram) {
-        let start = self.instruments.enter(ScreenPoint::PrepareArrange.into());
-        let costs = schedule_program(program, default_family_cost);
-        self.compactor.compact(program, &costs);
-        self.instruments.leave(start, &[]);
+        self.inputs
+            .instruments
+            .measure(ScreenPoint::PrepareArrange.into(), || {
+                let costs = schedule_program(program, &self.inputs.price);
+                self.inputs.compactor.compact(program, &costs);
+            });
+    }
+}
+
+impl core::ops::BitOr for TestPrice {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self {
+        let left_cost = usize::from(self.cost);
+        let right_cost = usize::from(rhs.cost);
+        Self {
+            mask: FamilyMask(self.mask.0 | rhs.mask.0),
+            cost: Count::from(left_cost.max(right_cost)),
+        }
     }
 }

@@ -12,6 +12,7 @@ use crate::workers::Workers;
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
     BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFile as _, CrossFileAnswers,
     CrossFileEnv, CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileService, FileBytes,
@@ -365,7 +366,7 @@ where
     I: Instruments,
 {
     CrossFileWorkers {
-        budget: ryo_engine::factory::new(kit.clone()),
+        budget: ryo_engine::factory::new(kit.clone()).budget(),
         workers: crate::workers::bind(kit),
     }
 }

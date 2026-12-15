@@ -11,7 +11,7 @@ use crate::screen_fixture::{
 use crate::subject::ProvedNodes as _;
 use crate::subject::ScreenResults as _;
 use crate::subject::{
-    Screen as _, ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict,
+    ScreenRequirements, ScreenScratch, ScreenServicePort as _, ScreenTarget, Screens, Verdict,
 };
 use crate::walk_fixture::{FIELD_NAME, KIND_FUNC, KIND_ROOT};
 use crate::{blocks, isolated, live_bytes};

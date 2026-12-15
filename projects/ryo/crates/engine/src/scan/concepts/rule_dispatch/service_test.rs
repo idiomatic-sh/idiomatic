@@ -39,7 +39,7 @@ use crate::screen::concepts::compile::types::{
 };
 use crate::screen::concepts::evaluate::types::WitnessBitMask;
 use crate::screen::concepts::exact::types::LocationColumn;
-use crate::screen::interface::{Screen, ScreenFile};
+use crate::screen::interface::{ScreenFile, ScreenServicePort as Screen};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};

@@ -37,7 +37,7 @@ use crate::scan::types::{
     FileRead, JobRules, ManifestRole, ProjectNotes, RequestPlace, ScanBinding, ScanFile,
     ScanInputs, ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
 };
-use crate::screen::interface::{Screen, ScreenFile};
+use crate::screen::interface::{ScreenFile, ScreenServicePort as Screen};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};

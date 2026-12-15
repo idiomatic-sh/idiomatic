@@ -1,5 +1,6 @@
 //! Reachability compaction, associative need grouping, and lazy neighbor edge extraction.
 
+use super::interface::CompactServicePort;
 use crate::screen::concepts::compile::types::{
     ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId, NEED_ANY, NEED_EMPTY, NeedId, ReachMode,
     ScreenDomain, ScreenNeed, StepDirection, SyntaxOnlyFlag, WitnessEdge, WitnessProgram,
@@ -22,9 +23,9 @@ struct CompactArena<T> {
     kept: Vec<T>,
 }
 
-impl<T> CompactArena<T> {
+impl<T> From<Vec<T>> for CompactArena<T> {
     /// Initializes a compaction arena over `old`.
-    fn new(old: Vec<T>) -> Self {
+    fn from(old: Vec<T>) -> Self {
         let len = old.len();
         Self {
             old,
@@ -32,7 +33,9 @@ impl<T> CompactArena<T> {
             kept: Vec::new(),
         }
     }
+}
 
+impl<T> CompactArena<T> {
     /// Appends `value` as the compacted representation of `old_idx` and returns its new index.
     fn keep(&mut self, old_idx: Count, value: T) -> Count {
         let next_idx = Count::from(self.kept.len());
@@ -336,7 +339,7 @@ fn group_associative_needs(state: &mut WitnessProgram, costs: &[Count]) {
 
 /// Compiles lazy neighbor edge descriptors for `Both(candidates, Parents/Children)`.
 #[must_use = "Store the compiled edge descriptors on WitnessProgram."]
-pub(crate) fn compile_lazy_edges(domains: &[ScreenDomain]) -> Vec<Option<WitnessEdge>> {
+fn compile_lazy_edges(domains: &[ScreenDomain]) -> Vec<Option<WitnessEdge>> {
     let mut edges = vec![None; domains.len()];
     for (idx, domain) in domains.iter().enumerate() {
         let ScreenDomain::Both { left, right } = *domain else {
@@ -393,7 +396,7 @@ pub(crate) fn compile_lazy_edges(domains: &[ScreenDomain]) -> Vec<Option<Witness
 
 /// Computes whether each domain depends solely on syntax or reads filled facts.
 #[must_use = "Store syntax-only flags on WitnessProgram for pre-fill scheduling."]
-pub(crate) fn compute_syntax_only(domains: &[ScreenDomain]) -> Vec<SyntaxOnlyFlag> {
+fn compute_syntax_only(domains: &[ScreenDomain]) -> Vec<SyntaxOnlyFlag> {
     let mut flags = vec![SyntaxOnlyFlag::SyntaxOnly; domains.len()];
     for (idx, domain) in domains.iter().enumerate() {
         let reads = |id: DomainId| flags.get(id.0).copied() == Some(SyntaxOnlyFlag::ReadsFacts);
@@ -421,13 +424,13 @@ pub(crate) fn compute_syntax_only(domains: &[ScreenDomain]) -> Vec<SyntaxOnlyFla
 }
 
 /// Compacts reachable instructions, folds associative terms, and extracts lazy neighbor edges.
-pub(crate) fn compact_and_optimize(state: &mut WitnessProgram, need_costs: &[Count]) {
+fn compact_and_optimize(state: &mut WitnessProgram, need_costs: &[Count]) {
     let old_domains = core::mem::take(&mut state.domains);
     let old_needs = core::mem::take(&mut state.needs);
     let mut compactor = ReachableCompactor {
         patterns: &state.patterns,
-        domains: CompactArena::new(old_domains),
-        needs: CompactArena::new(old_needs),
+        domains: CompactArena::from(old_domains),
+        needs: CompactArena::from(old_needs),
         some_by_domain: Vec::new(),
         domain_dedup: FxHashMap::default(),
         need_dedup: FxHashMap::default(),
@@ -474,22 +477,26 @@ pub(crate) fn compact_and_optimize(state: &mut WitnessProgram, need_costs: &[Cou
 
 /// Compact the reachable portion of a scheduled witness program.
 #[derive(Clone, Debug)]
-pub(crate) struct WitnessCompactor<I> {
+pub(super) struct CompactService<I> {
     /// Recorder shared with the pricing service.
     instruments: I,
 }
 
-impl<I> WitnessCompactor<I>
+impl<I> CompactService<I>
 where
     I: instrumentation::Instruments,
 {
     /// Bind the recorder at screen construction.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
 
-    /// Compact reachable instructions and build the lazy edges used by evaluation.
-    pub(crate) fn compact(&self, program: &mut WitnessProgram, costs: &[Count]) {
+impl<I> CompactServicePort for CompactService<I>
+where
+    I: instrumentation::Instruments,
+{
+    fn compact(&self, program: &mut WitnessProgram, costs: &[Count]) {
         self.instruments.measure(
             crate::screen::types::ScreenPoint::PrepareCompact.into(),
             || compact_and_optimize(program, costs),

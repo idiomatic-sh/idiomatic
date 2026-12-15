@@ -32,12 +32,11 @@ use super::concepts::clauses::types::{
 use super::concepts::compile::types::{
     BindingWitnessPlan, NEED_EMPTY, RootIndex, ScreenDomain, WitnessProgram,
 };
-use super::concepts::cost::service::PriceService;
 use super::concepts::evaluate::interface::WitnessRun as _;
 use super::concepts::evaluate::service::WitnessRunService;
 use super::concepts::exact::service::ExactService;
-use super::interface::{Screen as _, ScreenFile};
-use super::service::{ScreenEnv, ScreenParts, ScreenService};
+use super::interface::{ScreenFile, ScreenServicePort};
+use super::types::ScreenParts;
 use super::types::{
     Availability, Completeness, DomainDemand, Facts, Numbering, Offered, ParseRecovery,
     PositionWords, ProjectionCoverage, RelationOffer, RowsKnown, ScreenLanguage,
@@ -48,6 +47,7 @@ use crate::scan::service_test::fake_store::{Store, TestTable};
 use crate::screen::concepts::proved_nodes::interface::ProvedNodes as _;
 use crate::screen::concepts::screen_plan::interface::ScreenPlan as _;
 use crate::screen::concepts::screen_results::interface::ScreenResults as _;
+use crate::selection::interface::SelectionServicePort as _;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::FxHashMap;
 use ryo_language::{ByteSlice, IdentifierTest, LanguageNumber, SourcePath, SourceWords, WordForm};
@@ -140,20 +140,6 @@ impl Instruments for RecordingKit {
             log.push(format!("{point_name}:{outcome_name}"));
         }
     }
-}
-
-struct TestEnv<D>(std::marker::PhantomData<fn() -> D>);
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = RecordingKit>> ScreenEnv
-    for TestEnv<D>
-{
-    type Dictionaries = D;
-    type Price = PriceService<RecordingKit>;
-    type Clauses = ClausesService<RecordingKit>;
-    type WitnessRun = WitnessRunService<RecordingKit>;
-    type Compare = CompareService<Off>;
-    type Exact = ExactService<CatalogService, OperatorCatalogService<Off>, RecordingKit>;
-    type Description = DescriptionService;
-    type Instruments = RecordingKit;
 }
 
 #[derive(Clone, Copy)]
@@ -256,14 +242,15 @@ impl<T: TreeReadServicePort> ScreenFile for BlankFile<T> {
     }
 }
 
-fn make_service(
-    kit: &RecordingKit,
-) -> ScreenService<
-    TestEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = RecordingKit>>,
-> {
-    ScreenService::<TestEnv<_>>::new(ScreenParts {
+fn make_service(kit: &RecordingKit) -> impl ScreenServicePort {
+    crate::factory::new(ScreenParts {
         dictionaries: ryo_symbols::factory::new(kit.clone()),
-        price: PriceService::new(kit.clone()),
+        price: crate::factory::new(crate::selection::types::CostInputs {
+            compactor: crate::factory::new(kit.clone()).compact(),
+            price: Count::from,
+            instruments: kit.clone(),
+        })
+        .cost(),
         clauses: ClausesService::new(kit.clone()),
         witness_run: WitnessRunService::new(kit.clone()),
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
@@ -278,6 +265,7 @@ fn make_service(
         description: DescriptionService,
         instruments: kit.clone(),
     })
+    .screen()
 }
 
 #[test]
@@ -787,22 +775,6 @@ fn intern_kind_words(dict: &mut Dictionary, kind_names: &[&str]) -> Cow<'static,
 }
 
 type CatalogExact = ExactService<CatalogService, OperatorCatalogService<Off>, Off>;
-struct ParityEnv<D, A = CatalogExact>(std::marker::PhantomData<(D, A)>);
-impl<
-    A: ExactAnalysis + Send + Sync,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-> ScreenEnv for ParityEnv<D, A>
-{
-    type Dictionaries = D;
-    type Price = PriceService<Off>;
-    type Clauses = ClausesService<Off>;
-    type WitnessRun = WitnessRunService<Off>;
-    type Compare = CompareService<Off>;
-    type Exact = A;
-    type Description = DescriptionService;
-    type Instruments = Off;
-}
-
 const KINDS: [&str; 4] = ["blank", "root", "function", "call"];
 
 struct ParityIdentifiers;
@@ -836,23 +808,22 @@ fn catalog_exact() -> CatalogExact {
     )
 }
 
-fn new_screen_service() -> ScreenService<
-    ParityEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
-> {
+fn new_screen_service() -> impl ScreenServicePort {
     with_analysis(catalog_exact())
 }
 
-fn with_analysis<A>(
-    exact: A,
-) -> ScreenService<
-    ParityEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>, A>,
->
+fn with_analysis<A>(exact: A) -> impl ScreenServicePort
 where
     A: ExactAnalysis + Send + Sync,
 {
-    ScreenService::<ParityEnv<_, A>>::new(ScreenParts {
+    crate::factory::new(ScreenParts {
         dictionaries: ryo_symbols::factory::new(Off),
-        price: PriceService::new(Off),
+        price: crate::factory::new(crate::selection::types::CostInputs {
+            compactor: crate::factory::new(Off).compact(),
+            price: Count::from,
+            instruments: Off,
+        })
+        .cost(),
         clauses: ClausesService::new(Off),
         witness_run: WitnessRunService::new(Off),
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
@@ -860,6 +831,7 @@ where
         description: DescriptionService,
         instruments: Off,
     })
+    .screen()
 }
 
 fn local_rule(ordinal: u32, steps: Vec<OperatorCall>, emit_step: usize) -> PlannedRule {
@@ -1048,7 +1020,7 @@ fn build_and_bind(
 }
 
 fn prepare_claimed_screens(
-    service: &impl crate::Screen,
+    service: &impl ScreenServicePort,
     programs: &Programs,
     bound: &BoundPrograms,
     admitted: &[RuleOrdinal],
@@ -1440,7 +1412,7 @@ fn eval_spans_screen_off(
 }
 
 fn eval_spans_screen_on(
-    service: &impl crate::Screen,
+    service: &impl ScreenServicePort,
     screens: &Screens,
     programs: &Programs,
     bound: &BoundPrograms,
@@ -1524,9 +1496,7 @@ fn derived_lower_rule() -> PlannedRule {
 }
 
 fn build_parity_suite() -> (
-    ScreenService<
-        ParityEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
-    >,
+    impl ScreenServicePort,
     Programs,
     BoundPrograms,
     Screens,
@@ -1930,7 +1900,7 @@ fn build_and_bind_c3a(
 }
 
 fn prepare_c3a_screens(
-    service: &impl crate::Screen,
+    service: &impl ScreenServicePort,
     programs: &Programs,
     bound: &BoundPrograms,
     admitted: &[RuleOrdinal],
@@ -2209,7 +2179,7 @@ fn c3a_lazy_antijoin_skips_rhs_when_left_is_not_exact() {
 }
 
 fn screen_single_binding(
-    service: &impl crate::Screen,
+    service: &impl ScreenServicePort,
     screens: &Screens,
     binding: BindingNumber,
     file: &ParityFile<
@@ -3012,4 +2982,124 @@ fn selected_analysis_can_withhold_a_valid_root_certificate() {
         ),
         Verdict::Run
     );
+}
+
+#[test]
+fn screen_service_contract() {
+    check(&super::factory::new(ScreenParts {
+        dictionaries: ryo_symbols::factory::new(Off),
+        price: super::concepts::cost::factory::new(
+            super::concepts::compact::factory::new(Off),
+            Count::from,
+            Off,
+        ),
+        clauses: ClausesService::new(Off),
+        witness_run: WitnessRunService::new(Off),
+        compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
+        exact: catalog_exact(),
+        description: DescriptionService,
+        instruments: Off,
+    }));
+}
+
+fn check(service: &impl ScreenServicePort) {
+    let load_dict_service = ryo_symbols::factory::new(Off);
+    let mut load_dict = load_dict_service.layer(&FrozenDictionary::default());
+    let absent = load_dict_service.reserve(&mut load_dict, TextBytes::from(b"".as_slice()));
+    let frozen = load_dict_service.freeze(load_dict);
+    let mut owner_dict = ryo_symbols::factory::new(Off).layer(&frozen);
+    let programs = ryo_programs::programs(frozen, absent, Vec::new(), Vec::<LoadEntry>::new());
+    let bound = ryo_programs::bound_programs(
+        PreparedProgram::default(),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
+        Vec::new(),
+        Vec::<BindEntry>::new(),
+    );
+    let reqs = ScreenRequirements::for_programs(&programs);
+    assert_eq!(
+        service
+            .prepare_screens(
+                &programs,
+                &reqs,
+                &bound,
+                &[],
+                ScreenTarget::Unclaimed,
+                &mut owner_dict,
+            )
+            .requirement_programs,
+        Count::from(0_usize)
+    );
+    let file = BlankFile {
+        tree: ryo_tree::factory::new(
+            Off,
+            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+                Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )),
+        )
+        .empty(),
+    };
+    let mut scratch = ScreenScratch::default();
+    let binding = BindingNumber(Count::from(0_usize));
+    let mut clauses = ClauseTable::default();
+    let _old = clauses.by_binding.insert(
+        binding,
+        BindingClausePlan {
+            unsatisfiable: UnsatisfiableFlag::Unsatisfiable,
+            shape_clauses: Box::new([]),
+            word_clauses: Box::new([]),
+            early_retire: EarlyRetireEligibility::Eligible,
+            cut: CutStatus::FileLocal,
+            filled_reads: Box::new([]),
+            has_late_reads: Presence::Absent,
+        },
+    );
+    let screens = Screens {
+        program: WitnessProgram::empty(),
+        clauses,
+        asked_first: Box::new([]),
+        tree_needs: FxHashMap::default(),
+        word_intern_bindings: rustc_hash::FxHashSet::default(),
+        requirement_programs: Count::from(0_usize),
+    };
+    let mut preliminary = [Verdict::Run];
+    let expected_preliminary = [Verdict::Skip];
+    assert_ne!(preliminary, expected_preliminary);
+    service.contents(&screens, &[binding], &file, &mut scratch, &mut preliminary);
+    assert_eq!(preliminary, expected_preliminary);
+
+    let late_binding = BindingNumber(Count::from(4_usize));
+    let mut program = WitnessProgram::empty();
+    let root = RootIndex(program.roots.len());
+    program.roots.push(NEED_EMPTY);
+    let _previous = program.by_binding.insert(
+        late_binding,
+        BindingWitnessPlan {
+            rule: RuleOrdinal::from(0_u32),
+            roots: vec![root].into_boxed_slice(),
+            crossing_count: Count::from(0_usize),
+            domain_roots: Box::new([]),
+            filled_reads: Box::new([]),
+            has_late_reads: Presence::Present,
+        },
+    );
+    let late_screens = Screens {
+        program,
+        clauses: ClauseTable::default(),
+        asked_first: Box::new([]),
+        tree_needs: FxHashMap::default(),
+        word_intern_bindings: rustc_hash::FxHashSet::default(),
+        requirement_programs: Count::from(0_usize),
+    };
+    let mut after_fill = [Verdict::Run];
+    let expected_after_fill = [Verdict::DeferredEmpty];
+    assert_ne!(after_fill, expected_after_fill);
+    service.checks(
+        &late_screens,
+        &[late_binding],
+        &file,
+        &mut scratch,
+        &mut after_fill,
+    );
+    assert_eq!(after_fill, expected_after_fill);
 }

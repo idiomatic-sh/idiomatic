@@ -19,7 +19,7 @@ use super::interface::{CrossFileSink, Scan, ScanWorkers, WorkerState};
 use super::types::{
     FileLanguage, FileRead, JobRules, ProjectNotes, ScanFile, ScanInputs, ScanOutcome, ScanPoint,
 };
-use crate::screen::interface::Screen;
+use crate::screen::interface::ScreenServicePort as Screen;
 use instrumentation::Instruments;
 use ryo_language::{FileProject, LanguageNumber, SymbolTable};
 use ryo_operators::{OperatorCatalog, Run};

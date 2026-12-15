@@ -61,18 +61,19 @@ fn build_source_with_rows(row_count: usize) -> Vec<u8> {
     out
 }
 
-type MeasuredService<Prefix, D, O, T, A, B> =
-    crate::subject::ScanService<crate::scan_builder::DemoScanEnv<Prefix, Off, D, O, T, A, B>>;
+type MeasuredService<S, Prefix, D, O, T, A, B> =
+    crate::subject::ScanService<crate::scan_builder::DemoScanEnv<S, Prefix, Off, D, O, T, A, B>>;
 
-fn measure_scan_file<'a, Prefix, D, O, T, A, B>(
-    service: &'a MeasuredService<Prefix, D, O, T, A, B>,
-    scratch: &mut <MeasuredService<Prefix, D, O, T, A, B> as ScanWorkers>::Scratch<'a>,
+fn measure_scan_file<'a, Prefix, D, O, T, A, B, S>(
+    service: &'a MeasuredService<S, Prefix, D, O, T, A, B>,
+    scratch: &mut <MeasuredService<S, Prefix, D, O, T, A, B> as ScanWorkers>::Scratch<'a>,
     file_id: u32,
     path: SourcePath<'_>,
     source: &[u8],
     place: BindingPlace,
 ) -> u64
 where
+    S: crate::subject::ScreenServicePort + 'static,
     Prefix: PrefixServicePort,
     B: ryo_programs::bind::interface::BindServicePort + 'static,
     T: TreesServicePort,

@@ -1,11 +1,12 @@
 //! `ScreenFile` double backed by a real `TreeReadServicePort` and pooled local fake tables, plus `ScreenService` factory.
 
 use crate::fake_store::{CrossingCounter, NoCount, Store, TestTable};
+use crate::subject::selection::interface::SelectionServicePort as _;
 use crate::subject::{
     Availability, ClausesService, Completeness, DomainDemand, ExactService, Facts, Numbering,
-    Offered, ParseRecovery, PositionWords, Presence, PriceService, ProjectionCoverage,
-    RelationOffer, RowsKnown, ScreenEnv, ScreenFile, ScreenLanguage, ScreenParts, ScreenService,
-    ScreenWord, WitnessRunService, WordMatch, WordScan,
+    Offered, ParseRecovery, PositionWords, Presence, ProjectionCoverage, RelationOffer, RowsKnown,
+    ScreenFile, ScreenLanguage, ScreenParts, ScreenServicePort, ScreenWord, WitnessRunService,
+    WordMatch, WordScan,
 };
 use instrumentation::{Instruments, Off};
 use ryo_language::{ByteSlice, IdentifierTest, LanguageNumber, SourcePath, SourceWords, WordForm};
@@ -66,47 +67,27 @@ impl IdentifierTest for DemoIdentifiers {
 /// Shared static identifier classifier instance.
 pub(crate) static DEMO_IDENTIFIERS: DemoIdentifiers = DemoIdentifiers;
 
-/// Concrete `ScreenEnv` wired to `I`.
-pub(crate) struct RecordedScreenEnv<I, D>(std::marker::PhantomData<(I, D)>);
-
-impl<I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>> ScreenEnv
-    for RecordedScreenEnv<I, D>
-where
-    I: Instruments + Clone,
-{
-    type Dictionaries = D;
-    type Price = PriceService<I>;
-    type Clauses = ClausesService<I>;
-    type WitnessRun = WitnessRunService<I>;
-    type Compare = CompareService<Off>;
-    type Exact = ExactService<CatalogService, OperatorCatalogService<Off>, I>;
-    type Description = DescriptionService;
-    type Instruments = I;
-}
-
 /// Builds a real `ScreenService` wired to `instruments`.
-pub(crate) fn screen_service<I>(
-    instruments: I,
-) -> ScreenService<
-    RecordedScreenEnv<I, impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>>,
->
+pub(crate) fn screen_service<I>(instruments: I) -> impl ScreenServicePort
 where
     I: Instruments,
 {
     screen_with(instruments.clone(), ryo_symbols::factory::new(instruments))
 }
 /// Screen with the selected dictionary worker.
-pub(crate) fn screen_with<I, D>(
-    instruments: I,
-    dictionaries: D,
-) -> ScreenService<RecordedScreenEnv<I, D>>
+pub(crate) fn screen_with<I, D>(instruments: I, dictionaries: D) -> impl ScreenServicePort
 where
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments + Clone,
 {
-    ScreenService::new(ScreenParts {
+    crate::subject::factory::new(ScreenParts {
         dictionaries,
-        price: PriceService::new(instruments.clone()),
+        price: crate::subject::factory::new(crate::subject::selection::types::CostInputs {
+            compactor: crate::subject::factory::new(instruments.clone()).compact(),
+            price: Count::from,
+            instruments: instruments.clone(),
+        })
+        .cost(),
         clauses: ClausesService::new(instruments.clone()),
         witness_run: WitnessRunService::new(instruments.clone()),
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
@@ -118,6 +99,7 @@ where
         description: DescriptionService,
         instruments,
     })
+    .screen()
 }
 
 /// Returns the 4 standard demo grammar kind names as `NameText`.

@@ -1,11 +1,71 @@
-//! Select cross-file execution without a resident-memory limit.
+//! Bind the selected engine component to its caller-supplied inputs.
 
 use crate::cross_file::interface::RuleBudgetServicePort;
+use crate::screen::concepts::compact::interface::CompactServicePort;
+use crate::screen::concepts::cost::interface::CostServicePort;
+use crate::screen::concepts::{compact, cost};
+use crate::screen::interface::ScreenServicePort;
+use crate::screen::types::ScreenParts;
+use crate::selection::types::CostInputs;
+use crate::{Clauses, ExactAnalysis, WitnessFamily, WitnessRun};
 use instrumentation::Instruments;
+use ryo_operators::Compare;
+use ryo_relations::description::interface::Description;
+use ryo_table::table::types::Count;
 
-/// Build the unbounded rule budget with the caller's recorder. Supply this
-/// budget to [`crate::CrossFileParts`] when every rule may proceed.
-#[must_use = "pass the budget to the cross-file engine"]
-pub fn new(instruments: impl Instruments) -> impl RuleBudgetServicePort {
-    crate::rule_budget::factory::new(instruments)
+use crate::selection::interface::SelectionServicePort;
+/// Bind explicit inputs before selecting one engine operation.
+#[must_use = "select the engine operation"]
+pub fn new<T>(inputs: T) -> impl SelectionServicePort<Inputs = T> {
+    SelectionService { inputs }
+}
+
+/// The supplied values, consumed once when selecting an engine product.
+struct SelectionService<T> {
+    /// All dependencies for the selected component.
+    inputs: T,
+}
+
+impl<T> SelectionServicePort for SelectionService<T> {
+    type Inputs = T;
+    fn budget(self) -> impl RuleBudgetServicePort
+    where
+        T: Instruments,
+    {
+        crate::rule_budget::factory::new(self.inputs)
+    }
+    fn compact(self) -> impl CompactServicePort + Clone
+    where
+        T: Instruments,
+    {
+        compact::factory::new(self.inputs)
+    }
+    fn cost<C, P, I>(self) -> impl CostServicePort
+    where
+        T: Into<CostInputs<C, P, I>>,
+        C: CompactServicePort,
+        P: Fn(WitnessFamily) -> Count + Send + Sync,
+        I: Instruments,
+    {
+        let CostInputs {
+            compactor,
+            price,
+            instruments,
+        } = self.inputs.into();
+        cost::factory::new(compactor, price, instruments)
+    }
+    fn screen<P, D, C, W, M, A, R, I>(self) -> impl ScreenServicePort
+    where
+        T: Into<ScreenParts<P, D, C, W, M, A, R, I>>,
+        P: CostServicePort,
+        D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+        C: Clauses,
+        W: WitnessRun,
+        M: Compare + Send + Sync + 'static,
+        A: ExactAnalysis + Send + Sync,
+        R: Description + Send + Sync,
+        I: Instruments,
+    {
+        crate::screen::factory::new(self.inputs.into())
+    }
 }

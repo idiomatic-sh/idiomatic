@@ -1,14 +1,18 @@
 //! Tests for witness compaction, invalid-pattern elimination, lazy edges, and syntax classification.
 
-use super::service::{compact_and_optimize, compile_lazy_edges, compute_syntax_only};
+use super::interface::CompactServicePort;
 use crate::screen::concepts::compile::types::{
-    DOMAIN_ANY, DomainId, FactSlot, NEED_ANY, NeedId, PatternSlot, ReachMode, ScreenDomain,
-    ScreenNeed, StepDirection, SyntaxOnlyFlag, WitnessProgram,
+    DomainId, FactSlot, NEED_ANY, NeedId, PatternSlot, ReachMode, ScreenDomain, ScreenNeed,
+    StepDirection, SyntaxOnlyFlag, WitnessProgram,
 };
 use crate::screen::concepts::patterns::types::{CompiledOutcome, CompiledPattern};
+use instrumentation::Off;
 
 #[test]
 fn refused_invalid_pattern_compacts_to_need_any() {
+    check(&super::factory::new(Off));
+}
+fn check(service: &impl CompactServicePort) {
     let mut program = WitnessProgram::empty();
     let state = &mut program;
     state.patterns.push(CompiledPattern {
@@ -20,9 +24,12 @@ fn refused_invalid_pattern_compacts_to_need_any() {
         .push(ScreenNeed::InvalidPattern(PatternSlot(0_usize)));
     state.roots.push(invalid);
 
-    compact_and_optimize(state, &[]);
+    let expected = vec![NEED_ANY];
+    assert_ne!(program.roots, expected);
+    service.compact(&mut program, &[]);
+    assert_eq!(program.roots, expected);
     assert_eq!(
-        state.roots.first().copied(),
+        program.roots.first().copied(),
         Some(NEED_ANY),
         "refused pattern sentinel must compact to NEED_ANY so both polarities stay possible"
     );
@@ -36,29 +43,36 @@ fn compile_lazy_edges_recognizes_parent_and_child_intersections() {
         ScreenDomain::HasParent,
         ScreenDomain::Parents(DomainId(2_usize)),
         ScreenDomain::Both {
-            left: DOMAIN_ANY,
+            left: DomainId(2),
             right: DomainId(3_usize),
         },
         ScreenDomain::Children(DomainId(2_usize)),
         ScreenDomain::Both {
             left: DomainId(5_usize),
-            right: DOMAIN_ANY,
+            right: DomainId(2),
         },
     ];
-    let edges = compile_lazy_edges(&domains);
+    let mut program = WitnessProgram::empty();
+    program.domains = domains;
+    program
+        .needs
+        .extend([ScreenNeed::Some(DomainId(4)), ScreenNeed::Some(DomainId(6))]);
+    program.roots.extend([NeedId(2), NeedId(3)]);
+    super::factory::new(Off).compact(&mut program, &[]);
+    let edges = program.edges;
     let to_child = edges.get(4_usize).and_then(|item| *item);
     assert!(
         to_child.is_some_and(
             |edge| edge.direction == StepDirection::ToChild && edge.reach == ReachMode::Direct
         ),
-        "Both(Any, Parents(target)) must compile into a ToChild lazy edge"
+        "Both(HasParent, Parents(target)) must compile into a ToChild lazy edge"
     );
     let to_parent = edges.get(6_usize).and_then(|item| *item);
     assert!(
         to_parent.is_some_and(
             |edge| edge.direction == StepDirection::ToParent && edge.reach == ReachMode::Direct
         ),
-        "Both(Children(target), Any) must compile into a ToParent lazy edge"
+        "Both(Children(target), HasParent) must compile into a ToParent lazy edge"
     );
 }
 
@@ -74,7 +88,14 @@ fn compute_syntax_only_propagates_fact_reads_through_combinators() {
         ScreenDomain::Parents(DomainId(2_usize)),
         ScreenDomain::HasParent,
     ];
-    let flags = compute_syntax_only(&domains);
+    let mut program = WitnessProgram::empty();
+    program.domains = domains;
+    program
+        .needs
+        .extend([ScreenNeed::Some(DomainId(3)), ScreenNeed::Some(DomainId(4))]);
+    program.roots.extend([NeedId(2), NeedId(3)]);
+    super::factory::new(Off).compact(&mut program, &[]);
+    let flags = program.syntax_only;
     assert_eq!(
         flags.get(2_usize).copied(),
         Some(SyntaxOnlyFlag::ReadsFacts),
@@ -110,7 +131,7 @@ fn compact_hash_conses_identical_domains_and_needs() {
     program.roots.push(need_a);
     program.roots.push(need_b);
 
-    compact_and_optimize(&mut program, &[]);
+    super::factory::new(Off).compact(&mut program, &[]);
     assert_eq!(
         program.roots.first().copied(),
         program.roots.get(1_usize).copied(),

@@ -31,7 +31,7 @@ use crate::scan::types::{
     FileRead, InputReadFailure, JobRules, ProjectNotes, RequestPlace, ScanBinding, ScanFile,
     ScanInputs, ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
 };
-use crate::screen::interface::{Screen, ScreenFile};
+use crate::screen::interface::{ScreenFile, ScreenServicePort as Screen};
 use crate::screen::types::{
     Facts, ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict,
 };

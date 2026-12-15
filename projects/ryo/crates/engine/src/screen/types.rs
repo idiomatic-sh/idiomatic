@@ -405,3 +405,24 @@ pub struct ScreenScratch {
     /// Whether this file contains a bare non-ASCII identifier-like token.
     pub(crate) non_ascii_bare_word: NonAsciiBareWord,
 }
+
+/// Dependencies selected by the screen owner before preparing any files.
+#[derive(Debug)]
+pub struct ScreenParts<P, D, C, W, M, A, R, I> {
+    /// Cost-ordering strategy for witness programs.
+    pub price: P,
+    /// Bind literal and witness vocabulary.
+    pub dictionaries: D,
+    /// Contents-pass strategy.
+    pub clauses: C,
+    /// Checks-pass strategy.
+    pub witness_run: W,
+    /// Comparison binder for regex and grouped glob patterns.
+    pub compare: M,
+    /// Exact analysis bound to the selected catalogs and measuring kit.
+    pub exact: A,
+    /// Static relation description lookup.
+    pub description: R,
+    /// Measuring adapter.
+    pub instruments: I,
+}

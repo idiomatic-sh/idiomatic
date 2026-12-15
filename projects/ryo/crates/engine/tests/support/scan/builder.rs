@@ -2,7 +2,7 @@
 
 use crate::fake_store::{CrossingCounter, NoCount, Store, TestTable};
 use crate::program_builder::bind_with;
-use crate::screen_fixture::{RecordedScreenEnv, screen_with};
+use crate::screen_fixture::screen_with;
 use crate::subject::{
     BindingLayout, BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, FileLanguage,
     FileRefusal, FileTablesRequest, HostTables, ProjectFileRead, ProjectTables, RequestPlace,
@@ -146,29 +146,30 @@ impl<
 }
 
 /// Concrete `ScreeningPassEnv` wired to `ScreenService` and `I`.
-pub(crate) struct DemoPassEnv<I, D, T, A>(std::marker::PhantomData<(I, D, T, A)>);
+pub(crate) struct DemoPassEnv<S, I, D, T, A>(std::marker::PhantomData<(S, I, D, T, A)>);
 
 impl<
     T: TreesServicePort,
     A: TableServicePort + 'static,
     I,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-> ScreeningPassEnv for DemoPassEnv<I, D, T, A>
+    S: crate::subject::ScreenServicePort + 'static,
+> ScreeningPassEnv for DemoPassEnv<S, I, D, T, A>
 where
     I: Instruments + Clone + 'static,
 {
     type Dictionaries = D;
     type Table = A;
     type Trees = T;
-    type Screen = crate::subject::ScreenService<RecordedScreenEnv<I, D>>;
+    type Screen = S;
     type Symbols = SymbolTableService;
     type Instruments = I;
 }
 
 /// Concrete `ScanEnv` wiring every real `ryo_engine` and kernel service.
-pub(crate) struct DemoScanEnv<Prefix, I, D, O, T, A, B, C = NoCount>(
+pub(crate) struct DemoScanEnv<S, Prefix, I, D, O, T, A, B, C = NoCount>(
     std::marker::PhantomData<(I, D, O, T, A)>,
-    std::marker::PhantomData<(Prefix, B, C)>,
+    std::marker::PhantomData<(S, Prefix, B, C)>,
 );
 
 impl<
@@ -180,7 +181,8 @@ impl<
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     Prefix: PrefixServicePort,
     B: ryo_programs::bind::interface::BindServicePort,
-> ScanEnv for DemoScanEnv<Prefix, I, D, O, T, A, B, C>
+    S: crate::subject::ScreenServicePort + 'static,
+> ScanEnv for DemoScanEnv<S, Prefix, I, D, O, T, A, B, C>
 where
     I: Instruments + Clone + 'static,
     C: CrossingCounter + 'static,
@@ -192,10 +194,10 @@ where
     type Stores = Store<C>;
     type Locate = T::Locate;
     type Openers = DemoOpeners<T, I, D>;
-    type ScreeningPass = ScreeningPassService<DemoPassEnv<I, D, T, A>>;
+    type ScreeningPass = ScreeningPassService<DemoPassEnv<S, I, D, T, A>>;
     type Run = EngineRun<Prefix, O>;
     type Bind = B;
-    type PrepareScreens = crate::subject::ScreenService<RecordedScreenEnv<I, D>>;
+    type PrepareScreens = S;
     type Catalog = CatalogService;
     type Terms = TermsService;
     type Operators = OperatorCatalogService<Off>;
@@ -210,6 +212,7 @@ pub(crate) fn scan_service_with<I, C>(
     stores: Store<C>,
 ) -> ScanService<
     DemoScanEnv<
+        impl crate::subject::ScreenServicePort + 'static,
         impl PrefixServicePort,
         I,
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
@@ -286,6 +289,7 @@ pub(crate) fn scan_service<I>(
     instruments: I,
 ) -> ScanService<
     DemoScanEnv<
+        impl crate::subject::ScreenServicePort + 'static,
         impl PrefixServicePort,
         I,
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,

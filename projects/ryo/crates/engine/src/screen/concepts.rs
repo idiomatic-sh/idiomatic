@@ -5,7 +5,7 @@ pub(crate) mod clause_scratch;
 pub mod clauses;
 pub(crate) mod column_mapping;
 pub(crate) mod combine_precision;
-pub(crate) mod compact;
+pub mod compact;
 pub mod compile;
 pub mod cost;
 pub(crate) mod distinct_words;

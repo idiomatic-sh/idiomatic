@@ -1,7 +1,8 @@
 //! Witness test pricing contract and default implementation.
 
+pub(crate) mod factory;
 pub mod interface;
-pub mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;

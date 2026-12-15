@@ -7,8 +7,8 @@ use crate::corpus::{
 use crate::fake_store::{Store, TestReader as FakeReader, TestTable};
 use crate::programs::build_engine_programs;
 use crate::screening::{
-    BenchScreenEnv, bench_linked_language, bench_screen_language, build_binder,
-    build_exact_service, build_screen_service, screen_vocab,
+    bench_linked_language, bench_screen_language, bind_screen, build_binder, build_exact_service,
+    screen_vocab,
 };
 use crate::walk::{fill_functions, fill_token_links};
 use crate::workers::Workers;
@@ -23,8 +23,8 @@ use ryo_engine::screen::concepts::exact::types::{
 };
 use ryo_engine::{
     Completeness, DomainDemand, ExactAnalysis, Facts, LocationColumn, ParseRecovery, PositionWords,
-    ProjectionCoverage, RowsKnown, Screen as _, ScreenFile, ScreenRequirements, ScreenScratch,
-    ScreenService, ScreenTarget, ScreenWord, Verdict, WitnessProgram, WordMatch, WordScan,
+    ProjectionCoverage, RowsKnown, ScreenFile, ScreenRequirements, ScreenScratch,
+    ScreenServicePort, ScreenTarget, ScreenWord, Verdict, WitnessProgram, WordMatch, WordScan,
 };
 use ryo_engine::{Occupancy, ProvedNodes as _, ScreenPlan as _, ScreenResults as _};
 use ryo_language::{ByteSlice, SourcePath};
@@ -278,8 +278,8 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for ScreenObserved {
 }
 
 /// Prepared state `(service, programs, bound, store, dict, empty_table, files)` for `ScreenReplay`.
-pub(crate) struct ScreenPrepared<I, D: Words<Instruments = I>, O: Words<Instruments = Off>, R>(
-    ScreenService<BenchScreenEnv<I, D>>,
+pub(crate) struct ScreenPrepared<S, O: Words<Instruments = Off>, R>(
+    S,
     Programs,
     BoundPrograms,
     BenchStore,
@@ -287,9 +287,7 @@ pub(crate) struct ScreenPrepared<I, D: Words<Instruments = I>, O: Words<Instrume
     BenchTable,
     Vec<PreparedFile<R>>,
     O,
-)
-where
-    I: Instruments;
+);
 
 /// Check fixture expectations on a separate instance before creating the measured screen.
 fn verify_exact_analysis(
@@ -432,12 +430,13 @@ fn verify_projections(
 }
 
 /// Shared setup helper creating `Programs`, `BoundPrograms`, store, dictionary, and files.
-fn build_screen_state<I, D, O, T, A, Prefix>(
+fn build_screen_state<I, D, O, T, A, Prefix, S>(
     present: &str,
     raw: &[FixtureFile],
-    kit: Workers<I, D, O, T, A, Prefix>,
-) -> Result<ScreenPrepared<I, D, O, T::File>, ReplayError>
+    kit: (Workers<I, D, O, T, A, Prefix>, S),
+) -> Result<ScreenPrepared<S, O, T::File>, ReplayError>
 where
+    S: ScreenServicePort + 'static,
     T: TreesServicePort,
     A: TableServicePort + 'static,
     Prefix: PrefixServicePort + 'static,
@@ -445,13 +444,12 @@ where
     O: Words<Instruments = Off>,
     I: Instruments,
 {
-    let Workers {
-        kit,
-        dictionaries,
-        unmeasured,
-        trees,
-        ..
-    } = kit;
+    let (
+        Workers {
+            unmeasured, trees, ..
+        },
+        screen,
+    ) = kit;
     let programs = build_engine_programs(present);
     let mut dict = unmeasured.seeded(ryo_programs::symbols(&programs));
     let linked = bench_linked_language();
@@ -491,9 +489,9 @@ where
         })
         .collect::<Result<Vec<_>, _>>()?;
     verify_exact_analysis(&build_exact_service(Off), &programs, &bound)?;
-    let exact = build_exact_service(kit.clone());
+
     Ok(ScreenPrepared(
-        build_screen_service(dictionaries, kit, exact),
+        screen,
         programs,
         bound,
         store,
@@ -510,7 +508,7 @@ fn verify_screen_views() -> Result<(), ReplayError> {
     let mut state = build_screen_state(
         "target",
         &[synthetic_file(0, "target")],
-        crate::workers::bind(Off),
+        bind_screen(crate::workers::bind(Off)),
     )?;
     let (kinds, fields) = screen_vocab();
     let lang = bench_screen_language(&kinds, &fields);
@@ -591,15 +589,14 @@ fn verify_screen_views() -> Result<(), ReplayError> {
 }
 
 /// Executes `prepare_screens` plus per-file `contents` and `checks`, optionally inside `bencher`.
-fn run_screen_pass<I, D, O, R>(
-    state: &mut ScreenPrepared<I, D, O, R>,
+fn run_screen_pass<S, O, R>(
+    state: &mut ScreenPrepared<S, O, R>,
     bencher: Option<Bencher<'_, '_>>,
 ) -> ScreenObserved
 where
+    S: ScreenServicePort + 'static,
     R: TreeReadServicePort,
-    D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
-    I: Instruments,
 {
     let (kinds, fields) = screen_vocab();
     let (lang, reqs) = (
@@ -678,12 +675,13 @@ impl<
     T: TreesServicePort,
     A: TableServicePort + 'static,
     Prefix: PrefixServicePort + 'static,
-> ReplayCase<I, Workers<I, D, O, T, A, Prefix>> for ScreenReplay
+    S: ScreenServicePort + 'static,
+> ReplayCase<I, (Workers<I, D, O, T, A, Prefix>, S)> for ScreenReplay
 where
     I: Instruments,
 {
     const OPERATION: OperationId = OperationId::new("engine.screen.contents_and_checks");
-    type Prepared = ScreenPrepared<I, D, O, T::File>;
+    type Prepared = ScreenPrepared<S, O, T::File>;
     type Expected = ScreenObserved;
     type Output<'a>
         = ScreenObserved
@@ -692,12 +690,12 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: Workers<I, D, O, T, A, Prefix>,
+        kit: (Workers<I, D, O, T, A, Prefix>, S),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let fixture = decode_capture(capture)?;
         check_ops(
             capture,
-            <Self as ReplayCase<I, Workers<I, D, O, T, A, Prefix>>>::OPERATION,
+            <Self as ReplayCase<I, (Workers<I, D, O, T, A, Prefix>, S)>>::OPERATION,
             fixture.files.len(),
         )?;
         verify_screen_views()?;
@@ -762,24 +760,25 @@ pub(crate) fn contents_and_checks(bencher: Bencher<'_, '_>, count: u32) {
     let raw: Vec<FixtureFile> = (0_u32..count)
         .map(|idx| synthetic_file(idx, "target"))
         .collect();
-    if let Ok(mut state) = build_screen_state("target", &raw, crate::workers::bind(Off)) {
+    if let Ok(mut state) =
+        build_screen_state("target", &raw, bind_screen(crate::workers::bind(Off)))
+    {
         let _ignored = run_screen_pass(&mut state, Some(bencher));
     }
 }
 
 /// Prepared screen component shared by the cold and recovered branches.
-type BranchPreparation<D, O, R> = Result<
-    Preparation<ScreenPrepared<ryo_replay::ComponentKit, D, O, R>, ScreenObserved>,
-    ReplayError,
->;
+type BranchPreparation<S, O, R> =
+    Result<Preparation<ScreenPrepared<S, O, R>, ScreenObserved>, ReplayError>;
 
 /// Independent single-file decisions for a literal match, a miss, or recovered syntax.
-pub(crate) fn branch_case<D, O, T, A, Prefix>(
+pub(crate) fn branch_case<D, O, T, A, Prefix, S>(
     capture: &Capture,
-    kit: Workers<ryo_replay::ComponentKit, D, O, T, A, Prefix>,
+    kit: (Workers<ryo_replay::ComponentKit, D, O, T, A, Prefix>, S),
     branch: Branch,
-) -> BranchPreparation<D, O, T::File>
+) -> BranchPreparation<S, O, T::File>
 where
+    S: ScreenServicePort + 'static,
     T: TreesServicePort,
     A: TableServicePort + 'static,
     Prefix: PrefixServicePort + 'static,

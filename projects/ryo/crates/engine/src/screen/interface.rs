@@ -16,7 +16,7 @@ use ryo_table::{
 };
 
 /// Prepares shared screens on the call owner and screens each file in two passes.
-pub trait Screen: Send + Sync {
+pub trait ScreenServicePort: Send + Sync {
     /// Expands each distinct admitted rule through `bound` and prepares shared immutable screens.
     fn prepare_screens(
         &self,

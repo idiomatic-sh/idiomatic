@@ -2,8 +2,9 @@
 
 pub mod concepts;
 pub mod constants;
+pub(crate) mod factory;
 pub mod interface;
-pub mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;

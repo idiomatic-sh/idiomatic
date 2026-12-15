@@ -7,7 +7,7 @@ use super::concepts::compile::service::WitnessCompiler;
 use super::concepts::compile::types::{
     CompileTarget, FactAvailability, ScopeTag, ScreenDomain, TargetOffer, WitnessProgram,
 };
-use super::concepts::cost::interface::Price;
+use super::concepts::cost::interface::CostServicePort;
 use super::concepts::evaluate::constants::BITS_PER_WORD;
 use super::concepts::evaluate::interface::WitnessRun;
 use super::concepts::evaluate::types::BitWord;
@@ -16,7 +16,7 @@ use super::concepts::patterns::types::PatternText;
 use super::concepts::roots::service::{
     AdmittedBinding, ExactCertificates, collect_word_intern_bindings,
 };
-use super::interface::{Screen, ScreenFile};
+use super::interface::{ScreenFile, ScreenServicePort};
 use super::types::{
     Availability, LocatedNodes, NodeSet, Occupancy, ScreenCount, ScreenPoint, ScreenRequirements,
     ScreenScratch, ScreenTarget, Screens, Verdict,
@@ -44,82 +44,51 @@ use std::hash::BuildHasher as _;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Collaborator environment injected into [`ScreenService`].
-pub trait ScreenEnv: Send + Sync {
-    /// Orders witness tests by family cost during preparation.
-    type Price: Price;
-    /// Symbol operations for preparing clauses.
-    type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
-    /// Runs the pre-fill contents pass over deduplicated clauses.
-    type Clauses: Clauses;
-    /// Runs the post-fill checks pass over compiled witness programs.
-    type WitnessRun: WitnessRun;
-    /// Binds regex and grouped glob comparisons for shared screens.
-    type Compare: Compare + Send + Sync + 'static;
-    /// Supplies relation metadata and exact row analysis for the witness compiler.
-    type Exact: ExactAnalysis + Send + Sync;
-    /// Classifies relation classes (such as engine vs provider relations).
-    type Description: Description + Send + Sync;
-    /// Measuring adapter for screen points and outcomes.
-    type Instruments: Instruments;
-}
-
-/// Collaborator bundle passed to [`ScreenService::new`].
-#[derive(Debug)]
-pub struct ScreenParts<E: ScreenEnv> {
+/// Concrete [`ScreenServicePort`] service holding its injected collaborators and per-instance scope counter.
+pub(super) struct ScreenService<P, D, C, W, M, A, R, I>
+where
+    P: CostServicePort,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    C: Clauses,
+    W: WitnessRun,
+    M: Compare + Send + Sync + 'static,
+    A: ExactAnalysis + Send + Sync,
+    R: Description + Send + Sync,
+    I: Instruments,
+{
     /// Cost-ordering strategy for witness programs.
-    pub price: E::Price,
-    /// Bind literal and witness vocabulary.
-    pub dictionaries: E::Dictionaries,
-    /// Contents-pass strategy.
-    pub clauses: E::Clauses,
-    /// Checks-pass strategy.
-    pub witness_run: E::WitnessRun,
-    /// Comparison binder for regex and grouped glob patterns.
-    pub compare: E::Compare,
-    /// Exact analysis bound to the selected catalogs and measuring kit.
-    pub exact: E::Exact,
-    /// Static relation description lookup.
-    pub description: E::Description,
-    /// Measuring adapter.
-    pub instruments: E::Instruments,
-}
-
-/// Compiler bound to the screen service's own collaborators.
-type ScreenCompiler<E> = WitnessCompiler<
-    <E as ScreenEnv>::Compare,
-    <E as ScreenEnv>::Exact,
-    <E as ScreenEnv>::Description,
-    <E as ScreenEnv>::Instruments,
->;
-
-/// Concrete [`Screen`] service holding its injected collaborators and per-instance scope counter.
-pub struct ScreenService<E: ScreenEnv> {
-    /// Cost-ordering strategy for witness programs.
-    price: E::Price,
+    price: P,
     /// Literal clause binder.
-    binder: ClauseBinder<E::Dictionaries>,
+    binder: ClauseBinder<D>,
     /// Contents-pass strategy.
-    clauses: E::Clauses,
+    clauses: C,
     /// Checks-pass strategy.
-    witness_run: E::WitnessRun,
+    witness_run: W,
     /// Constructed witness and requirement compiler owning comparison, exact analysis and relation description.
-    compiler: ScreenCompiler<E>,
+    compiler: WitnessCompiler<M, A, R, I>,
     /// Finalizes and counts the exact root proofs.
-    certificates: ExactCertificates<E::Instruments>,
+    certificates: ExactCertificates<I>,
     /// Measuring adapter.
-    instruments: E::Instruments,
+    instruments: I,
     /// Per-instance salted monotonic scope counter tagging each prepared `Screens` for worker caches.
     next_scope: AtomicU64,
 }
 
-impl<E: ScreenEnv> core::fmt::Debug for ScreenService<E>
+impl<P, D, C, W, M, A, R, I> core::fmt::Debug for ScreenService<P, D, C, W, M, A, R, I>
 where
-    E::Price: core::fmt::Debug,
-    E::Clauses: core::fmt::Debug,
-    E::WitnessRun: core::fmt::Debug,
-    ScreenCompiler<E>: core::fmt::Debug,
-    E::Instruments: core::fmt::Debug,
+    P: CostServicePort,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    C: Clauses,
+    W: WitnessRun,
+    M: Compare + Send + Sync + 'static,
+    A: ExactAnalysis + Send + Sync,
+    R: Description + Send + Sync,
+    I: Instruments,
+    P: core::fmt::Debug,
+    C: core::fmt::Debug,
+    W: core::fmt::Debug,
+    WitnessCompiler<M, A, R, I>: core::fmt::Debug,
+    I: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(ScreenService))
@@ -134,31 +103,38 @@ where
     }
 }
 
-impl<E: ScreenEnv> ScreenService<E> {
+impl<P, D, C, W, M, A, R, I> ScreenService<P, D, C, W, M, A, R, I>
+where
+    P: CostServicePort,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    C: Clauses,
+    W: WitnessRun,
+    M: Compare + Send + Sync + 'static,
+    A: ExactAnalysis + Send + Sync,
+    R: Description + Send + Sync,
+    I: Instruments,
+{
     /// Constructs the screen service from its injected collaborator bundle.
     #[must_use = "Constructing ScreenService has no effect unless Screen methods are called."]
-    pub fn new(
-        ScreenParts {
-            price,
-            dictionaries,
-            clauses,
-            witness_run,
-            compare,
-            exact,
-            description,
-            instruments,
-        }: ScreenParts<E>,
+    pub(super) fn new(
+        price: P,
+        binder: ClauseBinder<D>,
+        clauses: C,
+        witness_run: W,
+        compiler: WitnessCompiler<M, A, R, I>,
+        certificates: ExactCertificates<I>,
+        instruments: I,
     ) -> Self {
         let salt_hash = RandomState::new().hash_one(0_u64);
         let high_prefix = (salt_hash & u64::from(u32::MAX - 1_u32)) << 32_u32;
         let initial_scope = high_prefix | 1_u64;
         Self {
             price,
-            binder: ClauseBinder::new(dictionaries),
+            binder,
             clauses,
             witness_run,
-            compiler: WitnessCompiler::new(compare, exact, description, instruments.clone()),
-            certificates: ExactCertificates::new(instruments.clone()),
+            compiler,
+            certificates,
             instruments,
             next_scope: AtomicU64::new(initial_scope),
         }
@@ -252,7 +228,17 @@ fn collect_binding_tree_needs(
     tree_needs
 }
 
-impl<E: ScreenEnv> Screen for ScreenService<E> {
+impl<P, D, C, W, M, A, R, I> ScreenServicePort for ScreenService<P, D, C, W, M, A, R, I>
+where
+    P: CostServicePort,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    C: Clauses,
+    W: WitnessRun,
+    M: Compare + Send + Sync + 'static,
+    A: ExactAnalysis + Send + Sync,
+    R: Description + Send + Sync,
+    I: Instruments,
+{
     fn prepare_screens(
         &self,
         programs: &Programs,

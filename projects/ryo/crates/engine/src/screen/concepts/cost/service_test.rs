@@ -1,7 +1,8 @@
-//! Tests for `PriceService` witness test ordering and family classification.
+//! Tests for `CostService` witness test ordering and family classification.
 
-use super::interface::Price as _;
-use super::service::{PriceService, domain_family, need_family};
+use super::interface::CostServicePort;
+use crate::screen::concepts::compact;
+use crate::screen::concepts::compact::interface::CompactServicePort;
 use crate::screen::concepts::compile::types::{
     DomainId, ExactEligibility, FactAvailability, FactSlot, NeedId, ScreenDomain, ScreenNeed,
     WitnessFact, WitnessProgram,
@@ -9,32 +10,79 @@ use crate::screen::concepts::compile::types::{
 use crate::screen::concepts::cost::types::WitnessFamily;
 use instrumentation::Off;
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _};
+use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::{KindBits, Presence};
 
 #[test]
 fn domain_and_need_families_classify_shape_and_logic() {
-    let kind_dom = ScreenDomain::Kind(KindBits::from(1_u16));
-    assert_eq!(
-        domain_family(&kind_dom, &[]),
-        WitnessFamily::Shape,
-        "Kind domain must belong to WitnessFamily::Shape"
+    let families = std::sync::Mutex::new(Vec::new());
+    let service = super::factory::new(
+        compact::factory::new(Off),
+        |family| {
+            families.lock().expect("record prices").push(family);
+            Count::from(family)
+        },
+        Off,
     );
+    let mut program = WitnessProgram::empty();
+    program
+        .domains
+        .push(ScreenDomain::Kind(KindBits::from(1_u16)));
+    program.needs.push(ScreenNeed::Some(DomainId(2_usize)));
+    program.roots.extend([NeedId(2_usize), NeedId(0_usize)]);
+    service.arrange(&mut program);
     assert_eq!(
-        need_family(&ScreenNeed::Some(DomainId(0_usize)), &[kind_dom], &[]),
-        WitnessFamily::Shape,
-        "Some(Kind) need must inherit WitnessFamily::Shape"
+        *families.lock().expect("read prices"),
+        [
+            WitnessFamily::Shape,
+            WitnessFamily::Shape,
+            WitnessFamily::Logic,
+        ]
     );
+}
+
+/// Capture the scheduled costs before compaction, without modifying the program.
+struct Capture<'a>(&'a std::sync::Mutex<Vec<Count>>);
+impl CompactServicePort for Capture<'_> {
+    fn compact(&self, program: &mut WitnessProgram, costs: &[Count]) {
+        assert_eq!(program.needs.len(), costs.len());
+        self.0
+            .lock()
+            .expect("scheduled costs")
+            .extend_from_slice(costs);
+    }
+}
+
+#[test]
+fn replacement_compactor_receives_only_reachable_costs() {
+    let costs = std::sync::Mutex::new(Vec::new());
+    let service = super::factory::new(
+        Capture(&costs),
+        |family| {
+            assert_eq!(family, WitnessFamily::Logic);
+            Count::from(13_usize)
+        },
+        Off,
+    );
+    let mut program = WitnessProgram::empty();
+    program.roots.push(NeedId(1_usize));
+    service.arrange(&mut program);
     assert_eq!(
-        need_family(&ScreenNeed::Any, &[], &[]),
-        WitnessFamily::Logic,
-        "Any need must belong to WitnessFamily::Logic"
+        *costs.lock().expect("read costs"),
+        [Count::from(0_usize), Count::from(13_usize)]
     );
 }
 
 #[test]
 fn arrangement_preserves_tests_and_orders_cheaper_first() {
-    let service = PriceService::new(Off);
-    let cloned = service.clone();
+    check(&super::factory::new(
+        compact::factory::new(Off),
+        Count::from,
+        Off,
+    ));
+}
+
+fn check(service: &impl CostServicePort) {
     let mut program = WitnessProgram::empty();
     let state = &mut program;
     if let Some(&rel) = CatalogService.all().first() {
@@ -60,6 +108,8 @@ fn arrangement_preserves_tests_and_orders_cheaper_first() {
     state.needs.push(ScreenNeed::Some(fact_dom));
     let need_shape = NeedId(state.needs.len());
     state.needs.push(ScreenNeed::Some(shape_dom));
+    // Leave one unreachable need so the check observes the compactor remapping this root.
+    state.needs.push(ScreenNeed::Any);
     let both = NeedId(state.needs.len());
     state.needs.push(ScreenNeed::Both {
         left: need_fact,
@@ -67,7 +117,10 @@ fn arrangement_preserves_tests_and_orders_cheaper_first() {
     });
     state.roots.push(both);
 
-    cloned.arrange(&mut program);
+    let expected = vec![NeedId(4_usize)];
+    assert_ne!(program.roots, expected);
+    service.arrange(&mut program);
+    assert_eq!(program.roots, expected);
     assert_eq!(
         program.roots.len(),
         1_usize,
@@ -89,6 +142,6 @@ fn arrangement_preserves_tests_and_orders_cheaper_first() {
     );
     assert!(
         ordered,
-        "PriceService must order cheaper Shape test before Schedule Fact test"
+        "CostService must order cheaper Shape test before Schedule Fact test"
     );
 }

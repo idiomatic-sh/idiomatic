@@ -19,8 +19,8 @@ use crate::subject::ProvedNodes as _;
 use crate::subject::ScreenPlan as _;
 use crate::subject::ScreenResults as _;
 use crate::subject::{
-    LocationColumn, Occupancy, ParseRecovery, Presence, Screen as _, ScreenRequirements,
-    ScreenScratch, ScreenTarget, Screens, Verdict,
+    LocationColumn, Occupancy, ParseRecovery, Presence, ScreenRequirements, ScreenScratch,
+    ScreenServicePort as _, ScreenTarget, Screens, Verdict,
 };
 use crate::walk_fixture::{FIELD_NAME, KIND_CALL, KIND_FUNC, KIND_ROOT};
 use instrumentation::Off;
@@ -691,7 +691,7 @@ fn check_single_binding<S>(
     scratch: &mut ScreenScratch,
 ) -> Verdict
 where
-    S: crate::subject::Screen,
+    S: crate::subject::ScreenServicePort,
 {
     let mut verdicts = [Verdict::Run];
     service.contents(screens, &[binding], file, scratch, &mut verdicts);

@@ -4,6 +4,7 @@ use super::interface::WitnessRun;
 use super::service::{WitnessEvaluator, WitnessRunService, eval_domain};
 use super::types::{BitHit, DomainMemoAnswer, DomainPrecision, NeedMemoAnswer, WitnessEvalState};
 use crate::screen::concepts::clauses::types::ClauseTable;
+use crate::screen::concepts::compile::types::SyntaxOnlyFlag::{ReadsFacts, SyntaxOnly};
 use crate::screen::concepts::compile::types::{
     BindingWitnessPlan, CrossingDomainRoot, DomainId, ExactEligibility, FactAvailability,
     FactColumnFilter, FactSlot, NEED_EMPTY, NeedId, RootCertificate, RootIndex, ScreenDomain,
@@ -853,8 +854,12 @@ fn both_domain_evaluates_syntax_before_facts_and_skips_fill_when_empty() {
         left: fact_dom,
         right: absent_kind,
     });
-    program.syntax_only =
-        crate::screen::concepts::compact::service::compute_syntax_only(&program.domains);
+
+    program.syntax_only = vec![
+        SyntaxOnly, SyntaxOnly, SyntaxOnly, SyntaxOnly, ReadsFacts, ReadsFacts, SyntaxOnly,
+        ReadsFacts, ReadsFacts,
+    ];
+    assert_eq!(program.syntax_only.len(), program.domains.len());
     program.edges = vec![None; program.domains.len()];
     let mut tree = ryo_tree::factory::new(
         Off,

@@ -1,6 +1,7 @@
 //! Repeated unbounded policy checks must allocate nothing.
 use crate::subject::BudgetCheck;
 use crate::subject::cross_file::interface::RuleBudgetServicePort as _;
+use crate::subject::selection::interface::SelectionServicePort as _;
 use instrumentation::Off;
 
 #[test]
@@ -8,7 +9,7 @@ fn allocation_budget() {
     if !crate::isolated(concat!(module_path!(), "::allocation_budget")) {
         return;
     }
-    let budget = crate::subject::factory::new(Off);
+    let budget = crate::subject::factory::new(Off).budget();
     let _profiler = crate::profile("rule-budget/check");
     let before = dhat::HeapStats::get();
     for ordinal in 0_u32..1024 {

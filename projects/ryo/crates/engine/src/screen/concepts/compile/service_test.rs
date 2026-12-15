@@ -6,9 +6,10 @@ use super::types::{
     ExactEligibility, FactAvailability, FactSlot, NEED_ANY, NEED_EMPTY, NeedId, ReachMode,
     ScreenDomain, ScreenNeed, StepDirection, WitnessFact, WitnessProgram,
 };
-use crate::screen::concepts::cost::service::default_family_cost;
+use crate::screen::concepts::cost::interface::CostServicePort as _;
 use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::exact::service::ExactService;
+use crate::screen::concepts::{compact, cost};
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_operators::{
@@ -117,7 +118,7 @@ fn arrange_by_orders_cheaper_branch_first_and_compacts_unreachable() {
     });
     state.roots.push(both_need);
 
-    program.arrange_by(default_family_cost);
+    cost::factory::new(compact::factory::new(Off), Count::from, Off).arrange(&mut program);
     let root_id = program.roots.first().copied().unwrap_or(NeedId(0_usize));
     let ordered = matches!(
         program.needs.get(root_id.0),
@@ -179,7 +180,7 @@ fn arrange_by_groups_associative_chains_and_compiles_lazy_edges() {
     });
     state.roots.push(triple);
 
-    program.arrange_by(default_family_cost);
+    cost::factory::new(compact::factory::new(Off), Count::from, Off).arrange(&mut program);
     let root_id = program.roots.first().copied().unwrap_or(NeedId(0_usize));
     assert!(
         matches!(

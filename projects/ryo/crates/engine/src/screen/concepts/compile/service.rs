@@ -10,8 +10,6 @@ use super::types::{
     ScreenNeed, SyntaxOnlyFlag, TargetOffer, WitnessFact, WitnessProgram,
 };
 use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
-use crate::screen::concepts::compact::service::compact_and_optimize;
-use crate::screen::concepts::cost::service::schedule_program;
 use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::exact::interface::{ExactAnalysis, RelationFacts};
 use crate::screen::concepts::exact::types::{
@@ -71,13 +69,6 @@ impl WitnessProgram {
             by_binding: FxHashMap::default(),
             scope_tag: ScopeTag(0_u64),
         }
-    }
-
-    /// Orders tests by family cost, visiting exact outputs first, then roots, compacting and grouping.
-    pub fn arrange_by(&mut self, price: impl Fn(WitnessFamily) -> Count) {
-        let state = self;
-        let need_costs = schedule_program(state, price);
-        compact_and_optimize(state, &need_costs);
     }
 
     /// Collects every `FactSlot` referenced by `domain` into `slots` (sorted and deduplicated).

@@ -1,10 +1,11 @@
 //! engine's screening workload.
 
+use crate::workers::Workers;
 use instrumentation::{Instruments, Off};
+use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    Availability, ClausesService, ExactService, Numbering, Offered, Price, PriceService,
-    RelationOffer, ScreenEnv, ScreenLanguage, ScreenParts, ScreenService, WitnessProgram,
-    WitnessRunService,
+    Availability, ClausesService, ExactService, Numbering, Offered, RelationOffer, ScreenLanguage,
+    ScreenParts, ScreenServicePort, WitnessRunService,
 };
 use ryo_language::{IdentifierTest, LanguageNumber, NameText, SourceWords, WordForm};
 use ryo_operators::prefix::interface::PrefixServicePort;
@@ -27,7 +28,6 @@ use ryo_relations::{
 };
 use ryo_symbols::intern::interface::InternServicePort as Words;
 use ryo_tree::tree_read::types::Presence;
-use std::marker::PhantomData;
 
 /// Production merge session with zero-cost instrumentation.
 pub(crate) struct BenchLowerEnv {
@@ -194,33 +194,6 @@ impl IdentifierTest for AllIdentifiers {
 /// Static identifier classifier reference for `SourceWords::Declared`.
 static ALL_IDENTIFIERS: AllIdentifiers = AllIdentifiers;
 
-/// Thin `Price` forwarding wrapper exercising `Price::arrange` directly in replays.
-pub(crate) struct BenchPrice<I>(PriceService<I>);
-impl<I> Price for BenchPrice<I>
-where
-    I: Instruments,
-{
-    fn arrange(&self, program: &mut WitnessProgram) {
-        self.0.arrange(program);
-    }
-}
-
-/// Production [`ScreenEnv`] wired over measuring adapter `I`.
-pub(crate) struct BenchScreenEnv<I, D>(PhantomData<(I, D)>);
-impl<I, D: Words<Instruments = I>> ScreenEnv for BenchScreenEnv<I, D>
-where
-    I: Instruments,
-{
-    type Dictionaries = D;
-    type Price = BenchPrice<I>;
-    type Clauses = ClausesService<I>;
-    type WitnessRun = WitnessRunService<I>;
-    type Compare = CompareService<Off>;
-    type Exact = ExactService<CatalogService, OperatorCatalogService<Off>, I>;
-    type Description = DescriptionService;
-    type Instruments = I;
-}
-
 /// Select the catalog-backed policy for every screening workload.
 pub(crate) fn build_exact_service<I>(
     kit: I,
@@ -235,22 +208,27 @@ where
     )
 }
 
-/// Builds the production [`ScreenService`] over measuring adapter `kit`.
+/// Builds the production [`ScreenServicePort`] over measuring adapter `kit`.
 pub(crate) fn build_screen_service<I, D>(
     dictionaries: D,
     kit: I,
-    exact: <BenchScreenEnv<I, D> as ScreenEnv>::Exact,
-) -> ScreenService<BenchScreenEnv<I, D>>
+    exact: ExactService<CatalogService, OperatorCatalogService<Off>, I>,
+) -> impl ScreenServicePort
 where
     D: Words<Instruments = I>,
     I: Instruments,
 {
     let (price, clauses, witness) = (
-        BenchPrice(PriceService::new(kit.clone())),
+        ryo_engine::factory::new(ryo_engine::selection::types::CostInputs {
+            compactor: ryo_engine::factory::new(kit.clone()).compact(),
+            price: ryo_table::table::types::Count::from,
+            instruments: kit.clone(),
+        })
+        .cost(),
         ClausesService::new(kit.clone()),
         WitnessRunService::new(kit.clone()),
     );
-    ScreenService::new(ScreenParts {
+    ryo_engine::factory::new(ScreenParts {
         dictionaries,
         price,
         clauses,
@@ -260,6 +238,7 @@ where
         description: DescriptionService,
         instruments: kit,
     })
+    .screen()
 }
 
 /// Returns the static kind and field name arrays for `bench_screen_language`.
@@ -274,7 +253,7 @@ pub(crate) fn screen_vocab() -> ([NameText<'static>; 3], [NameText<'static>; 1])
     )
 }
 
-/// Builds a [`ScreenLanguage`] describing the corpus language for `ScreenService`.
+/// Builds a [`ScreenLanguage`] describing the corpus language for `ScreenServicePort`.
 pub(crate) fn bench_screen_language<'a>(
     kinds: &'a [NameText<'static>],
     fields: &'a [NameText<'static>],
@@ -290,4 +269,21 @@ pub(crate) fn bench_screen_language<'a>(
         words,
         relations: &SCREEN_OFFERS,
     }
+}
+
+/// Bind both the pricing policy and screen to the measuring worker before preparation.
+pub(crate) fn bind_screen<I, D, O, T, A, Prefix>(
+    workers: Workers<I, D, O, T, A, Prefix>,
+) -> (Workers<I, D, O, T, A, Prefix>, impl ScreenServicePort)
+where
+    I: Instruments,
+    D: Words<Instruments = I>,
+    O: Words<Instruments = Off>,
+{
+    let screen = build_screen_service(
+        workers.dictionaries.clone(),
+        workers.kit.clone(),
+        build_exact_service(workers.kit.clone()),
+    );
+    (workers, screen)
 }

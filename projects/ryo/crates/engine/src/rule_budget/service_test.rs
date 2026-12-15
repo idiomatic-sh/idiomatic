@@ -2,6 +2,7 @@
 
 use crate::cross_file::interface::RuleBudgetServicePort;
 use crate::cross_file::types::{BudgetCheck, CrossFileOutcome, CrossFilePoint};
+use crate::selection::interface::SelectionServicePort as _;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_operators::RuleOrdinal;
 use std::sync::{Arc, Mutex};
@@ -82,7 +83,7 @@ fn unbounded_budget_fits_every_rule_and_records_fits_outcome() {
 
 #[test]
 fn unbounded_budget_works_with_instruments_off() {
-    let budget = crate::factory::new(Off);
+    let budget = crate::factory::new(Off).budget();
     assert_eq!(
         budget.check(RuleOrdinal::from(42_u32)),
         Ok(BudgetCheck::Fits)

@@ -23,6 +23,7 @@ use crate::scan::errors::FileRefusal;
 use crate::scan::interface::CrossFileSink as _;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{BindingLayout, FileBytes, RequestPlace, ScanBinding};
+use crate::selection::interface::SelectionServicePort as _;
 use instrumentation::Off;
 use ryo_language::{
     DependencyFingerprint, EntryObservation, FilePath, FileProject, GivenProjectInventory,
@@ -449,7 +450,7 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
     let populations = std::sync::Arc::new(std::sync::atomic::AtomicUsize::default());
     let svc = make_service(
         SerialSpread::new(Off),
-        crate::factory::new(Off),
+        crate::factory::new(Off).budget(),
         std::sync::Arc::clone(&populations),
     );
     let progs = make_programs(2_u32);
@@ -751,7 +752,7 @@ fn make_counting_service(
         ),
         locate: trees.locate(),
         spread: SerialSpread::new(Off),
-        budget: crate::factory::new(Off),
+        budget: crate::factory::new(Off).budget(),
         missing: TestMissing,
         projector: ryo_relations::form::service::FormService::new(
             ryo_relations::cells::service::RowEncoder::new(Off),

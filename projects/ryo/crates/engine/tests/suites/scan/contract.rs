@@ -576,13 +576,13 @@ fn assert_crossing_snapshot(snap: crate::store_recorder::CrossingSnapshot, row_c
     );
 }
 
-type CrossingService<Prefix, D, O, T, A, B> = crate::subject::ScanService<
-    crate::scan_builder::DemoScanEnv<Prefix, Off, D, O, T, A, B, Crossings>,
+type CrossingService<S, Prefix, D, O, T, A, B> = crate::subject::ScanService<
+    crate::scan_builder::DemoScanEnv<S, Prefix, Off, D, O, T, A, B, Crossings>,
 >;
 
-fn scan_crossing_file<'a, Prefix, D, O, T, A, B>(
-    service: &'a CrossingService<Prefix, D, O, T, A, B>,
-    scratch: &mut <CrossingService<Prefix, D, O, T, A, B> as ScanWorkers>::Scratch<'a>,
+fn scan_crossing_file<'a, Prefix, D, O, T, A, B, S>(
+    service: &'a CrossingService<S, Prefix, D, O, T, A, B>,
+    scratch: &mut <CrossingService<S, Prefix, D, O, T, A, B> as ScanWorkers>::Scratch<'a>,
     crossings: &Crossings,
     file_idx: u32,
     path: SourcePath<'_>,
@@ -590,6 +590,7 @@ fn scan_crossing_file<'a, Prefix, D, O, T, A, B>(
     enabled: &[EnabledRule],
 ) -> crate::store_recorder::CrossingSnapshot
 where
+    S: crate::subject::ScreenServicePort + 'static,
     Prefix: PrefixServicePort,
     B: ryo_programs::bind::interface::BindServicePort + 'static,
     T: TreesServicePort,
@@ -1043,16 +1044,17 @@ struct HostJoinCase<'a> {
     msg: &'a str,
 }
 
-type HostScan<Prefix, D, T, A, B> =
-    crate::subject::ScanService<crate::scan_harness::HostScanEnv<Prefix, D, T, A, B>>;
+type HostScan<S, Prefix, D, T, A, B> =
+    crate::subject::ScanService<crate::scan_harness::HostScanEnv<S, Prefix, D, T, A, B>>;
 
-fn assert_host_join_case<'a, Prefix, D, T, A, B>(
-    service: &'a HostScan<Prefix, D, T, A, B>,
-    scratch: &mut <HostScan<Prefix, D, T, A, B> as ScanWorkers>::Scratch<'a>,
+fn assert_host_join_case<'a, Prefix, D, T, A, B, S>(
+    service: &'a HostScan<S, Prefix, D, T, A, B>,
+    scratch: &mut <HostScan<S, Prefix, D, T, A, B> as ScanWorkers>::Scratch<'a>,
     sink: &mut RecordingSink,
     place: BindingPlace,
     case: HostJoinCase<'_>,
 ) where
+    S: crate::subject::ScreenServicePort + 'static,
     Prefix: PrefixServicePort,
     B: ryo_programs::bind::interface::BindServicePort,
     T: TreesServicePort,

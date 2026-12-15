@@ -38,13 +38,14 @@ pub(crate) struct ScanHarnessSpec<'a> {
 }
 
 /// Shared scan service underlying the borrowed worker scratch.
-type SessionService<Prefix, D, O, T, A, B> =
-    ScanService<DemoScanEnv<Prefix, PointLog, D, O, T, A, B>>;
+type SessionService<S, Prefix, D, O, T, A, B> =
+    ScanService<DemoScanEnv<S, Prefix, PointLog, D, O, T, A, B>>;
 
 /// Active worker handle yielded by `with_scan_worker`.
 pub(crate) struct ScanSession<
     's,
     'a,
+    S: crate::subject::ScreenServicePort + 'static,
     Prefix: PrefixServicePort,
     T: TreesServicePort,
     A: TableServicePort + 'static,
@@ -52,8 +53,8 @@ pub(crate) struct ScanSession<
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
     B: ryo_programs::bind::interface::BindServicePort + 'static,
 > {
-    pub service: &'s SessionService<Prefix, D, O, T, A, B>,
-    pub scratch: <SessionService<Prefix, D, O, T, A, B> as ScanWorkers>::Scratch<'s>,
+    pub service: &'s SessionService<S, Prefix, D, O, T, A, B>,
+    pub scratch: <SessionService<S, Prefix, D, O, T, A, B> as ScanWorkers>::Scratch<'s>,
     pub places: &'a [BindingPlace],
     pub sink: &'a mut RecordingSink,
     pub paths: &'a [SourcePath<'a>],
@@ -68,7 +69,8 @@ impl<
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
     Prefix: PrefixServicePort,
     B: ryo_programs::bind::interface::BindServicePort + 'static,
-> ScanSession<'_, '_, Prefix, T, A, D, O, B>
+    S: crate::subject::ScreenServicePort + 'static,
+> ScanSession<'_, '_, S, Prefix, T, A, D, O, B>
 {
     /// Scans an available claimed file and returns `(outcome, answers)`.
     pub(crate) fn scan_claimed(
@@ -148,19 +150,20 @@ pub(crate) fn enabled_rule(
 }
 
 /// Runs `body` inside an opened `ScanService` worker for `spec`, closing the worker on exit.
-pub(crate) fn with_scan_worker<F, Prefix, D, O, T, A, B>(
-    service: &SessionService<Prefix, D, O, T, A, B>,
+pub(crate) fn with_scan_worker<F, Prefix, D, O, T, A, B, S>(
+    service: &SessionService<S, Prefix, D, O, T, A, B>,
     log: &PointLog,
     spec: &ScanHarnessSpec<'_>,
     body: F,
 ) where
+    S: crate::subject::ScreenServicePort + 'static,
     Prefix: PrefixServicePort,
     B: ryo_programs::bind::interface::BindServicePort + 'static,
     T: TreesServicePort,
     A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = PointLog>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
-    F: FnOnce(&mut ScanSession<'_, '_, Prefix, T, A, D, O, B>),
+    F: FnOnce(&mut ScanSession<'_, '_, S, Prefix, T, A, D, O, B>),
 {
     let (reqs, conn) = (
         ScreenRequirements::for_programs(spec.programs),
@@ -297,14 +300,17 @@ impl<
 }
 
 /// `ScanEnv` wired to [`LargeTextHost`].
-pub(crate) struct HostScanEnv<Prefix, D, T, A, B>(std::marker::PhantomData<(Prefix, D, T, A, B)>);
+pub(crate) struct HostScanEnv<S, Prefix, D, T, A, B>(
+    std::marker::PhantomData<(S, Prefix, D, T, A, B)>,
+);
 impl<
     T: TreesServicePort,
     A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
     Prefix: PrefixServicePort,
     B: ryo_programs::bind::interface::BindServicePort,
-> crate::subject::ScanEnv for HostScanEnv<Prefix, D, T, A, B>
+    S: crate::subject::ScreenServicePort + 'static,
+> crate::subject::ScanEnv for HostScanEnv<S, Prefix, D, T, A, B>
 {
     type Host = LargeTextHost;
     type Project = DemoProjectTables;
@@ -312,7 +318,7 @@ impl<
     type Locate = T::Locate;
     type Openers = HostOpeners<T, D>;
     type ScreeningPass = crate::subject::ScreeningPassService<
-        crate::scan_builder::DemoPassEnv<instrumentation::Off, D, T, A>,
+        crate::scan_builder::DemoPassEnv<S, instrumentation::Off, D, T, A>,
     >;
     type Run = ryo_operators::RunService<
         ryo_operators::KernelsService<
@@ -324,9 +330,7 @@ impl<
         instrumentation::Off,
     >;
     type Bind = B;
-    type PrepareScreens = crate::subject::ScreenService<
-        crate::screen_fixture::RecordedScreenEnv<instrumentation::Off, D>,
-    >;
+    type PrepareScreens = S;
     type Catalog = ryo_relations::CatalogService;
     type Terms = ryo_relations::TermsService;
     type Operators = ryo_operators::OperatorCatalogService<instrumentation::Off>;
@@ -360,6 +364,7 @@ pub(crate) fn build_large_text_host() -> (ryo_table::table::schema::Shape, Large
 /// Builds a `ScanService<HostScanEnv>` wired to `DemoWalkFactory`.
 pub(crate) fn build_host_scan_service() -> ScanService<
     HostScanEnv<
+        impl crate::subject::ScreenServicePort + 'static,
         impl PrefixServicePort,
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
         impl TreesServicePort,

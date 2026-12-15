@@ -11,9 +11,9 @@ use crate::{
     FileRead, FileRefusal, FileTablesRequest, HostTables, JobRules, ManifestRole, ProjectFileRead,
     ProjectNotes, ProjectTables, RequestPlace, RowKeeping, Scan as _, ScanBinding, ScanEnv,
     ScanError, ScanFile, ScanInputs, ScanLoad, ScanParts, ScanScratch, ScanService, ScanTarget,
-    ScanWorkers as _, Screen, ScreenFile, ScreenRequirements, ScreenScratch, ScreenTarget,
-    ScreenedFile, ScreeningPass, Screens, SelectionNumber, SyntaxGate, Verdict, WholeFileOpeners,
-    WitnessAvailability, WorkerState as _,
+    ScanWorkers as _, ScreenFile, ScreenRequirements, ScreenScratch, ScreenServicePort as Screen,
+    ScreenTarget, ScreenedFile, ScreeningPass, Screens, SelectionNumber, SyntaxGate, Verdict,
+    WholeFileOpeners, WitnessAvailability, WorkerState as _,
 };
 use fake_store::{Store, TestTable};
 use instrumentation::Off;

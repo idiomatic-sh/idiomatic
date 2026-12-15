@@ -10,6 +10,7 @@ mod rule_budget;
 pub mod scan;
 /// File screening: owner-side screen preparation and two-pass per-file screening.
 pub mod screen;
+pub mod selection;
 
 pub use cross_file::concepts::carry::types::{FileHandover, Handover, TransferVocabulary};
 pub use cross_file::concepts::missing::interface::MissingContribution;
@@ -71,8 +72,6 @@ pub use scan::types::{
 pub use screen::concepts::clauses::interface::Clauses;
 pub use screen::concepts::clauses::service::ClausesService;
 pub use screen::concepts::compile::types::WitnessProgram;
-pub use screen::concepts::cost::interface::Price;
-pub use screen::concepts::cost::service::PriceService;
 pub use screen::concepts::cost::types::WitnessFamily;
 pub use screen::concepts::evaluate::interface::WitnessRun;
 pub use screen::concepts::evaluate::service::WitnessRunService;
@@ -82,11 +81,10 @@ pub use screen::concepts::exact::types::LocationColumn;
 pub use screen::concepts::proved_nodes::interface::ProvedNodes;
 pub use screen::concepts::screen_plan::interface::ScreenPlan;
 pub use screen::concepts::screen_results::interface::ScreenResults;
-pub use screen::interface::{Screen, ScreenFile};
-pub use screen::service::{ScreenEnv, ScreenParts, ScreenService};
+pub use screen::interface::{ScreenFile, ScreenServicePort};
 pub use screen::types::{
     Availability, Completeness, DomainDemand, Facts, LocatedNodes, NodeSet, Numbering, Occupancy,
     Offered, ParseRecovery, PositionWords, ProjectionCoverage, RelationOffer, RowsKnown,
-    ScreenLanguage, ScreenRequirements, ScreenScratch, ScreenTarget, ScreenWord, Screens, Verdict,
-    WordMatch, WordScan,
+    ScreenLanguage, ScreenParts, ScreenRequirements, ScreenScratch, ScreenTarget, ScreenWord,
+    Screens, Verdict, WordMatch, WordScan,
 };

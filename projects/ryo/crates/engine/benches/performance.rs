@@ -152,7 +152,9 @@ fn replay() -> Result<(), ReplayError> {
 
 /// Exercise complete services before their independently selected dispatches.
 fn replay_services(suite: &mut Suite, dir: &std::path::Path) -> Result<(), ReplayError> {
-    suite.run_corpus_matrix_with::<screen::ScreenReplay, _>(dir, workers::bind)?;
+    suite.run_corpus_matrix_with::<screen::ScreenReplay, _>(dir, |kit| {
+        screening::bind_screen(workers::bind(kit))
+    })?;
     suite.run_corpus_matrix_with::<scan::ScanReplay, _>(dir, |kit| {
         scan::bind_scan(workers::bind(kit))
     })?;
