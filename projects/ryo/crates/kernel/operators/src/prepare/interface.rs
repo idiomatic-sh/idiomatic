@@ -16,13 +16,14 @@ use ryo_table::table::types::CellWord;
 /// }
 /// ```
 ///
-/// Preparation takes its shape resolver from the kernel. There is no separate catalog argument.
+/// Preparation gets its shape resolver from the kernel. The relation catalog supplies scope only. A second operator collection is not accepted.
 ///
 /// ```compile_fail,E0061
 /// use instrumentation::Off;
-/// use ryo_operators::{KernelPrepareServicePort, OperatorItems, PrepareService};
+/// use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+/// use ryo_operators::{OperatorItems, PrepareService};
 /// fn mismatched<K: KernelPrepareServicePort>(kernel: K) {
-///     let _ = PrepareService::<K, Off, _>::new(OperatorItems::all(), kernel, ryo_symbols::factory::new(Off), Off);
+///     let _ = PrepareService::new(kernel, ryo_symbols::factory::new(Off), ryo_relations::factory::new(Off), Off, OperatorItems::all());
 /// }
 /// ```
 ///
