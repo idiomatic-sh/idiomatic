@@ -95,7 +95,7 @@ where
     pub lazy_state: Cell<LazyFillState>,
 }
 
-/// Bundled read-only parameters for [`super::service::fill_catalog_relation`].
+/// Bundled read-only parameters for [`super::service::CatalogWords::fill_catalog_relation`].
 pub(crate) struct CatalogFillRequest<'a, 'f, S, F>
 where
     S: Tables,
