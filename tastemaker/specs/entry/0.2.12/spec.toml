@@ -3483,3 +3483,34 @@ impl Parts { fn choose(&self) -> Native { providers::factory::new() } }
 '''
 then.only = ["idiomatic.arch/edge-composition"]
 then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 1 }]
+
+[[scenarios]]
+id = "additional-crate-builder"
+scenario = "A second crate-visible selector remains invalid even beside a canonical production path."
+given.files.'src/resources/greeting/show/composition.rs' = '''
+pub(crate) struct GreetingShowParts<U> { workflow: U }
+pub(crate) fn compose<U, T>(parts: GreetingShowParts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.workflow)
+}
+pub(crate) fn build(workflow: impl ShowUseCase) -> impl ShowEntryServicePort {
+    compose(GreetingShowParts { workflow }, super::factory::new)
+}
+pub(crate) fn build_extra() -> Native { providers::factory::new() }
+'''
+then.only = ["idiomatic.arch/edge-composition"]
+then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrong-operation-name"
+scenario = "The production output must name the owning operation."
+given.files.'src/resources/greeting/show/composition.rs' = '''
+pub(crate) struct GreetingShowParts<U> { workflow: U }
+pub(crate) fn compose<U, T>(parts: GreetingShowParts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.workflow)
+}
+pub(crate) fn build(workflow: impl ShowUseCase) -> impl OtherEntryServicePort {
+    compose(GreetingShowParts { workflow }, super::factory::new)
+}
+'''
+then.only = ["idiomatic.arch/edge-composition"]
+then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 1 }]
