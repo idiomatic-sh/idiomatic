@@ -19,7 +19,8 @@ impl AsRef<PathStorage> for CapturePath {
 }
 
 /// Outcome for one syntax rendering request.
-#[derive(Clone, Copy, Debug)]
+/// Rendered identifiers compare by slot in the same dictionary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderOutcome {
     /// This node does not render in this context.
     NotApplicable,
