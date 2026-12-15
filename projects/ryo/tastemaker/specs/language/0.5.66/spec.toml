@@ -20,7 +20,11 @@ templates = [
   { alias = "allocation-input", template = "language-tree", file = "tests/fixtures/allocation/{sample}", description = "The original file bytes consumed by each allocation test." },
   { alias = "syntax-component-construction", template = "syntax-factory", file = "src/domain/syntax/factory.rs", description = "Return this component through its contract." },
   { alias = "nodes-component-construction", template = "idiomatic.arch/component-constructor@0.1.2", file = "src/domain/nodes/factory.rs", count = { when = { condition = "nodes-service" }, then = 1, else = 0 }, description = "Construct the nodes service through its contract." },
+  { alias = "nodes-service-interface", template = "idiomatic.arch/service-interface@0.1.1", file = "src/domain/nodes/interface.rs", params = { concept = "nodes" }, count = { when = { condition = "nodes-service" }, then = 1, else = 0 }, description = "Declare the nodes service contract when the vocabulary has operations. JSON uses a data-only vocabulary." },
+  { alias = "nodes-service-test", template = "idiomatic.arch/service-test@0.1.4", file = "src/domain/nodes/service_test.rs", params = { kind = "concept", part = "nodes" }, count = { when = { condition = "nodes-service" }, then = 1, else = 0 }, description = "Check the nodes service through its contract. JSON requires only vocabulary tests." },
   { alias = "tokens-component-construction", template = "idiomatic.arch/component-constructor@0.1.2", file = "src/domain/tokens/factory.rs", count = { when = { condition = "tokens-service" }, then = 1, else = 0 }, description = "Construct the tokens service through its contract." },
+  { alias = "tokens-service-interface", template = "idiomatic.arch/service-interface@0.1.1", file = "src/domain/tokens/interface.rs", params = { concept = "tokens" }, count = { when = { condition = "tokens-service" }, then = 1, else = 0 }, description = "Declare the tokens service contract when the vocabulary has operations. JSON uses a data-only vocabulary." },
+  { alias = "tokens-service-test", template = "idiomatic.arch/service-test@0.1.4", file = "src/domain/tokens/service_test.rs", params = { kind = "concept", part = "tokens" }, count = { when = { condition = "tokens-service" }, then = 1, else = 0 }, description = "Check the tokens service through its contract. JSON requires only vocabulary tests." },
   { alias = "component-construction", template = "parser-factory", file = "src/outbound/syntax/adapters/{library}/factory.rs", description = "Each syntax adapter supplies its own crate-visible constructor behind its port." },
   { template = "idiomatic.arch/adapter-writer@0.1.0", alias = "writer", file = "src/outbound/syntax/adapters/{library}/writer.rs", count = { min = 0 }, description = "Optional parser-library traversal and serialization, owned by the syntax adapter and using its schemas and plain types." },
   { template = "contracts", file = "src/inbound/use_cases.rs", description = "The provider declares the `walk` and `project` use case modules." },
@@ -139,7 +143,7 @@ rules = [
   { rule = "replay-route", include = ["tests/conformance.rs", "tests/support.rs", "tests/support/replay.rs"], description = "Route selected replay invocations to provider registration." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = ["src/domain/syntax/factory.rs"], params = { contracts = ["*ServicePort"] }, description = "Expose one constructor returning the component contract." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = [{ placed-by = "nodes-component-construction" }, { placed-by = "tokens-component-construction" }], params = { contracts = ["*ServicePort"] }, description = "Return the service port." },
-  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = [{ placed-by = "nodes-component-construction" }, { placed-by = "tokens-component-construction" }], description = "Fill each additional service constructor." },
+  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = [{ placed-by = "nodes-component-construction" }, { placed-by = "tokens-component-construction" }, { placed-by = "nodes-service-interface" }, { placed-by = "nodes-service-test" }, { placed-by = "tokens-service-interface" }, { placed-by = "tokens-service-test" }], description = "Fill each vocabulary service constructor, contract and service test." },
   { rule = "idiomatic.arch/component-module@0.1.0", include = ["src/inbound/use_cases/*.rs"], params = { implementation = "use_case" }, description = "Keep the use case private." },
   { rule = "idiomatic.arch/component-module@0.1.0", include = ["src/domain/language.rs", "src/domain/syntax.rs"], params = { implementation = "service" }, description = "Keep the service implementation private." },
   { rule = "idiomatic.arch/component-module@0.1.0", include = ["src/outbound/*/adapters/*.rs"], params = { implementation = "adapter" }, description = "Keep the implementation private and expose only its crate-visible factory." },
@@ -184,6 +188,8 @@ rules = [
   { rule = "idiomatic.arch/test-shape@0.1.0", include = ["src/domain/*/*_test.rs", "src/domain/*/*_test/**/*.rs"], description = "Every test of a part is a runner named for a case word over a `CASES` table. (Held over the language's concept parts.)" },
   { rule = "idiomatic.arch/test-runners-match-rows@0.1.0", include = ["src/domain/*/*_test.rs", "src/domain/*/*_test/**/*.rs"], description = "A test file has a runner `run(CASES, Word::<word>, subject)` exactly for each case word its `CASES` table has rows of. (Held over the language's concept parts.)" },
   { rule = "idiomatic.arch/case-expectation@0.1.0", include = ["src/domain/*/*_test.rs", "src/domain/*/*_test/**/*.rs"], description = "A row of a part's table expects a value or an error variant, never any success. (Held over the language's concept parts.)" },
+  { rule = "idiomatic.arch/kind-suffix@0.2.1", include = [{ placed-by = "nodes-service-interface" }, { placed-by = "tokens-service-interface" }], params = { kind = "concept", exposed = [] }, description = "A vocabulary operation belongs to the service named for the vocabulary." },
+  { rule = "idiomatic.arch/interface-shape@0.2.0", include = [{ placed-by = "nodes-service-interface" }, { placed-by = "tokens-service-interface" }], description = "Keep one contract and its named handles per vocabulary." },
   { rule = "idiomatic.arch/kind-suffix@0.2.1", include = ["src/outbound/*/interface.rs"], params = { kind = "port", exposed = [] }, description = "A port's interface.rs declares one port trait named `<Dir>OutboundPort` plus any handle traits its declaration names. (Held over the language's port parts.)" },
   { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["src/outbound/*/interface.rs"], description = "A port's interface.rs declares one port trait plus only the handle traits it names, no free function, and no default bodies. (Held over the language's port parts.)" },
   { rule = "plain-port-types", include = ["src/outbound/*/types.rs"], description = "A port's types derive Clone, Debug and PartialEq (a lifetime-parameterized view is exempt from Clone) and name no File, sync type or dyn. (Held over the language's port parts.)" },
@@ -23970,6 +23976,152 @@ given.files."demo/src/domain/tokens/service.rs" = "struct TokensService;"
 given.files."demo/src/domain/tokens/factory.rs" = "pub(crate) fn new(input: Input) -> impl TokensServicePort { TokensService::new(input) }"
 then.only = ["idiomatic.arch/component-constructor(nodes-component-construction)#count", "idiomatic.arch/component-constructor(tokens-component-construction)#count"]
 then.findings = []
+
+[[scenarios]]
+id = "vocabulary-nodes-complete"
+scenario = "The nodes service owns its contract and independent service test."
+given.files.'demo/src/domain/nodes/service.rs' = 'struct NodesService;'
+given.files.'demo/src/domain/nodes/factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl NodesServicePort { NodesService::new(kit) }'
+given.files.'demo/src/domain/nodes/interface.rs' = 'pub(crate) trait NodesServicePort { fn classify(&self, kind: Kind) -> Classification; }'
+given.files.'demo/src/domain/nodes/service_test.rs' = '''
+fn check(service: &impl NodesServicePort) {
+    assert_eq!(service.classify(Kind::Identifier), Classification::Name);
+}
+#[test]
+fn succeeds() {
+    check(&super::factory::new(QuietKit));
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+then.only = ["idiomatic.arch/service-interface(nodes-service-interface)#count", "idiomatic.arch/service-test(nodes-service-test)#count", "idiomatic.arch/service-interface(tokens-service-interface)#count", "idiomatic.arch/service-test(tokens-service-test)#count", "idiomatic.ryo/language#closed"]
+then.findings = []
+
+[[scenarios]]
+id = "vocabulary-nodes-missing-interface"
+scenario = "A service test cannot supply the missing nodes contract."
+given.files.'demo/src/domain/nodes/service.rs' = 'struct NodesService;'
+given.files.'demo/src/domain/nodes/factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl NodesServicePort { NodesService::new(kit) }'
+given.files.'demo/src/domain/nodes/service_test.rs' = '''
+fn check(service: &impl NodesServicePort) {
+    assert_eq!(service.classify(Kind::Identifier), Classification::Name);
+}
+#[test]
+fn succeeds() {
+    check(&super::factory::new(QuietKit));
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+then.only = ["idiomatic.arch/service-interface(nodes-service-interface)#count", "idiomatic.arch/service-test(nodes-service-test)#count", "idiomatic.arch/service-interface(tokens-service-interface)#count", "idiomatic.arch/service-test(tokens-service-test)#count", "idiomatic.ryo/language#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/service-interface(nodes-service-interface)#count", path = "demo" },
+]
+
+[[scenarios]]
+id = "vocabulary-nodes-missing-test"
+scenario = "The vocabulary test cannot replace the nodes service test."
+given.files.'demo/src/domain/nodes/service.rs' = 'struct NodesService;'
+given.files.'demo/src/domain/nodes/factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl NodesServicePort { NodesService::new(kit) }'
+given.files.'demo/src/domain/nodes/interface.rs' = 'pub(crate) trait NodesServicePort { fn classify(&self, kind: Kind) -> Classification; }'
+then.only = ["idiomatic.arch/service-interface(nodes-service-interface)#count", "idiomatic.arch/service-test(nodes-service-test)#count", "idiomatic.arch/service-interface(tokens-service-interface)#count", "idiomatic.arch/service-test(tokens-service-test)#count", "idiomatic.ryo/language#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/service-test(nodes-service-test)#count", path = "demo" },
+]
+
+[[scenarios]]
+id = "vocabulary-nodes-data-only"
+scenario = "Data-only vocabulary needs no service files."
+then.only = ["idiomatic.arch/service-interface(nodes-service-interface)#count", "idiomatic.arch/service-test(nodes-service-test)#count", "idiomatic.arch/service-interface(tokens-service-interface)#count", "idiomatic.arch/service-test(tokens-service-test)#count", "idiomatic.ryo/language#closed"]
+then.findings = []
+
+[[scenarios]]
+id = "vocabulary-nodes-orphaned-contract"
+scenario = "A data-only nodes vocabulary cannot acquire a service contract or service tests."
+given.files.'demo/src/domain/nodes/interface.rs' = 'pub(crate) trait NodesServicePort { fn classify(&self, kind: Kind) -> Classification; }'
+given.files.'demo/src/domain/nodes/service_test.rs' = '''
+fn check(service: &impl NodesServicePort) {
+    assert_eq!(service.classify(Kind::Identifier), Classification::Name);
+}
+#[test]
+fn succeeds() {
+    check(&super::factory::new(QuietKit));
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+then.only = ["idiomatic.arch/service-interface(nodes-service-interface)#count", "idiomatic.arch/service-test(nodes-service-test)#count", "idiomatic.arch/service-interface(tokens-service-interface)#count", "idiomatic.arch/service-test(tokens-service-test)#count", "idiomatic.ryo/language#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/service-interface(nodes-service-interface)#count", path = "demo" },
+  { rule = "idiomatic.arch/service-test(nodes-service-test)#count", path = "demo" },
+]
+
+[[scenarios]]
+id = "vocabulary-tokens-complete"
+scenario = "The tokens service owns its contract and independent service test."
+given.files.'demo/src/domain/tokens/service.rs' = 'struct TokensService;'
+given.files.'demo/src/domain/tokens/factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl TokensServicePort { TokensService::new(kit) }'
+given.files.'demo/src/domain/tokens/interface.rs' = 'pub(crate) trait TokensServicePort { fn classify(&self, kind: Kind) -> Classification; }'
+given.files.'demo/src/domain/tokens/service_test.rs' = '''
+fn check(service: &impl TokensServicePort) {
+    assert_eq!(service.classify(Kind::Identifier), Classification::Name);
+}
+#[test]
+fn succeeds() {
+    check(&super::factory::new(QuietKit));
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+then.only = ["idiomatic.arch/service-interface(nodes-service-interface)#count", "idiomatic.arch/service-test(nodes-service-test)#count", "idiomatic.arch/service-interface(tokens-service-interface)#count", "idiomatic.arch/service-test(tokens-service-test)#count", "idiomatic.ryo/language#closed"]
+then.findings = []
+
+[[scenarios]]
+id = "vocabulary-tokens-missing-interface"
+scenario = "A service test cannot supply the missing tokens contract."
+given.files.'demo/src/domain/tokens/service.rs' = 'struct TokensService;'
+given.files.'demo/src/domain/tokens/factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl TokensServicePort { TokensService::new(kit) }'
+given.files.'demo/src/domain/tokens/service_test.rs' = '''
+fn check(service: &impl TokensServicePort) {
+    assert_eq!(service.classify(Kind::Identifier), Classification::Name);
+}
+#[test]
+fn succeeds() {
+    check(&super::factory::new(QuietKit));
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+then.only = ["idiomatic.arch/service-interface(nodes-service-interface)#count", "idiomatic.arch/service-test(nodes-service-test)#count", "idiomatic.arch/service-interface(tokens-service-interface)#count", "idiomatic.arch/service-test(tokens-service-test)#count", "idiomatic.ryo/language#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/service-interface(tokens-service-interface)#count", path = "demo" },
+]
+
+[[scenarios]]
+id = "vocabulary-tokens-missing-test"
+scenario = "The vocabulary test cannot replace the tokens service test."
+given.files.'demo/src/domain/tokens/service.rs' = 'struct TokensService;'
+given.files.'demo/src/domain/tokens/factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl TokensServicePort { TokensService::new(kit) }'
+given.files.'demo/src/domain/tokens/interface.rs' = 'pub(crate) trait TokensServicePort { fn classify(&self, kind: Kind) -> Classification; }'
+then.only = ["idiomatic.arch/service-interface(nodes-service-interface)#count", "idiomatic.arch/service-test(nodes-service-test)#count", "idiomatic.arch/service-interface(tokens-service-interface)#count", "idiomatic.arch/service-test(tokens-service-test)#count", "idiomatic.ryo/language#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/service-test(tokens-service-test)#count", path = "demo" },
+]
+
+[[scenarios]]
+id = "vocabulary-tokens-orphaned-contract"
+scenario = "A data-only tokens vocabulary cannot acquire a service contract or service tests."
+given.files.'demo/src/domain/tokens/interface.rs' = 'pub(crate) trait TokensServicePort { fn classify(&self, kind: Kind) -> Classification; }'
+given.files.'demo/src/domain/tokens/service_test.rs' = '''
+fn check(service: &impl TokensServicePort) {
+    assert_eq!(service.classify(Kind::Identifier), Classification::Name);
+}
+#[test]
+fn succeeds() {
+    check(&super::factory::new(QuietKit));
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+then.only = ["idiomatic.arch/service-interface(nodes-service-interface)#count", "idiomatic.arch/service-test(nodes-service-test)#count", "idiomatic.arch/service-interface(tokens-service-interface)#count", "idiomatic.arch/service-test(tokens-service-test)#count", "idiomatic.ryo/language#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/service-interface(tokens-service-interface)#count", path = "demo" },
+  { rule = "idiomatic.arch/service-test(tokens-service-test)#count", path = "demo" },
+]
 
 [[scenarios]]
 id = "outbound-ports-registered"

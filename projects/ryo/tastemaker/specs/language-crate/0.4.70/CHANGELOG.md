@@ -1,3 +1,7 @@
+## 0.4.70
+
+Use language 0.5.66 to require contracts and service tests for vocabulary operations.
+
 ## 0.4.69
 
 Require the language 0.5.65 settings contract in provider registrations.

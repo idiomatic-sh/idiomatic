@@ -1,3 +1,7 @@
+## 0.5.66
+
+Require an interface and a service test beside each node or token service. Keep the vocabulary test for every provider, including data-only vocabularies.
+
 ## 0.5.65
 
 Bind typed settings once via the worker relation role. Reject parallel configuration arguments.
