@@ -1,5 +1,15 @@
 //! Packed value and ownership contracts used by callers that decode a source record.
-use ryo_table::table::types::Position;
+use crate::cases;
+use crate::cases::{Expect, Word};
+use crate::tree_events::interface::TreeEventsServicePort as _;
+use crate::tree_read::interface::TreeReadServicePort as _;
+use crate::tree_read::types::*;
+use crate::tree_reports::interface::TreeReportsServicePort as _;
+use crate::tree_write::service_test;
+use crate::trees::interface::TreesServicePort;
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_table::table::types::{ByteSpan, Position};
 
 #[test]
 fn values_preserve_the_complete_wire_width() {
@@ -41,20 +51,14 @@ fn embedded_and_expanded_positions_remain_distinct_from_their_host() {
     assert_ne!(NodeColumn::Ordinal, NodeColumn::Parent);
 }
 
-use crate::{
-    cases::{Expect, Word, run},
-    tree_write::service_test::small,
-};
-use ryo_table::table::types::ByteSpan;
-
 /// Exact conversion of the small captured test lengths.
 fn width(length: usize) -> u32 {
     u32::try_from(length).unwrap()
 }
 #[test]
 fn nodes_take_the_first_ids_in_pre_order_then_tokens_in_source_order() {
-    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
-    let writer_state = small(&mut tree);
+    let mut tree = service_test::trees(Off).empty();
+    let writer_state = service_test::small(&mut tree);
     let read = writer_state.finished();
     assert_eq!(
         (0..5)
@@ -83,8 +87,8 @@ fn nodes_take_the_first_ids_in_pre_order_then_tokens_in_source_order() {
 }
 #[test]
 fn a_node_subtree_ends_after_its_last_descendant_node() {
-    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
-    let writer_state = small(&mut tree);
+    let mut tree = service_test::trees(Off).empty();
+    let writer_state = service_test::small(&mut tree);
     let read = writer_state.finished();
     assert_eq!(
         (0..5)
@@ -107,8 +111,8 @@ fn a_node_subtree_ends_after_its_last_descendant_node() {
 }
 #[test]
 fn children_merge_nodes_and_tokens_in_source_order() {
-    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
-    let writer_state = small(&mut tree);
+    let mut tree = service_test::trees(Off).empty();
+    let writer_state = service_test::small(&mut tree);
     let read = writer_state.finished();
     assert_eq!(read.children_of(0.into()), [2, 1, 4].map(Position::from));
     assert_eq!(read.children_of(1.into()), [3].map(Position::from));
@@ -132,8 +136,8 @@ fn children_merge_nodes_and_tokens_in_source_order() {
 }
 #[test]
 fn a_decoded_text_stays_with_its_token_once_tokens_are_numbered() {
-    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
-    let writer_state = small(&mut tree);
+    let mut tree = service_test::trees(Off).empty();
+    let writer_state = service_test::small(&mut tree);
     let read = writer_state.finished();
     assert_eq!(read.decoded_of(3.into()), TokenText::Decoded("bee".into()));
     assert_eq!(read.decoded_of(2.into()), TokenText::AsWritten);
@@ -151,7 +155,7 @@ fn a_decoded_text_stays_with_its_token_once_tokens_are_numbered() {
 }
 #[test]
 fn kinds_past_the_fourth_word_are_present() {
-    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
+    let mut tree = service_test::trees(Off).empty();
     let writer_state = tree.writer(330.into());
     writer_state.enter_node(329.into(), 0.into(), 0.into());
     writer_state.token(3.into(), 0.into(), 0.into(), 1.into());
@@ -175,8 +179,8 @@ fn kinds_past_the_fourth_word_are_present() {
 }
 #[test]
 fn a_table_with_no_embedded_segment_ends_its_own_tree_at_its_last_element() {
-    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
-    let writer_state = small(&mut tree);
+    let mut tree = service_test::trees(Off).empty();
+    let writer_state = service_test::small(&mut tree);
     let read = writer_state.finished();
     assert_eq!(read.own_end(), 5.into());
     assert_eq!(usize::from(read.element_count()), 5);
@@ -199,8 +203,8 @@ fn a_table_with_no_embedded_segment_ends_its_own_tree_at_its_last_element() {
 }
 #[test]
 fn an_embedded_segment_follows_the_tokens_under_its_host() {
-    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
-    let writer_state = small(&mut tree);
+    let mut tree = service_test::trees(Off).empty();
+    let writer_state = service_test::small(&mut tree);
     let root = writer_state.embed(
         1.into(),
         EmbeddedText {
@@ -243,8 +247,8 @@ fn an_embedded_segment_follows_the_tokens_under_its_host() {
 }
 #[test]
 fn the_own_tree_ends_where_the_first_embedded_segment_starts() {
-    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
-    let writer_state = small(&mut tree);
+    let mut tree = service_test::trees(Off).empty();
+    let writer_state = service_test::small(&mut tree);
     for host in [1, 0] {
         let _root = writer_state.embed(
             host.into(),
@@ -287,7 +291,7 @@ fn the_own_tree_ends_where_the_first_embedded_segment_starts() {
 }
 #[test]
 fn the_readers_answer_ordinal_kind_ids_property_acceptance_and_errors() {
-    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
+    let mut tree = service_test::trees(Off).empty();
     let writer_state = tree.writer(16.into());
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.node_property(7.into(), "abc".into());
@@ -327,7 +331,7 @@ fn the_readers_answer_ordinal_kind_ids_property_acceptance_and_errors() {
 }
 #[test]
 fn an_implied_node_says_so_and_no_other_id_does() {
-    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
+    let mut tree = service_test::trees(Off).empty();
     let earlier = tree.writer(16.into());
     earlier.enter_implied_node(2.into(), 0.into());
     earlier.leave_node(0.into());
@@ -354,7 +358,7 @@ fn an_implied_node_says_so_and_no_other_id_does() {
 
 /// Verify one build-139 row through the crate's ordinary case runner.
 fn observation(name: &'static str, expected: [u32; 6], actual: [u32; 6]) {
-    run(name, Word::Succeeds, Expect::Value(expected), &actual);
+    cases::run(name, Word::Succeeds, Expect::Value(expected), &actual);
 }
 
 #[test]
@@ -371,16 +375,7 @@ fn file_tree_and_writer_are_send_and_sync() {
         shared::<F::File>();
         shared::<&'static mut F::File>();
     }
-    check(&crate::tree_write::service_test::trees(
-        instrumentation::Off,
-    ));
-    let recorder = instrumentation::recording::Recorder::default();
-    check(&crate::tree_write::service_test::trees(recorder.clone()));
+    check(&service_test::trees(Off));
+    let recorder = Recorder::default();
+    check(&service_test::trees(recorder.clone()));
 }
-
-use crate::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::{interface::TreeReadServicePort as _, types::*},
-    tree_reports::interface::TreeReportsServicePort as _,
-    trees::interface::TreesServicePort,
-};

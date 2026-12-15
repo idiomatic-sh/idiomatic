@@ -1,11 +1,11 @@
 //! Factory clones preserve dependency selection without sharing mutable data.
-use ryo_tree::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::interface::TreeReadServicePort as _, trees::interface::TreesServicePort as _,
-};
+use instrumentation::Off;
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
 #[test]
 fn file_publication_stays_local() {
-    let workers = crate::trees(instrumentation::Off);
+    let workers = crate::trees(Off);
     let mut first = workers.empty();
     let second = workers.clone().empty();
     let sink = first.writer(2.into());

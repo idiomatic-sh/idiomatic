@@ -2,12 +2,11 @@
 use crate::support::stored_read::fake::StoredColumn;
 use crate::support::tables::builder::*;
 use crate::support::tables::fake::CountingStore;
-use crate::{blocks, live_bytes};
-use ryo_table::{
-    pack_tables::interface::PackTablesServicePort as _,
-    stored_read::interface::StoredReadServicePort as _, table::errors::TableError,
-    table::types::CellKind, table::types::PackedColumn,
-};
+use dhat::Profiler;
+use ryo_table::pack_tables::interface::PackTablesServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::types::{CellKind, PackedColumn};
 
 #[test]
 fn a_packed_table_reads_as_its_table() {
@@ -23,7 +22,7 @@ fn a_packed_table_reads_as_its_table() {
     )) {
         return;
     }
-    let _profile = dhat::Profiler::builder().testing().build();
+    let _profile = Profiler::builder().testing().build();
     let mut store = CountingStore::default();
     let schema = shape(&[CellKind::Number; 3]);
     for (sample, bytes) in [
@@ -60,7 +59,7 @@ fn a_packed_table_reads_as_its_table() {
     let mut baseline = None;
     for rows in [1000, 4000] {
         let table = written(&mut store, &schema, rows);
-        let before_live = live_bytes();
+        let before_live = crate::live_bytes();
         let mut words = vec![17.into(); rows];
         words[0] = u64::MAX.into();
         let pointer = words.as_ptr();
@@ -69,11 +68,11 @@ fn a_packed_table_reads_as_its_table() {
             PackedColumn::Original,
             PackedColumn::Translated(words),
         ];
-        let before = blocks();
+        let before = crate::blocks();
         let packed = store
             .pack(&table, 3.into(), columns)
             .expect("complete columns");
-        let delta = blocks() - before;
+        let delta = crate::blocks() - before;
         assert_eq!(
             *baseline.get_or_insert(delta),
             delta,
@@ -88,7 +87,7 @@ fn a_packed_table_reads_as_its_table() {
         );
         drop(packed);
         assert_eq!(
-            live_bytes(),
+            crate::live_bytes(),
             before_live,
             "dropping packed table at {rows} rows must release all packed heap bytes"
         );

@@ -1,25 +1,17 @@
 //! Indexed and textual access to a published syntax file.
 use super::interface::TreeLookupServicePort;
+use crate::numbering::interface::NumberingServicePort;
+use crate::tree_read::schema::AttachedChild;
 use crate::tree_read::types::{
-    ElementForm, FileColumns, KindBits, KindsPresent, Presence, PropertyId, PropertyText, TokenText,
+    Element, ElementForm, FileColumns, FileTreePoint, KindBits, KindsPresent, Presence, PropertyId,
+    PropertyText, TokenText,
 };
-use crate::{
-    numbering::interface::NumberingServicePort,
-    tree_read::{
-        schema::AttachedChild,
-        types::{Element, FileTreePoint},
-    },
-    tree_text::interface::TreeTextServicePort,
-};
+use crate::tree_text::interface::TreeTextServicePort;
 use instrumentation::Instruments;
-use ryo_table::table::types::{Offset, Position};
-use ryo_table::{
-    row_lookup::{
-        interface::RowLookupServicePort,
-        types::{ColumnIndex, IndexKey},
-    },
-    table::types::NameText,
-};
+use ryo_table::row_lookup::interface::RowLookupServicePort;
+use ryo_table::row_lookup::types::{ColumnIndex, IndexKey};
+use ryo_table::table::types::{NameText, Offset, Position};
+use std::sync::PoisonError;
 /// Measurement and query dependencies selected for a worker.
 #[derive(Clone)]
 pub(super) struct TreeLookupService<I, L, N, T> {
@@ -64,7 +56,7 @@ where
             let mut buffers = columns
                 .postings
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                .unwrap_or_else(PoisonError::into_inner);
             self.indexes.build_in(
                 &mut buffers,
                 topology.span.iter().map(|span| {

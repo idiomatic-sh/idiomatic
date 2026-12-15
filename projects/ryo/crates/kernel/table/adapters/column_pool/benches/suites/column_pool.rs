@@ -1,15 +1,17 @@
 //! Replay and synthetic growth workloads for `column_pool`.
 
-use crate::builder::{check_operation_count, decode_capture};
+use crate::builder;
 use divan::Bencher;
-use ryo_replay::RecordingKit;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use instrumentation::Off;
+use ryo_replay::{
+    Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
+use std::hint;
 
 use ryo_table::column_pool::interface::ColumnPoolServicePort;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::RowCount;
+use ryo_table::table::types::{Count, RowCount};
 use ryo_table::tables::types::WorkerShare;
-use std::hint::black_box;
 
 /// Captured schema column widths and index row counts from a real build-139 corpus run.
 #[derive(serde::Deserialize)]
@@ -46,8 +48,8 @@ fn prepare_pool<I>(
 where
     I: ColumnPoolServicePort,
 {
-    let fixture: PoolFixture = decode_capture(capture)?;
-    check_operation_count(capture, operation, fixture.columns.len())?;
+    let fixture: PoolFixture = builder::decode_capture(capture)?;
+    builder::check_operation_count(capture, operation, fixture.columns.len())?;
     let widths: Vec<Count> = fixture
         .columns
         .iter()
@@ -130,7 +132,7 @@ impl<I: ColumnPoolServicePort + 'static> ReplayCase<RecordingKit, I> for ColumnP
 
 /// Divan growth workload exercising size-class pool `list` -> `take` -> `give` at `count` rows.
 pub(crate) fn pool_round(bencher: Bencher<'_, '_>, count: u32) {
-    let pool = ryo_column_pool::factory::new(instrumentation::Off);
+    let pool = ryo_column_pool::factory::new(Off);
     let share = pool.share(WorkerShare(Count::from(1)));
     let bound = pool.for_share(&share);
     let rows = RowCount::from(usize::try_from(count).unwrap_or(usize::MAX));
@@ -138,7 +140,7 @@ pub(crate) fn pool_round(bencher: Bencher<'_, '_>, count: u32) {
     bencher.bench_local(|| {
         let mut batch = bound.list(width);
         bound.take(rows, width, &mut batch);
-        bound.give(black_box(batch));
+        bound.give(hint::black_box(batch));
     });
 }
 
@@ -202,14 +204,14 @@ impl<I: ColumnPoolServicePort + 'static> ReplayCase<RecordingKit, I> for Retaine
     }
 }
 
-impl ryo_replay::Counterexample<ColumnPoolReplay> for Count {
+impl Counterexample<ColumnPoolReplay> for Count {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = (usize::from(*self) ^ 1).into();
         Ok(())
     }
 }
 
-impl ryo_replay::Counterexample<RetainedPoolReplay> for Count {
+impl Counterexample<RetainedPoolReplay> for Count {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = (usize::from(*self) ^ 1).into();
         Ok(())

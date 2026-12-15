@@ -1,7 +1,9 @@
 //! The shared column declaration for a step.
 
 use super::types::{Count, NameText, ShapeColumn};
-use std::sync::atomic::AtomicUsize;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 /// Ordered columns; the optional index is derived entirely from the canonical slice.
@@ -26,8 +28,8 @@ pub(super) enum ShapeStorage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shape(pub(super) Arc<ShapeStorage>);
 
-impl std::fmt::Debug for ShapeStorage {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for ShapeStorage {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         self.as_ref().fmt(f)
     }
 }
@@ -40,19 +42,19 @@ impl PartialEq for ShapeStorage {
 
 impl Eq for ShapeStorage {}
 
-impl std::hash::Hash for ShapeStorage {
+impl Hash for ShapeStorage {
     fn hash<H>(&self, state: &mut H)
     where
-        H: std::hash::Hasher,
+        H: Hasher,
     {
         self.as_ref().hash(state);
     }
 }
 
-impl std::hash::Hash for Shape {
+impl Hash for Shape {
     fn hash<H>(&self, state: &mut H)
     where
-        H: std::hash::Hasher,
+        H: Hasher,
     {
         self.0.as_ref().hash(state);
     }
@@ -173,11 +175,9 @@ impl<'a> TryFrom<(&Shape, NameText<'a>)> for ColumnNumber {
         if savings != 0
             && backing
                 .remaining_scan_cost
-                .try_update(
-                    std::sync::atomic::Ordering::Relaxed,
-                    std::sync::atomic::Ordering::Relaxed,
-                    |remaining| remaining.checked_sub(savings),
-                )
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
+                    remaining.checked_sub(savings)
+                })
                 .is_err()
         {
             let _order = backing.ordered.get_or_init(|| {

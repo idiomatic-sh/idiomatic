@@ -1,17 +1,18 @@
 //! Retain and query independent worker histories on the Django spellings.
-use super::intern::{
-    builder::{Call, restore},
-    growth_words, populated,
-};
+use super::intern;
+use super::intern::builder;
+use super::intern::builder::Call;
 use divan::Bencher;
+use instrumentation::Off;
+use ryo_replay::{Counterexample, OracleChecks, RecordingKit};
+use ryo_symbols::intern::interface::InternServicePort;
+use std::collections::HashSet;
+use std::hint;
 
 use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId, TextLookup};
-
-use std::hint::black_box;
 
 /// Replay derived siblings against the historical dictionary answers.
 pub(crate) struct HistoryReplay;
@@ -43,9 +44,7 @@ pub(crate) struct ExpectedHistory {
     misses: usize,
 }
 
-impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay::RecordingKit, D>
-    for HistoryReplay
-{
+impl<D: InternServicePort> ReplayCase<RecordingKit, D> for HistoryReplay {
     const OPERATION: OperationId = OperationId::new("symbols.snapshot");
     type Prepared = Input<D>;
     type Expected = ExpectedHistory;
@@ -55,8 +54,8 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay
         capture: &Capture,
         kit: D,
     ) -> Result<Preparation<Input<D>, Self::Expected>, ReplayError> {
-        let symbols = ryo_symbols::factory::new(instrumentation::Off);
-        let captured = restore(capture)?;
+        let symbols = ryo_symbols::factory::new(Off);
+        let captured = builder::restore(capture)?;
         let source = symbols.freeze(captured.words);
         let initial = captured.initial;
         let mut next = initial;
@@ -132,14 +131,11 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay
         state
     }
 
-    fn verify<'a>(
-        expected: &Self::Expected,
-        actual: &'a Input<D>,
-        checks: &mut ryo_replay::OracleChecks,
-    ) where
+    fn verify<'a>(expected: &Self::Expected, actual: &'a Input<D>, checks: &mut OracleChecks)
+    where
         Self::Prepared: 'a,
     {
-        let symbols = ryo_symbols::factory::new(instrumentation::Off);
+        let symbols = ryo_symbols::factory::new(Off);
         let answered = actual.answers.len() == expected.answers.len()
             && actual.calls.len() == expected.answers.len();
         let membership = actual
@@ -246,7 +242,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay
 /// Freeze and retain a view after each new spelling while a worker keeps writing.
 /// Distinct spellings from the captured Django calls force every iteration to actually append.
 pub(crate) fn retained_shares(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
     let input = distinct_growth_words(count);
     let needed = input.len();
     bench
@@ -258,16 +254,16 @@ pub(crate) fn retained_shares(bench: Bencher<'_, '_>, count: u32) {
         })
         .bench_local_refs(|(worker, views)| {
             for text in &input {
-                let _id = black_box(symbols.intern(worker, text.as_ref().into()));
-                views.push(black_box(symbols.share(worker)));
+                let _id = hint::black_box(symbols.intern(worker, text.as_ref().into()));
+                views.push(hint::black_box(symbols.share(worker)));
             }
         });
 }
 
 /// Keep the first occurrence of each real spelling in capture order.
 fn distinct_growth_words(count: u32) -> Vec<Box<[u8]>> {
-    let mut seen = std::collections::HashSet::new();
-    let words = growth_words(u32::MAX);
+    let mut seen = HashSet::new();
+    let words = intern::growth_words(u32::MAX);
     let needed = usize::try_from(count).unwrap_or(usize::MAX);
     let distinct: Vec<_> = words
         .iter()
@@ -285,7 +281,7 @@ fn distinct_growth_words(count: u32) -> Vec<Box<[u8]>> {
 pub(crate) fn shared_seed_workers(bench: Bencher<'_, '_>, count: u32) {
     const WORKERS: usize = 16;
     const EDITS: usize = 8;
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
     let words = distinct_growth_words(count + 127);
     let (seed_input, edits) = words.split_at(usize::try_from(count - 1).unwrap_or_default());
     bench
@@ -301,8 +297,8 @@ pub(crate) fn shared_seed_workers(bench: Bencher<'_, '_>, count: u32) {
             for calls in edits.as_chunks::<EDITS>().0 {
                 let mut worker = symbols.layer(seed);
                 for call in calls {
-                    let _id = black_box(symbols.intern(&mut worker, call.as_ref().into()));
-                    results.push(black_box(symbols.share(&worker)));
+                    let _id = hint::black_box(symbols.intern(&mut worker, call.as_ref().into()));
+                    results.push(hint::black_box(symbols.share(&worker)));
                 }
             }
         });
@@ -310,17 +306,17 @@ pub(crate) fn shared_seed_workers(bench: Bencher<'_, '_>, count: u32) {
 
 /// Start each generation as a fresh worker over its predecessor's frozen dictionary.
 pub(crate) fn single_child_layers(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
     let words = distinct_growth_words(count + 256);
     let (initial, additions) = words.split_at(256);
-    let root = symbols.freeze(populated(initial));
+    let root = symbols.freeze(intern::populated(initial));
     bench
         .with_inputs(|| (root.clone(), Vec::with_capacity(additions.len())))
         .bench_local_refs(|(parent, held)| {
             for text in additions {
                 let mut worker = symbols.layer(parent);
-                let _id = black_box(symbols.intern(&mut worker, text.as_ref().into()));
-                let child = black_box(symbols.freeze(worker));
+                let _id = hint::black_box(symbols.intern(&mut worker, text.as_ref().into()));
+                let child = hint::black_box(symbols.freeze(worker));
                 held.push(std::mem::replace(parent, child));
             }
         });
@@ -328,9 +324,7 @@ pub(crate) fn single_child_layers(bench: Bencher<'_, '_>, count: u32) {
 
 /// Index a shared suffix while publishing a child of a retained snapshot.
 pub(crate) struct PublishReplay;
-impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay::RecordingKit, D>
-    for PublishReplay
-{
+impl<D: InternServicePort> ReplayCase<RecordingKit, D> for PublishReplay {
     const OPERATION: OperationId = OperationId::new("symbols.history.publish");
     type Prepared = (Dictionary, FrozenDictionary, D);
     type Expected = (Vec<Call>, Call);
@@ -339,13 +333,11 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay
         capture: &Capture,
         kit: D,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let symbols = ryo_symbols::factory::new(instrumentation::Off);
-        if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit, D>>::OPERATION)?
-            != 1
-        {
+        let symbols = ryo_symbols::factory::new(Off);
+        if capture.operation_count(<Self as ReplayCase<RecordingKit, D>>::OPERATION)? != 1 {
             return Err(ReplayError::new("expected one history publication"));
         }
-        let captured = restore(capture)?;
+        let captured = builder::restore(capture)?;
         let mut words = symbols.layer(&symbols.freeze(captured.words));
         let mut next = captured.initial;
         let mut inserted = Vec::new();
@@ -385,14 +377,11 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay
         let symbols = &state.2;
         (symbols.share(&state.0), &state.1)
     }
-    fn verify<'a>(
-        expected: &Self::Expected,
-        actual: Self::Output<'a>,
-        checks: &mut ryo_replay::OracleChecks,
-    ) where
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
         Self::Prepared: 'a,
     {
-        let symbols = ryo_symbols::factory::new(instrumentation::Off);
+        let symbols = ryo_symbols::factory::new(Off);
         let found = |view: &FrozenDictionary, call: &Call| {
             symbols.find(view, call.spelling.as_ref().into()) == TextLookup::Found(call.expected)
         };
@@ -437,14 +426,14 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> ReplayCase<ryo_replay
     }
 }
 
-impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for ExpectedHistory {
+impl<Owner: ?Sized> Counterexample<Owner> for ExpectedHistory {
     fn change(&mut self) -> Result<(), ReplayError> {
         self.misses ^= 1;
         Ok(())
     }
 }
 
-impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Call {
+impl<Owner: ?Sized> Counterexample<Owner> for Call {
     fn change(&mut self) -> Result<(), ReplayError> {
         self.expected = (u32::from(self.expected) ^ 1).into();
         Ok(())

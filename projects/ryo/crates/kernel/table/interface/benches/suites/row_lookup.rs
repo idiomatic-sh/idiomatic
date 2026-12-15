@@ -1,15 +1,14 @@
 //! Replay and synthetic growth cases for `row_lookup`.
 
 use divan::Bencher;
-use instrumentation::Instruments;
-use ryo_replay::{Preparation, ReplayCase};
+use instrumentation::{Instruments, Off};
+use ryo_replay::{Counterexample, OracleChecks, Preparation, ReplayCase};
+use ryo_table::row_lookup::interface::RowLookupServicePort;
+use ryo_table::row_lookup::types::{ColumnIndex, IndexKey, IndexSpare};
 use ryo_table::table::interface::TableServicePort as _;
-use ryo_table::{
-    row_lookup::types::ColumnIndex, row_lookup::types::IndexKey, row_lookup::types::IndexSpare,
-    table::types::CellWord, table::types::RowNumber,
-};
+use ryo_table::table::types::{CellWord, RowNumber};
 use std::collections::BTreeMap;
-use std::hint::black_box;
+use std::hint;
 
 // All four replays and the contract tests share this Django index decoder.
 include!("../../tests/support/row_lookup/builder.rs");
@@ -30,31 +29,30 @@ fn adjacent_key(service: &impl RowLookupServicePort, ordinal: u32) -> IndexKey {
 
 /// Build dense and composite postings from generated keys using one worker’s spare.
 pub(crate) fn column_index_build(bencher: Bencher<'_, '_>, count: u32) {
-    let mut indexes =
-        ryo_table::factory::new(instrumentation::Off, IndexSpare::default()).row_lookup();
+    let mut indexes = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
     let lookup = indexes.clone();
     let mut buffers = IndexSpare::default();
     bencher.bench_local(|| {
         let index = indexes.build((0..count).map(ordinal_key));
-        let _retained_after_black_box = indexes.give_back(black_box(index));
+        let _retained_after_black_box = indexes.give_back(hint::black_box(index));
         let batched = indexes.build_in(
             &mut buffers,
             (0..count).map(|ordinal| adjacent_key(&lookup, ordinal)),
         );
-        let _batched_capacity = indexes.recycle_in(&mut buffers, black_box(batched));
+        let _batched_capacity = indexes.recycle_in(&mut buffers, hint::black_box(batched));
     });
 }
 
 /// Borrow each matching posting; Divan releases the input index after the timed closure.
 pub(crate) fn column_index_get(bencher: Bencher<'_, '_>, count: u32) {
-    let mut indexes =
-        ryo_table::factory::new(instrumentation::Off, IndexSpare::default()).row_lookup();
+    let mut indexes = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
     let lookup = indexes.clone();
     bencher
         .with_inputs(|| indexes.build((0..count).map(ordinal_key)))
         .bench_local_refs(|index| {
             for ordinal in 0..count {
-                let _observed = black_box(lookup.get(index, IndexKey::from(u64::from(ordinal))));
+                let _observed =
+                    hint::black_box(lookup.get(index, IndexKey::from(u64::from(ordinal))));
             }
         });
 }
@@ -137,15 +135,11 @@ impl<I: Instruments> ReplayCase<I> for BuildReplay {
             .row_lookup()
             .build(std::mem::take(keys).into_iter())
     }
-    fn verify<'a>(
-        expected: &Self::Expected,
-        actual: ColumnIndex,
-        checks: &mut ryo_replay::OracleChecks,
-    ) where
+    fn verify<'a>(expected: &Self::Expected, actual: ColumnIndex, checks: &mut OracleChecks)
+    where
         Self::Prepared: 'a,
     {
-        let lookup =
-            ryo_table::factory::new(instrumentation::Off, IndexSpare::default()).row_lookup();
+        let lookup = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
         checks.check(
             "posting-counts",
             (expected
@@ -207,11 +201,8 @@ impl<I: Instruments> ReplayCase<I> for GetReplay {
         replies.extend(keys.iter().map(|&key| lookup.get(index, key).0));
         replies
     }
-    fn verify<'a>(
-        expected: &Self::Expected,
-        actual: Self::Output<'a>,
-        checks: &mut ryo_replay::OracleChecks,
-    ) where
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
         Self::Prepared: 'a,
     {
         checks.check(
@@ -235,18 +226,16 @@ impl<I: Instruments> ReplayCase<I> for GetReplay {
     }
 }
 
-impl ryo_replay::Counterexample<BuildReplay> for RowNumber {
+impl Counterexample<BuildReplay> for RowNumber {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = (u32::from(*self) ^ 1).into();
         Ok(())
     }
 }
 
-impl ryo_replay::Counterexample<GetReplay> for RowNumber {
+impl Counterexample<GetReplay> for RowNumber {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = (u32::from(*self) ^ 1).into();
         Ok(())
     }
 }
-
-use ryo_table::row_lookup::interface::RowLookupServicePort;

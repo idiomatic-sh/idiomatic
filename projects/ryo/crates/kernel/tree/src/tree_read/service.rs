@@ -1,9 +1,31 @@
 //! Traverse finished columns and lazily build offset indexes.
 
+use super::constants::{SOFT_CAP_ELEMENTS, UNSPECIFIED};
+use super::interface::TreeReadServicePort;
+use super::schema::{ImpliedPositions, Spelling, TextRecord};
+use super::types::{
+    AttachedRoot, ChildOrdinal, Completion, Diagnostic, DiagnosticMetadata, DiagnosticPhase,
+    DiagnosticRows, Element, ElementForm, EmbeddedRoot, EmbeddedSpan, EmbeddedSpans, EmbeddedText,
+    FieldCode, FileColumns, FileSummary, FileTreePoint, Flags, Implied, KindBits, KindSet,
+    KindsPresent, Presence, PropertyId, PropertyKey, PropertyText, ReportRecord, Segment, Staging,
+    Structure, SyntaxAcceptance, TokenText, TreeImpact,
+};
+use crate::numbering::interface::NumberingServicePort;
+use crate::numbering::types::StagedToken;
+use crate::tree_events::interface::TreeEventsServicePort;
+use crate::tree_lookup::interface::TreeLookupServicePort;
+use crate::tree_reports::interface::TreeReportsServicePort;
+use crate::tree_write::interface::TreeWriteServicePort;
+use fmt::{Arguments, Debug, Formatter, Result as FmtResult};
+use instrumentation::{Instruments, PointName};
+use ryo_table::row_lookup::interface::RowLookupServicePort;
+use ryo_table::row_lookup::types::{ColumnIndex, IndexSpare};
+use ryo_table::table::types::{ByteSpan, Count, NameText, Offset, Position};
+use std::fmt::{self, Write as _};
+use std::ops::{Index, Range};
+use std::sync::PoisonError;
 /// Native address of an item within a contiguous storage column.
 type StorageIndex = usize;
-
-use ryo_table::row_lookup::{interface::RowLookupServicePort, types::ColumnIndex};
 
 /// Retire the lazy indexes before editing the published tree.
 fn clear_probes(columns: &mut FileColumns) -> [Option<ColumnIndex>; 2] {
@@ -56,7 +78,7 @@ impl<I, L, N, T, P> TreeReadService<I, L, N, T, P> {
     /// Bind index storage to this tree and initialize empty staging buffers.
     pub(super) fn new(instruments: I, indexes: L, numbering: N, lookup: T, publication: P) -> Self
     where
-        I: instrumentation::Instruments,
+        I: Instruments,
         L: RowLookupServicePort,
     {
         Self {
@@ -94,14 +116,14 @@ impl<I, L, N, T, P> TreeReadService<I, L, N, T, P> {
             .columns
             .postings
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .unwrap_or_else(PoisonError::into_inner);
         for index in stale.into_iter().flatten() {
             let _retained = self.indexes.recycle_in(&mut buffers, index);
         }
     }
 }
 /// The parser records inferred positions in ascending order.
-fn implied(positions: &super::schema::ImpliedPositions, at: Position) -> Implied {
+fn implied(positions: &ImpliedPositions, at: Position) -> Implied {
     if positions.latest.is_some_and(|latest| {
         at == latest || (at < latest && positions.previous.binary_search(&at).is_ok())
     }) {
@@ -112,11 +134,11 @@ fn implied(positions: &super::schema::ImpliedPositions, at: Position) -> Implied
 }
 
 impl<
-    I: instrumentation::Instruments,
+    I: Instruments,
     L: RowLookupServicePort + 'static,
     N: NumberingServicePort,
     T: TreeLookupServicePort,
-    P: crate::tree_write::interface::TreeWriteServicePort,
+    P: TreeWriteServicePort,
 > TreeReadServicePort for TreeReadService<I, L, N, T, P>
 {
     type Lookup = T;
@@ -133,8 +155,7 @@ impl<
             *columns
                 .postings
                 .get_mut()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                ryo_table::row_lookup::types::IndexSpare::default();
+                .unwrap_or_else(PoisonError::into_inner) = IndexSpare::default();
         }
         self.numbering.trim(&mut self.staging, columns);
     }
@@ -323,8 +344,8 @@ impl<
     }
 }
 
-impl<I, L, N, T, P> fmt::Debug for TreeReadService<I, L, N, T, P> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<I, L, N, T, P> Debug for TreeReadService<I, L, N, T, P> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         let columns = &self.columns;
         f.debug_tuple(std::any::type_name::<Self>())
             .field(&columns.kind.len())
@@ -333,37 +354,30 @@ impl<I, L, N, T, P> fmt::Debug for TreeReadService<I, L, N, T, P> {
     }
 }
 
-impl From<FileTreePoint> for instrumentation::PointName {
+impl From<FileTreePoint> for PointName {
     fn from(value: FileTreePoint) -> Self {
-        use instrumentation::point_literal;
         match value {
             FileTreePoint::AttachedRoots => {
-                const { point_literal(super::constants::ATTACHED_ROOTS) }
+                const { instrumentation::point_literal(super::constants::ATTACHED_ROOTS) }
             }
-            FileTreePoint::Empty => const { point_literal(super::constants::EMPTY) },
-            FileTreePoint::OffsetIndex => const { point_literal(super::constants::OFFSET_INDEX) },
-            FileTreePoint::Postings => const { point_literal(super::constants::POSTINGS) },
-            FileTreePoint::Property => const { point_literal(super::constants::PROPERTY) },
-            FileTreePoint::Present => const { point_literal(super::constants::PRESENT) },
+            FileTreePoint::Empty => {
+                const { instrumentation::point_literal(super::constants::EMPTY) }
+            }
+            FileTreePoint::OffsetIndex => {
+                const { instrumentation::point_literal(super::constants::OFFSET_INDEX) }
+            }
+            FileTreePoint::Postings => {
+                const { instrumentation::point_literal(super::constants::POSTINGS) }
+            }
+            FileTreePoint::Property => {
+                const { instrumentation::point_literal(super::constants::PROPERTY) }
+            }
+            FileTreePoint::Present => {
+                const { instrumentation::point_literal(super::constants::PRESENT) }
+            }
         }
     }
 }
-
-use super::constants::{SOFT_CAP_ELEMENTS, UNSPECIFIED};
-use super::interface::TreeReadServicePort;
-use super::schema::{Spelling, TextRecord};
-use super::types::{
-    AttachedRoot, ChildOrdinal, Completion, Diagnostic, DiagnosticMetadata, DiagnosticPhase,
-    ElementForm, EmbeddedRoot, EmbeddedSpan, EmbeddedText, FieldCode, FileColumns, FileTreePoint,
-    Implied, KindBits, KindSet, KindsPresent, Presence, PropertyId, PropertyKey, PropertyText,
-    ReportRecord, Segment, Staging, Structure, SyntaxAcceptance, TokenText, TreeImpact,
-};
-use crate::numbering::interface::NumberingServicePort;
-use crate::tree_events::interface::TreeEventsServicePort;
-use crate::tree_lookup::interface::TreeLookupServicePort;
-use crate::tree_reports::interface::TreeReportsServicePort;
-use ryo_table::table::types::{ByteSpan, Count, NameText, Offset, Position};
-use std::fmt::{self, Write as _};
 
 /// A reusable, measured tree shared by its read and write projections.
 pub(super) struct TreeReadService<I, L, N, T, P> {
@@ -385,8 +399,8 @@ pub(super) struct TreeReadService<I, L, N, T, P> {
     staging: Staging,
 }
 
-impl<I, L, N, T: TreeLookupServicePort, P: crate::tree_write::interface::TreeWriteServicePort>
-    TreeReportsServicePort for TreeReadService<I, L, N, T, P>
+impl<I, L, N, T: TreeLookupServicePort, P: TreeWriteServicePort> TreeReportsServicePort
+    for TreeReadService<I, L, N, T, P>
 {
     fn decoded_of(&self, at: Position) -> TokenText<'_> {
         self.lookup.decoded_of(&self.columns, at)
@@ -426,18 +440,18 @@ type TextArena = String;
 type ByteIndex = usize;
 
 /// Append one spelling to the file text arena and return its byte range.
-fn append_text(arena: &mut TextArena, text: Spelling<'_>) -> std::ops::Range<ByteIndex> {
+fn append_text(arena: &mut TextArena, text: Spelling<'_>) -> Range<ByteIndex> {
     let start = arena.len();
     arena.push_str(text);
     start..arena.len()
 }
 
 impl<
-    I: instrumentation::Instruments,
+    I: Instruments,
     L: RowLookupServicePort + 'static,
     N: NumberingServicePort,
     T: TreeLookupServicePort,
-    P: crate::tree_write::interface::TreeWriteServicePort,
+    P: TreeWriteServicePort,
 > TreeEventsServicePort for TreeReadService<I, L, N, T, P>
 {
     fn enter_node(&mut self, kind: KindBits, field: FieldCode, start: Offset) {
@@ -489,7 +503,7 @@ impl<
             end,
         );
         if let Segment::Embedded(..) = self.staging.segment
-            && let crate::numbering::types::StagedToken::Pending(key) = pending
+            && let StagedToken::Pending(key) = pending
         {
             let from = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
             let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
@@ -511,7 +525,7 @@ impl<
         end: Offset,
         text: NameText<'_>,
     ) {
-        if let crate::numbering::types::StagedToken::Pending(key) = self.numbering.stage(
+        if let StagedToken::Pending(key) = self.numbering.stage(
             &mut self.staging,
             &mut self.columns,
             kind,
@@ -528,7 +542,7 @@ impl<
         let wrote = self.node_property_fmt(property, format_args!("{}", <&str>::from(text)));
         debug_assert!(wrote.is_ok(), "appending literal parser text cannot fail");
     }
-    fn node_property_fmt(&mut self, property: PropertyId, text: fmt::Arguments<'_>) -> fmt::Result {
+    fn node_property_fmt(&mut self, property: PropertyId, text: Arguments<'_>) -> FmtResult {
         let Some(node) = self.staging.open.last() else {
             return Ok(());
         };
@@ -607,7 +621,7 @@ impl FieldCode {
     /// A field absent from the grammar.
     pub const NO_FIELD: Self = Self(0);
 }
-impl super::types::Flags {
+impl Flags {
     /// A written token.
     pub const TOKEN: Self = Self(1);
     /// An implied node.
@@ -617,16 +631,16 @@ impl KindBits {
     /// Initial parser vocabulary budget.
     pub const KIND_LIMIT: Count = Count(1024);
 }
-impl fmt::Debug for FileColumns {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Debug for FileColumns {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_tuple(std::any::type_name::<Self>())
             .field(&self.kind.len())
             .finish()
     }
 }
 
-impl fmt::Debug for Staging {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Debug for Staging {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_tuple(std::any::type_name::<Self>())
             .field(&self.open.len())
             .field(&self.pending.len())
@@ -640,7 +654,6 @@ impl<I, L, N, T, P> AsRef<FileColumns> for TreeReadService<I, L, N, T, P> {
     }
 }
 
-use super::types::{DiagnosticRows, Element, EmbeddedSpans, FileSummary};
 impl<'a> From<(&'a FileColumns, Position)> for Element<'a> {
     #[inline]
     fn from((columns, at): (&'a FileColumns, Position)) -> Self {
@@ -685,7 +698,7 @@ impl<'a> From<&'a FileColumns> for FileSummary<'a> {
         }
     }
 }
-impl std::ops::Index<KindBits> for FileColumns {
+impl Index<KindBits> for FileColumns {
     type Output = [Position];
     fn index(&self, index: KindBits) -> &Self::Output {
         let by_kind = &self.topology.by_kind;
@@ -698,7 +711,7 @@ impl std::ops::Index<KindBits> for FileColumns {
         by_kind.positions.get(from..to).unwrap_or_default()
     }
 }
-impl std::ops::Index<FieldCode> for FileColumns {
+impl Index<FieldCode> for FileColumns {
     type Output = [Position];
     fn index(&self, index: FieldCode) -> &Self::Output {
         self.topology

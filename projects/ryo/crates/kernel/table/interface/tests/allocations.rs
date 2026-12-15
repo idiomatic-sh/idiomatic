@@ -1,16 +1,19 @@
 //! Run each DHAT observation in a fresh process with a single libtest worker.
 #![cfg(test)]
+use dhat::{Alloc, HeapStats};
 use ryo_table as subject;
+use std::io::Write;
+use std::process::Command;
 #[path = "suites/allocations.rs"]
 mod suites;
 mod support;
 #[global_allocator]
-static ALLOC: dhat::Alloc = dhat::Alloc;
+static ALLOC: Alloc = Alloc;
 fn blocks() -> u64 {
-    dhat::HeapStats::get().total_blocks
+    HeapStats::get().total_blocks
 }
 fn live_bytes() -> usize {
-    dhat::HeapStats::get().curr_bytes
+    HeapStats::get().curr_bytes
 }
 fn isolated(qualified: &str) -> bool {
     let (_, name) = qualified.split_once("::").expect("libtest module name");
@@ -18,7 +21,7 @@ fn isolated(qualified: &str) -> bool {
     if std::env::args().skip(1).eq(exact) {
         return true;
     }
-    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+    let output = Command::new(std::env::current_exe().expect("test executable"))
         .args(exact)
         .output()
         .expect("run isolated allocation test");
@@ -33,7 +36,7 @@ fn isolated(qualified: &str) -> bool {
         String::from_utf8_lossy(&output.stderr)
     );
     if std::env::args().any(|arg| arg == "--nocapture") {
-        std::io::Write::write_all(&mut std::io::stdout().lock(), &output.stdout)
+        Write::write_all(&mut std::io::stdout().lock(), &output.stdout)
             .expect("report isolated observation");
     }
     false

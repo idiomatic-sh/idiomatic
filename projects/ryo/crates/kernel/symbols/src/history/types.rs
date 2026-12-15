@@ -1,5 +1,7 @@
 //! Internal radix traversal and page publication states.
 
+use crate::lookup::types::{CollisionId, VisibleSlots};
+use std::sync::Arc;
 /// Number of low fingerprint bits already consumed by the page directory.
 #[derive(Clone, Copy)]
 pub(crate) struct HashShift(pub u32);
@@ -21,9 +23,9 @@ pub(super) enum PageWrite {
 #[derive(Clone, Copy)]
 pub(crate) struct VisibleRecord<'a> {
     /// Shared older record with this exact full hash.
-    pub record: &'a std::sync::Arc<crate::lookup::types::CollisionId>,
+    pub record: &'a Arc<CollisionId>,
     /// IDs at or above this limit belong to a later or different worker.
-    pub limit: crate::lookup::types::VisibleSlots,
+    pub limit: VisibleSlots,
 }
 
 /// Whether a snapshot continues its parent's writer family or forks a sibling.

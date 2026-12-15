@@ -1,15 +1,18 @@
 #![cfg(test)]
 //! Exercise the public symbols data, traits and service functions from an external crate.
 
+use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::{
     BodyMatch, FrozenDictionary, TextBytes, TextCount, TextId, TextLookup,
 };
+use std::fmt::Debug;
+use std::hash::Hash;
 /// packet.rs:103-119. A layer exposes its base identity and lends spellings for interning in a seeded dictionary.
 fn layered_lookup_and_seeded_intern(words: &mut Dictionary, text: TextBytes<'_>) {
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
     let id = symbols.intern(words, text);
     let frozen = symbols.share(words);
     let mut layer = symbols.layer(&frozen);
@@ -36,7 +39,7 @@ fn layered_lookup_and_seeded_intern(words: &mut Dictionary, text: TextBytes<'_>)
 fn root_contract(raw: u32, bytes: &[u8]) {
     fn copied<T>(value: T) -> T
     where
-        T: Copy + std::fmt::Debug + Eq + std::hash::Hash,
+        T: Copy + Debug + Eq + Hash,
     {
         value
     }
@@ -46,7 +49,7 @@ fn root_contract(raw: u32, bytes: &[u8]) {
     {
         value
     }
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
     let frozen = FrozenDictionary::default();
     let mut words = symbols.layer(&frozen);
     let id = ordered(copied(TextId::from(raw)));
@@ -108,7 +111,7 @@ fn auto_traits() {
 /// Exercise the coordinator's snapshot and worker's seeded layer as a downstream application.
 #[test]
 fn caller_uses_the_public_data_and_service_contracts() {
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
     auto_traits();
     root_contract(7, b"entry");
     let mut words = symbols.layer(&FrozenDictionary::default());

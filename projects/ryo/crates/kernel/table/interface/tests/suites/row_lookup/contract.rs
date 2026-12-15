@@ -1,7 +1,10 @@
 //! Compare independently captured Django postings with the public lookup functions.
-use ryo_table::{
-    row_lookup::types::IndexKey, row_lookup::types::IndexSpare, table::types::RowNumber,
-};
+use instrumentation::Off;
+use ryo_replay::{Capture, OperationId};
+use ryo_table::row_lookup::interface::RowLookupServicePort as _;
+use ryo_table::row_lookup::types::{IndexKey, IndexSpare};
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::types::RowNumber;
 use std::path::Path;
 #[derive(serde::Deserialize)]
 struct Recording {
@@ -14,7 +17,7 @@ struct Index {
 }
 #[test]
 fn django_index_returns_captured_rows() {
-    let capture = ryo_replay::Capture::load(&ryo_replay::Capture::manifest(
+    let capture = Capture::load(&Capture::manifest(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/row_lookup/django"),
     ))
     .expect("digest checked capture");
@@ -23,14 +26,13 @@ fn django_index_returns_captured_rows() {
         .index;
     crate::capture::check_count(
         &capture,
-        ryo_replay::OperationId::new("table.row_lookup.get"),
+        OperationId::new("table.row_lookup.get"),
         index.probes.len(),
     )
     .expect("all captured get operations");
     assert_eq!(index.keys.len(), 1_043, "source rows in the pinned index");
     assert_eq!(index.probes.len(), 7, "all observed probes before release");
-    let mut indexes =
-        ryo_table::factory::new(instrumentation::Off, IndexSpare::default()).row_lookup();
+    let mut indexes = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
     let built = indexes.build(index.keys.into_iter().map(IndexKey::from));
     for (key, expected) in index.probes {
         assert_eq!(
@@ -47,7 +49,3 @@ fn django_index_returns_captured_rows() {
         "separate absent-key contract"
     );
 }
-
-use ryo_table::{
-    row_lookup::interface::RowLookupServicePort as _, table::interface::TableServicePort as _,
-};

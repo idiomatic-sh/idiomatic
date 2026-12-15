@@ -5,6 +5,7 @@ use crate::tree_read::types::{
     SyntaxAcceptance,
 };
 use ryo_table::table::types::{NameText, Offset, Position};
+use std::fmt::{Arguments, Result as FmtResult};
 
 /// Write nodes and tokens in parser traversal order.
 pub trait TreeEventsServicePort {
@@ -114,11 +115,7 @@ pub trait TreeEventsServicePort {
     /// sink.node_property_fmt(2.into(),format_args!("field {}",4)).unwrap();
     /// assert_eq!(sink.finished().property_of(0.into(),2.into()),ryo_tree::tree_read::types::PropertyText::Recorded("field 4".into()));
     /// ```
-    fn node_property_fmt(
-        &mut self,
-        property: PropertyId,
-        text: std::fmt::Arguments<'_>,
-    ) -> std::fmt::Result;
+    fn node_property_fmt(&mut self, property: PropertyId, text: Arguments<'_>) -> FmtResult;
     /// Records a diagnostic over a byte span.
     ///
     /// ```

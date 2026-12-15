@@ -1,5 +1,6 @@
 //! Source coordinates, file bytes and their domain representations.
 
+use ryo_table::table::types::Offset;
 /// Measurement points recorded by the coordinate service.
 pub(super) enum TreePoint {
     /// File-local work is complete and the same allocation can serve the next file.
@@ -86,7 +87,7 @@ type LineColumnStorage = u32;
 #[derive(Clone, Debug)]
 pub(super) struct LineIndex {
     /// Indexed byte offsets, including the first line.
-    pub offsets: Vec<ryo_table::table::types::Offset>,
+    pub offsets: Vec<Offset>,
     /// Zero-based line containing the previous valid query.
     pub last: LineSlot,
 }

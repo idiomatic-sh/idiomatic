@@ -1,14 +1,13 @@
 //! Open, mutate and publish dictionaries.
 use super::types::{Dictionary, DictionaryRestoreFault, DictionarySnapshot};
-use crate::lookup::{
-    interface::LookupServicePort,
-    types::{FrozenDictionary, TextBytes, TextId},
-};
+use crate::lookup::interface::LookupServicePort;
+use crate::lookup::types::{FrozenDictionary, TextBytes, TextId};
+use instrumentation::Instruments as InstrumentationInstruments;
 
 /// Assign contiguous IDs to ordinary or reserved spellings and retain immutable snapshots.
 pub trait InternServicePort: LookupServicePort {
     /// Measures operations throughout a dictionary's lifetime.
-    type Instruments: instrumentation::Instruments;
+    type Instruments: InstrumentationInstruments;
     /// Create a file layer retaining its base on clear.
     #[must_use = "use the writable layer to intern file words"]
     fn layer(&self, base: &FrozenDictionary) -> Dictionary;

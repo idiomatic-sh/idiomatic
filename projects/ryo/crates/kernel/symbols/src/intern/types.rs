@@ -1,6 +1,7 @@
 //! Mutable dictionary storage.
 
-use crate::lookup::types::{FrozenDictionary, SymbolSlots};
+use crate::lookup::types::{FrozenDictionary, SymbolSlots, TextCount, TextId};
+use std::sync::Arc;
 
 /// Worker-owned additions over an immutable base.
 #[derive(Debug)]
@@ -8,11 +9,11 @@ pub struct Dictionary {
     /// File origin retained by clear.
     pub(crate) base: FrozenDictionary,
     /// A read-only layer allocates its private suffix on its first write.
-    pub(crate) own: Option<std::sync::Arc<SymbolSlots>>,
+    pub(crate) own: Option<Arc<SymbolSlots>>,
     /// Read prefix until clear (includes worker seeds that the public base excludes).
     pub(crate) prefix: ReadPrefix,
     /// Exclusive end of all addressable IDs, including reserved slots.
-    pub(crate) next: crate::lookup::types::TextCount,
+    pub(crate) next: TextCount,
 }
 
 /// Readable shared spelling prefix for a worker.
@@ -50,7 +51,7 @@ pub struct DictionarySnapshot {
     /// Exclusive end byte offset in `bytes` for each slot (`0..slot_count`).
     pub ends: Vec<SlotEndOffset>,
     /// Sorted unique reserved slot IDs excluded from ordinary lookup.
-    pub reserved: Vec<crate::lookup::types::TextId>,
+    pub reserved: Vec<TextId>,
 }
 
 /// Why a [`DictionarySnapshot`] could not be restored into a [`FrozenDictionary`].

@@ -1,8 +1,7 @@
 //! The `row_lookup` contract.
 
 use super::types::{ColumnIndex, IndexKey, IndexSpare};
-use crate::table::types::CellWord;
-use crate::table::types::MatchedRows;
+use crate::table::types::{CellWord, Count, MatchedRows};
 /// Ordered postings and key generation for one worker.
 pub trait RowLookupServicePort: Clone + Send + Sync {
     /// Build ordered postings, one key per input row.
@@ -20,11 +19,7 @@ pub trait RowLookupServicePort: Clone + Send + Sync {
         keys: impl ExactSizeIterator<Item = IndexKey>,
     ) -> ColumnIndex;
     /// Return released posting arrays to the file that supplied their storage.
-    fn recycle_in(
-        &self,
-        buffers: &mut IndexSpare,
-        index: ColumnIndex,
-    ) -> crate::table::types::Count;
+    fn recycle_in(&self, buffers: &mut IndexSpare, index: ColumnIndex) -> Count;
     /// Borrow matching zero-based row numbers in input order. Missing keys yield an empty slice.
     ///
     /// # Examples
@@ -47,7 +42,7 @@ pub trait RowLookupServicePort: Clone + Send + Sync {
     fn get<'a>(&self, index: &'a ColumnIndex, key: IndexKey) -> MatchedRows<'a>;
     /// Recycle an index's storage within the worker's capacity budget.
     /// Return the total number of retained row and offset cells.
-    fn give_back(&mut self, index: ColumnIndex) -> crate::table::types::Count;
+    fn give_back(&mut self, index: ColumnIndex) -> Count;
     /// Combine a row's cells in column order.
     fn key_of(&self, cells: impl Iterator<Item = CellWord>) -> IndexKey;
 }

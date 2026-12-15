@@ -1,10 +1,18 @@
 //! Place every distinct span boundary, end-of-file and first invalid offset.
-use crate::builder::{Trace, check};
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use crate::builder;
+use crate::builder::Trace;
+use divan::Bencher;
+use instrumentation::Off;
+use ryo_replay::{
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
+};
+use ryo_tree::locate::interface::LocateServicePort as _;
+use ryo_tree::locate::types::Place;
+use ryo_tree::trees::interface::TreesServicePort;
 
 /// Place observed source offsets.
 pub(crate) struct LocateReplay;
-impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for LocateReplay {
+impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for LocateReplay {
     const OPERATION: OperationId = OperationId::new("tree.locate.place");
     type Prepared = (F::Locate, String, Vec<u32>, Vec<Place>);
     type Expected = (Vec<Option<(u32, u32)>>, Vec<Place>, Vec<Place>);
@@ -14,7 +22,7 @@ impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for LocateRepl
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let trace = Trace::load(capture)?;
-        if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit, F>>::OPERATION)?
+        if capture.operation_count(<Self as ReplayCase<RecordingKit, F>>::OPERATION)?
             != u64::try_from(trace.places.len())
                 .map_err(|error| ReplayError::new(error.to_string()))?
         {
@@ -23,7 +31,7 @@ impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for LocateRepl
         let out = Vec::with_capacity(trace.places.len());
         let (positions, expected): (Vec<u32>, Vec<_>) = trace.places.into_iter().unzip();
         // Compose the production Off worker once, then walk precisely the same offsets.
-        let mut off = crate::builder::trees(instrumentation::Off).locate();
+        let mut off = builder::trees(Off).locate();
         off.next_file();
         let off_answers = positions
             .iter()
@@ -56,13 +64,13 @@ impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for LocateRepl
     where
         Self::Prepared: 'a,
     {
-        check(checks, "off-and-recorded-positions", actual == expected.1);
-        check(
+        builder::check(checks, "off-and-recorded-positions", actual == expected.1);
+        builder::check(
             checks,
             "reversed-positions-after-file-reset",
             actual.iter().rev().eq(&expected.2),
         );
-        check(
+        builder::check(
             checks,
             "source-lines-and-character-columns",
             actual
@@ -77,9 +85,9 @@ impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for LocateRepl
 }
 
 /// Price valid positions ending at EOF on a worker whose file cache is built by the first lookup.
-pub(crate) fn place_of(bench: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn place_of(bench: Bencher<'_, '_>, size: u32) {
     let file = b"x\n".repeat(usize::try_from(size).unwrap_or(usize::MAX));
-    let mut service = crate::builder::trees(instrumentation::Off).locate();
+    let mut service = builder::trees(Off).locate();
     bench.bench_local(|| {
         service.next_file();
         for ordinal in 1..=size {
@@ -90,16 +98,11 @@ pub(crate) fn place_of(bench: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price the public per-file reset at both request volumes.
-pub(crate) fn next_file(bench: divan::Bencher<'_, '_>, size: u32) {
-    let mut service = crate::builder::trees(instrumentation::Off).locate();
+pub(crate) fn next_file(bench: Bencher<'_, '_>, size: u32) {
+    let mut service = builder::trees(Off).locate();
     bench.bench_local(|| {
         for _ in 0..size {
             std::hint::black_box(&mut service).next_file();
         }
     });
 }
-
-use ryo_tree::{
-    locate::{interface::LocateServicePort as _, types::Place},
-    trees::interface::TreesServicePort,
-};

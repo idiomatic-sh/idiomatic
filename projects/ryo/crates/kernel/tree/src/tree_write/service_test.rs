@@ -1,8 +1,20 @@
 //! Writer form, completion and event-order controls.
 
+use super::interface::TreeWriteServicePort;
+use crate::tree_events::interface::TreeEventsServicePort;
+use crate::tree_read::interface::TreeReadServicePort;
+use crate::tree_read::types::*;
+use crate::tree_reports::interface::TreeReportsServicePort as _;
+use crate::trees::interface::TreesServicePort;
+use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, Off};
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::types::{NameText, Offset, Position};
+use std::fmt::{Arguments, Result as FmtResult};
 #[test]
 fn form_of_answers_as_is_token_did() {
-    let mut tree = trees(instrumentation::Off).empty();
+    let mut tree = trees(Off).empty();
     let writer_state = small(&mut tree);
     let read = writer_state.finished();
     assert_eq!(read.form_of(1.into()), ElementForm::Node);
@@ -10,7 +22,7 @@ fn form_of_answers_as_is_token_did() {
 }
 #[test]
 fn an_unlocated_node_spans_no_span() {
-    let mut tree = trees(instrumentation::Off).empty();
+    let mut tree = trees(Off).empty();
     let writer_state = tree.writer(2.into());
     writer_state.enter_unlocated_node(1.into(), 0.into());
     writer_state.leave_node(7.into());
@@ -21,7 +33,7 @@ fn an_unlocated_node_spans_no_span() {
 }
 #[test]
 fn finished_answers_the_tree_it_wrote() {
-    let mut tree = trees(instrumentation::Off).empty();
+    let mut tree = trees(Off).empty();
     let writer_state = tree.writer(2.into());
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.token(0.into(), 0.into(), 0.into(), 2.into());
@@ -47,7 +59,6 @@ where
     w
 }
 
-use ryo_table::table::types::{NameText, Offset, Position};
 /// Records generic traversal calls in this probe so ordering can be asserted.
 #[derive(Default)]
 struct CallLog(Vec<&'static str>);
@@ -100,7 +111,7 @@ impl TreeEventsServicePort for CallLog {
         self.0.push("enter_unlocated_node");
     }
 
-    fn node_property_fmt(&mut self, _: PropertyId, _: std::fmt::Arguments<'_>) -> std::fmt::Result {
+    fn node_property_fmt(&mut self, _: PropertyId, _: Arguments<'_>) -> FmtResult {
         self.0.push("node_property_fmt");
         Ok(())
     }
@@ -120,7 +131,7 @@ fn a_recorded_walk_replays_its_calls() {
     let mut recorded = CallLog::default();
     walk(&mut recorded);
     assert_eq!(recorded.0, ["enter_node", "token", "leave_node"]);
-    let mut tree = trees(instrumentation::Off).empty();
+    let mut tree = trees(Off).empty();
     let sink = tree.writer(3.into());
     walk(sink);
     let read = sink.finished();
@@ -130,7 +141,7 @@ fn a_recorded_walk_replays_its_calls() {
 
 #[test]
 fn tokens_without_an_open_node_leave_the_tree_empty() {
-    let mut tree = trees(instrumentation::Off).empty();
+    let mut tree = trees(Off).empty();
     let out = tree.writer(2.into());
     out.token(1.into(), 0.into(), 0.into(), 1.into());
     out.decoded_token(1.into(), 0.into(), 0.into(), 1.into(), "orphan".into());
@@ -139,7 +150,7 @@ fn tokens_without_an_open_node_leave_the_tree_empty() {
 
 #[test]
 fn abandoned_tokens_do_not_publish_decoded_text() {
-    let mut tree = trees(instrumentation::Off).empty();
+    let mut tree = trees(Off).empty();
     {
         let out = tree.writer(3.into());
         out.enter_node(1.into(), 0.into(), 0.into());
@@ -158,7 +169,7 @@ fn abandoned_tokens_do_not_publish_decoded_text() {
 
 #[test]
 fn embedded_roots_under_one_host_follow_its_original_children() {
-    let mut tree = trees(instrumentation::Off).empty();
+    let mut tree = trees(Off).empty();
     let out = tree.writer(3.into());
     out.enter_node(1.into(), 0.into(), 0.into());
     out.token(2.into(), 0.into(), 0.into(), 1.into());
@@ -190,7 +201,7 @@ fn embedded_roots_under_one_host_follow_its_original_children() {
 #[test]
 fn embedded_text_distinguishes_split_characters_from_missing_bytes() {
     for mapping in [EmbeddedMapping::Exact(0.into()), EmbeddedMapping::WholeHost] {
-        let mut tree = trees(instrumentation::Off).empty();
+        let mut tree = trees(Off).empty();
         let out = tree.writer(3.into());
         out.enter_node(1.into(), 0.into(), 0.into());
         out.leave_node(3.into());
@@ -224,7 +235,7 @@ fn embedded_text_distinguishes_split_characters_from_missing_bytes() {
 
 #[test]
 fn only_decoded_tokens_receive_text_records_after_numbering() {
-    let mut tree = trees(instrumentation::Off).empty();
+    let mut tree = trees(Off).empty();
     let sink = tree.writer(4.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     sink.token(2.into(), 0.into(), 0.into(), 1.into());
@@ -240,7 +251,7 @@ fn only_decoded_tokens_receive_text_records_after_numbering() {
 
 #[test]
 fn clear_shrinks_oversized_tree_and_preserves_subsequent_file_correctness() {
-    let mut tree = trees(instrumentation::Off).empty();
+    let mut tree = trees(Off).empty();
     {
         let sink = tree.writer(8.into());
         sink.enter_node(1.into(), 0.into(), 0.into());
@@ -292,7 +303,7 @@ fn clear_shrinks_oversized_tree_and_preserves_subsequent_file_correctness() {
 
 #[test]
 fn classification_and_repeated_completion_build_indexes_once_per_file() {
-    let recorder = instrumentation::recording::Recorder::default();
+    let recorder = Recorder::default();
     let mut tree = trees(recorder.clone()).empty();
     for kind in [64_u16, 63] {
         let sink = tree.writer(65.into());
@@ -317,19 +328,15 @@ fn classification_and_repeated_completion_build_indexes_once_per_file() {
 /// Bind the tree and both lazy offset indexes to one test worker.
 pub(crate) fn trees<I>(kit: I) -> impl TreesServicePort
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
-    use ryo_table::table::interface::TableServicePort as _;
-    let service = ryo_table::factory::new(
-        kit.clone(),
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    );
+    let service = ryo_table::factory::new(kit.clone(), IndexSpare::default());
     crate::factory::new(kit, service.row_lookup())
 }
 
 #[test]
 fn the_structured_pass_indexes_its_real_child_kinds() {
-    let mut tree = trees(instrumentation::Off).empty();
+    let mut tree = trees(Off).empty();
     let set = KindSet([
         MaskWord::from(2),
         MaskWord::default(),
@@ -350,14 +357,7 @@ fn the_structured_pass_indexes_its_real_child_kinds() {
     assert_eq!(read.intersects(&absent), Presence::Absent);
 }
 
-use crate::{
-    tree_events::interface::TreeEventsServicePort,
-    tree_read::{interface::TreeReadServicePort, types::*},
-    tree_reports::interface::TreeReportsServicePort as _,
-    trees::interface::TreesServicePort,
-};
-
-fn check(service: &impl super::interface::TreeWriteServicePort) {
+fn check(service: &impl TreeWriteServicePort) {
     let mut columns = FileColumns::default();
     columns.topology.by_kind.offsets = vec![0, 1, 1, 3];
     let expected = KindsPresent(vec![MaskWord::from(5), MaskWord::from(0)]);
@@ -367,5 +367,5 @@ fn check(service: &impl super::interface::TreeWriteServicePort) {
 }
 #[test]
 fn vocabulary_width_includes_absent_high_kinds() {
-    check(&super::factory::new(instrumentation::Off));
+    check(&super::factory::new(Off));
 }

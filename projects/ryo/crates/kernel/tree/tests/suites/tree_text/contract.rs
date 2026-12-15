@@ -1,8 +1,14 @@
 //! Borrow token and property text without reconstructing parser strings.
 
+use instrumentation::Off;
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::types::*;
+use ryo_tree::tree_reports::interface::TreeReportsServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
 #[test]
 fn tree_text_conforms() {
-    let mut tree = crate::trees(instrumentation::Off).empty();
+    let mut tree = crate::trees(Off).empty();
     let writer_state = tree.writer(3.into());
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.decoded_token(2.into(), 0.into(), 0.into(), 1.into(), "x".into());
@@ -20,10 +26,3 @@ fn tree_text_conforms() {
     assert_eq!(read.diagnostics().count(), 0);
     assert_eq!(read.embedded_segments().count(), 0);
 }
-
-use ryo_tree::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::{interface::TreeReadServicePort as _, types::*},
-    tree_reports::interface::TreeReportsServicePort as _,
-    trees::interface::TreesServicePort as _,
-};

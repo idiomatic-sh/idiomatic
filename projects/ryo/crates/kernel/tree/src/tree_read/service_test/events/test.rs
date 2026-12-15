@@ -1,17 +1,24 @@
 //! Unlocated and implied nodes retain distinct spans.
+use super::super::super::interface::TreeReadServicePort;
+use crate::numbering::interface::NumberingServicePort;
+use crate::numbering::types::StagedToken;
+use crate::tree_events::interface::TreeEventsServicePort as _;
 use crate::tree_read::types::*;
-use ryo_table::table::types::ByteSpan;
+use crate::trees::interface::TreesServicePort as _;
+use instrumentation::Off;
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::types::{ByteSpan, Count, Offset, Position};
+use std::fmt::{Display, Error, Formatter, Result as FmtResult};
+use std::sync::{Arc, Mutex};
 struct Failing;
-impl std::fmt::Display for Failing {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for Failing {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str("partial")?;
-        Err(std::fmt::Error)
+        Err(Error)
     }
 }
-fn check(
-    service: &mut impl super::super::super::interface::TreeReadServicePort,
-    staged: &TokenLog,
-) {
+fn check(service: &mut impl TreeReadServicePort, staged: &TokenLog) {
     let _sink = service.writer(8.into());
     let root = Position::from(0);
     let child = Position::from(1);
@@ -26,7 +33,7 @@ fn check(
     assert_eq!(service.property_of(root, prop), recorded);
     assert_eq!(
         service.node_property_fmt(prop, format_args!("{Failing}")),
-        Err(std::fmt::Error)
+        Err(Error)
     );
     assert_eq!(
         service.node_property_fmt(prop, format_args!("value {}", 2_u16)),
@@ -101,31 +108,19 @@ fn check(
 }
 #[test]
 fn unlocated_and_implied_nodes_retain_distinct_spans() {
-    use ryo_table::table::interface::TableServicePort as _;
     let staged = TokenLog::default();
     check(
         &mut super::super::super::factory::new(
-            instrumentation::Off,
-            ryo_table::factory::new(
-                instrumentation::Off,
-                ryo_table::row_lookup::types::IndexSpare::default(),
-            )
-            .row_lookup(),
-            RecordingNumbering::new(
-                &staged,
-                crate::numbering::factory::new(instrumentation::Off),
-            ),
+            Off,
+            ryo_table::factory::new(Off, IndexSpare::default()).row_lookup(),
+            RecordingNumbering::new(&staged, crate::numbering::factory::new(Off)),
             crate::tree_lookup::factory::new(
-                instrumentation::Off,
-                ryo_table::factory::new(
-                    instrumentation::Off,
-                    ryo_table::row_lookup::types::IndexSpare::default(),
-                )
-                .row_lookup(),
-                crate::numbering::factory::new(instrumentation::Off),
-                crate::tree_text::factory::new(instrumentation::Off),
+                Off,
+                ryo_table::factory::new(Off, IndexSpare::default()).row_lookup(),
+                crate::numbering::factory::new(Off),
+                crate::tree_text::factory::new(Off),
             ),
-            crate::tree_write::factory::new(instrumentation::Off),
+            crate::tree_write::factory::new(Off),
         ),
         &staged,
     );
@@ -133,21 +128,13 @@ fn unlocated_and_implied_nodes_retain_distinct_spans() {
 
 #[test]
 fn closing_a_node_without_a_token_keeps_the_same_length() {
-    let mut file = crate::tree_write::service_test::trees(instrumentation::Off).empty();
+    let mut file = crate::tree_write::service_test::trees(Off).empty();
     let service = file.writer(8.into());
     service.enter_node(1.into(), 0.into(), 0.into());
     assert_eq!(service.element_count(), 1.into());
     service.leave_node(1.into());
     assert_eq!(service.element_count(), 1.into());
 }
-use crate::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::interface::TreeReadServicePort as _, trees::interface::TreesServicePort as _,
-};
-
-use crate::numbering::{interface::NumberingServicePort, types::StagedToken};
-use ryo_table::table::types::{Count, Offset, Position};
-use std::sync::{Arc, Mutex};
 
 /// Observe the actual pending entry before closing its segment assigns final positions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,7 +233,7 @@ impl<N: NumberingServicePort> NumberingServicePort for RecordingNumbering<N> {
     }
 }
 
-fn verify_count(service: &impl super::super::super::interface::TreeReadServicePort, count: Count) {
+fn verify_count(service: &impl TreeReadServicePort, count: Count) {
     assert_eq!(service.element_count(), count);
 }
 

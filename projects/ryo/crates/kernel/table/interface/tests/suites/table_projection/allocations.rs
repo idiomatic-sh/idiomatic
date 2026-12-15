@@ -2,15 +2,15 @@
 use crate::support::table_read::fake::LocalTable;
 use crate::support::tables::builder::*;
 use crate::support::tables::fake::CountingStore;
-use crate::{blocks, live_bytes};
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
-    stored_read::interface::StoredReadServicePort as _, table::errors::TableError,
-    table::types::CellKind, table::types::RowNumber,
-    table_columns::interface::TableColumnsServicePort as _,
-    table_fill::interface::TableFillServicePort, table_write::interface::TableWriteServicePort,
-    worker_tables::interface::WorkerTablesServicePort as _,
-};
+use dhat::Profiler;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::types::{CellKind, RowNumber, WordBinding};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_fill::interface::TableFillServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -23,12 +23,12 @@ fn constant_extend_reuses_room() {
     )) {
         return;
     }
-    let _profile = dhat::Profiler::builder().testing().build();
+    let _profile = Profiler::builder().testing().build();
     let mut store = CountingStore::default();
     let schema = shape(&[CellKind::Number; 2]);
     let table = written(&mut store, &shape(&[CellKind::Number]), 1000);
     for pass in 0_i32..3_i32 {
-        let before_live = live_bytes();
+        let before_live = crate::live_bytes();
         let source = store.read(&table);
         let mut writer = store.write_prefix(&schema, source.width(), source.rows());
         writer.append(
@@ -39,18 +39,18 @@ fn constant_extend_reuses_room() {
             ),
             source.rows(),
         );
-        let before = blocks();
+        let before = crate::blocks();
         let mut tail = TableFillServicePort::take(&mut writer);
         tail.resize(1000, 19.into());
         TableWriteServicePort::column(&mut writer, tail);
         if pass != 0_i32 {
-            assert_eq!(blocks(), before, "warm constant tail");
+            assert_eq!(crate::blocks(), before, "warm constant tail");
         }
         let out = writer.finish();
         store.release(out);
         if pass != 0_i32 {
             assert_eq!(
-                live_bytes(),
+                crate::live_bytes(),
                 before_live,
                 "warm constant extend must not retain heap bytes after release"
             );
@@ -76,23 +76,23 @@ fn constant_extend_reuses_room() {
             read.rows(),
         );
         let cursor = read.column(0.into());
-        let start_blocks = blocks();
+        let start_blocks = crate::blocks();
         let starts = (0..ord(count))
             .map(|row| (u64::from(cursor.at(row.into())) >> 32_u32).into())
             .collect();
         TableWriteServicePort::column(&mut writer, starts);
         assert_eq!(
-            blocks() - start_blocks,
+            crate::blocks() - start_blocks,
             1,
             "one computed start column at {count} rows"
         );
-        let end_blocks = blocks();
+        let end_blocks = crate::blocks();
         let ends = (0..ord(count))
             .map(|row| (u64::from(cursor.at(row.into())) & u64::from(u32::MAX)).into())
             .collect();
         TableWriteServicePort::column(&mut writer, ends);
         assert_eq!(
-            blocks() - end_blocks,
+            crate::blocks() - end_blocks,
             1,
             "one computed end column at {count} rows"
         );
@@ -123,7 +123,7 @@ fn validated_slot_binds_once() {
     )) {
         return;
     }
-    let _profile = dhat::Profiler::builder().testing().build();
+    let _profile = Profiler::builder().testing().build();
     let mut store = CountingStore::default();
     let calls = Cell::new(0_usize);
     let make = || {
@@ -139,7 +139,7 @@ fn validated_slot_binds_once() {
             match raw.kind(column.into()) {
                 CellKind::Symbol => {
                     if usize::from(raw.rows()) > 0
-                        && worker.words_bound(slot) == ryo_table::table::types::WordBinding::Unbound
+                        && worker.words_bound(slot) == WordBinding::Unbound
                     {
                         worker.bind_words(slot, make());
                     }
@@ -169,6 +169,9 @@ fn validated_slot_binds_once() {
         fill(&mut store, &shape(&[CellKind::Number]), &[numbers(&[7])]).expect("ordinary");
     validate(&mut store, &ordinary, true).expect("nonsymbol");
     let raw_node = (3_u64 << 32_i32) | 7;
+    let expected_fault = Err(TableError::UnboundNode {
+        node: raw_node.into(),
+    });
     let node_first = fill(
         &mut store,
         &shape(&[CellKind::Node, CellKind::Symbol]),
@@ -177,9 +180,7 @@ fn validated_slot_binds_once() {
     .expect("valid dimensions");
     assert_eq!(
         validate(&mut store, &node_first, true),
-        Err(TableError::UnboundNode {
-            node: raw_node.into()
-        }),
+        expected_fault,
         "fault before symbol"
     );
     let after = fill(
@@ -190,28 +191,27 @@ fn validated_slot_binds_once() {
     .expect("valid dimensions");
     validate(&mut store, &after, false).expect("partial bind");
     assert_eq!(calls.get(), 0, "no eager snapshot");
-    let before = blocks();
+    let before = crate::blocks();
     assert_eq!(
         validate(&mut store, &after, true),
-        Err(TableError::UnboundNode {
-            node: raw_node.into()
-        }),
+        expected_fault,
         "fault after symbol"
     );
-    assert!(blocks() > before, "first dictionary snapshot allocated");
+    assert!(
+        crate::blocks() > before,
+        "first dictionary snapshot allocated"
+    );
     let clone = Rc::clone(&after);
-    let repeat_start = blocks();
-    let repeat_live = live_bytes();
+    let repeat_start = crate::blocks();
+    let repeat_live = crate::live_bytes();
     assert_eq!(
         validate(&mut store, &clone, true),
-        Err(TableError::UnboundNode {
-            node: raw_node.into()
-        }),
+        expected_fault,
         "repeat fault"
     );
-    assert_eq!(blocks(), repeat_start, "no repeat snapshot");
+    assert_eq!(crate::blocks(), repeat_start, "no repeat snapshot");
     assert_eq!(
-        live_bytes(),
+        crate::live_bytes(),
         repeat_live,
         "no retained heap growth on repeat fault"
     );

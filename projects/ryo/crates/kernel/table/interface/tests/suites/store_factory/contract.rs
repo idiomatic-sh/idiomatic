@@ -1,15 +1,16 @@
 //! `store_factory` contract checks.
 use crate::support::store_factory::fake::Factory;
 use crate::support::tables::builder::*;
-use ryo_table::{
-    table::types::CellKind, tables::interface::TablesServicePort as _, tables::types::WorkerShare,
-    worker_tables::interface::WorkerTablesServicePort as _,
-};
+use ryo_table::table::types::CellKind;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use std::sync::Barrier;
 
 /// Each worker constructs and releases its own tables on its thread.
 #[test]
 fn worker_handles_keep_separate_tables() {
-    let barrier = std::sync::Barrier::new(2);
+    let barrier = Barrier::new(2);
     std::thread::scope(|threads| {
         let _first = threads.spawn(|| {
             let mut store = Factory.worker(WorkerShare(1.into()));

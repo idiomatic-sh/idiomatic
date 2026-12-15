@@ -1,5 +1,7 @@
 //! Publish the final grammar summary from the ordered posting index.
+use super::interface::TreeWriteServicePort;
 use crate::tree_read::types::{FileColumns, FileTreePoint, MaskWord};
+use instrumentation::Instruments;
 use ryo_table::table::types::Count;
 /// Finalizes one parser's presence summary after posting publication.
 #[derive(Clone)]
@@ -7,13 +9,13 @@ pub(super) struct TreeWriteService<I> {
     /// The same measurement kit as the worker.
     instruments: I,
 }
-impl<I: instrumentation::Instruments> TreeWriteService<I> {
+impl<I: Instruments> TreeWriteService<I> {
     /// Bind the worker's measurements once.
     pub(super) fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: instrumentation::Instruments> TreeWriteServicePort for TreeWriteService<I> {
+impl<I: Instruments> TreeWriteServicePort for TreeWriteService<I> {
     fn present(&self, columns: &mut FileColumns, kinds: Count) {
         let publish = || {
             let width = usize::from(kinds).max(
@@ -46,5 +48,3 @@ impl<I: instrumentation::Instruments> TreeWriteServicePort for TreeWriteService<
             .measure(FileTreePoint::Present.into(), publish);
     }
 }
-
-use super::interface::TreeWriteServicePort;

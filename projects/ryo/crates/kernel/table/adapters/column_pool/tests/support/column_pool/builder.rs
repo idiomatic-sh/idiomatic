@@ -1,12 +1,13 @@
 //! Restore and verify the captured corpus size.
 use ryo_replay::{Capture, OperationId, ReplayError};
+use serde::de::DeserializeOwned;
 /// Magic prefix guarding `RYOREPL1` capture payloads.
 const MAGIC: &[u8; 8] = b"RYOREPL1";
 
 /// Decodes a `RYOREPL1` structured capture payload from `capture`.
 pub(crate) fn decode_capture<T>(capture: &Capture) -> Result<T, ReplayError>
 where
-    T: serde::de::DeserializeOwned,
+    T: DeserializeOwned,
 {
     let bytes = capture.file("capture.bin")?;
     let body = bytes

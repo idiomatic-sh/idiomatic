@@ -1,7 +1,7 @@
 //! Measured numbering operations.
+use super::types::StagedToken;
 use crate::tree_read::types::{FieldCode, FileColumns, KindBits, KindsPresent, Presence, Staging};
-use ryo_table::table::types::Count;
-use ryo_table::table::types::Offset;
+use ryo_table::table::types::{Count, Offset};
 /// Per-worker numbering operations on the parser columns.
 pub trait NumberingServicePort: Clone + Send + Sync + 'static {
     /// Append one node in preorder.
@@ -24,7 +24,7 @@ pub trait NumberingServicePort: Clone + Send + Sync + 'static {
         field: FieldCode,
         start: Offset,
         end: Offset,
-    ) -> super::types::StagedToken;
+    ) -> StagedToken;
     /// Remove the previous file's columns.
     fn reset(&self, columns: &mut FileColumns);
     /// Release oversized storage after resetting a worker.

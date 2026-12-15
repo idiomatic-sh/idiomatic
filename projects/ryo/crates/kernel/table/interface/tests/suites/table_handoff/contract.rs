@@ -2,10 +2,8 @@
 use crate::support::tables::builder::*;
 use crate::support::tables::fake::CountingStore;
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;
-use ryo_table::{
-    table::types::CellKind, table::types::FileRenumbering, table::types::Half,
-    table::types::WordRenumbering, worker_tables::interface::WorkerTablesServicePort as _,
-};
+use ryo_table::table::types::{CellKind, FileRenumbering, Half, PackedColumn, WordRenumbering};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
 /// Remap only identifier-bearing words on receipt.
 #[test]
@@ -29,15 +27,12 @@ fn renumber_maps_file_and_symbol_cells() {
             &table,
             2.into(),
             vec![
-                ryo_table::table::types::PackedColumn::Translated(numbers(&[2, u64::MAX])),
-                ryo_table::table::types::PackedColumn::Translated(numbers(&[
-                    (2_u64 << 32_i32) | 8,
-                    u64::MAX,
-                ])),
-                ryo_table::table::types::PackedColumn::Translated(numbers(&[5, u64::MAX])),
-                ryo_table::table::types::PackedColumn::Original,
-                ryo_table::table::types::PackedColumn::Original,
-                ryo_table::table::types::PackedColumn::Original,
+                PackedColumn::Translated(numbers(&[2, u64::MAX])),
+                PackedColumn::Translated(numbers(&[(2_u64 << 32_i32) | 8, u64::MAX])),
+                PackedColumn::Translated(numbers(&[5, u64::MAX])),
+                PackedColumn::Original,
+                PackedColumn::Original,
+                PackedColumn::Original,
             ],
         )
         .expect("pack");
@@ -63,7 +58,7 @@ fn renumber_maps_file_and_symbol_cells() {
         .pack(
             &empty,
             3.into(),
-            std::iter::repeat_with(|| ryo_table::table::types::PackedColumn::Original).take(6),
+            std::iter::repeat_with(|| PackedColumn::Original).take(6),
         )
         .expect("empty carry");
     let empty_block = store.renumber(empty_packed, FileRenumbering(&[]), WordRenumbering(&[]));

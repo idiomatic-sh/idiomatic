@@ -1,17 +1,20 @@
 //! Dictionary reads and frozen-body identity.
 use super::interface::LookupServicePort;
-use super::types::DictionaryView;
 use super::types::{
-    BodyMatch, BoundaryCount, CompactEntry, FrozenDictionary, OrdinaryCount, OrdinaryIndex,
-    PackedSpellings, PublishedView, SlotBounds, SnapshotId, SpellingBits, SpellingHash,
-    SymbolSlots, SymbolSnapshot, TextBytes, TextCount, TextId, TextLookup, VisibleSlots,
+    BodyMatch, BoundaryCount, CompactEntry, DictionaryView, FrozenDictionary, OrdinaryCount,
+    OrdinaryIndex, PackedSpellings, PublishedView, SlotBounds, SnapshotId, SpellingBits,
+    SpellingHash, SymbolSlots, SymbolSnapshot, TextBytes, TextCount, TextId, TextLookup,
+    VisibleSlots,
 };
 use crate::history::interface::HistoryServicePort;
-use crate::intern::types::{Dictionary, ReadPrefix};
+use crate::intern::types::{Dictionary, DictionaryPoint, ReadPrefix};
 use crate::probe::interface::ProbeServicePort;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::hash::BuildHasher as _;
 use instrumentation::Instruments;
+use rustc_hash::FxBuildHasher;
 use std::collections::hash_map::RandomState;
+use std::ops::Index;
 
 impl Default for SnapshotId {
     fn default() -> Self {
@@ -115,12 +118,12 @@ impl From<(&FrozenDictionary, &FrozenDictionary)> for BodyMatch {
 /// Hash a spelling once for lookup and insertion.
 impl From<TextBytes<'_>> for SpellingHash {
     fn from(text: TextBytes<'_>) -> Self {
-        SpellingHash(rustc_hash::FxBuildHasher.hash_one(<&[u8]>::from(text)))
+        SpellingHash(FxBuildHasher.hash_one(<&[u8]>::from(text)))
     }
 }
-impl core::fmt::Debug for PublishedView {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Debug::fmt(&self.0.get().is_some(), f)
+impl Debug for PublishedView {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Debug::fmt(&self.0.get().is_some(), f)
     }
 }
 
@@ -131,7 +134,7 @@ impl Clone for PublishedView {
 }
 
 /// Read the original bytes directly when rehashing compact membership.
-impl std::ops::Index<CompactEntry> for PackedSpellings {
+impl Index<CompactEntry> for PackedSpellings {
     type Output = [u8];
     #[inline]
     fn index(&self, index: CompactEntry) -> &Self::Output {
@@ -146,7 +149,7 @@ fn spelling(words: &SymbolSlots, slot: TextId) -> TextBytes<'_> {
 }
 
 /// Borrow an addressable spelling from the packed bytes and their slot ranges.
-impl std::ops::Index<(&SlotBounds, TextId)> for PackedSpellings {
+impl Index<(&SlotBounds, TextId)> for PackedSpellings {
     type Output = [u8];
     fn index(&self, (boundaries, slot): (&SlotBounds, TextId)) -> &Self::Output {
         let index = usize::try_from(u32::from(slot)).unwrap_or(usize::MAX);
@@ -338,10 +341,9 @@ impl<I: Instruments, H: HistoryServicePort<Instruments = I>> LookupServicePort
     }
 
     fn find<'a>(&self, words: impl Into<DictionaryView<'a>>, text: TextBytes<'_>) -> TextLookup {
-        self.kit
-            .measure(crate::intern::types::DictionaryPoint::Find.into(), || {
-                self.probe(words.into(), text, SpellingHash::from(text))
-            })
+        self.kit.measure(DictionaryPoint::Find.into(), || {
+            self.probe(words.into(), text, SpellingHash::from(text))
+        })
     }
     fn text<'a>(&self, words: impl Into<DictionaryView<'a>>, id: TextId) -> TextBytes<'a> {
         TextBytes::from((words.into(), id))
@@ -417,13 +419,13 @@ impl AsRef<FrozenDictionary> for Dictionary {
         &self.base
     }
 }
-impl std::ops::Index<TextId> for Dictionary {
+impl Index<TextId> for Dictionary {
     type Output = [u8];
     fn index(&self, index: TextId) -> &Self::Output {
         TextBytes::from((DictionaryView::from(self), index)).into()
     }
 }
-impl std::ops::Index<TextId> for FrozenDictionary {
+impl Index<TextId> for FrozenDictionary {
     type Output = [u8];
     fn index(&self, index: TextId) -> &Self::Output {
         TextBytes::from((DictionaryView::from(self), index)).into()

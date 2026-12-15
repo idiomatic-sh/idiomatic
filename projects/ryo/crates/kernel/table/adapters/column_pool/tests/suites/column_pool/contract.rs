@@ -1,10 +1,11 @@
 //! Pool behavior observed from an external caller.
+use instrumentation::Off;
 use ryo_table::column_pool::interface::ColumnPoolServicePort;
 use ryo_table::table::types::CellWord;
 use ryo_table::tables::types::WorkerShare;
 #[test]
 fn reuses_cleared_storage_and_charges_retained_buffers() {
-    check(&ryo_column_pool::factory::new(instrumentation::Off));
+    check(&ryo_column_pool::factory::new(Off));
 }
 #[cfg(test)]
 fn check(pool: &impl ColumnPoolServicePort) {

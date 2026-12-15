@@ -1,12 +1,14 @@
 //! Build and borrow row keys for ordered grouping.
 
 use super::constants::INLINE;
-use super::types::{InlineKey, InlineLength, Storage};
-use crate::table::types::CellWord;
-use core::{
-    borrow::Borrow,
-    hash::{Hash, Hasher},
-};
+use super::interface::RowKeyServicePort;
+use super::types::{GroupingPoint, InlineKey, InlineLength, Storage};
+use crate::table::types::{CellWord, Half, RowCount, RowNumber};
+use core::borrow::Borrow;
+use core::cmp::Ordering;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+use core::hash::{Hash, Hasher};
+use instrumentation::{Instruments, PointName};
 
 impl From<&[CellWord]> for InlineKey {
     fn from(cells: &[CellWord]) -> Self {
@@ -47,16 +49,14 @@ impl Hash for InlineKey {
     }
 }
 
-impl core::fmt::Debug for InlineLength {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Debug::fmt(&self.0, f)
+impl Debug for InlineLength {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Debug::fmt(&self.0, f)
     }
 }
 
-use crate::table::types::{RowCount, RowNumber};
-use core::cmp::Ordering;
-impl From<super::types::GroupingPoint> for instrumentation::PointName {
-    fn from(value: super::types::GroupingPoint) -> Self {
+impl From<GroupingPoint> for PointName {
+    fn from(value: GroupingPoint) -> Self {
         Self::from(<&'static str>::from(value))
     }
 }
@@ -67,14 +67,14 @@ pub(super) struct RowKeyService<I> {
     /// Worker measurements.
     instruments: I,
 }
-impl<I: instrumentation::Instruments> RowKeyService<I> {
+impl<I: Instruments> RowKeyService<I> {
     /// Bind row grouping to the selected worker instrumentation.
     pub(super) fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-use super::interface::RowKeyServicePort;
-impl<I: instrumentation::Instruments> RowKeyServicePort for RowKeyService<I> {
+
+impl<I: Instruments> RowKeyServicePort for RowKeyService<I> {
     fn first_rows(
         &self,
         columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord> + Clone> + Clone,
@@ -97,7 +97,7 @@ impl<I: instrumentation::Instruments> RowKeyServicePort for RowKeyService<I> {
             return kept.len().into();
         }
         self.instruments
-            .measure(super::types::GroupingPoint::FirstRows.into(), || {
+            .measure(GroupingPoint::FirstRows.into(), || {
                 order.clear();
                 order.extend(
                     (0..row_len).map(|row| RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX))),
@@ -134,7 +134,7 @@ impl<I: instrumentation::Instruments> RowKeyServicePort for RowKeyService<I> {
 
 /// Read one source row from the column's cursor.
 fn cell(mut words: impl Iterator<Item = CellWord>, row: RowNumber) -> Option<CellWord> {
-    let index = usize::from(crate::table::types::Half::from(u32::from(row)));
+    let index = usize::from(Half::from(u32::from(row)));
     let word = words.nth(index);
     assert!(word.is_some(), "each column must cover the requested rows");
     word

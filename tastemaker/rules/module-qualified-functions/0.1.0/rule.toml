@@ -153,7 +153,7 @@ fn run() {
     fetch();
 }
 '''
-then.findings = [{path = "src/lib.rs", line = 4}, {path = "src/lib.rs", line = 6}]
+then.findings = [{ path = "src/lib.rs", line = 4 }, { path = "src/lib.rs", line = 6 }]
 
 [[scenarios]]
 id = "closure"
@@ -165,7 +165,7 @@ fn caller() {
     fetch();
 }
 '''
-then.findings = [{path = "src/lib.rs", line = 4}]
+then.findings = [{ path = "src/lib.rs", line = 4 }]
 
 [[scenarios]]
 id = "control-flow"
@@ -181,7 +181,7 @@ fn caller(f: Option<fn()>) {
     fetch();
 }
 '''
-then.findings = [{path = "src/lib.rs", line = 4}, {path = "src/lib.rs", line = 6}, {path = "src/lib.rs", line = 8}]
+then.findings = [{ path = "src/lib.rs", line = 4 }, { path = "src/lib.rs", line = 6 }, { path = "src/lib.rs", line = 8 }]
 
 [[scenarios]]
 id = "function-items"
@@ -197,4 +197,4 @@ fn outer(fetch: fn()) {
     fetch();
 }
 '''
-then.findings = [{path = "src/lib.rs", line = 4}, {path = "src/lib.rs", line = 7}]
+then.findings = [{ path = "src/lib.rs", line = 4 }, { path = "src/lib.rs", line = 7 }]

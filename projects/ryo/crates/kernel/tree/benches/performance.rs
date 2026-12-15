@@ -1,52 +1,55 @@
 //! Replay the pinned walker’s observations through each production tree service.
+use divan::{Bencher, Divan};
+use io::{Error, Result as IoResult};
+use ryo_replay::{RecordingKit, ReplayError, Suite, benches as paired};
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_reports::interface::TreeReportsServicePort as _;
+use std::io;
+use std::io::Write as _;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use suites::locate::LocateReplay;
+use suites::numbering::{NumberingReplay, PostingsReplay};
+use suites::tree_lookup::OffsetReplay;
+use suites::tree_read::{IndexesReplay, RootsReplay};
+use suites::tree_text::{PropertyReplay, TextReplay};
+use suites::tree_write::{PresentReplay, WalkReplay};
+use suites::trees::EmptyReplay;
 #[path = "../tests/support/tree_write/builder.rs"]
 mod builder;
-use builder::trees;
+
 mod suites;
 
-use ryo_replay::Suite;
-use std::{io, path::Path};
-
 /// Verify each of the independently recorded logical operations across the standard four-corpus matrix.
-fn replay() -> Result<(), ryo_replay::ReplayError> {
+fn replay() -> Result<(), ReplayError> {
     let mut suite = Suite::from_env(io::stdout())?;
     let subject_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tree_write");
-    suite.run_corpus_matrix_with::<suites::tree_write::WalkReplay, _>(&subject_dir, trees)?;
-    suite.run_corpus_matrix_with::<suites::tree_read::IndexesReplay, _>(&subject_dir, trees)?;
-    suite.run_corpus_matrix_with::<suites::tree_text::TextReplay, _>(&subject_dir, trees)?;
-    suite.run_corpus_matrix_with::<suites::numbering::NumberingReplay, _>(&subject_dir, trees)?;
-    suite.run_corpus_matrix_with::<suites::locate::LocateReplay, _>(&subject_dir, trees)?;
-    suite.run_corpus_matrix_with::<suites::tree_read::RootsReplay, _>(
-        &subject_dir,
-        |kit: ryo_replay::RecordingKit| trees(kit.at_point("tree.read.attached_roots")),
-    )?;
-    suite.run_corpus_matrix_with::<suites::tree_lookup::OffsetReplay, _>(
-        &subject_dir,
-        |kit: ryo_replay::RecordingKit| trees(kit.at_point("tree.read.offset_index")),
-    )?;
-    suite.run_corpus_matrix_with::<suites::numbering::PostingsReplay, _>(
-        &subject_dir,
-        |kit: ryo_replay::RecordingKit| trees(kit.at_point("tree.numbering.postings")),
-    )?;
-    suite.run_corpus_matrix_with::<suites::tree_write::PresentReplay, _>(
-        &subject_dir,
-        |kit: ryo_replay::RecordingKit| trees(kit.at_point("tree.write.present")),
-    )?;
-    suite.run_corpus_matrix_with::<suites::tree_text::PropertyReplay, _>(
-        &subject_dir,
-        |kit: ryo_replay::RecordingKit| trees(kit.at_point("tree.text.property")),
-    )?;
-    suite.run_corpus_matrix_with::<suites::trees::EmptyReplay, _>(
-        &subject_dir,
-        |kit: ryo_replay::RecordingKit| trees(kit.at_point("tree.trees.empty")),
-    )?;
+    suite.run_corpus_matrix_with::<WalkReplay, _>(&subject_dir, builder::trees)?;
+    suite.run_corpus_matrix_with::<IndexesReplay, _>(&subject_dir, builder::trees)?;
+    suite.run_corpus_matrix_with::<TextReplay, _>(&subject_dir, builder::trees)?;
+    suite.run_corpus_matrix_with::<NumberingReplay, _>(&subject_dir, builder::trees)?;
+    suite.run_corpus_matrix_with::<LocateReplay, _>(&subject_dir, builder::trees)?;
+    suite.run_corpus_matrix_with::<RootsReplay, _>(&subject_dir, |kit: RecordingKit| {
+        builder::trees(kit.at_point("tree.read.attached_roots"))
+    })?;
+    suite.run_corpus_matrix_with::<OffsetReplay, _>(&subject_dir, |kit: RecordingKit| {
+        builder::trees(kit.at_point("tree.read.offset_index"))
+    })?;
+    suite.run_corpus_matrix_with::<PostingsReplay, _>(&subject_dir, |kit: RecordingKit| {
+        builder::trees(kit.at_point("tree.numbering.postings"))
+    })?;
+    suite.run_corpus_matrix_with::<PresentReplay, _>(&subject_dir, |kit: RecordingKit| {
+        builder::trees(kit.at_point("tree.write.present"))
+    })?;
+    suite.run_corpus_matrix_with::<PropertyReplay, _>(&subject_dir, |kit: RecordingKit| {
+        builder::trees(kit.at_point("tree.text.property"))
+    })?;
+    suite.run_corpus_matrix_with::<EmptyReplay, _>(&subject_dir, |kit: RecordingKit| {
+        builder::trees(kit.at_point("tree.trees.empty"))
+    })?;
     suite.finish()
 }
 
-use divan::Bencher;
-use ryo_replay::benches as paired;
-use std::io::Write as _;
-use std::process::{Command, Stdio};
 /// Number of calls in the smaller growth workload.
 const SIZE: u32 = 256;
 /// Closed inventory of paired tree measurements.
@@ -299,24 +302,24 @@ registered!("tree_write/embed", tree_write_embed, tree_write::embed);
 registered!("locate/place_of", locate_place_of, locate::place_of);
 registered!("locate/next_file", locate_next_file, locate::next_file);
 /// Run the unmodified native Divan command and retain its complete output.
-fn divan_report(program: &Path, samples: u32) -> io::Result<String> {
+fn divan_report(program: &Path, samples: u32) -> IoResult<String> {
     let child = Command::new(program)
         .arg("--divan-samples")
         .arg(samples.to_string())
         .stderr(Stdio::inherit())
         .output()?;
     if !child.status.success() {
-        return Err(io::Error::other(format!(
+        return Err(Error::other(format!(
             "{} failed: {}",
             program.display(),
             child.status
         )));
     }
-    String::from_utf8(child.stdout).map_err(io::Error::other)
+    String::from_utf8(child.stdout).map_err(Error::other)
 }
 
 /// Print both the original Divan table and its per-element costs.
-fn measure(samples: u32) -> io::Result<()> {
+fn measure(samples: u32) -> IoResult<()> {
     let table = divan_report(&std::env::current_exe()?, samples)?;
     let mut output = io::stdout().lock();
     output.write_all(table.as_bytes())?;
@@ -324,15 +327,15 @@ fn measure(samples: u32) -> io::Result<()> {
 }
 
 /// Run the paired report by default and leave Divan’s other options available.
-fn main() -> io::Result<()> {
+fn main() -> IoResult<()> {
     let args: Vec<_> = std::env::args()
         .skip(1)
         .filter(|arg| arg != "--bench")
         .collect();
     match args.as_slice() {
         [flag, count] if flag == "--divan-samples" => {
-            let samples = count.parse::<u32>().map_err(io::Error::other)?;
-            divan::Divan::default().sample_count(samples).run_benches();
+            let samples = count.parse::<u32>().map_err(Error::other)?;
+            Divan::default().sample_count(samples).run_benches();
         }
         [flag] if flag == "--stock-worker" => {
             paired::worker::run(
@@ -346,7 +349,7 @@ fn main() -> io::Result<()> {
             let program = std::env::current_exe()?.canonicalize()?;
             let reference = Path::new(reference).canonicalize()?;
             if reference == program {
-                return Err(io::Error::other("choose a separate reference bench"));
+                return Err(Error::other("choose a separate reference bench"));
             }
             writeln!(
                 io::stdout().lock(),
@@ -370,27 +373,22 @@ fn main() -> io::Result<()> {
             )?;
         }
         [flag, ..] if flag == "--compare-growth" || flag.starts_with("--compare-growth=") => {
-            return Err(io::Error::other(
+            return Err(Error::other(
                 "--compare-growth needs one reference bench path",
             ));
         }
         [flag, count] if flag == "--sample-count" => {
-            measure(count.parse::<u32>().map_err(io::Error::other)?)?;
+            measure(count.parse::<u32>().map_err(Error::other)?)?;
         }
         [] => {
-            let cases = replay().map_err(io::Error::other);
+            let cases = replay().map_err(Error::other);
             let measurements = measure(3);
             cases.and(measurements)?;
         }
         _ if ryo_replay::selected_from_args(&args) => {
-            replay().map_err(io::Error::other)?;
+            replay().map_err(Error::other)?;
         }
         _ => divan::main(),
     }
     Ok(())
 }
-
-use ryo_tree::{
-    tree_read::interface::TreeReadServicePort as _,
-    tree_reports::interface::TreeReportsServicePort as _,
-};

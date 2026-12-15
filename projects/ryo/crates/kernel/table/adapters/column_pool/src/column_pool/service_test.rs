@@ -3,8 +3,11 @@
 use super::service::ColumnPoolService;
 use super::types::CellBudget;
 use crate::column_pool::constants::{POOL_CELLS, POOL_COLUMN_CAP};
+use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_table::column_pool::interface::ColumnPoolServicePort;
 use ryo_table::column_pool::types::PoolColumns;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use instrumentation::Off;
 use ryo_table::table::types::{CellWord, Count, RowCount};
@@ -393,29 +396,26 @@ fn root_exposes_a_shareable_pool() {
 
 /// Observe the number of cells the pool actually retained in its last return.
 #[derive(Clone, Default)]
-struct Retained(std::sync::Arc<std::sync::atomic::AtomicU64>);
+struct Retained(Arc<AtomicU64>);
 
 impl Retained {
     fn cells(&self) -> u64 {
-        self.0.load(std::sync::atomic::Ordering::Relaxed)
+        self.0.load(Ordering::Relaxed)
     }
 }
-impl instrumentation::Instruments for Retained {
-    type Start = instrumentation::PointName;
+impl Instruments for Retained {
+    type Start = PointName;
     fn enter(&self, point: Self::Start) -> Self::Start {
         point
     }
-    fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
         if start == instrumentation::point_literal(b"store.pool.give") {
             let retained = counts
                 .iter()
                 .find(|item| item.name == instrumentation::count_literal(b"rows_out"))
                 .expect("give records retained cells");
-            self.0.store(
-                u64::from(retained.value),
-                std::sync::atomic::Ordering::Relaxed,
-            );
+            self.0.store(u64::from(retained.value), Ordering::Relaxed);
         }
     }
-    fn outcome(&self, _: Self::Start, _: instrumentation::OutcomeName) {}
+    fn outcome(&self, _: Self::Start, _: OutcomeName) {}
 }

@@ -1,7 +1,8 @@
 //! Dictionary identifiers, byte views and shared storage.
 
 use hashbrown::HashTable;
-use std::sync::Arc;
+use std::sync::atomic::AtomicU8;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Native storage of an exclusive symbol count.
 type TextCountStorage = u64;
@@ -136,9 +137,9 @@ pub(crate) enum SymbolSnapshot {
 #[derive(Debug)]
 pub(crate) enum TailPublication {
     /// An empty or singleton ordinary tail has one continuing writer.
-    Direct(std::sync::OnceLock<()>),
+    Direct(OnceLock<()>),
     /// Build the membership of a multiword tail on its first child publication.
-    Shared(std::sync::OnceLock<Box<FragmentHistory>>),
+    Shared(OnceLock<Box<FragmentHistory>>),
 }
 
 /// Byte position in packed spelling storage.
@@ -347,13 +348,13 @@ pub(crate) struct HashPage {
     /// Only snapshots on this writer continuation may fill unused slots.
     pub writer: WriterFamily,
     /// Publishing a cell never changes a previously initialized entry.
-    pub words: [std::sync::OnceLock<WordMeta>; 8],
+    pub words: [OnceLock<WordMeta>; 8],
     /// The last eight cells are shared by all views and acquired on the ninth insertion.
-    pub overflow: std::sync::OnceLock<Box<[std::sync::OnceLock<WordMeta>; 8]>>,
+    pub overflow: OnceLock<Box<[OnceLock<WordMeta>; 8]>>,
     /// One-based head of each high-nibble collision chain, zero when empty.
-    pub buckets: [std::sync::atomic::AtomicU8; 16],
+    pub buckets: [AtomicU8; 16],
     /// Number of cells already published.
-    pub used: std::sync::atomic::AtomicU8,
+    pub used: AtomicU8,
 }
 
 /// One-based link in a page's collision chain; zero terminates it.
@@ -383,9 +384,7 @@ pub(crate) struct CollisionId {
 
 /// A copied buffer starts unpublished. Debug reports initialization without traversing the retained view.
 #[derive(Default)]
-pub(crate) struct PublishedView(
-    pub std::sync::OnceLock<std::sync::Mutex<Option<FrozenDictionary>>>,
-);
+pub(crate) struct PublishedView(pub OnceLock<Mutex<Option<FrozenDictionary>>>);
 
 /// Borrowed readable range of a frozen or writable dictionary.
 #[derive(Clone, Copy, Debug)]

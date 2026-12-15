@@ -1,12 +1,12 @@
 //! Structured writes publish one posting per element in parser order.
-use ryo_tree::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::{interface::TreeReadServicePort as _, types::*},
-    trees::interface::TreesServicePort as _,
-};
+use instrumentation::Off;
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::types::*;
+use ryo_tree::trees::interface::TreesServicePort as _;
 #[test]
 fn structured_postings_include_deferred_tokens_and_skip_absent_kinds() {
-    let mut file = crate::trees(instrumentation::Off).empty();
+    let mut file = crate::trees(Off).empty();
     let sink = file.structured_writer(65.into(), &[KindSet::default()]);
     sink.enter_node(64.into(), 0.into(), 0.into());
     sink.token(64.into(), 0.into(), 0.into(), 1.into());

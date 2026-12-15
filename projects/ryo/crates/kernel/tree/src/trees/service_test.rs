@@ -1,13 +1,14 @@
 //! Each request gets independent file and offset state.
-use crate::{
-    locate::{interface::LocateServicePort as _, types::Place},
-    tree_read::{
-        interface::TreeReadServicePort as _,
-        types::{FileColumns, KindBits, Presence},
-    },
-};
-fn check(service: &impl super::interface::TreesServicePort) {
-    use crate::tree_lookup::interface::TreeLookupServicePort as _;
+use super::interface::TreesServicePort;
+use crate::locate::interface::LocateServicePort as _;
+use crate::locate::types::Place;
+use crate::tree_lookup::interface::TreeLookupServicePort as _;
+use crate::tree_read::interface::TreeReadServicePort as _;
+use crate::tree_read::types::{FileColumns, KindBits, Presence};
+use instrumentation::Off;
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
+fn check(service: &impl TreesServicePort) {
     let columns = FileColumns {
         present: [KindBits::from(2)].into_iter().collect(),
         ..FileColumns::default()
@@ -32,30 +33,25 @@ fn check(service: &impl super::interface::TreesServicePort) {
 }
 #[test]
 fn empty_workers_start_before_any_input() {
-    use ryo_table::table::interface::TableServicePort as _;
-    let lookup = ryo_table::factory::new(
-        instrumentation::Off,
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    )
-    .row_lookup();
+    let lookup = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
     let queries = crate::tree_lookup::factory::new(
-        instrumentation::Off,
+        Off,
         lookup.clone(),
-        crate::numbering::factory::new(instrumentation::Off),
-        crate::tree_text::factory::new(instrumentation::Off),
+        crate::numbering::factory::new(Off),
+        crate::tree_text::factory::new(Off),
     );
     check(&super::factory::new(
-        instrumentation::Off,
+        Off,
         queries.clone(),
         move || {
             crate::tree_read::factory::new(
-                instrumentation::Off,
+                Off,
                 lookup.clone(),
-                crate::numbering::factory::new(instrumentation::Off),
+                crate::numbering::factory::new(Off),
                 queries.clone(),
-                crate::tree_write::factory::new(instrumentation::Off),
+                crate::tree_write::factory::new(Off),
             )
         },
-        || crate::locate::factory::new(instrumentation::Off),
+        || crate::locate::factory::new(Off),
     ));
 }

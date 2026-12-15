@@ -1,13 +1,12 @@
 //! table allocations checks.
-use crate::blocks;
 use crate::support::tables::builder::*;
 use crate::support::tables::fake::CountingStore;
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
-    stored_read::interface::StoredReadServicePort as _, table::types::CellKind,
-    table::types::CellWord, table_columns::interface::TableColumnsServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as _,
-};
+use dhat::Profiler;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::types::{CellKind, CellWord};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
 /// Owned and direct filled reads need no allocation.
 #[test]
@@ -19,7 +18,7 @@ fn reading_n_cells_allocates_nothing() {
     )) {
         return;
     }
-    let _profile = dhat::Profiler::builder().testing().build();
+    let _profile = Profiler::builder().testing().build();
     let mut store = CountingStore::default();
     assert_eq!(
         store.snapshot(),
@@ -34,7 +33,7 @@ fn reading_n_cells_allocates_nothing() {
         let owned = written(&mut store, &schema, count);
         for table in [&owned, &filled] {
             let retained = crate::live_bytes();
-            let before = blocks();
+            let before = crate::blocks();
             let read = store.read(table);
             for column in 0_u32..3 {
                 let cursor = read.column(column.into());
@@ -44,7 +43,7 @@ fn reading_n_cells_allocates_nothing() {
                     assert_eq!(cursor.at(row.into()), expected, "cursor");
                 }
             }
-            assert_eq!(blocks(), before, "no read allocations at {count}");
+            assert_eq!(crate::blocks(), before, "no read allocations at {count}");
             assert_eq!(
                 crate::live_bytes(),
                 retained,

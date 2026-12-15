@@ -1,21 +1,18 @@
 //! Measured parser column operations.
 use super::interface::NumberingServicePort;
+use super::types::StagedToken;
 use crate::tree_read::constants::{
     SOFT_CAP_DECODED, SOFT_CAP_ELEMENTS, SOFT_CAP_FIELD_BUCKET, SOFT_CAP_SETS, SOFT_CAP_SPARSE,
     SOFT_CAP_TEXT_BYTES,
 };
-use crate::tree_read::schema::PostingState;
-use crate::tree_read::schema::{KindPostings, SegmentRange};
+use crate::tree_read::schema::{ImpliedPositions, KindPostings, PostingState, SegmentRange};
 use crate::tree_read::types::{
     ChildOrdinal, ChildPlace, Completion, Element, ElementSets, EmbeddedMapping, FieldCode,
-    Implied, KindBits, KindsPresent, MaskWord, OpenNode, PendingToken, Presence, Rootedness,
-    Segment, Staging, Structure, SyntaxAcceptance,
+    FileColumns, FileTreePoint, Implied, KindBits, KindsPresent, MaskWord, OpenNode, PendingToken,
+    Presence, Rootedness, Segment, Staging, Structure, SyntaxAcceptance,
 };
-use crate::tree_read::types::{FileColumns, FileTreePoint};
 use instrumentation::Instruments;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::Position;
-use ryo_table::table::types::{ByteSpan, Offset};
+use ryo_table::table::types::{ByteSpan, Count, Offset, Position};
 /// A worker-local measured column operation.
 #[derive(Clone)]
 pub(super) struct NumberingService<I> {
@@ -50,11 +47,9 @@ impl<I: Instruments> NumberingServicePort for NumberingService<I> {
         field: FieldCode,
         start: Offset,
         end: Offset,
-    ) -> super::types::StagedToken {
-        pend(stage, columns, kind, field, start, end).map_or(
-            super::types::StagedToken::Outside,
-            super::types::StagedToken::Pending,
-        )
+    ) -> StagedToken {
+        pend(stage, columns, kind, field, start, end)
+            .map_or(StagedToken::Outside, StagedToken::Pending)
     }
     fn reset(&self, columns: &mut FileColumns) {
         reset_columns(columns);
@@ -238,7 +233,7 @@ fn position(index: StorageIndex) -> Position {
 }
 
 /// The parser records inferred positions in ascending order.
-fn implied(positions: &crate::tree_read::schema::ImpliedPositions, at: Position) -> Implied {
+fn implied(positions: &ImpliedPositions, at: Position) -> Implied {
     if positions.latest.is_some_and(|latest| {
         at == latest || (at < latest && positions.previous.binary_search(&at).is_ok())
     }) {

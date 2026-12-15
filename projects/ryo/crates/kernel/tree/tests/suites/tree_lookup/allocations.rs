@@ -1,14 +1,15 @@
 //! Cached postings must lend row positions directly.
-use ryo_tree::{
-    tree_lookup::interface::TreeLookupServicePort as _, trees::interface::TreesServicePort as _,
-};
+use dhat::Profiler;
+use instrumentation::Off;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
 #[test]
 fn cached_offsets_borrow_postings() {
     if !crate::isolated(concat!(module_path!(), "::cached_offsets_borrow_postings")) {
         return;
     }
-    let _prof = dhat::Profiler::builder().testing().build();
-    let trees = crate::trees(instrumentation::Off);
+    let _prof = Profiler::builder().testing().build();
+    let trees = crate::trees(Off);
     let mut tree = trees.empty();
     for n in [256, 1024] {
         crate::builder::token_file(&mut tree, n);

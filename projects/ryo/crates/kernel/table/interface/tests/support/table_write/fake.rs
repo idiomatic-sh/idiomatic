@@ -1,13 +1,15 @@
 //! Row, column and answer writers for the private table fixture.
 use super::super::stored_read::fake::CountingAnswers;
 use super::super::table_read::fake::{Contents, LocalTable};
-use super::super::tables::recorder::{Crossings, add};
-use crate::subject::{
-    answer_write::interface::AnswerWriteServicePort, table::errors::TableError,
-    table::schema::Shape, table::types::AnswerLocation, table::types::CellWord,
-    table::types::RowCount, table_fill::interface::TableFillServicePort,
-    table_write::interface::TableWriteServicePort,
-};
+use super::super::tables::recorder;
+use super::super::tables::recorder::Crossings;
+use crate::subject::answer_write::interface::AnswerWriteServicePort;
+use crate::subject::table::errors::TableError;
+use crate::subject::table::schema::Shape;
+use crate::subject::table::types::{AnswerLocation, CellWord, RowCount};
+use crate::subject::table_fill::interface::TableFillServicePort;
+use crate::subject::table_write::interface::TableWriteServicePort;
+use ryo_table::fill_writer::interface::FillWriterServicePort;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -75,7 +77,7 @@ impl CountingWriter {
         ))
     }
 }
-impl ryo_table::fill_writer::interface::FillWriterServicePort for CountingWriter {
+impl FillWriterServicePort for CountingWriter {
     type Validated = Rc<LocalTable>;
     fn filled(self) -> Result<Self::Validated, TableError> {
         self.validate()
@@ -112,12 +114,12 @@ impl TableWriteServicePort for CountingWriter {
         rows: RowCount,
     ) {
         let count = usize::from(rows);
-        add(&self.counters.set_calls, 1);
+        recorder::add(&self.counters.set_calls, 1);
         for (dst, words) in self.cols.iter_mut().zip(columns) {
             let before = dst.len();
             dst.extend(words);
             assert_eq!(dst.len() - before, count);
-            add(&self.counters.gathered_cells, count);
+            recorder::add(&self.counters.gathered_cells, count);
         }
         self.rows += count;
     }

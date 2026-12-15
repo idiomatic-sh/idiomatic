@@ -1,10 +1,11 @@
 //! Decoded text and node properties borrow the finished file arena.
-use ryo_tree::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::{interface::TreeReadServicePort as _, types::*},
-    tree_reports::interface::TreeReportsServicePort as _,
-    trees::interface::TreesServicePort as _,
-};
+use dhat::Profiler;
+use instrumentation::Off;
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::types::*;
+use ryo_tree::tree_reports::interface::TreeReportsServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
 #[test]
 fn borrowed_text_requires_no_heap_blocks() {
     if !crate::isolated(concat!(
@@ -13,9 +14,9 @@ fn borrowed_text_requires_no_heap_blocks() {
     )) {
         return;
     }
-    let _prof = dhat::Profiler::builder().testing().build();
+    let _prof = Profiler::builder().testing().build();
     for n in [256_u32, 1024] {
-        let mut file = crate::trees(instrumentation::Off).empty();
+        let mut file = crate::trees(Off).empty();
         let sink = file.writer(2.into());
         sink.enter_node(0.into(), 0.into(), 0.into());
         sink.node_property(1.into(), "label".into());

@@ -1,4 +1,11 @@
-use crate::builder::{read, token_file};
+use crate::builder;
+use dhat::Profiler;
+use instrumentation::Off;
+use ryo_replay::Capture;
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
+use std::path::Path;
 
 /// Each row records the element count and the allocation requests observed at that size.
 #[derive(serde::Deserialize)]
@@ -16,11 +23,10 @@ fn writer_growth_on_reused_columns() {
     if !crate::isolated(concat!(module_path!(), "::writer_growth_on_reused_columns")) {
         return;
     }
-    let root = ryo_replay::Capture::manifest(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/tree_write/writer-reference"),
+    let root = Capture::manifest(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tree_write/writer-reference"),
     );
-    let capture = ryo_replay::Capture::load(&root).unwrap();
+    let capture = Capture::load(&root).unwrap();
     let input = std::str::from_utf8(capture.only_input().unwrap()).unwrap();
     let budget: Budget = toml::from_str(input).unwrap();
     assert_eq!(
@@ -31,9 +37,9 @@ fn writer_growth_on_reused_columns() {
             .collect::<Vec<_>>(),
         [256, 1024]
     );
-    let _prof = dhat::Profiler::builder().testing().build();
-    let mut tree = crate::trees(instrumentation::Off).empty();
-    token_file(&mut tree, 1024);
+    let _prof = Profiler::builder().testing().build();
+    let mut tree = crate::trees(Off).empty();
+    builder::token_file(&mut tree, 1024);
     for Sample {
         elements: size,
         allocation_requests: limit,
@@ -41,8 +47,8 @@ fn writer_growth_on_reused_columns() {
     {
         let before = crate::blocks();
         let before_live = crate::live_bytes();
-        token_file(&mut tree, size);
-        read(&tree, size);
+        builder::token_file(&mut tree, size);
+        builder::read(&tree, size);
         let actual = crate::blocks() - before;
         let after_live = crate::live_bytes();
         assert!(
@@ -60,15 +66,15 @@ fn constant_file_allocations() {
     if !crate::isolated(concat!(module_path!(), "::constant_file_allocations")) {
         return;
     }
-    let _prof = dhat::Profiler::builder().testing().build();
-    let mut tree = crate::trees(instrumentation::Off).empty();
+    let _prof = Profiler::builder().testing().build();
+    let mut tree = crate::trees(Off).empty();
     let mut file = |n: u32| {
         let writer_state = tree.writer(1.into());
         for i in 0..n {
             writer_state.enter_node(0.into(), 0.into(), i.into());
             writer_state.leave_node((i + 1).into());
         }
-        read(writer_state.finished(), n);
+        builder::read(writer_state.finished(), n);
     };
     file(1024);
     let costs = [256, 1024].map(|n| {
@@ -84,8 +90,3 @@ fn constant_file_allocations() {
     });
     assert_eq!(costs[0], costs[1]);
 }
-
-use ryo_tree::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::interface::TreeReadServicePort as _, trees::interface::TreesServicePort as _,
-};

@@ -1,14 +1,16 @@
 //! Data carried by the file tree and its readers.
 
+use super::schema::{DecodedTokens, DiagnosticCodeStorage, SegmentRange, TextRecord, Topology};
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::types::{ByteSpan, Count, NameText, Offset, Position};
+use std::slice::Iter;
+use std::sync::{Mutex, OnceLock};
 mod conversions;
 
-use super::schema::{DecodedTokens, DiagnosticCodeStorage, SegmentRange, TextRecord, Topology};
 /// Native representation of ordinals, including the full four-byte range.
 type ChildOrdinalStorage = u32;
 /// The grammar's packed field, kind, property and structural flag storage.
 type GrammarWord = u16;
-use ryo_table::table::types::{ByteSpan, Count, NameText, Offset, Position};
-use std::sync::OnceLock;
 
 /// A self-parented attached root and its classified field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -314,7 +316,7 @@ pub enum NodeColumn {
 #[derive(Default)]
 pub struct FileColumns {
     /// File-local posting buffers shared by the two lazy offset columns.
-    pub(crate) postings: std::sync::Mutex<ryo_table::row_lookup::types::IndexSpare>,
+    pub(crate) postings: Mutex<IndexSpare>,
     /// Grammar kind by element position.
     pub(crate) kind: Vec<KindBits>,
     /// Grammar field by element.
@@ -385,14 +387,14 @@ pub struct Element<'a> {
 #[derive(Debug)]
 pub struct DiagnosticRows<'a> {
     /// Remaining report records in this file.
-    pub(crate) records: std::slice::Iter<'a, TextRecord<ReportRecord>>,
+    pub(crate) records: Iter<'a, TextRecord<ReportRecord>>,
     /// Text shared by the report records.
     pub(crate) texts: NameText<'a>,
 }
 
 /// Boundaries of the embedded language segments in insertion order.
 #[derive(Debug)]
-pub struct EmbeddedSpans<'a>(pub(crate) std::slice::Iter<'a, SegmentRange>);
+pub struct EmbeddedSpans<'a>(pub(crate) Iter<'a, SegmentRange>);
 
 /// Identity of one scalar property written on a node.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

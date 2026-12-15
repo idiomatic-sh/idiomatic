@@ -1,10 +1,16 @@
 //! Resolve captured Django token and property text through the released public readers.
-use crate::builder::{Trace, check, restored};
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use crate::builder;
+use crate::builder::Trace;
+use ryo_replay::{
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
+};
+use ryo_tree::tree_read::types::{PropertyText, TokenText};
+use ryo_tree::tree_reports::interface::TreeReportsServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort;
 
 /// Read the original tokens and their property text.
 pub(crate) struct TextReplay;
-impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for TextReplay {
+impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for TextReplay {
     const OPERATION: OperationId = OperationId::new("tree.tree_text.read");
     type Prepared = (F::File, u32, Vec<(u32, u16)>);
     type Expected = (Vec<Option<String>>, Vec<String>);
@@ -14,10 +20,10 @@ impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for TextReplay
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let trace = Trace::load(capture)?;
-        let tree = restored(&trace, &kit);
+        let tree = builder::restored(&trace, &kit);
         let n = u32::try_from(trace.elements.len())
             .map_err(|expected| ReplayError::new(expected.to_string()))?;
-        if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit, F>>::OPERATION)?
+        if capture.operation_count(<Self as ReplayCase<RecordingKit, F>>::OPERATION)?
             != u64::from(n)
                 + u64::try_from(trace.properties.len())
                     .map_err(|error| ReplayError::new(error.to_string()))?
@@ -55,7 +61,7 @@ impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for TextReplay
     where
         Self::Prepared: 'a,
     {
-        check(
+        builder::check(
             checks,
             "original-and-decoded-token-text",
             actual
@@ -67,7 +73,7 @@ impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for TextReplay
                 })
                 .eq(expected.0.iter().map(Option::as_deref)),
         );
-        check(
+        builder::check(
             checks,
             "property-text",
             actual
@@ -84,7 +90,7 @@ impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for TextReplay
 
 /// Resolve a known parser property from a populated file.
 pub(crate) struct PropertyReplay;
-impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for PropertyReplay {
+impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for PropertyReplay {
     const OPERATION: OperationId = OperationId::new("tree.text.property");
     type Prepared = (F::File, u32, u16);
     type Expected = String;
@@ -93,13 +99,11 @@ impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for PropertyRe
         capture: &Capture,
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit, F>>::OPERATION)?
-            != 1
-        {
+        if capture.operation_count(<Self as ReplayCase<RecordingKit, F>>::OPERATION)? != 1 {
             return Err(ReplayError::new("expected one property search"));
         }
         let trace = Trace::load(capture)?;
-        let tree = restored(&trace, &kit);
+        let tree = builder::restored(&trace, &kit);
         let (at, id, text) = trace
             .properties
             .into_iter()
@@ -117,16 +121,10 @@ impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for PropertyRe
     where
         Self::Prepared: 'a,
     {
-        check(
+        builder::check(
             checks,
             "recorded-property",
             actual == PropertyText::Recorded(expected.as_str().into()),
         );
     }
 }
-
-use ryo_tree::{
-    tree_read::types::{PropertyText, TokenText},
-    tree_reports::interface::TreeReportsServicePort as _,
-    trees::interface::TreesServicePort,
-};

@@ -1,27 +1,28 @@
 //! A worker can copy a column cursor while it keeps its underlying cells borrowed.
 use super::interface::TableServicePort as _;
-use super::types::RowHit;
-use crate::{
-    answer_write::interface::AnswerWriteServicePort,
-    column_read::interface::ColumnReadServicePort,
-    pack_tables::interface::PackTablesServicePort,
-    stored_read::interface::StoredReadServicePort,
-    table::{
-        errors::TableError,
-        schema::{ColumnNumber, Shape},
-        types::{
-            AnswerLocation, CellKind, CellWord, Count, FileRenumbering, Half, KeyReach,
-            MatchedRows, PackedColumn, PopulationEquality, RowCount, RowNumber, WordMap,
-            WordRenumbering,
-        },
-    },
-    table_columns::interface::TableColumnsServicePort,
-    table_fill::interface::TableFillServicePort,
-    table_read::interface::TableReadServicePort,
-    table_write::interface::TableWriteServicePort,
-    tables::{interface::TablesServicePort, types::WorkerShare},
-    worker_tables::interface::WorkerTablesServicePort,
+use super::types::{RowHit, WordBinding};
+use crate::answer_write::interface::AnswerWriteServicePort;
+use crate::column_read::interface::ColumnReadServicePort;
+use crate::fill_writer::interface::FillWriterServicePort;
+use crate::pack_tables::interface::PackTablesServicePort;
+use crate::row_lookup::types::IndexSpare;
+use crate::stored_read::interface::StoredReadServicePort;
+use crate::table::errors::TableError;
+use crate::table::schema::{ColumnNumber, Shape};
+use crate::table::types::{
+    AnswerLocation, CellKind, CellWord, Count, DirectSlice, FileRenumbering, Half, KeyReach,
+    MatchedRows, PackedColumn, PopulationEquality, RowCount, RowNumber, WordMap, WordRenumbering,
 };
+use crate::table_columns::interface::TableColumnsServicePort;
+use crate::table_fill::interface::TableFillServicePort;
+use crate::table_read::interface::TableReadServicePort;
+use crate::table_write::interface::TableWriteServicePort;
+use crate::tables::interface::TablesServicePort;
+use crate::tables::types::WorkerShare;
+use crate::worker_tables::interface::WorkerTablesServicePort;
+use core::iter::Empty;
+use instrumentation::Off;
+use std::iter::Empty as IterEmpty;
 
 #[derive(Clone, Copy)]
 struct Cursor<'a>(&'a [CellWord]);
@@ -30,8 +31,8 @@ impl ColumnReadServicePort for Cursor<'_> {
     fn at(&self, row: RowNumber) -> CellWord {
         self.0[usize::try_from(u32::from(row)).expect("fixture ordinal")]
     }
-    fn direct_slice(&self) -> crate::table::types::DirectSlice<'_> {
-        crate::table::types::DirectSlice::Contiguous(self.0)
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Contiguous(self.0)
     }
 }
 
@@ -45,8 +46,8 @@ impl ColumnReadServicePort for NullReader {
     fn at(&self, _: RowNumber) -> CellWord {
         0.into()
     }
-    fn direct_slice(&self) -> crate::table::types::DirectSlice<'_> {
-        crate::table::types::DirectSlice::Translated
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
     }
 }
 
@@ -117,7 +118,6 @@ impl TableWriteServicePort for NullWriter {
     }
 }
 
-use crate::fill_writer::interface::FillWriterServicePort;
 impl FillWriterServicePort for NullWriter {
     type Validated = NullHandle;
     fn filled(self) -> Result<Self::Validated, TableError> {
@@ -172,11 +172,11 @@ impl WorkerTablesServicePort for NullStore {
     type Answers = NullReader;
     type AnswerWriter = NullAnswers;
     type Pieces<'t>
-        = core::iter::Empty<NullReader>
+        = Empty<NullReader>
     where
         Self: 't;
     type Validated = NullHandle;
-    type DistinctKeys = core::iter::Empty<CellWord>;
+    type DistinctKeys = Empty<CellWord>;
     fn read<'t>(&self, _: &'t Self::Table) -> Self::Reader<'t>
     where
         Self: 't,
@@ -205,8 +205,8 @@ impl WorkerTablesServicePort for NullStore {
     {
         NullReader
     }
-    fn words_bound(&self, _: &Self::Validated) -> super::types::WordBinding {
-        super::types::WordBinding::Unbound
+    fn words_bound(&self, _: &Self::Validated) -> WordBinding {
+        WordBinding::Unbound
     }
     fn bind_words(&mut self, _: &Self::Validated, _: WordMap) {}
     fn bound(&self, _: &Self::Validated) -> Self::Table {
@@ -291,11 +291,11 @@ fn table_ports_compose_on_one_worker() {
     reader.matching(0.into(), 0.into(), &mut rows);
     assert!(matches!(
         Cursor(&[1.into()]).direct_slice(),
-        crate::table::types::DirectSlice::Contiguous([w]) if *w == 1.into()
+        DirectSlice::Contiguous([w]) if *w == 1.into()
     ));
     assert!(matches!(
         reader.column(0.into()).direct_slice(),
-        crate::table::types::DirectSlice::Translated
+        DirectSlice::Translated
     ));
     assert_eq!(reader.find(0.into(), 0.into()).next(), None);
 
@@ -327,24 +327,18 @@ fn table_ports_compose_on_one_worker() {
     let validated = filler.filled().expect("filled");
     assert_eq!(usize::from(store.raw(&validated).rows()), 0);
 
-    let service = crate::factory::new(
-        instrumentation::Off,
-        crate::row_lookup::types::IndexSpare::default(),
-    );
+    let service = crate::factory::new(Off, IndexSpare::default());
     store.bind_words(&validated, {
         service.word_map(WordRenumbering(&[]), service.reserved_words(0.into()))
     });
-    assert_eq!(
-        store.words_bound(&validated),
-        super::types::WordBinding::Unbound
-    );
+    assert_eq!(store.words_bound(&validated), WordBinding::Unbound);
     let bound = store.bound(&validated);
     let distinct = store.distinct(bound);
     assert_eq!(store.each_key(&distinct, 0.into()).len(), 0);
     assert_eq!(usize::from(store.columns(&distinct).rows()), 0);
     let mut prefix = store.write_prefix(&prepared, renumbered.width(), renumbered.rows());
-    prefix.gather(std::iter::empty::<std::iter::Empty<CellWord>>(), 0.into());
-    prefix.append(std::iter::empty::<std::iter::Empty<CellWord>>(), 0.into());
+    prefix.gather(std::iter::empty::<IterEmpty<CellWord>>(), 0.into());
+    prefix.append(std::iter::empty::<IterEmpty<CellWord>>(), 0.into());
     TableWriteServicePort::column(&mut prefix, Vec::new());
     let retained = store.write_retained(&prepared, 0.into()).finish();
     store.release(prefix.finish());

@@ -1,25 +1,35 @@
 //! Resolve table names and translate file-local symbols for a bound relation.
 
 use super::errors::TableError;
+use super::interface::TableServicePort;
 use super::schema::{ColumnNumber, Shape};
-use super::types::{CellWord, ColumnName, Half, NameText, ReservedWords, WordMap, WordRenumbering};
+use super::types::{
+    ByteSpan, CellWord, ColumnName, Half, NameText, Offset, ReservedWords, TranslationPoint,
+    WordMap, WordRenumbering,
+};
+use crate::row_key::interface::RowKeyServicePort;
+use crate::row_lookup::interface::RowLookupServicePort;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+use instrumentation::{Instruments, PointName};
+use std::hash::{Hash, Hasher};
+use std::ops::Index;
+use zerocopy::IntoBytes as _;
 
 use std::sync::Arc;
 
 // A borrowed [CellWord] must hash identically to the reference engine's [u64],
 // including the hasher call boundaries for empty and multiword slices.
-impl std::hash::Hash for CellWord {
+impl Hash for CellWord {
     fn hash<H>(&self, state: &mut H)
     where
-        H: std::hash::Hasher,
+        H: Hasher,
     {
         u64::from(*self).hash(state);
     }
     fn hash_slice<H>(data: &[Self], state: &mut H)
     where
-        H: std::hash::Hasher,
+        H: Hasher,
     {
-        use zerocopy::IntoBytes as _;
         state.write(data.as_bytes());
     }
 }
@@ -37,7 +47,7 @@ fn dictionary_id(word: CellWord) -> Half {
     Half::from(compact)
 }
 
-impl std::ops::Index<CellWord> for WordMap {
+impl Index<CellWord> for WordMap {
     type Output = Half;
     fn index(&self, index: CellWord) -> &Self::Output {
         let raw = u64::from(index);
@@ -66,8 +76,8 @@ impl From<ColumnName> for String {
     }
 }
 
-impl core::fmt::Debug for WordMap {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl Debug for WordMap {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         let identifiers = core::fmt::from_fn(|output| {
             output
                 .debug_list()
@@ -81,8 +91,8 @@ impl core::fmt::Debug for WordMap {
     }
 }
 
-impl core::fmt::Debug for ReservedWords {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl Debug for ReservedWords {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         let words = core::fmt::from_fn(|output| {
             output
                 .debug_map()
@@ -96,8 +106,8 @@ impl core::fmt::Debug for ReservedWords {
     }
 }
 
-impl From<super::types::TranslationPoint> for instrumentation::PointName {
-    fn from(value: super::types::TranslationPoint) -> Self {
+impl From<TranslationPoint> for PointName {
+    fn from(value: TranslationPoint) -> Self {
         Self::from(<&'static str>::from(value))
     }
 }
@@ -112,12 +122,7 @@ pub(super) struct TableService<I, K, L> {
     /// Selected posting builder.
     lookup: L,
 }
-impl<
-    I: instrumentation::Instruments,
-    K: crate::row_key::interface::RowKeyServicePort,
-    L: crate::row_lookup::interface::RowLookupServicePort,
-> TableService<I, K, L>
-{
+impl<I: Instruments, K: RowKeyServicePort, L: RowLookupServicePort> TableService<I, K, L> {
     /// Bind the worker’s instrumentation to column translation.
     pub(super) fn new(instruments: I, keys: K, lookup: L) -> Self {
         Self {
@@ -127,17 +132,14 @@ impl<
         }
     }
 }
-use super::interface::TableServicePort;
-impl<
-    I: instrumentation::Instruments,
-    K: crate::row_key::interface::RowKeyServicePort,
-    L: crate::row_lookup::interface::RowLookupServicePort,
-> TableServicePort for TableService<I, K, L>
+
+impl<I: Instruments, K: RowKeyServicePort, L: RowLookupServicePort> TableServicePort
+    for TableService<I, K, L>
 {
-    fn row_key(self) -> impl crate::row_key::interface::RowKeyServicePort {
+    fn row_key(self) -> impl RowKeyServicePort {
         self.keys
     }
-    fn row_lookup(self) -> impl crate::row_lookup::interface::RowLookupServicePort {
+    fn row_lookup(self) -> impl RowLookupServicePort {
         self.lookup
     }
     fn word_map(&self, base: WordRenumbering<'_>, reserved: ReservedWords) -> WordMap {
@@ -181,7 +183,7 @@ impl<
             return Vec::new();
         }
         self.instruments
-            .measure(super::types::TranslationPoint::Column.into(), || {
+            .measure(TranslationPoint::Column.into(), || {
                 words
                     .iter()
                     .copied()
@@ -206,10 +208,10 @@ impl From<Half> for usize {
     }
 }
 
-impl super::types::ByteSpan {
+impl ByteSpan {
     /// A missing span starts past its end.
     pub const NO_SPAN: Self = Self {
-        start: super::types::Offset(u32::MAX),
-        end: super::types::Offset(u32::MIN),
+        start: Offset(u32::MAX),
+        end: Offset(u32::MIN),
     };
 }

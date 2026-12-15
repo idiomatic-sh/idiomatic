@@ -1,14 +1,23 @@
 use super::super::table_read::fake::LocalTable;
 use super::fake::CountingStore;
-use crate::subject::{
-    pack_tables::interface::PackTablesServicePort, stored_read::interface::StoredReadServicePort,
-    table::errors::TableError, table::schema::Shape, table::types::CellKind,
-    table::types::CellWord, table::types::Half, table::types::PackedColumn,
-    table::types::ShapeColumn, table::types::WordMap, table::types::WordRenumbering,
-    table_fill::interface::TableFillServicePort,
-    table_write::interface::TableWriteServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as _,
+use crate::subject::pack_tables::interface::PackTablesServicePort;
+use crate::subject::stored_read::interface::StoredReadServicePort;
+use crate::subject::table::errors::TableError;
+use crate::subject::table::schema::Shape;
+use crate::subject::table::types::{
+    CellKind, CellWord, Half, PackedColumn, ShapeColumn, WordMap, WordRenumbering,
 };
+use crate::subject::table_fill::interface::TableFillServicePort;
+use crate::subject::table_write::interface::TableWriteServicePort as _;
+use crate::subject::worker_tables::interface::WorkerTablesServicePort as _;
+use instrumentation::Off;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::RowNumber;
+use ryo_table::table_columns::interface::TableColumnsServicePort;
 use std::rc::Rc;
 
 /// Fixture ordinal that fits a table's typed row or column.
@@ -80,10 +89,7 @@ pub(crate) fn assert_rows(read: &impl StoredReadServicePort, expected: &[&[u64]]
 }
 /// Simple run dictionary containing base, own, reserved and absent ids.
 pub(crate) fn dictionary() -> WordMap {
-    let service = ryo_table::factory::new(
-        instrumentation::Off,
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    );
+    let service = ryo_table::factory::new(Off, IndexSpare::default());
     let mut reserved = service.reserved_words(999.into());
     service.reserve(&mut reserved, 0xffff_0017.into(), 88.into());
     let mut map = service.word_map(WordRenumbering(&[11, 22, 33].map(Half::from)), reserved);
@@ -103,11 +109,7 @@ pub(crate) fn piece(
         .pack(&table, home.into(), columns)
         .expect("fixture block")
 }
-use ryo_table::column_read::interface::ColumnReadServicePort as _;
-use ryo_table::fill_writer::interface::FillWriterServicePort as _;
-use ryo_table::table::interface::TableServicePort as _;
-use ryo_table::table::{schema::ColumnNumber, types::RowNumber};
-use ryo_table::table_columns::interface::TableColumnsServicePort;
+
 /// Stream each selected column through its cursor, without copying the source.
 pub(crate) fn projection<'a>(
     source: &'a impl TableColumnsServicePort,

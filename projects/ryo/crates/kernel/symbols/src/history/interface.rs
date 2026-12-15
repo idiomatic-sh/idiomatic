@@ -3,11 +3,12 @@ use super::types::WriterLine;
 use crate::lookup::types::{
     FragmentHistory, SpellingHash, SymbolSlots, TextBytes, TextId, VisibleSlots,
 };
+use instrumentation::Instruments as InstrumentationInstruments;
 use std::sync::Arc;
 /// Maintain the immutable indexes of a dictionary branch.
 pub(crate) trait HistoryServicePort: Clone + Send + Sync + 'static {
     /// Selected by the composition root.
-    type Instruments: instrumentation::Instruments;
+    type Instruments: InstrumentationInstruments;
     /// Seal a completed suffix without exposing future IDs from another branch.
     fn publish_history(
         &self,

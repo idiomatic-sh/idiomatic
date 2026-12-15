@@ -3,6 +3,7 @@
 use super::schema::Shape;
 use super::types::{CellKind, CellWord, ColumnName, Count, ShapeColumn};
 use core::fmt;
+use fmt::{Debug, Formatter, Result as FmtResult};
 
 /// Refusals shared by table operations and worker handover. `Display` prints build 139's text, named per variant; the
 /// execute attaches the relation to fill faults before discarding the fill (packet.rs:236,239).
@@ -66,21 +67,13 @@ pub enum TableError {
 }
 
 /// Format absent columns using the caller's formatting flags.
-fn no_such_column(
-    name: &ColumnName,
-    shape: &Shape,
-    output: &mut fmt::Formatter<'_>,
-) -> fmt::Result {
+fn no_such_column(name: &ColumnName, shape: &Shape, output: &mut Formatter<'_>) -> FmtResult {
     write!(output, "no column {} in ", name.as_ref())?;
     names(shape, output)
 }
 
 /// Retain each provider's schema and the caller's formatting flags.
-fn differing_schemas(
-    existing: &Shape,
-    incoming: &Shape,
-    output: &mut fmt::Formatter<'_>,
-) -> fmt::Result {
+fn differing_schemas(existing: &Shape, incoming: &Shape, output: &mut Formatter<'_>) -> FmtResult {
     write!(
         output,
         "file frontier schema differs between providers: existing "
@@ -91,7 +84,7 @@ fn differing_schemas(
 }
 
 /// Write the ordered column names using the caller’s debug-list formatting.
-fn names(shape: &Shape, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+fn names(shape: &Shape, output: &mut Formatter<'_>) -> FmtResult {
     let columns: &[ShapeColumn] = shape.as_ref();
     output
         .debug_list()
@@ -100,7 +93,7 @@ fn names(shape: &Shape, output: &mut fmt::Formatter<'_>) -> fmt::Result {
 }
 
 /// Writes the spellings used by the provider schema diagnostic.
-fn schema(shape: &Shape, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+fn schema(shape: &Shape, output: &mut Formatter<'_>) -> FmtResult {
     let columns: &[ShapeColumn] = shape.as_ref();
     names(shape, output)?;
     write!(output, " ")?;
@@ -111,7 +104,7 @@ fn schema(shape: &Shape, output: &mut fmt::Formatter<'_>) -> fmt::Result {
                 CellKind::Symbol => write!(formatter, "Sym"),
                 CellKind::Number => write!(formatter, "Num"),
                 CellKind::Node | CellKind::File | CellKind::Span | CellKind::Flag => {
-                    fmt::Debug::fmt(&column.kind, formatter)
+                    Debug::fmt(&column.kind, formatter)
                 }
             })
         }))

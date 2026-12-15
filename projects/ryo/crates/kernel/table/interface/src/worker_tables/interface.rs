@@ -1,19 +1,15 @@
 //! The `worker_tables` contract.
 
 use crate::answer_write::interface::AnswerWriteServicePort;
+use crate::fill_writer::interface::FillWriterServicePort;
 use crate::pack_tables::interface::PackTablesServicePort;
 use crate::stored_read::interface::StoredReadServicePort;
 use crate::table::errors::TableError;
-use crate::table::schema::ColumnNumber;
-use crate::table::schema::Shape;
-use crate::table::types::CellWord;
-use crate::table::types::Count;
-use crate::table::types::FileRenumbering;
-use crate::table::types::KeyReach;
-use crate::table::types::PopulationEquality;
-use crate::table::types::RowCount;
-use crate::table::types::WordMap;
-use crate::table::types::WordRenumbering;
+use crate::table::schema::{ColumnNumber, Shape};
+use crate::table::types::{
+    CellWord, Count, FileRenumbering, KeyReach, PopulationEquality, RowCount, WordBinding, WordMap,
+    WordRenumbering,
+};
 use crate::table_columns::interface::TableColumnsServicePort;
 use crate::table_fill::interface::TableFillServicePort;
 use crate::table_read::interface::TableReadServicePort;
@@ -147,6 +143,3 @@ pub trait WorkerTablesServicePort: PackTablesServicePort {
     /// population answers `EveryPiece`.
     fn reach(&self, table: &Self::Table, column: ColumnNumber) -> KeyReach;
 }
-
-use crate::fill_writer::interface::FillWriterServicePort;
-use crate::table::types::WordBinding;

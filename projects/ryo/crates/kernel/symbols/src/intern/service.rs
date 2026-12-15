@@ -6,26 +6,35 @@ use super::types::{
 };
 use crate::history::interface::HistoryServicePort;
 use crate::history::types::WriterLine;
+use crate::lookup::types::PublishedView;
 use crate::probe::interface::ProbeServicePort;
+use hashbrown::HashTable;
+use instrumentation::PointName;
+use std::sync::Mutex;
 
 use crate::lookup::interface::LookupServicePort;
-use crate::lookup::types::{BoundaryCount, DictionaryView, OrdinaryCount};
 use crate::lookup::types::{
-    CompactEntry, CompactLength, CompactOffset, CompactSlot, FragmentHistory, FrozenDictionary,
-    OrdinaryEntry, OrdinaryIndex, PackedSpellings, SlotBounds, SnapshotId, SpellingBits,
-    SpellingHash, SpellingOffset, SymbolSlots, SymbolSnapshot, TailPublication, TextBytes,
-    TextCount, TextId, TextLookup, VisibleSlots, WideLength,
+    BoundaryCount, CompactEntry, CompactLength, CompactOffset, CompactSlot, DictionaryView,
+    FragmentHistory, FrozenDictionary, OrdinaryCount, OrdinaryEntry, OrdinaryIndex,
+    PackedSpellings, SlotBounds, SnapshotId, SpellingBits, SpellingHash, SpellingOffset,
+    SymbolSlots, SymbolSnapshot, TailPublication, TextBytes, TextCount, TextId, TextLookup,
+    VisibleSlots, WideLength,
 };
 use instrumentation::Instruments;
 use std::sync::{Arc, OnceLock, PoisonError};
 
-impl From<DictionaryPoint> for instrumentation::PointName {
+impl From<DictionaryPoint> for PointName {
     fn from(value: DictionaryPoint) -> Self {
-        use instrumentation::point_literal;
         match value {
-            DictionaryPoint::Intern => const { point_literal(super::constants::INTERN) },
-            DictionaryPoint::Publish => const { point_literal(super::constants::PUBLISH) },
-            DictionaryPoint::Find => const { point_literal(super::constants::FIND) },
+            DictionaryPoint::Intern => {
+                const { instrumentation::point_literal(super::constants::INTERN) }
+            }
+            DictionaryPoint::Publish => {
+                const { instrumentation::point_literal(super::constants::PUBLISH) }
+            }
+            DictionaryPoint::Find => {
+                const { instrumentation::point_literal(super::constants::FIND) }
+            }
         }
     }
 }
@@ -61,7 +70,7 @@ impl<
         let cell = own.view.0.get_or_init(|| {
             let view = self.snapshot(prefix, Arc::clone(own));
             first = Some(view.clone());
-            std::sync::Mutex::new(Some(view))
+            Mutex::new(Some(view))
         });
         first.unwrap_or_else(|| {
             cell.lock()
@@ -347,7 +356,7 @@ impl<
             )?
         };
         let slots = SymbolSlots {
-            view: crate::lookup::types::PublishedView::default(),
+            view: PublishedView::default(),
             first: TextId::from(0),
             bytes: packed,
             boundaries,
@@ -444,11 +453,11 @@ fn wide_entry(slot: TextId, offset: SpellingOffset, text: TextBytes<'_>) -> Ordi
 /// Widen once at an unrepresentable entry or before spending a resize on unreachable compact slots.
 #[cold]
 fn widen(
-    compact: &hashbrown::HashTable<CompactEntry>,
+    compact: &HashTable<CompactEntry>,
     bytes: &PackedSpellings,
     boundaries: &SlotBounds,
-) -> hashbrown::HashTable<OrdinaryEntry> {
-    let mut wider = hashbrown::HashTable::with_capacity(compact.len() + 1);
+) -> HashTable<OrdinaryEntry> {
+    let mut wider = HashTable::with_capacity(compact.len() + 1);
     for previous in compact {
         let word = TextBytes::from(&bytes[*previous]);
         let location = SpellingOffset(usize::from(previous.offset.0));
@@ -540,10 +549,10 @@ fn begin_suffix(dictionary: &mut Dictionary) {
 fn empty_slots(first: TextId) -> SymbolSlots {
     SymbolSlots {
         first,
-        view: crate::lookup::types::PublishedView::default(),
+        view: PublishedView::default(),
         bytes: PackedSpellings::default(),
         boundaries: SlotBounds::default(),
-        ordinary: OrdinaryIndex::Compact(hashbrown::HashTable::new()),
+        ordinary: OrdinaryIndex::Compact(HashTable::new()),
         first_hash: SpellingHash::default(),
     }
 }
@@ -632,7 +641,7 @@ fn build_compact_index(
     ordinary_total: TextCount,
 ) -> Result<IndexedSlots, DictionaryRestoreFault> {
     let cap = usize::try_from(u64::from(ordinary_total)).unwrap_or(0_usize);
-    let mut compact = hashbrown::HashTable::with_capacity(cap);
+    let mut compact = HashTable::with_capacity(cap);
     let mut first_hash = SpellingHash::default();
     let mut res_pos = 0_usize;
     let mut start = 0_usize;
@@ -697,7 +706,7 @@ fn build_wide_index(
     ordinary_total: TextCount,
 ) -> Result<IndexedSlots, DictionaryRestoreFault> {
     let cap = usize::try_from(u64::from(ordinary_total)).unwrap_or(0_usize);
-    let mut wide: hashbrown::HashTable<OrdinaryEntry> = hashbrown::HashTable::with_capacity(cap);
+    let mut wide: HashTable<OrdinaryEntry> = HashTable::with_capacity(cap);
     let mut first_hash = SpellingHash::default();
     let mut res_pos = 0_usize;
     let mut start = 0_usize;

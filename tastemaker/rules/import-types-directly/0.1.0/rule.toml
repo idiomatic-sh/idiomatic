@@ -116,7 +116,7 @@ scenario = "Initialisms in type positions are distinct from associated constants
 given.files.'src/lib.rs' = '''
 fn read(_: model::ID) -> impl graph::T { flags::MAX_COUNT }
 '''
-then.findings = [{path = "src/lib.rs", line = 1}, {path = "src/lib.rs", line = 1}]
+then.findings = [{ path = "src/lib.rs", line = 1 }, { path = "src/lib.rs", line = 1 }]
 
 [[scenarios]]
 id = "sealed-scope"
@@ -126,4 +126,4 @@ use api::Token;
 mod sealed { pub trait Sealed { fn token(&self) -> super::Token; } }
 mod other { pub trait Visit { fn visit(&self) -> api::Token; } }
 '''
-then.findings = [{path = "src/lib.rs", line = 3}]
+then.findings = [{ path = "src/lib.rs", line = 3 }]

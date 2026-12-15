@@ -1,7 +1,16 @@
 //! Decode the frozen source walker trace and replay its recorded calls.
 
-use ryo_replay::{Capture, ReplayError};
+use instrumentation::Instruments;
+use ryo_replay::{Capture, OracleChecks, ReplayError};
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::types::{Count, Position};
+use ryo_tree::tree_events::interface::TreeEventsServicePort;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::{
+    ElementForm, EmbeddedMapping, EmbeddedText, Implied, SyntaxAcceptance,
+};
+use ryo_tree::trees::interface::TreesServicePort;
 
 use serde::Deserialize;
 
@@ -174,7 +183,7 @@ pub(crate) fn read(
 }
 
 /// Attach a named reference comparison to the sample.
-pub(crate) fn check(checks: &mut ryo_replay::OracleChecks, name: &'static str, matched: bool) {
+pub(crate) fn check(checks: &mut OracleChecks, name: &'static str, matched: bool) {
     checks.check(
         name,
         matched
@@ -186,21 +195,8 @@ pub(crate) fn check(checks: &mut ryo_replay::OracleChecks, name: &'static str, m
 /// Bind the tree and both lazy offset indexes to one test worker.
 pub(crate) fn trees<I>(kit: I) -> impl TreesServicePort
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
-    use ryo_table::table::interface::TableServicePort as _;
-    let service = ryo_table::factory::new(
-        kit.clone(),
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    );
+    let service = ryo_table::factory::new(kit.clone(), IndexSpare::default());
     ryo_tree::factory::new(kit, service.row_lookup())
 }
-
-use ryo_tree::{
-    tree_events::interface::TreeEventsServicePort,
-    tree_read::{
-        interface::TreeReadServicePort,
-        types::{ElementForm, EmbeddedMapping, EmbeddedText, Implied, SyntaxAcceptance},
-    },
-    trees::interface::TreesServicePort,
-};

@@ -3,14 +3,14 @@
 use super::constants::{LINE_STARTS_NAME, NEXT_FILE_NAME, SOFT_CAP_LINE_OFFSETS};
 use super::interface::LocateServicePort;
 use super::types::{Line, LineColumn, LineIndex, Place, PlaceBytes, TreePoint};
-use instrumentation::{Instruments, PointName, point_literal};
+use instrumentation::{Instruments, PointName};
 use ryo_table::table::types::Offset;
 
 impl From<TreePoint> for PointName {
     fn from(point: TreePoint) -> Self {
         match point {
-            TreePoint::NextFile => const { point_literal(NEXT_FILE_NAME) },
-            TreePoint::LineStarts => const { point_literal(LINE_STARTS_NAME) },
+            TreePoint::NextFile => const { instrumentation::point_literal(NEXT_FILE_NAME) },
+            TreePoint::LineStarts => const { instrumentation::point_literal(LINE_STARTS_NAME) },
         }
     }
 }

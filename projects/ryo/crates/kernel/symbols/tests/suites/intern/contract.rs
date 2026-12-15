@@ -1,18 +1,23 @@
 //! A caller can supply either the production implementation or a private fake.
 
+use crate::support::intern::builder;
+use crate::support::intern::builder::MANIFEST;
+use crate::support::intern::fake::LocalWords;
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_replay::Capture;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::interface::LookupServicePort;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup};
+use ryo_symbols::lookup::types::{DictionaryView, FrozenDictionary, TextBytes, TextId, TextLookup};
+use std::path::Path;
 /// Compare reserved slots and first occurrence guarantees through the public port.
 /// Check every captured ID and the read-only hits against the real public ports.
 #[test]
 fn django_spellings_retain_recorded_ids() {
-    use crate::support::intern::builder::{MANIFEST, restore};
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
 
-    let capture = ryo_replay::Capture::load(std::path::Path::new(MANIFEST))
-        .expect("valid captured Django spellings");
-    let mut input = restore(&capture).expect("recorded starting dictionary");
+    let capture = Capture::load(Path::new(MANIFEST)).expect("valid captured Django spellings");
+    let mut input = builder::restore(&capture).expect("recorded starting dictionary");
     for (index, call) in input.calls.iter().enumerate() {
         let spelling = call.spelling.as_ref().into();
         if input.hits.contains(&index) {
@@ -29,12 +34,10 @@ fn django_spellings_retain_recorded_ids() {
 /// Fork the real starting dictionary and derive pre-insert misses from the reference IDs.
 #[test]
 fn django_workers_preserve_snapshot_hits_and_misses() {
-    use crate::support::intern::builder::{MANIFEST, restore};
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
 
-    let capture =
-        ryo_replay::Capture::load(std::path::Path::new(MANIFEST)).expect("pinned Django fixture");
-    let input = restore(&capture).expect("captured starting dictionary");
+    let capture = Capture::load(Path::new(MANIFEST)).expect("pinned Django fixture");
+    let input = builder::restore(&capture).expect("captured starting dictionary");
     let seed = symbols.share(&input.words);
     let mut left = symbols.seeded(&seed);
     let mut right = symbols.layer(&seed);
@@ -94,12 +97,12 @@ fn django_workers_preserve_snapshot_hits_and_misses() {
 fn shared_spelling_bytes_survive_independent_workers() {
     fn address<'a>(
         symbols: &impl LookupServicePort,
-        words: impl Into<ryo_symbols::lookup::types::DictionaryView<'a>>,
+        words: impl Into<DictionaryView<'a>>,
         id: TextId,
     ) -> *const u8 {
         <&[u8]>::from(symbols.text(words, id)).as_ptr()
     }
-    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = ryo_symbols::factory::new(Off);
 
     let common = TextBytes::from(b"common".as_slice());
     let reserved = TextBytes::from(b"reserved".as_slice());
@@ -164,7 +167,7 @@ fn shared_spelling_bytes_survive_independent_workers() {
 
 /// Compare each mutation against a linear slot list, then stop on the first stream error.
 fn exercise(service: &impl InternServicePort) {
-    let mut model = crate::support::intern::fake::LocalWords::default();
+    let mut model = LocalWords::default();
     let mut words = service.layer(&FrozenDictionary::default());
     let value = TextBytes::from(&b"entry"[..]);
     for ordinary in [false, true, false, true] {
@@ -189,8 +192,8 @@ fn exercise(service: &impl InternServicePort) {
 
 #[test]
 fn generic_dictionary_contract() {
-    exercise(&ryo_symbols::factory::new(instrumentation::Off));
-    let recorder = instrumentation::recording::Recorder::default();
+    exercise(&ryo_symbols::factory::new(Off));
+    let recorder = Recorder::default();
     exercise(&ryo_symbols::factory::new(recorder.clone()));
     let record = recorder.snapshot().expect("all operations finished");
     let points = &record.threads[&std::thread::current().id()].points;

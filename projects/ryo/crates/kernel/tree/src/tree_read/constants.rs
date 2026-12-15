@@ -1,4 +1,5 @@
 //! Wire codes shared with parsers and table queries.
+use super::types::DiagnosticCode;
 /// Stable identifier for `tree.read.offset_index`.
 pub(super) const OFFSET_INDEX: &[u8; 22] = b"tree.read.offset_index";
 /// Stable identifier for `tree.numbering.postings`.
@@ -8,7 +9,6 @@ pub(super) const PRESENT: &[u8; 18] = b"tree.write.present";
 /// Stable identifier for `tree.text.property`.
 pub(super) const PROPERTY: &[u8; 18] = b"tree.text.property";
 
-use super::types::DiagnosticCode;
 /// Stable fallback diagnostic code used by the plain parser reporting operation.
 pub(super) const UNSPECIFIED: DiagnosticCode = DiagnosticCode("unspecified");
 /// Soft element capacity retained in per-element `FileTree` columns between files.
