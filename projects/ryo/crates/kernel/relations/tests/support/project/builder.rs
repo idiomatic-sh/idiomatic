@@ -1,19 +1,18 @@
 //! A fixed-width dependency and a file-scoped partial from the typed project fixture.
-use instrumentation::Off;
+use instrumentation::Instruments;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::{Relation, SourceDependency, SourceDependencyRow};
 use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::form::interface::{
-    EncodedRows, FormServicePort as _, FormSessionsServicePort as _, TypedBatch,
-};
+use ryo_relations::form::interface::{EncodedRows, FormServicePort as _, TypedBatch};
 use ryo_relations::row_writer::interface::{RowWriter, RowWriterServicePort as _, Rows};
 use ryo_relations::row_writer::types::{Missing, ReportScope, ReportText};
 use ryo_table::table::types::{ByteSpan, CellWord};
-use std::hint::black_box;
+use std::hint;
 
 /// The exact source, target, span and spelling from the project fixture.
 fn dependency() -> SourceDependencyRow {
-    black_box(SourceDependencyRow {
+    hint::black_box(SourceDependencyRow {
         source: 12_u32.into(),
         target: 91_u32.into(),
         span: ByteSpan {
@@ -25,12 +24,12 @@ fn dependency() -> SourceDependencyRow {
 }
 
 /// The external wire format stores the start offset in the high half.
-pub(crate) fn encode_dependency() {
-    let words = ryo_relations::factory::new(Off)
+pub(crate) fn encode_dependency(kit: impl Instruments) {
+    let words = ryo_relations::factory::new(kit)
         .cells()
         .encode_row::<SourceDependency>(dependency());
     assert_eq!(
-        black_box(words).map(u64::from),
+        hint::black_box(words).map(u64::from),
         [12, 91, 429_496_729_721, 999],
         "dependency fields must retain wire order and span halves"
     );
@@ -53,8 +52,8 @@ impl TypedBatch for Batch {
     }
 }
 
-#[derive(Debug, PartialEq)]
 /// Most recent event received by the fixed-size sink.
+#[derive(Debug, PartialEq)]
 enum Progress {
     /// Nothing delivered yet.
     Empty,
@@ -113,20 +112,20 @@ impl EncodedRows for Progress {
 }
 
 /// A second drain must be empty and must never repeat the partial.
-pub(crate) fn project_dependency() {
-    let worker = ryo_relations::factory::new(Off);
+pub(crate) fn project_dependency(kit: impl Instruments) {
+    let worker = ryo_relations::factory::new(kit);
     let mut batch = Batch(Some(dependency()));
     let mut sink = Progress::Empty;
     let form = worker.form();
     form.project_rows(&mut batch, &mut sink);
     assert_eq!(
-        black_box(&sink),
+        hint::black_box(&sink),
         &Progress::Report,
         "the first drain must emit the report"
     );
     form.project_rows(&mut batch, &mut sink);
     assert_eq!(
-        black_box(sink),
+        hint::black_box(sink),
         Progress::Report,
         "the second drain must leave the report untouched"
     );
@@ -156,16 +155,16 @@ impl Rows<SourceDependencyRow> for Reports {
 }
 
 /// Report delivery must preserve file scope and avoid emitting a row.
-pub(crate) fn deliver_partial() {
+pub(crate) fn deliver_partial(kit: impl Instruments) {
     let mut sink = Reports(Progress::Empty);
-    ryo_relations::factory::new(Off).row_writer().deliver(
+    ryo_relations::factory::new(kit).row_writer().deliver(
         &mut sink,
-        black_box(ReportScope::File(12_u32.into())),
+        hint::black_box(ReportScope::File(12_u32.into())),
         "truncated".into(),
         Missing::Any,
     );
     assert_eq!(
-        black_box(sink.0),
+        hint::black_box(sink.0),
         Progress::Report,
         "the destination must receive the report"
     );
