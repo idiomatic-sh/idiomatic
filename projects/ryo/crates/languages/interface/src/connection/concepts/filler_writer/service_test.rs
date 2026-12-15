@@ -14,6 +14,7 @@ use ryo_relations::{
     terms::types::{AbsenceCause, Symbol},
 };
 use ryo_table::{
+    pack_tables::interface::PackTablesServicePort as _,
     stored_read::interface::StoredReadServicePort as _,
     table::{
         schema::{ColumnNumber, Shape},
@@ -199,6 +200,11 @@ fn filler_writer_preserves_columns_and_partials() {
         Err(error) => panic!("filled table should validate: {error:?}"),
     };
     let table = store.bound(&validated);
+    let packed = store.packed(&table);
+    assert_eq!(
+        packed.cell(RowNumber::from(1_u32), ColumnNumber::from(1_u32)),
+        CellWord::from(200_u64)
+    );
     let reader = store.read(&table);
     assert_eq!(
         usize::from(reader.rows()),
