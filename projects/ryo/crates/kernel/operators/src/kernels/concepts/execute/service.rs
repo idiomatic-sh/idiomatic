@@ -13,10 +13,10 @@ use crate::kernels::concepts::render_syntax_kernel::interface::RenderSyntaxKerne
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::concepts::traversal::schema::SubtreeTables;
 use crate::kernels::concepts::unary::interface::UnaryServicePort as _;
-use crate::kernels::concepts::unary::service as unary;
-use crate::kernels::concepts::unary::service::UnaryWriterMode;
 use crate::kernels::concepts::unary::types::{UnaryContext, UnaryScratch};
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort as _;
+use crate::operands::types::FileDomain;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -31,12 +31,84 @@ use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::service as execution;
 use crate::run::types::NativeExtent;
+use crate::run::types::RunPhase;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::types::RowCount;
 use ryo_table::table::types::RowHit;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+
+/// Writer allocation mode for a single-input unary operator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnaryWriterMode {
+    /// Fills all output columns directly, without retaining the original source order.
+    Reordered,
+    /// Copies source prefix columns and appends computed column vectors directly to an eager store writer.
+    EagerColumnar,
+    /// Emits rows or gathered batches through a lazily opened writer that skips allocation on zero output rows.
+    LazyRows,
+}
+
+/// Choose whether `operation` writes columnar buffers directly to an eager store writer or lazily by rows.
+const fn writer_mode(operation: &Call) -> UnaryWriterMode {
+    match operation {
+        Call::Order(_) => UnaryWriterMode::Reordered,
+        Call::Extend(_) | Call::Replace(_) | Call::SpanBetween(_) | Call::SpanBounds(_) => {
+            UnaryWriterMode::EagerColumnar
+        }
+        Call::Antijoin(_)
+        | Call::AsOf(_)
+        | Call::Axis(_)
+        | Call::Base(_)
+        | Call::Capture(_)
+        | Call::Closure(_)
+        | Call::Cycles(_)
+        | Call::Difference(_)
+        | Call::FitsRendered(_)
+        | Call::Follow(_)
+        | Call::GroupCount(_)
+        | Call::GroupDigest(_)
+        | Call::GroupMax(_)
+        | Call::GroupMin(_)
+        | Call::GroupOrdinal(_)
+        | Call::Intersection(_)
+        | Call::OrderedDfs(_)
+        | Call::OrderedMatch(_)
+        | Call::Prefixes(_)
+        | Call::Project(_)
+        | Call::Rank(_)
+        | Call::RenderSyntax(_)
+        | Call::Rows(_)
+        | Call::Select(_)
+        | Call::SourceMatches(_)
+        | Call::SubtreeClass(_)
+        | Call::Union(_)
+        | Call::Words(_)
+        | Call::Worklist(_) => UnaryWriterMode::LazyRows,
+    }
+}
+
+/// Initial row capacity hint for a lazily opened unary writer.
+fn lazy_room(operation: &Call, source_rows: RowCount) -> RowCount {
+    if matches!(
+        operation,
+        Call::GroupCount(_)
+            | Call::GroupDigest(_)
+            | Call::GroupMin(_)
+            | Call::GroupMax(_)
+            | Call::Project(_)
+            | Call::Capture(_)
+            | Call::SourceMatches(_)
+            | Call::Words(_)
+            | Call::Prefixes(_)
+    ) {
+        0.into()
+    } else {
+        source_rows
+    }
+}
 
 /// Count populated extra readers in the stack array.
 fn extra_count<R>(extras: &[Option<R>; 3]) -> SourceOrdinal {
@@ -215,7 +287,10 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
             return Err(OperatorFault::MissingInput);
         };
         let result = {
-            let mut out = unary::open(run.buffers, run.node, &node.call, source)?;
+            let mut out =
+                run.buffers
+                    .store
+                    .writer(&mut run.buffers.scratch, run.node, source.rows())?;
             worker
                 .unary(source, run.resources, &mut out)
                 .render_syntax(args, shape)?;
@@ -271,10 +346,33 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                 let Some(shape) = node.source_shapes.first() else {
                     return Err(OperatorFault::MissingInput);
                 };
-                let file_domain = unary::effective_file_domain(run);
                 let phase = run.inputs.phase();
-                if unary::writer_mode(&node.call) == UnaryWriterMode::EagerColumnar {
-                    let mut out = unary::open(run.buffers, run.node, &node.call, source)?;
+                let file_domain = if matches!(phase, RunPhase::File(_))
+                    && crate::run::concepts::evaluate::service::bound_node(run.program, run.node)
+                        .is_ok_and(|bound| bound.profile.file_domain == FileDomain::SingleFileClean)
+                {
+                    FileDomain::SingleFileClean
+                } else {
+                    FileDomain::General
+                };
+                let state = &mut run.buffers.scratch;
+                let mode = writer_mode(&node.call);
+                if mode != UnaryWriterMode::LazyRows {
+                    let mut out = if mode == UnaryWriterMode::EagerColumnar {
+                        let prepared = state
+                            .prepared
+                            .get(&run.node)
+                            .and_then(|slot| state.prepared_shapes.get(slot.0))
+                            .ok_or(OperatorFault::NotRun)?;
+                        let mut writer =
+                            run.buffers
+                                .store
+                                .write_prefix(prepared, source.width(), source.rows());
+                        RowWriteServicePort::append(&mut writer, source);
+                        writer
+                    } else {
+                        run.buffers.store.writer(state, run.node, source.rows())?
+                    };
                     worker
                         .unary(source, run.resources, &mut out)
                         .execute_eager_unary(&node.call, step, shape)?;
@@ -283,7 +381,6 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                     return Ok(());
                 }
                 let result = {
-                    let state = &mut run.buffers.scratch;
                     let &slot = state.prepared.get(&run.node).ok_or(OperatorFault::NotRun)?;
                     let Some(prepared) = state.prepared_shapes.get(slot.0) else {
                         return Err(OperatorFault::NotRun);
@@ -291,7 +388,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                     let mut out = run
                         .buffers
                         .store
-                        .lazy_writer_from(prepared, unary::lazy_room(&node.call, source.rows()));
+                        .lazy_writer_from(prepared, lazy_room(&node.call, source.rows()));
                     let ctx = UnaryContext {
                         shape,
                         phase,

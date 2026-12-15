@@ -24,153 +24,17 @@ use crate::kernels::concepts::span_between_kernel::interface::SpanBetweenKernelS
 use crate::kernels::concepts::span_bounds_kernel::interface::SpanBoundsKernelServicePort as _;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::kernels::concepts::words_kernel::interface::WordsKernelServicePort as _;
-use crate::kernels::types::Evaluation;
-use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
-use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
-use crate::run::types::{FileBuffers, RunPhase};
-use crate::steps::types::PlanNodeId;
+use crate::run::types::RunPhase;
 use instrumentation::Instruments;
 use regex::bytes::Regex;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellWord, RowCount};
-use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table::types::CellWord;
 use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-
-/// Writer allocation mode for a single-input unary operator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum UnaryWriterMode {
-    /// Copies source prefix columns and appends computed column vectors directly to an eager store writer.
-    EagerColumnar,
-    /// Emits rows or gathered batches through a lazily opened writer that skips allocation on zero output rows.
-    LazyRows,
-}
-
-/// Choose whether `operation` writes columnar buffers directly to an eager store writer or lazily by rows.
-pub(crate) const fn writer_mode(operation: &Call) -> UnaryWriterMode {
-    match operation {
-        Call::Extend(_)
-        | Call::Order(_)
-        | Call::Replace(_)
-        | Call::SpanBetween(_)
-        | Call::SpanBounds(_) => UnaryWriterMode::EagerColumnar,
-        Call::Antijoin(_)
-        | Call::AsOf(_)
-        | Call::Axis(_)
-        | Call::Base(_)
-        | Call::Capture(_)
-        | Call::Closure(_)
-        | Call::Cycles(_)
-        | Call::Difference(_)
-        | Call::FitsRendered(_)
-        | Call::Follow(_)
-        | Call::GroupCount(_)
-        | Call::GroupDigest(_)
-        | Call::GroupMax(_)
-        | Call::GroupMin(_)
-        | Call::GroupOrdinal(_)
-        | Call::Intersection(_)
-        | Call::OrderedDfs(_)
-        | Call::OrderedMatch(_)
-        | Call::Prefixes(_)
-        | Call::Project(_)
-        | Call::Rank(_)
-        | Call::RenderSyntax(_)
-        | Call::Rows(_)
-        | Call::Select(_)
-        | Call::SourceMatches(_)
-        | Call::SubtreeClass(_)
-        | Call::Union(_)
-        | Call::Words(_)
-        | Call::Worklist(_) => UnaryWriterMode::LazyRows,
-    }
-}
-
-/// Initial row capacity hint for a lazily opened unary writer.
-pub(crate) fn lazy_room(operation: &Call, source_rows: RowCount) -> RowCount {
-    if matches!(
-        operation,
-        Call::GroupCount(_)
-            | Call::GroupDigest(_)
-            | Call::GroupMin(_)
-            | Call::GroupMax(_)
-            | Call::Project(_)
-            | Call::Capture(_)
-            | Call::SourceMatches(_)
-            | Call::Words(_)
-            | Call::Prefixes(_)
-    ) {
-        0.into()
-    } else {
-        source_rows
-    }
-}
-
-/// Reserve only the columns actually filled through the row writer.
-pub(crate) fn open<S>(
-    buffers: &mut FileBuffers<S>,
-    node: PlanNodeId,
-    operation: &Call,
-    source: &impl TableColumnsServicePort,
-) -> Result<S::Writer, OperatorFault>
-where
-    S: Tables,
-{
-    let state = &mut buffers.scratch;
-    if matches!(
-        operation,
-        Call::Extend(_) | Call::Replace(_) | Call::SpanBetween(_) | Call::SpanBounds(_)
-    ) {
-        let &slot = state.prepared.get(&node).ok_or(OperatorFault::NotRun)?;
-        let Some(prepared) = state.prepared_shapes.get(slot.0) else {
-            return Err(OperatorFault::NotRun);
-        };
-        let mut out = buffers
-            .store
-            .write_prefix(prepared, source.width(), source.rows());
-        RowWriteServicePort::append(&mut out, source);
-        return Ok(out);
-    }
-    let room = if matches!(
-        operation,
-        Call::GroupCount(_)
-            | Call::GroupDigest(_)
-            | Call::GroupMin(_)
-            | Call::GroupMax(_)
-            | Call::Project(_)
-            | Call::Capture(_)
-            | Call::SourceMatches(_)
-            | Call::Words(_)
-            | Call::Prefixes(_)
-    ) {
-        0.into()
-    } else {
-        source.rows()
-    };
-    buffers.store.writer(&mut buffers.scratch, node, room)
-}
-
-/// Report the effective file-domain guarantee for `run` in its active phase.
-pub(crate) fn effective_file_domain<D, S, P, R>(run: &Evaluation<'_, D, S, P, R>) -> FileDomain
-where
-    S: Tables,
-    P: PlanInputsServicePort<S>,
-{
-    if matches!(run.inputs.phase(), RunPhase::File(_))
-        && crate::run::concepts::evaluate::service::bound_node(run.program, run.node)
-            .is_ok_and(|bound| bound.profile.file_domain == FileDomain::SingleFileClean)
-    {
-        FileDomain::SingleFileClean
-    } else {
-        FileDomain::General
-    }
-}
 
 /// A cross-file digest uses the original all-ones file identity.
 fn digest_file(phase: &RunPhase<'_>) -> CellWord {
