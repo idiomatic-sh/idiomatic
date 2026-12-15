@@ -1,7 +1,9 @@
 //! The syntax port, implemented with `cssparser`, Servo's CSS Syntax Level 3 parser.
 
 use super::constants::{CHARSET, CUSTOM_PROPERTY};
-use super::types::{Body, ByteIndex, Contents, SheetWriter, TargetScratch, WriterBuffers};
+use super::types::{
+    Body, ByteIndex, Contents, FileOutput, SheetWriter, TargetScratch, WriterBuffers,
+};
 use super::walk::{HeldBuffers, Numbered};
 use super::writer::service::Writer;
 use super::writer::{Out, body_of, contents, place};
@@ -18,9 +20,9 @@ use cssparser::{
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{FileTreeWriter, NameText, Offset, SyntaxAcceptance, TreeWrite as _};
 
-/// The `cssparser` syntax adapter.
+/// The worker owns its dependencies. A file reader borrows them and binds its output.
 #[derive(Debug)]
-pub(super) struct SyntaxCssparserAdapter<I, T, V, W> {
+pub(super) struct SyntaxCssparserAdapter<I, T, V, W, O = ()> {
     /// The worker's measuring kit.
     instruments: I,
     /// Source prefix reader.
@@ -29,6 +31,8 @@ pub(super) struct SyntaxCssparserAdapter<I, T, V, W> {
     targets: W,
     /// Records decoded text in the walked file.
     view: V,
+    /// The file writer and scratch while reading, or unit between files.
+    output: O,
 }
 
 impl<I, T, V, W> SyntaxCssparserAdapter<I, T, V, W> {
@@ -39,6 +43,7 @@ impl<I, T, V, W> SyntaxCssparserAdapter<I, T, V, W> {
             trees,
             targets,
             view,
+            output: (),
         }
     }
 }
@@ -159,17 +164,8 @@ impl<
 > SyntaxOutboundPort<I> for SyntaxCssparserAdapter<I, T, V, W>
 {
     type Scratch = ParserScratch;
-    type Reader<'a, 'tree: 'a> = SyntaxCssparserReader<'a, 'tree, I, T, V, W>;
-}
-
-/// Binds the parser to the worker's buffers and this file's writer.
-pub(super) struct SyntaxCssparserReader<'a, 'tree, I, T, V, W> {
-    /// Dependencies selected for this worker.
-    parser: &'a SyntaxCssparserAdapter<I, T, V, W>,
-    /// Destination for this file's syntax.
-    builder: &'a mut FileTreeWriter<'tree, I>,
-    /// Workspace reused across reads.
-    scratch: &'a mut ParserScratch,
+    type Reader<'a, 'tree: 'a> =
+        SyntaxCssparserAdapter<&'a I, &'a T, &'a V, &'a W, FileOutput<'a, 'tree, I>>;
 }
 
 impl<'a, 'tree, I, T, V, W>
@@ -177,7 +173,7 @@ impl<'a, 'tree, I, T, V, W>
         &'a SyntaxCssparserAdapter<I, T, V, W>,
         &'a mut FileTreeWriter<'tree, I>,
         &'a mut ParserScratch,
-    )> for SyntaxCssparserReader<'a, 'tree, I, T, V, W>
+    )> for SyntaxCssparserAdapter<&'a I, &'a T, &'a V, &'a W, FileOutput<'a, 'tree, I>>
 {
     fn from(
         (parser, builder, scratch): (
@@ -187,9 +183,11 @@ impl<'a, 'tree, I, T, V, W>
         ),
     ) -> Self {
         Self {
-            parser,
-            builder,
-            scratch,
+            instruments: &parser.instruments,
+            trees: &parser.trees,
+            targets: &parser.targets,
+            view: &parser.view,
+            output: FileOutput { builder, scratch },
         }
     }
 }
@@ -199,18 +197,17 @@ impl<
     T: ryo_language::Trees + Send + Sync,
     V: FileViewServicePort<I>,
     W: WalkedTargetsServicePort<I>,
-> SyntaxReadServicePort for SyntaxCssparserReader<'_, '_, I, T, V, W>
+> SyntaxReadServicePort for SyntaxCssparserAdapter<&I, &T, &V, &W, FileOutput<'_, '_, I>>
 {
     fn read(
         &mut self,
         request: &ryo_language::WalkRequest<'_>,
     ) -> Result<(), ryo_language::WalkError> {
-        let scratch = &mut *self.scratch;
+        let scratch = &mut *self.output.scratch;
         scratch.decodings.places.clear();
         scratch.decodings.text.0.clear();
-        let builder = &mut *self.builder;
+        let builder = &mut *self.output.builder;
         let mark = self
-            .parser
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
@@ -239,15 +236,15 @@ impl<
             },
         };
         let sheet = SheetWriter {
-            instruments: &self.parser.instruments,
-            trees: &self.parser.trees,
-            targets: &self.parser.targets,
+            instruments: self.instruments,
+            trees: self.trees,
+            targets: self.targets,
             out: Numbered::new(
                 builder,
                 request.source,
                 &mut scratch.decodings,
                 held,
-                &self.parser.view,
+                self.view,
             ),
         };
         let out = sheet.sheet_into(request.source, request.path, writer_buffers);
@@ -257,7 +254,7 @@ impl<
         } else {
             SyntaxAcceptance::Rejected
         });
-        self.parser.instruments.leave(mark, &[]);
+        self.instruments.leave(mark, &[]);
         Ok(())
     }
 }
