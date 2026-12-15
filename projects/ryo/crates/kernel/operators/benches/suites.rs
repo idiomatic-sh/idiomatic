@@ -6,5 +6,6 @@ pub(crate) mod operator_catalog;
 pub(crate) mod prefix;
 pub(crate) mod prepare;
 pub(crate) mod run;
+pub(crate) mod snapshot;
 pub(crate) mod stops;
 pub(crate) mod worker;

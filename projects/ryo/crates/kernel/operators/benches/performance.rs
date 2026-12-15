@@ -25,7 +25,7 @@ use suites::kernels::{
     SelectReplay, SelectionScan,
 };
 use suites::operator_catalog::CatalogReplay;
-use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget, SnapshotReplay};
+use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget};
 use suites::prepare::{
     BindingReplay, Candidates, CaptureLogicalReplay, DemandReplay, Expressions, Graph,
     Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay, StopMetadata,
@@ -33,6 +33,7 @@ use suites::prepare::{
 use suites::run::{
     BoundItemReplay, KindReplay, PartitionReplay, PlacesReplay, UnionReplay, WorkerWriteReplay,
 };
+use suites::snapshot::SnapshotReplay;
 use suites::stops::StopsReplay;
 use suites::worker::WorkerReplay;
 use suites::{compare, kernels, operator_catalog, prepare, run, stops};

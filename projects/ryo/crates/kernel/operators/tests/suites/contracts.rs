@@ -7,5 +7,7 @@ mod prefix;
 mod prepare;
 #[path = "run/contracts_suite.rs"]
 mod run;
+#[path = "snapshot/contracts_suite.rs"]
+mod snapshot;
 #[path = "worker/contracts_suite.rs"]
 mod worker;

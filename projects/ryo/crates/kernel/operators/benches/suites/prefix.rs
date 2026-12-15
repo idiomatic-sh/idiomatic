@@ -1,4 +1,4 @@
-//! Measured syntax prefix planning, execution and restoration.
+//! Measured syntax prefix planning and execution.
 use super::operator_catalog;
 use super::operator_catalog::{PrefixInput, SyntaxQuery};
 use crate::builder::{Context, Inputs, Work};
@@ -16,7 +16,6 @@ use ryo_operators::{
     prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
     prepare::types::StepScope, prepare::types::TreeForm, prepare::types::TreeInput,
     run::types::NativeExtent, run::types::NodeTable, run::types::PrefixPassInput,
-    snapshot::interface::SnapshotServicePort, snapshot::types::PreparedRestoreFault,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
@@ -336,61 +335,5 @@ impl<
         Self::Prepared: 'a,
     {
         fixtures::verify(expected, actual, checks);
-    }
-}
-
-/// Extract a compiled graph, reconstruct it and check the restored graph's actual rows.
-pub(crate) struct SnapshotReplay<T>(PhantomData<T>);
-impl<
-    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
-    S: SnapshotServicePort + 'static,
-    F: FnOnce(ComponentKit) -> S,
-    K: KernelPrepareServicePort + 'static,
-    G: LogicalProgramServicePort + 'static,
-    D: RunServicePort<Store> + 'static,
-    Tree: TreeReadServicePort,
-    Words: InternServicePort,
-    T: PrefixTarget,
-> ReplayCase<RecordingKit, ((RecordingKit, Words, (Tree, Bind)), F)> for SnapshotReplay<T>
-{
-    const OPERATION: OperationId = T::OPERATION;
-    type Prepared = (Work<Tree, Words, D>, S);
-    type Expected = Oracle;
-    type Output<'a> = Result<Result<NodeTable<TestTable>, OperatorFault>, PreparedRestoreFault>;
-    fn prepare(
-        capture: &Capture,
-        kit: ((RecordingKit, Words, (Tree, Bind)), F),
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let ((kit, dictionaries, (file, bind)), snapshots) = kit;
-        let (input, expected) = prefix_fixture(
-            capture,
-            <Self as ReplayCase<RecordingKit, ((RecordingKit, Words, (Tree, Bind)), F)>>::OPERATION,
-        )?;
-        let mut file = file;
-        input.populate(&mut file);
-        let observer = kit.at_point(T::POINT);
-        let services = bind(observer.clone(), &file, dictionaries.clone());
-        let file_tree = (file, services);
-        let work = compile_prefix(file_tree, dictionaries.clone(), &input, observer.clone())
-            .map_err(fixtures::err)?;
-        Ok(Preparation {
-            prepared: (work, snapshots(observer)),
-            expected,
-        })
-    }
-    fn run((work, snapshots): &mut Self::Prepared) -> Self::Output<'_> {
-        let snapshot = snapshots.snapshot_prepared(&work.plan);
-        work.plan = snapshots.restore_prepared(snapshot)?;
-        activate_prefix(work);
-        Ok(builder::execute(work))
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        match actual {
-            Ok(rows) => fixtures::verify(expected, rows, checks),
-            Err(fault) => checks.check("restore", Err(fixtures::err(format!("{fault:?}")))),
-        }
     }
 }
