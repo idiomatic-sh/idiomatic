@@ -139,7 +139,8 @@ pub(super) fn verify_kind_index(
                 .keys()
                 .copied()
                 .all(|kind| actual.presence_of(kind.into()) == Presence::Present)
-            && actual.intersects(&mask) == overlap,
+            && actual.intersects(&mask) == overlap
+            && actual.lookup().intersects(actual.as_ref(), &mask) == overlap,
     );
     check(
         checks,
@@ -156,3 +157,5 @@ pub(super) fn verify_kind_index(
 }
 
 use ryo_tree::{tree_read::interface::TreeReadServicePort, trees::interface::TreesServicePort};
+
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;

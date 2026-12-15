@@ -1,7 +1,7 @@
 //! Indexed and textual access to a published syntax file.
 use super::interface::TreeLookupServicePort;
 use crate::tree_read::types::{
-    ElementForm, FileColumns, KindBits, Presence, PropertyId, PropertyText, TokenText,
+    ElementForm, FileColumns, KindBits, KindsPresent, Presence, PropertyId, PropertyText, TokenText,
 };
 use crate::{
     numbering::interface::NumberingServicePort,
@@ -107,6 +107,9 @@ where
     }
     fn presence_of(&self, columns: &FileColumns, kind: KindBits) -> Presence {
         self.numbering.presence_of(&columns.present, kind)
+    }
+    fn intersects(&self, columns: &FileColumns, clause: &KindsPresent) -> Presence {
+        self.numbering.intersects(&columns.present, clause)
     }
     fn form_of(&self, columns: &FileColumns, at: Position) -> ElementForm {
         let segment = columns.segments.partition_point(|seg| seg.end <= at);

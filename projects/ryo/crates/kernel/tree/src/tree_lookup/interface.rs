@@ -1,6 +1,6 @@
 //! Indexed and textual access to a published syntax file.
 use crate::tree_read::types::{
-    ElementForm, FileColumns, KindBits, Presence, PropertyId, PropertyText, TokenText,
+    ElementForm, FileColumns, KindBits, KindsPresent, Presence, PropertyId, PropertyText, TokenText,
 };
 use ryo_table::table::types::{Offset, Position};
 /// Operations on passive file data, bound to the worker’s indexes and measurement kit.
@@ -9,6 +9,8 @@ pub trait TreeLookupServicePort: Clone + Send + Sync + 'static {
     fn kinds<'a>(&self, columns: &'a FileColumns) -> impl Iterator<Item = KindBits> + 'a;
     /// Test whether this grammar kind occurs.
     fn presence_of(&self, columns: &FileColumns, kind: KindBits) -> Presence;
+    /// Test whether a file contains any grammar kind requested by the clause.
+    fn intersects(&self, columns: &FileColumns, clause: &KindsPresent) -> Presence;
     /// Resolve the node or token range containing this element.
     fn form_of(&self, columns: &FileColumns, at: Position) -> ElementForm;
     /// Append the embedded roots belonging to this host.
