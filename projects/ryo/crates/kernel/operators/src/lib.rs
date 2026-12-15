@@ -34,6 +34,8 @@ pub mod operator_catalog;
 pub mod plan_inputs;
 /// Resolve the logical graph and its demands.
 pub mod prepare;
+/// Bind a file provider to the active worker’s restricted writer.
+pub mod relation_fill;
 /// Syntax rendering requests and outcomes.
 pub mod render_rows;
 /// Evaluate the graph on a worker.

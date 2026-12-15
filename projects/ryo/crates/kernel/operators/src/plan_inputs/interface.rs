@@ -1,12 +1,9 @@
 //! Sources of facts for evaluating one plan.
-use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::types::{
-    BoundObservationPlace, Demand, FrontierPlace, HostedNumber, InputNumber,
-};
-use crate::run::types::{
-    FactRows, FieldWords, FileBuffers, HeldRows, NativeExtent, RunPhase, TextCarriage,
-};
+use crate::prepare::types::{BoundObservationPlace, FrontierPlace, HostedNumber, InputNumber};
+use crate::relation_fill::interface::RelationFillServicePort;
+use crate::run::types::{FactRows, FieldWords, HeldRows, NativeExtent, RunPhase, TextCarriage};
 use crate::steps::types::RelationInput;
+use crate::worker_write::interface::WorkerWriteServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::CellWord;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
@@ -19,17 +16,11 @@ pub trait PlanInputsServicePort<S: WorkerTablesServicePort> {
     type TreeReader: TreeLookupServicePort;
     /// Borrow the relation rows or return their original failure.
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table>;
-    /// Fill the given relation on its first demanded read.
-    ///
-    /// # Errors
-    /// Returns the provider fault if it cannot populate the demanded rows.
-    fn fill(
-        &mut self,
-        relation: RelationInput,
-        demand: &Demand,
-        buffers: &mut FileBuffers<S>,
-        symbols: &mut Dictionary,
-    ) -> Result<(), OperatorFault>;
+    /// Select a scoped fill implementation. Only the supplied writer can change table storage.
+    type Fill<'a, W>: RelationFillServicePort + From<(&'a mut Self, W, &'a mut Dictionary)> + 'a
+    where
+        Self: 'a,
+        W: WorkerWriteServicePort<Store = S> + 'a;
     /// Read the rows handed off for this frontier.
     fn frontier(&self, place: FrontierPlace) -> HeldRows<S::Table>;
     /// Read rows from a declared host input.

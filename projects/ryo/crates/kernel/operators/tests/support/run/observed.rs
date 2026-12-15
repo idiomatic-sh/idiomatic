@@ -7,17 +7,18 @@ use crate::prepare::types::Demand;
 use crate::prepare::types::FrontierPlace;
 use crate::prepare::types::HostedNumber;
 use crate::prepare::types::InputNumber;
+use crate::relation_fill::interface::RelationFillServicePort;
 use crate::run::types::FactRows;
 use crate::run::types::FieldWords;
-use crate::run::types::FileBuffers;
 use crate::run::types::HeldRows;
 use crate::run::types::NativeExtent;
 use crate::run::types::RunPhase;
 use crate::run::types::TextCarriage;
 use crate::steps::types::RelationInput;
 use crate::test_tables::{Store, TestTable};
+use crate::test_worker::FixtureFill;
 use crate::test_worker::Inputs;
-use ryo_symbols::intern::types::Dictionary;
+use crate::worker_write::interface::WorkerWriteServicePort;
 use ryo_table::table::types::CellWord;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::FileColumns;
@@ -36,7 +37,19 @@ pub(crate) struct Observed<'a, Tree> {
     pub external: Cell<usize>,
 }
 
+impl<Tree: TreeReadServicePort> RelationFillServicePort for FixtureFill<'_, Observed<'_, Tree>> {
+    fn fill(self, relation: RelationInput, demand: &Demand) -> Result<(), OperatorFault> {
+        self.0.fills.push(relation.into());
+        FixtureFill(self.0.input).fill(relation, demand)
+    }
+}
 impl<Tree: TreeReadServicePort> PlanInputsServicePort<Store> for Observed<'_, Tree> {
+    type Fill<'fill, W>
+        = FixtureFill<'fill, Self>
+    where
+        Self: 'fill,
+        W: WorkerWriteServicePort<Store = Store> + 'fill;
+
     type TreeReader = Tree::Lookup;
     fn facts(&self, relation: RelationInput) -> FactRows<TestTable> {
         self.reads.borrow_mut().push(relation.into());
@@ -44,16 +57,6 @@ impl<Tree: TreeReadServicePort> PlanInputsServicePort<Store> for Observed<'_, Tr
             Supply::Refuse(id) if id == relation => FactRows::Refused(OperatorFault::NotRun),
             Supply::All | Supply::Refuse(_) => self.input.facts(relation),
         }
-    }
-    fn fill(
-        &mut self,
-        relation: RelationInput,
-        demand: &Demand,
-        buffers: &mut FileBuffers<Store>,
-        symbols: &mut Dictionary,
-    ) -> Result<(), OperatorFault> {
-        self.fills.push(relation.into());
-        self.input.fill(relation, demand, buffers, symbols)
     }
     fn frontier(&self, place: FrontierPlace) -> HeldRows<TestTable> {
         self.external.set(self.external.get() + 1);

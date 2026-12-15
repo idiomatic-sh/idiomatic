@@ -36,13 +36,13 @@ use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::prepare::types::PlanInputList;
 use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::prepare::types::StepScope;
+use ryo_operators::relation_fill::interface::RelationFillServicePort;
 use ryo_operators::render_rows::interface::RenderRowsServicePort;
 use ryo_operators::render_rows::types::RenderOutcome;
 use ryo_operators::render_rows::types::RenderRequest;
 use ryo_operators::run::types::AdmittedSubjects;
 use ryo_operators::run::types::FactRows;
 use ryo_operators::run::types::FieldWords;
-use ryo_operators::run::types::FileBuffers;
 use ryo_operators::run::types::HeldRows;
 use ryo_operators::run::types::NativeExtent;
 use ryo_operators::run::types::NodeTable;
@@ -51,6 +51,7 @@ use ryo_operators::run::types::TextCarriage;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::RelationInput;
 use ryo_operators::worker::interface::WorkerServicePort;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::terms::collections::vocabularies;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -145,9 +146,40 @@ impl<Tree> From<Inputs<Tree>> for Inputs<Tree, true> {
         }
     }
 }
+/// Test providers supply prebuilt tables and need no mutable worker state.
+pub(crate) struct FixtureFill<'a, T>(pub(crate) &'a mut T);
+
+impl<'a, T, W> From<(&'a mut T, W, &'a mut Dictionary)> for FixtureFill<'a, T> {
+    fn from((input, _, _): (&'a mut T, W, &'a mut Dictionary)) -> Self {
+        Self(input)
+    }
+}
+
+impl<Tree: TreeReadServicePort, const COUNTED: bool> RelationFillServicePort
+    for FixtureFill<'_, Inputs<Tree, COUNTED>>
+{
+    fn fill(self, relation: RelationInput, _: &Demand) -> Result<(), OperatorFault> {
+        if std::mem::take(&mut self.0.fail_next_fill) {
+            return Err(OperatorFault::Fill(
+                String::from("relation provider refused").into(),
+            ));
+        }
+        usize::try_from(u32::from(relation))
+            .ok()
+            .and_then(|index| self.0.tables.get(index))
+            .map(|_| ())
+            .ok_or(OperatorFault::NotRun)
+    }
+}
 impl<Tree: TreeReadServicePort, const COUNTED: bool> PlanInputsServicePort<Store<COUNTED>>
     for Inputs<Tree, COUNTED>
 {
+    type Fill<'fill, W>
+        = FixtureFill<'fill, Self>
+    where
+        Self: 'fill,
+        W: WorkerWriteServicePort<Store = Store<COUNTED>> + 'fill;
+
     type TreeReader = Tree::Lookup;
     fn facts(&self, relation: RelationInput) -> FactRows<TestTable> {
         match usize::try_from(u32::from(relation))
@@ -157,24 +189,6 @@ impl<Tree: TreeReadServicePort, const COUNTED: bool> PlanInputsServicePort<Store
             Some(table) => FactRows::Lent(table.clone()),
             None => FactRows::Refused(OperatorFault::NotRun),
         }
-    }
-    fn fill(
-        &mut self,
-        relation: RelationInput,
-        _: &Demand,
-        _: &mut FileBuffers<Store<COUNTED>>,
-        _: &mut Dictionary,
-    ) -> Result<(), OperatorFault> {
-        if std::mem::take(&mut self.fail_next_fill) {
-            return Err(OperatorFault::Fill(
-                String::from("relation provider refused").into(),
-            ));
-        }
-        usize::try_from(u32::from(relation))
-            .ok()
-            .and_then(|index| self.tables.get(index))
-            .map(|_| ())
-            .ok_or(OperatorFault::NotRun)
     }
     fn frontier(&self, _: FrontierPlace) -> HeldRows<TestTable> {
         HeldRows::Withheld(0.into())

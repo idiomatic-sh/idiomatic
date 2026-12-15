@@ -7,6 +7,7 @@ use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::PreparedOverview;
 use crate::prepare::types::{BoundSource, Demand, PreparedProgram, Producer, TreeForm};
+use crate::relation_fill::interface::RelationFillServicePort as _;
 use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
 use crate::run::concepts::native_tables::schema::Projection;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
@@ -19,6 +20,7 @@ use crate::run::types::{
 };
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use crate::stops::types::StopAnswer;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::{CountAmount, Instruments};
 use rustc_hash::FxHashSet;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -177,7 +179,8 @@ where
         .iter()
         .find(|entry| entry.input == source.relation)
         .map_or(&Demand::Exists, |entry| &entry.demand);
-    inputs.fill(source.relation, demand, buffers, resources.symbols())?;
+    crate::relation_fill::factory::new(inputs, buffers.writes(), resources.symbols())
+        .fill(source.relation, demand)?;
     let newly_filled = buffers.scratch.fills.insert(source.relation);
     let reader = read_filled_fact(buffers, inputs, source, slot)?;
     if newly_filled && usize::from(reader.rows()) == 0 {

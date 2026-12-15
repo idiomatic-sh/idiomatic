@@ -13,10 +13,10 @@ use crate::prepare::types::HostedNumber;
 use crate::prepare::types::InputNumber;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::PreparedNode;
+use crate::relation_fill::interface::RelationFillServicePort;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::FactRows;
 use crate::run::types::FieldWords;
-use crate::run::types::FileBuffers;
 use crate::run::types::HeldRows;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
@@ -28,10 +28,11 @@ use crate::test_streams;
 use crate::test_streams::number;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker;
+use crate::test_worker::FixtureFill;
 use crate::test_worker::Inputs;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
+use crate::worker_write::interface::WorkerWriteServicePort;
 use instrumentation::Off;
-use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
@@ -48,9 +49,22 @@ pub(super) struct Host<'a, Tree, const COUNTED: bool = false> {
     pub calls: Cell<usize>,
     pub frontier: HeldRows<TestTable>,
 }
+impl<Tree: TreeReadServicePort, const COUNTED: bool> RelationFillServicePort
+    for FixtureFill<'_, Host<'_, Tree, COUNTED>>
+{
+    fn fill(self, relation: RelationInput, demand: &Demand) -> Result<(), OperatorFault> {
+        FixtureFill(self.0.original).fill(relation, demand)
+    }
+}
 impl<Tree: TreeReadServicePort, const COUNTED: bool> PlanInputsServicePort<Store<COUNTED>>
     for Host<'_, Tree, COUNTED>
 {
+    type Fill<'fill, W>
+        = FixtureFill<'fill, Self>
+    where
+        Self: 'fill,
+        W: WorkerWriteServicePort<Store = Store<COUNTED>> + 'fill;
+
     type TreeReader = Tree::Lookup;
     fn hosted(&self, number: HostedNumber) -> HeldRows<TestTable> {
         self.calls.set(self.calls.get() + 1);
@@ -66,15 +80,6 @@ impl<Tree: TreeReadServicePort, const COUNTED: bool> PlanInputsServicePort<Store
     }
     fn facts(&self, relation: RelationInput) -> FactRows<TestTable> {
         self.original.facts(relation)
-    }
-    fn fill(
-        &mut self,
-        relation: RelationInput,
-        demand: &Demand,
-        buffers: &mut FileBuffers<Store<COUNTED>>,
-        symbols: &mut Dictionary,
-    ) -> Result<(), OperatorFault> {
-        self.original.fill(relation, demand, buffers, symbols)
     }
     fn supplied(&self, number: InputNumber) -> HeldRows<TestTable> {
         self.original.supplied(number)

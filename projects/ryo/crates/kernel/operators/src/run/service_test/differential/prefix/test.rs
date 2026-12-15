@@ -32,11 +32,11 @@ use crate::prepare::types::{
     LogicalNode, LogicalProgram, PlanInput, PlanInputList, PreparedProgram, StepScope, TreeForm,
     TreeInput,
 };
+use crate::relation_fill::interface::RelationFillServicePort;
 use crate::render_rows::interface::RenderRowsServicePort;
 use crate::render_rows::types::RenderOutcome;
 use crate::render_rows::types::RenderRequest;
 use crate::run::interface::RunServicePort as _;
-use crate::run::types::FileBuffers;
 use crate::run::types::{
     ColoringFingerprint, FactRows, FieldWords, FrameColoring, FrameSlot, HeldRows, NativeExtent,
     NodeRows, NodeTable, PrefixPassInput, RunPhase, SlotColoring, TextCarriage,
@@ -45,7 +45,9 @@ use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
+use crate::test_worker::FixtureFill;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
+use crate::worker_write::interface::WorkerWriteServicePort;
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -189,7 +191,18 @@ struct SynthInputs<'a, T> {
     filled: Vec<TestTable>,
 }
 
+impl<T: TreeReadServicePort> RelationFillServicePort for FixtureFill<'_, SynthInputs<'_, T>> {
+    fn fill(self, _: RelationInput, _: &Demand) -> Result<(), OperatorFault> {
+        Ok(())
+    }
+}
 impl<T: TreeReadServicePort> PlanInputsServicePort<Store> for SynthInputs<'_, T> {
+    type Fill<'fill, W>
+        = FixtureFill<'fill, Self>
+    where
+        Self: 'fill,
+        W: WorkerWriteServicePort<Store = Store> + 'fill;
+
     type TreeReader = T::Lookup;
     fn tree_reader(&self) -> &Self::TreeReader {
         self.tree.lookup()
@@ -215,15 +228,6 @@ impl<T: TreeReadServicePort> PlanInputsServicePort<Store> for SynthInputs<'_, T>
     }
     fn text_kinds(&self) -> &[TextCarriage] {
         self.text_kinds
-    }
-    fn fill(
-        &mut self,
-        _relation: RelationInput,
-        _demand: &Demand,
-        _buffers: &mut FileBuffers<Store>,
-        _symbols: &mut Dictionary,
-    ) -> Result<(), OperatorFault> {
-        Ok(())
     }
     fn facts(&self, relation: RelationInput) -> FactRows<TestTable> {
         match self
