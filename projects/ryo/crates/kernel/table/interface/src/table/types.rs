@@ -162,6 +162,11 @@ impl From<RowNumber> for u32 {
 }
 
 /// The borrowed text of a name.
+///
+/// ```compile_fail,E0308
+/// use ryo_table::table::types::NameText;
+/// let invalid = NameText(&[0xff_u8]);
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NameText<'a>(pub BorrowedColumnSpelling<'a>);
 

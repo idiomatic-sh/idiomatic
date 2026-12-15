@@ -4,6 +4,16 @@ use crate::table::interface::TableServicePort;
 use crate::{row_key, row_lookup, table};
 
 /// Bind the caller's measurements and worker posting storage.
+///
+/// Consumers cannot name the implementation or assemble private children.
+///
+/// ```compile_fail,E0603
+/// use ryo_table::row_lookup::service::RowLookupService;
+/// ```
+///
+/// ```compile_fail,E0603
+/// use ryo_table::row_key::factory::new;
+/// ```
 pub fn new(
     instruments: impl instrumentation::Instruments,
     spare: IndexSpare,

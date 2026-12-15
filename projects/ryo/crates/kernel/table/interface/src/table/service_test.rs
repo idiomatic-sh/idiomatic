@@ -280,3 +280,46 @@ fn selects_the_configured_worker_operations() {
         ),
     );
 }
+
+#[test]
+fn configured_children_keep_independent_recorders() {
+    use crate::row_key::interface::RowKeyServicePort as _;
+    use crate::row_lookup::{
+        interface::RowLookupServicePort as _,
+        types::{IndexKey, IndexSpare},
+    };
+    let keys = instrumentation::recording::Recorder::default();
+    let indexes = instrumentation::recording::Recorder::default();
+    let service = super::factory::new(
+        instrumentation::Off,
+        crate::row_key::factory::new(keys.clone()),
+        crate::row_lookup::factory::new(indexes.clone(), IndexSpare::default()),
+    );
+    let input = [2, 7, 2];
+    let mut kept = Vec::new();
+    assert_eq!(
+        service.clone().row_key().first_rows(
+            [input.map(CellWord::from).into_iter()].into_iter(),
+            3.into(),
+            &mut Vec::new(),
+            &mut kept
+        ),
+        2.into()
+    );
+    assert_eq!(kept, [0, 1].map(table::RowNumber::from));
+    let mut lookup = service.row_lookup();
+    let built = lookup.build(input.map(IndexKey::from).into_iter());
+    assert_eq!(
+        lookup.get(&built, 2.into()).0,
+        [0, 2].map(table::RowNumber::from)
+    );
+    let worker = std::thread::current().id();
+    let groups = keys.snapshot().expect("closed grouping measurements");
+    let postings = indexes.snapshot().expect("closed lookup measurements");
+    let group_points = &groups.threads[&worker].points;
+    let index_points = &postings.threads[&worker].points;
+    assert_eq!(group_points.len(), 1);
+    assert_eq!(index_points.len(), 1);
+    assert_eq!(group_points["table.row_key.first_rows"].calls, 1);
+    assert_eq!(index_points["table.row_lookup.build"].counts["rows_in"], 3);
+}
