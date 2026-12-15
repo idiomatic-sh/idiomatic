@@ -43,12 +43,27 @@ use ryo_relations::{
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as Words;
 use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::interface::TableServicePort;
+use ryo_tree::trees::interface::TreesServicePort;
 
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
 use ryo_symbols::lookup::types::TextLookup;
-use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, Position, RowNumber}, schema::{ColumnNumber, Shape}}, column_read::interface::ColumnReadServicePort as _, tables::{interface::TablesServicePort as _, types::WorkerShare}, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as _, worker_tables::interface::WorkerTablesServicePort as _};
-use ryo_tree::{FileTree, tree_write, tree_read::{types::ElementForm, interface::TreeReadServicePort as _}};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, ColumnName, Count, Position, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as _,
+    tables::{interface::TablesServicePort as _, types::WorkerShare},
+    worker_tables::interface::WorkerTablesServicePort as _,
+};
+use ryo_tree::{
+    tree_lookup::interface::TreeLookupServicePort as _,
+    tree_read::{interface::TreeReadServicePort, types::ElementForm},
+};
 use std::hint::black_box;
 
 /// Worker store type used by screen benchmarks.
@@ -57,32 +72,39 @@ type BenchStore = Store;
 type BenchTable = TestTable;
 
 /// Pre-built per-file `(path, source, tree, parse, words, functions, token_links)`.
-struct PreparedFile(
+struct PreparedFile<R>(
     String,
     Vec<u8>,
-    FileTree<Off>,
+    R,
     ParseRecovery,
     Vec<TextId>,
     BenchTable,
     BenchTable,
 );
 /// Borrowed [`ScreenFile`] view `(file, store, dict, empty_table)`.
-struct CorpusScreenFile<'a, O>(
-    &'a PreparedFile,
+struct CorpusScreenFile<'a, O, R>(
+    &'a PreparedFile<R>,
     &'a BenchStore,
     &'a Dictionary,
     &'a BenchTable,
     &'a O,
 );
 
-impl<O: Words<Instruments = Off>> ScreenFile for CorpusScreenFile<'_, O> {
-    type Tree = FileTree<Off>;
+impl<R: TreeReadServicePort, O: Words<Instruments = Off>> ScreenFile
+    for CorpusScreenFile<'_, O, R>
+{
     type Reader<'r>
         = FakeReader<'r>
     where
         Self: 'r;
-    fn tree(&self) -> &Self::Tree {
-        &self.0.2
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+        self.0.2.as_ref()
+    }
+    fn intersects(
+        &self,
+        kinds: &ryo_tree::tree_read::types::KindsPresent,
+    ) -> ryo_tree::tree_read::types::Presence {
+        self.0.2.intersects(kinds)
     }
     fn source(&self) -> ByteSlice<'_> {
         ByteSlice::from(self.0.1.as_slice())
@@ -171,7 +193,8 @@ impl<O: Words<Instruments = Off>> ScreenFile for CorpusScreenFile<'_, O> {
 }
 
 /// Builds one [`PreparedFile`] from a decoded [`FixtureFile`].
-fn prepare_file(
+fn prepare_file<R: TreeReadServicePort>(
+    mut tree: R,
     words_service: &impl Words<Instruments = Off>,
     idx: u32,
     file: &FixtureFile,
@@ -179,29 +202,28 @@ fn prepare_file(
     fn_shape: &Shape,
     link_shape: &Shape,
     dict: &mut Dictionary,
-) -> Result<PreparedFile, ReplayError> {
-    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off));
-    let mut writer = tree_write::service::writer(&mut tree, Count::from(512));
-    write_file_tree(&mut writer, &file.events);
-    let _done = tree_write::service::finished(&mut writer);
+) -> Result<PreparedFile<R>, ReplayError> {
+    let writer = tree.writer(Count::from(512));
+    write_file_tree(writer, &file.events);
+    let _done = writer.finished();
     let parse = if file.events.iter().any(|ev| ev.0 == 4) {
         ParseRecovery::Recovered
     } else {
         ParseRecovery::Whole
     };
     let (count, empty_id) = (
-        usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements),
+        usize::from(ryo_tree::tree_read::types::FileSummary::from(tree.as_ref()).elements),
         words_service.intern(dict, TextBytes::from(b"".as_slice())),
     );
     let mut words = Vec::with_capacity(count);
     for pos_idx in 0_usize..count {
         let pos = Position::from(u32::try_from(pos_idx).unwrap_or(u32::MAX));
-        let span = ryo_tree::tree_read::types::Element::from((tree, pos)).span;
+        let span = ryo_tree::tree_read::types::Element::from((tree.as_ref(), pos)).span;
         let (st, en) = (
             usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX),
             usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX),
         );
-        let word = if tree.form_of(pos) == ElementForm::Token && st < en {
+        let word = if tree.lookup().form_of(tree.as_ref(), pos) == ElementForm::Token && st < en {
             file.source.get(st..en).map_or(empty_id, |slice| {
                 words_service.intern(dict, TextBytes::from(slice))
             })
@@ -212,7 +234,7 @@ fn prepare_file(
     }
     let funcs = fill_functions(
         FileId::from(idx),
-        Some(&tree),
+        Some(tree.as_ref()),
         &file.source,
         store,
         fn_shape,
@@ -251,14 +273,14 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for ScreenObserved {
 }
 
 /// Prepared state `(service, programs, bound, store, dict, empty_table, files)` for `ScreenReplay`.
-pub(crate) struct ScreenPrepared<I, D: Words<Instruments = I>, O: Words<Instruments = Off>>(
+pub(crate) struct ScreenPrepared<I, D: Words<Instruments = I>, O: Words<Instruments = Off>, R>(
     ScreenService<BenchScreenEnv<I, D>>,
     Programs,
     BoundPrograms,
     BenchStore,
     Dictionary,
     BenchTable,
-    Vec<PreparedFile>,
+    Vec<PreparedFile<R>>,
     O,
 )
 where
@@ -405,11 +427,11 @@ fn verify_projections(
 }
 
 /// Shared setup helper creating `Programs`, `BoundPrograms`, store, dictionary, and files.
-fn build_screen_state<I, D, O>(
+fn build_screen_state<I, D, O, T: TreesServicePort, A: TableServicePort + 'static>(
     present: &str,
     raw: &[FixtureFile],
-    kit: Workers<I, D, O>,
-) -> Result<ScreenPrepared<I, D, O>, ReplayError>
+    kit: Workers<I, D, O, T, A>,
+) -> Result<ScreenPrepared<I, D, O, T::File>, ReplayError>
 where
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
@@ -419,10 +441,11 @@ where
         kit,
         dictionaries,
         unmeasured,
+        trees,
+        ..
     } = kit;
     let programs = build_engine_programs(present);
-    let mut dict =
-        ryo_symbols::factory::new(Off).seeded(ryo_programs::load::service::symbols(&programs));
+    let mut dict = unmeasured.seeded(ryo_programs::load::service::symbols(&programs));
     let linked = bench_linked_language();
     let workers = [0_u32, 1].map(|ord| WorkerRule {
         rule: RuleOrdinal::from(ord),
@@ -449,6 +472,7 @@ where
         .enumerate()
         .map(|(idx, file)| {
             prepare_file(
+                trees.empty(),
                 &unmeasured,
                 u32::try_from(idx).unwrap_or(u32::MAX),
                 file,
@@ -560,8 +584,8 @@ fn verify_screen_views() -> Result<(), ReplayError> {
 }
 
 /// Executes `prepare_screens` plus per-file `contents` and `checks`, optionally inside `bencher`.
-fn run_screen_pass<I, D, O>(
-    state: &mut ScreenPrepared<I, D, O>,
+fn run_screen_pass<I, D, O, R: TreeReadServicePort>(
+    state: &mut ScreenPrepared<I, D, O, R>,
     bencher: Option<Bencher<'_, '_>>,
 ) -> ScreenObserved
 where
@@ -639,13 +663,18 @@ where
 
 /// Replay `ScreenService` (`prepare_screens`, `contents`, `checks`) across the four corpora.
 pub(crate) struct ScreenReplay;
-impl<I, D: Words<Instruments = I>, O: Words<Instruments = Off>> ReplayCase<I, Workers<I, D, O>>
-    for ScreenReplay
+impl<
+    I,
+    D: Words<Instruments = I>,
+    O: Words<Instruments = Off>,
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
+> ReplayCase<I, Workers<I, D, O, T, A>> for ScreenReplay
 where
     I: Instruments,
 {
     const OPERATION: OperationId = OperationId::new("engine.screen.contents_and_checks");
-    type Prepared = ScreenPrepared<I, D, O>;
+    type Prepared = ScreenPrepared<I, D, O, T::File>;
     type Expected = ScreenObserved;
     type Output<'a>
         = ScreenObserved
@@ -654,12 +683,12 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: Workers<I, D, O>,
+        kit: Workers<I, D, O, T, A>,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let fixture = decode_capture(capture)?;
         check_ops(
             capture,
-            <Self as ReplayCase<I, Workers<I, D, O>>>::OPERATION,
+            <Self as ReplayCase<I, Workers<I, D, O, T, A>>>::OPERATION,
             fixture.files.len(),
         )?;
         verify_screen_views()?;
@@ -730,11 +759,14 @@ pub(crate) fn contents_and_checks(bencher: Bencher<'_, '_>, count: u32) {
 }
 
 /// Independent single-file decisions for a literal match, a miss, or recovered syntax.
-pub(crate) fn branch_case<D, O>(
+pub(crate) fn branch_case<D, O, T: TreesServicePort, A: TableServicePort + 'static>(
     capture: &Capture,
-    kit: Workers<ryo_replay::ComponentKit, D, O>,
+    kit: Workers<ryo_replay::ComponentKit, D, O, T, A>,
     branch: Branch,
-) -> Result<Preparation<ScreenPrepared<ryo_replay::ComponentKit, D, O>, ScreenObserved>, ReplayError>
+) -> Result<
+    Preparation<ScreenPrepared<ryo_replay::ComponentKit, D, O, T::File>, ScreenObserved>,
+    ReplayError,
+>
 where
     D: Words<Instruments = ryo_replay::ComponentKit>,
     O: Words<Instruments = Off>,

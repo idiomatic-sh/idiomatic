@@ -14,23 +14,30 @@ use ryo_language::connection::concepts::vocabulary::types::{
 };
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, ElementForm, Expansions,
-    FactSource as _, FileCompleteness, FilePath, FileProject, FileRelation, FileTree,
-    FileTreeWriter, Fill, FillCompleteness, FillItem, Fillers, FixedNames, Function, FunctionRow,
-    KindBits, LanguageNaming, LanguageNumber, ManifestName, ManifestText, NameText, NoteRequest,
-    ObservedEntries, ObservedEntryState, OptionalCapability, PrimaryFileRole, ProjectEngine,
-    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse,
-    Recognition, Relation, RenderContext, RenderRequest, Resolved, RootPath, Rows, SourcePath,
-    SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill, TextBytes, TextCarriage,
-    TokenLink, TokenLinkRow, TreeRead as _, UnknownName, WalkError, WalkRequest, WalkVocabulary,
+    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Expansions, FactSource as _,
+    FileColumns, FileCompleteness, FilePath, FileProject, FileRelation, Fill, FillCompleteness,
+    FillItem, Fillers, FixedNames, Function, FunctionRow, KindBits, LanguageNaming, LanguageNumber,
+    ManifestName, ManifestText, NameText, NoteRequest, ObservedEntries, ObservedEntryState,
+    OptionalCapability, PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError,
+    ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse, Recognition, Relation,
+    RenderContext, RenderRequest, Resolved, RootPath, Rows, SourcePath, SourceWords, Symbol,
+    Symbols, SyntaxCompleteness, TableFill, TextBytes, TextCarriage, TokenLink, TokenLinkRow,
+    UnknownName, WalkError, WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{ColumnSet, FileBuffers, HostedNumber};
 use ryo_relations::cells::types::FileId;
 use ryo_replay::ReplayError;
 use ryo_symbols::intern::interface::InternServicePort as Words;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::{table::{types::{ByteSpan, Count, Offset, Position}, schema::{ColumnNumber, Shape}, errors::TableError}, worker_tables::interface::WorkerTablesServicePort as _};
-use ryo_tree::tree_write;
+use ryo_table::{
+    table::{
+        errors::TableError,
+        schema::{ColumnNumber, Shape},
+        types::{ByteSpan, Count, Offset, Position},
+    },
+    worker_tables::interface::WorkerTablesServicePort as _,
+};
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -148,12 +155,12 @@ macro_rules! fill_only_bench_relations {
 }
 
 /// Per-file state `(file_id, token_links, tree, source)` held during one `ScanWalk` visit.
-pub(crate) struct WalkFile<'f, I>(FileId, &'f [(u32, u32)], Option<&'f FileTree<I>>, &'f [u8]);
+pub(crate) struct WalkFile<'f>(FileId, &'f [(u32, u32)], Option<&'f FileColumns>, &'f [u8]);
 /// Function filler for [`ScanWalk`] emitting one [`FunctionRow`] per token in the corpus tree.
 struct FunctionFill<'a, I, D>(&'a I, &'a D);
 impl<I: Instruments, D: Words<Instruments = I>> FillItem for FunctionFill<'_, I, D> {
     type Instruments = I;
-    type File<'f> = WalkFile<'f, I>;
+    type File<'f> = WalkFile<'f>;
     type Relation = Function;
     ryo_language::fills! {
         method FunctionFill, self, kit = self.0;
@@ -166,12 +173,11 @@ impl<I: Instruments, D: Words<Instruments = I>> FillItem for FunctionFill<'_, I,
                 return;
             };
             let empty = Symbol::from(u32::from(self.1.intern(words,TextBytes::from(b"".as_slice()))));
-            let count = usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements);
-            for pos_idx in 0_usize..count {
+            // Corpus events never embed roots. Tokens follow all nodes.
+            let summary=ryo_language::FileSummary::from(tree);
+            for pos_idx in usize::from(summary.nodes)..usize::from(summary.elements) {
                 let pos = Position::from(u32::try_from(pos_idx).unwrap_or(u32::MAX));
-                if tree.form_of(pos) != ElementForm::Token {
-                    continue;
-                }
+
                 let span = ryo_tree::tree_read::types::Element::from((tree, pos)).span;
                 let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
                 let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
@@ -192,7 +198,7 @@ impl<I: Instruments, D: Words<Instruments = I>> FillItem for FunctionFill<'_, I,
 struct TokenLinkFill<'a, I>(&'a I);
 impl<I: Instruments> FillItem for TokenLinkFill<'_, I> {
     type Instruments = I;
-    type File<'f> = WalkFile<'f, I>;
+    type File<'f> = WalkFile<'f>;
     type Relation = TokenLink;
     ryo_language::fills! {
         method TokenLinkFill, self, kit = self.0;
@@ -236,8 +242,7 @@ pub(crate) fn fill_token_links(
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0)])));
     let mut sink = store.write_filled(shape);
     let _answer = source.fill(Relation::TokenLink, &demand, dict, &mut sink);
-    store
-        .filled(sink)
+    ryo_table::fill_writer::interface::FillWriterServicePort::filled(sink)
         .map(|slot| store.bound(&slot))
         .map_err(|err| ReplayError::new(err.to_string()))
 }
@@ -245,7 +250,7 @@ pub(crate) fn fill_token_links(
 /// Fills one pooled local fake `function` table from `tree` and `source` via `ConnectionService`.
 pub(crate) fn fill_functions(
     file: FileId,
-    tree: Option<&FileTree<Off>>,
+    tree: Option<&FileColumns>,
     source_bytes: &[u8],
     store: &mut Store,
     shape: &Shape,
@@ -270,8 +275,7 @@ pub(crate) fn fill_functions(
         },
         dict,
     );
-    store
-        .filled(sink)
+    ryo_table::fill_writer::interface::FillWriterServicePort::filled(sink)
         .map(|slot| store.bound(&slot))
         .map_err(|err| ReplayError::new(err.to_string()))
 }
@@ -288,7 +292,7 @@ where
     fn instruments(&self) -> &Self::Instruments {
         &self.1
     }
-    type File<'f> = WalkFile<'f, I>;
+    type File<'f> = WalkFile<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_relations::each_relation!(fill_only_bench_relations);
     fn function(
@@ -380,15 +384,12 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 
 impl<I: Instruments, D: Words<Instruments = I>> WalkProviderServicePort for ScanWalk<I, D> {
     type Scratch = ();
-    type UseCase<'a, 'tree: 'a, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
-        WalkUseCaseImpl<(
-            &'a Self,
-            &'a mut FileTreeWriter<'tree, I>,
-            &'a mut Self::Scratch,
-            &'a mut V,
-        )>;
-    const KIND_COUNT: Count =
-        ryo_table::table::types::wrap_count(512_usize);
+    type UseCase<
+        'a,
+        Tree: ryo_language::TreeRead,
+        V: ryo_language::ParsedVisitServicePort<Self> + 'a,
+    > = WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
+    const KIND_COUNT: Count = Count(512_usize);
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
     }
@@ -421,16 +422,17 @@ impl<I: Instruments, D: Words<Instruments = I>> WalkProviderServicePort for Scan
 impl<
     I: Instruments,
     D: Words<Instruments = I>,
+    Tree: ryo_language::TreeRead,
     V: ryo_language::ParsedVisitServicePort<ScanWalk<I, D>>,
-> WalkUseCase for WalkUseCaseImpl<(&ScanWalk<I, D>, &mut FileTreeWriter<'_, I>, &mut (), &mut V)>
+> WalkUseCase for WalkUseCaseImpl<(&ScanWalk<I, D>, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, (), visit) = &mut self.0;
         let Some(rec) = provider.0.get(&u32::from(request.file)) else {
             return Err(WalkError::Unsupported);
         };
-        write_file_tree(tree, &rec.events);
-        let finished = tree_write::service::finished(tree);
+        write_file_tree(*tree, &rec.events);
+        let finished = tree.finished().as_ref();
         let raw_bytes: &[u8] = request.source.into();
         let mut state = WalkFile(request.file, &rec.links, Some(finished), raw_bytes);
         visit.visit(ryo_language::ParsedFile {
