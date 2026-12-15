@@ -3,7 +3,7 @@
 use super::contract::QuietKit;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
-    BuildersService, ByteSlice, CellsService, DecodedService, Dictionaries, ElementReadsService,
+    BuildersService, ByteSlice, CellsService, Dictionaries, ElementReadsService,
     ExpansionMarksService, ExpansionRoles, FieldRequest, FileId, FileSummary, FileTrees,
     Instruments, LanguageBuild, LanguageName, LanguageNaming, LanguageRegistration, NamesService,
     NoteRequest, NumberedWalk, ProjectDependencies, ProjectEngine, ProjectInputsServicePort as _,
@@ -92,7 +92,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             diagnostics: (),
             relations: ExpansionRoles {
                 elements: ElementReadsService,
-                decoded: DecodedService,
+                decoded: ryo_language::factory::new(observer).decoded(),
                 symbols: SymbolTableService,
                 names: NamesService,
                 builders: BuildersService,

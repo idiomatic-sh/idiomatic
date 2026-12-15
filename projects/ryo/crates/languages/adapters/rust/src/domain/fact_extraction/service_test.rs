@@ -8,7 +8,7 @@ use crate::fixtures::decode::RewrittenText;
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use crate::outbound::syntax::fixtures::script;
 use crate::outbound::syntax::fixtures::script::Piece;
-use ryo_language::{ByteSlice, DecodedService, ElementReadsService, FileId, Tree};
+use ryo_language::{ByteSlice, ElementReadsService, FileId, ProjectInputsServicePort as _, Tree};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Scenarios exercising `FactExtractionService`.
@@ -62,8 +62,12 @@ fn subject(scenario: Scenario) -> &'static str {
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };
-            let note =
-                super::factory::new(QuietKit, ElementReadsService, DecodedService).note_of(&tree);
+            let note = super::factory::new(
+                QuietKit,
+                ElementReadsService,
+                ryo_language::factory::new(QuietKit).decoded(),
+            )
+            .note_of(&tree);
             let cleanliness = if note.clean.0 { "clean" } else { "broken" };
             Box::leak(format!("{cleanliness},{}", note.declared.len()).into_boxed_str())
         }
@@ -79,7 +83,7 @@ fn succeeds() {
     check(&super::factory::new(
         kit.clone(),
         ElementReadsService,
-        DecodedService,
+        ryo_language::factory::new(kit.clone()).decoded(),
     ));
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
@@ -95,7 +99,14 @@ fn module_path_uses_the_injected_decoder() -> Value {
         file: FileId::from(0_u32),
     };
     let count = AtomicUsize::new(0);
-    let swapped = super::factory::new(QuietKit, ElementReadsService, RewrittenText(&count));
+    let swapped = super::factory::new(
+        QuietKit,
+        ElementReadsService,
+        RewrittenText {
+            count: &count,
+            decoder: ryo_language::factory::new(QuietKit).decoded(),
+        },
+    );
     let note = swapped.note_of(&tree);
     assert_eq!(count.load(Ordering::Relaxed), 1);
     assert_eq!(

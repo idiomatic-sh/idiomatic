@@ -5,9 +5,9 @@ use crate::fixtures::contract::{OracleRows, QuietKit, Shape};
 use crate::types::RustPoint;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
-    BuildersService, CellsService, DecodedService, Dictionaries, ElementReadsService,
-    ExpansionMarksService, ExpansionRoles, FileTrees, FixedNamesError, Instruments, LanguageBuild,
-    LanguageName, LanguageRegistration, NamesService, NumberedWalk, PointName, ProjectDependencies,
+    BuildersService, CellsService, Dictionaries, ElementReadsService, ExpansionMarksService,
+    ExpansionRoles, FileTrees, FixedNamesError, Instruments, LanguageBuild, LanguageName,
+    LanguageRegistration, NamesService, NumberedWalk, PointName, ProjectDependencies,
     ProjectEngine, ProjectInputsServicePort as _, RegistrationServicePort, ShapesService,
     SymbolTableService, TextRoles, WalkFactoryServicePort, WalkSelection,
 };
@@ -199,7 +199,7 @@ fn registered() -> Result<&'static str, FixedNamesError> {
             diagnostics: (),
             relations: ExpansionRoles {
                 elements: ElementReadsService,
-                decoded: DecodedService,
+                decoded: ryo_language::factory::new(observer).decoded(),
                 symbols: SymbolTableService,
                 names: NamesService,
                 builders: BuildersService,

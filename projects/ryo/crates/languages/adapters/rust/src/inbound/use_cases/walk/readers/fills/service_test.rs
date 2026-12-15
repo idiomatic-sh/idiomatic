@@ -8,8 +8,8 @@ use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::walk::fixtures::FillProbe;
 use crate::types::RustReaderInputs;
 use ryo_language::{
-    AbsenceCause, CellsService, Comment, Coverage, DecodedService, ElementReadsService, FileTrees,
-    Instruments, NamesService, ProjectInputsServicePort as _, Relation, ShapesService,
+    AbsenceCause, CellsService, Comment, Coverage, ElementReadsService, FileTrees, Instruments,
+    NamesService, ProjectInputsServicePort as _, Relation, ShapesService,
 };
 use ryo_replay::PointProbe;
 
@@ -73,7 +73,7 @@ fn succeeds() {
             elements: ElementReadsService,
             cells: CellsService,
             scopes: crate::domain::scopes::factory::new(QuietKit, CellsService),
-            decoded: DecodedService,
+            decoded: ryo_language::factory::new(QuietKit).decoded(),
             refinements: crate::domain::refinements::factory::new(QuietKit),
             names: NamesService,
             index: ryo_language::factory::new(QuietKit).shapes(),

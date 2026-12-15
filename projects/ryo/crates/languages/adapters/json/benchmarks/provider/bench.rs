@@ -4,14 +4,13 @@ use divan::{Bencher, Divan};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     ByteSlice, Catalog, CatalogService, CellWord, CellsService, ColumnNumber, ColumnSet, Coverage,
-    DecodedService, Demand, DiagnosticRowsService, Dictionaries, FactAnswer, FactSource,
-    FieldRequest, FileId, FileTrees, Instruments, LanguageBuild, LanguageName, LanguageNaming,
-    LanguageRegistration, MeasurementCount, NoteRequest, NumberedConsumer, NumberedFile,
-    NumberedWalk, OutcomeName, PointName, ProjectDependencies, ProjectEngine,
-    ProjectInputsServicePort as _, RegistrationServicePort, Relation, SourcePath,
-    SourceTextService, SymbolTable, SymbolTableService, Symbols, TableFill, TextRoles, TypedReader,
-    VisitRequest, WalkEngine, WalkError, WalkFactoryServicePort, WalkRequest, WalkSelection,
-    WordRequest,
+    Demand, DiagnosticRowsService, Dictionaries, FactAnswer, FactSource, FieldRequest, FileId,
+    FileTrees, Instruments, LanguageBuild, LanguageName, LanguageNaming, LanguageRegistration,
+    MeasurementCount, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, OutcomeName,
+    PointName, ProjectDependencies, ProjectEngine, ProjectInputsServicePort as _,
+    RegistrationServicePort, Relation, SourcePath, SourceTextService, SymbolTable,
+    SymbolTableService, Symbols, TableFill, TextRoles, TypedReader, VisitRequest, WalkEngine,
+    WalkError, WalkFactoryServicePort, WalkRequest, WalkSelection, WordRequest,
 };
 use std::fmt::Write as _;
 
@@ -355,7 +354,7 @@ fn link_provider(workload: Workload<'_, '_>) {
             cells: CellsService,
             source: SourceTextService::owned(observer),
             diagnostics: DiagnosticRowsService::new(observer, words.clone()),
-            relations: DecodedService,
+            relations: ryo_language::factory::new(observer).decoded(),
         },
     })
     .registration();

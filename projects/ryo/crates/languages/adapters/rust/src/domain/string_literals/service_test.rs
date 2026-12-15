@@ -9,7 +9,8 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::script;
 use ryo_language::{
-    ByteSlice, CellsService, DecodedService, ElementReads as _, ElementReadsService, FileId, Tree,
+    ByteSlice, CellsService, ElementReads as _, ElementReadsService, FileId,
+    ProjectInputsServicePort as _, Tree,
 };
 
 /// Scenarios exercising `StringLiteralsService`.
@@ -61,7 +62,7 @@ fn subject(scenario: Scenario) -> &'static str {
                         ElementReadsService,
                         CellsService,
                         crate::domain::scopes::factory::new(QuietKit, CellsService),
-                        DecodedService,
+                        ryo_language::factory::new(QuietKit).decoded(),
                     )
                     .string_token(&tree, at)
                 })

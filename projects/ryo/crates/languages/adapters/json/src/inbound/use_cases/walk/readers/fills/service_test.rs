@@ -6,8 +6,8 @@ use crate::domain::relations::collections::relations::fixtures::contract;
 use crate::domain::relations::collections::relations::fixtures::contract::Source;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{
-    AbsenceCause, CellsService, Comment, Coverage, DecodedService, DiagnosticRowsService,
-    FileTrees, Instruments, Relation, RelationsItem as _,
+    AbsenceCause, CellsService, Comment, Coverage, DiagnosticRowsService, FileTrees, Instruments,
+    ProjectInputsServicePort as _, Relation, RelationsItem as _,
 };
 use ryo_replay::PointProbe;
 
@@ -69,7 +69,11 @@ fn succeeds() {
             FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
         ),
     );
-    let values = crate::domain::walked_values::factory::new(QuietKit, view.clone(), DecodedService);
+    let values = crate::domain::walked_values::factory::new(
+        QuietKit,
+        view.clone(),
+        ryo_language::factory::new(QuietKit).decoded(),
+    );
     let readers = crate::factory::build_readers(
         QuietKit,
         DiagnosticRowsService::new(

@@ -11,11 +11,11 @@ use ryo_language::walk::interface::{
     LanguageServicePort, SyntaxOutboundPort, WalkProviderServicePort,
 };
 use ryo_language::{
-    BuildersService, Cells, CellsService, Decoded, DecodedService, Dictionaries, ElementReads,
-    ElementReadsService, ExpansionMarksService, ExpansionRoles, FileTrees, FixedNamesError,
-    Instruments, LanguageConnection, NamesService, NoPerFileProject, OrdinaryRegistration,
-    ProjectDependencies, ProjectInputsServicePort as _, ShapesService, SourceWords,
-    SymbolTableService, TextRoles, TreeLookup, WalkFactoryServicePort, WalkParts, WalkSelection,
+    BuildersService, Cells, CellsService, Decoded, Dictionaries, ElementReads, ElementReadsService,
+    ExpansionMarksService, ExpansionRoles, FileTrees, FixedNamesError, Instruments,
+    LanguageConnection, NamesService, NoPerFileProject, OrdinaryRegistration, ProjectDependencies,
+    ProjectInputsServicePort as _, ShapesService, SourceWords, SymbolTableService, TextRoles,
+    TreeLookup, WalkFactoryServicePort, WalkParts, WalkSelection,
 };
 
 /// Use the production factory with quiet instruments for policy and reader checks.
@@ -40,7 +40,7 @@ pub(crate) fn linked() -> Result<LanguageConnection, FixedNamesError> {
             diagnostics: (),
             relations: ExpansionRoles {
                 elements: ElementReadsService,
-                decoded: DecodedService,
+                decoded: ryo_language::factory::new(observer).decoded(),
                 symbols: SymbolTableService,
                 names: NamesService,
                 builders: BuildersService,
@@ -110,7 +110,7 @@ where
             diagnostics: (),
             relations: ExpansionRoles {
                 elements: ElementReadsService,
-                decoded: DecodedService,
+                decoded: ryo_language::factory::new(observer.clone()).decoded(),
                 symbols: SymbolTableService,
                 names: NamesService,
                 builders: BuildersService,

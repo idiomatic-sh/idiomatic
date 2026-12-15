@@ -10,9 +10,9 @@ use crate::fixtures::contract::{Collect, QuietKit};
 use crate::inbound::use_cases::walk::fixtures::{CountingKit, FillProbe};
 use crate::outbound::syntax::fixtures::script;
 use ryo_language::{
-    ByteSlice, CellsService, DecodedService, Dictionaries as _, Dictionary, ElementReadsService,
-    FileId, FileTrees, FillItem as _, FrozenDictionary, Missing, NumericLiteral, NumericLiteralRow,
-    PointName, Relation, ReportText, Tree,
+    ByteSlice, CellsService, Dictionaries as _, Dictionary, ElementReadsService, FileId, FileTrees,
+    FillItem as _, FrozenDictionary, Missing, NumericLiteral, NumericLiteralRow, PointName,
+    ProjectInputsServicePort as _, Relation, ReportText, Tree,
 };
 use ryo_replay::PointProbe;
 use std::sync::atomic::Ordering;
@@ -97,7 +97,7 @@ fn check_writer_selection() {
         ),
         ElementReadsService,
         CellsService,
-        DecodedService,
+        ryo_language::factory::new(QuietKit).decoded(),
     );
     assert_eq!(fill_with(writer).partials, []);
     assert_eq!(

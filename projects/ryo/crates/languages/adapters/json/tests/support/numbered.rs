@@ -3,8 +3,8 @@
 use super::contract::QuietKit;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
-    ByteSlice, CellsService, DecodedService, DiagnosticRowsService, Dictionaries, FieldRequest,
-    FileId, FileSummary, FileTrees, Instruments, LanguageBuild, LanguageName, LanguageNaming,
+    ByteSlice, CellsService, DiagnosticRowsService, Dictionaries, FieldRequest, FileId,
+    FileSummary, FileTrees, Instruments, LanguageBuild, LanguageName, LanguageNaming,
     LanguageRegistration, NoteRequest, NumberedWalk, ProjectDependencies, ProjectEngine,
     ProjectInputsServicePort as _, RegistrationServicePort, SourcePath, SourceTextService,
     SymbolTableService, Symbols, TextRoles, VisitRequest, WalkEngine as _, WalkFactoryServicePort,
@@ -90,7 +90,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             cells: CellsService,
             source: SourceTextService::owned(observer),
             diagnostics: DiagnosticRowsService::new(observer, words.clone()),
-            relations: DecodedService,
+            relations: ryo_language::factory::new(observer).decoded(),
         },
     })
     .registration();

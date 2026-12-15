@@ -12,8 +12,8 @@ use crate::fixtures::contract::QuietKit;
 use crate::fixtures::decode::RewrittenNumber;
 use crate::types::RustParser;
 use ryo_language::{
-    Decoded, DecodedService, Element, FileSummary, Instruments, MeasurementCount, OutcomeName,
-    PointName, Position, PropertyText, TreeRead, TreeText as _,
+    Decoded, Element, FileSummary, Instruments, MeasurementCount, OutcomeName, PointName, Position,
+    ProjectInputsServicePort as _, PropertyText, TreeRead, TreeText as _,
 };
 use std::fmt::Write;
 use std::io::Result as IoResult;
@@ -99,7 +99,11 @@ where
 {
     let RustParser {
         syntax: adapter, ..
-    } = super::factory::new(OpaqueMacros(&OPAQUE_MACROS), kit, DecodedService);
+    } = super::factory::new(
+        OpaqueMacros(&OPAQUE_MACROS),
+        kit.clone(),
+        ryo_language::factory::new(kit).decoded(),
+    );
     // Record tree publication separately from parser passes.
     crate::outbound::syntax::fixtures::contract::parsed(&adapter, I::default(), source.as_bytes())
 }
@@ -381,10 +385,22 @@ fn check_invalid_numbers() {
 #[test]
 fn succeeds() {
     check_invalid_numbers();
-    check_numbers(DecodedService, "10.5");
-    check_numbers(RewrittenNumber::default(), "10.500");
+    check_numbers(ryo_language::factory::new(QuietKit).decoded(), "10.5");
+    check_numbers(
+        RewrittenNumber {
+            decoder: ryo_language::factory::new(QuietKit).decoded(),
+            writes: Arc::default(),
+            checks: Arc::default(),
+        },
+        "10.500",
+    );
     crate::outbound::syntax::fixtures::contract::check(|opaque| {
-        super::factory::new(opaque, QuietKit, DecodedService).syntax
+        super::factory::new(
+            opaque,
+            QuietKit,
+            ryo_language::factory::new(QuietKit).decoded(),
+        )
+        .syntax
     });
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

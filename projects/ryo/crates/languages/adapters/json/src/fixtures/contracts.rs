@@ -6,7 +6,7 @@ use ryo_language::walk::interface::{
     LanguageServicePort, SyntaxOutboundPort, WalkProviderServicePort,
 };
 use ryo_language::{
-    CellsService, DecodedService, DiagnosticRowsService, FileTrees, FixedNamesError, Instruments,
+    CellsService, DiagnosticRowsService, FileTrees, FixedNamesError, Instruments,
     LanguageConnection, OrdinaryRegistration, ProjectDependencies, ProjectInputsServicePort as _,
     Recognition, SourcePath, SourceTextService, SymbolTableService, TextRoles,
     WalkFactoryServicePort, WalkParts, WalkSelection,
@@ -32,7 +32,7 @@ pub(crate) fn linked() -> Result<LanguageConnection, FixedNamesError> {
             cells: CellsService,
             source: SourceTextService::owned(observer),
             diagnostics: DiagnosticRowsService::new(observer, words.clone()),
-            relations: DecodedService,
+            relations: ryo_language::factory::new(observer).decoded(),
         },
     })
     .registration();
@@ -107,7 +107,7 @@ pub(crate) fn selected_walk()
                 cells: CellsService,
                 source: SourceTextService::owned(QuietKit),
                 diagnostics: DiagnosticRowsService::new(QuietKit, words.clone()),
-                relations: DecodedService,
+                relations: ryo_language::factory::new(QuietKit).decoded(),
             },
             constructors: (
                 crate::outbound::syntax::adapters::jsonc_parser::factory::new,
@@ -141,8 +141,8 @@ where
             lookup: lookup.clone(),
             cells: CellsService,
             source: SourceTextService::owned(observer.clone()),
-            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
-            relations: DecodedService,
+            diagnostics: DiagnosticRowsService::new(observer.clone(), words.clone()),
+            relations: ryo_language::factory::new(observer).decoded(),
         },
     })
     .registration();

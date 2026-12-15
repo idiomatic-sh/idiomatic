@@ -5,15 +5,14 @@ use divan::{Bencher, Divan};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     BuildersService, ByteSlice, Catalog, CatalogService, CellWord, CellsService, ColumnNumber,
-    ColumnSet, Coverage, DecodedService, Demand, Dictionaries, ElementReadsService,
-    ExpansionMarksService, ExpansionRoles, FactAnswer, FactSource, FieldRequest, FileId,
-    FileRelation, FileRows, FileTrees, Instruments, LanguageBuild, LanguageName, LanguageNaming,
-    LanguageRegistration, MeasurementCount, NamedRequest, NamesService, NoteRequest,
-    NumberedConsumer, NumberedFile, NumberedWalk, OutcomeName, PointName, ProjectDependencies,
-    ProjectEngine, ProjectInputsServicePort as _, RegistrationServicePort, Relation, ShapesService,
-    SourcePath, SymbolTable, SymbolTableService, Symbols, TableFill, TextRoles, TypedReader,
-    VisitRequest, WalkEngine, WalkError, WalkFactoryServicePort, WalkRequest, WalkSelection,
-    WordRequest,
+    ColumnSet, Coverage, Demand, Dictionaries, ElementReadsService, ExpansionMarksService,
+    ExpansionRoles, FactAnswer, FactSource, FieldRequest, FileId, FileRelation, FileRows,
+    FileTrees, Instruments, LanguageBuild, LanguageName, LanguageNaming, LanguageRegistration,
+    MeasurementCount, NamedRequest, NamesService, NoteRequest, NumberedConsumer, NumberedFile,
+    NumberedWalk, OutcomeName, PointName, ProjectDependencies, ProjectEngine,
+    ProjectInputsServicePort as _, RegistrationServicePort, Relation, ShapesService, SourcePath,
+    SymbolTable, SymbolTableService, Symbols, TableFill, TextRoles, TypedReader, VisitRequest,
+    WalkEngine, WalkError, WalkFactoryServicePort, WalkRequest, WalkSelection, WordRequest,
 };
 
 /// Item count of the smaller generated input.
@@ -389,7 +388,7 @@ fn link_provider(workload: Workload<'_, '_>) {
             diagnostics: (),
             relations: ExpansionRoles {
                 elements: ElementReadsService,
-                decoded: DecodedService,
+                decoded: ryo_language::factory::new(observer).decoded(),
                 symbols: SymbolTableService,
                 names: NamesService,
                 builders: BuildersService,

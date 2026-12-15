@@ -42,7 +42,7 @@ fn main() -> Result<(), FixedNamesError> {
             diagnostics: (),
             relations: ryo_language::ExpansionRoles {
                 elements: ryo_language::ElementReadsService,
-                decoded: ryo_language::DecodedService,
+                decoded: ryo_language::factory::new(observer.clone()).decoded(),
                 symbols: ryo_language::SymbolTableService,
                 names: ryo_language::NamesService,
                 builders: ryo_language::BuildersService,

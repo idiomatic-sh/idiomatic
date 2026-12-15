@@ -4,11 +4,11 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSlice, ByteSpan, CellKind, CellWord, Cells as _, CellsService, Decoded, DecodedService,
-    DecodedText, Dictionary, ElementReads as _, ElementReadsService, Elements, FileId, Flag,
-    FloatBits, FloatBuffer, Integer, NameText, Offset, Position, PropertyId, Symbol,
-    SymbolTable as _, SymbolTableService, SymbolText, Symbols, Terms as _, TermsService, TextBytes,
-    TextId, UnknownName, Value,
+    ByteSlice, ByteSpan, CellKind, CellWord, Cells as _, CellsService, Decoded, DecodedText,
+    Dictionary, ElementReads as _, ElementReadsService, Elements, FileId, Flag, FloatBits,
+    FloatBuffer, Integer, NameText, Offset, Position, PropertyId, Symbol, SymbolTable as _,
+    SymbolTableService, SymbolText, Symbols, Terms as _, TermsService, TextBytes, TextId,
+    UnknownName, Value,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -160,18 +160,23 @@ fn decode_symbol(
 }
 
 /// Token decoder for observing the effect of a substituted syntax reader.
-pub(crate) struct RewrittenText<'a>(pub(crate) &'a AtomicUsize);
+pub(crate) struct RewrittenText<'a, D> {
+    /// Count substituted token reads.
+    pub(crate) count: &'a AtomicUsize,
+    /// Preserve non-token operations on the selected decoder.
+    pub(crate) decoder: D,
+}
 
-impl Decoded for RewrittenText<'_> {
+impl<D: Decoded> Decoded for RewrittenText<'_, D> {
     fn decoded_at<'e>(&self, _: &'e Elements, _: Position) -> DecodedText<'e> {
-        let _previous = self.0.fetch_add(1, Ordering::Relaxed);
+        let _previous = self.count.fetch_add(1, Ordering::Relaxed);
         DecodedText::Text("selected.rs".into())
     }
     fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b> {
-        DecodedService.binary64_text(bits, buffer)
+        self.decoder.binary64_text(bits, buffer)
     }
     fn exact_digits(&self, written: NameText<'_>, bits: FloatBits) -> Flag {
-        DecodedService.exact_digits(written, bits)
+        self.decoder.exact_digits(written, bits)
     }
     fn property_at<'e>(
         &self,
@@ -179,22 +184,24 @@ impl Decoded for RewrittenText<'_> {
         at: Position,
         property: PropertyId,
     ) -> DecodedText<'e> {
-        DecodedService.property_at(elements, at, property)
+        self.decoder.property_at(elements, at, property)
     }
 }
 
 /// A numeric decoder with a distinctive spelling and conservative exactness.
-#[derive(Clone, Default)]
-pub(crate) struct RewrittenNumber {
+#[derive(Clone)]
+pub(crate) struct RewrittenNumber<D> {
+    /// Preserve the actual parser values from this decoder.
+    pub(crate) decoder: D,
     /// Floats formatted into the syntax tree by this worker.
     pub(crate) writes: Arc<AtomicUsize>,
     /// Exactness checks performed during row extraction.
     pub(crate) checks: Arc<AtomicUsize>,
 }
 
-impl Decoded for RewrittenNumber {
+impl<D: Decoded> Decoded for RewrittenNumber<D> {
     fn decoded_at<'e>(&self, elements: &'e Elements, at: Position) -> DecodedText<'e> {
-        match DecodedService.decoded_at(elements, at) {
+        match self.decoder.decoded_at(elements, at) {
             DecodedText::Text(_) => DecodedText::Text("selected.rs".into()),
             other @ (DecodedText::Unrecorded | DecodedText::NotUtf8) => other,
         }
@@ -202,7 +209,7 @@ impl Decoded for RewrittenNumber {
 
     fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b> {
         assert_eq!(
-            <&str>::from(DecodedService.binary64_text(bits, buffer)),
+            <&str>::from(self.decoder.binary64_text(bits, buffer)),
             "10.5"
         );
         let _previous = self.writes.fetch_add(1, Ordering::Relaxed);
@@ -223,7 +230,7 @@ impl Decoded for RewrittenNumber {
         property: PropertyId,
     ) -> DecodedText<'e> {
         // Preserve actual parser output. Only scripted floats lack their numeric properties.
-        let stored = DecodedService.property_at(elements, at, property);
+        let stored = self.decoder.property_at(elements, at, property);
         if stored != DecodedText::Unrecorded
             || !ElementReadsService.children(elements, at).any(|child| {
                 ElementReadsService.kind_at(elements, child)

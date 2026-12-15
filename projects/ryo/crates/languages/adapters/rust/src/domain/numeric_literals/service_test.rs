@@ -9,9 +9,10 @@ use crate::fixtures::decode::RewrittenNumber;
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use crate::outbound::syntax::fixtures::script;
 use ryo_language::{
-    ByteSlice, CellsService, DecodedService, Dictionaries as _, ElementReadsService, FileId, Flag,
-    FrozenDictionary, PointName, ReportText, TextId, Tree,
+    ByteSlice, CellsService, Dictionaries as _, ElementReadsService, FileId, Flag,
+    FrozenDictionary, PointName, ProjectInputsServicePort as _, ReportText, TextId, Tree,
 };
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 type Input = &'static str;
@@ -66,7 +67,11 @@ fn subject(raw: Input) -> Value {
         ),
         ElementReadsService,
         CellsService,
-        RewrittenNumber::default(),
+        RewrittenNumber {
+            decoder: ryo_language::factory::new(QuietKit).decoded(),
+            writes: Arc::default(),
+            checks: Arc::default(),
+        },
     );
     let piece = crate::scripted_tree!(SourceFile { Literal { FloatNumber(raw) } });
     let (elements, mut symbols, text) = script::table_of(&piece);
@@ -115,7 +120,7 @@ fn succeeds() {
         ),
         ElementReadsService,
         CellsService,
-        DecodedService,
+        ryo_language::factory::new(QuietKit).decoded(),
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

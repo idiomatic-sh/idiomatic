@@ -9,11 +9,12 @@ use ryo_language::walk::interface::{
     WalkUseCase as _,
 };
 use ryo_language::{
-    AbsenceCause, ByteSlice, CellsService, ColumnNumber, ColumnSet, Count, DecodedService, Demand,
-    Dictionaries, Dictionary, ElementReadsService, FactAnswer, FactSource as _, FieldRequest,
-    FileId, FileRelation, FileTrees, Fillers, Flag, FrozenDictionary, Instruments,
-    MeasurementCount, NamedRequest, OutcomeName, ParsedFile, ParsedVisitServicePort, PointName,
-    Recognition, Relation, SourcePath, SourceWords, TreeRead, WalkError, WalkRequest,
+    AbsenceCause, ByteSlice, CellsService, ColumnNumber, ColumnSet, Count, Demand, Dictionaries,
+    Dictionary, ElementReadsService, FactAnswer, FactSource as _, FieldRequest, FileId,
+    FileRelation, FileTrees, Fillers, Flag, FrozenDictionary, Instruments, MeasurementCount,
+    NamedRequest, OutcomeName, ParsedFile, ParsedVisitServicePort, PointName,
+    ProjectInputsServicePort as _, Recognition, Relation, SourcePath, SourceWords, TreeRead,
+    WalkError, WalkRequest,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -44,7 +45,7 @@ pub(crate) fn declining_walk() -> impl WalkProviderServicePort {
         ElementReadsService,
         CellsService,
         crate::domain::scopes::factory::new(QuietKit, CellsService),
-        DecodedService,
+        ryo_language::factory::new(QuietKit).decoded(),
     )
 }
 
@@ -110,11 +111,11 @@ where
         ),
         ElementReadsService,
         CellsService,
-        crate::domain::scopes::factory::new(instruments, CellsService),
+        crate::domain::scopes::factory::new(instruments.clone(), CellsService),
         RustSyntaxInputs {
             syntax: FailingSyntax,
             source_words: SourceWords::Undeclared,
-            decoded: DecodedService,
+            decoded: ryo_language::factory::new(instruments).decoded(),
         },
     )
 }

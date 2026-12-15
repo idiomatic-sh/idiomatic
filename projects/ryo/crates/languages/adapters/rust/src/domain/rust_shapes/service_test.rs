@@ -8,7 +8,7 @@ use crate::fixtures::decode::RewrittenText;
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use crate::outbound::syntax::fixtures::{script, trees};
 use ryo_language::{
-    ByteSlice, DecodedService, ElementReadsService, FileId, NameText, Position, PreparedShapes,
+    ByteSlice, ElementReadsService, FileId, NameText, Position, PreparedShapes,
     ProjectInputsServicePort as _, ShapeClass, Shapes as _, ShapesService, Symbol,
     SymbolTable as _, SymbolTableService, Symbols, Tree,
 };
@@ -63,7 +63,7 @@ fn subject(scenario: Scenario) -> &'static str {
             let reader = super::factory::new(
                 QuietKit,
                 ElementReadsService,
-                DecodedService,
+                ryo_language::factory::new(QuietKit).decoded(),
                 intern,
                 ryo_language::factory::new(QuietKit).shapes(),
             );
@@ -85,7 +85,7 @@ fn succeeds() {
     check(&super::factory::new(
         QuietKit,
         ElementReadsService,
-        DecodedService,
+        ryo_language::factory::new(QuietKit).decoded(),
         intern,
         ryo_language::factory::new(kit.clone()).shapes(),
     ));
@@ -95,7 +95,7 @@ fn succeeds() {
     check(&super::factory::new(
         QuietKit,
         ElementReadsService,
-        DecodedService,
+        ryo_language::factory::new(QuietKit).decoded(),
         intern,
         ryo_language::factory::new(QuietKit).shapes(),
     ));
@@ -114,7 +114,10 @@ fn shape_keys_consult_the_selected_decoder() -> Value {
     let swapped = super::factory::new(
         QuietKit,
         ElementReadsService,
-        RewrittenText(&count),
+        RewrittenText {
+            count: &count,
+            decoder: ryo_language::factory::new(QuietKit).decoded(),
+        },
         intern,
         ryo_language::factory::new(QuietKit).shapes(),
     );

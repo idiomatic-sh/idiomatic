@@ -21,11 +21,11 @@ use crate::inbound::use_cases::walk::use_case::RustScratch;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, Catalog as _, CatalogService, CellsService, ColumnNumber, ColumnSet,
-    Comment, Count, Coverage, DeclaredColumn, DecodedService, Demand, Dictionary,
-    ElementReadsService, Elements, FactAnswer, FieldRequest, FileId, FileRelation, FileTrees,
-    FillExtent, Fillers, Flag, Function, IdentifierClassifier, KindBits, LanguageNaming, Lookup,
-    NameRef, NameText, NodeId, NoteRequest, NumberedFile, NumericLiteral, Position, Recognition,
-    Relation, RelationsItem as _, Scope, SourcePath, SourceWords, Spelling, StringLiteral, Symbol,
+    Comment, Count, Coverage, DeclaredColumn, Demand, Dictionary, ElementReadsService, Elements,
+    FactAnswer, FieldRequest, FileId, FileRelation, FileTrees, FillExtent, Fillers, Flag, Function,
+    IdentifierClassifier, KindBits, LanguageNaming, Lookup, NameRef, NameText, NodeId, NoteRequest,
+    NumberedFile, NumericLiteral, Position, ProjectInputsServicePort as _, Recognition, Relation,
+    RelationsItem as _, Scope, SourcePath, SourceWords, Spelling, StringLiteral, Symbol,
     SymbolTable as _, SymbolTableService, SymbolText, Symbols, TextBytes, TextCarriage, TextId,
     TextLookup, Tree, TreeRead, VisitRequest, WalkError, WalkRequest, WordForm, WordRequest,
 };
@@ -540,7 +540,7 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
         ElementReadsService,
         CellsService,
         WithoutFunctionNames,
-        DecodedService,
+        ryo_language::factory::new(QuietKit).decoded(),
     );
     let ordinary = contracts::walk();
     for (relation, columns, [own, expanded, cells, derived]) in [
@@ -907,7 +907,7 @@ fn check_path_readers() {
         ElementReadsService,
         CellsService,
         crate::domain::scopes::factory::new(kit.clone(), CellsService),
-        DecodedService,
+        ryo_language::factory::new(kit.clone()).decoded(),
     );
     let source = include_str!("../../../../tests/fixtures/relations/reference/input.rs");
     let expected = crate::fixtures::relation_fixture("reference").rows;
@@ -962,7 +962,11 @@ fn check_path_readers() {
 
 /// One worker choice controls both the parser's spelling and the reader's exactness.
 fn check_numeric_decoder() {
-    let decoder = RewrittenNumber::default();
+    let decoder = RewrittenNumber {
+        decoder: ryo_language::factory::new(QuietKit).decoded(),
+        writes: Arc::default(),
+        checks: Arc::default(),
+    };
     let worker = contracts::build_worker(
         QuietKit,
         RustLanguageInputs {

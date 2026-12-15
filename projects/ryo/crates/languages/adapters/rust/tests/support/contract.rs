@@ -3,7 +3,7 @@
 use super::tables_fake::{Collect, ColumnSink};
 use ryo_language::{
     BuildersService, ByteSlice, ByteSpan, Catalog as _, CatalogService, CellKind, CellWord,
-    Cells as _, CellsService, ColumnNumber, ColumnSet, DecodedService, Demand, Dictionary, Element,
+    Cells as _, CellsService, ColumnNumber, ColumnSet, Demand, Dictionary, Element,
     ElementReadsService, ExpansionMarksService, ExpansionRoles, FileColumns, FileId, FileSummary,
     FileTrees, FixedNamesError, Flag, Instruments, Integer, KindBits, LanguageConnection,
     MeasurementCount, NameText, NamesService, Offset, OrdinaryRegistration, OutcomeName, PointName,
@@ -636,7 +636,7 @@ where
             diagnostics: (),
             relations: ExpansionRoles {
                 elements: ElementReadsService,
-                decoded: DecodedService,
+                decoded: ryo_language::factory::new(observer.clone()).decoded(),
                 symbols: SymbolTableService,
                 names: NamesService,
                 builders: BuildersService,

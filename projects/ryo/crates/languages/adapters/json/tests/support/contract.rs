@@ -2,13 +2,13 @@
 //! helpers, spelled-kind coverage checks, and quiet measuring kit.
 use super::tables_fake::ColumnSink;
 use ryo_language::{
-    ByteSpan, CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet,
-    DecodedService, Demand, DiagnosticRowsService, Dictionary, Element, FactAnswer, FileColumns,
-    FileId, FileSummary, FileTrees, FillExtent, FixedNamesError, Flag, Instruments, Integer,
-    KindBits, LanguageConnection, MeasurementCount, NameText, Offset, OrdinaryRegistration,
-    OutcomeName, PointName, Position, ProjectDependencies, ProjectInputsServicePort as _,
-    SourceTextService, Symbol, SymbolTableService, Terms as _, TermsService, TextBytes,
-    TextCarriage, TextId, TextRoles, UnknownName, Value, WalkSelection,
+    ByteSpan, CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Demand,
+    DiagnosticRowsService, Dictionary, Element, FactAnswer, FileColumns, FileId, FileSummary,
+    FileTrees, FillExtent, FixedNamesError, Flag, Instruments, Integer, KindBits,
+    LanguageConnection, MeasurementCount, NameText, Offset, OrdinaryRegistration, OutcomeName,
+    PointName, Position, ProjectDependencies, ProjectInputsServicePort as _, SourceTextService,
+    Symbol, SymbolTableService, Terms as _, TermsService, TextBytes, TextCarriage, TextId,
+    TextRoles, UnknownName, Value, WalkSelection,
 };
 use std::collections::BTreeSet;
 
@@ -517,8 +517,8 @@ where
             lookup: lookup.clone(),
             cells: CellsService,
             source: SourceTextService::owned(observer.clone()),
-            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
-            relations: DecodedService,
+            diagnostics: DiagnosticRowsService::new(observer.clone(), words.clone()),
+            relations: ryo_language::factory::new(observer).decoded(),
         },
     })
     .registration();

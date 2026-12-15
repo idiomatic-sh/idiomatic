@@ -11,10 +11,11 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::contract;
 use ryo_language::{
-    ByteSlice, CellsService, Count, Decoded, DecodedService, DecodedText, Dictionaries, Elements,
-    FieldCode, FieldRequest, FileId, FileTrees, Flag, FloatBits, FloatBuffer, FrozenDictionary,
-    Integer, KindBits, MappingKind, NameText, Offset, Position, PropertyId, SourcePath,
-    SourceTextService, Symbol, TextBytes, TextId, TreeRead, TreeWrite as _, ValueKind, WalkRequest,
+    ByteSlice, CellsService, Count, Decoded, DecodedText, Dictionaries, Elements, FieldCode,
+    FieldRequest, FileId, FileTrees, Flag, FloatBits, FloatBuffer, FrozenDictionary, Integer,
+    KindBits, MappingKind, NameText, Offset, Position, ProjectInputsServicePort as _, PropertyId,
+    SourcePath, SourceTextService, Symbol, TextBytes, TextId, TreeRead, TreeWrite as _, ValueKind,
+    WalkRequest,
 };
 use ryo_replay::PointProbe;
 use std::borrow::Cow;
@@ -87,7 +88,7 @@ fn subject((token_kind, raw): Input) -> Value {
                 FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
             ),
         ),
-        DecodedService,
+        ryo_language::factory::new(QuietKit).decoded(),
     );
     let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
@@ -260,25 +261,30 @@ fn succeeds() {
                 FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
             ),
         ),
-        DecodedService,
+        ryo_language::factory::new(QuietKit).decoded(),
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// A second decoder records each request for a canonical floating-point spelling.
-#[derive(Clone, Default)]
-struct ObservedDecoder(Arc<AtomicUsize>);
+#[derive(Clone)]
+struct ObservedDecoder<D> {
+    /// Number of renderings requested from this decoder.
+    calls: Arc<AtomicUsize>,
+    /// Worker-selected implementation under observation.
+    decoder: D,
+}
 
-impl Decoded for ObservedDecoder {
+impl<D: Decoded> Decoded for ObservedDecoder<D> {
     fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b> {
-        let _prior = self.0.fetch_add(1, Ordering::Relaxed);
-        DecodedService.binary64_text(bits, buffer)
+        let _prior = self.calls.fetch_add(1, Ordering::Relaxed);
+        self.decoder.binary64_text(bits, buffer)
     }
     fn decoded_at<'e>(&self, elements: &'e Elements, at: Position) -> DecodedText<'e> {
-        DecodedService.decoded_at(elements, at)
+        self.decoder.decoded_at(elements, at)
     }
     fn exact_digits(&self, written: NameText<'_>, bits: FloatBits) -> Flag {
-        DecodedService.exact_digits(written, bits)
+        self.decoder.exact_digits(written, bits)
     }
     fn property_at<'e>(
         &self,
@@ -286,13 +292,16 @@ impl Decoded for ObservedDecoder {
         at: Position,
         property: PropertyId,
     ) -> DecodedText<'e> {
-        DecodedService.property_at(elements, at, property)
+        self.decoder.property_at(elements, at, property)
     }
 }
 
 /// Run the same checker through an observed decoder.
 fn uses_the_selected_decoder() {
-    let decoder = ObservedDecoder::default();
+    let decoder = ObservedDecoder {
+        calls: Arc::default(),
+        decoder: ryo_language::factory::new(QuietKit).decoded(),
+    };
     check(&super::factory::new(
         QuietKit,
         crate::domain::file_view::factory::new(
@@ -306,7 +315,7 @@ fn uses_the_selected_decoder() {
         ),
         decoder.clone(),
     ));
-    assert_eq!(decoder.0.load(Ordering::Relaxed), 1);
+    assert_eq!(decoder.calls.load(Ordering::Relaxed), 1);
 }
 
 /// The only collaborator using the worker clock is the ordinal service.
@@ -321,7 +330,11 @@ fn measured_places() {
             FileTrees::lookup(&ryo_language::testing::trees::factory::new(point.storage())).clone(),
         ),
     );
-    let service = super::factory::new(point.worker(), view.clone(), DecodedService);
+    let service = super::factory::new(
+        point.worker(),
+        view.clone(),
+        ryo_language::factory::new(point.worker()).decoded(),
+    );
     let parser = crate::outbound::syntax::adapters::jsonc_parser::factory::new(
         point.storage(),
         view.clone(),

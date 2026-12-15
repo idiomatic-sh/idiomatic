@@ -10,9 +10,9 @@ use crate::types::JsonPoint;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
-    CellsService, Comment, DecodedService, DiagnosticRowsService, Dictionaries, Entry, FileTrees,
-    FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration, Mapping,
-    NumberedWalk, PointName, ProjectDependencies, ProjectEngine, ProjectInputsServicePort as _,
+    CellsService, Comment, DiagnosticRowsService, Dictionaries, Entry, FileTrees, FixedNamesError,
+    Instruments, LanguageBuild, LanguageName, LanguageRegistration, Mapping, NumberedWalk,
+    PointName, ProjectDependencies, ProjectEngine, ProjectInputsServicePort as _,
     RegistrationServicePort, SequenceElement, SourceLocation, SourceTextService, StringLiteral,
     SymbolTableService, SyntaxError, TextRoles, WalkFactoryServicePort, WalkSelection,
 };
@@ -213,7 +213,7 @@ fn registered() -> Result<&'static str, FixedNamesError> {
             cells: CellsService,
             source: SourceTextService::owned(observer),
             diagnostics: DiagnosticRowsService::new(observer, words.clone()),
-            relations: DecodedService,
+            relations: ryo_language::factory::new(observer).decoded(),
         },
     })
     .registration();
