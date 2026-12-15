@@ -14,7 +14,6 @@ use ryo_engine::{
 use ryo_language::FilePath;
 use ryo_plan::lower::types::{PlanEmit, RuleId};
 use ryo_relations::{NO_FILE, NO_SYMBOL, cells::types::NodeId};
-use ryo_table::table::service::columns as shape_columns;
 use ryo_table::{table::{types::{ByteSpan, CellKind, CellWord, ColumnName, Offset, RowCount, RowNumber}, schema::{ColumnNumber, Shape}}, stored_read::interface::StoredReadServicePort as StoredRead};
 use ryo_tree::locate::types::{Line, LineColumn, Place};
 use std::collections::{BTreeMap, BTreeSet};
@@ -124,7 +123,7 @@ where
     if row_total == 0_usize {
         return Vec::new();
     }
-    let cols = shape_columns(shape);
+    let cols = shape.as_ref();
     let payload_width = cols.len();
     let total_width = usize::from(answers.width());
     let has_location = total_width >= payload_width.saturating_add(2_usize);

@@ -351,7 +351,7 @@ impl LanguagePort for BddLanguage {
         self.kinds.clone()
     }
 
-    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
+    fn connections(&self) -> &[LanguageConnection] {
         self.log
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

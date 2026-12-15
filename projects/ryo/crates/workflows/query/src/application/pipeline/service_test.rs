@@ -397,7 +397,7 @@ struct MatrixLanguage;
 
 impl LanguagePort for MatrixLanguage {
     type Instruments = Recorder;
-    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {

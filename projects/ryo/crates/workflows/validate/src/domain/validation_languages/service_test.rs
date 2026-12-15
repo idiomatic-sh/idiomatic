@@ -128,7 +128,7 @@ impl ProjectEngine for StubProject {
 pub(crate) fn connection_declaring(
     name: &str,
     declarations: &'static [FileRelation],
-) -> LanguageConnection<NoopInstruments> {
+) -> LanguageConnection {
     LanguageConnection::new(
         LanguageName::from(name.to_owned()),
         LanguageBuild::from(String::from("0.1.0")),

@@ -89,7 +89,7 @@ where
             slot: SlotIndex::from(0_usize),
             hosted: hosted.clone(),
         }]);
-        let unlinked: &[ryo_language::LanguageConnection<instrumentation::Off>] = &[];
+        let unlinked: &[ryo_language::LanguageConnection] = &[];
         let lang = resolve_source_language(&SourceLanguage::Recognized, unlinked)
             .map_err(|err| ReplayError::new(format!("{err:?}")))?;
         let mut specs = Vec::new();

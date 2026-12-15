@@ -203,7 +203,7 @@ impl LanguagePort for PointLanguage {
         self.0.clone()
     }
 
-    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &[]
     }
 

@@ -384,7 +384,7 @@ pub(super) struct ClosedProjectNeeds {
 pub(super) fn compute_closed_project_needs(
     closed_rules: &[ryo_engine::ClosedRule],
     programs: &Programs,
-    connections: &[LanguageConnection<impl Instruments>],
+    connections: &[LanguageConnection],
 ) -> ClosedProjectNeeds {
     if closed_rules.is_empty() {
         return ClosedProjectNeeds::default();
@@ -422,7 +422,7 @@ pub(super) fn compute_closed_project_needs(
 fn wanted_manifest_role(
     path: &FilePath,
     manifest_languages: &BTreeSet<LanguageNumber>,
-    connections: &[LanguageConnection<impl Instruments>],
+    connections: &[LanguageConnection],
 ) -> ManifestRole {
     if manifest_languages.is_empty() {
         return ManifestRole::NotManifest;
@@ -464,7 +464,7 @@ fn project_notes_for_file(
     file_lang: FileLanguage,
     path: &FilePath,
     needs: &ClosedProjectNeeds,
-    connections: &[LanguageConnection<impl Instruments>],
+    connections: &[LanguageConnection],
 ) -> ProjectNotes {
     let wants_notes = matches!(
         file_lang,
@@ -489,7 +489,7 @@ struct ScanRunContext<'a, E: PipelineEnv + 'a> {
     /// Prepared host tables and bindings.
     plan: &'a SlotExecutionPlan,
     /// Linked language connections.
-    connections: &'a [LanguageConnection<E::Instruments>],
+    connections: &'a [LanguageConnection],
     /// Prepared language metadata.
     prepared_languages: &'a [PreparedLanguage],
     /// Pre-recognized language per file ordinal.
@@ -750,7 +750,7 @@ fn merge_disk_read_failures(
 fn classify_slot_languages(
     files: &[HeldFile],
     source_language: ResolvedSourceLanguage,
-    connections: &[LanguageConnection<impl Instruments>],
+    connections: &[LanguageConnection],
 ) -> Vec<FileLanguage> {
     files
         .iter()
@@ -1733,7 +1733,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     fn admit_slot(
         &self,
         listed: ListedSlot,
-        connections: &[LanguageConnection<E::Instruments>],
+        connections: &[LanguageConnection],
         prepared_languages: &[PreparedLanguage],
     ) -> Result<AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>, PipelineError>
     {
@@ -2007,7 +2007,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     fn execute_pending_slots(
         &self,
         pending: &[AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>],
-        connections: &[LanguageConnection<E::Instruments>],
+        connections: &[LanguageConnection],
         prepared_languages: &[PreparedLanguage],
         counters: &mut BatchCounters,
         entries: &mut Vec<KeptEntry>,
@@ -2378,7 +2378,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         &self,
         slot: &AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
         loaded: &LoadedGroupState,
-        connections: &[LanguageConnection<E::Instruments>],
+        connections: &[LanguageConnection],
         prepared_languages: &[PreparedLanguage],
         counters: &mut BatchCounters,
     ) -> Result<ExecutedSlotReport, PipelineError> {
@@ -2672,7 +2672,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         counters: &mut BatchCounters,
     ) -> Result<ScanShardOutputs<<E::CrossFile as CrossFile>::Store>, PipelineError> {
         let screen_langs = build_screen_languages(ctx.connections, ctx.prepared_languages);
-        let scan_languages: Vec<ScanLanguage<'_, E::Instruments>> = ctx
+        let scan_languages: Vec<ScanLanguage<'_>> = ctx
             .connections
             .iter()
             .zip(ctx.prepared_languages.iter())
