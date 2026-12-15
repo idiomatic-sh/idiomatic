@@ -21,6 +21,7 @@ fn projection_requires_its_source_schema() {
         _,
         _,
         _,
+        _,
     >(
         &crate::operator_catalog::factory::new(OperatorItems, Off),
         crate::compare::factory::new(FunctionItems, Off),
@@ -28,6 +29,7 @@ fn projection_requires_its_source_schema() {
         Off,
         crate::kernels::concepts::select::factory::new(Off),
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        crate::builder::execution(Off),
     ));
 }
 

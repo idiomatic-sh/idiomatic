@@ -4,6 +4,6 @@ use super::service::SelectOrderService;
 use instrumentation::Instruments;
 
 /// Use the same ordering policy throughout one kernel execution.
-pub(crate) fn new(kit: &impl Instruments) -> impl SelectOrderServicePort {
+pub fn new(kit: impl Instruments) -> impl SelectOrderServicePort + Clone + Send + Sync {
     SelectOrderService::new(kit)
 }

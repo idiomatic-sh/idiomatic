@@ -25,6 +25,7 @@ fn check_step_ready_rejects_unprepared_worker_shape() {
         Off,
         crate::kernels::concepts::select::factory::new(Off),
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        crate::builder::execution(Off),
     );
     let prepared_step = kernels
         .prepare(

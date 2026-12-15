@@ -20,10 +20,10 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Borrow one frame for a complete invocation, including recursive producer requests.
 pub(crate) fn new<'scope, 'r, I, O, D, Store, P, R>(
     owner: &'scope O,
-    evaluator: impl EvaluateServicePort + 'scope,
-    resolver: impl InputsServicePort + 'scope,
-    native: impl NativeKeyedServicePort + 'scope,
-    order: impl SelectOrderServicePort + 'scope,
+    evaluator: &'scope impl EvaluateServicePort,
+    resolver: &'scope impl InputsServicePort,
+    native: &'scope impl NativeKeyedServicePort,
+    order: &'scope impl SelectOrderServicePort,
     run: &'scope mut Evaluation<'r, D, Store, P, R>,
 ) -> impl KernelExecutionServicePort<'scope, 'r, Store = Store> + 'scope
 where

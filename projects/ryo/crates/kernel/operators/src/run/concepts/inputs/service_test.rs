@@ -3,8 +3,8 @@ use super::interface::InputsServicePort as _;
 use super::service::lent_relation;
 use crate::kernels::types::Evaluation;
 use crate::prepare::types::Producer;
+use crate::run::concepts::inputs::types::ResolvedInput;
 use crate::run::interface::RunServicePort as _;
-use crate::run::schema::ResolvedInput;
 use crate::run::types::RunPhase;
 use crate::test_tables::Store;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -53,7 +53,10 @@ fn reads_lent_relation_inputs_for_union() {
 #[test]
 fn resolve_input_counts_only_open_readers_and_reports_rejected_acquisitions() {
     let kit = Recorder::default();
-    let inputs = super::factory::new(&kit);
+    let inputs = super::factory::new(
+        kit.clone(),
+        crate::run::concepts::native_tables::factory::new(kit.clone()),
+    );
     let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
     work.plan.0.nodes.last_mut().unwrap().producers[0] = Producer::Supplied(0.into());
     let (driver, buffers) = work.worker.split_frame();

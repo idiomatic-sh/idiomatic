@@ -2,6 +2,7 @@
 //! syntax-filtered producers run before unfiltered trees, heavy traversals, or unfilled relations.
 use super::interface::SelectOrderServicePort;
 use crate::compare::types::Scalar;
+use crate::kernels::types::BoundCondition;
 use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::concepts::select_execution::interface::PredicateTerms as _;
 use crate::operator_catalog::types::OperatorCall as Call;
@@ -168,19 +169,20 @@ fn unfilled_relation_producer(
 }
 
 /// Read the candidate profiles without borrowing the worker table store.
-pub(super) struct SelectOrderService<'a, I> {
+#[derive(Clone)]
+pub(super) struct SelectOrderService<I> {
     /// Recorder of the executing worker.
-    kit: &'a I,
+    kit: I,
 }
 
-impl<'a, I: Instruments> SelectOrderService<'a, I> {
+impl<I: Instruments> SelectOrderService<I> {
     /// Use the worker's observer for every ordering decision.
-    pub(super) const fn new(kit: &'a I) -> Self {
+    pub(super) const fn new(kit: I) -> Self {
         Self { kit }
     }
 }
 
-impl<I: Instruments> SelectOrderServicePort for SelectOrderService<'_, I> {
+impl<I: Instruments> SelectOrderServicePort for SelectOrderService<I> {
     /// Choose the partner source ordinal (0 or 1) for a two-source select.
     fn partner_ordinal(&self, probe: &ProbeMark) -> SourceOrdinal {
         match probe {
@@ -218,9 +220,10 @@ impl<I: Instruments> SelectOrderServicePort for SelectOrderService<'_, I> {
         program: &PreparedProgram,
         node: &BoundNode,
         fills: &FxHashSet<RelationInput>,
-        condition: &Scalar,
+        condition: BoundCondition<'_>,
         probe: &ProbeMark,
     ) -> SourceOrdinal {
+        let condition = condition.0;
         let default_partner = self.partner_ordinal(probe);
         let default_first = self.kept_ordinal(default_partner);
         let p_first = producer_profile(program, node, default_first);
@@ -259,7 +262,7 @@ impl<I: Instruments> SelectOrderServicePort for SelectOrderService<'_, I> {
         node: &BoundNode,
         fills: &FxHashSet<RelationInput>,
     ) -> SourceOrdinal {
-        let kit = self.kit;
+        let kit = &self.kit;
         let point = concat!(module_path!(), stringify!(::choose_paired_first)).into();
         let start = kit.enter(point);
         let first: SourceOrdinal = {

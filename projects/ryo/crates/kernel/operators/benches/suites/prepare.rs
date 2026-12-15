@@ -62,13 +62,14 @@ pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
     let uniqueness = ops::kernels::concepts::select_uniqueness::factory::new(Off);
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
-            ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _>(
+            ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
                 &ops::operator_catalog::factory::new(OperatorItems, Off),
                 hint::black_box(compare.clone()),
                 dictionaries.clone(),
                 Off,
                 select.clone(),
                 uniqueness.clone(),
+                crate::builder::execution(Off),
             )
         });
     });

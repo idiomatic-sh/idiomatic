@@ -1,4 +1,5 @@
 //! Assemble a worker from independently chosen kernel policies.
+use super::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use super::interface::KernelsServicePort;
 use super::service::KernelsService;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
@@ -15,17 +16,19 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// Select the worker's catalog, scalar implementation, dictionary and projection policies.
-pub fn new<S, C, I, Words, Select, Uniqueness, Ops, Fns, Catalog>(
+pub fn new<S, C, I, Words, Select, Uniqueness, Ops, Fns, Catalog, Policies>(
     catalog: &Catalog,
     compare: C,
     dictionaries: Words,
     instruments: I,
     select: Select,
     uniqueness: Uniqueness,
+    policies: Policies,
 ) -> impl KernelsServicePort<S, Selection = Fns>
-+ use<S, C, I, Words, Select, Uniqueness, Ops, Fns, Catalog>
++ use<S, C, I, Words, Select, Uniqueness, Ops, Fns, Catalog, Policies>
 where
     S: WorkerTablesServicePort,
+    Policies: ExecutionPoliciesServicePort,
     Catalog: OperatorSelection<Items = Ops>,
     Select: SelectServicePort,
     Uniqueness: SelectUniquenessServicePort,
@@ -42,5 +45,6 @@ where
         instruments,
         select,
         uniqueness,
+        policies,
     )
 }

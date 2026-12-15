@@ -214,6 +214,7 @@ fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
         Off,
         ScanOnly,
         Deduplicate,
+        crate::builder::execution(Off),
     );
     let condition = || {
         Scalar::Compare(

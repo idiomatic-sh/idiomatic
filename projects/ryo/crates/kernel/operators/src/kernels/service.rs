@@ -27,6 +27,8 @@ use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
 use crate::kernels::concepts::execute::schema::{
     AntiPhase, KernelDispatch, KernelProgress, KernelState, PairProbeState, PrimaryCount, PullKind,
 };
+use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::select::types::{AccessPath, Admission};
 use crate::kernels::concepts::select_uniqueness::{
     schema::BoundProjectionFacts, types::RowDelivery,
@@ -92,12 +94,12 @@ use crate::run::concepts::evaluate::service as evaluate;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::inputs::service as inputs;
+use crate::run::concepts::inputs::types::ResolvedInput;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::concepts::native_keyed::schema::BucketedScan;
 use crate::run::concepts::native_keyed::service::NativePartner;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::concepts::writers::service as writers;
-use crate::run::schema::ResolvedInput;
 use crate::run::service as run;
 use crate::run::types::{NodeRows, NodeTable, RunPhase, TableHandle, WriterSlot};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
@@ -122,9 +124,12 @@ pub(crate) struct KernelsService<
     Words,
     Select,
     Uniqueness,
+    Policies,
     Ops = OperatorItems,
     Fns = FunctionItems,
 > {
+    /// Services retained for every kernel invocation.
+    policies: Policies,
     /// Candidate access path selected by the caller.
     select: Select,
     /// Duplicate handling selected by the caller.
@@ -140,8 +145,8 @@ pub(crate) struct KernelsService<
     /// Scalar selection supplied by the caller for this worker.
     items: Fns,
 }
-impl<C, I, Words, Select, Uniqueness, Ops, Fns>
-    KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+impl<Policies: ExecutionPoliciesServicePort, C, I, Words, Select, Uniqueness, Ops, Fns>
+    KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 where
     Ops: Clone,
     Fns: Clone,
@@ -156,6 +161,7 @@ where
         instruments: I,
         select: Select,
         uniqueness: Uniqueness,
+        policies: Policies,
     ) -> Self {
         let items = compare.selected_functions().clone();
         Self {
@@ -164,24 +170,41 @@ where
             operators: catalog.selected_operators().clone(),
             select,
             uniqueness,
+            policies,
             items,
             instruments,
         }
     }
 }
 
-impl<Select, Uniqueness, C, I, Words: InternServicePort, Ops: OperatorBindings<OperatorCall>, Fns>
-    OperatorShapeServicePort<OperatorCall>
-    for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+impl<
+    Policies: ExecutionPoliciesServicePort,
+    Select,
+    Uniqueness,
+    C,
+    I,
+    Words: InternServicePort,
+    Ops: OperatorBindings<OperatorCall>,
+    Fns,
+> OperatorShapeServicePort<OperatorCall>
+    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 {
     fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         self.operators.shape_of(call, inputs)
     }
 }
 
-impl<Select, Uniqueness, C, I, Words: InternServicePort, Ops: OperatorBindings<OperatorCall>, Fns>
-    OperatorRecipeServicePort<OperatorCall>
-    for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+impl<
+    Policies: ExecutionPoliciesServicePort,
+    Select,
+    Uniqueness,
+    C,
+    I,
+    Words: InternServicePort,
+    Ops: OperatorBindings<OperatorCall>,
+    Fns,
+> OperatorRecipeServicePort<OperatorCall>
+    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 {
     fn bind_item(
         &self,
@@ -225,8 +248,16 @@ impl<Select, Uniqueness, C, I, Words: InternServicePort, Ops: OperatorBindings<O
         }
     }
 }
-impl<Select, Uniqueness, C, I: Instruments, Words, Ops, Fns: ScalarSelectionServicePort>
-    ObservationServicePort for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+impl<
+    Policies: ExecutionPoliciesServicePort,
+    Select,
+    Uniqueness,
+    C,
+    I: Instruments,
+    Words,
+    Ops,
+    Fns: ScalarSelectionServicePort,
+> ObservationServicePort for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
@@ -235,6 +266,7 @@ impl<Select, Uniqueness, C, I: Instruments, Words, Ops, Fns: ScalarSelectionServ
 }
 
 impl<
+    Policies: ExecutionPoliciesServicePort,
     Store: Tables,
     Select: SelectServicePort,
     Uniqueness: SelectUniquenessServicePort,
@@ -243,13 +275,22 @@ impl<
     Words: InternServicePort,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
-> KernelsServicePort<Store> for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+> KernelsServicePort<Store>
+    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 {
     type Selection = <Self as ScalarBindingsServicePort>::Selection;
 }
 
-impl<Select, Uniqueness, C, I, Ops, Fns, Words: InternServicePort> BindingWordsServicePort
-    for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+impl<
+    Policies: ExecutionPoliciesServicePort,
+    Select,
+    Uniqueness,
+    C,
+    I,
+    Ops,
+    Fns,
+    Words: InternServicePort,
+> BindingWordsServicePort for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 {
     type Words = Words;
     fn literals(&self) -> &Words {
@@ -257,8 +298,16 @@ impl<Select, Uniqueness, C, I, Ops, Fns, Words: InternServicePort> BindingWordsS
     }
 }
 
-impl<Select, Uniqueness, C: CompareServicePort, I, Words, Ops, Fns> KernelBindingServicePort
-    for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+impl<
+    Policies: ExecutionPoliciesServicePort,
+    Select,
+    Uniqueness,
+    C: CompareServicePort,
+    I,
+    Words,
+    Ops,
+    Fns,
+> KernelBindingServicePort for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 {
     type Comparison = C;
     fn comparison(&self) -> &C {
@@ -266,8 +315,9 @@ impl<Select, Uniqueness, C: CompareServicePort, I, Words, Ops, Fns> KernelBindin
     }
 }
 
-impl<Select, Uniqueness, C, I, Words, Ops, Fns> ScalarBindingsServicePort
-    for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+impl<Policies: ExecutionPoliciesServicePort, Select, Uniqueness, C, I, Words, Ops, Fns>
+    ScalarBindingsServicePort
+    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 {
     type Selection = Fns;
     fn selected_functions(&self) -> &Fns {
@@ -275,8 +325,17 @@ impl<Select, Uniqueness, C, I, Words, Ops, Fns> ScalarBindingsServicePort
     }
 }
 
-impl<Select, Uniqueness, C: CompareServicePort, I, Words, Ops, Fns> ExpressionBindingServicePort
-    for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+impl<
+    Policies: ExecutionPoliciesServicePort,
+    Select,
+    Uniqueness,
+    C: CompareServicePort,
+    I,
+    Words,
+    Ops,
+    Fns,
+> ExpressionBindingServicePort
+    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 {
     fn bind_expression(
         &self,
@@ -295,6 +354,7 @@ impl<Select, Uniqueness, C: CompareServicePort, I, Words, Ops, Fns> ExpressionBi
 }
 
 impl<
+    Policies: ExecutionPoliciesServicePort,
     C,
     I: Instruments,
     Words,
@@ -302,7 +362,8 @@ impl<
     Uniqueness: SelectUniquenessServicePort,
     Ops,
     Fns: ScalarSelectionServicePort,
-> SelectionCompilerServicePort for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+> SelectionCompilerServicePort
+    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 {
     fn build_selection(
         &self,
@@ -344,6 +405,37 @@ impl<
     }
 }
 
+impl<C, I, Words, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
+    ExecutionBindingServicePort
+    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
+where
+    Self: ObservationServicePort
+        + KernelPrepareServicePort
+        + UnaryBindingServicePort
+        + PairedBindingServicePort
+        + SelectionBindingServicePort,
+{
+    fn execution<'scope, 'r, D, Store, P, R>(
+        &'scope self,
+        run: &'scope mut Evaluation<'r, D, Store, P, R>,
+    ) -> impl KernelExecutionServicePort<'scope, 'r, Store = Store> + 'scope
+    where
+        Store: Tables + 'r,
+        D: RunDriverServicePort<Store>,
+        P: PlanInputsServicePort<Store>,
+        R: FileResourcesServicePort,
+    {
+        crate::kernels::concepts::execution_binding::factory::new(
+            self,
+            self.policies.evaluator(),
+            self.policies.resolver(),
+            self.policies.native(),
+            self.policies.order(),
+            run,
+        )
+    }
+}
+
 /// One outstanding kernel invocation. Suspend and resume keep a single borrow of the live frame.
 pub(super) struct KernelExecutionService<
     'scope,
@@ -364,13 +456,13 @@ pub(super) struct KernelExecutionService<
     /// Selected worker capabilities.
     owner: &'scope O,
     /// Publish results into the selected worker scope.
-    evaluator: Eval,
+    evaluator: &'scope Eval,
     /// Resolve the current input against the active worker.
-    resolver: Resolver,
+    resolver: &'scope Resolver,
     /// Probe native indexes before materializing a partner.
-    native: Native,
+    native: &'scope Native,
     /// Determine driving and probe sides from the live relation set.
-    order: Order,
+    order: &'scope Order,
     /// The exact frame entered by the driver.
     run: &'scope mut Evaluation<'r, D, Store, P, R>,
 }
@@ -556,10 +648,10 @@ where
     pub(super) fn new(
         kit: &'scope I,
         owner: &'scope O,
-        evaluator: Eval,
-        resolver: Resolver,
-        native: Native,
-        order: Order,
+        evaluator: &'scope Eval,
+        resolver: &'scope Resolver,
+        native: &'scope Native,
+        order: &'scope Order,
         run: &'scope mut Evaluation<'r, D, Store, P, R>,
     ) -> Self {
         Self {
@@ -1696,7 +1788,7 @@ where
         }
         let bucket = if state.pair_probe.is_none() {
             self.native
-                .select_bucket(self.run, partner, condition, partner_slot)?
+                .select_bucket(self.run, partner, condition.into(), partner_slot)?
         } else {
             BucketedScan::Declined
         };
@@ -1789,7 +1881,7 @@ where
             self.run.program,
             node,
             &self.run.buffers.scratch.fills,
-            condition,
+            condition.into(),
             &args.probe,
         );
         let kept_ord = self.order.kept_ordinal(partner);
@@ -1797,7 +1889,7 @@ where
             match self.native.select_bucket(
                 self.run,
                 kept_ord,
-                condition,
+                condition.into(),
                 &self.run.frame_slots[0],
             )? {
                 BucketedScan::Matched(bucketed) => {
@@ -1903,23 +1995,24 @@ where
         }
         if node.source_shapes.len() == 1 {
             let slot = OnceCell::new();
-            let (source, bucket_col) =
-                match self
-                    .native
-                    .select_bucket(self.run, 0.into(), select.condition(), &slot)?
-                {
-                    BucketedScan::Matched(bucketed) => (bucketed.reader, Some(bucketed.column)),
-                    BucketedScan::Empty => {
-                        self.run.output = NodeTable::Empty;
-                        return Ok(KernelProgress::Done);
+            let (source, bucket_col) = match self.native.select_bucket(
+                self.run,
+                0.into(),
+                select.condition().into(),
+                &slot,
+            )? {
+                BucketedScan::Matched(bucketed) => (bucketed.reader, Some(bucketed.column)),
+                BucketedScan::Empty => {
+                    self.run.output = NodeTable::Empty;
+                    return Ok(KernelProgress::Done);
+                }
+                BucketedScan::Declined => {
+                    if let Some(id) = self.missing_node(owner, 0.into())? {
+                        return Ok(KernelProgress::NeedNode(id));
                     }
-                    BucketedScan::Declined => {
-                        if let Some(id) = self.missing_node(owner, 0.into())? {
-                            return Ok(KernelProgress::NeedNode(id));
-                        }
-                        (self.pull_ready(owner, 0.into(), &slot)?, None)
-                    }
-                };
+                    (self.pull_ready(owner, 0.into(), &slot)?, None)
+                }
+            };
             if usize::from(source.rows()) == 0 {
                 self.run.output = NodeTable::Empty;
                 return Ok(KernelProgress::Done);

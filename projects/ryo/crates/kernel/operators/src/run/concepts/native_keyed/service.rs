@@ -3,6 +3,7 @@ use super::interface::NativeKeyedServicePort;
 use super::schema::{BucketedReader, BucketedScan};
 use crate::compare::types::{Comparator, Scalar};
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::types::BoundCondition;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::select_execution::interface::PredicateTerms as _;
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
@@ -445,22 +446,23 @@ where
 }
 
 /// Probe the selected native index and record its result.
-pub(super) struct NativeKeyedService<'a, I> {
+#[derive(Clone)]
+pub(super) struct NativeKeyedService<I> {
     /// Observer shared with the execution that opened this service.
-    instruments: &'a I,
+    instruments: I,
 }
-impl<'a, I: Instruments> NativeKeyedService<'a, I> {
+impl<I: Instruments> NativeKeyedService<I> {
     /// Observe native index probes through the current execution.
-    pub(super) fn new(instruments: &'a I) -> Self {
+    pub(super) fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: Instruments> NativeKeyedServicePort for NativeKeyedService<'_, I> {
+impl<I: Instruments> NativeKeyedServicePort for NativeKeyedService<I> {
     fn select_bucket<'t, D, S, P, R>(
         &self,
         run: &mut Evaluation<'_, D, S, P, R>,
         ordinal: SourceOrdinal,
-        condition: &Scalar,
+        condition: BoundCondition<'_>,
         slot: &'t OnceCell<S::Table>,
     ) -> Result<BucketedScan<'t, S>, OperatorFault>
     where
@@ -468,10 +470,10 @@ impl<I: Instruments> NativeKeyedServicePort for NativeKeyedService<'_, I> {
         P: PlanInputsServicePort<S>,
         R: FileResourcesServicePort,
     {
-        let kit = self.instruments;
+        let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::select_bucket)).into();
         let start = kit.enter(point);
-        let answer = read_bucket(run, ordinal, condition, slot);
+        let answer = read_bucket(run, ordinal, condition.0, slot);
         let outcome = match &answer {
             Ok(BucketedScan::Matched(_)) => stringify!(Matched),
             Ok(BucketedScan::Empty) => stringify!(Empty),

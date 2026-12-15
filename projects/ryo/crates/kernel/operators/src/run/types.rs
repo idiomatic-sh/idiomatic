@@ -240,7 +240,7 @@ pub(crate) enum Materialization {
 pub struct SourceSpelling(pub(crate) Vec<u8>);
 
 /// Output and input projections may have different names, kinds and column counts.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum WriterSlot {
     /// A node's declared output, also used by a Base forwarding its native source.
     Output(PlanNodeId),

@@ -3,14 +3,17 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::run::schema::ResolvedInput;
+use crate::run::concepts::inputs::types::ResolvedInput;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
 /// Resolve inputs before any upstream work or relation fill.
-pub(crate) trait InputsServicePort {
+pub trait InputsServicePort {
     /// Resolve an input ordinal as far as possible without invoking `Run::run` or instrumented fills.
+    ///
+    /// # Errors
+    /// Returns the original resolution fault if the requested source is unavailable.
     fn resolve_input<'p, 't, D, S, P, R>(
         &self,
         run: &mut Evaluation<'p, D, S, P, R>,

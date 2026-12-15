@@ -7,6 +7,7 @@ use crate::compare::interface::CompareServicePort;
 use crate::compare::schema::{GlobPatternList, PatternBytes};
 use crate::compare::types::{BoundComparison, BoundPredicate, Function, LiteralText, Scalar};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::recipe::types::RecipeScope;
 use crate::kernels::concepts::recipe::types::StepRecipe;
@@ -268,6 +269,7 @@ impl<S: Tables> Debug for KernelRun<'_, S> {
 }
 
 impl<
+    Policies: ExecutionPoliciesServicePort,
     Select: SelectServicePort,
     Uniqueness: SelectUniquenessServicePort,
     C: CompareServicePort + Clone + Send + Sync,
@@ -275,7 +277,7 @@ impl<
     Ops: OperatorBindings<Call> + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
     Words: InternServicePort,
-> KernelPrepareServicePort for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+> KernelPrepareServicePort for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 {
     fn prepare(
         &self,

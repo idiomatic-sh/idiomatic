@@ -191,7 +191,7 @@ fn bucket_worker()
 #[test]
 fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_failures() {
     let kit = Recorder::default();
-    let native_keyed = crate::run::concepts::native_keyed::factory::new(&kit);
+    let native_keyed = crate::run::concepts::native_keyed::factory::new(kit.clone());
     let mut work = bucket_worker();
     {
         let tree = work.input.tree.writer(1.into());
@@ -224,37 +224,37 @@ fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_fa
     run.node = u32::MAX.into();
     assert_eq!(
         native_keyed
-            .select_bucket(&mut run, 0.into(), &kind(1), &slot)
+            .select_bucket(&mut run, 0.into(), (&kind(1)).into(), &slot)
             .err(),
         Some(OperatorFault::NotRun)
     );
     run.node = work.node;
     run.inputs.extent = NativeExtent::Filled;
     assert!(matches!(
-        native_keyed.select_bucket(&mut run, 0.into(), &kind(1), &slot),
+        native_keyed.select_bucket(&mut run, 0.into(), (&kind(1)).into(), &slot),
         Ok(BucketedScan::Declined)
     ));
     run.inputs.extent = NativeExtent::Whole;
     run.inputs.grammar_kinds = TestTable::vocabulary([]);
     assert_eq!(
         native_keyed
-            .select_bucket(&mut run, 0.into(), &kind(1), &slot)
+            .select_bucket(&mut run, 0.into(), (&kind(1)).into(), &slot)
             .err(),
         Some(OperatorFault::Unbound)
     );
     run.inputs.grammar_kinds = TestTable::vocabulary([1.into()]);
     assert!(matches!(
-        native_keyed.select_bucket(&mut run, 0.into(), &kind(2), &slot),
+        native_keyed.select_bucket(&mut run, 0.into(), (&kind(2)).into(), &slot),
         Ok(BucketedScan::Empty)
     ));
     assert!(slot.get().is_none());
     assert!(matches!(
-        native_keyed.select_bucket(&mut run, 0.into(), &kind(1), &slot),
+        native_keyed.select_bucket(&mut run, 0.into(), (&kind(1)).into(), &slot),
         Ok(BucketedScan::Matched(_))
     ));
     assert_eq!(
         native_keyed
-            .select_bucket(&mut run, 0.into(), &kind(1), &slot)
+            .select_bucket(&mut run, 0.into(), (&kind(1)).into(), &slot)
             .err(),
         Some(OperatorFault::WrongBinding)
     );
@@ -264,7 +264,7 @@ fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_fa
     run.program = &damaged;
     assert_eq!(
         native_keyed
-            .select_bucket(&mut run, 0.into(), &kind(1), &slot)
+            .select_bucket(&mut run, 0.into(), (&kind(1)).into(), &slot)
             .err(),
         Some(OperatorFault::ShapeMismatch)
     );

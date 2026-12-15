@@ -14,6 +14,7 @@ pub(crate) mod cycles_kernel;
 pub(crate) mod difference_kernel;
 pub(crate) mod execute;
 pub(crate) mod execution_binding;
+pub mod execution_policies;
 pub(crate) mod extend_kernel;
 pub(crate) mod fits_rendered_kernel;
 pub(crate) mod flat_eval;
@@ -52,7 +53,7 @@ pub(crate) mod rows_kernel;
 /// Select the select policy.
 pub mod select;
 pub(crate) mod select_kernel;
-pub(crate) mod select_order;
+pub mod select_order;
 /// Select the select uniqueness policy.
 pub mod select_uniqueness;
 pub(crate) mod selection_binding;

@@ -3,8 +3,8 @@ use super::interface::NativeKeyedServicePort;
 use super::service::NativeKeyedService;
 use instrumentation::Instruments;
 
-/// Borrow the observer already installed for this kernel execution.
-pub(crate) fn new<I>(instruments: &I) -> impl NativeKeyedServicePort + '_
+/// Retain the observer selected at worker construction.
+pub fn new<I>(instruments: I) -> impl NativeKeyedServicePort + Clone + Send + Sync
 where
     I: Instruments,
 {

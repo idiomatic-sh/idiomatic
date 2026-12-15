@@ -8,6 +8,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
@@ -61,6 +62,7 @@ pub(crate) fn worker<I, Words>(
     Words,
     impl SelectServicePort,
     impl SelectUniquenessServicePort,
+    impl ExecutionPoliciesServicePort,
 >
 where
     I: Instruments,
@@ -72,7 +74,8 @@ where
         dictionaries,
         kit.clone(),
         crate::kernels::concepts::select::factory::new(kit.clone()),
-        crate::kernels::concepts::select_uniqueness::factory::new(kit),
+        crate::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
+        crate::builder::execution(kit),
     )
 }
 

@@ -4,14 +4,20 @@ use crate::run::types::WriterSlot;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 
 /// The prepared physical columns of one native relation.
-#[derive(Clone, Copy)]
-pub(crate) struct Projection<'a> {
+#[derive(Clone, Copy, Debug)]
+pub struct Projection<'a> {
     /// Stable place of the projection in the prepared plan.
-    pub writer: WriterSlot,
+    pub(crate) writer: WriterSlot,
     /// Declared output names, kinds, and their order.
-    pub shape: &'a Shape,
+    pub(crate) shape: &'a Shape,
     /// Native relation providing the values.
-    pub form: TreeForm,
+    pub(crate) form: TreeForm,
     /// Explicit source ordinals, or implicit leading columns when empty.
-    pub columns: &'a [ColumnNumber],
+    pub(crate) columns: &'a [ColumnNumber],
+}
+
+impl AsRef<Shape> for Projection<'_> {
+    fn as_ref(&self) -> &Shape {
+        self.shape
+    }
 }

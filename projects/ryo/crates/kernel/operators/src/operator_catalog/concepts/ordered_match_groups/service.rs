@@ -3,6 +3,7 @@ use super::interface::OrderedMatchGroupsServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::kernels::concepts::columns::interface::ColumnsServicePort as _;
 use crate::kernels::concepts::columns::schema::{OpenedColumns, Pick};
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::service::KernelsService;
 use crate::operands::types::{AsOfBound, OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
@@ -320,8 +321,17 @@ fn key_kinds(shape: &Shape, keys: &[ColumnName]) -> Result<Vec<CellKind>, Operat
         .collect()
 }
 
-impl<Select, Uniqueness, C, I: Instruments, Words, Ops, Fns: ScalarSelectionServicePort>
-    OrderedMatchGroupsServicePort for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+impl<
+    Policies: ExecutionPoliciesServicePort,
+    Select,
+    Uniqueness,
+    C,
+    I: Instruments,
+    Words,
+    Ops,
+    Fns: ScalarSelectionServicePort,
+> OrderedMatchGroupsServicePort
+    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 {
     fn consume_inputs<'a, Rows>(
         &self,

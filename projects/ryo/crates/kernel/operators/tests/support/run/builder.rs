@@ -76,6 +76,19 @@ pub(crate) fn operator_catalog(
     ops::operator_catalog::factory::new(OperatorItems, kit)
 }
 
+/// Select each execution collaborator before binding the worker.
+pub(crate) fn execution(
+    kit: impl Instruments,
+) -> impl ops::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort {
+    let tables = ops::run::concepts::native_tables::factory::new(kit.clone());
+    ops::kernels::concepts::execution_policies::factory::new(
+        ops::run::concepts::evaluate::factory::new(kit.clone()),
+        ops::run::concepts::inputs::factory::new(kit.clone(), tables),
+        ops::run::concepts::native_keyed::factory::new(kit.clone()),
+        ops::kernels::concepts::select_order::factory::new(kit),
+    )
+}
+
 /// Inject the same observer into scalar comparison and kernel execution.
 pub(crate) fn kernels<I, Words>(
     dictionaries: Words,
@@ -91,7 +104,8 @@ where
         dictionaries,
         kit.clone(),
         ops::kernels::concepts::select::factory::new(kit.clone()),
-        ops::kernels::concepts::select_uniqueness::factory::new(kit),
+        ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
+        execution(kit),
     )
 }
 /// File-local resources lent to the evaluation worker.
@@ -436,6 +450,7 @@ where
         kit.clone(),
         ops::kernels::concepts::select::factory::new(kit.clone()),
         ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
+        execution(kit.clone()),
     );
     let driver = ops::run::factory::new(
         ops::run_driver::factory::new(

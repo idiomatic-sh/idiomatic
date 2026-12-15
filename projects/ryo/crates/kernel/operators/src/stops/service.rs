@@ -24,7 +24,7 @@ use crate::prepare::types::{
     StopFlags, TreeForm,
 };
 use crate::run::concepts::inputs::service as inputs;
-use crate::run::schema::FactSource;
+use crate::run::concepts::inputs::types::FactSource;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{
     EmptyRelationMask, FileBuffers, KnownStop, NativeExtent, NodeTable, OverflowEpoch, RunPhase,

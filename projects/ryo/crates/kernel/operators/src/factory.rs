@@ -13,13 +13,12 @@ use crate::compare::concepts::{glob_matching, glob_pattern};
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::Scalar;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::axis::interface::AxisServicePort;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::band::interface::BandServicePort;
 use crate::kernels::concepts::band::schema::PairContext;
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
-use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
@@ -31,7 +30,6 @@ use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::schema::SelectScratch;
 use crate::kernels::service::KernelsService;
-use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::columns::interface::{
     ColumnsServicePort, RowWriteServicePort,
 };
@@ -48,7 +46,6 @@ use crate::prepare::concepts::prefix_predicates::interface::PrefixPredicatesServ
 use crate::prepare::concepts::{
     prefix_compilation, prefix_expand, prefix_joins, prefix_probes, prefix_semijoins,
 };
-use crate::run_driver::interface::RunDriverServicePort;
 use crate::snapshot::interface::SnapshotServicePort;
 use crate::worker::interface::WorkerServicePort;
 use instrumentation::Instruments;
@@ -85,6 +82,7 @@ impl<Owner: ObservationServicePort> GlobCompilerServicePort for Owner {
 }
 
 impl<
+    Policies: ExecutionPoliciesServicePort,
     Select,
     Uniqueness,
     C,
@@ -92,7 +90,7 @@ impl<
     Words: InternServicePort,
     Ops,
     Fns: ScalarSelectionServicePort,
-> KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+> KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 {
     /// Bind the worker's column resolver and recorder for an entire selection.
     pub(crate) fn select_resolver(&self) -> impl BindingServicePort {
@@ -118,8 +116,8 @@ where
     }
 }
 
-impl<Select, Uniqueness, C, I, Words, Ops, Fns> UnaryBindingServicePort
-    for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+impl<Policies: ExecutionPoliciesServicePort, Select, Uniqueness, C, I, Words, Ops, Fns>
+    UnaryBindingServicePort for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 where
     I: Instruments,
     Words: InternServicePort,
@@ -235,35 +233,6 @@ impl<Owner: ObservationServicePort + EvaluationBindingServicePort> SelectionBind
     {
         crate::kernels::concepts::selection_scan::factory::new(
             self, inputs, resources, writer, scratch,
-        )
-    }
-}
-
-impl<O> ExecutionBindingServicePort for O
-where
-    O: ObservationServicePort
-        + KernelPrepareServicePort
-        + UnaryBindingServicePort
-        + PairedBindingServicePort
-        + SelectionBindingServicePort,
-{
-    fn execution<'scope, 'r, D, Store, P, R>(
-        &'scope self,
-        run: &'scope mut Evaluation<'r, D, Store, P, R>,
-    ) -> impl KernelExecutionServicePort<'scope, 'r, Store = Store> + 'scope
-    where
-        Store: Tables + 'r,
-        D: RunDriverServicePort<Store>,
-        P: PlanInputsServicePort<Store>,
-        R: FileResourcesServicePort,
-    {
-        let kit = self.operation_observer();
-        let evaluator = crate::run::concepts::evaluate::factory::new(kit.clone());
-        let resolver = crate::run::concepts::inputs::factory::new(kit);
-        let native = crate::run::concepts::native_keyed::factory::new(kit);
-        let order = crate::kernels::concepts::select_order::factory::new(kit);
-        crate::kernels::concepts::execution_binding::factory::new(
-            self, evaluator, resolver, native, order, run,
         )
     }
 }

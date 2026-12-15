@@ -52,7 +52,7 @@ fn eq_join_node() -> PlanExpression {
 
 #[test]
 fn partner_kept_and_reader_order_preserve_schema_positions() {
-    check(&super::factory::new(&Off));
+    check(&super::factory::new(Off));
 }
 
 fn check(order: &impl SelectOrderServicePort) {
@@ -87,7 +87,7 @@ fn check(order: &impl SelectOrderServicePort) {
             &work.plan,
             node,
             &work.worker.frame().scratch.fills,
-            &condition,
+            (&condition).into(),
             &ProbeMark::Unmarked
         ),
         0.into()
@@ -175,14 +175,14 @@ fn unfilled_relation_yields_to_selective_partner_until_filled() {
 
     let join_bound = Index::index(work.plan.as_ref(), 2.into());
     let kit = Recorder::default();
-    let order = super::factory::new(&kit);
+    let order = super::factory::new(kit.clone());
     let always_true = Scalar::Value(CellKind::Flag, 1.into());
     assert_eq!(
         usize::from(order.choose_pair_partner(
             &work.plan,
             join_bound,
             &work.worker.frame().scratch.fills,
-            &always_true,
+            (&always_true).into(),
             &ProbeMark::Unmarked,
         )),
         0,
@@ -204,7 +204,7 @@ fn unfilled_relation_yields_to_selective_partner_until_filled() {
             &work.plan,
             join_bound,
             &work.worker.frame().scratch.fills,
-            &always_true,
+            (&always_true).into(),
             &ProbeMark::Unmarked,
         )),
         1,
@@ -233,7 +233,7 @@ fn choose_paired_first_preserves_fault_order_on_either_side() {
         work.plan.0.nodes[side].profile.subgraph_may_fault = FaultRisk::MayFault;
         let node = Index::index(work.plan.as_ref(), 2.into());
         let kit = Recorder::default();
-        let first = super::factory::new(&kit).choose_paired_first(
+        let first = super::factory::new(kit.clone()).choose_paired_first(
             &work.plan,
             node,
             &work.worker.frame().scratch.fills,

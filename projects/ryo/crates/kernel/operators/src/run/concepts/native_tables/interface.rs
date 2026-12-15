@@ -9,9 +9,12 @@ use ryo_table::{
 };
 
 /// Project native file input into worker-owned storage.
-pub(crate) trait NativeTablesServicePort {
+pub trait NativeTablesServicePort {
     /// Project only the requested physical columns. Text interning can borrow a decoded spelling from
     /// the tree. A source spelling crosses the two different borrows of `FileResourcesServicePort` in reusable scratch.
+    ///
+    /// # Errors
+    /// Returns the materialization fault for unavailable tree data or invalid projection columns.
     fn materialize<S>(
         &self,
         buffers: &mut FileBuffers<S>,

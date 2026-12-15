@@ -2,9 +2,9 @@
 pub mod evaluate;
 pub(crate) mod frame_access;
 pub(crate) mod frame_accounting;
-pub(crate) mod inputs;
-pub(crate) mod native_keyed;
-pub(crate) mod native_tables;
+pub mod inputs;
+pub mod native_keyed;
+pub mod native_tables;
 /// Run an active prefix scan.
 pub mod prefix_eval;
 /// Match tree nodes and choose pattern anchors.

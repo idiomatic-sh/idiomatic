@@ -308,17 +308,18 @@ where
 }
 
 /// Read and measure the worker’s native relation projections.
-pub(super) struct NativeTablesService<'a, I> {
+#[derive(Clone)]
+pub(super) struct NativeTablesService<I> {
     /// Observer shared with the execution that opened this service.
-    instruments: &'a I,
+    instruments: I,
 }
-impl<'a, I: Instruments> NativeTablesService<'a, I> {
+impl<I: Instruments> NativeTablesService<I> {
     /// Report projection results to the current execution.
-    pub(super) fn new(instruments: &'a I) -> Self {
+    pub(super) fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: Instruments> NativeTablesServicePort for NativeTablesService<'_, I> {
+impl<I: Instruments> NativeTablesServicePort for NativeTablesService<I> {
     fn materialize<S>(
         &self,
         buffers: &mut FileBuffers<S>,

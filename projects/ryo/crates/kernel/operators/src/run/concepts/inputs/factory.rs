@@ -1,13 +1,16 @@
 //! Resolve physical inputs with the selected native reader.
 use super::interface::InputsServicePort;
 use super::service::InputsService;
-use crate::run::concepts::native_tables;
+use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
 use instrumentation::Instruments;
 
-/// Borrow the observer already installed for this kernel execution.
-pub(crate) fn new<I>(instruments: &I) -> impl InputsServicePort + '_
+/// Retain the observer selected at worker construction.
+pub fn new<I>(
+    instruments: I,
+    tables: impl NativeTablesServicePort + Send + Sync + Clone,
+) -> impl InputsServicePort + Clone + Send + Sync
 where
     I: Instruments,
 {
-    InputsService::new(instruments, native_tables::factory::new(instruments))
+    InputsService::new(instruments, tables)
 }

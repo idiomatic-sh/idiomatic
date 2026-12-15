@@ -100,27 +100,55 @@ impl<T> From<OperatorFault> for KernelOutcome<T> {
 }
 
 /// Borrowed resources and result slot for one call through the kernel port.
-pub(crate) struct Evaluation<'r, D, S: Tables, P, R> {
+pub struct Evaluation<'r, D, S: Tables, P, R> {
     /// Recursive evaluator serving upstream requests.
-    pub driver: &'r D,
+    pub(crate) driver: &'r D,
     /// Immutable graph supplying calls and schemas.
-    pub program: &'r PreparedProgram,
+    pub(crate) program: &'r PreparedProgram,
     /// Currently executing node.
-    pub node: PlanNodeId,
+    pub(crate) node: PlanNodeId,
     /// Worker state and store used by this invocation.
-    pub buffers: &'r mut FileBuffers<S>,
+    pub(crate) buffers: &'r mut FileBuffers<S>,
     /// File, tree and provider sources lent by the caller.
-    pub inputs: &'r mut P,
+    pub(crate) inputs: &'r mut P,
     /// Worker-owned dictionary, renderer and source reader.
-    pub resources: &'r mut R,
+    pub(crate) resources: &'r mut R,
     /// Explicitly scoped cells omitted by restricted as-of execution.
-    pub excluded: Option<&'r [CellWord]>,
+    pub(crate) excluded: Option<&'r [CellWord]>,
     /// Stable handles for a gated source and the partner of a paired read.
-    pub frame_slots: &'r [OnceCell<S::Table>; 2],
+    pub(crate) frame_slots: &'r [OnceCell<S::Table>; 2],
     /// Reader retained when the frame already opened that input to decide emptiness.
-    pub primary_reader: Option<S::Reader<'r>>,
+    pub(crate) primary_reader: Option<S::Reader<'r>>,
     /// Input rows observed by the kernel.
-    pub rows_in: CountAmount,
+    pub(crate) rows_in: CountAmount,
     /// Result awaiting publication in the worker frame.
-    pub output: NodeTable<TableHandle<S::Table>>,
+    pub(crate) output: NodeTable<TableHandle<S::Table>>,
+}
+
+/// A predicate borrowed from the current bound step for a physical access choice.
+#[derive(Clone, Copy, Debug)]
+pub struct BoundCondition<'a>(pub(crate) &'a crate::compare::types::Scalar);
+
+impl<'a> From<&'a crate::compare::types::Scalar> for BoundCondition<'a> {
+    fn from(value: &'a crate::compare::types::Scalar) -> Self {
+        Self(value)
+    }
+}
+
+impl<D, S: Tables, P, R> std::fmt::Debug for Evaluation<'_, D, S, P, R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Evaluation")
+            .field("node", &self.node)
+            .finish_non_exhaustive()
+    }
+}
+impl<D, S: Tables, P, R> AsRef<PreparedProgram> for Evaluation<'_, D, S, P, R> {
+    fn as_ref(&self) -> &PreparedProgram {
+        self.program
+    }
+}
+impl<D, S: Tables, P, R> From<&Evaluation<'_, D, S, P, R>> for PlanNodeId {
+    fn from(run: &Evaluation<'_, D, S, P, R>) -> Self {
+        run.node
+    }
 }

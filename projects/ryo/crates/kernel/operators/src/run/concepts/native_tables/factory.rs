@@ -3,8 +3,8 @@ use super::interface::NativeTablesServicePort;
 use super::service::NativeTablesService;
 use instrumentation::Instruments;
 
-/// Borrow the observer already installed for this kernel execution.
-pub(crate) fn new<I>(instruments: &I) -> impl NativeTablesServicePort + '_
+/// Retain the observer selected at worker construction.
+pub fn new<I>(instruments: I) -> impl NativeTablesServicePort + Clone + Send + Sync
 where
     I: Instruments,
 {

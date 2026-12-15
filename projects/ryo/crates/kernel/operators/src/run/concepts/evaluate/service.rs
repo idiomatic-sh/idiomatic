@@ -23,6 +23,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::sync::Arc;
 
 /// Own the recorder that observes frame and constant replacement.
+#[derive(Clone)]
 pub(super) struct EvaluateService<I> {
     /// Observer shared with the execution that opened this service.
     instruments: I,

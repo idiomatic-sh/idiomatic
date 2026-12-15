@@ -8,10 +8,10 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::PreparedOverview;
 use crate::prepare::types::{BoundSource, Demand, PreparedProgram, Producer, TreeForm};
 use crate::relation_fill::interface::RelationFillServicePort as _;
+use crate::run::concepts::inputs::types::{FactSource, ResolvedInput};
 use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
 use crate::run::concepts::native_tables::schema::Projection;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
-use crate::run::schema::{FactSource, ResolvedInput};
 use crate::run::types::WorkerStorage;
 use crate::run::types::{
     FactRows, FileBuffers, FrameColoring, FrameSlot, FrameSlotEntry, HeldRows, KnownStop,
@@ -226,22 +226,23 @@ pub(crate) fn lent_relation<'p, T, P>(
 }
 
 /// Resolve physical inputs with the selected native reader.
-pub(super) struct InputsService<'a, I, T> {
+#[derive(Clone)]
+pub(super) struct InputsService<I, T> {
     /// Observer shared with the execution that opened this service.
-    instruments: &'a I,
+    instruments: I,
     /// Native reader for projected tree inputs.
     tables: T,
 }
-impl<'a, I: Instruments, T: NativeTablesServicePort> InputsService<'a, I, T> {
+impl<I: Instruments, T: NativeTablesServicePort> InputsService<I, T> {
     /// Bind the native projection reader before resolving any input.
-    pub(super) fn new(instruments: &'a I, tables: T) -> Self {
+    pub(super) fn new(instruments: I, tables: T) -> Self {
         Self {
             instruments,
             tables,
         }
     }
 }
-impl<I: Instruments, T: NativeTablesServicePort> InputsServicePort for InputsService<'_, I, T> {
+impl<I: Instruments, T: NativeTablesServicePort> InputsServicePort for InputsService<I, T> {
     fn resolve_input<'p, 't, D, S, P, R>(
         &self,
         run: &mut Evaluation<'p, D, S, P, R>,

@@ -387,13 +387,14 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
         let catalog =
             ops::operator_catalog::factory::new(ReplacementOperators(Some(substitute)), Off);
         let compare = ryo_operators::compare::factory::new(FunctionItems, Off);
-        ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _>(
+        ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
             &catalog,
             compare,
             ryo_symbols::factory::new(Off),
             Off,
             ops::kernels::concepts::select::factory::new(Off),
             ops::kernels::concepts::select_uniqueness::factory::new(Off),
+            builder::execution(Off),
         )
     };
     let valid = prepare(OperatorCall::Rows(
@@ -476,6 +477,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         Off,
         ops::kernels::concepts::select::factory::new(Off),
         ops::kernels::concepts::select_uniqueness::factory::new(Off),
+        builder::execution(Off),
     );
     let swapped = ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
@@ -759,13 +761,14 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
     let items = WrongKind(FunctionItems);
     let mut work = scalar_work(column(), literal("Z"), items.clone());
     let compare = ryo_operators::compare::factory::new(items.clone(), Off);
-    let kernels = ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _>(
+    let kernels = ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
         &ops::operator_catalog::factory::new(OperatorItems, Off),
         compare,
         ryo_symbols::factory::new(Off),
         Off,
         ops::kernels::concepts::select::factory::new(Off),
         ops::kernels::concepts::select_uniqueness::factory::new(Off),
+        builder::execution(Off),
     );
     let shape = Shape::from(vec![ShapeColumn {
         name: "name".to_owned().into(),
