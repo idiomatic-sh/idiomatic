@@ -85,9 +85,9 @@ fn whole_rows() {
         } else {
             assert!(matches!(right, NodeTable::Empty));
         }
-        let before = worker.worker.store.pooled_tables();
+        let before = worker.worker.as_ref().pooled_tables();
         worker.worker.ended();
-        assert!(worker.worker.store.pooled_tables() > before);
+        assert!(worker.worker.as_ref().pooled_tables() > before);
     }
     crate::cases::check(
         ORIGINAL,
@@ -128,14 +128,14 @@ fn recycled_membership() {
         INDEX,
         "a_rows_index_is_given_back_to_the_row_set_pool",
         &1,
-        &work.worker.store.pooled_tables(),
+        &work.worker.as_ref().pooled_tables(),
     );
     work.input.tables = vec![physical(&[[7, 99], [7, 42]]), physical(&[[7, 8]])];
     let NodeTable::Materialized(second) = crate::test_worker::execute(&mut work).unwrap() else {
         panic!("second difference missing")
     };
     assert_eq!(second.rows_as_words(), [vec![7, 99], vec![7, 42]]);
-    assert_eq!(work.worker.store.pooled_tables(), 0);
+    assert_eq!(work.worker.as_ref().pooled_tables(), 0);
     let clean = second
         .reader()
         .postings()
@@ -167,7 +167,7 @@ fn recycled_membership() {
         INDEX,
         "a_keyed_index_is_given_back_to_the_keyed_pool",
         &1,
-        &work.worker.store.pooled_tables(),
+        &work.worker.as_ref().pooled_tables(),
     );
     work.input.tables = vec![physical(&[[7, 99], [7, 42]]), physical(&[[7, 42], [7, 99]])];
     crate::cases::check(

@@ -301,24 +301,15 @@ fn closure_join_drives_before_asking_for_edges() -> Result<(), OperatorFault> {
             supply: Supply::Refuse(0.into()),
             external: Cell::default(),
         };
-        let ask = run.driver.run(
-            &run.plan,
-            run.node,
-            &mut run.worker,
-            &mut provider,
-            &mut run.context,
-        );
+        let ask = run
+            .worker
+            .run(&run.plan, run.node, &mut provider, &mut run.context);
         assert_eq!(ask, Err(OperatorFault::NotRun), "protected={protect}");
         assert_eq!(provider.fills, [0], "did not ask for malformed edges");
         provider.input.tables[0] = TestTable::from_rows(&test::shape(), &[]);
         provider.supply = Supply::All;
-        run.driver.run(
-            &run.plan,
-            run.node,
-            &mut run.worker,
-            &mut provider,
-            &mut run.context,
-        )?;
+        run.worker
+            .run(&run.plan, run.node, &mut provider, &mut run.context)?;
         assert!(matches!(run.worker.table(run.node), NodeTable::Empty));
         assert_eq!(provider.fills, [0], "empty driver touched edges");
     }

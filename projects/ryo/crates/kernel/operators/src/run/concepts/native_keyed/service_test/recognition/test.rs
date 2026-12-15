@@ -7,6 +7,7 @@ use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort as _;
 use crate::run::concepts::native_keyed::schema::BucketedScan;
 use crate::run::concepts::native_keyed::service as native_keyed;
 use crate::run::concepts::native_keyed::service::Probe;
+use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
@@ -204,11 +205,12 @@ fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_fa
             Box::new(Scalar::Value(CellKind::Symbol, word.into())),
         )
     };
+    let (driver, buffers) = work.worker.split_frame();
     let mut run = Evaluation {
-        driver: &work.driver,
+        driver,
         program: &work.plan,
         node: work.node,
-        buffers: &mut work.worker,
+        buffers,
         inputs: &mut work.input,
         resources: &mut work.context,
         excluded: None,

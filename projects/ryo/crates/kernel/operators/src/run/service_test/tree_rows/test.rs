@@ -1,5 +1,6 @@
 //! Native tree rows decoded against the current file resources.
 #![cfg(test)]
+use crate::run::interface::FrameAccess as _;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
@@ -83,7 +84,7 @@ fn kind_and_field_words_come_from_plan_inputs() {
         };
         assert_eq!(native.rows_as_words(), expected, "{form:?}");
         assert_eq!(
-            work.worker.scratch.lines.is_empty(),
+            work.worker.frame().scratch.lines.is_empty(),
             form != TreeForm::Places
         );
         work.worker.ended();

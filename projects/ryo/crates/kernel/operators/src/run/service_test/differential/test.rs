@@ -25,9 +25,7 @@ use crate::steps::types::PlanNodeId;
 use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs};
-use crate::{
-    FileBuffers, FunctionItems, NativeExtent, NodeTable, PreparedProgram, test_worker as builder,
-};
+use crate::{FunctionItems, NativeExtent, NodeTable, PreparedProgram, test_worker as builder};
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -1300,12 +1298,12 @@ fn run_real_plan(
     let (plan, last_id) =
         prepare_real_plan(steps, base_tables, &mut dict, is_targeted_heavy, coverage);
     let mut tree = builder::empty_tree();
-    let driver = crate::run::factory::new::<Store, Store<true>, _, _, _>(
+    let mut worker = crate::run::factory::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(FunctionItems::all(), builder::prefix(Off, &tree), Off),
+        Store::<false>::default(),
         Off,
     );
-    let mut worker = FileBuffers::from(Store::<false>::default());
     let mut context = Context {
         dictionaries: ryo_symbols::factory::new(Off),
         rendered: BTreeMap::new(),
@@ -1316,22 +1314,16 @@ fn run_real_plan(
 
     if let Some(warm) = warmup_tables {
         let mut warm_inputs = make_file_inputs(tree, warm, &empty_vocab);
-        driver
-            .run(&plan, last_id, &mut worker, &mut warm_inputs, &mut context)
+        worker
+            .run(&plan, last_id, &mut warm_inputs, &mut context)
             .expect("warmup file round succeeds");
         worker.ended();
         tree = warm_inputs.tree;
     }
 
     let mut target_inputs = make_file_inputs(tree, base_tables, &empty_vocab);
-    driver
-        .run(
-            &plan,
-            last_id,
-            &mut worker,
-            &mut target_inputs,
-            &mut context,
-        )
+    worker
+        .run(&plan, last_id, &mut target_inputs, &mut context)
         .expect("target file round succeeds");
     let result = worker.table(last_id);
     let out_shape = preparing::shape(&plan, last_id).clone();

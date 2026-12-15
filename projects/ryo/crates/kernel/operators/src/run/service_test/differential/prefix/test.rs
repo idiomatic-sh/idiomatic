@@ -23,6 +23,7 @@ use crate::prepare::types::{
 };
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::types::OpenFileBytes;
+use crate::run::interface::FrameAccess as _;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::interface::{PlanInputs, RenderRows, RunServicePort as _};
 use crate::run::types::{
@@ -587,9 +588,10 @@ fn assert_prefix_parity(
     run: &ParityRun<'_, impl TreeReadServicePort>,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
     let prefix = builder::prefix(Off, run.tree);
-    let runner = crate::run::factory::new::<Store, Store<true>, _, _, _>(
+    let mut buf_on = crate::run::factory::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(FunctionItems::all(), prefix.clone(), Off),
+        Store::<false>::default(),
         Off,
     );
     let shape = preparing::shape(run.program, run.root);
@@ -598,7 +600,6 @@ fn assert_prefix_parity(
         None => vec![TestTable::from_rows(&elements_shape(), &[])],
     };
 
-    let mut buf_on = FileBuffers::from(Store::<false>::default());
     let mut res_on = SynthResources {
         dictionaries: ryo_symbols::factory::new(Off),
         source: run.source.to_vec(),
@@ -612,9 +613,9 @@ fn assert_prefix_parity(
         extent: run.extent,
         filled: filled_vec.clone(),
     };
-    prefix.begin_active_selection(&mut buf_on);
-    prefix.activate_root(&mut buf_on, run.program, run.root);
-    prefix.execute_active_pass(
+    buf_on.begin_active_selection();
+    buf_on.activate_root(run.program, run.root);
+    buf_on.execute_active_pass(
         run.program,
         &PrefixPassInput {
             tree: run.tree.as_ref(),
@@ -630,13 +631,18 @@ fn assert_prefix_parity(
                 NativeExtent::Filled
             }
         },
-        &mut buf_on,
     );
-    let out_on = runner
-        .run(run.program, run.root, &mut buf_on, &mut in_on, &mut res_on)
+    let out_on = buf_on
+        .run(run.program, run.root, &mut in_on, &mut res_on)
         .map(|()| extract_decoded_rows(buf_on.table(run.root), shape, &res_on.symbols));
 
-    let mut buf_off = FileBuffers::from(Store::<false>::default());
+    let mut buf_off = crate::run::factory::new(
+        builder::kernels(ryo_symbols::factory::new(Off), Off),
+        StopsService::new(FunctionItems::all(), prefix.clone(), Off),
+        Store::<false>::default(),
+        Off,
+    );
+
     let mut res_off = SynthResources {
         dictionaries: ryo_symbols::factory::new(Off),
         source: run.source.to_vec(),
@@ -650,14 +656,8 @@ fn assert_prefix_parity(
         extent: run.extent,
         filled: filled_vec,
     };
-    let out_off = runner
-        .run(
-            run.program,
-            run.root,
-            &mut buf_off,
-            &mut in_off,
-            &mut res_off,
-        )
+    let out_off = buf_off
+        .run(run.program, run.root, &mut in_off, &mut res_off)
         .map(|()| extract_decoded_rows(buf_off.table(run.root), shape, &res_off.symbols));
 
     assert_eq!(
@@ -1364,19 +1364,19 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     let (program, first_node, second_node) = prepare_coloring_test_program(kind_words, &mut dict);
     let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     let prefix = builder::prefix(Off, &tree);
-    let runner = crate::run::factory::new::<Store, Store<true>, _, _, _>(
+    let mut buffers = crate::run::factory::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(FunctionItems::all(), prefix.clone(), Off),
+        Store::<false>::default(),
         Off,
     );
-    let mut buffers = FileBuffers::from(Store::<false>::default());
 
     buffers.set_coloring(FrameColoring::Colored(Arc::new(SlotColoring {
         fingerprint: ColoringFingerprint(99_u64),
         node_to_slot: Box::from([FrameSlot(1), FrameSlot(0), FrameSlot(0)]),
         slot_count: Count::from(2_usize),
     })));
-    prefix.run_prefix_pass(
+    buffers.run_prefix_pass(
         &program,
         &[first_node, second_node],
         &PrefixPassInput {
@@ -1387,12 +1387,12 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
             text_kinds: &text_kinds,
         },
         |_| NativeExtent::Own,
-        &mut buffers,
     );
     assert!(matches!(buffers.rows(first_node), NodeRows::Absent));
     assert!(matches!(buffers.rows(second_node), NodeRows::Absent));
     assert!(
         buffers
+            .frame()
             .scratch
             .prefix_ref()
             .expect("prefix")
@@ -1416,12 +1416,18 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     };
     buffers.with_restricted_frame(|buf| {
         assert_eq!(
-            buf.scratch.prefix_ref().expect("prefix").suspended_depth.0,
+            buf.frame()
+                .scratch
+                .prefix_ref()
+                .expect("prefix")
+                .suspended_depth
+                .0,
             1
         );
     });
     assert_eq!(
         buffers
+            .frame()
             .scratch
             .prefix_ref()
             .expect("prefix")
@@ -1430,8 +1436,8 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
         0
     );
 
-    runner
-        .run(&program, first_node, &mut buffers, &mut inputs, &mut res)
+    buffers
+        .run(&program, first_node, &mut inputs, &mut res)
         .expect("run first_node");
     let NodeTable::Materialized(tbl_first) = buffers.table(first_node) else {
         panic!("expected 5000 hits for first_node");
@@ -1439,8 +1445,8 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     assert_eq!(tbl_first.rows_as_words().len(), 5_000_usize);
     buffers.release_frame_nodes(&[first_node]);
 
-    runner
-        .run(&program, second_node, &mut buffers, &mut inputs, &mut res)
+    buffers
+        .run(&program, second_node, &mut inputs, &mut res)
         .expect("run second_node");
     let NodeTable::Materialized(tbl_second) = buffers.table(second_node) else {
         panic!("expected 1 hit for second_node");
@@ -1448,7 +1454,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     assert_eq!(tbl_second.rows_as_words().len(), 1_usize);
 
     buffers.ended();
-    let after = buffers.scratch.prefix_ref().expect("prefix");
+    let after = buffers.frame().scratch.prefix_ref().expect("prefix");
     assert!(after.hit_positions.capacity() <= SOFT_CAP_PREFIX_HITS);
 }
 

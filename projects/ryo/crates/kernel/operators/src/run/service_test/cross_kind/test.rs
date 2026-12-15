@@ -274,10 +274,9 @@ fn each_kind_reads_only_declared_populations() {
                 | PlanInput::Tree(_) => panic!("historical program has only nodes and relations"),
             }
         }
-        let _node_result = work.driver.run(
+        let _node_result = work.worker.run(
             &work.plan,
             u32::try_from(index).unwrap().into(),
-            &mut work.worker,
             &mut observed,
             &mut work.context,
         );

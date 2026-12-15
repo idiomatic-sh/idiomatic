@@ -1,5 +1,6 @@
 //! Execute the historical request against its source bytes and one real worker vocabulary.
 #![cfg(test)]
+use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::Store;
@@ -257,7 +258,7 @@ fn worker_pattern() {
                 .collect::<Vec<_>>(),
             ["c_nst", "ab", "c_nst"].map(|word| word.as_bytes().to_vec())
         );
-        let current = w.worker.scratch.steps[0].as_ref().unwrap();
+        let current = w.worker.frame().scratch.steps[0].as_ref().unwrap();
         assert!(!Arc::ptr_eq(&shared, current));
         if let Some(old) = &local {
             assert!(Arc::ptr_eq(old, current));

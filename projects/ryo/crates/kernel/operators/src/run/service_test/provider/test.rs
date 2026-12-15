@@ -71,14 +71,8 @@ fn observe(
         supply,
     };
     let outcome = work
-        .driver
-        .run(
-            &work.plan,
-            work.node,
-            &mut work.worker,
-            &mut observed,
-            &mut work.context,
-        )
+        .worker
+        .run(&work.plan, work.node, &mut observed, &mut work.context)
         .map(|()| match work.worker.table(work.node) {
             NodeTable::Materialized(table) => table.rows_as_words(),
             NodeTable::Empty => Vec::new(),
@@ -195,28 +189,30 @@ fn fill_survives_lending_and_width_errors() -> Result<(), OperatorFault> {
         supply: Supply::Refuse(relation),
         external: Cell::default(),
     };
-    let mut ask = |provider: &mut Observed<'_, _>, buffers: &mut _| {
-        work.driver
-            .run(&work.plan, work.node, buffers, provider, &mut work.context)
-    };
     assert_eq!(
-        ask(&mut observed, &mut work.worker).unwrap_err(),
+        work.worker
+            .run(&work.plan, work.node, &mut observed, &mut work.context)
+            .unwrap_err(),
         OperatorFault::NotRun
     );
     observed.supply = Supply::All;
     assert_eq!(
-        ask(&mut observed, &mut work.worker).unwrap_err(),
+        work.worker
+            .run(&work.plan, work.node, &mut observed, &mut work.context)
+            .unwrap_err(),
         OperatorFault::ShapeMismatch
     );
     observed.input.tables = vec![valid];
-    ask(&mut observed, &mut work.worker)?;
+    work.worker
+        .run(&work.plan, work.node, &mut observed, &mut work.context)?;
     let NodeTable::Materialized(answer) = work.worker.table(work.node) else {
         panic!("the same fill must still supply the repaired table");
     };
     assert_eq!(answer.rows_as_words(), [[0]]);
     assert_eq!(observed.fills, [0]);
     work.worker.ended();
-    ask(&mut observed, &mut work.worker)?;
+    work.worker
+        .run(&work.plan, work.node, &mut observed, &mut work.context)?;
     assert_eq!(observed.fills, [0, 0]);
     Ok(())
 }

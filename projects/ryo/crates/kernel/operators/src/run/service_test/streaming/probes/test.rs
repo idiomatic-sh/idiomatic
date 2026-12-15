@@ -1,5 +1,6 @@
 //! Keyed probes and demand-driven producer evaluation.
 #![cfg(test)]
+use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::service_test;
@@ -100,19 +101,19 @@ fn keyed_antijoin_does_not_make_its_right_whole() {
         };
         let yielded = work
             .worker
-            .store
+            .as_ref()
             .each_key(&lhs, 0.into())
             .map(u64::from)
             .collect::<Vec<_>>();
         assert_eq!(yielded, unique_keys);
-        let before = work.worker.store.key_reads().load(Ordering::Relaxed);
+        let before = work.worker.as_ref().key_reads().load(Ordering::Relaxed);
         let NodeTable::Materialized(actual) = builder::execute(&mut work).unwrap() else {
             panic!("missing anti output");
         };
         assert_eq!(actual.rows_as_words(), expected);
         assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
         assert_eq!(
-            work.worker.store.key_reads().load(Ordering::Relaxed) - before,
+            work.worker.as_ref().key_reads().load(Ordering::Relaxed) - before,
             1
         );
         assert_eq!(u64::from(work.worker.counts().step_runs), 2);
@@ -176,7 +177,7 @@ fn producer_not_read_is_absent() {
         NodeTable::Empty
     ));
     assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
-    assert!(!work.worker.scratch.fills.contains(&1.into()));
+    assert!(!work.worker.frame().scratch.fills.contains(&1.into()));
 }
 
 const SOURCE: &str =

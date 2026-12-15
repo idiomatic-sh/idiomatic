@@ -1,7 +1,7 @@
 //! Original kind masks and the current file's grammar dictionary through Prepare and Run.
 #![cfg(test)]
+use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
@@ -346,7 +346,7 @@ fn kind_name_checks_observe_only_supported_native_columns() {
             .stopped(
                 &work.plan,
                 work.node,
-                &mut work.worker,
+                work.worker.frame_mut(),
                 &mut work.input,
                 &mut work.context
             ),

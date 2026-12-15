@@ -6,6 +6,7 @@ use crate::run::concepts::row_groups::schema::{DistinctRows, DistinctSlot, Group
 use crate::run::constants::{
     SOFT_CAP_GRAPH, SOFT_CAP_LINES, SOFT_CAP_NUMBERS, SOFT_CAP_SPELLING_BYTES,
 };
+use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_dispatch::Proceed;
@@ -163,17 +164,11 @@ fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), Op
     )?;
     let _ids = crate::test_probes::hierarchy(&mut work.input.tree);
     let mut inputs = Inputs::<_, true>::from(work.input);
-    let mut worker = FileBuffers::from(Store::<true>::default());
+    let mut worker = test_dispatch::traced(&work.worker, Off);
     for (extent, prepares) in [(NativeExtent::Own, 2), (NativeExtent::Whole, 0)] {
         inputs.extent = extent;
         let _previous = PORTS.replace(Some(vec![]));
-        let result = work.driver.run(
-            &work.plan,
-            work.node,
-            &mut worker,
-            &mut inputs,
-            &mut work.context,
-        );
+        let result = worker.run(&work.plan, work.node, &mut inputs, &mut work.context);
         let trace = PORTS.take().expect("started physical port trace");
         result?;
         let NodeTable::Materialized(output) = worker.table(work.node) else {
@@ -194,7 +189,7 @@ fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), Op
                 .count(),
             prepares
         );
-        assert_eq!(worker.store.pooled_tables(), 1);
+        assert_eq!(worker.as_ref().pooled_tables(), 1);
         drop(output);
         worker.ended();
     }
@@ -225,20 +220,14 @@ fn failed_native_projection_returns_its_partial_writer() -> Result<(), OperatorF
     work.input.extent = NativeExtent::Whole;
     work.input.grammar_kinds = TestTable::vocabulary([]);
     let mut inputs = Inputs::<_, true>::from(work.input);
-    let mut worker = FileBuffers::from(Store::<true>::default());
+    let mut worker = test_dispatch::traced(&work.worker, Off);
     for prepares in [1, 0] {
         let _old = PORTS.replace(Some(vec![]));
-        let outcome = work.driver.run(
-            &work.plan,
-            work.node,
-            &mut worker,
-            &mut inputs,
-            &mut work.context,
-        );
+        let outcome = worker.run(&work.plan, work.node, &mut inputs, &mut work.context);
         let trace = PORTS.take().expect("started table trace");
         assert_eq!(outcome, Err(OperatorFault::Unbound));
         assert!(matches!(worker.table(work.node), NodeTable::Absent));
-        assert_eq!(worker.store.pooled_tables(), 1);
+        assert_eq!(worker.as_ref().pooled_tables(), 1);
         assert_eq!(
             trace
                 .iter()
@@ -280,38 +269,33 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), Operator
                 Off,
             )?;
             let mut inputs = Inputs::<_, true>::from(work.input);
-            let mut worker = FileBuffers::from(Store::<true>::default());
+            let mut worker = test_dispatch::traced(&work.worker, Off);
             let _previous = PORTS.replace(Some(Vec::new()));
-            let result = if probe_before_frame {
-                work.driver.run(
-                    &work.plan,
-                    work.node,
-                    &mut worker,
-                    &mut inputs,
-                    &mut work.context,
-                )
+            let mut alternate = crate::run::factory::new(
+                test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+                Proceed(builder::prefix(Off, &builder::empty_tree())),
+                Store::<true>::default(),
+                Off,
+            );
+            let (result, table, producer) = if probe_before_frame {
+                let result = worker.run(&work.plan, work.node, &mut inputs, &mut work.context);
+                (result, worker.table(work.node), worker.table(0.into()))
             } else {
-                crate::run::factory::new::<Store, Store<true>, _, _, _>(
-                    test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-                    Proceed(builder::prefix(Off, &builder::empty_tree())),
-                    Off,
-                )
-                .run(
-                    &work.plan,
-                    work.node,
-                    &mut worker,
-                    &mut inputs,
-                    &mut work.context,
+                let result = alternate.run(&work.plan, work.node, &mut inputs, &mut work.context);
+                (
+                    result,
+                    alternate.table(work.node),
+                    alternate.table(0.into()),
                 )
             };
             let trace = PORTS.take().expect("started gated worker trace");
             result?;
-            match worker.table(work.node) {
+            match table {
                 NodeTable::Empty => assert_eq!(rows.len(), 0),
                 NodeTable::Materialized(output) => assert_eq!(output.rows_as_words(), [[3], [7]]),
                 NodeTable::Absent => panic!("no gated result"),
             }
-            assert!(matches!(worker.table(0.into()), NodeTable::Absent));
+            assert!(matches!(producer, NodeTable::Absent));
             assert_eq!(
                 trace
                     .iter()
@@ -357,15 +341,9 @@ fn nested_native_inputs_return_to_their_own_frames() -> Result<(), OperatorFault
     let _ids = crate::test_probes::hierarchy(&mut work.input.tree);
     work.input.extent = NativeExtent::Whole;
     let mut inputs = Inputs::<_, true>::from(work.input);
-    let mut worker = FileBuffers::from(Store::<true>::default());
+    let mut worker = test_dispatch::traced(&work.worker, Off);
     let _old = PORTS.replace(Some(vec![]));
-    let result = work.driver.run(
-        &work.plan,
-        work.node,
-        &mut worker,
-        &mut inputs,
-        &mut work.context,
-    );
+    let result = worker.run(&work.plan, work.node, &mut inputs, &mut work.context);
     let calls = PORTS.take().expect("opened nested physical trace");
     result?;
     let NodeTable::Materialized(output) = worker.table(work.node) else {
@@ -389,8 +367,8 @@ fn nested_native_inputs_return_to_their_own_frames() -> Result<(), OperatorFault
         .position(|call| *call == PortCall::Read(*inner))
         .expect("inner read");
     assert!(outer_read < inner_read, "{calls:?}");
-    assert_eq!(worker.scratch.temporaries.len(), 0);
-    assert_eq!(worker.store.pooled_tables(), 1);
+    assert_eq!(worker.frame().scratch.temporaries.len(), 0);
+    assert_eq!(worker.as_ref().pooled_tables(), 1);
     Ok(())
 }
 

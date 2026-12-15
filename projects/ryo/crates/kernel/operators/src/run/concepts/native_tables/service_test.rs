@@ -2,6 +2,7 @@
 use super::interface::NativeTablesServicePort as _;
 use super::schema::Projection;
 use crate::prepare::types::TreeForm as PrepareTreeForm;
+use crate::run::interface::FrameAccess as _;
 use crate::run::types::{PreparedShapeId, WriterSlot};
 use crate::test_tables::TestTable;
 use crate::{
@@ -46,6 +47,7 @@ fn materialize_preserves_native_input_faults_without_retaining_partial_tables() 
     let shape = crate::test_dispatch::numeric_shape(1);
     let _previous = work
         .worker
+        .frame_mut()
         .scratch
         .prepared
         .insert(work.node, PreparedShapeId(usize::MAX));
@@ -94,7 +96,7 @@ fn materialize_preserves_native_input_faults_without_retaining_partial_tables() 
         ),
     ] {
         let actual = native_tables.materialize(
-            &mut work.worker,
+            work.worker.frame_mut(),
             &work.input,
             &mut work.context,
             Projection {
@@ -107,7 +109,7 @@ fn materialize_preserves_native_input_faults_without_retaining_partial_tables() 
             0.into(),
         );
         assert_eq!(actual.err(), Some(fault));
-        assert!(work.worker.scratch.temporaries.is_empty());
+        assert!(work.worker.frame().scratch.temporaries.is_empty());
     }
     let snapshot = kit.snapshot().expect("native readers closed on all faults");
     let measured = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::native_tables::service::materialize"];
@@ -174,7 +176,7 @@ fn places_skip_unlocated_nodes_and_properties_before_projection() {
     ] {
         let table = native_tables
             .materialize(
-                &mut work.worker,
+                work.worker.frame_mut(),
                 &work.input,
                 &mut work.context,
                 Projection {

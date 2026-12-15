@@ -9,7 +9,6 @@ use ryo_operators as ops;
 use ryo_operators::compare::service::CompareService;
 use ryo_operators::kernels::service::KernelsService;
 use ryo_operators::prefix::interface::PrefixServicePort;
-use ryo_operators::run::interface::WorkerFrameServicePort as _;
 use ryo_operators::stops::service::StopsService;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{

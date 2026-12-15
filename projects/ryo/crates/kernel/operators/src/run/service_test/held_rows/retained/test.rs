@@ -4,11 +4,11 @@ use super::super::test::Host;
 use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams::{column, literal};
-use crate::test_tables::{PORTS, PortCall, Store, TestTable};
+use crate::test_tables::{PORTS, PortCall, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
-    BoundObservationPlace, FactRows, FileBuffers, FrontierPlace, Function, FunctionCall, HeldRows,
-    NodeRows, NodeTable, OperatorCall, OperatorFault, PlanExpression, PlanInput, PlanInputs as _,
+    BoundObservationPlace, FactRows, FrontierPlace, Function, FunctionCall, HeldRows, NodeRows,
+    NodeTable, OperatorCall, OperatorFault, PlanExpression, PlanInput, PlanInputs as _,
     UnionArguments, test_streams, test_worker,
 };
 use instrumentation::Off;
@@ -54,15 +54,15 @@ fn file_end_releases_only_produced_outputs() {
             test_streams::output(&mut work, 0).unwrap(),
             [vec![0, 0, 0, 0, 0, 0, 1]]
         );
-        let before = work.worker.store.pooled_tables();
+        let before = work.worker.as_ref().pooled_tables();
         work.worker.ended();
-        let after = work.worker.store.pooled_tables();
+        let after = work.worker.as_ref().pooled_tables();
 
         for place in 0..u32::try_from(calls.len()).unwrap() {
             assert!(matches!(work.worker.rows(place.into()), NodeRows::Absent));
         }
         work.worker.ended();
-        releases.push((after - before, work.worker.store.pooled_tables() - after));
+        releases.push((after - before, work.worker.as_ref().pooled_tables() - after));
     }
     crate::cases::check(
         SOURCE,
@@ -130,7 +130,7 @@ fn real_large_then_small() {
         let ids = (0..u64::try_from(size).unwrap())
             .map(|id| vec![id])
             .collect::<Vec<_>>();
-        let at_open = big.worker.store.pooled_tables();
+        let at_open = big.worker.as_ref().pooled_tables();
         for (record, ordinal) in kept.iter_mut().zip([3, 4, 5]) {
             let before = u64::from(big.worker.counts().step_runs);
             let answers = test_streams::output(&mut big, ordinal).unwrap();
@@ -141,7 +141,7 @@ fn real_large_then_small() {
             ));
         }
 
-        let before_end = big.worker.store.pooled_tables();
+        let before_end = big.worker.as_ref().pooled_tables();
         if size == 3 {
             assert!(
                 before_end < at_open,
@@ -150,7 +150,7 @@ fn real_large_then_small() {
         }
         big.worker.ended();
         assert!(
-            big.worker.store.pooled_tables() > before_end,
+            big.worker.as_ref().pooled_tables() > before_end,
             "file end must recycle the results it held"
         );
         for place in 0..6 {
@@ -211,16 +211,16 @@ fn prepared_outputs_reuse_worker_storage() {
             [vec![0], vec![1], vec![2]]
         );
         w.worker.ended();
-        let pooled = w.worker.store.pooled_tables();
+        let pooled = w.worker.as_ref().pooled_tables();
         assert!(pooled > 0);
         assert_eq!(
             test_streams::output(&mut w, 1).unwrap(),
             [vec![0], vec![1], vec![2]]
         );
         // Both files run the same graph. The store has lent a recycled buffer to a live result.
-        assert!(w.worker.store.pooled_tables() < pooled);
+        assert!(w.worker.as_ref().pooled_tables() < pooled);
         w.worker.ended();
-        crate::cases::check(SOURCE, label, &pooled, &w.worker.store.pooled_tables());
+        crate::cases::check(SOURCE, label, &pooled, &w.worker.as_ref().pooled_tables());
     }
 }
 
@@ -261,15 +261,9 @@ fn base_never_returns_provider_tables_to_the_worker_pool() -> Result<(), Operato
                 calls: Cell::new(0),
                 frontier: HeldRows::Held(provider_table.clone()),
             };
-            let mut worker = FileBuffers::from(Store::<true>::default());
+            let mut worker = crate::test_dispatch::traced(&work.worker, Off);
             let _old = PORTS.replace(Some(vec![]));
-            work.driver.run(
-                &work.plan,
-                work.node,
-                &mut worker,
-                &mut host,
-                &mut work.context,
-            )?;
+            worker.run(&work.plan, work.node, &mut host, &mut work.context)?;
             match worker.table(work.node) {
                 NodeTable::Materialized(value) => {
                     assert_eq!(values, [&[5_u64][..]]);
@@ -312,15 +306,9 @@ fn base_recycles_a_synthesized_empty_input_once() -> Result<(), OperatorFault> {
     )?;
     work.input.hosted.push(original);
     let mut inputs = Inputs::<_, true>::from(work.input);
-    let mut worker = FileBuffers::from(Store::<true>::default());
+    let mut worker = crate::test_dispatch::traced(&work.worker, Off);
     let _old = PORTS.replace(Some(vec![]));
-    work.driver.run(
-        &work.plan,
-        work.node,
-        &mut worker,
-        &mut inputs,
-        &mut work.context,
-    )?;
+    worker.run(&work.plan, work.node, &mut inputs, &mut work.context)?;
     assert!(matches!(worker.table(work.node), NodeTable::Empty));
     worker.ended();
     worker.request_ended();
@@ -338,6 +326,6 @@ fn base_recycles_a_synthesized_empty_input_once() -> Result<(), OperatorFault> {
     assert_eq!(released.len(), 1, "{trace:?}");
     assert_ne!(released[0], address);
     assert!(trace.contains(&PortCall::Read(released[0])));
-    assert_eq!(worker.store.pooled_tables(), 1);
+    assert_eq!(worker.as_ref().pooled_tables(), 1);
     Ok(())
 }

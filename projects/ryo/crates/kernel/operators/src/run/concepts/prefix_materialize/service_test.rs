@@ -9,6 +9,7 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort as _;
 use crate::run::concepts::prefix_materialize::types::HitColumns;
+use crate::run::interface::FrameAccess as _;
 use crate::run::types::{FieldWords, NativeExtent};
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
@@ -118,7 +119,13 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
 
     let positions = [1.into(), 2.into()];
     let mut write = |context: &mut Context<_>| {
-        owner.write_hit_tuples(&mut work.worker, &columns, context, &spec, &positions)
+        owner.write_hit_tuples(
+            work.worker.frame_mut(),
+            &columns,
+            context,
+            &spec,
+            &positions,
+        )
     };
     assert!(matches!(
         write(&mut work.context),

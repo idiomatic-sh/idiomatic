@@ -2,11 +2,11 @@
 #![cfg(test)]
 use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
-use crate::test_tables::{PORTS, PortCall, Store, TestTable};
+use crate::test_tables::{PORTS, PortCall, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
-    EdgeArguments, EdgeKeys, FileBuffers, NodeTable, OperatorCall, OperatorFault, PlanInput,
-    StepInputs, WorklistArguments, test_worker,
+    EdgeArguments, EdgeKeys, NodeTable, OperatorCall, OperatorFault, PlanInput, StepInputs,
+    WorklistArguments, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -58,16 +58,10 @@ fn read(
         Off,
     )?;
     let mut inputs = Inputs::<_, true>::from(work.input);
-    let mut buffers = FileBuffers::from(Store::<true>::default());
+    let mut buffers = crate::test_dispatch::traced(&work.worker, Off);
     let mut context = work.context;
     let _prior = PORTS.replace(Some(Vec::new()));
-    let status = work.driver.run(
-        &work.plan,
-        work.node,
-        &mut buffers,
-        &mut inputs,
-        &mut context,
-    );
+    let status = buffers.run(&work.plan, work.node, &mut inputs, &mut context);
     let trace = PORTS.take().expect("physical store observations");
     status?;
     for (address, width) in identities {

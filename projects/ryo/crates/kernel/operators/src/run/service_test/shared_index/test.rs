@@ -1,5 +1,6 @@
 //! Matcher preparation and reuse across worker and file boundaries.
 #![cfg(test)]
+use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::service_test;
@@ -88,7 +89,7 @@ fn first_ask_records_as_build_139() {
     };
     assert_eq!(prepared(), 1);
     for workers in 1..=6 {
-        work.worker = FileBuffers::from(Store::<false>::default());
+        *work.worker.frame_mut() = FileBuffers::from(Store::<false>::default());
         for _file in 0_i32..2_i32 {
             let NodeTable::Materialized(matched) = builder::execute(&mut work).unwrap() else {
                 panic!("expected one matched spelling")
@@ -135,21 +136,21 @@ fn bad_pattern_faults_in_the_files_that_reach_the_node() {
 fn binds_once_per_worker_at_first_ask() {
     let mut work = matching_files("ash$", Recorder::default());
     let shared = Arc::clone(work.plan.as_ref().nodes[0].binding.as_ref().unwrap());
-    assert!(work.worker.scratch.steps.is_empty());
+    assert!(work.worker.frame().scratch.steps.is_empty());
     drop(builder::execute(&mut work).unwrap());
-    let local = Arc::clone(work.worker.scratch.steps[0].as_ref().unwrap());
+    let local = Arc::clone(work.worker.frame().scratch.steps[0].as_ref().unwrap());
     assert!(!Arc::ptr_eq(&shared, &local));
     work.worker.ended();
     drop(builder::execute(&mut work).unwrap());
     assert!(Arc::ptr_eq(
         &local,
-        work.worker.scratch.steps[0].as_ref().unwrap()
+        work.worker.frame().scratch.steps[0].as_ref().unwrap()
     ));
-    work.worker = FileBuffers::from(Store::<false>::default());
+    *work.worker.frame_mut() = FileBuffers::from(Store::<false>::default());
     drop(builder::execute(&mut work).unwrap());
     assert!(!Arc::ptr_eq(
         &local,
-        work.worker.scratch.steps[0].as_ref().unwrap()
+        work.worker.frame().scratch.steps[0].as_ref().unwrap()
     ));
 }
 
@@ -194,7 +195,7 @@ fn keyed_and_whole_reads_share_one_matcher_per_worker() {
     };
     assert_eq!(count(), 1);
     for expected in 2..=3 {
-        work.worker = FileBuffers::from(Store::<false>::default());
+        *work.worker.frame_mut() = FileBuffers::from(Store::<false>::default());
         let NodeTable::Materialized(keyed) = builder::execute(&mut work).unwrap() else {
             panic!("keyed anti result")
         };
@@ -254,7 +255,7 @@ fn three_probes_share_their_right_table() {
                 let NodeTable::Materialized(prior) = sharing.worker.table(2.into()) else {
                     panic!("missing first probe")
                 };
-                sharing.worker.store.release(prior);
+                sharing.worker.frame_mut().store.release(prior);
                 assert_eq!(test_probes::populated(&sharing), 1);
             }
         }

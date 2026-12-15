@@ -12,6 +12,7 @@ use crate::prepare::concepts::prefix::types::{
     SyntaxPrefixProgram, UnionBranch,
 };
 use crate::run::concepts::prefix_materialize::types::HitColumns;
+use crate::run::interface::FrameAccess as _;
 use crate::run::types::FieldWords;
 use crate::test_tables::Store;
 use crate::test_worker::Context;
@@ -117,7 +118,7 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
             needs_span: Presence::Absent,
         },
     }]);
-    let scratch = work.worker.scratch.prefix_mut();
+    let scratch = work.worker.frame_mut().scratch.prefix_mut();
     scratch.hit_positions.push(1.into());
     scratch.states.push(MatcherFileState {
         epoch: scratch.file_epoch,
@@ -168,16 +169,20 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
         )
     };
     assert!(matches!(
-        run(&mut work.worker, &mut work.context, 0),
+        run(work.worker.frame_mut(), &mut work.context, 0),
         Ok(Some(NodeTable::Empty))
     ));
-    work.worker.scratch.prefix_mut().states[0].status = MatcherEvalStatus::HitsOwn;
+    work.worker.frame_mut().scratch.prefix_mut().states[0].status = MatcherEvalStatus::HitsOwn;
     assert!(matches!(
-        run(&mut work.worker, &mut work.context, 1),
+        run(work.worker.frame_mut(), &mut work.context, 1),
         Err(OperatorFault::ShapeMismatch)
     ));
-    assert_eq!(work.worker.scratch.prefix_mut().hit_positions, [1.into()]);
-    let Ok(Some(NodeTable::Materialized(table))) = run(&mut work.worker, &mut work.context, 0)
+    assert_eq!(
+        work.worker.frame_mut().scratch.prefix_mut().hit_positions,
+        [1.into()]
+    );
+    let Ok(Some(NodeTable::Materialized(table))) =
+        run(work.worker.frame_mut(), &mut work.context, 0)
     else {
         panic!("expected original hit after retry")
     };

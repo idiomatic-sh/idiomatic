@@ -6,8 +6,8 @@ use crate::test_streams::{node, relation};
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
-    AntijoinArguments, FileBuffers, NodeRows, NodeTable, OperatorCall, OperatorFault, PlanInput,
-    UnionArguments, test_streams, test_worker,
+    AntijoinArguments, NodeRows, NodeTable, OperatorCall, OperatorFault, PlanInput, UnionArguments,
+    test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::table::schema::Shape;
@@ -130,16 +130,10 @@ fn restricted_right_tables_are_recycled_on_success_and_refusal() -> Result<(), O
             .map(|table| Arc::as_ptr(table.as_ref()).addr())
             .collect::<Vec<_>>();
         let mut inputs = Inputs::<_, true>::from(work.input);
-        let mut worker = FileBuffers::from(Store::<true>::default());
+        let mut worker = crate::test_dispatch::traced(&work.worker, Off);
         for warm in [false, true] {
             let _prior = PORTS.replace(Some(vec![]));
-            let result = work.driver.run(
-                &work.plan,
-                work.node,
-                &mut worker,
-                &mut inputs,
-                &mut work.context,
-            );
+            let result = worker.run(&work.plan, work.node, &mut inputs, &mut work.context);
             let calls = PORTS.take().expect("started store trace");
             let public = if malformed {
                 assert_eq!(result, Err(OperatorFault::ShapeMismatch));
@@ -152,7 +146,7 @@ fn restricted_right_tables_are_recycled_on_success_and_refusal() -> Result<(), O
                 assert_eq!(out.rows_as_words(), [[4, 21]]);
                 Some(Arc::as_ptr(out.as_ref()).addr())
             };
-            assert_private_tables_recycled(&calls, &lent, public, &worker.store);
+            assert_private_tables_recycled(&calls, &lent, public, worker.as_ref());
             if warm {
                 assert!(
                     !calls.contains(&PortCall::Prepare),
@@ -261,15 +255,9 @@ fn nested_restricted_union_aligns_columns_and_returns_both_private_results()
         Off,
     )?;
     let mut inputs = Inputs::<_, true>::from(work.input);
-    let mut worker = FileBuffers::from(Store::<true>::default());
+    let mut worker = crate::test_dispatch::traced(&work.worker, Off);
     let _prior = PORTS.replace(Some(vec![]));
-    let run = work.driver.run(
-        &work.plan,
-        work.node,
-        &mut worker,
-        &mut inputs,
-        &mut work.context,
-    );
+    let run = worker.run(&work.plan, work.node, &mut inputs, &mut work.context);
     let calls = PORTS.take().expect("nested physical trace");
     run?;
     let NodeTable::Materialized(out) = worker.table(work.node) else {
@@ -283,7 +271,7 @@ fn nested_restricted_union_aligns_columns_and_returns_both_private_results()
         &calls,
         &lent,
         Some(Arc::as_ptr(out.as_ref()).addr()),
-        &worker.store,
+        worker.as_ref(),
     );
     Ok(())
 }

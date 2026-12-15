@@ -1,5 +1,6 @@
 //! Closure walks over cyclic, partitioned and independently seeded graphs.
 #![cfg(test)]
+use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_observed::{Observed, Supply};
@@ -264,7 +265,9 @@ fn succeeds() -> Result<(), OperatorFault> {
             ORIGINAL,
             label,
             &[bound.len().into(), (10 * bound.len()).into()],
-            &crate::kernels::concepts::traversal::service::cached_reach(&work.worker.scratch.graph),
+            &crate::kernels::concepts::traversal::service::cached_reach(
+                &work.worker.frame().scratch.graph,
+            ),
         );
     }
     Ok(())
@@ -378,13 +381,9 @@ fn empty_ordinary_join_skips_its_refusing_partner() -> Result<(), OperatorFault>
             supply: Supply::Refuse(1.into()),
             external: Cell::default(),
         };
-        let result = run.driver.run(
-            &run.plan,
-            run.node,
-            &mut run.worker,
-            &mut provider,
-            &mut run.context,
-        );
+        let result = run
+            .worker
+            .run(&run.plan, run.node, &mut provider, &mut run.context);
         if seeds.is_empty() {
             result?;
             assert!(matches!(run.worker.table(run.node), NodeTable::Empty));

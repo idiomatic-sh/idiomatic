@@ -4,12 +4,12 @@ use crate::prepare::service as preparing;
 use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams::{column, literal};
-use crate::test_tables::{PORTS, PortCall, Store, TestTable};
+use crate::test_tables::{PORTS, PortCall, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
-    FileBuffers, Function, FunctionCall, LogicalNode, NodeTable, OperatorCall, OperatorFault,
-    PlanExpression, PlanInput, PlanInputList, Prepare as _, PrepareService, Resources as _,
-    StepScope, UnionArguments, cases, test_streams, test_worker,
+    Function, FunctionCall, LogicalNode, NodeTable, OperatorCall, OperatorFault, PlanExpression,
+    PlanInput, PlanInputList, Prepare as _, PrepareService, Resources as _, StepScope,
+    UnionArguments, cases, test_streams, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -244,16 +244,10 @@ fn empty_producer_reuses_its_shape_and_releases_the_input() -> Result<(), Operat
         Off,
     )?;
     let mut inputs = Inputs::<_, true>::from(work.input);
-    let mut worker = FileBuffers::from(Store::<true>::default());
+    let mut worker = crate::test_dispatch::traced(&work.worker, Off);
     for prepares in [1, 0] {
         let _old = PORTS.replace(Some(vec![]));
-        let outcome = work.driver.run(
-            &work.plan,
-            work.node,
-            &mut worker,
-            &mut inputs,
-            &mut work.context,
-        );
+        let outcome = worker.run(&work.plan, work.node, &mut inputs, &mut work.context);
         let calls = PORTS.take().expect("started empty-input trace");
         outcome?;
         let NodeTable::Materialized(result) = worker.table(work.node) else {
@@ -271,7 +265,7 @@ fn empty_producer_reuses_its_shape_and_releases_the_input() -> Result<(), Operat
         assert!(calls.iter().any(|call| {
             matches!(call, PortCall::Release(address) if calls.contains(&PortCall::Read(*address)) && *address != Arc::as_ptr(right.as_ref()).addr())
         }));
-        assert_eq!(worker.store.pooled_tables(), 1);
+        assert_eq!(worker.as_ref().pooled_tables(), 1);
         drop(result);
         worker.ended();
     }
@@ -312,15 +306,9 @@ fn select_fault_recycles_the_writer_without_releasing_the_provider() -> Result<(
     let address = Arc::as_ptr(source.as_ref()).addr();
     work.input.tables.push(source);
     let mut inputs = Inputs::<_, true>::from(work.input);
-    let mut worker = FileBuffers::from(Store::<true>::default());
+    let mut worker = crate::test_dispatch::traced(&work.worker, Off);
     let _old = PORTS.replace(Some(vec![]));
-    let outcome = work.driver.run(
-        &work.plan,
-        work.node,
-        &mut worker,
-        &mut inputs,
-        &mut work.context,
-    );
+    let outcome = worker.run(&work.plan, work.node, &mut inputs, &mut work.context);
     let calls = PORTS.take().expect("started failing select trace");
     assert!(matches!(outcome, Err(OperatorFault::InvalidPattern(_))));
     assert!(matches!(worker.table(work.node), NodeTable::Absent));
@@ -333,6 +321,6 @@ fn select_fault_recycles_the_writer_without_releasing_the_provider() -> Result<(
             .count(),
         1
     );
-    assert_eq!(worker.store.pooled_tables(), 1);
+    assert_eq!(worker.as_ref().pooled_tables(), 1);
     Ok(())
 }

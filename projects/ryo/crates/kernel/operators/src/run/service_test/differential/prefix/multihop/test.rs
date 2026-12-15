@@ -490,14 +490,14 @@ fn assert_multihop_parity_with_instruments(
     instruments: impl Instruments,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
     let prefix = builder::prefix(instruments.clone(), run.tree);
-    let runner = crate::run::factory::new::<Store, Store<true>, _, _, _>(
+    let mut buf_on = crate::run::factory::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(FunctionItems::all(), prefix.clone(), instruments.clone()),
+        Store::<false>::default(),
         instruments,
     );
     let shape = preparing::shape(run.program, run.root);
 
-    let mut buf_on = FileBuffers::from(Store::<false>::default());
     let mut res_on = MultiResources {
         dictionaries: ryo_symbols::factory::new(Off),
         source: run.source.to_vec(),
@@ -513,9 +513,9 @@ fn assert_multihop_parity_with_instruments(
         edge_extent: run.edge_extent,
         filled_edges: run.filled_edges.clone(),
     };
-    prefix.begin_active_selection(&mut buf_on);
-    prefix.activate_root(&mut buf_on, run.program, run.root);
-    prefix.execute_active_pass(
+    buf_on.begin_active_selection();
+    buf_on.activate_root(run.program, run.root);
+    buf_on.execute_active_pass(
         run.program,
         &PrefixPassInput {
             tree: run.tree.as_ref(),
@@ -529,13 +529,11 @@ fn assert_multihop_parity_with_instruments(
             1 => run.edge_extent,
             _ => NativeExtent::Filled,
         },
-        &mut buf_on,
     );
-    let out_on = runner
-        .run(run.program, run.root, &mut buf_on, &mut in_on, &mut res_on)
+    let out_on = buf_on
+        .run(run.program, run.root, &mut in_on, &mut res_on)
         .map(|()| extract_canonical_rows(buf_on.table(run.root), shape, &res_on.symbols));
 
-    let mut buf_off = FileBuffers::from(Store::<false>::default());
     let mut res_off = MultiResources {
         dictionaries: ryo_symbols::factory::new(Off),
         source: run.source.to_vec(),
@@ -551,19 +549,14 @@ fn assert_multihop_parity_with_instruments(
         edge_extent: run.edge_extent,
         filled_edges: run.filled_edges.clone(),
     };
-    let fallback = crate::run::factory::new::<Store, Store<true>, _, _, _>(
+    let mut buf_off = crate::run::factory::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(FunctionItems::all(), builder::prefix(Off, run.tree), Off),
+        Store::<false>::default(),
         Off,
     );
-    let out_off = fallback
-        .run(
-            run.program,
-            run.root,
-            &mut buf_off,
-            &mut in_off,
-            &mut res_off,
-        )
+    let out_off = buf_off
+        .run(run.program, run.root, &mut in_off, &mut res_off)
         .map(|()| extract_canonical_rows(buf_off.table(run.root), shape, &res_off.symbols));
 
     assert_eq!(

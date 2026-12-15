@@ -3,6 +3,7 @@ use super::interface::InputsServicePort as _;
 use super::service::lent_relation;
 use crate::kernels::types::Evaluation;
 use crate::prepare::types::Producer;
+use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::schema::ResolvedInput;
@@ -20,31 +21,26 @@ fn reads_lent_relation_inputs_for_union() {
         lent_relation(
             &work.plan,
             work.node,
-            &work.worker,
+            work.worker.frame(),
             &RunPhase::File(0.into())
         )
         .is_none()
     );
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
-    let driver = crate::run::factory::new::<Store, Store<true>, _, _, _>(
+    let mut driver = crate::run::factory::new(
         kernels,
         StopsService::new(
             FunctionItems::all(),
             crate::builder::prefix(Off, &work.input.tree),
             Off,
         ),
+        Store::<false>::default(),
         Off,
     );
     driver
-        .run(
-            &work.plan,
-            work.node,
-            &mut work.worker,
-            &mut work.input,
-            &mut work.context,
-        )
+        .run(&work.plan, work.node, &mut work.input, &mut work.context)
         .expect("union executes");
-    let output = work.worker.table(work.node);
+    let output = driver.table(work.node);
     assert!(matches!(output, NodeTable::Materialized(_)));
 }
 
@@ -54,11 +50,12 @@ fn resolve_input_counts_only_open_readers_and_reports_rejected_acquisitions() {
     let inputs = super::factory::new(&kit);
     let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
     work.plan.as_mut().nodes.last_mut().unwrap().producers[0] = Producer::Supplied(0.into());
+    let (driver, buffers) = work.worker.split_frame();
     let mut run = Evaluation {
-        driver: &work.driver,
+        driver,
         program: &work.plan,
         node: work.node,
-        buffers: &mut work.worker,
+        buffers,
         inputs: &mut work.input,
         resources: &mut work.context,
         excluded: None,

@@ -4,6 +4,7 @@ use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
+use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::{
@@ -365,7 +366,7 @@ fn worker_shape(fields: &[(&str, CellKind)]) -> Shape {
 #[test]
 fn worker_storage_retains_column_order_and_bind_identity() {
     let mut work = projections(&[]);
-    let buffers = &mut work.worker;
+    let buffers = work.worker.frame_mut();
     let one = buffers
         .writes()
         .prepare(&worker_shape(&[("name", CellKind::Symbol)]));
@@ -439,7 +440,7 @@ fn worker_storage_retains_column_order_and_bind_identity() {
 #[test]
 fn answer_writer_preserves_each_rows_location() {
     let mut work = projections(&[]);
-    let buffers = &mut work.worker;
+    let buffers = work.worker.frame_mut();
     let three = buffers.writes().prepare(&worker_shape(&[
         ("rule", CellKind::Number),
         ("line", CellKind::Number),
@@ -493,7 +494,7 @@ mod worker_contract;
 #[test]
 fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
     let mut work = projections(&[]);
-    let buffers = &mut work.worker;
+    let buffers = work.worker.frame_mut();
     let coloring = FrameColoring::Colored(Arc::new(SlotColoring {
         fingerprint: ColoringFingerprint(1_u64),
         node_to_slot: Box::from([FrameSlot(0_u32), FrameSlot(0_u32), FrameSlot(1_u32)]),
@@ -571,7 +572,7 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
 #[test]
 fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
     let mut work = projections(&[]);
-    let buffers = &mut work.worker;
+    let buffers = work.worker.frame_mut();
     // Nodes 0 and 1 share physical FrameSlot(0).
     let coloring_a = FrameColoring::Colored(Arc::new(SlotColoring {
         fingerprint: ColoringFingerprint(7_u64),
@@ -700,7 +701,10 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
         panic!("missing program 1 output")
     };
     assert_eq!(res_one.rows_as_words(), [vec![10]]);
-    assert_eq!(work_one.worker.scratch.prepared_shapes.len(), 1_usize);
+    assert_eq!(
+        work_one.worker.frame().scratch.prepared_shapes.len(),
+        1_usize
+    );
 
     // Move the same FileBuffers to program 2 (2-column PlanNodeId(0)) across request_ended.
     work_one.worker.ended();
@@ -710,7 +714,10 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
         panic!("missing program 2 output")
     };
     assert_eq!(res_two.rows_as_words(), [vec![20, 99]]);
-    assert_eq!(work_two.worker.scratch.prepared_shapes.len(), 2_usize);
+    assert_eq!(
+        work_two.worker.frame().scratch.prepared_shapes.len(),
+        2_usize
+    );
 
     // Re-running program 2 after request_ended reuses cached prepared_shapes without adding duplicates.
     work_two.worker.ended();
@@ -719,7 +726,10 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
         panic!("missing second program 2 output")
     };
     assert_eq!(res_two_again.rows_as_words(), [vec![20, 99]]);
-    assert_eq!(work_two.worker.scratch.prepared_shapes.len(), 2_usize);
+    assert_eq!(
+        work_two.worker.frame().scratch.prepared_shapes.len(),
+        2_usize
+    );
 }
 
 #[test]
@@ -727,19 +737,21 @@ fn executes_only_the_requested_operation_in_the_requested_frame() {
     let tree = builder::empty_tree();
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
     let stops = StopsService::new(FunctionItems::all(), builder::prefix(Off, &tree), Off);
-    check_run(&super::factory::new::<Store, Store<true>, _, _, _>(
-        kernels, stops, Off,
+    check_run(&mut super::factory::new(
+        kernels,
+        stops,
+        Store::<false>::default(),
+        Off,
     ));
 }
 
-fn check_run(service: &impl RunServicePort<Store>) {
+fn check_run(service: &mut impl RunServicePort<Store>) {
     let mut project = test_operations::workload(OperatorName::Project, 2, Off).unwrap();
     assert_eq!(
         service.as_of_excluding(
             &project.plan,
             project.node,
             &[],
-            &mut project.worker,
             &mut project.input,
             &mut project.context
         ),
@@ -749,37 +761,35 @@ fn check_run(service: &impl RunServicePort<Store>) {
         service.run(
             &project.plan,
             u32::MAX.into(),
-            &mut project.worker,
             &mut project.input,
             &mut project.context
         ),
         Err(OperatorFault::NotRun)
     );
-    assert_eq!(u64::from(project.worker.counts().step_runs), 0);
+    assert_eq!(u64::from(service.counts().step_runs), 0);
     assert_eq!(
         service.run(
             &project.plan,
             project.node,
-            &mut project.worker,
             &mut project.input,
             &mut project.context
         ),
         Ok(())
     );
-    assert_eq!(u64::from(project.worker.counts().step_runs), 1);
+    assert_eq!(u64::from(service.counts().step_runs), 1);
+    service.request_ended();
     let mut ordered = test_operations::workload(OperatorName::AsOf, 3, Off).unwrap();
     assert_eq!(
         service.as_of_excluding(
             &ordered.plan,
             ordered.node,
             &[1.into()],
-            &mut ordered.worker,
             &mut ordered.input,
             &mut ordered.context
         ),
         Ok(())
     );
-    let NodeTable::Materialized(output) = ordered.worker.table(ordered.node) else {
+    let NodeTable::Materialized(output) = service.table(ordered.node) else {
         panic!("as-of must produce a match for each retained key")
     };
     assert_eq!(output.rows_as_words(), [[0, 0], [2, 2]]);

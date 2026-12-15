@@ -76,7 +76,7 @@ fn file_disposes_materialized_nodes() {
         work.worker.rows(0.into()),
         NodeRows::Materialized(_)
     ));
-    let before = work.worker.store.pooled_tables();
+    let before = work.worker.as_ref().pooled_tables();
     work.worker.ended();
     cases::check(
         BUFFER,
@@ -88,7 +88,7 @@ fn file_disposes_materialized_nodes() {
         BUFFER,
         "a_released_nodes_table_goes_to_the_pool",
         &1,
-        &(work.worker.store.pooled_tables() - before),
+        &(work.worker.as_ref().pooled_tables() - before),
     );
 }
 
