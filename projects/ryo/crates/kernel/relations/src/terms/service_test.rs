@@ -310,3 +310,19 @@ fn check(service: &impl TermsServicePort) {
     assert_eq!(service.words_of(WordBlock::Declaration), expected);
     assert_eq!(service.owner_of(WordBlock::Declaration), "defines".into());
 }
+
+#[test]
+fn individual_symbol_reads_do_not_collect_or_measure_whole_vocabularies() {
+    let kit = instrumentation::recording::Recorder::default();
+    let reader = super::factory::new(kit.clone());
+    let function = crate::terms::types::Symbol(0xffff_0000);
+    assert_eq!(reader.is_term(function), Wordness::Term);
+    assert_eq!(
+        reader.symbol_meaning(function),
+        SymbolMeaning::Word("function".into())
+    );
+    let first = reader.declared_terms().next().expect("declaration block");
+    assert_eq!(first.symbol, function);
+    assert_eq!(first.text, "function".into());
+    assert_eq!(kit.snapshot().expect("no spans").threads.len(), 0);
+}
