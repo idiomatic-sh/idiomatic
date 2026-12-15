@@ -93,3 +93,51 @@ fn build_graph_refuses_forward_references_and_undeclared_outputs_before_binding(
     assert_eq!(graph.calls, 2);
     assert_eq!(graph.outcomes["Failed"], 2);
 }
+
+#[test]
+fn graph_keeps_resolved_inputs_only_when_the_projection_itself_failed() {
+    let words = ryo_symbols::factory::new(Off);
+    let mut symbols = words.layer(&FrozenDictionary::default());
+    let service = PrepareService::new(crate::test_worker::kernels(words.clone(), Off), words, Off);
+    let requested = ryo_table::table::types::ColumnName::from("absent".to_owned());
+    let project = OperatorCall::Project(ProjectArguments {
+        from: 0.into(),
+        columns: vec![requested.clone()],
+    });
+    let supplied = [PlanInput::Relation(0.into())];
+    let absent = [PlanInput::Relation(1.into())];
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "id".to_owned().into(),
+        kind: CellKind::Node,
+    }]);
+    let mut logical = logical_program();
+    input(&mut logical, supplied[0], shape.clone());
+    for inputs in [&supplied, &absent] {
+        let _node = node(
+            &mut logical,
+            LogicalNode {
+                call: &project,
+                inputs: PlanInputList(inputs),
+                scope: StepScope::PerFile,
+            },
+        );
+    }
+    let bound = service
+        .build_graph(&logical, &mut symbols)
+        .expect("valid graph ordinals");
+    let [rejected, missing] = bound.as_ref().nodes.as_slice() else {
+        panic!("both faulty nodes must keep their ordinal");
+    };
+    assert_eq!(rejected.source_shapes, std::slice::from_ref(&shape));
+    assert_eq!(
+        rejected.fault,
+        Some(crate::OperatorFault::NoColumnNamed(Box::new(
+            crate::NoColumnNamedFault {
+                name: requested,
+                shape
+            }
+        )))
+    );
+    assert_eq!(missing.source_shapes, []);
+    assert_eq!(missing.fault, Some(crate::OperatorFault::MissingInput));
+}

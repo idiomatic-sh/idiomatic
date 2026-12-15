@@ -22,14 +22,15 @@ use ryo_table::table::{
 
 #[test]
 fn empty_program_has_no_precomputed_partition_subgraphs() {
-    let program = PreparedProgram::default();
+    let mut program = PreparedProgram::default();
     let kit = instrumentation::recording::Recorder::default();
     let planner = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
         kit.clone(),
     );
-    assert!(planner.precompute_partition_subgraphs(&program).is_empty());
+    planner.precompute_partition_subgraphs(&mut program);
+    assert!(program.as_ref().partition_subgraphs.is_empty());
     let snapshot = kit.snapshot().expect("empty plan closes");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     let measured = &points["ryo_operators::prepare::concepts::subgraph::service::precompute_partition_subgraphs"];
@@ -193,4 +194,75 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
         compute_static_partition_entry(&plan, span_id, 0.into()).is_none(),
         "SpanBetween must not be admitted into static partition subgraphs"
     );
+}
+
+#[test]
+fn antijoin_publishes_its_right_partition_and_reaches_only_heavy_probes() {
+    use crate::prepare::types::{PartitionTarget, ProbeReachability};
+    let words = ryo_symbols::factory::new(Off);
+    let mut dictionary = words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let service = PrepareService::new(test_worker::kernels(words.clone(), Off), words, Off);
+    let select = pass_through_select();
+    let anti = OperatorCall::Antijoin(crate::AntijoinArguments {
+        left: 0.into(),
+        right: 1.into(),
+        left_on: vec!["id".to_owned().into()],
+        right_on: vec!["id".to_owned().into()],
+    });
+    let catalog = PlanInput::Catalog {
+        input: 0.into(),
+        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
+        slot: 0.into(),
+    };
+    for (count, expected) in [
+        (11_u32, ProbeReachability::None),
+        (12, ProbeReachability::HeavyPartition),
+    ] {
+        let mut logical = preparing::logical_program();
+        preparing::input(
+            &mut logical,
+            catalog,
+            Shape::from(vec![ShapeColumn {
+                name: "id".to_owned().into(),
+                kind: CellKind::Node,
+            }]),
+        );
+        let links: Vec<_> = std::iter::once([catalog])
+            .chain((0..count - 1).map(|id| [PlanInput::Node(id.into())]))
+            .collect();
+        for link in &links {
+            let _node = preparing::node(
+                &mut logical,
+                LogicalNode {
+                    call: &select,
+                    inputs: PlanInputList(link),
+                    scope: StepScope::PerFile,
+                },
+            );
+        }
+        let last = (count - 1).into();
+        let inputs = [catalog, PlanInput::Node(last)];
+        let join = preparing::node(
+            &mut logical,
+            LogicalNode {
+                call: &anti,
+                inputs: PlanInputList(&inputs),
+                scope: StepScope::PerFile,
+            },
+        );
+        preparing::emit(&mut logical, 0.into(), join, 0.into());
+        let plan = service
+            .prepare(&logical, &[], &mut dictionary)
+            .expect("closed right partition");
+        let partitions = &plan.as_ref().partition_subgraphs;
+        assert_eq!(partitions.len(), 1);
+        let entry = &partitions[&PartitionTarget {
+            node: last,
+            column: 0.into(),
+        }];
+        assert_eq!(entry.entry_id, 0.into());
+        assert_eq!(entry.subgraph_nodes.len(), links.len());
+        assert_eq!(bound_node(&plan, last).profile.probe_reachable, expected);
+        assert_eq!(bound_node(&plan, join).profile.probe_reachable, expected);
+    }
 }
