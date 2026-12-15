@@ -1,6 +1,6 @@
 //! Historical scalar inputs retained against the selected build-139 executor.
-use crate::cases::ScalarCase;
 use crate::compare::service as compare;
+use crate::compare::service_test::{self, ScalarCase};
 use crate::{
     FunctionItems, compare::interface::CompareServicePort as _, compare::types::Function,
     compare::types::PredicateOutcome,
@@ -84,7 +84,7 @@ fn regex_refusal() {
 #[test]
 fn function_contract() {
     let kit = Recorder::default();
-    crate::cases::check_function(
+    service_test::check_function(
         &super::factory::new(kit.clone()),
         &kit,
         Function::Matches,

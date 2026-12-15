@@ -1,7 +1,7 @@
 //! The original equality and key cases, through stored postings and borrowed row keys.
 #![cfg(test)]
 use super::schema::{DistinctRows, Occurrence};
-use crate::compare::service::PureComparison as _;
+use crate::compare::service_test::comparators::fixtures::PureComparison;
 use crate::compare::types::Scalar;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::run::concepts::resources::service as resources;
@@ -120,12 +120,13 @@ fn word_keys() -> Result<(), OperatorFault> {
     );
     let one = || Scalar::Value(CellKind::Number, 1.into());
     let equal = Scalar::Compare(Comparator::Equal, Box::new(one()), Box::new(one()));
-    let raised = crate::compare::factory::new(FunctionItems::all(), Off).projected_pure(
-        &equal,
-        &[vec![extended.column(0.into())]],
-        &[0.into()],
-        &mut worker.context,
-    )?;
+    let raised = PureComparison(crate::compare::factory::new(FunctionItems::all(), Off))
+        .projected_pure(
+            &equal,
+            &[vec![extended.column(0.into())]],
+            &[0.into()],
+            &mut worker.context,
+        )?;
     crate::cases::check(
         KEYS,
         "a_raised_flag_is_the_word_one",

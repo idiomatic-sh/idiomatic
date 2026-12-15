@@ -1,15 +1,17 @@
 //! Literal binding across original scalar domains.
-use super::collections::functions::interface::{FunctionInput, PredicateInput};
+use self::comparators::fixtures::PureComparison;
+use super::collections::functions::interface::{
+    FunctionInput, FunctionKind, FunctionResult, FunctionsItem, PredicateInput, PredicateMode,
+};
 use super::concepts::scalar_words::interface::ScalarWordsServicePort;
 use super::schema::ScalarCell;
 use super::service;
 use super::service::{DYNAMIC_PATTERN_CACHE_CAP, MembershipHit, symbol_set_contains, verdict};
-use super::types::{AnswerBank, BoundComparison, PredicateOutcome};
+use super::types::{AnswerBank, BoundComparison, MadeText, PredicateOutcome};
 use crate::compare::concepts::binding::interface::BindingServicePort as _;
 use crate::compare::concepts::binding::schema::{SelectBindStep, SelectBinder};
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
 use crate::compare::interface::CompareServicePort;
-use crate::compare::service::PureComparison as _;
 use crate::compare::types::{
     ExpressionColumn, ExpressionPair, FunctionCall, LiteralText, LiteralWord, PlanConstant,
     PlanExpression, PlanNumber, Scalar, SourceAlias, SymbolSet, WholeNumber,
@@ -424,7 +426,7 @@ impl<Words: InternServicePort> ScalarWordsServicePort for DynamicTestWords<Words
 #[test]
 fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let compare = crate::compare::factory::new(FunctionItems::all(), Off);
+    let compare = PureComparison(crate::compare::factory::new(FunctionItems::all(), Off));
     let mut base_builder = fixture_words.layer(&FrozenDictionary::default());
     let base_glob = fixture_words.intern(&mut base_builder, b"crates/**/*.rs".as_slice().into());
     let frozen = fixture_words.freeze(base_builder);
@@ -515,7 +517,7 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
 #[test]
 fn dynamic_regex_cache_reuses_valid_and_does_not_cache_invalid() {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let compare = crate::compare::factory::new(FunctionItems::all(), Off);
+    let compare = PureComparison(crate::compare::factory::new(FunctionItems::all(), Off));
     let mut base_builder = fixture_words.layer(&FrozenDictionary::default());
     let base_regex = fixture_words.intern(&mut base_builder, b"^foo_[0-9]+$".as_slice().into());
     let frozen = fixture_words.freeze(base_builder);
@@ -562,7 +564,7 @@ fn dynamic_regex_cache_reuses_valid_and_does_not_cache_invalid() {
     assert_eq!(bank.dynamic_compilations.0, 1_usize);
 }
 
-mod comparators;
+pub(crate) mod comparators;
 mod matching;
 mod numbers;
 
@@ -601,7 +603,10 @@ impl ScalarSelectionServicePort for DynamicSelection {
 
 #[test]
 fn remapped_regex_and_glob_do_not_share_dynamic_pattern_answers() {
-    let compare = crate::compare::factory::new(DynamicSelection(FunctionItems::all()), Off);
+    let compare = PureComparison(crate::compare::factory::new(
+        DynamicSelection(FunctionItems::all()),
+        Off,
+    ));
     let mut words = DynamicTestWords {
         dictionaries: ryo_symbols::factory::new(Off),
         dict: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
@@ -692,7 +697,7 @@ fn a_full_local_pattern_cache_retains_the_new_key_without_rebinding() {
         dictionaries,
         path: b"target/file".to_vec(),
     };
-    let compare = crate::compare::factory::new(FunctionItems::all(), Off);
+    let compare = PureComparison(crate::compare::factory::new(FunctionItems::all(), Off));
     let mut bank = AnswerBank::default();
     let file = ScalarCell(CellKind::File, 0_u64.into());
     for i in 0..DYNAMIC_PATTERN_CACHE_CAP {
@@ -719,4 +724,200 @@ fn a_full_local_pattern_cache_retains_the_new_key_without_rebinding() {
         assert_eq!(bank.dynamic_local.len(), 1);
         assert_eq!(bank.dynamic_compilations.0, DYNAMIC_PATTERN_CACHE_CAP + 1);
     }
+}
+
+/// Independent arguments and expected answers supplied by the member test.
+pub(crate) enum ScalarCase<'a> {
+    /// The predicate must accept and reject distinct subjects for one bound value.
+    Predicate {
+        /// Right-hand operand to bind once.
+        right: &'a [u8],
+        /// Matching subjects.
+        accepted: &'a [&'a [u8]],
+        /// Nonmatching subjects.
+        rejected: &'a [&'a [u8]],
+    },
+    /// Exact bytes expected after writing over a reused buffer.
+    Text {
+        /// Actual operands in authored order.
+        operands: &'a [&'a [u8]],
+        /// Required output bytes.
+        expected: &'a [u8],
+    },
+}
+
+/// Check the public binder against the independent scalar vocabulary, including
+/// text makers whose attempted use as predicates must still be observed.
+fn check_scalar_registration(name: Function, case: &ScalarCase<'_>, module: &str) {
+    let (member, mode) = match name {
+        Function::Camel => ("camel", PredicateMode::Direct),
+        Function::Concat => ("concat", PredicateMode::Direct),
+        Function::EndsWith => ("ends_with", PredicateMode::Direct),
+        Function::FloatTextGreaterOrEqual => ("float_text_gte", PredicateMode::TextOnly),
+        Function::GlobAny => ("glob_any", PredicateMode::Patterns),
+        Function::IntegerSuccessor => ("integer_successor", PredicateMode::Direct),
+        Function::Kebab => ("kebab", PredicateMode::Direct),
+        Function::Lower => ("lower", PredicateMode::Direct),
+        Function::Matches => ("matches", PredicateMode::Pattern),
+        Function::NaturalLess => ("natural_lt", PredicateMode::Direct),
+        Function::NumericGreaterOrEqual => ("numeric_gte", PredicateMode::Direct),
+        Function::Pascal => ("pascal", PredicateMode::Direct),
+        Function::Snake => ("snake", PredicateMode::Direct),
+        Function::StartsWith => ("starts_with", PredicateMode::Direct),
+    };
+    assert_eq!(
+        module,
+        format!("ryo_operators::compare::collections::functions::{member}::item")
+    );
+    assert_eq!(PredicateMode::from(name), mode);
+    let kit = Recorder::default();
+    let binder = crate::compare::factory::new(FunctionItems::all(), kit.clone());
+    match case {
+        ScalarCase::Predicate {
+            right,
+            accepted,
+            rejected,
+        } => {
+            assert_eq!(FunctionKind::from(name), FunctionKind::Predicate);
+            let bound = binder.bind(name, (*right).into()).expect("predicate binds");
+            for &subject in *accepted {
+                assert_eq!(service::holds(&bound, subject.into()), Holds);
+            }
+            for &subject in *rejected {
+                assert_eq!(service::holds(&bound, subject.into()), Fails);
+            }
+        }
+        ScalarCase::Text { .. } => {
+            assert_eq!(FunctionKind::from(name), FunctionKind::MakeText);
+            assert!(matches!(
+                binder.bind(name, b"x".as_slice().into()),
+                Err(OperatorFault::WrongTest)
+            ));
+        }
+    }
+    let snapshot = kit.snapshot().expect("balanced binding observation");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    let point = format!("operators.compare.bind.{member}");
+    assert_eq!(points[point.as_str()].calls, 1);
+    if matches!(case, ScalarCase::Predicate { .. }) {
+        let member_bind = format!("{module}::bind");
+        assert_eq!(points[member_bind.as_str()].calls, 1);
+        if name == Function::GlobAny {
+            let alternatives = ["*.rs".to_owned().into(), "*.py".to_owned().into()];
+            let list = binder
+                .bind_globs(&alternatives)
+                .expect("two glob alternatives");
+            for (text, expected) in [("main.rs", Holds), ("main.py", Holds), ("main.c", Fails)] {
+                assert_eq!(service::holds(&list, text.as_bytes().into()), expected);
+            }
+            let observed = kit.snapshot().expect("balanced list binding");
+            let calls = &observed.threads[&std::thread::current().id()].points;
+            assert_eq!(calls[point.as_str()].calls, 2);
+            assert_eq!(calls[member_bind.as_str()].calls, 2);
+        }
+    }
+}
+
+/// Exercise the member directly and via the production scalar dispatch table.
+pub(crate) fn check_function<T>(subject: &T, kit: &Recorder, name: Function, case: &ScalarCase<'_>)
+where
+    T: FunctionsItem,
+{
+    let functions = crate::compare::factory::new(FunctionItems::all(), kit.clone());
+    let registered = functions.scalar_function(name).expect("valid registration");
+    assert_eq!(registered, name);
+    let (module, _) = std::any::type_name::<T>()
+        .split('<')
+        .next()
+        .expect("member type")
+        .rsplit_once("::")
+        .expect("scalar owner");
+    assert_eq!(T::NAME, name);
+    check_scalar_registration(name, case, module);
+    for direct in [true, false] {
+        let apply = |input: FunctionInput<'_>| {
+            if direct {
+                subject.apply(input)
+            } else {
+                functions.apply(registered, input)
+            }
+        };
+        let (method, calls) = match (case, FunctionKind::from(name)) {
+            (
+                ScalarCase::Predicate {
+                    right,
+                    accepted,
+                    rejected,
+                },
+                FunctionKind::Predicate,
+            ) => {
+                let FunctionResult::Bound(comparison) =
+                    apply(FunctionInput::Bind(PredicateInput::Single((*right).into())))
+                        .expect("valid predicate")
+                else {
+                    panic!("expected comparison")
+                };
+                assert!(!accepted.is_empty() && !rejected.is_empty());
+                for (inputs, expected) in [(accepted, Holds), (rejected, Fails)] {
+                    for &input in *inputs {
+                        assert_eq!(
+                            service::holds(&comparison, input.into()),
+                            expected,
+                            "{name:?} on {input:?}"
+                        );
+                    }
+                }
+                if name == Function::Matches {
+                    let error = apply(FunctionInput::Bind(PredicateInput::Single(
+                        b"[".as_slice().into(),
+                    )))
+                    .expect_err("unterminated pattern");
+                    assert!(matches!(
+                        error,
+                        OperatorFault::InvalidPattern(fault) if fault.pattern.as_ref() == "["
+                    ));
+                    ("bind", 2)
+                } else {
+                    ("bind", 1)
+                }
+            }
+            (ScalarCase::Text { operands, expected }, FunctionKind::MakeText) => {
+                let mut scratch = MadeText(b"previous value".to_vec());
+                let input = operands.iter().copied().map(Into::into).collect::<Vec<_>>();
+                assert!(matches!(
+                    apply(FunctionInput::Write(&input, &mut scratch)),
+                    Ok(FunctionResult::Written)
+                ));
+                assert_eq!(scratch.0, *expected);
+                if name == Function::Concat {
+                    assert!(matches!(
+                        apply(FunctionInput::Write(&[], &mut scratch)),
+                        Ok(FunctionResult::Written)
+                    ));
+                    assert_eq!(scratch.0, Vec::<u8>::new());
+                } else {
+                    assert!(matches!(
+                        apply(FunctionInput::Write(&[], &mut scratch)),
+                        Err(OperatorFault::WrongBinding)
+                    ));
+                }
+                assert_eq!(
+                    functions
+                        .bind_literal(name, b"x".as_slice().into())
+                        .expect_err("a writer is not a predicate"),
+                    OperatorFault::WrongTest
+                );
+                ("write", 2)
+            }
+            _ => panic!("unexpected scalar capability for {name:?}"),
+        };
+        let snapshot = kit.snapshot().expect("balanced scalar calls");
+        let points = &snapshot.threads[&std::thread::current().id()].points;
+        let key = format!("{module}::{method}");
+        assert_eq!(
+            points[key.as_str()].calls,
+            if direct { calls } else { 2 * calls }
+        );
+    }
+    ryo_replay::report::contract_subject(std::any::type_name_of_val(&check_function::<T>), subject);
 }

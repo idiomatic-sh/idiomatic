@@ -7,7 +7,7 @@ pub mod interface;
 pub(crate) mod schema;
 pub mod service;
 #[cfg(test)]
-mod service_test;
+pub(crate) mod service_test;
 pub mod types;
 
 /// scalar comparison sub-concepts.

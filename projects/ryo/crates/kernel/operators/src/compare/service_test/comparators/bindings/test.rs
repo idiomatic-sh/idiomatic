@@ -4,7 +4,7 @@ use super::super::fixtures::Worker;
 use super::super::test;
 use super::super::test::Cell::{Text, Whole};
 use crate::compare::concepts::binding::service_test::PureBinder;
-use crate::compare::service::PureComparison as _;
+use crate::compare::service_test::comparators::fixtures::PureComparison;
 use crate::compare::types::Comparator::{Equal, NotEqual};
 use crate::compare::types::Scalar;
 use crate::{
@@ -171,13 +171,13 @@ fn an_earlier_missing_operand_precedes_a_rejected_literal() {
         vec![Scalar::Column(0.into(), 0.into(), CellKind::Symbol)],
     );
     assert_eq!(
-        crate::compare::factory::new(FunctionItems::all(), Off)
+        PureComparison(crate::compare::factory::new(FunctionItems::all(), Off))
             .selected_pure::<super::super::fixtures::Unread>(
-                &predicate,
-                &[],
-                &[],
-                &mut Worker::empty(ryo_symbols::factory::new(Off)),
-            ),
+            &predicate,
+            &[],
+            &[],
+            &mut Worker::empty(ryo_symbols::factory::new(Off)),
+        ),
         Err(OperatorFault::MissingInput)
     );
 }
