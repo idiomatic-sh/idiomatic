@@ -683,7 +683,7 @@ macro_rules! decoded_manifest_rows {
     ($loaded:ty) => {
         /// Read just the selected relation, retaining all decoded columns and partial reports.
         pub(super) fn replay_manifest(
-            linked: &ryo_language::LanguageConnection<$crate::ComponentKit>,
+            linked: &ryo_language::LanguageConnection,
             loaded: &$loaded,
             folder: &str,
             relation: Relation,
