@@ -10,16 +10,20 @@ pub trait InternServicePort: LookupServicePort {
     /// Measures operations throughout a dictionary's lifetime.
     type Instruments: instrumentation::Instruments;
     /// Create a file layer retaining its base on clear.
+    #[must_use = "use the writable layer to intern file words"]
     fn layer(&self, base: &FrozenDictionary) -> Dictionary;
     /// Create an independent worker whose seed is discarded on clear.
+    #[must_use = "use the returned dictionary for independent worker writes"]
     fn seeded(&self, words: &FrozenDictionary) -> Dictionary;
     /// Borrow the file origin.
     fn base<'a>(&self, words: &'a Dictionary) -> &'a FrozenDictionary;
     /// Remove additions and release oversized suffixes.
     fn clear(&self, words: &mut Dictionary);
     /// Keep an immutable view while allowing further edits.
+    #[must_use = "retain the shared view while the writer continues"]
     fn share(&self, words: &Dictionary) -> FrozenDictionary;
     /// Finalize a layer, retaining its existing spelling buffers.
+    #[must_use = "retain the frozen dictionary for readers"]
     fn freeze(&self, words: Dictionary) -> FrozenDictionary;
     /// Return the existing ordinary ID or append this spelling.
     ///
