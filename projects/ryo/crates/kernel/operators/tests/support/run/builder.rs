@@ -1,6 +1,7 @@
 //! Program and input construction for executable worker examples.
 use crate::tables::{Store, TestTable};
 use instrumentation::{Instruments, Off};
+use ops::kernel_prepare::interface::KernelPrepareServicePort;
 use ops::prepare::service as preparing;
 use ops::prepare::service::PrepareService;
 use ops::run::interface::RunServicePort;
@@ -392,6 +393,45 @@ where
     Prefix: PrefixServicePort,
     Words: InternServicePort,
 {
+    let compare = CompareService::new(items.clone(), kit.clone());
+    let kernels = KernelsService::new(
+        &OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
+        compare,
+        dictionaries.clone(),
+        kit.clone(),
+    );
+    let driver = ops::run::factory::new::<Store, Store<true>, _, _, _>(
+        kernels.clone(),
+        StopsService::new(items, prefix, kit.clone()),
+        kit.clone(),
+    );
+    with_driver(
+        (file_tree, dictionaries, driver),
+        steps,
+        shapes,
+        tables,
+        kit,
+        dictionary,
+        kernels,
+    )
+}
+
+/// Bind the request with the supplied kernels and reuse the caller's configured driver.
+pub(crate) fn with_driver<'plan, Tree, I, Words, D>(
+    (file_tree, dictionaries, driver): (Tree, Words, D),
+    steps: &[(&'plan OperatorCall, &'plan [PlanInput<'plan>])],
+    shapes: &[Shape],
+    tables: Vec<TestTable>,
+    kit: I,
+    dictionary: Dictionary,
+    kernels: impl KernelPrepareServicePort,
+) -> Result<Work<Tree, Words, D>, OperatorFault>
+where
+    Tree: TreeReadServicePort,
+    I: Instruments,
+    Words: InternServicePort,
+    D: RunServicePort<Store>,
+{
     let mut logical = preparing::logical_program();
     for (index, shape) in shapes.iter().enumerate() {
         preparing::input(
@@ -446,26 +486,15 @@ where
         dictionary,
         bytes: b"fixture text".to_vec(),
     };
-    let compare = CompareService::new(items.clone(), kit.clone());
-    let kernels = KernelsService::new(
-        &OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
-        compare,
-        dictionaries.clone(),
-        kit.clone(),
-    );
     let plan = PrepareService::new(
-        kernels.clone(),
+        kernels,
         dictionaries,
         ryo_relations::factory::new(kit.clone()),
-        kit.clone(),
+        kit,
     )
     .prepare(&logical, &[], context.symbols())?;
     Ok(Work {
-        driver: ops::run::factory::new::<Store, Store<true>, _, _, _>(
-            kernels,
-            StopsService::new(items, prefix, kit.clone()),
-            kit,
-        ),
+        driver,
         plan,
         worker: FileBuffers::from(Store::<false>::default()),
         input: Inputs {
