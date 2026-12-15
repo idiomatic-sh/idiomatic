@@ -356,6 +356,7 @@ fn crossings_per_kernel_run() -> Result<(), OperatorFault> {
 /// The worker facade releases its internal reference while the caller keeps the returned table.
 #[test]
 fn ending_the_file_releases_its_node_and_keeps_the_returned_table_readable() {
+    use crate::worker_write::interface::WorkerWriteServicePort as _;
     let mut work =
         test_operations::workload(OperatorName::Project, 3, Off).expect("admitted project");
     let NodeTable::Materialized(output) =
@@ -363,6 +364,11 @@ fn ending_the_file_releases_its_node_and_keeps_the_returned_table_readable() {
     else {
         panic!("three source rows produce three projected rows");
     };
+    work.worker.writes().release(output.clone());
+    assert_eq!(
+        published(crate::run::service::table(&work.worker, work.node)).unwrap(),
+        [[0, 0], [0, 1], [1, 2]]
+    );
     crate::run::service::ended(&mut work.worker);
     assert!(matches!(
         crate::run::service::rows(&work.worker, 0.into()),
