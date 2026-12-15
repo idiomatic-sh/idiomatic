@@ -3,7 +3,7 @@ use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::types::{KernelRun, PreparedStep};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::interface::{PlanInputs, RunServicePort};
+use crate::run::interface::{PlanInputs, RunDriverServicePort};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// Runs a bound operation against the worker’s store.
 pub trait KernelsServicePort<S: WorkerTablesServicePort>: KernelPrepareServicePort {
@@ -17,7 +17,7 @@ pub trait KernelsServicePort<S: WorkerTablesServicePort>: KernelPrepareServicePo
         run: &mut KernelRun<'_, D, S, P, R>,
     ) -> Result<(), OperatorFault>
     where
-        D: RunServicePort<S>,
+        D: RunDriverServicePort<S>,
         P: PlanInputs<S>,
         R: Resources;
 }

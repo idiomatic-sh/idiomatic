@@ -2,6 +2,7 @@
 use super::interface::KeyedServicePort as _;
 use super::schema::ProbeEligibility;
 use super::service::probe_target;
+use crate::FileBuffers;
 use crate::operands::types::{
     CountMark, ItemStorage, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
     SharedItems,
@@ -16,9 +17,9 @@ use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs, Work};
 use crate::{
-    AntijoinArguments, Comparator, ExpressionColumn, FileBuffers, FunctionItems, NativeExtent,
-    NodeTable, OperatorCall, OperatorFault, OperatorName, PlanExpression, PlanNodeId,
-    PreparedProgram, RowComparison, SelectArguments, SourceAlias, test_operations, test_worker,
+    AntijoinArguments, Comparator, ExpressionColumn, FunctionItems, NativeExtent, NodeTable,
+    OperatorCall, OperatorFault, OperatorName, PlanExpression, PlanNodeId, PreparedProgram,
+    RowComparison, SelectArguments, SourceAlias, test_operations, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -162,25 +163,21 @@ fn open_probed_work(
     node: PlanNodeId,
     tables: Vec<TestTable>,
     dictionary: Dictionary,
-) -> Work<
-    impl TreeReadServicePort,
-    impl InternServicePort,
-    impl RunServicePort<Store> + RunServicePort<Store<true>>,
-> {
+) -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let tree = crate::builder::empty_tree();
     Work {
-        driver: crate::run::factory::new::<Store, Store<true>, _, _, _>(
+        worker: crate::run::factory::new(
             kernels,
             StopsService::new(
                 FunctionItems::all(),
                 crate::builder::prefix(Off, &tree),
                 Off,
             ),
+            Store::<false>::default(),
             Off,
         ),
         plan,
-        worker: FileBuffers::from(Store::<false>::default()),
         input: Inputs {
             tables,
             hosted: Vec::new(),

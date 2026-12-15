@@ -10,6 +10,7 @@ use crate::prepare::interface::Prepare as _;
 use crate::prepare::service as preparing;
 use crate::prepare::service::PrepareService;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
+use crate::run::interface::FrameAccess as _;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::TestTable;
 use crate::{
@@ -32,7 +33,7 @@ fn slot_availability_and_partition_entry_respect_memo_state() {
     let mut work =
         test_operations::workload(OperatorName::Select, 3, Off).expect("select workload");
     assert_eq!(
-        subgraph_slots_availability(&work.worker, &[work.node]),
+        subgraph_slots_availability(work.worker.frame(), &[work.node]),
         SlotAvailability::Vacant
     );
     let _entry = subgraph::compute_static_partition_entry(&work.plan, work.node, 0.into());
@@ -42,7 +43,7 @@ fn slot_availability_and_partition_entry_respect_memo_state() {
         NodeTable::Materialized(_) | NodeTable::Empty
     ));
     assert_eq!(
-        subgraph_slots_availability(&work.worker, &[work.node]),
+        subgraph_slots_availability(work.worker.frame(), &[work.node]),
         SlotAvailability::Occupied
     );
 }
@@ -201,9 +202,9 @@ fn restrict_source_preserves_order_and_distinguishes_empty_skipped_and_missing()
     let key_shape = crate::test_dispatch::numeric_shape(1);
     let mut restrict = |boundary: &PartitionEntry<'_>, rows: &[&[u64]], source: &TestTable| {
         let table = TestTable::from_rows(&key_shape, rows);
-        let keys = work.worker.store.each_key(&table, 0.into());
+        let keys = work.worker.as_ref().each_key(&table, 0.into());
         owner.restrict_source(
-            &mut work.worker,
+            work.worker.frame_mut(),
             boundary,
             &source.reader(),
             keys,

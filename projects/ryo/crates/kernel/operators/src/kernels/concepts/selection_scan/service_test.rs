@@ -15,6 +15,7 @@ use crate::operator_catalog::collections::operators::select::types::{
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::service as prepare;
+use crate::run::interface::FrameAccess as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{OperatorCall, OperatorName};
 use crate::{test_dispatch, test_operations, test_worker};
@@ -54,7 +55,7 @@ fn projects_the_bound_source_in_encounter_order() {
     };
     let kit = Recorder::default();
     let worker = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
-    let state = &mut work.worker.scratch;
+    let state = &mut work.worker.frame_mut().scratch;
     let scratch = SelectScratch {
         seen: &mut state.projected,
         answers: &mut state.answers,
@@ -157,6 +158,9 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
     let mut refused = TestWriter::new(&test_dispatch::numeric_shape(2));
     let kit = Recorder::default();
     let worker = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let good_state = &mut good.worker.frame_mut().scratch;
+    let bad_state = &mut bad.worker.frame_mut().scratch;
+    let vacant_state = &mut vacant.worker.frame_mut().scratch;
     check(
         super::factory::new(
             &worker,
@@ -164,8 +168,8 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
             &mut good.context,
             &mut output,
             SelectScratch {
-                seen: &mut good.worker.scratch.projected,
-                answers: &mut good.worker.scratch.answers,
+                seen: &mut good_state.projected,
+                answers: &mut good_state.answers,
             },
         ),
         super::factory::new(
@@ -174,8 +178,8 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
             &mut bad.context,
             &mut refused,
             SelectScratch {
-                seen: &mut bad.worker.scratch.projected,
-                answers: &mut bad.worker.scratch.answers,
+                seen: &mut bad_state.projected,
+                answers: &mut bad_state.answers,
             },
         ),
         super::factory::new(
@@ -184,8 +188,8 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
             &mut vacant.context,
             &mut skipped,
             SelectScratch {
-                seen: &mut vacant.worker.scratch.projected,
-                answers: &mut vacant.worker.scratch.answers,
+                seen: &mut vacant_state.projected,
+                answers: &mut vacant_state.answers,
             },
         ),
     );

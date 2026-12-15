@@ -45,7 +45,7 @@ pub(crate) enum KernelDispatch<'a> {
 pub(crate) enum KernelProgress {
     /// The operator finished and published its output.
     Done,
-    /// Upstream `PlanNodeId` must be evaluated by `RunServicePort::run` before resuming.
+    /// Upstream `PlanNodeId` must be evaluated by `RunDriverServicePort::run` before resuming.
     NeedNode(PlanNodeId),
 }
 

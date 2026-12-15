@@ -3,6 +3,7 @@
 use crate::kernels::interface::KernelsServicePort as _;
 use crate::kernels::types::Evaluation;
 use crate::prepare::service;
+use crate::run::interface::FrameAccess as _;
 use crate::test_tables::TestTable;
 use crate::{
     KernelRun, LogicalNode, NoColumnNamedFault, NodeTable, OperatorCall, OperatorCatalog as _,
@@ -173,11 +174,12 @@ fn mismatched_recipe_preserves_the_output_slot() {
     .unwrap();
     let binding = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
     let frame_slots = [const { OnceCell::new() }; 2];
+    let (driver, buffers) = work.worker.split_frame();
     let mut run = KernelRun::from(Evaluation {
-        driver: &work.driver,
+        driver,
         program: &work.plan,
         node: work.node,
-        buffers: &mut work.worker,
+        buffers,
         inputs: &mut work.input,
         resources: &mut work.context,
         excluded: None,

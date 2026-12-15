@@ -77,7 +77,7 @@ use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::concepts::writers::service as writers;
 use crate::run::interface::FrameAccountingServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
-use crate::run::interface::{PlanInputs, RunServicePort};
+use crate::run::interface::{PlanInputs, RunDriverServicePort};
 use crate::run::schema::ResolvedInput;
 use crate::run::service as run;
 use crate::run::types::{NodeRows, NodeTable, RunPhase, TableHandle, WriterSlot};
@@ -234,7 +234,7 @@ impl<
         run: &mut KernelRun<'_, D, Store, P, R>,
     ) -> Result<(), OperatorFault>
     where
-        D: RunServicePort<Store>,
+        D: RunDriverServicePort<Store>,
         P: PlanInputs<Store>,
         R: Resources,
     {
@@ -1568,7 +1568,7 @@ where
         + UnaryBindingServicePort
         + PairedBindingServicePort
         + SelectionBindingServicePort,
-    D: RunServicePort<Store>,
+    D: RunDriverServicePort<Store>,
     Store: Tables + 'r,
     P: PlanInputs<Store>,
     R: Resources,
@@ -2149,7 +2149,7 @@ where
         + PairedBindingServicePort
         + SelectionBindingServicePort,
     Store: Tables + 'r,
-    D: RunServicePort<Store>,
+    D: RunDriverServicePort<Store>,
     P: PlanInputs<Store>,
     R: Resources,
 {

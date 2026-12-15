@@ -9,13 +9,12 @@ use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::prepare::service as prepare;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::writers::service as writers;
+use crate::run::interface::FrameAccess as _;
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::test_tables::TestTable;
 use crate::test_tables::{PORTS, PortCall, Store};
 use crate::test_worker::Inputs;
-use crate::{
-    FileBuffers, NodeTable, OperatorCall, OperatorFault, OperatorName, test_operations, test_worker,
-};
+use crate::{NodeTable, OperatorCall, OperatorFault, OperatorName, test_operations, test_worker};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::RowHit;
@@ -113,8 +112,18 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
         let address = Arc::as_ptr(right.as_ref()).addr();
         let left = work.input.tables[0].clone();
         let expected = left.rows_as_words();
+        let mut paired = crate::run::factory::new(
+            test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+            crate::stops::service::StopsService::new(
+                crate::FunctionItems::all(),
+                crate::builder::prefix(Off, &work.input.tree),
+                Off,
+            ),
+            Store::<true>::default(),
+            Off,
+        );
         let mut inputs = Inputs::<_, true>::from(work.input);
-        let mut buffers = FileBuffers::from(Store::<true>::default());
+        let (driver, buffers) = paired.split_frame();
         let source = buffers.store.read(&left);
         let node = prepare::bound_node(&work.plan, work.node);
         let OperatorCall::Antijoin(args) = &node.call else {
@@ -129,10 +138,10 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
             );
         }
         let mut frame = Evaluation {
-            driver: &work.driver,
+            driver,
             program: &work.plan,
             node: work.node,
-            buffers: &mut buffers,
+            buffers,
             inputs: &mut inputs,
             resources: &mut work.context,
             excluded: None,
@@ -180,11 +189,12 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
         input: index.into(),
         reader: tables[index].reader(),
     });
+    let (driver, buffers) = work.worker.split_frame();
     let mut frame = Evaluation {
-        driver: &work.driver,
+        driver,
         program: &work.plan,
         node: work.node,
-        buffers: &mut work.worker,
+        buffers,
         inputs: &mut work.input,
         resources: &mut work.context,
         excluded: None,
@@ -246,11 +256,12 @@ fn ordered_operations_require_their_output_slot() {
                 &mut work.context.dictionary,
             )
             .expect("bound step");
+        let (driver, buffers) = work.worker.split_frame();
         let mut frame = Evaluation {
-            driver: &work.driver,
+            driver,
             program: &work.plan,
             node: work.node,
-            buffers: &mut work.worker,
+            buffers,
             inputs: &mut work.input,
             resources: &mut work.context,
             excluded: None,

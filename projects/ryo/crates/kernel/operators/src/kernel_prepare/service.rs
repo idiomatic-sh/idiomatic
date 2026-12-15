@@ -10,7 +10,7 @@ use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
 use crate::prepare::service as prepare;
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::interface::{PlanInputs, RunServicePort};
+use crate::run::interface::{PlanInputs, RunDriverServicePort};
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
@@ -99,7 +99,7 @@ impl<I: Instruments, Store: Tables, K: KernelsServicePort<Store>, X: KernelsServ
         run: &mut KernelRun<'_, D, Store, P, R>,
     ) -> Result<(), OperatorFault>
     where
-        D: RunServicePort<Store>,
+        D: RunDriverServicePort<Store>,
         P: PlanInputs<Store>,
         R: Resources,
     {

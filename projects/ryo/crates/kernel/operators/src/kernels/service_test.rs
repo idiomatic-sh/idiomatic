@@ -9,8 +9,9 @@ use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::Evaluation;
 use crate::prepare::service as prepare;
 use crate::run::concepts::writers::service as writers;
-use crate::run::interface::RunServicePort;
+use crate::run::interface::FrameAccess as _;
 use crate::run::interface::WorkerFrameServicePort as _;
+use crate::run::interface::{RunDriverServicePort, RunServicePort};
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::test_tables::{Store, TestTable};
 use crate::{
@@ -60,11 +61,12 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
     .unwrap();
     let step = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
     let frame_slots = [const { OnceCell::new() }; 2];
+    let (driver, buffers) = work.worker.split_frame();
     let mut run = KernelRun::from(Evaluation {
-        driver: &work.driver,
+        driver,
         program: &work.plan,
         node: work.node,
-        buffers: &mut work.worker,
+        buffers,
         inputs: &mut work.input,
         resources: &mut work.context,
         excluded: None,
@@ -125,7 +127,7 @@ impl KernelsServicePort<Store> for RefusingProject {
         _run: &mut KernelRun<'_, D, Store, P, R>,
     ) -> Result<(), OperatorFault>
     where
-        D: RunServicePort<Store>,
+        D: RunDriverServicePort<Store>,
         P: PlanInputs<Store>,
         R: Resources,
     {
@@ -206,39 +208,25 @@ fn swapped_kernel_answers_its_operator() {
     )
     .prepare(&logical, &[], work.context.symbols())
     .unwrap();
-    let driver = crate::run::factory::new::<Store, Store, _, _, _>(
+    let mut driver = crate::run::factory::new(
         swapped,
         StopsService::new(
             FunctionItems::all(),
             crate::builder::prefix(Off, &work.input.tree),
             Off,
         ),
+        Store::<false>::default(),
         Off,
     );
     assert_eq!(
-        driver.run(
-            &plan,
-            independent[0],
-            &mut work.worker,
-            &mut work.input,
-            &mut work.context
-        ),
+        driver.run(&plan, independent[0], &mut work.input, &mut work.context),
         Err(OperatorFault::WrongBinding)
     );
-    assert!(matches!(
-        work.worker.table(independent[0]),
-        NodeTable::Absent
-    ));
+    assert!(matches!(driver.table(independent[0]), NodeTable::Absent));
     driver
-        .run(
-            &plan,
-            independent[1],
-            &mut work.worker,
-            &mut work.input,
-            &mut work.context,
-        )
+        .run(&plan, independent[1], &mut work.input, &mut work.context)
         .unwrap();
-    let NodeTable::Materialized(result) = work.worker.table(independent[1]) else {
+    let NodeTable::Materialized(result) = driver.table(independent[1]) else {
         panic!("ordinary union lost")
     };
     assert_eq!(result.rows_as_words(), [vec![41], vec![43]]);
@@ -268,12 +256,13 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
             let bound = work.plan.as_mut().nodes.last_mut().unwrap();
             assert_eq!(bound.source_shapes.len(), 2);
             bound.source_shapes.truncate(count);
+            let (driver, buffers) = work.worker.split_frame();
             let expected = if count == 2 {
                 OperatorFault::NotRun
             } else {
                 let _slot = writers::ensure_output_slot(
-                    &mut work.worker.store,
-                    &mut work.worker.scratch,
+                    &mut buffers.store,
+                    &mut buffers.scratch,
                     WriterSlot::Output(work.node),
                     &bound.shape,
                 );
@@ -283,10 +272,10 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
             let right = work.input.tables[1].clone();
             let node = prepare::bound_node(&work.plan, work.node);
             let mut run = Evaluation {
-                driver: &work.driver,
+                driver,
                 program: &work.plan,
                 node: work.node,
-                buffers: &mut work.worker,
+                buffers,
                 inputs: &mut work.input,
                 resources: &mut work.context,
                 excluded: None,
@@ -344,11 +333,12 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
     )
     .unwrap();
     let step = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
+    let (driver, buffers) = work.worker.split_frame();
     let mut frame = Evaluation {
-        driver: &work.driver,
+        driver,
         program: &work.plan,
         node: work.node,
-        buffers: &mut work.worker,
+        buffers,
         inputs: &mut work.input,
         resources: &mut work.context,
         excluded: None,

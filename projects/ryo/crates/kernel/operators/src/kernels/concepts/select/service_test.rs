@@ -10,6 +10,7 @@ use crate::operands::types::{
 };
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Multiplicity};
 use crate::operator_catalog::types::SelectArguments;
+use crate::run::interface::FrameAccess as _;
 use crate::{
     ExpressionColumn, NodeTable, OperatorCall, OperatorFault, OperatorName, PlanExpression,
     PlanInput, SourceAlias, TreeForm, TreeInput, test_operations, test_worker,
@@ -28,7 +29,7 @@ fn runs_select_kernel_end_to_end() {
     if let (OperatorCall::Select(args), Some(step)) = (&bound.call, &bound.binding)
         && let BoundOperation::Select(selection) = &step.as_ref().as_ref().data
     {
-        assert!(seeded_target(&work.plan, &work.worker, bound, selection, args).is_none());
+        assert!(seeded_target(&work.plan, work.worker.frame(), bound, selection, args).is_none());
     }
     let output = test_worker::execute(&mut work).expect("select executes");
     assert!(matches!(output, NodeTable::Materialized(_)));

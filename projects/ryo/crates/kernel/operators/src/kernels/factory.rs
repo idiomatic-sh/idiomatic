@@ -12,7 +12,7 @@ use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::interface::{PlanInputs, RunServicePort};
+use crate::run::interface::{PlanInputs, RunDriverServicePort};
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -33,7 +33,7 @@ where
         + PairedBindingServicePort
         + SelectionBindingServicePort,
     Store: Tables + 'r,
-    D: RunServicePort<Store>,
+    D: RunDriverServicePort<Store>,
     P: PlanInputs<Store>,
     R: Resources,
 {

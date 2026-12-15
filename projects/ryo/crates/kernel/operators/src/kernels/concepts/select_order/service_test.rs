@@ -4,6 +4,7 @@ use crate::compare::types::Scalar;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::FaultRisk;
+use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
@@ -83,14 +84,14 @@ fn check(order: &impl SelectOrderServicePort) {
         order.choose_pair_partner(
             &work.plan,
             node,
-            &work.worker.scratch.fills,
+            &work.worker.frame().scratch.fills,
             &condition,
             &ProbeMark::Unmarked
         ),
         0.into()
     );
     assert_eq!(
-        order.choose_paired_first(&work.plan, node, &work.worker.scratch.fills),
+        order.choose_paired_first(&work.plan, node, &work.worker.frame().scratch.fills),
         1.into()
     );
 }
@@ -178,7 +179,7 @@ fn unfilled_relation_yields_to_selective_partner_until_filled() {
         usize::from(order.choose_pair_partner(
             &work.plan,
             join_bound,
-            &work.worker.scratch.fills,
+            &work.worker.frame().scratch.fills,
             &always_true,
             &ProbeMark::Unmarked,
         )),
@@ -186,17 +187,21 @@ fn unfilled_relation_yields_to_selective_partner_until_filled() {
         "unfilled semantic relation on source 0 should become partner so selective syntax runs first"
     );
     assert_eq!(
-        usize::from(order.choose_paired_first(&work.plan, join_bound, &work.worker.scratch.fills)),
+        usize::from(order.choose_paired_first(
+            &work.plan,
+            join_bound,
+            &work.worker.frame().scratch.fills
+        )),
         1,
         "paired operator should evaluate selective source 1 before unfilled semantic source 0"
     );
 
-    assert!(work.worker.scratch.fills.insert(0.into()));
+    assert!(work.worker.frame_mut().scratch.fills.insert(0.into()));
     assert_eq!(
         usize::from(order.choose_pair_partner(
             &work.plan,
             join_bound,
-            &work.worker.scratch.fills,
+            &work.worker.frame().scratch.fills,
             &always_true,
             &ProbeMark::Unmarked,
         )),
@@ -204,7 +209,11 @@ fn unfilled_relation_yields_to_selective_partner_until_filled() {
         "already-filled relation keeps the default partner ordinal"
     );
     assert_eq!(
-        usize::from(order.choose_paired_first(&work.plan, join_bound, &work.worker.scratch.fills)),
+        usize::from(order.choose_paired_first(
+            &work.plan,
+            join_bound,
+            &work.worker.frame().scratch.fills
+        )),
         0,
         "already-filled relation keeps the default paired-first ordinal"
     );
@@ -225,7 +234,7 @@ fn choose_paired_first_preserves_fault_order_on_either_side() {
         let first = super::factory::new(&kit).choose_paired_first(
             &work.plan,
             node,
-            &work.worker.scratch.fills,
+            &work.worker.frame().scratch.fills,
         );
         assert_eq!(usize::from(first), 0);
         let snapshot = kit.snapshot().expect("fault-sensitive choice closed");
