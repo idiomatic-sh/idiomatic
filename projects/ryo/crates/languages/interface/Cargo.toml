@@ -14,7 +14,7 @@ categories = ["development-tools"]
 name = "ryo_language"
 
 [features]
-test-support = []
+testing = []
 
 [dependencies]
 hashbrown.workspace = true

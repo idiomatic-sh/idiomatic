@@ -23,7 +23,7 @@ toml_parser = "=1.1.7"
 toml.workspace = true
 
 [dev-dependencies]
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.2.0", features = ["test-support"] }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.2.0", features = ["testing"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
 dhat.workspace = true
 divan.workspace = true
