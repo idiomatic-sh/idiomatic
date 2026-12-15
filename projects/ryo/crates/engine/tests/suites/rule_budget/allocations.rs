@@ -2,7 +2,6 @@
 use crate::subject::BudgetCheck;
 use crate::subject::cross_file::interface::RuleBudgetServicePort as _;
 use instrumentation::Off;
-use ryo_operators::RuleOrdinal;
 
 #[test]
 fn allocation_budget() {
@@ -13,7 +12,7 @@ fn allocation_budget() {
     let _profiler = crate::profile("rule-budget/check");
     let before = dhat::HeapStats::get();
     for ordinal in 0_u32..1024 {
-        let rule = std::hint::black_box(RuleOrdinal::from(ordinal));
+        let rule = std::hint::black_box(ordinal.into());
         assert_eq!(
             std::hint::black_box(budget.check(rule)),
             Ok(BudgetCheck::Fits)

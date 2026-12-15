@@ -21,6 +21,10 @@ mod suites;
 #[path = "performance/walk/bench.rs"]
 mod walk;
 
+/// Worker services selected before each recording.
+#[path = "performance/workers/bench.rs"]
+mod workers;
+
 use crate::suites::cross_file::{CrossFileReplay, cross_file_workers};
 use crate::suites::rule_budget::RuleBudgetReplay;
 use divan::Bencher;
@@ -44,50 +48,13 @@ const STACK_WINDOW: usize = 4096_usize;
 #[repr(align(16))]
 struct StackPad<const BYTES: usize>([u8; BYTES]);
 
-/// Services selected before the recording clock starts.
-#[derive(Clone)]
-pub(crate) struct Workers<I, D, O, T, A> {
-    /// Recorder shared with the engine worker.
-    kit: I,
-    /// Record literal preparation and per-file dictionary operations on this worker.
-    dictionaries: D,
-    /// Infrastructure outside the selected component's measurement scope.
-    unmeasured: O,
-    /// Reusable file readers and syntax lookups.
-    pub(crate) trees: T,
-    /// Table services sharing the worker's recorder.
-    pub(crate) table: A,
-}
-
-/// Bind the recording worker and the independent setup dictionaries before replay.
-fn workers<I>(
-    kit: I,
-) -> Workers<
-    I,
-    impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    impl ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
-    impl ryo_tree::trees::interface::TreesServicePort,
-    impl ryo_table::table::interface::TableServicePort + 'static,
->
-where
-    I: instrumentation::Instruments,
-{
-    Workers {
-        trees: fake_store::trees(kit.clone()),
-        table: fake_store::table(kit.clone()),
-        dictionaries: ryo_symbols::factory::new(kit.clone()),
-        unmeasured: ryo_symbols::factory::new(instrumentation::Off),
-        kit,
-    }
-}
-
 /// Replay all three engine services across the standard four-corpus matrix.
 fn replay() -> Result<(), ReplayError> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/engine");
     let mut suite = Suite::from_env(io::stdout())?;
-    suite.run_corpus_matrix_with::<screen::ScreenReplay, _>(&dir, workers)?;
+    suite.run_corpus_matrix_with::<screen::ScreenReplay, _>(&dir, workers::bind)?;
     suite
-        .run_corpus_matrix_with::<scan::ScanReplay, _>(&dir, |kit| scan::bind_scan(workers(kit)))?;
+        .run_corpus_matrix_with::<scan::ScanReplay, _>(&dir, |kit| scan::bind_scan(workers::bind(kit)))?;
     suite.run_corpus_matrix_with::<CrossFileReplay, _>(&dir, cross_file_workers)?;
     suite.run_corpus_matrix_with::<dispatch::ScreenPlan, _>(&dir, dispatch::ScreenPlan::bind)?;
     suite.run_corpus_matrix_with::<dispatch::BindClauses, _>(&dir, dispatch::BindClauses::bind)?;

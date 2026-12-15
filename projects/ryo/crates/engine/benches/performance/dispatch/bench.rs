@@ -1,10 +1,10 @@
 //! Individually selectable owner clocks for captured engine invocations.
 
-use crate::Workers;
 use crate::corpus::Branch;
 use crate::corpus::check_ops;
 use crate::suites::cross_file::{CrossFileWorkers, cross_file_workers};
 use crate::suites::{cross_file, scan, screen};
+use crate::workers::Workers;
 use instrumentation::Off;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_replay::{
@@ -48,7 +48,7 @@ macro_rules! single_dispatch {
                 ComponentKit,
                 impl Words<Instruments = ComponentKit>,
                 impl Words<Instruments = Off>,impl TreesServicePort,impl TableServicePort+'static,
-            >, crate::workers);
+            >, crate::workers::bind);
     };
     (@impl $case:ident, $batch:path, $op:expr, $point:literal, $prepare:expr, $input:ty, $return:ty, $bind:expr $(,$binder:ident:$port:path)?) => {
         #[doc = concat!("One production dispatch of ", $point, ".")]
@@ -106,7 +106,7 @@ macro_rules! scan_dispatch {
                 ComponentKit,
                 impl Words<Instruments = ComponentKit>,
                 impl Words<Instruments = Off>,impl TreesServicePort,impl TableServicePort+'static,
-            >, impl ryo_programs::Bind+'static), |kit| scan::bind_scan(crate::workers(kit)), B:ryo_programs::Bind);
+            >, impl ryo_programs::Bind+'static), |kit| scan::bind_scan(crate::workers::bind(kit)), B:ryo_programs::Bind);
     };
 }
 single_dispatch!(ScreenPlan, screen::ScreenReplay, "screen.prepare_screens");

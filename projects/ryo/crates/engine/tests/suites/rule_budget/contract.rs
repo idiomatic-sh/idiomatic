@@ -2,7 +2,6 @@
 use crate::recorder::PointLog;
 use crate::subject::BudgetCheck;
 use crate::subject::cross_file::interface::RuleBudgetServicePort as _;
-use ryo_operators::RuleOrdinal;
 
 #[test]
 fn public_contract() {
@@ -10,9 +9,9 @@ fn public_contract() {
     let second = PointLog::default();
     let left = crate::subject::factory::new(first.clone());
     let right = crate::subject::factory::new(second.clone());
-    assert_eq!(left.check(RuleOrdinal::from(0_u32)), Ok(BudgetCheck::Fits));
-    assert_eq!(left.check(RuleOrdinal::from(1_u32)), Ok(BudgetCheck::Fits));
-    assert_eq!(right.check(RuleOrdinal::from(0_u32)), Ok(BudgetCheck::Fits));
+    assert_eq!(left.check(0_u32.into()), Ok(BudgetCheck::Fits));
+    assert_eq!(left.check(1_u32.into()), Ok(BudgetCheck::Fits));
+    assert_eq!(right.check(0_u32.into()), Ok(BudgetCheck::Fits));
     let point = "cross_file.budget.check";
     assert_eq!(first.pair(point), (2, 2));
     assert_eq!(first.outcomes(point), ["fits", "fits"]);

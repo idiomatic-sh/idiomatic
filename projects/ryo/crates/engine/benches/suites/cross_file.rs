@@ -1,7 +1,6 @@
 //! Replay and synthetic growth workloads for [`ryo_engine::CrossFileService`].
 
 use super::scan::carry_files_into_handovers;
-use crate::Workers;
 use crate::corpus::{
     FixtureFile, ProjectionAnswers, check_all, check_ops, decode_capture, synthetic_file,
 };
@@ -9,6 +8,7 @@ use crate::fake_store::Store;
 use crate::programs::build_engine_programs;
 use crate::screening::build_run_service;
 use crate::walk::{EmptyHost, UNDECLARED_SCOPE};
+use crate::workers::Workers;
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
@@ -361,7 +361,7 @@ where
 {
     CrossFileWorkers {
         budget: ryo_engine::factory::new(kit.clone()),
-        workers: crate::workers(kit),
+        workers: crate::workers::bind(kit),
     }
 }
 

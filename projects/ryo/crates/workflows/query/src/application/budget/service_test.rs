@@ -7,7 +7,7 @@ use crate::outbound::memory::fixtures::fake::MemoryFake;
 use crate::outbound::memory::types::{MemoryBytes, MemoryFailure};
 use instrumentation::recording::Recorder;
 use ryo_engine::BudgetCheck;
-use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::cross_file::interface::RuleBudgetServicePort as _;
 use ryo_operators::RuleOrdinal;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
@@ -221,10 +221,7 @@ fn budget_compares_each_reading_and_preserves_probe_failure() {
     );
 }
 
-fn check<S>(service: &S)
-where
-    S: BudgetServicePort + RuleBudgetServicePort,
-{
+fn check(service: &impl BudgetServicePort) {
     assert_eq!(
         service.check(RuleOrdinal::from(0_u32)),
         Ok(BudgetCheck::Fits)

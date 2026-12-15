@@ -1,6 +1,5 @@
 //! Replay and synthetic growth workloads for [`ryo_engine::ScanService`].
 
-use crate::Workers;
 use crate::corpus::{
     Branch, FixtureFile, ProjectionAnswers, PublishedRows, check_all, check_ops, decode_capture,
     expected_rows, synthetic_file,
@@ -12,6 +11,7 @@ use crate::screening::{
     build_exact_service, build_run_service, build_screen_service, screen_vocab,
 };
 use crate::walk::{CountingSink, EmptyHost, ScanWalk, mk_scan_file};
+use crate::workers::Workers;
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_engine::{
@@ -620,7 +620,7 @@ pub(crate) fn visit_and_publish(bencher: Bencher<'_, '_>, count: u32) {
     if let Ok(state) = build_scan_state(
         build_engine_programs("target"),
         raw,
-        bind_scan(crate::workers(Off)),
+        bind_scan(crate::workers::bind(Off)),
     ) {
         let _ignored = run_scan_all::<_, _, _, _, _, _, 3>(&state, Some(bencher));
     }

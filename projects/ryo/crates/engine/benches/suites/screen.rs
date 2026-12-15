@@ -1,6 +1,5 @@
 //! Replay and synthetic growth workloads for [`ryo_engine::ScreenService`].
 
-use crate::Workers;
 use crate::corpus::{
     Branch, FixtureFile, check_all, check_ops, decode_capture, relation_shape, synthetic_file,
     write_file_tree,
@@ -12,6 +11,7 @@ use crate::screening::{
     build_exact_service, build_screen_service, screen_vocab,
 };
 use crate::walk::{fill_functions, fill_token_links};
+use crate::workers::Workers;
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_engine::screen::concepts::clauses::types::ClauseBinding;
@@ -506,7 +506,7 @@ fn verify_screen_views() -> Result<(), ReplayError> {
     let mut state = build_screen_state(
         "target",
         &[synthetic_file(0, "target")],
-        crate::workers(Off),
+        crate::workers::bind(Off),
     )?;
     let (kinds, fields) = screen_vocab();
     let lang = bench_screen_language(&kinds, &fields);
@@ -757,7 +757,7 @@ pub(crate) fn contents_and_checks(bencher: Bencher<'_, '_>, count: u32) {
     let raw: Vec<FixtureFile> = (0_u32..count)
         .map(|idx| synthetic_file(idx, "target"))
         .collect();
-    if let Ok(mut state) = build_screen_state("target", &raw, crate::workers(Off)) {
+    if let Ok(mut state) = build_screen_state("target", &raw, crate::workers::bind(Off)) {
         let _ignored = run_screen_pass(&mut state, Some(bencher));
     }
 }
