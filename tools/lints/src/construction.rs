@@ -126,15 +126,15 @@ impl Construction {
         owner
     }
 
-    /// A `composition` module the CLI and SDK specs place as a composition root: one under
-    /// `commands` or `entries` (`composition-wiring`'s include), or a
-    /// proc-macro crate's, whose registered entries bootstrap it. A crate spec's own
-    /// `composition.rs` (and a hex's) chooses its implementations by design and is not one.
+    /// Only resource operations, command/entry modules and proc-macro bootstraps
+    /// own edge composition. Other crate-local composition stays independent.
     fn in_composition(tcx: TyCtxt<'_>, mut owner: DefId) -> bool {
         loop {
-            if tcx.def_kind(owner) == DefKind::Mod && tcx.item_name(owner).as_str() == "composition"
+            if tcx.def_kind(owner) == DefKind::Mod
+                && tcx.item_name(owner).as_str() == "composition"
+                && Self::root(tcx, owner)
             {
-                return Self::root(tcx, owner);
+                return true;
             }
             let Some(parent) = tcx.opt_parent(owner) else {
                 return false;
@@ -143,10 +143,39 @@ impl Construction {
         }
     }
 
+    /// Match the exact resource/operation depth used by the command and entry specs.
+    fn resource_root(tcx: TyCtxt<'_>, composition: DefId) -> bool {
+        let mut module = composition;
+        for _ in 0..3 {
+            let Some(parent) = tcx.opt_parent(module) else {
+                return false;
+            };
+            if tcx.def_kind(parent) != DefKind::Mod {
+                return false;
+            }
+            module = parent;
+        }
+        tcx.item_name(module).as_str() == "resources"
+    }
+
+    fn resource_owner(tcx: TyCtxt<'_>, mut owner: DefId) -> Option<DefId> {
+        while let Some(parent) = tcx.opt_parent(owner) {
+            if tcx.def_kind(parent) == DefKind::Mod
+                && tcx.item_name(parent).as_str() == "composition"
+                && Self::resource_root(tcx, parent)
+            {
+                return Some(parent);
+            }
+            owner = parent;
+        }
+        None
+    }
+
     fn root(tcx: TyCtxt<'_>, composition: DefId) -> bool {
-        if tcx
-            .crate_types()
-            .contains(&rustc_session::config::CrateType::ProcMacro)
+        if Self::resource_root(tcx, composition)
+            || tcx
+                .crate_types()
+                .contains(&rustc_session::config::CrateType::ProcMacro)
         {
             return true;
         }
@@ -172,6 +201,11 @@ impl Construction {
             return false;
         }
         let name = tcx.item_name(owner);
+        if let Some(module) = Self::resource_owner(tcx, owner) {
+            return tcx.def_kind(owner) == DefKind::Fn
+                && tcx.opt_parent(owner) == Some(module)
+                && name.as_str() == "build";
+        }
         name.as_str() == "build" || name.as_str().starts_with("build_")
     }
 
@@ -226,24 +260,33 @@ impl Construction {
         owner.is_local() && Self::in_composition(tcx, owner) && !Self::builder(tcx, owner)
     }
 
-    fn constructed<'tcx>(tcx: TyCtxt<'tcx>, value: Ty<'tcx>) -> bool {
+    fn constructed<'tcx>(tcx: TyCtxt<'tcx>, value: Ty<'tcx>, resource: bool) -> bool {
+        let is_port = |id| {
+            let name = tcx.item_name(id);
+            name.as_str().ends_with("Interface")
+                || (resource && name.as_str().ends_with("ServicePort"))
+        };
         match value.kind() {
             ty::Adt(definition, arguments) => {
                 Self::implementation(tcx, definition.did())
-                    || arguments.types().any(|inner| Self::constructed(tcx, inner))
+                    || arguments
+                        .types()
+                        .any(|inner| Self::constructed(tcx, inner, resource))
             }
-            ty::Tuple(values) => values.iter().any(|inner| Self::constructed(tcx, inner)),
+            ty::Tuple(values) => values
+                .iter()
+                .any(|inner| Self::constructed(tcx, inner, resource)),
             ty::Alias(alias) if matches!(alias.kind, ty::Opaque { .. }) => tcx
                 .explicit_item_bounds(alias.kind.def_id())
                 .iter_instantiated_copied(tcx, alias.args)
                 .map(|clause| clause.skip_norm_wip())
                 .any(|(clause, _)| {
                     matches!(clause.kind().skip_binder(), ty::ClauseKind::Trait(predicate)
-                    if tcx.item_name(predicate.def_id()).as_str().ends_with("Interface"))
+                    if is_port(predicate.def_id()))
                 }),
             ty::Dynamic(predicates, _) => predicates.iter().any(|predicate| {
                 matches!(predicate.skip_binder(), ty::ExistentialPredicate::Trait(trait_ref)
-                    if tcx.item_name(trait_ref.def_id).as_str().ends_with("Interface"))
+                    if is_port(trait_ref.def_id))
             }),
             // References and parameter values are dependencies, not owned construction.
             _ => false,
@@ -268,6 +311,7 @@ impl<'tcx> LateLintPass<'tcx> for Construction {
         {
             return;
         }
+        let resource = Self::resource_owner(cx.tcx, owner).is_some();
         let rejected = match expr.kind {
             ExprKind::Path(ref path) => {
                 cx.qpath_res(path, expr.hir_id)
@@ -275,7 +319,7 @@ impl<'tcx> LateLintPass<'tcx> for Construction {
                     .is_some_and(|id| {
                         let default_reference = Self::default(cx.tcx, id)
                             && matches!(cx.typeck_results().expr_ty(expr).kind(), ty::FnDef(definition, arguments)
-                                if Self::constructed(cx.tcx, cx.tcx.fn_sig(*definition).instantiate(cx.tcx, arguments).skip_binder().output()));
+                                if Self::constructed(cx.tcx, cx.tcx.fn_sig(*definition).instantiate(cx.tcx, arguments).skip_binder().output(), resource));
                         Self::selection(cx.tcx, id)
                             || default_reference
                             || (matches!(
@@ -293,6 +337,7 @@ impl<'tcx> LateLintPass<'tcx> for Construction {
                                         .instantiate_identity()
                                         .skip_binder()
                                         .output(),
+                                    resource,
                                 ))))
                     })
             }
@@ -308,17 +353,24 @@ impl<'tcx> LateLintPass<'tcx> for Construction {
                             let owned_call = !Self::checked_helper(cx.tcx, id)
                                 && !matches!(crate_name.as_str(), "core" | "alloc" | "std");
                             (default || owned_call)
-                                && Self::constructed(cx.tcx, cx.typeck_results().expr_ty(expr))
+                                && Self::constructed(cx.tcx, cx.typeck_results().expr_ty(expr), resource)
                         })
                 } else {
                     false
                 }
             }
-            ExprKind::Struct(..) => Self::constructed(cx.tcx, cx.typeck_results().expr_ty(expr)),
+            ExprKind::Struct(..) => Self::constructed(cx.tcx, cx.typeck_results().expr_ty(expr), resource),
             ExprKind::MethodCall(..) => cx
                 .typeck_results()
                 .type_dependent_def_id(expr.hir_id)
-                .is_some_and(|id| Self::selection(cx.tcx, id)),
+                .is_some_and(|id| {
+                    Self::selection(cx.tcx, id)
+                        || (resource
+                            && !Self::checked_helper(cx.tcx, id)
+                            && cx.tcx.trait_of_assoc(id).is_none()
+                            && !matches!(cx.tcx.crate_name(id.krate).as_str(), "core" | "alloc" | "std")
+                            && Self::constructed(cx.tcx, cx.typeck_results().expr_ty(expr), resource))
+                }),
             _ => false,
         };
         if rejected {

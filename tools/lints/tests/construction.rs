@@ -377,3 +377,101 @@ fn assert_macro_result(consumer: &NativeConsumer, source: &str, name: &str, pass
         );
     }
 }
+
+#[test]
+fn resources_reserve_selection_for_the_top_level_build() {
+    let consumer = NativeConsumer::new("resource-construction");
+    write(
+        consumer.root.path(),
+        "foreign/src/lib.rs",
+        &format!(
+            "{SERVICES}\n{}",
+            r#"
+pub trait QueryServicePort {}
+impl QueryServicePort for adapters::Native {}
+pub fn opaque() -> impl QueryServicePort { adapters::Native }
+pub struct Selector;
+impl Selector {
+    pub fn choose(&self) -> impl QueryServicePort { adapters::Native }
+}
+"#
+        ),
+    );
+    for (name, body, pass) in [
+        (
+            "top-level selector",
+            "pub(crate) fn build() -> impl foreign::ServiceInterface { foreign::factory::selected() }",
+            true,
+        ),
+        (
+            "only forwards",
+            "fn helper<T>(x: T) -> T { x } fn compose<T>(x: T) -> T { helper(x) }",
+            true,
+        ),
+        (
+            "old builder prefix",
+            "fn build_other() { let _ = foreign::factory::selected(); }",
+            false,
+        ),
+        (
+            "renamed alias",
+            "use foreign::factory::selected as alias; fn choose() { let _ = alias(); }",
+            false,
+        ),
+        (
+            "method named build",
+            "struct Other; impl Other { fn build(&self) { let _ = foreign::factory::selected(); } }",
+            false,
+        ),
+        (
+            "hidden method",
+            "struct Other; impl Other { fn choose(&self) { let _ = foreign::factory::selected(); } } fn compose() { Other.choose(); }",
+            false,
+        ),
+        (
+            "external opaque helper",
+            "fn compose() { let _ = foreign::opaque(); }",
+            false,
+        ),
+        (
+            "external function value",
+            "fn compose() { let selector = foreign::opaque; let _ = selector(); }",
+            false,
+        ),
+        (
+            "nested composition",
+            "mod composition { fn choose() { let _ = foreign::factory::selected(); } }",
+            false,
+        ),
+        (
+            "foreign selector",
+            "fn compose(s: foreign::Selector) { let _ = s.choose(); }",
+            false,
+        ),
+        (
+            "nested builder",
+            "mod nested { fn build() { let _ = foreign::factory::selected(); } }",
+            false,
+        ),
+        (
+            "macro selection",
+            "macro_rules! selected { () => { foreign::factory::selected() } } fn compose() { let _ = selected!(); }",
+            false,
+        ),
+    ] {
+        let source = format!(
+            "#![allow(dead_code)]\nmod resources {{ mod query {{ mod run {{ mod composition {{ {body} }} }} }} }}"
+        );
+        let output = consumer.check(&source);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.success(), pass, "{name}: {stderr}\n{stdout}");
+        if !pass {
+            assert!(
+                stdout.contains("composition_construction")
+                    || stderr.contains("composition_construction"),
+                "{name}: {stderr}\n{stdout}"
+            );
+        }
+    }
+}
