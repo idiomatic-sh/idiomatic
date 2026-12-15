@@ -537,7 +537,7 @@ let definite = antijoin(left=records, right=gates, left-on=["id"], right-on=["id
 let unique-records = antijoin(left=definite, right=ambiguous-definitions, left-on=["file","name"], right-on=["file","name"]);
 let unaliased-records = antijoin(left=unique-records, right=written-imports, left-on=["file","name"], right-on=["file","binding"]);
 let placed-role-records = replace(from=unaliased-records, text="file", pattern="(^|/)src/.*$", replacement="", output="package");
-let located-records = select id, name, file, package from placed-role-records where not glob_any(name,"{?*Service,?*Adapter,?*UseCaseImpl}");
+let located-records = select l.id as id, l.name as name, l.file as file, l.package as package from placed-role-records as l join violations as r on l.file = r.file and l.name = r.leaf where not glob_any(l.name,"{?*Service,?*Adapter,?*UseCaseImpl}");
 let proven-owners = select l.impl as impl, r.name as leaf from resolved-impls as l join definitions as r on l.declaration = r.id;
 let uncertain-owners = antijoin(left=implementations, right=proven-owners, left-on=["impl","leaf"], right-on=["impl","leaf"]);
 let distinct-records = antijoin(left=located-records, right=uncertain-owners, left-on=["name"], right-on=["leaf"]);
@@ -559,6 +559,11 @@ let hidden-records = union(left=obscured, right=uncertain-records);
 let local-records = antijoin(left=top-sites, right=hidden-records, left-on=["id"], right-on=["id"]);
 let scoped-members = select l.package as package, l.module as module, l.name as name, r.leaf as leaf from data-enums as l join declared-variants as r on l.declaration = r.declaration;
 let scoped-paths = select l.id as id, r.package as package, l.owner as owner, l.method as method from flagged-selections as l join file-paths as r on l.file = r.file where starts_with(l.owner,"crate::");
+let library-owners = replace(from=library-files, text="file", pattern="/src/lib[.]rs$", replacement="", output="package");
+let library-enums = select l.declaration as declaration, l.name as name, r.package as package from file-enums as l join library-owners as r on l.file = r.file;
+let library-data = antijoin(left=library-enums, right=role-owners, left-on=["package","name"], right-on=["package","leaf"]);
+let library-members = select l.package as package, l.name as name, r.leaf as leaf from library-data as l join declared-variants as r on l.declaration = r.declaration;
+let library-values = select l.id as id, r.leaf as leaf from scoped-paths as l join library-members as r on l.package = r.package and l.method = r.leaf where l.owner = concat("crate::",r.name);
 let scoped-values = select l.id as id, r.leaf as leaf from scoped-paths as l join scoped-members as r on l.package = r.package and l.method = r.leaf where l.owner = concat("crate::",r.module,"::",r.name);
 
 let restricted-records = select l.id as id, l.name as leaf, l.file as file, l.package as package from placed-role-records as l join "visibility" as r on l.id = r.declaration where matches(r.text,"\Apub\s*\(\s*(crate|super|self)\s*\)\z");
@@ -572,29 +577,6 @@ let confined = antijoin(left=unique-roles, right=open-roles, left-on=["leaf"], r
 let usage-packages = replace(from=violations, text="file", pattern="(^|/)src/.*$", replacement="", output="package");
 let foreign-sites = select l.id as id, l.file as file, l.leaf as leaf from usage-packages as l join confined as r on l.leaf = r.leaf where l.package != r.package;
 let foreign-paths = select l.id as id, l.file as file, l.leaf as leaf, r.target as target from foreign-sites as l join explicit as r on l.id = r.id;
-let public-records = select l.id as id, l.name as leaf, l.package as package from placed-role-records as l join "visibility" as r on l.id = r.declaration where r.text = "pub";
-let record-fields = select parent as id from children-of where glob_any(kind,"{tuple-field-list,record-field-list}");
-let unit-records = antijoin(left=public-records, right=record-fields, left-on=["id"], right-on=["id"]);
-let data-units = antijoin(left=unit-records, right=role-owners, left-on=["package","leaf"], right-on=["package","leaf"]);
-let matching-units = select l.id as id, l.leaf as leaf from usage-packages as l join data-units as r on l.leaf = r.leaf where l.package != r.package;
-let unit-contexts = select l.id as id from children-of as l join nodes as r on l.parent = r.id where l.kind = "path-expr" and glob_any(r.kind,"{arg-list,method-call-expr}");
-let path-expressions = select l.child as id from "syntax-child" as l join unit-contexts as r on l.parent = r.id;
-let unit-paths = select l.id as id, l.file as file, l.leaf as leaf, l.target as target from foreign-paths as l join path-expressions as r on l.id = r.id;
-let unit-names = replace(from=unit-paths, text="target", pattern="^.*::", replacement="", output="last");
-let external-values = select id, leaf from unit-names where leaf = last and matches(target,"\A[a-zA-Z_][a-zA-Z0-9_]*::[^:]+\z") and not glob_any(target,"{self,Self,super,crate}::*");
-let external-imports = select l.id as id, l.file as file, l.binding as binding from written-imports as l join import-counts as r on l.file = r.file and l.binding = r.binding where r.n = 1 and matches(l.target,"\A[a-zA-Z_][a-zA-Z0-9_]*::[^:]+\z") and not glob_any(l.target,"{self,Self,super,crate}::*");
-let external-sites = axis(from=external-imports, relation="syntax-child", direction=nearest-ancestor, domain=unconditional-uses);
-let external-roots = select l.file as file, l.binding as binding from external-sites as l join root-items as r on l.related = r.id;
-let external-bindings = antijoin(left=external-roots, right=file-definitions, left-on=["file","binding"], right-on=["file","name"]);
-let imported-units = select l.id as id, l.leaf as leaf from unit-paths as l join external-bindings as r on l.file = r.file and l.target = r.binding where l.target = l.leaf;
-let unit-scopes = axis(from=imported-units, relation="syntax-child", direction=nearest-ancestor, domain=module-scopes);
-let file-units = select l.id as id, l.leaf as leaf from unit-scopes as l join source-files as r on l.related = r.id;
-let unit-blocks = axis(from=file-units, relation="syntax-child", direction=ancestor, domain=blocks);
-let hidden-units = select l.id as id from unit-blocks as l join block-bindings as r on l.related = r.related and l.leaf = r.name;
-let unshadowed-units = antijoin(left=file-units, right=hidden-units, left-on=["id"], right-on=["id"]);
-let unit-selections = union(left=external-values, right=unshadowed-units);
-let external-units = select l.id as id, l.leaf as leaf from unit-selections as l join matching-units as r on l.id = r.id and l.leaf = r.leaf;
-
 let aliases-in-scope = select l.id as id, l.name as name, r.parent as scope from "defines" as l join "syntax-child" as r on l.id = r.child where l.kind = "type-alias";
 let local-aliases = select l.id as id, l.name as name, r.id as block from aliases-in-scope as l join blocks as r on l.scope = r.id;
 let plain-aliases = antijoin(left=local-aliases, right=gates, left-on=["id"], right-on=["id"]);
@@ -611,8 +593,8 @@ let wildcard-records = select l.id as id from record-blocks as l join glob-scope
 let ambiguous-aliases = union(left=competing-aliases, right=wildcard-records);
 let projected-records = antijoin(left=active-aliases, right=ambiguous-aliases, left-on=["id"], right-on=["id"]);
 let projected-values = select id, leaf from projected-records;
-let foreign-data = union(left=projected-values, right=external-units);
-let linked-data = union(left=scoped-values, right=foreign-data);
+let linked-variants = union(left=scoped-values, right=library-values);
+let linked-data = union(left=linked-variants, right=projected-values);
 let native-data = union(left=local-data, right=local-records);
 let non-roles = union(left=native-data, right=linked-data);
 let findings = antijoin(left=violations, right=non-roles, left-on=["id","leaf"], right-on=["id","leaf"]);
@@ -2352,12 +2334,13 @@ then.findings = [
 id = "scoped-data-variant"
 scenario = "The exact variant of a linked crate module differs from a role bearing its name. Unknown paths and real roles remain visible."
 given.files.'crates/provider/src/service.rs' = 'pub struct Single; impl ReaderPort for Single {}'
-given.files.'crates/client/src/lib.rs' = 'mod data; mod service;'
+given.files.'crates/client/src/lib.rs' = 'mod data; mod service; pub enum Choice { Single, Many }'
 given.files.'crates/client/src/data.rs' = 'pub enum ResolutionSource { Single, Many }'
 given.files.'crates/client/src/service.rs' = '''
 fn known() { consume(crate::data::ResolutionSource::Single); }
 fn unknown() { consume(crate::data::Hidden::Single); }
 fn dependency() { consume(provider::Single); }
+fn at_root() { consume(crate::Choice::Single); }
 '''
 then.findings = [
   { path = "crates/client/src/service.rs", line = 2 },
@@ -2366,7 +2349,7 @@ then.findings = [
 
 [[scenarios]]
 id = "foreign-private-role"
-scenario = "A package-private role cannot be selected via an external import or external path in a different package. Its own consumers must inject it."
+scenario = "An unrelated public unit with a matching name cannot justify ignoring external selections. Keep the local consumer subject to the same check."
 given.files.'crates/provider/src/service.rs' = 'pub(super) struct TreesService<T> { value: T } impl<T> ReaderPort for TreesService<T> {}'
 given.files.'crates/provider/src/consumer.rs' = '''
 use crate::service::TreesService;
@@ -2379,11 +2362,15 @@ fn inspect() { TreesService.read(); }
 fn select() { consume(language::TreesService); }
 fn constructor() { consume(TreesService::new()); }
 fn shadow() { struct TreesService; TreesService.read(); }
+fn unrelated() { consume(vendor::TreesService); }
 '''
 then.findings = [
   { path = "crates/provider/src/consumer.rs", line = 2 },
+  { path = "crates/client/src/service.rs", line = 2 },
+  { path = "crates/client/src/service.rs", line = 3 },
   { path = "crates/client/src/service.rs", line = 4 },
   { path = "crates/client/src/service.rs", line = 5 },
+  { path = "crates/client/src/service.rs", line = 6 },
 ]
 
 [[scenarios]]
