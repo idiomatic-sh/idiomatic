@@ -1,112 +1,124 @@
-## 0.4.26
+## 0.4.29
+
+Check the result of a consuming method after an independently verified state transition.
+
+## 0.4.28
 
 Use the Rust crate release with a crate-visible test runner. Preserve the flat domain test layout.
 
-## 0.4.25
+## 0.4.27
 
 Check owned factory outcomes and receiver transitions. Resolve forwarded operations only through declared worker and implementation paths in scope.
 
-## 0.4.24
+## 0.4.26
 
 Verify isolated writer operations and shared read results on the declared associated type. Reject unrelated, ambiguous or repeated projections.
 
-## 0.4.23
+## 0.4.25
 
 Verify factory-selected roles, supertrait operations, independent paired values, projected reads and observed command effects in service tests.
 
-## 0.4.22
+## 0.4.24
 
 Verify returned handles by binding them on the same service and reading an independently checked result.
 
-## 0.4.21
+## 0.4.23
 
 Require independent evidence for services with both mutations and consuming selectors.
 
-## 0.4.20
+## 0.4.22
 
 Require each edge operation to implement its own service port. Keep the public factory as the only route to constructing the operation.
 
-## 0.4.19
+## 0.4.21
+
+Generate the public error enum and its required error derive from one declaration. Keep failure variants and messages as author inputs.
+
+## 0.4.20
 
 Attribute concrete selections in macro arguments to the calling scope. Resolve imported implementations and preserve calls on injected values.
 
-## 0.4.18
+## 0.4.19
 
 Accept independently bound fixture values named for the operation while rejecting aliases of the observed result.
 
-## 0.4.17
+## 0.4.18
 
 Check the generated factory constructor name and visibility while leaving its typed inputs and return contract to the role.
 
-## 0.4.16
+## 0.4.17
 
 Check that a borrowed reader exercises the selected worker with local scratch and an independent expected answer.
 
-## 0.4.15
+## 0.4.16
 
 Follow an immutable local from a component factory to its borrowed service checker.
 
-## 0.4.14
+## 0.4.15
 
 Recognize direct checks of values computed by returned Rust functions.
 
-## 0.4.13
+## 0.4.14
 
 Check projected results, collected iterators and changes to borrowed outputs.
 
-## 0.4.12
+## 0.4.13
 
 Check consuming service selectors through independently verified operations on the returned port.
 
-## 0.4.11
+## 0.4.12
 
 Require observable, independently checked effects for service operations that return unit.
 
+## 0.4.11
+
+Apply unit and replay obligations to the same set of executable roles.
+
 ## 0.4.10
 
-Check the observed walk result from selected providers.
+Apply unit and replay obligations to the same set of executable roles.
 
 ## 0.4.9
 
-Check generation, provider identifiers and dependencies, result propagation and the registry test.
+Require unit tests, independent replay selectors and pinned expected comparisons for each discovered implementation.
 
 ## 0.4.8
 
-Generate provider calls at the edge and require tests, independent replays and expected comparisons.
+Keep caller-selected implementations behind the contracts owned by their consumers.
 
 ## 0.4.7
 
-Keep caller-selected implementations behind the contracts owned by their consumers.
+Generate and check component wiring for each discovered instance.
 
 ## 0.4.6
 
-Generate and check component wiring for each discovered instance.
+Enforce one factory per injectable component, static dispatch and caller-selected dependencies.
 
 ## 0.4.5
 
-Enforce one factory per injectable component, static dispatch and caller-selected dependencies.
+Expose construction through src/factory.rs and keep implementation choices at the edge.
 
 ## 0.4.4
 
-Expose construction through src/factory.rs and keep implementation choices at the edge.
+Use the updated contracts for independently scaffolded roles.
 
 ## 0.4.3
 
 Use the updated contracts for independently scaffolded roles.
 
-## 0.4.2
+# sdk-crate 0.4.2
 
-Use the updated contracts for independently scaffolded roles.
+Inherit public contract checks from the spec that defines the API.
 
-# cli-crate 0.4.1
+# sdk-crate 0.4.1
 
 Use wiring template placements for concrete selection. Treat ordinary factories, connections and entry points as consumers.
 
-# cli-crate 0.4.0
+# sdk-crate 0.4.0
 
-Expose the command runner through resources and keep CLI wiring private.
+Expose SDK resources and keep their composition and services private.
 
-# cli-crate 0.3.3
+# sdk-crate 0.3.3
 
 Require service port implementations throughout the crate.
 

@@ -1,3 +1,7 @@
+## 0.4.62
+
+Check the result of a consuming method after an independently verified state transition.
+
 ## 0.4.61
 
 Use the split syntax vocabulary layout for provider crates.

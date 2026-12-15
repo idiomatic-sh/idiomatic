@@ -1,101 +1,131 @@
-## 0.2.20
+## 0.4.27
+
+Check the result of a consuming method after an independently verified state transition.
+
+## 0.4.26
+
+Use the Rust crate release with a crate-visible test runner. Preserve the flat domain test layout.
+
+## 0.4.25
 
 Check owned factory outcomes and receiver transitions. Resolve forwarded operations only through declared worker and implementation paths in scope.
 
-## 0.2.19
+## 0.4.24
 
 Verify isolated writer operations and shared read results on the declared associated type. Reject unrelated, ambiguous or repeated projections.
 
-## 0.2.18
+## 0.4.23
 
 Verify factory-selected roles, supertrait operations, independent paired values, projected reads and observed command effects in service tests.
 
-## 0.2.17
+## 0.4.22
 
 Verify returned handles by binding them on the same service and reading an independently checked result.
 
-## 0.2.16
+## 0.4.21
 
 Require independent evidence for services with both mutations and consuming selectors.
 
-## 0.2.15
+## 0.4.20
+
+Require each edge operation to implement its own service port. Keep the public factory as the only route to constructing the operation.
+
+## 0.4.19
 
 Attribute concrete selections in macro arguments to the calling scope. Resolve imported implementations and preserve calls on injected values.
 
-## 0.2.14
+## 0.4.18
 
 Accept independently bound fixture values named for the operation while rejecting aliases of the observed result.
 
-## 0.2.13
+## 0.4.17
+
+Check the generated factory constructor name and visibility while leaving its typed inputs and return contract to the role.
+
+## 0.4.16
 
 Check that a borrowed reader exercises the selected worker with local scratch and an independent expected answer.
 
-## 0.2.12
+## 0.4.15
 
 Follow an immutable local from a component factory to its borrowed service checker.
 
-## 0.2.11
+## 0.4.14
 
 Recognize direct checks of values computed by returned Rust functions.
 
-## 0.2.10
+## 0.4.13
 
 Check projected results, collected iterators and changes to borrowed outputs.
 
-## 0.2.9
+## 0.4.12
 
 Check consuming service selectors through independently verified operations on the returned port.
 
-## 0.2.8
+## 0.4.11
 
 Require observable, independently checked effects for service operations that return unit.
 
-## 0.2.7
+## 0.4.10
 
-Apply unit and replay obligations to the same set of executable roles.
+Check the observed walk result from selected providers.
 
-## 0.2.6
+## 0.4.9
 
-Apply unit and replay obligations to the same set of executable roles.
+Check generation, provider identifiers and dependencies, result propagation and the registry test.
 
-## 0.2.5
+## 0.4.8
 
-Scaffold replay manifests beside their inputs and reject unfinished slots.
+Generate provider calls at the edge and require tests, independent replays and expected comparisons.
 
-## 0.2.4
+## 0.4.7
 
 Keep caller-selected implementations behind the contracts owned by their consumers.
 
-## 0.2.3
+## 0.4.6
 
-Check for discarded factory inputs as well as discarded constructor parameters.
+Generate and check component wiring for each discovered instance.
 
-## 0.2.2
+## 0.4.5
 
 Enforce one factory per injectable component, static dispatch and caller-selected dependencies.
 
-## 0.2.1
+## 0.4.4
 
 Expose construction through src/factory.rs and keep implementation choices at the edge.
 
-# injected-components 0.2.0
+## 0.4.3
+
+Use the updated contracts for independently scaffolded roles.
+
+## 0.4.2
+
+Use the updated contracts for independently scaffolded roles.
+
+# cli-crate 0.4.1
 
 Use wiring template placements for concrete selection. Treat ordinary factories, connections and entry points as consumers.
 
-# injected-components
+# cli-crate 0.4.0
 
-## 0.1.3
+Expose the command runner through resources and keep CLI wiring private.
 
-Check services throughout production source, retaining the concrete struct requirement for each service.rs.
+# cli-crate 0.3.3
 
-## 0.1.2
+Require service port implementations throughout the crate.
+
+# 0.3.2
 
 Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.
 
-## 0.1.1
+# 0.3.1
 
 Check for discarded constructor inputs on services, adapters, use cases and executable items.
 
-## 0.1.0
+# 0.3.0
 
-Discover nested services and check trait implementation, API visibility and instrument injection.
+Discover services at any nesting depth and apply the same interface and construction checks in all six crate families.
+
+# 0.2.0
+
+Require independently runnable captured operations at the executable placements of this crate.
