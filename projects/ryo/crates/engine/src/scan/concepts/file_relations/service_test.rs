@@ -16,7 +16,7 @@ use ryo_language::{
     WalkError,
 };
 use ryo_operators::HostedNumber;
-use ryo_operators::run::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_relations::{
     CatalogService,
     catalog::interface::Catalog as _,

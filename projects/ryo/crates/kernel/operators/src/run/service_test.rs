@@ -29,8 +29,8 @@ pub(crate) mod test_worker;
 
 use super::service::{counts, ended, protect, request_ended, rows, seed, with_restricted_frame};
 use crate::run::concepts::evaluate::interface::OutputInstallation as _;
-use crate::run::interface::WorkerWriteServicePort as _;
 use crate::test_streams::all_selected;
+use crate::worker_write::interface::WorkerWriteServicePort as _;
 use crate::{NodeRows, NodeTable, OperatorCall, PlanInput, ProjectArguments};
 use instrumentation::Off;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;

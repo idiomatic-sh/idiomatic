@@ -16,6 +16,8 @@ pub mod prepare;
 pub mod run;
 /// Ordinals and relation inputs in an authored or prepared plan.
 pub mod steps;
+/// Restricted table writes for engine workers.
+pub mod worker_write;
 pub use compare::interface::{Compare, ScalarSelectionServicePort};
 pub use compare::types::{
     AliasName, Comparator, ConstantEntry, ConstantEntryKey, ExpressionColumn, ExpressionPair,

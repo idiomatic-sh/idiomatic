@@ -7,7 +7,7 @@ use super::types::{
 };
 use super::types::{CarriedBlock, CarriedInput, CrossingOutput};
 use crate::scan::service_test::fake_store::Store;
-use ryo_operators::run::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{ColumnSet, PreparedProgram, RuleOrdinal, StepNumber, StepScope, SubjectScope};
 use ryo_plan::{
     lower::types::BindingNumber,

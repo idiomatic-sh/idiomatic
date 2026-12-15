@@ -16,7 +16,7 @@ use crate::screen::concepts::proved_nodes::interface::ProvedNodes as _;
 use crate::screen::types::LocatedNodes;
 use core::cmp::Ordering;
 use ryo_language::{SourcePath, ToolMessage};
-use ryo_operators::run::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{FileBuffers, NodeTable};
 use ryo_relations::cells::types::{FileId, Flag, Integer};
 use ryo_symbols::lookup::types::{TextBytes, TextId};

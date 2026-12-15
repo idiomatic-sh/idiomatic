@@ -8,7 +8,7 @@ use super::types::{
 use crate::cross_file::concepts::last_reader::types::WorkScope;
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::service_test::fake_store::Store;
-use ryo_operators::run::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{HostedNumber, InputNumber, PlanNodeId, RelationInput};
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::{

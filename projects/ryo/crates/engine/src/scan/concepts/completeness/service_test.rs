@@ -4,7 +4,7 @@ use super::service::{CompletenessService, EmptinessProof, covered_empty, reachab
 use super::types::{IncompleteRead, IncompleteScope};
 use crate::scan::service_test::fake_store::{Store, TestTable};
 use instrumentation::Off;
-use ryo_operators::run::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     AdmittedSubjects, AntijoinArguments, AsOfArguments, AsOfBound, CapturePath, Demand, FactRows,
     FieldWords, FileBuffers, HeldRows, InputNumber, LogicalNode, NativeExtent, NodeTable,

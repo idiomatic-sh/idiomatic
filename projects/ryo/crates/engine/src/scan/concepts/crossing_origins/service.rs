@@ -8,7 +8,7 @@ use super::types::{
 };
 use crate::scan::constants::{NODE_COL_CHILD_BYTES, NODE_COL_ID_BYTES};
 use rustc_hash::FxHashSet;
-use ryo_operators::run::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_plan::{
     lower::types::BindingNumber,
     partition::types::{Crossing, CrossingBound, CrossingKey, NodeDemand, RuleCut},
