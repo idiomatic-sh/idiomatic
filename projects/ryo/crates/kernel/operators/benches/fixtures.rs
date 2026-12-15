@@ -11,7 +11,7 @@ use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::kernels::types::{KernelRun, PreparedStep};
 use ryo_operators::prefix::interface::PrefixServicePort;
-use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::run::interface::{RunDriverServicePort, RunServicePort};
 use ryo_operators::{
     AntijoinArguments, Comparator, CountMark, ExpressionColumn, ExpressionPair, FileBuffers,
     FunctionItems, LogicalNode, NativeExtent, NodeTable, OperatorCall, OperatorFault,
@@ -301,7 +301,7 @@ pub(crate) struct Services<K, D> {
     /// Prepare the same kernels used by the driver.
     pub(crate) kernels: K,
     /// Execute prepared operations on the replay's store.
-    pub(crate) driver: D,
+    pub(crate) worker: D,
 }
 
 /// Bind only after the replay has selected its observer and populated its tree.
@@ -334,13 +334,13 @@ where
 {
     let kernels = builder::kernels(dictionaries, kit.clone());
     let stops = StopsService::new(FunctionItems::all(), prefix, kit.clone());
-    let driver = op::run::factory::new::<Store, Store<true>, _, _, _>(kernels.clone(), stops, kit);
-    Services { kernels, driver }
+    let worker = op::run::factory::new(kernels.clone(), stops, Store::<false>::default(), kit);
+    Services { kernels, worker }
 }
 
 /// Prepare the graph with the kernels already bound to the replay driver.
 pub(crate) fn restore_dictionary<'plan, Tree, I, Words, K, D>(
-    (tree, Services { kernels, driver }): (Tree, Services<K, D>),
+    (tree, Services { kernels, worker }): (Tree, Services<K, D>),
     dictionaries: Words,
     steps: &[(&'plan OperatorCall, &'plan [PlanInput<'plan>])],
     shapes: &[Shape],
@@ -356,7 +356,7 @@ where
     Words: InternServicePort,
 {
     builder::with_driver(
-        (tree, dictionaries, driver),
+        (tree, dictionaries, worker),
         steps,
         shapes,
         tables,
@@ -765,13 +765,7 @@ where
     for symbol in input.symbols {
         let _word = dictionaries.intern(&mut dictionary, symbol.as_bytes().into());
     }
-    let (
-        file_tree,
-        Services {
-            kernels,
-            driver: driver_service,
-        },
-    ) = file_tree;
+    let (file_tree, Services { kernels, worker }) = file_tree;
     let plan = PrepareService::new(
         kernels,
         dictionaries.clone(),
@@ -781,9 +775,8 @@ where
     .prepare(&graph, &[], &mut dictionary)
     .map_err(err)?;
     Ok(Work {
-        driver: driver_service,
+        worker,
         plan,
-        worker: FileBuffers::from(Store::<false>::default()),
         input: Inputs {
             tables: vec![data, TestTable::from_rows(&data_shape, &[]), driver],
             hosted: Vec::new(),
@@ -845,7 +838,7 @@ impl<S: WorkerTablesServicePort, K: KernelsServicePort<S>> KernelsServicePort<S>
         run: &mut KernelRun<'_, D, S, P, R>,
     ) -> Result<(), OperatorFault>
     where
-        D: RunServicePort<S>,
+        D: RunDriverServicePort<S>,
         P: PlanInputs<S>,
         R: Resources,
     {

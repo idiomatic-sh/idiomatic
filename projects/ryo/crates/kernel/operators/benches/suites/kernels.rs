@@ -11,10 +11,10 @@ use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::{RunServicePort, WorkerFrameServicePort as _};
 use ryo_operators::{
     AntijoinArguments, AxisArguments, CaptureArguments, CaptureSeparator, Comparator, CountMark,
-    Direction, ExistsMark, FileBuffers, FunctionItems, LogicalNode, NativeExtent, NodeTable,
-    OperatorCall, OperatorFault, OperatorName, PlanInput, PlanInputList, Prepare, PrepareService,
-    ProbeMark, Resources, RowCondition, SelectArguments, SelectedColumns, SharedExpression,
-    SharedItems, SourceAlias, StepScope, StopsService,
+    Direction, ExistsMark, FunctionItems, LogicalNode, NativeExtent, NodeTable, OperatorCall,
+    OperatorFault, OperatorName, PlanInput, PlanInputList, Prepare, PrepareService, ProbeMark,
+    Resources, RowCondition, SelectArguments, SelectedColumns, SharedExpression, SharedItems,
+    SourceAlias, StepScope, StopsService,
 };
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -234,7 +234,7 @@ impl SelectGraph {
             dictionary: dictionaries.layer(&FrozenDictionary::default()),
             bytes: b"fixture text".to_vec(),
         };
-        let (file_tree, Services { kernels, driver }) = file_tree;
+        let (file_tree, Services { kernels, worker }) = file_tree;
         let prepare = PrepareService::new(
             kernels,
             dictionaries,
@@ -243,9 +243,8 @@ impl SelectGraph {
         );
         let plan = Prepare::prepare(&prepare, &logical, &[], Resources::symbols(&mut context))?;
         let prepared = Work {
-            driver,
+            worker,
             plan,
-            worker: FileBuffers::from(Store::<false>::default()),
             input: Inputs {
                 tables: vec![nodes_table, calls_table],
                 hosted: Vec::new(),
@@ -844,27 +843,21 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
     );
     drop(check);
     work.worker.ended();
-    let wrapped = ryo_operators::run::factory::new::<Store, Store, _, _, _>(
+    let mut wrapped = ryo_operators::run::factory::new(
         DirectKernel(builder::kernels(ryo_symbols::factory::new(Off), Off)),
         StopsService::new(
             FunctionItems::all(),
             builder::prefix(Off, &work.input.tree),
             Off,
         ),
+        Store::<false>::default(),
         Off,
     );
     fixtures::checked(
-        RunServicePort::run(
-            &wrapped,
-            &work.plan,
-            work.node,
-            &mut work.worker,
-            &mut work.input,
-            &mut work.context,
-        ),
+        wrapped.run(&work.plan, work.node, &mut work.input, &mut work.context),
         "wrapped kernel executes",
     );
-    work.worker.ended();
+    wrapped.ended();
     bencher.bench_local(|| {
         let rows = fixtures::checked(builder::execute(&mut work), "checked kernel executes");
         drop(std::hint::black_box(rows));

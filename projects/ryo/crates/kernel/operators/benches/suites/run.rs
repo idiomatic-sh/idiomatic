@@ -12,7 +12,7 @@ use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::{RunServicePort, WorkerFrameServicePort as _};
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
-    CountMark, ExpressionPair, FileBuffers, FunctionItems, NativeExtent, NodeTable, OperatorCall,
+    CountMark, ExpressionPair, FunctionItems, NativeExtent, NodeTable, OperatorCall,
     OperatorCatalogService, OperatorFault, OperatorItems, OperatorName, PlanConstant,
     PlanExpression, PlanInput, ProbeMark, RowCondition, SelectArguments, SelectedColumns,
     SourceAlias, StopsService, TreeForm, TreeInput,
@@ -56,14 +56,11 @@ pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
         })
         .bench_local_refs(|inputs| {
             for (items, stop_policy) in inputs.drain(..) {
-                drop(std::hint::black_box(ryo_operators::run::factory::new::<
-                    Store,
-                    Store,
-                    _,
-                    _,
-                    _,
-                >(
-                    items, stop_policy, Off
+                drop(std::hint::black_box(ryo_operators::run::factory::new(
+                    items,
+                    stop_policy,
+                    Store::<false>::default(),
+                    Off,
                 )));
             }
         });
@@ -81,11 +78,10 @@ pub(crate) fn run_as_of_excluding(bencher: Bencher<'_, '_>, size: u32) {
     );
     bencher.bench_local(|| {
         fixtures::checked(
-            work.driver.as_of_excluding(
+            work.worker.as_of_excluding(
                 &work.plan,
                 work.node,
                 &[1.into()],
-                &mut work.worker,
                 &mut work.input,
                 &mut work.context,
             ),
@@ -828,9 +824,9 @@ impl<Owner: ?Sized> Counterexample<Owner> for WorkerAnswer {
 const PACK: &str = "operators.worker.loan.pack";
 
 /// One restored union output, ready for transport.
-pub(crate) struct Transfer {
+pub(crate) struct Transfer<D> {
     /// Worker from the original union.
-    worker: FileBuffers<Store>,
+    worker: D,
     /// Physical layout prepared before the clock.
     layout: Shape,
     /// Validated input to the measured call.
@@ -863,22 +859,26 @@ impl<Owner: ?Sized> Counterexample<Owner> for PackedAnswer {
 /// in the store crate's production packing benchmarks.
 pub(crate) struct WorkerWriteReplay;
 
-impl<Words: InternServicePort> ReplayCase<RecordingKit, (RecordingKit, Words)>
-    for WorkerWriteReplay
+impl<
+    Words: InternServicePort,
+    Tree: TreeReadServicePort,
+    K: KernelPrepareServicePort,
+    D: RunServicePort<Store> + 'static,
+> ReplayCase<RecordingKit, (RecordingKit, Words, Tree, Services<K, D>)> for WorkerWriteReplay
 {
     const OPERATION: OperationId = OperationId::new("worker.pack");
-    type Prepared = Transfer;
+    type Prepared = Transfer<D>;
     type Expected = PackedAnswer;
-    type Output<'a> = (&'a mut Transfer, Result<TestTable, TableError>);
+    type Output<'a> = (&'a mut Transfer<D>, Result<TestTable, TableError>);
 
     fn prepare(
         capture: &Capture,
-        (kit, dictionaries): (RecordingKit, Words),
+        (kit, dictionaries, tree, services): (RecordingKit, Words, Tree, Services<K, D>),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let data = fixtures::invocation(capture, false, OperationId::new("union"))?;
         let sources = (0..data.shapes.len()).map(|ordinal| PlanInput::Supplied(ordinal.into()));
-        let mut prepared = builder::restore(
-            builder::empty_tree(),
+        let mut prepared = fixtures::restore_bound(
+            (tree, services),
             dictionaries,
             &data.call,
             sources,
@@ -989,7 +989,8 @@ impl<Words: InternServicePort> ReplayCase<RecordingKit, (RecordingKit, Words)>
 /// Synthetic answer writing has no captured source positions. Cross-check the
 /// answer writer with a separately populated plain row writer before timing.
 pub(crate) fn worker_write_answers(bencher: Bencher<'_, '_>, size: u32) {
-    let mut worker = FileBuffers::from(Store::<false>::default());
+    let mut worker =
+        fixtures::services(Off, &builder::empty_tree(), ryo_symbols::factory::new(Off)).worker;
     let shape = Shape::from(
         ["rule", "line", "column"]
             .map(|name| ShapeColumn {

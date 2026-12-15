@@ -12,9 +12,9 @@ use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    FileBuffers, LogicalNode, NativeExtent, NodeTable, OperatorFault, PlanInput, PlanInputList,
-    PrefixPassInput, Prepare as _, PrepareService, PreparedRestoreFault, SnapshotServicePort,
-    StepScope, TreeForm, TreeInput,
+    LogicalNode, NativeExtent, NodeTable, OperatorFault, PlanInput, PlanInputList, PrefixPassInput,
+    Prepare as _, PrepareService, PreparedRestoreFault, SnapshotServicePort, StepScope, TreeForm,
+    TreeInput,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
@@ -85,7 +85,7 @@ where
         .last()
         .ok_or(OperatorFault::MissingInput)?;
     plan::emit(&mut logical, 0.into(), node, 0.into());
-    let (tree, Services { kernels, driver }) = file_tree;
+    let (tree, Services { kernels, worker }) = file_tree;
     let plan = PrepareService::new(
         kernels,
         dictionaries.clone(),
@@ -93,10 +93,8 @@ where
         kit,
     )
     .prepare(&logical, grammar_kinds.vocabulary_words(), &mut dictionary)?;
-    let worker = FileBuffers::from(Store::<false>::default());
     let text_policy = input.text_policy();
     Ok(Work {
-        driver,
         plan,
         worker,
         input: Inputs {
@@ -125,10 +123,9 @@ where
 pub(super) fn activate_prefix(
     work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
 ) {
-    let scan = <_ as RunServicePort<Store>>::prefix(&work.driver);
-    scan.begin_active_selection(&mut work.worker);
-    scan.activate_root(&mut work.worker, &work.plan, work.node);
-    scan.execute_active_pass(
+    work.worker.begin_active_selection();
+    work.worker.activate_root(&work.plan, work.node);
+    work.worker.execute_active_pass(
         &work.plan,
         &PrefixPassInput {
             tree: work.input.tree.as_ref(),
@@ -138,7 +135,6 @@ pub(super) fn activate_prefix(
             text_kinds: &work.input.text_policy,
         },
         |_| NativeExtent::Own,
-        &mut work.worker,
     );
 }
 
@@ -280,7 +276,7 @@ impl<
         let file_tree = (file, services);
         let mut work =
             compile_prefix(file_tree, dictionaries, &input, observer).map_err(fixtures::err)?;
-        let scan = <_ as RunServicePort<Store>>::prefix(&work.driver);
+        let scan = work.worker.prefix();
         if matches!(input.query, SyntaxQuery::Single { .. }) {
             if scan.has_matchers(&work.plan) != Presence::Present
                 || scan.compiled_matcher_count(&work.plan) != 1_usize.into()
@@ -290,7 +286,7 @@ impl<
                     "expected one matcher bound to the single selection",
                 ));
             }
-            scan.run_prefix_pass(
+            work.worker.run_prefix_pass(
                 &work.plan,
                 &[work.node],
                 &PrefixPassInput {
@@ -301,15 +297,11 @@ impl<
                     text_kinds: &work.input.text_policy,
                 },
                 |_| NativeExtent::Own,
-                &mut work.worker,
             );
-            if scan.is_known_empty(
-                &work.plan,
-                work.node,
-                &mut work.worker,
-                &work.input,
-                &mut work.context,
-            ) == Presence::Present
+            if work
+                .worker
+                .is_known_empty(&work.plan, work.node, &work.input, &mut work.context)
+                == Presence::Present
             {
                 return Err(fixtures::err("three matching aliases reported as empty"));
             }
@@ -322,15 +314,10 @@ impl<
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let scan = <_ as RunServicePort<Store>>::prefix(&state.driver);
-        scan.try_materialize(
-            &state.plan,
-            state.node,
-            &mut state.worker,
-            &state.input,
-            &mut state.context,
-        )?
-        .ok_or(OperatorFault::NotRun)
+        state
+            .worker
+            .try_materialize(&state.plan, state.node, &state.input, &mut state.context)?
+            .ok_or(OperatorFault::NotRun)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

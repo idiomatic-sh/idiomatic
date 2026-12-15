@@ -7,7 +7,7 @@ use instrumentation::{Instruments, Off};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    FunctionItems, OperatorCall, PlanInput, ProjectArguments, StopAnswer, Stops as _, StopsService,
+    FunctionItems, OperatorCall, PlanInput, ProjectArguments, StopAnswer, StopsService,
 };
 use ryo_replay::{
     Capture, Counterexample, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError,
@@ -62,19 +62,9 @@ pub(crate) fn stopped(bencher: Bencher<'_, '_>, size: u32, empty: bool) {
         crate::builder::at(&mut work, 0.into()),
         "driver publishes producer rows",
     ));
-    let service = StopsService::new(
-        FunctionItems::all(),
-        crate::builder::prefix(Off, &work.input.tree),
-        Off,
-    );
     let mut answer = || {
-        service.stopped(
-            &work.plan,
-            work.node,
-            &mut work.worker,
-            &mut work.input,
-            &mut work.context,
-        )
+        work.worker
+            .stopped(&work.plan, work.node, &mut work.input, &mut work.context)
     };
     assert_eq!(
         answer(),
@@ -108,7 +98,7 @@ impl<
 > ReplayCase<I, (I, Words, (Tree, Bind))> for StopsReplay
 {
     const OPERATION: OperationId = OperationId::new("stop-project");
-    type Prepared = (StopsService<I, D::Prefix>, Work<Tree, Words, D>);
+    type Prepared = Work<Tree, Words, D>;
     type Expected = StopAnswer;
     type Output<'a>
         = StopAnswer
@@ -120,13 +110,12 @@ impl<
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (kit, dictionaries, (tree, bind)) = kit;
         let services = bind(kit.clone(), &tree, dictionaries.clone());
-        let prefix = services.driver.prefix().clone();
         let file_tree = (tree, services);
         let result = crate::fixtures::prepare(
             file_tree,
-            dictionaries.clone(),
+            dictionaries,
             capture,
-            kit.clone(),
+            kit,
             true,
             <Self as ReplayCase<I, (I, Words, (Tree, Bind))>>::OPERATION,
         )?;
@@ -138,21 +127,13 @@ impl<
             StopAnswer::Proceed
         };
         Ok(Preparation {
-            prepared: (
-                StopsService::new(FunctionItems::all(), prefix, kit),
-                result.prepared,
-            ),
+            prepared: result.prepared,
             expected: answer,
         })
     }
-    fn run((service, work): &mut Self::Prepared) -> Self::Output<'_> {
-        service.stopped(
-            &work.plan,
-            work.node,
-            &mut work.worker,
-            &mut work.input,
-            &mut work.context,
-        )
+    fn run(work: &mut Self::Prepared) -> Self::Output<'_> {
+        work.worker
+            .stopped(&work.plan, work.node, &mut work.input, &mut work.context)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
