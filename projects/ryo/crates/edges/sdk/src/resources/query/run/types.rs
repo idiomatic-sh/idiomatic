@@ -55,7 +55,7 @@ impl<S> fmt::Debug for WorkerPool<S> {
 /// use ryo::query::{InstrumentsOff, LanguageRegistrations, Linter, WorkerPool, cache};
 ///
 /// let linter = Linter::new(
-///     LanguageRegistrations::default(),
+///     LanguageRegistrations::instrumented(instrumentation::Off),
 ///     WorkerPool::current_thread(InstrumentsOff),
 ///     cache::off(),
 /// );
@@ -68,7 +68,7 @@ impl<S> fmt::Debug for WorkerPool<S> {
 /// use ryo::query::{InstrumentsOff, LanguageRegistrations, Linter, WorkerPool, cache};
 ///
 /// let linter = Linter::new(
-///     LanguageRegistrations::default(),
+///     LanguageRegistrations::instrumented(instrumentation::Off),
 ///     WorkerPool::current_thread(InstrumentsOff),
 ///     cache::off(),
 /// );
@@ -91,7 +91,7 @@ impl<U> fmt::Debug for Linter<U> {
 /// use ryo::query::{InstrumentsOff, LanguageRegistrations, MemoryBudget, Runner, WorkerPool};
 ///
 /// let _runner = Runner::new(
-///     LanguageRegistrations::default(),
+///     LanguageRegistrations::instrumented(instrumentation::Off),
 ///     WorkerPool::current_thread(InstrumentsOff),
 ///     MemoryBudget::Unbounded,
 /// );

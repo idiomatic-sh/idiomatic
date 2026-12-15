@@ -912,7 +912,12 @@ fn multi_language_registrations_and_unclaimed_files_work_together() {
     let dup = langs.register_walk(
         LanguageName::from(String::from("demo")),
         LanguageBuild::from(String::from("0.2.0")),
-        |_| DemoWalk::default,
+        |_, dictionaries| {
+            move || fixtures::DemoWorker {
+                dictionaries: dictionaries.clone(),
+                walk: DemoWalk::default(),
+            }
+        },
         |_| fixtures::NoopProjectEngine,
     );
     assert!(matches!(
