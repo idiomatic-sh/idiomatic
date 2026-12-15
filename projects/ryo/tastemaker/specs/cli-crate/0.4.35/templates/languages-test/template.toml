@@ -5,8 +5,11 @@ content = '''
 {% if scaffold | default(false) %}
 #[test]
 fn registered_exclusions_reach_the_walk() {
-    let (kit, mut registrar, providers, root) = compile_error!("TM: supply an instrumented registry and a fixture with an excluded directory");
-    let registered = crate::languages::register(kit, &mut registrar, providers).expect("register providers");
+    let (registry, trees, dictionary, root) = compile_error!(
+        "TM: supply an instrumented registry, trees, dictionary factory and an excluded directory"
+    );
+    let registered =
+        crate::languages::register(&registry, &trees, dictionary).expect("register providers");
     let observed = walk(registered, root);
     assert_eq!(observed, compile_error!("TM: supply the independent expected paths after exclusions"));
 }

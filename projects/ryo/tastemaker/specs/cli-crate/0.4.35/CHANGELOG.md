@@ -1,3 +1,7 @@
+## 0.4.35
+
+Register each provider with its worker selection, dictionary and registrar. Settings belong to the worker. Propagate discovery errors and reject stale handwritten registries.
+
 ## 0.4.34
 
 Keep command contracts internal to the CLI library. The binary calls the public runner.
