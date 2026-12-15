@@ -1,7 +1,7 @@
 //! Tests for `ClausesService`, clause interning, B1 gate narrowing, B2 plain-glob provenance, and early skip.
 
 use super::interface::Clauses;
-use super::service::{ClausesService, intern_shape_clause, intern_word_clause};
+use super::service::{ClausesService, intern_shape_clause};
 use super::types::{
     BindingClausePlan, ClauseSpelling, ClauseTable, CutStatus, EarlyRetireEligibility, RawClause,
     UnsatisfiableFlag,
@@ -27,8 +27,11 @@ use ryo_operators::{
 };
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
-use ryo_symbols::{intern::interface::InternServicePort as _};
-use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_symbols::lookup::types::TextId;
+use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead, Count, NameText, Offset, RowCount,
     RowNumber, Shape, ShapeColumn, StoredRead, TableColumns,
@@ -278,11 +281,12 @@ fn prepare_chain(
         );
     }
     let prepare = crate::scan::service_test::test_prepare();
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let dict_service = ryo_symbols::factory::new(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
     let prepared = prepare
         .prepare(&logical, &[], &mut dict)
         .expect("prepare graph");
-    (prepared, last, ryo_symbols::intern::service::freeze(dict))
+    (prepared, last, dict_service.freeze(dict))
 }
 
 fn clause_count(calls: &[(&OperatorCall, &[usize])]) -> usize {
@@ -333,14 +337,15 @@ fn shape_and_word_clauses_deduplicate_and_flag_unknown_terms() {
     let raw_word = RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
         "token",
     ))])));
-    let w1 = intern_word_clause(
+    let binder = super::service::ClauseBinder::new(ryo_symbols::factory::new(Off));
+    let w1 = binder.intern_word_clause(
         &raw_word,
         super::types::WordClauseOrigin::SourceText,
         &mut dict,
         &mut word_clauses,
         &mut word_dedup,
     );
-    let w2 = intern_word_clause(
+    let w2 = binder.intern_word_clause(
         &raw_word,
         super::types::WordClauseOrigin::SourceText,
         &mut dict,
@@ -529,15 +534,16 @@ fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
         &mut table.shape_clauses,
         &mut shape_dedup,
     );
-    let word_clause = intern_word_clause(
-        &RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
-            "target",
-        ))]))),
-        super::types::WordClauseOrigin::SourceText,
-        &mut dict,
-        &mut table.word_clauses,
-        &mut word_dedup,
-    );
+    let word_clause = super::service::ClauseBinder::new(ryo_symbols::factory::new(Off))
+        .intern_word_clause(
+            &RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
+                "target",
+            ))]))),
+            super::types::WordClauseOrigin::SourceText,
+            &mut dict,
+            &mut table.word_clauses,
+            &mut word_dedup,
+        );
     let binding = BindingNumber(Count::from(0_usize));
     let _old = table.by_binding.insert(
         binding,
@@ -737,7 +743,6 @@ fn cut_bindings_are_never_skipped_by_contents() {
 
 #[test]
 fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_on_recovered() {
-    use super::service::bind_clause_atoms;
     use super::types::{
         ClauseList, DerivedBindingRequirements, DerivedRequirements, RuleRequirements,
     };
@@ -792,7 +797,8 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
         insertions: Count::from(0_usize),
     };
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let prepared = bind_clause_atoms(&derived, &bound, ScreenTarget::Unclaimed, &mut dict);
+    let prepared = super::service::ClauseBinder::new(ryo_symbols::factory::new(Off))
+        .bind_clause_atoms(&derived, &bound, ScreenTarget::Unclaimed, &mut dict);
     let plan = prepared
         .table
         .by_binding
@@ -839,7 +845,6 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
 
 #[test]
 fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
-    use super::service::bind_clause_atoms;
     use super::types::{
         ClauseList, DerivedBindingRequirements, DerivedRequirements, RuleRequirements,
     };
@@ -887,7 +892,8 @@ fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
         insertions: Count::from(0_usize),
     };
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let prepared = bind_clause_atoms(&derived, &bound, ScreenTarget::Unclaimed, &mut dict);
+    let prepared = super::service::ClauseBinder::new(ryo_symbols::factory::new(Off))
+        .bind_clause_atoms(&derived, &bound, ScreenTarget::Unclaimed, &mut dict);
     let plan = prepared
         .table
         .by_binding

@@ -31,12 +31,13 @@ use ryo_programs::{
 };
 use ryo_relations::{CatalogService, cells::types::FileId, description::types::RelationName};
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextId;
 
-use ryo_symbols::{intern::types::Dictionary, lookup::types::{FrozenDictionary, TextId}};
 use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowNumber, Shape, ShapeColumn,
-    StoredRead as _, TableFill, WorkerShare,
+    StoredRead as _, WorkerShare,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -54,23 +55,19 @@ impl HostTables for MockHost {
         &self.shapes
     }
 
-    fn fill<W, K>(
+    fn columns(
         &self,
-        _relation: HostedNumber,
-        _words: &mut Dictionary,
-        fill: &mut W,
-    ) -> Result<(), FileRefusal>
-    where
-        W: TableFill,
-        K: instrumentation::Instruments,
-    {
+        _: HostedNumber,
+    ) -> Result<
+        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
+        FileRefusal,
+    > {
         if let Some(err) = &self.fail {
             return Err(err.clone());
         }
-        let mut col = fill.take();
-        col.push(CellWord::from(42_u64));
-        fill.column(col);
-        Ok(())
+        Ok(std::iter::once(std::iter::once(crate::HostValue::Word(
+            CellWord::from(42_u64),
+        ))))
     }
 }
 
@@ -79,6 +76,7 @@ fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
     let svc = FramingService::new(
         Arc::new(CatalogService),
         Arc::new(crate::scan::service_test::test_catalog()),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let factory = Store::default();
@@ -146,25 +144,18 @@ impl HostTables for FileAndNumberHost {
         &self.shapes
     }
 
-    fn fill<W, K>(
+    fn columns(
         &self,
-        _relation: HostedNumber,
-        _words: &mut Dictionary,
-        fill: &mut W,
-    ) -> Result<(), FileRefusal>
-    where
-        W: TableFill,
-        K: instrumentation::Instruments,
-    {
-        let mut c0 = fill.take();
-        let mut c1 = fill.take();
-        for &(file_idx, num) in &self.rows {
-            c0.push(CellWord::from(file_idx));
-            c1.push(CellWord::from(num));
-        }
-        fill.column(c0);
-        fill.column(c1);
-        Ok(())
+        _: HostedNumber,
+    ) -> Result<
+        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
+        FileRefusal,
+    > {
+        Ok([false, true].into_iter().map(|number| {
+            self.rows.iter().map(move |&(file, value)| {
+                crate::HostValue::Word(CellWord::from(if number { value } else { file }))
+            })
+        }))
     }
 }
 
@@ -173,6 +164,7 @@ fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
     let svc = FramingService::new(
         Arc::new(CatalogService),
         Arc::new(crate::scan::service_test::test_catalog()),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let factory = Store::default();
@@ -261,17 +253,14 @@ impl HostTables for EmptyHost {
         &[]
     }
 
-    fn fill<W, K>(
+    fn columns(
         &self,
-        _relation: HostedNumber,
-        _words: &mut Dictionary,
-        _fill: &mut W,
-    ) -> Result<(), FileRefusal>
-    where
-        W: TableFill,
-        K: instrumentation::Instruments,
-    {
-        Ok(())
+        _: HostedNumber,
+    ) -> Result<
+        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
+        FileRefusal,
+    > {
+        Ok(std::iter::empty::<std::iter::Empty<crate::HostValue<'_>>>())
     }
 }
 
@@ -354,6 +343,7 @@ fn plan_work_groups_empty_run_produces_zero_groups() {
     let svc = FramingService::new(
         Arc::new(CatalogService),
         Arc::new(crate::scan::service_test::test_catalog()),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let joined = empty_joined();
@@ -372,6 +362,7 @@ fn plan_work_groups_orders_by_deterministic_load_index_not_heap_address() {
     let svc = FramingService::new(
         Arc::new(CatalogService),
         Arc::new(crate::scan::service_test::test_catalog()),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let joined = empty_joined();
@@ -479,6 +470,7 @@ fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
     let svc = FramingService::new(
         Arc::new(CatalogService),
         Arc::new(crate::scan::service_test::test_catalog()),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let rule = RuleOrdinal::from(1_u32);

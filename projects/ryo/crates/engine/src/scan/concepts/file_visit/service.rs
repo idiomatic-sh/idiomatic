@@ -951,7 +951,7 @@ where
         rel_count: Count,
         seeded_groups: Vec<SeededGroup<S>>,
         host_buffers: &mut ryo_operators::FileBuffers<S>,
-    ) -> OpenedWorkerHosts<S, I>
+    ) -> OpenedWorkerHosts<S>
     where
         S: Tables,
         H: HostTables,
@@ -1250,7 +1250,7 @@ where
 
 /// Completed per-group worker states and aligned host tables returned by [`open_worker_host_tables`].
 #[cfg(test)]
-struct OpenedWorkerHosts<S, I>
+struct OpenedWorkerHosts<S>
 where
     S: Tables,
 {

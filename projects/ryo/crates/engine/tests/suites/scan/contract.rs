@@ -12,7 +12,7 @@ use crate::rule_builder::{
 };
 use crate::scan_builder::{
     DemoHost, DemoProjectTables, RecordingSink, assert_rows, make_scan_binding, make_scan_file,
-    scan_service_with,
+    scan_service, scan_service_with,
 };
 use crate::scan_harness::{ScanHarnessSpec, enabled_rule, with_scan_worker};
 use crate::screen_fixture::{available_offer, demo_fields, demo_kinds, screen_language};
@@ -147,7 +147,7 @@ fn scan_local_answers_row_keeping_exact_fast_path_and_balanced_points() {
         unclaimed_count: 0_usize,
         paths: &paths,
     };
-    with_scan_worker(&log, &spec, |session| {
+    with_scan_worker(&scan_service(log.clone()), &log, &spec, |session| {
         assert_eq!(session.places.len(), 4_usize);
         assert_reader_lifecycle(&log, 0);
         let places = [
@@ -261,7 +261,7 @@ fn scan_syntax_gate_partial_read_and_provider_faults() {
         unclaimed_count: 0_usize,
         paths: &paths,
     };
-    with_scan_worker(&log, &spec, |session| {
+    with_scan_worker(&scan_service(log.clone()), &log, &spec, |session| {
         let place = session.places[0];
         let gate_rules = [
             enabled_rule(place, SyntaxGate::AcceptedOnly, RowKeeping::EveryRow, 0_u32),
@@ -379,7 +379,7 @@ fn scan_host_tables_and_cross_file_carry_streaming() {
         unclaimed_count: 4_usize,
         paths: &paths,
     };
-    with_scan_worker(&log, &spec, |session| {
+    with_scan_worker(&scan_service(log.clone()), &log, &spec, |session| {
         let enabled_all: [EnabledRule; 5] = core::array::from_fn(|idx| {
             enabled_rule(
                 session.places[idx],
@@ -515,17 +515,23 @@ fn assert_crossing_snapshot(snap: crate::store_recorder::CrossingSnapshot, row_c
     );
 }
 
-fn scan_crossing_file<'a>(
-    service: &'a crate::subject::ScanService<crate::scan_builder::DemoScanEnv<Off, Crossings>>,
+fn scan_crossing_file<'a, D, O>(
+    service: &'a crate::subject::ScanService<
+        crate::scan_builder::DemoScanEnv<Off, D, O, Crossings>,
+    >,
     scratch: &mut <crate::subject::ScanService<
-        crate::scan_builder::DemoScanEnv<Off, Crossings>,
+        crate::scan_builder::DemoScanEnv<Off, D, O, Crossings>,
     > as ScanWorkers>::Scratch<'a>,
     crossings: &Crossings,
     file_idx: u32,
     path: SourcePath<'_>,
     row_count: usize,
     enabled: &[EnabledRule],
-) -> crate::store_recorder::CrossingSnapshot {
+) -> crate::store_recorder::CrossingSnapshot
+where
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+{
     let observe = DemoFileProject(ProjectSearchScope::Undeclared);
     let root = RootPath::from("/repo".to_owned());
     let projects: [DemoProjectTables; 0] = [];
@@ -706,7 +712,7 @@ fn scan_filesystem_line_on_demand_end_to_end() {
         unclaimed_count: 2_usize,
         paths: &paths,
     };
-    with_scan_worker(&log, &spec, |session| {
+    with_scan_worker(&scan_service(log.clone()), &log, &spec, |session| {
         assert_eq!(session.places.len(), 2_usize);
         let enabled = [
             enabled_rule(
@@ -816,7 +822,7 @@ fn scan_unclaimed_file_with_language_filled_and_antijoin_rules_has_zero_missing_
         unclaimed_count: 2_usize,
         paths: &paths,
     };
-    with_scan_worker(&log, &spec, |session| {
+    with_scan_worker(&scan_service(log.clone()), &log, &spec, |session| {
         assert_eq!(session.places.len(), 2_usize);
         let enabled = [
             enabled_rule(
@@ -907,7 +913,7 @@ fn scan_project_only_rule_never_returns_missing_input() {
         unclaimed_count: 1_usize,
         paths: &paths,
     };
-    with_scan_worker(&log, &spec, |session| {
+    with_scan_worker(&scan_service(log.clone()), &log, &spec, |session| {
         let enabled = [enabled_rule(
             session.places[0],
             SyntaxGate::AnySyntax,
@@ -972,13 +978,15 @@ struct HostJoinCase<'a> {
     msg: &'a str,
 }
 
-fn assert_host_join_case<'a>(
-    service: &'a crate::subject::ScanService<crate::scan_harness::HostScanEnv>,
-    scratch: &mut <crate::subject::ScanService<crate::scan_harness::HostScanEnv> as ScanWorkers>::Scratch<'a>,
+fn assert_host_join_case<'a, D>(
+    service: &'a crate::subject::ScanService<crate::scan_harness::HostScanEnv<D>>,
+    scratch: &mut <crate::subject::ScanService<crate::scan_harness::HostScanEnv<D>> as ScanWorkers>::Scratch<'a>,
     sink: &mut RecordingSink,
     place: BindingPlace,
     case: HostJoinCase<'_>,
-) {
+) where
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+{
     let observe = DemoFileProject(ProjectSearchScope::Undeclared);
     let projects: [DemoProjectTables; 0] = [];
     let root = RootPath::from("/repo".to_owned());
@@ -1151,7 +1159,7 @@ fn split_rule_absent_crossings_skip_carry_gather_and_pack_zero_rows() {
         unclaimed_count: 0_usize,
         paths: &paths,
     };
-    with_scan_worker(&log, &spec, |session| {
+    with_scan_worker(&scan_service(log.clone()), &log, &spec, |session| {
         let enabled = [enabled_rule(
             session.places[0],
             SyntaxGate::AcceptedOnly,
@@ -1220,7 +1228,7 @@ fn split_rule_crossing_bound_filters_carried_rows_strictly_below_unfiltered_tabl
         unclaimed_count: 0_usize,
         paths: &paths,
     };
-    with_scan_worker(&log, &spec, |session| {
+    with_scan_worker(&scan_service(log.clone()), &log, &spec, |session| {
         let enabled = [enabled_rule(
             session.places[0],
             SyntaxGate::AcceptedOnly,
@@ -1307,7 +1315,7 @@ fn split_rule_recovered_file_after_absent_file_does_not_drop_crossings_from_stal
         unclaimed_count: 0_usize,
         paths: &paths,
     };
-    with_scan_worker(&log, &spec, |session| {
+    with_scan_worker(&scan_service(log.clone()), &log, &spec, |session| {
         let enabled = [enabled_rule(
             session.places[0],
             SyntaxGate::AnySyntax,
@@ -1395,7 +1403,7 @@ fn scan_partial_attribution_is_independent_of_other_enabled_rules() {
         unclaimed_count: 0_usize,
         paths: &paths,
     };
-    with_scan_worker(&log, &spec, |session| {
+    with_scan_worker(&scan_service(log.clone()), &log, &spec, |session| {
         assert!(session.places.len() > 1_usize);
         let r_syntax = enabled_rule(
             session.places[0],

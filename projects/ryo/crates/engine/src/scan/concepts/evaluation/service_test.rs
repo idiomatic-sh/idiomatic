@@ -61,7 +61,11 @@ use ryo_relations::{
     CatalogService, TermsService, catalog::interface::Catalog as _, catalog::types::Relation,
     cells::types::FileId,
 };
-use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as Intern}, lookup::{types::{FrozenDictionary, TextBytes}, interface::LookupServicePort as _}};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn, TableError,
     TableFill, TableWrite as _, WorkerShare,
@@ -78,17 +82,14 @@ impl HostTables for EmptyHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W, K>(
+    fn columns(
         &self,
         _: HostedNumber,
-        _: &mut Dictionary,
-        _: &mut W,
-    ) -> Result<(), FileRefusal>
-    where
-        W: TableFill,
-        K: instrumentation::Instruments,
-    {
-        Ok(())
+    ) -> Result<
+        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
+        FileRefusal,
+    > {
+        Ok(std::iter::empty::<std::iter::Empty<crate::HostValue<'_>>>())
     }
 }
 
@@ -218,7 +219,7 @@ fn empty_bound_rule() -> BoundRule {
 
 struct EmptyBind;
 impl Bind for EmptyBind {
-    fn bind(&self, _: &Programs, request: BindRequest<'_>, _: &mut impl Intern) -> BoundPrograms {
+    fn bind(&self, _: &Programs, request: BindRequest<'_>, _: &mut Dictionary) -> BoundPrograms {
         let entries = request
             .bindings
             .iter()
@@ -246,7 +247,7 @@ impl Screen for EmptyScreen {
         _: &BoundPrograms,
         _: &[RuleOrdinal],
         _: ScreenTarget<'_>,
-        _: &mut impl Intern,
+        _: &mut Dictionary,
     ) -> Screens {
         Screens::empty()
     }
@@ -274,8 +275,11 @@ impl Screen for EmptyScreen {
     }
 }
 
-struct PassEnv;
-impl ScreeningPassEnv for PassEnv {
+struct PassEnv<D>(std::marker::PhantomData<fn() -> D>);
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> ScreeningPassEnv
+    for PassEnv<D>
+{
+    type Dictionaries = D;
     type Screen = EmptyScreen;
     type Symbols = SymbolTableService;
     type Instruments = Off;
@@ -435,20 +439,22 @@ fn translate_word(
     key: GroupKey,
     text: &[u8],
 ) -> (ryo_symbols::lookup::types::TextId, CellWord) {
-    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &FrozenDictionary::default(),
-    );
-    let id = dict.intern(TextBytes::from(text));
+    let dict_service = ryo_symbols::factory::new(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let id = dict_service.intern(&mut dict, TextBytes::from(text));
     let wg = scratch
         .core_mut()
         .expect("core")
         .groups
         .get_mut(&key)
         .expect("group");
-    let map = wg
-        .file_word_cache
-        .snapshot(&dict, &mut wg.dictionary, &wg.reserved);
+    let map = crate::scan::concepts::file_relations::service::RelationWords::new(dict_service)
+        .snapshot(
+            &mut wg.file_word_cache,
+            &dict,
+            &mut wg.dictionary,
+            &wg.reserved,
+        );
     (
         id,
         ryo_table::table::service::run_word(&map, CellWord::from(u64::from(u32::from(id)))),
@@ -461,17 +467,11 @@ fn translate_word(
 )]
 #[test]
 fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
-    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &FrozenDictionary::default(),
-    );
-    let absent = dict.reserve(TextBytes::from(&b""[..]));
-    let programs = ryo_programs::programs(
-        ryo_symbols::intern::service::freeze(dict),
-        absent,
-        Vec::new(),
-        Vec::new(),
-    );
+    let dict_service = ryo_symbols::factory::new(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let absent = dict_service.reserve(&mut dict, TextBytes::from(&b""[..]));
+    let programs =
+        ryo_programs::programs(dict_service.freeze(dict), absent, Vec::new(), Vec::new());
     let req = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
         programs: &programs,
@@ -526,10 +526,21 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     let mut scratch = ScanScratch::from_parts(Some(core), open_counters, Vec::new(), Off);
     let observe = StubObserve(ProjectSearchScope::Undeclared);
     let root = RootPath::from("/repo".to_owned());
-    let pass = ScreeningPassService::<PassEnv>::new(EmptyScreen, SymbolTableService, Off);
+    let pass = ScreeningPassService::<PassEnv<_>>::new(
+        EmptyScreen,
+        SymbolTableService,
+        ryo_symbols::factory::new(Off),
+        Off,
+    );
     let eval_svc = EvaluationService::new(
         pass,
-        RuleEvalService::new(EmptyRunner, crate::scan::service_test::test_catalog(), Off),
+        RuleEvalService::new(
+            EmptyRunner,
+            crate::scan::service_test::test_catalog(),
+            ryo_symbols::factory::new(Off),
+            Off,
+        ),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let mut file = ScanFile {
@@ -603,15 +614,17 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
         .groups
         .get(&key)
         .expect("group");
-    let fresh_id = ryo_symbols::lookup::types::TextId::from(u32::try_from(u64::from(fresh_word)).expect("u32 id"));
+    let fresh_id = ryo_symbols::lookup::types::TextId::from(
+        u32::try_from(u64::from(fresh_word)).expect("u32 id"),
+    );
     assert_eq!(
-        wg.dictionary.text(fresh_id),
+        ryo_symbols::factory::new(Off).text(&wg.dictionary, fresh_id),
         TextBytes::from(&b"fresh_in_file2"[..]),
         "reset must flush file_word_cache so the same file-local TextId maps to the fresh word"
     );
     assert_eq!(
-        wg.dictionary
-            .find(TextBytes::from(&b"stale_from_file1"[..])),
+        ryo_symbols::factory::new(Off)
+            .find(&wg.dictionary, TextBytes::from(&b"stale_from_file1"[..])),
         ryo_symbols::lookup::types::TextLookup::Missing,
         "reset must clear ephemeral dictionary entries back to base so dictionary memory stays bounded across files"
     );
@@ -902,12 +915,15 @@ fn scoped_lazy_fill_failure_preserves_unrelated_syntax_rejected_and_certified_ru
     );
 }
 
-struct CountingFacts {
+struct CountingFacts<D> {
+    dictionaries: D,
     fill_calls: usize,
     named_calls: usize,
 }
 
-impl ryo_language::FactSource for CountingFacts {
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>
+    ryo_language::FactSource for CountingFacts<D>
+{
     type Instruments = Off;
     fn completeness(&self) -> ryo_language::FileCompleteness {
         ryo_language::FileCompleteness {
@@ -925,7 +941,9 @@ impl ryo_language::FactSource for CountingFacts {
     ) -> ryo_language::FactAnswer {
         self.fill_calls += 1_usize;
         if relation == Relation::Function {
-            let sym = words.intern(TextBytes::from(&b"fn_shared"[..]));
+            let sym = self
+                .dictionaries
+                .intern(words, TextBytes::from(&b"fn_shared"[..]));
             let mut c0 = out.take();
             c0.push(CellWord::from(0_u64));
             out.column(c0);
@@ -952,7 +970,9 @@ impl ryo_language::FactSource for CountingFacts {
         out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<ryo_language::FileRows, ryo_language::WalkError>> {
         self.named_calls += 1_usize;
-        let sym = request.words.intern(TextBytes::from(&b"named_shared"[..]));
+        let sym = self
+            .dictionaries
+            .intern(request.words, TextBytes::from(&b"named_shared"[..]));
         for sink in out {
             let mut c0 = sink.take();
             c0.push(CellWord::from(u64::from(u32::from(sym))));
@@ -1007,7 +1027,9 @@ fn assert_both_groups_have_shared_function_row(
             ))
             .unwrap_or(u32::MAX);
             assert_eq!(
-                <&[u8]>::from(group.dictionary.text(TextId::from(sym_raw))),
+                <&[u8]>::from(
+                    ryo_symbols::factory::new(Off).text(&group.dictionary, TextId::from(sym_raw))
+                ),
                 b"fn_shared"
             );
         }
@@ -1136,7 +1158,7 @@ impl Screen for ChecksReadingFunctionScreen {
         _: &BoundPrograms,
         _: &[RuleOrdinal],
         _: ScreenTarget<'_>,
-        _: &mut impl Intern,
+        _: &mut Dictionary,
     ) -> Screens {
         Screens::empty()
     }
@@ -1165,8 +1187,11 @@ impl Screen for ChecksReadingFunctionScreen {
     }
 }
 
-struct ChecksFunctionPassEnv;
-impl ScreeningPassEnv for ChecksFunctionPassEnv {
+struct ChecksFunctionPassEnv<D>(std::marker::PhantomData<fn() -> D>);
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> ScreeningPassEnv
+    for ChecksFunctionPassEnv<D>
+{
+    type Dictionaries = D;
     type Screen = ChecksReadingFunctionScreen;
     type Symbols = SymbolTableService;
     type Instruments = Off;
@@ -1210,18 +1235,13 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
         build_single_root_tree(),
     );
     let mut facts = CountingFacts {
+        dictionaries: ryo_symbols::factory::new(Off),
         fill_calls: 0_usize,
         named_calls: 0_usize,
     };
     let (mut fact_words, mut named_words) = (
-        ryo_symbols::intern::interface::InternServicePort::layer(
-            &ryo_symbols::factory::new(Off),
-            &FrozenDictionary::default(),
-        ),
-        ryo_symbols::intern::interface::InternServicePort::layer(
-            &ryo_symbols::factory::new(Off),
-            &FrozenDictionary::default(),
-        ),
+        ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
     );
     let (notes, fields, mut symbols) = (
         Bytes::default(),
@@ -1253,9 +1273,10 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
         named: vec![&TWO_LOAD_NAMED_SCHEMA],
         ..FileDemand::default()
     };
-    let pass = ScreeningPassService::<ChecksFunctionPassEnv>::new(
+    let pass = ScreeningPassService::<ChecksFunctionPassEnv<_>>::new(
         ChecksReadingFunctionScreen,
         SymbolTableService,
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let file_lend = crate::scan::concepts::screening_pass::types::FileLend::Lent(
@@ -1267,8 +1288,19 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
     assert_both_groups_have_shared_function_row(&mut scratch, &frozen.catalog, keys);
 
     let eval_svc = EvaluationService::new(
-        ScreeningPassService::<PassEnv>::new(EmptyScreen, SymbolTableService, Off),
-        RuleEvalService::new(EmptyRunner, crate::scan::service_test::test_catalog(), Off),
+        ScreeningPassService::<PassEnv<_>>::new(
+            EmptyScreen,
+            SymbolTableService,
+            ryo_symbols::factory::new(Off),
+            Off,
+        ),
+        RuleEvalService::new(
+            EmptyRunner,
+            crate::scan::service_test::test_catalog(),
+            ryo_symbols::factory::new(Off),
+            Off,
+        ),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());
@@ -1313,16 +1345,27 @@ fn absent_named_relation_materializes_empty_table_without_language_lend() {
         absent_named: vec![&TWO_LOAD_NAMED_SCHEMA],
         ..FileDemand::default()
     };
-    let pass = ScreeningPassService::<PassEnv>::new(EmptyScreen, SymbolTableService, Off);
+    let pass = ScreeningPassService::<PassEnv<_>>::new(
+        EmptyScreen,
+        SymbolTableService,
+        ryo_symbols::factory::new(Off),
+        Off,
+    );
     let eval_svc = EvaluationService::new(
         pass,
-        RuleEvalService::new(EmptyRunner, crate::scan::service_test::test_catalog(), Off),
+        RuleEvalService::new(
+            EmptyRunner,
+            crate::scan::service_test::test_catalog(),
+            ryo_symbols::factory::new(Off),
+            Off,
+        ),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());
     let file_absent = make_two_load_file(paths[0], lang, &[], &observe, &empty_projects, &root);
     let lent_none: Option<
-        crate::scan::concepts::rule_eval::types::LentFile<'_, CountingFacts, Off>,
+        crate::scan::concepts::rule_eval::types::LentFile<'_, NoFactSource, Off>,
     > = None;
     eval_svc
         .evaluate_file_body(
