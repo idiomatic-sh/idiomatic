@@ -36,7 +36,12 @@ pub(crate) const WARNINGREGISTRY: NameText<'static> = NameText("__warningregistr
 pub(crate) const ANNOTATE: NameText<'static> = NameText("__annotate__");
 /// The kinds of an implicit name and the one name of a platform, as a filler writes them: the same in every file, so fixed names
 /// of the run. The names of the catalogs are fixed names too, read from the catalogs.
-pub(crate) const FIXED_NAMES: &[&str] = &[BUILTIN, MODULE_GLOBAL, WINDOWSERROR, PLATFORM_BUILTIN];
+pub(crate) const FIXED_NAMES: &[NameText<'static>] = &[
+    NameText(BUILTIN),
+    NameText(MODULE_GLOBAL),
+    NameText(WINDOWSERROR),
+    NameText(PLATFORM_BUILTIN),
+];
 
 /// Build a static catalog row from a name and its first supported version.
 const fn catalog(name: NameText<'static>, major: Integer, minor: Integer) -> CatalogName {

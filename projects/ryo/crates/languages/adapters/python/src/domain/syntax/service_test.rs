@@ -59,7 +59,7 @@ fn subject(_input: Input) -> Value {
 /// Select a distinct vocabulary to prove forwarding.
 const fn fixed() -> crate::types::FixedCatalog {
     crate::types::FixedCatalog {
-        concepts: &[&["fixture", "", "fixture"]],
+        concepts: &[&[NameText("fixture"), NameText(""), NameText("fixture")]],
         builtins: &[],
         catalogs: &[],
     }

@@ -591,11 +591,16 @@ where
 }
 
 /// Where a name comes from, as the fillers write it: the same in every file.
-const PROVENANCE: &[&str] = &[BUILTIN, LOCAL, UNRESOLVED, AMBIGUOUS];
+const PROVENANCE: &[NameText<'static>] = &[
+    NameText(BUILTIN),
+    NameText(LOCAL),
+    NameText(UNRESOLVED),
+    NameText(AMBIGUOUS),
+];
 
 /// The texts Python's fillers write that are the same in every file: the fixed names of the run.
 pub(crate) const fn fixed_names() -> crate::types::FixedCatalog {
-    crate::types::FixedCatalog{concepts:&[
+    let concepts: &[&[NameText<'static>]] = &[
         crate::domain::token_links::constants::FIXED_NAMES,
         crate::domain::relations::collections::relations::expression_type::constants::FIXED_NAMES,
         crate::domain::expression_types::constants::FIXED_NAMES,
@@ -615,7 +620,12 @@ pub(crate) const fn fixed_names() -> crate::types::FixedCatalog {
         crate::domain::binding_facts::constants::FIXED_NAMES,
         PROVENANCE,
         crate::domain::lexical_facts::constants::FIXED_NAMES,
-    ],builtins:BUILTIN_NAMES,catalogs:&[BUILTIN_ATTRIBUTES,MODULE_GLOBALS]}
+    ];
+    crate::types::FixedCatalog {
+        concepts,
+        builtins: BUILTIN_NAMES,
+        catalogs: &[BUILTIN_ATTRIBUTES, MODULE_GLOBALS],
+    }
 }
 
 impl<I: Instruments, M: BuildModel<Instruments = I>, G> SemanticsAccess

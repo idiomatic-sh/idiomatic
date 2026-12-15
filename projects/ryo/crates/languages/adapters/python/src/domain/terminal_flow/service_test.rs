@@ -30,7 +30,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 fn subject((left, right): Input) -> Value {
     assert_eq!(
         FIXED_NAMES,
-        &[IMPLICIT, RAISE, RETURN_OR_RAISE, CONDITIONAL_RETURN]
+        &[IMPLICIT, RAISE, RETURN_OR_RAISE, CONDITIONAL_RETURN].map(ryo_language::NameText::from)
     );
     let flow = TerminalFlowService::new(&crate::fixtures::contract::QuietKit);
     let seq = flow.and_then(left, right);

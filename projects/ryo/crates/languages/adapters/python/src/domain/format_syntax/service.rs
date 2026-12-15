@@ -130,6 +130,7 @@ impl From<FormatFlags> for FlagSpelling {
             super::constants::FLAG_SPELLINGS
                 .get(index)
                 .copied()
+                .map(<&str>::from)
                 .unwrap_or_default(),
         )
     }

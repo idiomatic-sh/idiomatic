@@ -49,4 +49,10 @@ pub(crate) const CLASSES: [ClassNames; 5] = [
 ];
 
 /// The texts of this concept a filler writes that are the same in every file: fixed names of the run.
-pub(crate) const FIXED_NAMES: &[&str] = &[EAGER, POSTPONED, DEFERRED, UNEVALUATED, LAZY];
+pub(crate) const FIXED_NAMES: &[NameText<'static>] = &[
+    NameText(EAGER),
+    NameText(POSTPONED),
+    NameText(DEFERRED),
+    NameText(UNEVALUATED),
+    NameText(LAZY),
+];

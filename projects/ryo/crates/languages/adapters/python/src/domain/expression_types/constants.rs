@@ -42,21 +42,21 @@ pub(crate) fn name(kind: BasicType) -> ryo_language::NameText<'static> {
 }
 
 /// The name of every basic type, as a filler writes it: the same in every file, so fixed names of the run.
-pub(crate) const FIXED_NAMES: &[&str] = &[
-    label(BasicType::Boolean),
-    label(BasicType::Integer),
-    label(BasicType::Float),
-    label(BasicType::Complex),
-    label(BasicType::String),
-    label(BasicType::Bytes),
-    label(BasicType::List),
-    label(BasicType::Tuple),
-    label(BasicType::Set),
-    label(BasicType::Dict),
-    label(BasicType::Generator),
-    label(BasicType::Null),
-    label(BasicType::Ellipsis),
-    label(BasicType::Unrecognized),
+pub(crate) const FIXED_NAMES: &[ryo_language::NameText<'static>] = &[
+    ryo_language::NameText(label(BasicType::Boolean)),
+    ryo_language::NameText(label(BasicType::Integer)),
+    ryo_language::NameText(label(BasicType::Float)),
+    ryo_language::NameText(label(BasicType::Complex)),
+    ryo_language::NameText(label(BasicType::String)),
+    ryo_language::NameText(label(BasicType::Bytes)),
+    ryo_language::NameText(label(BasicType::List)),
+    ryo_language::NameText(label(BasicType::Tuple)),
+    ryo_language::NameText(label(BasicType::Set)),
+    ryo_language::NameText(label(BasicType::Dict)),
+    ryo_language::NameText(label(BasicType::Generator)),
+    ryo_language::NameText(label(BasicType::Null)),
+    ryo_language::NameText(label(BasicType::Ellipsis)),
+    ryo_language::NameText(label(BasicType::Unrecognized)),
 ];
 
 /// The `atom` relation label.

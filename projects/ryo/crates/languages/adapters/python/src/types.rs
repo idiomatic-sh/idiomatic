@@ -183,7 +183,7 @@ pub(crate) struct ModelLookups<
 #[derive(Clone, Copy)]
 pub(crate) struct FixedCatalog {
     /// Names written by the selected concept and relation readers.
-    pub(crate) concepts: &'static [&'static [&'static str]],
+    pub(crate) concepts: &'static [&'static [ryo_language::NameText<'static>]],
     /// Builtins by language version.
     pub(crate) builtins: &'static [ryo_language::NameText<'static>],
     /// Attributes and module globals declared by Python.
@@ -205,7 +205,7 @@ impl From<FixedCatalog> for ryo_language::FixedNames {
                 .iter()
                 .copied()
                 .flatten()
-                .map(|&text| ryo_language::NameText::from(text))
+                .copied()
                 .chain(sources.builtins.iter().copied())
                 .chain(names)
                 .filter(|name| {
