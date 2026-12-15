@@ -13,14 +13,14 @@ use ryo_language::author::types::RootPath;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary,
-    ElementForm, Expansions, FieldNames, FileCompleteness, FilePackageRow, FileRelation, FileTree,
-    FileTreeWriter, Fill, FillCompleteness, Fillers, FixedNames, Function, FunctionRow,
-    IdentifierTest, KindBits, LanguageBuild, ManifestName, NO_FIELD, NameText, ObservedEntries,
-    Offset, OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole,
-    ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectUse,
-    Recognition, Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
-    SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _, UnknownName,
-    WalkError, WalkKinds, WalkRequest, WalkVocabulary, WordForm,
+    Element, Expansions, FieldNames, FileColumns, FileCompleteness, FilePackageRow, FileRelation,
+    FileSummary, Fill, FillCompleteness, Fillers, FixedNames, Function, FunctionRow,
+    IdentifierTest, KindBits, LanguageBuild, ManifestName, NameText, ObservedEntries, Offset,
+    OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectEngine,
+    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectUse, Recognition,
+    Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
+    SyntaxCompleteness, TextBytes, TextCarriage, TreeRead, UnknownName, WalkError, WalkKinds,
+    WalkRequest, WalkVocabulary, WordForm,
 };
 use ryo_query::GlobSchema;
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
@@ -111,9 +111,9 @@ pub(crate) struct DemoWorker<K, Words> {
 }
 
 /// Per-file state lent to `DemoWalk`'s fillers.
-pub(crate) struct DemoFileState<'f, K> {
+pub(crate) struct DemoFileState<'f> {
     /// Finished syntax tree for this file.
-    tree: &'f FileTree<K>,
+    tree: &'f FileColumns,
     /// Stable file identifier.
     file: FileId,
     /// Raw source bytes.
@@ -142,12 +142,14 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> ryo_lan
             words: &mut Dictionary,
             rows: &mut impl Rows<FunctionRow>,
         ) {
-        for idx in 0_usize..usize::from(file.tree.element_count()) {
+        // These fixtures publish one segment, with all tokens following the nodes.
+        let summary = FileSummary::from(file.tree);
+        for idx in usize::from(summary.nodes)..usize::from(summary.elements) {
             let at = Position::from(u32::try_from(idx).unwrap_or(u32::MAX));
-            if file.tree.form_of(at) == ElementForm::Token
-                && file.tree.kind_of(at) == KindBits::from(KIND_FUNC)
+            let element = Element::from((file.tree, at));
+            if element.kind == KindBits::from(KIND_FUNC)
             {
-                let span = file.tree.span_of(at);
+                let span = element.span;
                 let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
                 let end = usize::try_from(u32::from(span.end)).unwrap_or(start);
                 let text = file.source.get(start..end).unwrap_or(&[]);
@@ -184,7 +186,7 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> Fillers
     fn instruments(&self) -> &Self::Instruments {
         &self.walk.kit
     }
-    type File<'f> = DemoFileState<'f, K>;
+    type File<'f> = DemoFileState<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_demo);
 
@@ -285,14 +287,9 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> WalkPro
     for DemoWorker<K, Words>
 {
     type Scratch = ();
-    type UseCase<'a, 'tree: 'a, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
-        WalkUseCaseImpl<(
-            &'a Self,
-            &'a mut FileTreeWriter<'tree, K>,
-            &'a mut Self::Scratch,
-            &'a mut V,
-        )>;
-    const KIND_COUNT: Count = ryo_table::table::types::wrap_count(3_usize);
+    type UseCase<'a, Tree: TreeRead, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
+    const KIND_COUNT: Count = Count(3_usize);
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -348,21 +345,20 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> WalkPro
 impl<
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
+    Tree: TreeRead,
     V: ryo_language::ParsedVisitServicePort<DemoWorker<K, Words>>,
-> WalkUseCase
-    for WalkUseCaseImpl<(
-        &DemoWorker<K, Words>,
-        &mut FileTreeWriter<'_, K>,
-        &mut (),
-        &mut V,
-    )>
+> WalkUseCase for WalkUseCaseImpl<(&DemoWorker<K, Words>, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, (), visit) = &mut self.0;
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
         let mut has_syntax_error = false;
-        tree.enter_node(KindBits::from(KIND_ROOT), NO_FIELD, Offset::from(0_u32));
+        tree.enter_node(
+            KindBits::from(KIND_ROOT),
+            FieldCode::NO_FIELD,
+            Offset::from(0_u32),
+        );
         let mut idx = 0_usize;
         while idx < raw.len() {
             while raw.get(idx).is_some_and(u8::is_ascii_whitespace) {
@@ -390,7 +386,7 @@ impl<
             }
         }
         tree.leave_node(end);
-        let finished = ryo_tree::finished(tree);
+        let finished = tree.finished().as_ref();
         let mut state = DemoFileState {
             tree: finished,
             file: request.file,
@@ -414,7 +410,7 @@ pub(crate) struct BetaWalk<Words>(Words);
 /// Per-file state for [`BetaWalk`].
 pub(crate) struct BetaFileState<'f> {
     /// Finished syntax tree.
-    tree: &'f FileTree<Off>,
+    tree: &'f FileColumns,
     /// Stable file identifier.
     file: FileId,
     /// Raw source bytes.
@@ -441,12 +437,14 @@ impl<Words: ryo_language::Dictionaries<Instruments = Off>> ryo_language::FillIte
             words: &mut Dictionary,
             rows: &mut impl Rows<FunctionRow>,
         ) {
-        for idx in 0_usize..usize::from(file.tree.element_count()) {
+        // These fixtures publish one segment, with all tokens following the nodes.
+        let summary = FileSummary::from(file.tree);
+        for idx in usize::from(summary.nodes)..usize::from(summary.elements) {
             let at = Position::from(u32::try_from(idx).unwrap_or(u32::MAX));
-            if file.tree.form_of(at) == ElementForm::Token
-                && file.tree.kind_of(at) == KindBits::from(KIND_FUNC)
+            let element = Element::from((file.tree, at));
+            if element.kind == KindBits::from(KIND_FUNC)
             {
-                let span = file.tree.span_of(at);
+                let span = element.span;
                 let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
                 let end = usize::try_from(u32::from(span.end)).unwrap_or(start);
                 let text = file.source.get(start..end).unwrap_or(&[]);
@@ -552,14 +550,9 @@ impl<Words: ryo_language::Dictionaries<Instruments = Off>> WalkProviderServicePo
     for BetaWalk<Words>
 {
     type Scratch = ();
-    type UseCase<'a, 'tree: 'a, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
-        WalkUseCaseImpl<(
-            &'a Self,
-            &'a mut FileTreeWriter<'tree, Off>,
-            &'a mut Self::Scratch,
-            &'a mut V,
-        )>;
-    const KIND_COUNT: Count = ryo_table::table::types::wrap_count(3_usize);
+    type UseCase<'a, Tree: TreeRead, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
+    const KIND_COUNT: Count = Count(3_usize);
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -607,20 +600,19 @@ impl<Words: ryo_language::Dictionaries<Instruments = Off>> WalkProviderServicePo
 
 impl<
     Words: ryo_language::Dictionaries<Instruments = Off>,
+    Tree: TreeRead,
     V: ryo_language::ParsedVisitServicePort<BetaWalk<Words>>,
-> WalkUseCase
-    for WalkUseCaseImpl<(
-        &BetaWalk<Words>,
-        &mut FileTreeWriter<'_, Off>,
-        &mut (),
-        &mut V,
-    )>
+> WalkUseCase for WalkUseCaseImpl<(&BetaWalk<Words>, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (_, tree, (), visit) = &mut self.0;
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
-        tree.enter_node(KindBits::from(KIND_ROOT), NO_FIELD, Offset::from(0_u32));
+        tree.enter_node(
+            KindBits::from(KIND_ROOT),
+            FieldCode::NO_FIELD,
+            Offset::from(0_u32),
+        );
         let mut idx = 0_usize;
         while idx < raw.len() {
             while raw.get(idx).is_some_and(u8::is_ascii_whitespace) {
@@ -642,7 +634,7 @@ impl<
             }
         }
         tree.leave_node(end);
-        let finished = ryo_tree::finished(tree);
+        let finished = tree.finished().as_ref();
         let mut state = BetaFileState {
             tree: finished,
             file: request.file,
@@ -817,7 +809,14 @@ pub(crate) fn root_path(path: &std::path::Path) -> RootPath {
 /// Registers `DemoWalk` into a fresh [`LanguageRegistrations`] bundle.
 pub(crate) fn demo_registrations<K>(
     walk: DemoWalk<K>,
-) -> Result<LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>>, String>
+) -> Result<
+    LanguageRegistrations<
+        K,
+        impl ryo_language::Dictionaries<Instruments = K>,
+        impl ryo_tree::trees::interface::TreesServicePort,
+    >,
+    String,
+>
 where
     K: Instruments,
 {
@@ -937,7 +936,14 @@ impl ProjectEngine for ModuleIdProjectEngine {
 /// Registers `DemoWalk` paired with [`ObservingProjectEngine`] for cross-file & B1 tests.
 pub(crate) fn observing_demo_registrations<K>(
     kit: K,
-) -> Result<LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>>, String>
+) -> Result<
+    LanguageRegistrations<
+        K,
+        impl ryo_language::Dictionaries<Instruments = K>,
+        impl ryo_tree::trees::interface::TreesServicePort,
+    >,
+    String,
+>
 where
     K: Instruments,
 {
@@ -968,7 +974,14 @@ where
 /// Registers `DemoWalk` paired with [`ModuleIdProjectEngine`] for `FileSlice` per-file proof tests.
 pub(crate) fn module_id_demo_registrations<K>(
     kit: K,
-) -> Result<LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>>, String>
+) -> Result<
+    LanguageRegistrations<
+        K,
+        impl ryo_language::Dictionaries<Instruments = K>,
+        impl ryo_tree::trees::interface::TreesServicePort,
+    >,
+    String,
+>
 where
     K: Instruments,
 {
@@ -998,8 +1011,14 @@ where
 
 /// Registers both `demo` (ordinal 0) and `beta` (ordinal 1) into one [`LanguageRegistrations`]
 /// bundle.
-pub(crate) fn multi_language_registrations()
--> Result<LanguageRegistrations<Off, impl ryo_language::Dictionaries<Instruments = Off>>, String> {
+pub(crate) fn multi_language_registrations() -> Result<
+    LanguageRegistrations<
+        Off,
+        impl ryo_language::Dictionaries<Instruments = Off>,
+        impl ryo_tree::trees::interface::TreesServicePort,
+    >,
+    String,
+> {
     let mut bundle = LanguageRegistrations::instrumented(Off);
     let demo_ord = bundle
         .register_walk(
