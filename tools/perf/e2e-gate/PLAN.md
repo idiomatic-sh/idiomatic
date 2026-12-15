@@ -27,6 +27,8 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Local adapter imports.** The shared rule and three consumer locks follow [#988](https://github.com/idiomatic-sh/idiomatic/pull/988). TM 0.1.7 validated the rule and its consuming specs in Ryo, Tastemaker and Asymptote. Both original providers passed the isolated rule, and both external-client controls failed as expected. The [#981 workaround](https://github.com/idiomatic-sh/idiomatic/pull/981) remains in Ryo. Do not subtract those four findings again. Asymptote and Tastemaker kept the same 39 and 45 findings respectively. Only the version text of the existing outdated-spec notices changed. The full Ryo scan and remote results are pending.
+
 ### Check CSS references, application contracts and grammar tables · 2026-12-15
 
 | Evidence | Result |

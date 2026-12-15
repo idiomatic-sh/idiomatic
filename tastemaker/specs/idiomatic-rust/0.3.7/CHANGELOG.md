@@ -1,3 +1,7 @@
+# idiomatic-rust 0.3.7
+
+Resolve local Rust module imports before classifying calls to a client library. Keep external aliases and ambiguous imports visible.
+
 ## 0.3.6
 
 Bind reusable scratch and worker state at construction. Keep per-call inputs and outputs on operations.

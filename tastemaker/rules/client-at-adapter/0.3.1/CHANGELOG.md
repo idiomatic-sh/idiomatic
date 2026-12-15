@@ -1,3 +1,9 @@
+# client-at-adapter 0.3.1
+
+A Rust module imported from the current crate can share a name with a configured client. The rule checks the source files resolved for both the import and the reference. Both must belong to the same source root and the reference must resolve within the imported module. Conditional imports, nested modules, shadowing imports and absolute paths cannot establish local ownership.
+
+External clients remain visible at the import site, including bare crate aliases, absolute imports and `extern crate` declarations. The existing adapter and composition placements are unchanged.
+
 # client-at-adapter 0.3.0
 
 The command line's `languages` edge, the file the cli spec's `languages` template places (`src/languages.rs`), may name a client library: it is the one edge that links the language providers and hands them to the analysis factory, as a composition does (cli 0.12.1, whose `factory-calls` leaves it out for the same reason). 0.2.0 admitted only the templates named `composition`, `*-composition` and `workflow`, so a product that lists its engine as a client library (tastemaker lists `ryo::*`) was reported at the `ryo::linter::Languages` its own command line links. Scenario `command-line-links-languages`: `src/languages.rs` passes, and `src/output.rs`, which the cli spec places as no edge, is reported. Everything else is as in 0.2.0, which no lock reads any more and is deleted (ryo and tastemaker lock this version).

@@ -1,3 +1,7 @@
+## 0.3.22
+
+Resolve local Rust module imports before classifying calls to a client library. Keep external aliases and ambiguous imports visible.
+
 ## 0.3.21
 
 Bind reusable scratch and worker state at construction. Keep per-call inputs and outputs on operations.
