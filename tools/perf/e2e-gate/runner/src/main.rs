@@ -759,7 +759,14 @@ fn walk_matching_files(
 fn build_registrations<K: Instruments>(
     py_target: &str,
     kit: K,
-) -> Result<LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>>, String> {
+) -> Result<
+    LanguageRegistrations<
+        K,
+        impl ryo_language::Dictionaries<Instruments = K>,
+        impl ryo_language::FileTrees,
+    >,
+    String,
+> {
     let mut regs = LanguageRegistrations::instrumented(kit);
     let tv = match py_target {
         "3.7" => PythonTargetVersion::Py37,
@@ -1936,6 +1943,25 @@ mod tests {
                 .as_ref(),
             tricky
         );
+    }
+
+    #[test]
+    fn every_supported_target_builds_tree_backed_registrations() {
+        for target in [
+            "3.7",
+            "3.8",
+            "3.9",
+            "3.10",
+            "python-target=3.10",
+            "3.11",
+            "3.12",
+            "3.13",
+            "latest",
+        ] {
+            let _registrations = super::build_registrations(target, Completed::default())
+                .unwrap_or_else(|error| panic!("{target} registration failed: {error}"));
+        }
+        assert!(super::build_registrations("unknown", Completed::default()).is_err());
     }
 
     #[derive(Clone, Default)]
