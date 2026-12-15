@@ -111,7 +111,7 @@ impl<I: Instruments, D: crate::Dictionaries> Fillers for CountingWalk<I, D> {
         rows: &mut impl Rows<SyntaxErrorRow>,
     ) -> Fill {
         self.diagnostics
-            .write_diagnostics(file.tree, file.file, words, rows);
+            .syntax_error_rows(file.tree, file.file, words, rows);
         Fill::Written(match demand {
             Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
             Demand::Key { .. } => FillExtent::Whole,

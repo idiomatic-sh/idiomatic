@@ -16,4 +16,12 @@ pub trait DiagnosticRows {
         words: &mut Dictionary,
         rows: &mut impl Rows<SyntaxErrorRow>,
     );
+    /// Project syntax errors when the enclosing connection already accounts for its batch.
+    fn syntax_error_rows(
+        &self,
+        tree: &FileTree<impl instrumentation::Instruments>,
+        file: FileId,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<SyntaxErrorRow>,
+    );
 }

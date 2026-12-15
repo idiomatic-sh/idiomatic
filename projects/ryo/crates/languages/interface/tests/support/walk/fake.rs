@@ -259,7 +259,7 @@ impl<D: Dictionaries> Fillers for FixtureWalk<D> {
             ryo_language::KeyedFillDispatch::filled_keyed(&FixtureTokenLink::<_,D> { words:std::marker::PhantomData, instruments: &self.kit }, file, words, demand, rows)
         }
         fn syntax_error(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<SyntaxErrorRow>) -> Fill {
-            self.diagnostics.write_diagnostics(file.tree, file.file, words, rows);
+            self.diagnostics.syntax_error_rows(file.tree, file.file, words, rows);
             Fill::Written(match demand { Demand::Columns(_) | Demand::Exists => FillExtent::Asked, Demand::Key { .. } => FillExtent::Whole })
         }
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
