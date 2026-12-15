@@ -6413,7 +6413,11 @@ The official test suite of the language and where it is published.
 
 The release or commit of the suite that is pinned here.
 '''
+# Removing both declared child modules leaves two unresolved source dependencies.
+# Both rules that read those dependencies must report them alongside the missing contract and test.
 then.findings = [
+  { rule = 'idiomatic.arch/client-at-adapter#unknown', path = 'demo/src/inbound/use_cases/project.rs' },
+  { rule = 'idiomatic.arch/client-at-adapter#unknown', path = 'demo/src/inbound/use_cases/project.rs' },
   { rule = 'idiomatic.arch/no-runtime-fixtures#unknown', path = 'demo/src/inbound/use_cases/project.rs' },
   { rule = 'idiomatic.arch/no-runtime-fixtures#unknown', path = 'demo/src/inbound/use_cases/project.rs' },
   { rule = 'idiomatic.ryo/contract/contract#count', path = 'demo/src/inbound/use_cases/project' },
