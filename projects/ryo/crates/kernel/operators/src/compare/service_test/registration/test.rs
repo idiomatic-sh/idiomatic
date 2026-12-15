@@ -1,7 +1,6 @@
 //! Shared registration proof for scalar function contracts.
 use crate::compare::collections::functions::interface::{FunctionKind, PredicateMode};
 use crate::compare::interface::CompareServicePort as _;
-use crate::compare::service;
 use crate::compare::types::FunctionItems;
 use crate::compare::types::{Function, PredicateOutcome};
 use crate::operator_catalog::errors::OperatorFault;
@@ -63,13 +62,13 @@ pub(crate) fn check_scalar_registration(name: Function, case: &ScalarCase<'_>, m
             let bound = binder.bind(name, (*right).into()).expect("predicate binds");
             for &subject in *accepted {
                 assert_eq!(
-                    service::holds(&bound, subject.into()),
+                    binder.holds(&bound, subject.into()),
                     PredicateOutcome::Holds
                 );
             }
             for &subject in *rejected {
                 assert_eq!(
-                    service::holds(&bound, subject.into()),
+                    binder.holds(&bound, subject.into()),
                     PredicateOutcome::Fails
                 );
             }
@@ -99,7 +98,7 @@ pub(crate) fn check_scalar_registration(name: Function, case: &ScalarCase<'_>, m
                 ("main.py", PredicateOutcome::Holds),
                 ("main.c", PredicateOutcome::Fails),
             ] {
-                assert_eq!(service::holds(&list, text.as_bytes().into()), expected);
+                assert_eq!(binder.holds(&list, text.as_bytes().into()), expected);
             }
             let observed = kit.snapshot().expect("balanced list binding");
             let calls = &observed.threads[&std::thread::current().id()].points;
@@ -117,11 +116,11 @@ fn binding_reports_the_compiler_call_to_the_root_recorder() {
         .bind(Function::Matches, b"^go$".as_slice().into())
         .expect("valid regex");
     assert_eq!(
-        service::holds(&compiled, b"go".as_slice().into()),
+        service.holds(&compiled, b"go".as_slice().into()),
         PredicateOutcome::Holds
     );
     assert_eq!(
-        service::holds(&compiled, b"gone".as_slice().into()),
+        service.holds(&compiled, b"gone".as_slice().into()),
         PredicateOutcome::Fails
     );
     let snapshot = kit.snapshot().expect("all binding scopes close");

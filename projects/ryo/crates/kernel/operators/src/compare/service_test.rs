@@ -63,7 +63,7 @@ fn text_maker_refused_as_a_test() {
         .bind_globs(&["a{b,c}*".to_owned().into(), "**/?.txt".to_owned().into()])
         .expect("compile glob alternatives");
     for (input, expected) in [("ac/next", Holds), ("é.txt", Holds), ("none", Fails)] {
-        assert_eq!(service::holds(&globs, input.as_bytes().into()), expected);
+        assert_eq!(compare.holds(&globs, input.as_bytes().into()), expected);
     }
 }
 #[test]
@@ -84,7 +84,7 @@ fn comparison_laws() {
         let bound = service
             .bind(function, right.as_bytes().into())
             .expect("bound comparison");
-        assert_eq!(service::holds(&bound, left.as_bytes().into()), expected);
+        assert_eq!(service.holds(&bound, left.as_bytes().into()), expected);
     }
 }
 
@@ -98,12 +98,12 @@ fn affixes_distinguish_invalid_utf8_bytes_and_match_only_at_the_requested_end() 
         let bound = service
             .bind(function, b"\xffx".as_slice().into())
             .expect("raw byte pattern");
-        assert_eq!(service::holds(&bound, matching.as_slice().into()), Holds);
+        assert_eq!(service.holds(&bound, matching.as_slice().into()), Holds);
         assert_eq!(
-            service::holds(&bound, different_byte.as_slice().into()),
+            service.holds(&bound, different_byte.as_slice().into()),
             Fails
         );
-        assert_eq!(service::holds(&bound, wrong_end.as_slice().into()), Fails);
+        assert_eq!(service.holds(&bound, wrong_end.as_slice().into()), Fails);
     }
 }
 
@@ -115,7 +115,7 @@ fn successor_does_not_wrap_from_maximum_to_a_valid_minimum_operand() {
         .bind(Function::IntegerSuccessor, minimum.as_bytes().into())
         .expect("representable right operand");
     assert_eq!(
-        service::holds(&bound, i128::MAX.to_string().as_bytes().into()),
+        service.holds(&bound, i128::MAX.to_string().as_bytes().into()),
         Fails
     );
 }
@@ -130,7 +130,7 @@ fn integer_successor_case_table() {
         let bound = service
             .bind(Function::IntegerSuccessor, successor.as_bytes().into())
             .expect("bound right integer");
-        let result = service::holds(&bound, left.to_string().as_bytes().into());
+        let result = service.holds(&bound, left.to_string().as_bytes().into());
         assert_eq!(result, if left == i128::MAX { Fails } else { Holds });
     }
 }
@@ -152,12 +152,12 @@ fn domain_patterns_service_test_succeeds() {
         ),
         ("code_prefix_is_not_a_code", "noqa: E7220", Fails),
     ] {
-        assert_eq!(service::holds(&pattern, text.as_bytes().into()), expected);
+        assert_eq!(compare.holds(&pattern, text.as_bytes().into()), expected);
         crate::cases::check(
             "crates/ryo/crates/operators/src/domain/patterns/service_test.rs",
             label,
             &expected,
-            &service::holds(&pattern, text.as_bytes().into()),
+            &compare.holds(&pattern, text.as_bytes().into()),
         );
     }
 }
@@ -641,7 +641,7 @@ fn glob_list_enters_the_selected_member_once_and_scalar_binders_reject_lists() {
         1
     );
     for (text, expected) in [("lib.rs", Holds), ("lib.py", Holds), ("lib.c", Fails)] {
-        assert_eq!(service::holds(&bound, text.as_bytes().into()), expected);
+        assert_eq!(compare.holds(&bound, text.as_bytes().into()), expected);
     }
 
     let functions = crate::compare::factory::new(FunctionItems, Off);
