@@ -191,3 +191,38 @@ fn a_file_whose_words_cannot_move_is_read_again_and_keeps_its_findings() {
     let warm = run();
     assert_eq!(warm, cold, "an edit elsewhere leaves them");
 }
+
+/// Looking up the children of a root found in another file needs the project's materialized edges.
+#[test]
+fn an_interface_selected_by_a_sibling_service_keeps_its_trait() {
+    let _beside = crate::beside();
+    let root = tempfile::tempdir().expect("a directory");
+    write(
+        root.path(),
+        &[
+            ("src/service.rs", "struct Reader;".to_owned()),
+            ("src/interface.rs", "trait Read {}".to_owned()),
+            ("other/interface.rs", "trait Unrelated {}".to_owned()),
+        ],
+    );
+    let query = r#"
+let sources = select id, file from "syntax-tree" where kind = "source-file";
+let services = select * from sources where ends_with(file, "service.rs");
+let required = replace(from=services, text="file", pattern="service[.]rs$", replacement="interface.rs", output="contract");
+let interfaces = replace(from=sources, text="file", pattern="^", replacement="", output="path");
+let roots = select r.id as id, r.file as file from required as l join interfaces as r on l.contract = r.path;
+let direct = select l.file as file, r.child as id from roots as l join "syntax-child" as r on l.id = r.parent;
+let traits = select l.file as file, r.span as span from direct as l join "syntax-tree" as r on l.id = r.id where r.kind = "trait";
+emit traits subject file key(span);
+"#;
+    let rule = crate::tools::rule_from_query("traits", query, &["**/*.rs".to_owned()]);
+    let (rows, report) = crate::base::lint_report(
+        root.path(),
+        vec![rule],
+        Arc::new(ryo_execution_runtime::outbound::facts::factory::memory()),
+        Arc::new(ryo_core::outbound::lint_store::factory::memory()),
+    )
+    .expect("the rule runs");
+    assert!(report.unknowns.is_empty(), "{:?}", report.unknowns);
+    assert_eq!(rows, [["traits", "src/interface.rs", "0..13", "1", "1"]]);
+}

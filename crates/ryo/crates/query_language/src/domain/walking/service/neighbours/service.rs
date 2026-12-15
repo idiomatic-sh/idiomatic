@@ -15,6 +15,7 @@ use ryo_values::domain::plan_parts::types::Direction as AxisDirection;
 use ryo_values::domain::plan_parts::types::Input;
 use ryo_values::domain::plan_parts::types::JoinColumn;
 use ryo_values::domain::plan_parts::types::Side;
+use ryo_values::domain::plan_parts::types::StepScope;
 use ryo_values::domain::plans::types::Operation;
 use ryo_values::domain::plans::types::PlanStep;
 
@@ -103,7 +104,13 @@ fn fuse_neighbour(steps: &[PlanStep], place: StepIndex) -> Option<Operation> {
     else {
         return None;
     };
-    if middle.scope != steps.get(place.0)?.scope || !no_filter.is_empty() || !no_view.is_empty() {
+    // Unlike a filtered syntax-tree select, the edge join can start from a cross-file result.
+    // A projected walk needs the open file's tree. Project inputs have already become tables.
+    if middle.scope != StepScope::PerFile
+        || steps.get(place.0)?.scope != StepScope::PerFile
+        || !no_filter.is_empty()
+        || !no_view.is_empty()
+    {
         return None;
     }
     let ([start], [by]) = (from_on.as_slice(), by.as_slice()) else {

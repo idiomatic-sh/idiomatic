@@ -58,6 +58,15 @@ const CAPTURED_THEN_FILTERED_ON_THE_CAPTURE: &str = "let c = capture(from=\"func
 const COLUMNS_ASKED_ACROSS_FILES: &str = "let a = select name, file from \"function\"; let b = select name, file from \"function\"; let j = select l.\"file\" as \"file\" from a as l join b as r on l.\"name\" = r.\"name\"; emit j subject file key(file);";
 const COLUMNS_OF_A_TREE_ASKED_ACROSS_FILES: &str = "let a = select name, id from \"function\"; let m = select l.\"id\" as \"id\", r.\"child\" as \"child\" from a as l join \"syntax-child\" as r on l.\"name\" = r.\"parent\"; emit m subject id key(child);";
 
+/// After the name join, the input is a project table. A native walk requires a single file's tree.
+const PROJECT_TREE_LOOKUP: &str = r#"
+let functions = select name, id, file from "function";
+let matches = select r.id as id, r.file as file from functions as l join functions as r on l.name = r.name;
+let edges = select l.file as file, r.child as id from matches as l join "syntax-child" as r on l.id = r.parent;
+let items = select l.file as file, l.id as id from edges as l join "syntax-tree" as r on l.id = r.id where r.kind = "param-list";
+emit items subject file key(id);
+"#;
+
 /// The rows of this part's cases.
 fn subject(scenario: Input) -> Result<Value, Failure> {
     match scenario {
@@ -70,6 +79,14 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
 }
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("tree_lookups_after_a_cross_file_join_keep_both_joins"),
+        word: Word::Succeeds,
+        input: || Scenario::Text(PROJECT_TREE_LOOKUP),
+        expect: Expect::Value(Answer::Lowered(
+            "select join* join project join join* project*",
+        )),
+    },
     Case {
         name: CaseName("a_filter_and_a_projection_are_two_steps"),
         word: Word::Succeeds,
