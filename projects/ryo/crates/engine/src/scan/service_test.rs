@@ -471,7 +471,11 @@ fn check_worker_recovery<'s, S>(
     let aborted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         service.scan(claimed, scratch, findings, sink)
     }));
-    let _payload = aborted.expect_err("the language reader aborted");
+    let payload = aborted.expect_err("the language reader aborted");
+    assert!(matches!(
+        payload.downcast_ref::<TestReader>(),
+        Some(TestReader::Abort)
+    ));
     assert!(
         scratch
             .opened_languages()

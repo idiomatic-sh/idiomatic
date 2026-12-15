@@ -419,7 +419,7 @@ fn emit_requested_notes<S, P, O, F, I>(
 }
 
 /// Constructed sub-service owning per-file screening, evaluation, and rule dispatch.
-pub(crate) struct EvaluationService<Pass, Nodes, L, I, D, Tab, Lookup> {
+pub(crate) struct EvaluationService<Pass, Nodes, I, D, Tab, Lookup> {
     /// Resolve and propagate file relations.
     upfront: UpfrontWords<D, Tab, Lookup>,
     /// Two-pass per-file screening collaborator.
@@ -428,19 +428,16 @@ pub(crate) struct EvaluationService<Pass, Nodes, L, I, D, Tab, Lookup> {
     dispatch: RuleDispatchService<Nodes, I>,
     /// Measuring adapter.
     instruments: I,
-    /// Marker tying this evaluation service to its scan environment's `Locate` type.
-    _locate: core::marker::PhantomData<fn() -> L>,
 }
 
 impl<
     Pass,
     Nodes,
-    L,
     I,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     Tab: ryo_table::table::interface::TableServicePort,
     Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-> core::fmt::Debug for EvaluationService<Pass, Nodes, L, I, D, Tab, Lookup>
+> core::fmt::Debug for EvaluationService<Pass, Nodes, I, D, Tab, Lookup>
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(EvaluationService))
@@ -451,18 +448,16 @@ impl<
 impl<
     Pass,
     Nodes,
-    L,
     I,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     Tab: ryo_table::table::interface::TableServicePort,
     Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-> EvaluationService<Pass, Nodes, L, I, D, Tab, Lookup>
+> EvaluationService<Pass, Nodes, I, D, Tab, Lookup>
 where
-    L: Locate,
     I: Instruments,
 {
     /// Reads all surviving language-declared named tables for every active group matching `file.language`.
-    fn read_group_named_tables<S, H, P, O, F>(
+    fn read_group_named_tables<S, L, H, P, O, F>(
         &self,
         file: &ScanFile<'_, P, O>,
         demand: &FileDemand,
@@ -472,6 +467,7 @@ where
         core: &mut ScanScratchCore<'_, S, L, H>,
     ) -> BTreeMap<GroupKey, NamedReadResult<S::Table>>
     where
+        L: Locate,
         S: Tables,
         O: FileProject,
         F: FactAccess,
@@ -556,7 +552,7 @@ where
     }
 
     /// Copies read named tables, errors, and partials from `first_key` into peer groups sharing the same language.
-    fn copy_named_results_to_peers<S, H>(
+    fn copy_named_results_to_peers<S, L, H>(
         &self,
         first_key: GroupKey,
         peer_keys: &[GroupKey],
@@ -564,6 +560,7 @@ where
         core: &mut ScanScratchCore<'_, S, L, H>,
         group_named: &mut BTreeMap<GroupKey, NamedReadResult<S::Table>>,
     ) where
+        L: Locate,
         S: Tables,
     {
         let src_absent = core
@@ -642,12 +639,13 @@ where
 
     /// Releases all per-file tables, resets word translation caches and operator buffers, and
     /// accumulates remaining step/node counters. Returns any hard lazy fill failures per group.
-    fn reset_group_file_state<S, H>(
+    fn reset_group_file_state<S, L, H>(
         &self,
         core: &mut ScanScratchCore<'_, S, L, H>,
         counters: &mut ScanCounters,
     ) -> FxHashMap<GroupKey, Vec<Relation>>
     where
+        L: Locate,
         S: Tables,
     {
         let mut failed_by_group: FxHashMap<GroupKey, Vec<Relation>> = FxHashMap::default();
@@ -715,7 +713,6 @@ where
             upfront: UpfrontWords::new(dictionaries, table, lookup),
             dispatch,
             instruments,
-            _locate: core::marker::PhantomData,
         }
     }
 
@@ -874,7 +871,7 @@ where
     }
 
     /// Evaluates one file body inside a language lend (`Some`) or on the no-lend host path (`None`).
-    pub(crate) fn evaluate_file_body<S, H, P, O, F>(
+    pub(crate) fn evaluate_file_body<S, L, H, P, O, F>(
         &self,
         file: &ScanFile<'_, P, O>,
         demand: &FileDemand,
@@ -884,6 +881,7 @@ where
         sink: &mut impl CrossFileSink<S, I>,
     ) -> ScanResult
     where
+        L: Locate,
         S: Tables,
         P: ProjectTables<I>,
         O: FileProject,
@@ -932,7 +930,7 @@ where
     }
 
     /// Runs the post-screening evaluation phase over all enabled bindings of the open file.
-    fn run_evaluation_phase<S, H, P, O, F>(
+    fn run_evaluation_phase<S, L, H, P, O, F>(
         &self,
         view: &EvalFileView<'_, P, O>,
         lent: &mut Option<LentFile<'_, F>>,
@@ -942,6 +940,7 @@ where
         counters: &mut ScanCounters,
     ) -> Result<(), ScanError>
     where
+        L: Locate,
         S: Tables,
         P: ProjectTables<I>,
         O: FileProject,
@@ -1036,7 +1035,7 @@ where
 
     /// Evaluates every enabled rule for the open file, returning staged carry batches, frontiers,
     /// and the set of screen-certified rule ordinals.
-    fn dispatch_enabled_rules<S, H, P, O, F>(
+    fn dispatch_enabled_rules<S, L, H, P, O, F>(
         &self,
         loop_ctx: &RuleLoopContext<'_, S, P, O>,
         lent: &mut Option<LentFile<'_, F>>,
@@ -1045,6 +1044,7 @@ where
         counters: &mut ScanCounters,
     ) -> DispatchedRules<S>
     where
+        L: Locate,
         S: Tables,
         Nodes: NodeFactoryServicePort<S, I>,
         F: FactAccess,

@@ -1,3 +1,7 @@
+## 0.5.65
+
+Bind typed settings once via the worker relation role. Reject parallel configuration arguments.
+
 ## 0.5.64
 
 Allow distinct local outbound adapter factories for additional worker roles. Require exactly one syntax parser. Group distinct implementations of one non-syntax port in a single tuple slot. Reject adapter selection inside the reader builder.

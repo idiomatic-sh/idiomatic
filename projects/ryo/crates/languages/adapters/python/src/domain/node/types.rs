@@ -70,7 +70,7 @@ pub(crate) struct Numbered<'f> {
 }
 
 /// A child of a node and the field it fills, as the typed node says it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ChildField<'t> {
     /// The child.
     pub(crate) child: AnyNodeRef<'t>,

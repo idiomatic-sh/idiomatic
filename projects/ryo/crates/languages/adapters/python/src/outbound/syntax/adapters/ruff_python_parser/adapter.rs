@@ -7,7 +7,7 @@ use crate::domain::model_view::types::Built;
 use crate::domain::model_view::types::{ParsedModule, PythonScratch};
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::{WalkedAst, WalkedTree};
-use crate::domain::node_fields::interface::NodeFields;
+use crate::domain::node_fields::interface::NodeFieldsServicePort;
 use crate::domain::string_annotations::interface::StringAnnotationsServicePort;
 use crate::domain::string_annotations::types::FormSource;
 use crate::settings::Settings;
@@ -99,7 +99,7 @@ impl<I: Instruments, N, G, H: StringAnnotationsServicePort>
 impl<I, N, G, H> SyntaxOutboundPort<I> for SyntaxRuffPythonParserAdapter<I, N, G, H>
 where
     I: Instruments,
-    N: NodeFields + Send + Sync + 'static,
+    N: NodeFieldsServicePort + Send + Sync + 'static,
     G: NodeServicePort + Send + Sync + 'static,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
 {
@@ -166,7 +166,7 @@ impl<Tree, I: Instruments, N, G, H> Drop for SyntaxRuffPythonParserReader<'_, Tr
 impl<
     Tree: ryo_language::TreeRead,
     I: Instruments,
-    N: NodeFields,
+    N: NodeFieldsServicePort,
     G: NodeServicePort,
     H: StringAnnotationsServicePort,
 > SyntaxReadServicePort for SyntaxRuffPythonParserReader<'_, Tree, I, N, G, H>
@@ -203,7 +203,7 @@ impl<
 impl<I, N, G, H> ParsedModuleServicePort<I> for SyntaxRuffPythonParserAdapter<I, N, G, H>
 where
     I: Instruments,
-    N: NodeFields + Send + Sync + 'static,
+    N: NodeFieldsServicePort + Send + Sync + 'static,
     G: NodeServicePort + Send + Sync + 'static,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
 {

@@ -157,7 +157,7 @@ struct StringBuffers<'p> {
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node_fields::interface::NodeFields,
+    N: crate::domain::node_fields::interface::NodeFieldsServicePort,
     G: NodeServicePort,
 > super::super::types::RuffPasses<I, N, G>
 {

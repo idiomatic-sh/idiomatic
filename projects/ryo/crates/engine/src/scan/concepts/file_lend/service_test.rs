@@ -1,6 +1,7 @@
 //! Unit tests for `FileLendService::visit_with_reader` and `effective_notes`.
 
-use super::service::{FileLendService, effective_notes};
+use super::interface::FileLendServicePort;
+use super::service::effective_notes;
 use super::types::WorkerFile;
 use crate::scan::concepts::answers::types::RowKeeping;
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
@@ -8,11 +9,12 @@ use crate::scan::concepts::crossing_origins::types::{
     FileTablesRequest, ProjectFileRead, WitnessAvailability,
 };
 use crate::scan::concepts::file_relations::interface::HostTables;
-use crate::scan::concepts::file_visit::service::FileVisitService;
+use crate::scan::concepts::file_visit::interface::FileVisitServicePort;
+
 use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{BindingPlace, FileAnswers, RuleAnswer, RuleOutcome};
 use crate::scan::concepts::rule_eval::service::RuleEvalService;
-use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
+
 use crate::scan::errors::{FileRefusal, ScanError};
 use crate::scan::service_test::RecordingSink;
 use crate::scan::service_test::fake_store::Store;
@@ -266,28 +268,7 @@ fn make_scan_file<'a>(
     }
 }
 
-type TestLendService<Prefix, D, L, A, T, Y> = FileLendService<
-    T,
-    RuleEvalService<StubRunner<Prefix>, OperatorCatalogService<Off>, Off, D, A, Y>,
-    SymbolTableService,
-    L,
-    Off,
-    D,
-    A,
-    Y,
->;
-
-fn make_test_lend_svc<L>() -> TestLendService<
-    impl PrefixServicePort,
-    impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    L,
-    impl ryo_table::table::interface::TableServicePort,
-    impl ScreeningPassServicePort<Off>,
-    impl ryo_tree::tree_lookup::interface::TreeLookupServicePort,
->
-where
-    L: ryo_tree::locate::interface::LocateServicePort,
-{
+fn make_test_lend_svc() -> impl FileLendServicePort<TestStore, Off> {
     let trees = crate::scan::service_test::fake_store::trees(Off);
     let pass = crate::factory::new(ScreeningPassInputs {
         screen: StubScreen,
@@ -298,7 +279,7 @@ where
         instruments: Off,
     })
     .screening_pass();
-    FileLendService::new(
+    super::factory::new(
         pass,
         RuleEvalService::new(
             StubRunner(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
@@ -316,20 +297,11 @@ where
     )
 }
 
-type TestVisitService<D, L, A> =
-    FileVisitService<Store, StubBind, StubScreen, L, CatalogService, TermsService, D, A, Off>;
-
-fn make_test_visit_svc<L>(
-    locate: L,
-) -> TestVisitService<
-    impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    L,
-    impl ryo_table::table::interface::TableServicePort,
->
+fn make_test_visit_svc<L>(locate: L) -> impl FileVisitServicePort<Store, Locate = L>
 where
     L: ryo_tree::locate::interface::LocateServicePort,
 {
-    FileVisitService::new(
+    crate::scan::concepts::file_visit::factory::new(
         crate::scan::concepts::file_visit::types::FilePreparation {
             stores: Store::default(),
             bind: StubBind,
@@ -484,7 +456,11 @@ fn reader_unwind_clears_and_reuses_the_worker_symbol_arena() {
                     &mut TestReader::Abort,
                 )
             }));
-            let _payload = aborted.expect_err("reader unwinds during the visit");
+            let payload = aborted.expect_err("reader unwinds during the visit");
+            assert!(matches!(
+                payload.downcast_ref::<TestReader>(),
+                Some(TestReader::Abort)
+            ));
 
             let returned = &mut scratch
                 .core_mut()
@@ -526,7 +502,11 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
             let aborted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 read(TestReader::Abort, &mut findings)
             }));
-            let _payload = aborted.expect_err("reader unwinds during the visit");
+            let payload = aborted.expect_err("reader unwinds during the visit");
+            assert!(matches!(
+                payload.downcast_ref::<TestReader>(),
+                Some(TestReader::Abort)
+            ));
             read(TestReader::Deliver(1), &mut findings)
                 .expect("the same worker can deliver the next file after an aborted visit");
             assert_eq!(findings.rules.len(), 1);
@@ -570,14 +550,7 @@ fn walk_error_after_delivery_preserves_prior_findings_and_allows_worker_reuse() 
 }
 
 fn visit_test_reader<R, L>(
-    lend_svc: &TestLendService<
-        impl PrefixServicePort,
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-        L,
-        impl ryo_table::table::interface::TableServicePort,
-        impl ScreeningPassServicePort<Off>,
-        impl ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-    >,
+    lend_svc: &impl FileLendServicePort<TestStore, Off>,
     file: ScanFile<'_, StubProject, StubObserve>,
     scratch: &mut ScanScratch<'_, TestStore, L, EmptyHost, (), Off>,
     findings: &mut FileAnswers<TestStore>,
@@ -658,7 +631,7 @@ impl TypedReader for TestReader {
         consume: &mut impl NumberedConsumer,
     ) -> Result<(), WalkError> {
         let deliveries = match self {
-            Self::Abort => std::panic::resume_unwind(Box::new(())),
+            Self::Abort => std::panic::resume_unwind(Box::new(Self::Abort)),
             Self::Fail => return Err(WalkError::Unsupported),
             Self::FailAfterDelivery => 1_usize,
             Self::Deliver(count) => *count,
@@ -692,4 +665,85 @@ impl TypedReader for TestReader {
         }
         Ok(())
     }
+}
+
+#[test]
+fn selected_reader_controls_delivery_and_the_unclaimed_path_skips_it() {
+    let trees = crate::scan::service_test::fake_store::trees(Off);
+    let pass = crate::factory::new(ScreeningPassInputs {
+        screen: StubScreen,
+        symbols: SymbolTableService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        table: crate::scan::service_test::fake_store::table(Off),
+        lookup: trees.lookup().clone(),
+        instruments: Off,
+    })
+    .screening_pass();
+    let service = super::factory::new(
+        pass,
+        RuleEvalService::new(
+            StubRunner(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            ryo_symbols::factory::new(Off),
+            crate::scan::service_test::fake_store::table(Off),
+            trees.lookup().clone(),
+            Off,
+        ),
+        SymbolTableService,
+        ryo_symbols::factory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
+        trees.lookup().clone(),
+        Off,
+    );
+    check(&service);
+}
+
+fn check(service: &impl FileLendServicePort<TestStore, Off>) {
+    with_visit(
+        crate::scan::service_test::fake_store::trees(Off).locate(),
+        |file, scratch, _bindings| {
+            let demand = FileDemand::default();
+            let mut findings = FileAnswers::default();
+            let mut sink = RecordingSink::default();
+            assert_eq!(
+                service
+                    .visit_with_reader(
+                        WorkerFile {
+                            file,
+                            demand: &demand,
+                            scratch,
+                            findings: &mut findings,
+                            sink: &mut sink
+                        },
+                        &mut TestReader::Fail
+                    )
+                    .status,
+                Err(ScanError::Walk(WalkError::Unsupported))
+            );
+            assert_eq!(findings.rules.len(), 0);
+            assert_eq!(
+                service
+                    .evaluate_no_lend(&file, &demand, scratch, &mut findings, &mut sink)
+                    .status,
+                Ok(())
+            );
+            assert_eq!(findings.rules.len(), 1);
+            assert_eq!(
+                service
+                    .visit_with_reader(
+                        WorkerFile {
+                            file,
+                            demand: &demand,
+                            scratch,
+                            findings: &mut findings,
+                            sink: &mut sink
+                        },
+                        &mut TestReader::Deliver(1)
+                    )
+                    .status,
+                Ok(())
+            );
+            assert_eq!(findings.rules.len(), 2);
+        },
+    );
 }

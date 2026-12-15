@@ -3,10 +3,11 @@
 //! per-file `FileFactCache` slots so partial-column optimizations work without under-filling
 //! shared tables or caching key-narrowed rows.
 
+use super::interface::DemandServicePort;
 use crate::scan::concepts::answers::types::AnswerText;
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::concepts::file_visit::types::{
-    FileDemand, FrozenScan, GroupKey, InitialRefusal, PreparedGroup, ScanScratchCore, SelectionKey,
+    FileDemand, FrozenScan, GroupKey, InitialRefusal, PreparedGroup, SelectionKey,
 };
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::constants::{
@@ -22,10 +23,7 @@ use ryo_plan::{lower::types::BindingNumber, partition::types::RuleCut};
 use ryo_programs::TreeNeed;
 use ryo_programs::{BoundPrograms, InputSource};
 use ryo_relations::catalog::types::Relation;
-use ryo_table::{
-    table::{schema::ColumnNumber, types::Count},
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_table::table::{schema::ColumnNumber, types::Count};
 use ryo_tree::tree_read::types::Presence;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, hash_map::Entry};
@@ -332,7 +330,7 @@ fn resolve_binding_for_demand<'s, H>(
 
 /// Computes the per-file [`FileDemand`] for one selection of enabled bindings against `shared`.
 #[must_use = "Inspect FileDemand to determine whether to lend the file and what relations to request."]
-pub(crate) fn compute_file_demand<H>(
+fn compute_file_demand<H>(
     shared: &FrozenScan<'_, H>,
     host_refusals: &BTreeMap<HostSource, FileRefusal>,
     language: FileLanguage,
@@ -384,33 +382,33 @@ pub(crate) fn compute_file_demand<H>(
 }
 
 /// Resolves and interns one worker's per-file selection demand.
-pub(crate) struct FileDemandService<I> {
+pub(super) struct DemandService<I> {
     /// Measuring adapter selected by the scan service.
     instruments: I,
 }
 
-impl<I> FileDemandService<I>
+impl<I> DemandService<I>
 where
     I: instrumentation::Instruments,
 {
     /// Bind the recorder when the scan service is constructed.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
 
-    /// Resolves per-file demand, interning by `(language, selection)` and borrowing directly without
-    /// cloning on cache hit.
-    #[must_use = "Use the borrowed FileDemand to drive the file visit."]
-    pub(crate) fn resolve_file_demand<'a, S, L, H>(
+impl<I> DemandServicePort for DemandService<I>
+where
+    I: instrumentation::Instruments,
+{
+    fn resolve_file_demand<'a, H>(
         &self,
         common_demands: &'a mut FxHashMap<SelectionKey, FileDemand>,
-        core: &ScanScratchCore<'_, S, L, H>,
+        shared: &FrozenScan<'_, H>,
+        host_refusals: &BTreeMap<HostSource, FileRefusal>,
         language: FileLanguage,
         rules: EnabledRules<'_>,
-    ) -> &'a FileDemand
-    where
-        S: Tables,
-    {
+    ) -> &'a FileDemand {
         let point = ScanPoint::ScanDemand.into();
         let start = self.instruments.enter(point);
 
@@ -422,12 +420,7 @@ where
         let (demand, outcome) = match common_demands.entry(key) {
             Entry::Occupied(entry) => (entry.into_mut(), ScanOutcome::Reused),
             Entry::Vacant(entry) => (
-                entry.insert(compute_file_demand(
-                    core.shared,
-                    &core.host_refusals,
-                    language,
-                    rules,
-                )),
+                entry.insert(compute_file_demand(shared, host_refusals, language, rules)),
                 ScanOutcome::Computed,
             ),
         };

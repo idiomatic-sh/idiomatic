@@ -1,15 +1,12 @@
-//! Construct the node fields component for one worker.
+//! Assemble the selected expression writer into the node projection.
 
-use ryo_language::Instruments;
-/// Compose field projections shared by the module and embedded annotation walkers.
-pub(crate) fn new<I>(
-    instruments: I,
-) -> impl crate::domain::node_fields::interface::NodeFields + Send + Sync
-where
-    I: Instruments,
-{
-    crate::domain::node_fields::service::NodeFieldsService::new(
-        instruments.clone(),
-        crate::domain::expression_fields::service::ExpressionFieldsService::new(instruments),
-    )
+/// Share one typed projection between module and embedded annotation walks.
+pub(crate) fn new(
+    instruments: impl ryo_language::Instruments,
+    expressions: impl crate::domain::expression_fields::interface::ExpressionFieldsServicePort
+    + Send
+    + Sync
+    + 'static,
+) -> impl super::interface::NodeFieldsServicePort + Send + Sync + 'static {
+    super::service::NodeFieldsService::new(instruments, expressions)
 }

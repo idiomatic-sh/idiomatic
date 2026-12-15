@@ -17,7 +17,8 @@ use crate::scan::concepts::fact_access::types::NoFactSource;
 use crate::scan::concepts::file_inputs::types::WordSlice;
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_relations::types::{CatalogSnapshot, LanguageWalkSnapshot};
-use crate::scan::concepts::file_visit::service::FileVisitService;
+use crate::scan::concepts::file_visit::interface::FileVisitServicePort as _;
+
 use crate::scan::concepts::file_visit::types::{
     FileDemand, FrozenScan, GroupKey, PreparedGroup, ScanScratch,
 };
@@ -506,7 +507,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     }];
     let paths = [SourcePath::from("project.manifest")];
     let hosts: [EmptyHost; 0] = [];
-    let visit = FileVisitService::new(
+    let visit = crate::scan::concepts::file_visit::factory::new(
         crate::scan::concepts::file_visit::types::FilePreparation {
             stores: Store::default(),
             bind: EmptyBind,
@@ -588,7 +589,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     };
     let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());
     eval_svc
-        .evaluate_file_body::<_, _, _, _, NoFactSource>(
+        .evaluate_file_body::<_, _, _, _, _, NoFactSource>(
             &file,
             &FileDemand::default(),
             None,
@@ -618,7 +619,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     file.project_tables = &fail_projects;
     file.project = ProjectNotes::Unwanted;
     let mut noop_sink = RecordingSink::default();
-    let err_res = eval_svc.evaluate_file_body::<_, _, _, _, NoFactSource>(
+    let err_res = eval_svc.evaluate_file_body::<_, _, _, _, _, NoFactSource>(
         &file,
         &FileDemand::default(),
         None,
@@ -689,7 +690,7 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
     };
-    let visit = FileVisitService::new(
+    let visit = crate::scan::concepts::file_visit::factory::new(
         crate::scan::concepts::file_visit::types::FilePreparation {
             stores: Store::default(),
             bind: EmptyBind,
@@ -1102,7 +1103,7 @@ fn open_two_load_scratch<'p>(
     (),
     Off,
 > {
-    let visit = FileVisitService::new(
+    let visit = crate::scan::concepts::file_visit::factory::new(
         crate::scan::concepts::file_visit::types::FilePreparation {
             stores: Store::default(),
             bind: EmptyBind,

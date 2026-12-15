@@ -1,10 +1,10 @@
 //! The `node_fields` service's cases: the fields the children of a node fill, as its typed node says them, in the order they are
 //! written.
 
-use super::interface::NodeFields as _;
-use super::service::NodeFieldsService;
+use super::interface::NodeFieldsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::labels::types::Field;
+use crate::domain::node::types::ChildField;
 use crate::domain::node::types::Placed;
 use ruff_python_ast::AnyNodeRef;
 
@@ -63,11 +63,9 @@ fn subject((source, target): Input) -> Result<Value, Failure> {
         Subject::Statement => AnyNodeRef::from(parsed.syntax().body.first().ok_or(())?),
     };
     let mut fields = Vec::new();
-    NodeFieldsService::new(
+    super::factory::new(
         crate::fixtures::contract::QuietKit,
-        crate::domain::expression_fields::service::ExpressionFieldsService::new(
-            crate::fixtures::contract::QuietKit,
-        ),
+        crate::domain::expression_fields::factory::new(crate::fixtures::contract::QuietKit),
     )
     .child_fields(
         Placed {
@@ -81,7 +79,44 @@ fn subject((source, target): Input) -> Result<Value, Failure> {
     Ok(Box::leak(names.join(" ").into_boxed_str()))
 }
 
+/// The fixture contains a single statement in the module body.
+fn statement(module: &ruff_python_ast::ModModule) -> Vec<ChildField<'_>> {
+    let [first] = module.body.as_slice() else {
+        panic!("expected exactly one statement")
+    };
+    vec![ChildField {
+        field: Field::Body,
+        child: AnyNodeRef::from(first),
+    }]
+}
+
+/// Both direct and tree traversal paths retain the module's actual child.
+fn check(service: &impl NodeFieldsServicePort) {
+    let parsed = ruff_python_parser::parse_module("pass").expect("one statement");
+    let module = parsed.syntax();
+    let expected = statement(module);
+    let mut body = Vec::new();
+    assert_ne!(body, expected);
+    service.module_body(module, &mut body);
+    assert_eq!(body, expected);
+    let placed = Placed {
+        node: AnyNodeRef::ModModule(module),
+        field: Field::Body,
+        parent: None,
+    };
+    let mut fields = Vec::new();
+    assert_ne!(fields, expected);
+    service.child_fields(placed, &mut fields);
+    assert_eq!(fields, expected);
+}
+
 #[test]
 fn succeeds() {
+    let expressions =
+        crate::domain::expression_fields::factory::new(crate::fixtures::contract::QuietKit);
+    check(&super::factory::new(
+        crate::fixtures::contract::QuietKit,
+        expressions,
+    ));
     run(CASES, Word::Succeeds, subject);
 }
