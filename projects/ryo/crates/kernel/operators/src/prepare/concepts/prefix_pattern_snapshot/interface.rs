@@ -7,7 +7,7 @@ use crate::prepare::concepts::snapshot::types::PreparedRestoreFault;
 use ryo_table::table::types::Count;
 
 /// Extract pattern registers, probes, and witness checks.
-pub(crate) trait PatternSnapshots {
+pub(crate) trait PrefixPatternSnapshotServicePort {
     /// Preserve all compiled anchor and traversal plans.
     fn snap_tree_pattern(&self, pat: &TreePattern) -> TreePatternSnapshot;
 

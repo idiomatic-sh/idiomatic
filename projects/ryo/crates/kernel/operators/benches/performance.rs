@@ -87,13 +87,14 @@ fn selection_replays(
 ) -> Result<(), ReplayError> {
     let select = ryo_replay::Capture::manifest(&kernels_dir.join("select"));
     suite.run_with::<kernels::SelectReplay, _>(&select, fixtures::bind_worker)?;
+    let with_snapshots = |kit| (fixtures::bind_worker(kit), ryo_operators::factory::new);
     suite.run_with::<prepare::SelectionPlanReplay<prepare::StopMetadata>, _>(
         &select,
-        fixtures::bind_worker,
+        with_snapshots,
     )?;
     suite.run_with::<prepare::SelectionPlanReplay<prepare::Partitions>, _>(
         &select,
-        fixtures::bind_worker,
+        with_snapshots,
     )?;
     let band = ryo_replay::Capture::manifest(&kernels_dir.join("band"));
     suite.run_with::<prepare::BindingReplay<prepare::Expressions>, _>(
@@ -291,12 +292,15 @@ use ryo_replay::{OperationId, ReplayError};
 /// Pair one syntax operation with its exact point and fixture.
 macro_rules! syntax_case {
     ($suite:ident; $replay:ident, $case:ident, $manifest:ident, $op:literal, $point:literal) => {
+        syntax_case!($suite; $replay, $case, $manifest, $op, $point, crate::fixtures::bind_worker);
+    };
+    ($suite:ident; $replay:ident, $case:ident, $manifest:ident, $op:literal, $point:literal, $bind:expr) => {
         struct $case;
         impl PrefixTarget for $case {
             const OPERATION: OperationId = OperationId::new($op);
             const POINT: &'static str = $point;
         }
-        $suite.run_with::<$replay<$case>, _>(&$manifest, crate::fixtures::bind_worker)?;
+        $suite.run_with::<$replay<$case>, _>(&$manifest, $bind)?;
     };
 }
 
@@ -395,33 +399,38 @@ fn edge_replays(
         "run.pattern-dispatch",
         "ryo_operators::run::concepts::prefix_pattern_walk::service::resolve_pattern_dispatch"
     );
+    let with_snapshots = |kit| (fixtures::bind_worker(kit), ryo_operators::factory::new);
     syntax_case!(suite;
         SnapshotReplay,
         SnapshotSteps,
         edge,
         "prepare.snapshot-steps",
-        "ryo_operators::prepare::concepts::step_snapshot::service::snapshot_nodes"
+        "ryo_operators::prepare::concepts::step_snapshot::service::snapshot_nodes",
+        with_snapshots
     );
     syntax_case!(suite;
         SnapshotReplay,
         SnapshotPattern,
         edge,
         "prepare.snapshot-pattern",
-        "ryo_operators::prepare::concepts::prefix_pattern_snapshot::service::snap_tree_pattern"
+        "ryo_operators::prepare::concepts::prefix_pattern_snapshot::service::snap_tree_pattern",
+        with_snapshots
     );
     syntax_case!(suite;
         SnapshotReplay,
         SnapshotPrefix,
         edge,
         "prepare.snapshot-prefix",
-        "ryo_operators::prepare::concepts::prefix_snapshot::service::snapshot_prefix"
+        "ryo_operators::prepare::concepts::prefix_snapshot::service::snapshot_prefix",
+        with_snapshots
     );
     syntax_case!(suite;
         SnapshotReplay,
         SnapshotGraph,
         edge,
         "prepare.snapshot-graph",
-        "ryo_operators::prepare::concepts::snapshot::service::snapshot_prepared"
+        "ryo_operators::prepare::concepts::snapshot::service::snapshot_prepared",
+        with_snapshots
     );
     syntax_case!(suite;
         PrefixReplay,

@@ -1,7 +1,7 @@
 //! Prepare shared typed nodes over immutable source shapes.
 use divan::Bencher;
 use instrumentation::Off;
-use ryo_operators::{self as ops, KernelPrepare as _, Prepare as _, PreparedSnapshots as _};
+use ryo_operators::{self as ops, KernelPrepare as _, Prepare as _};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use std::hint::black_box;
 
@@ -497,10 +497,12 @@ impl SelectionPlanTarget for Partitions {
 /// Check the prepared graph and its returned rows after measuring the selected planner entry.
 pub(crate) struct SelectionPlanReplay<T>(std::marker::PhantomData<T>);
 impl<
+    S: ops::SnapshotServicePort + 'static,
+    F: FnOnce(ryo_replay::ComponentKit) -> S,
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     Words: ryo_symbols::intern::interface::InternServicePort,
     T: SelectionPlanTarget,
-> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, Tree)>
+> ReplayCase<ryo_replay::RecordingKit, ((ryo_replay::RecordingKit, Words, Tree), F)>
     for SelectionPlanReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
@@ -509,7 +511,7 @@ impl<
         ryo_replay::ComponentKit,
         Words,
         Option<Tree>,
-        PreparedSnapshotGraph<ryo_replay::ComponentKit>,
+        S,
     );
     type Expected = crate::fixtures::Oracle;
     type Output<'a> = Result<
@@ -521,14 +523,14 @@ impl<
     >;
     fn prepare(
         capture: &Capture,
-        kit: (ryo_replay::RecordingKit, Words, Tree),
+        kit: ((ryo_replay::RecordingKit, Words, Tree), F),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, file_tree) = kit;
+        let ((kit, dictionaries, file_tree), snapshots) = kit;
         let (graph, expected) = super::kernels::SelectGraph::decode(
             capture,
             <Self as ReplayCase<
                 ryo_replay::RecordingKit,
-                (ryo_replay::RecordingKit, Words, Tree),
+                ((ryo_replay::RecordingKit, Words, Tree), F),
             >>::OPERATION,
         )?;
         let observer = kit.at_point(T::POINT);
@@ -538,7 +540,7 @@ impl<
                 observer.clone(),
                 dictionaries,
                 Some(file_tree),
-                prepared_snapshots(observer),
+                snapshots(observer),
             ),
             expected,
         })
@@ -850,16 +852,18 @@ impl<
 /// Extract a compiled graph, reconstruct it and check the restored graph's actual rows.
 pub(crate) struct SnapshotReplay<T>(std::marker::PhantomData<T>);
 impl<
+    S: ops::SnapshotServicePort + 'static,
+    F: FnOnce(ryo_replay::ComponentKit) -> S,
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     Words: ryo_symbols::intern::interface::InternServicePort,
     T: PrefixTarget,
-> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, Tree)>
+> ReplayCase<ryo_replay::RecordingKit, ((ryo_replay::RecordingKit, Words, Tree), F)>
     for SnapshotReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
     type Prepared = (
         crate::builder::Work<ryo_replay::ComponentKit, Tree, Words>,
-        PreparedSnapshotGraph<ryo_replay::ComponentKit>,
+        S,
         ops::prefix::PrefixService<ryo_replay::ComponentKit, Tree::Lookup>,
     );
     type Expected = crate::fixtures::Oracle;
@@ -869,14 +873,14 @@ impl<
     >;
     fn prepare(
         capture: &Capture,
-        kit: (ryo_replay::RecordingKit, Words, Tree),
+        kit: ((ryo_replay::RecordingKit, Words, Tree), F),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, file_tree) = kit;
+        let ((kit, dictionaries, file_tree), snapshots) = kit;
         let (input, expected) = prefix_fixture(
             capture,
             <Self as ReplayCase<
                 ryo_replay::RecordingKit,
-                (ryo_replay::RecordingKit, Words, Tree),
+                ((ryo_replay::RecordingKit, Words, Tree), F),
             >>::OPERATION,
         )?;
         let observer = kit.at_point(T::POINT);
@@ -886,7 +890,7 @@ impl<
         Ok(Preparation {
             prepared: (
                 work,
-                prepared_snapshots(observer.clone()),
+                snapshots(observer.clone()),
                 ops::prefix::PrefixService::new(observer, reader),
             ),
             expected,
@@ -908,26 +912,3 @@ impl<
         }
     }
 }
-
-/// Bind node and prefix conversion to the same format and recorder.
-#[must_use = "keep the configured graph"]
-fn prepared_snapshots<I>(kit: I) -> PreparedSnapshotGraph<I>
-where
-    I: Instruments,
-{
-    let steps = ryo_operators::StepSnapshotService::new(kit.clone());
-    let patterns = ryo_operators::PatternSnapshotService::new(kit.clone());
-    let prefixes = ryo_operators::PrefixSnapshotService::new(steps.clone(), patterns, kit.clone());
-    ryo_operators::PreparedSnapshotService::new(steps, prefixes, kit)
-}
-
-/// Concrete graph retained by roots that use the standard format.
-type PreparedSnapshotGraph<I> = ryo_operators::PreparedSnapshotService<
-    ryo_operators::StepSnapshotService<I>,
-    ryo_operators::PrefixSnapshotService<
-        ryo_operators::StepSnapshotService<I>,
-        ryo_operators::PatternSnapshotService<I>,
-        I,
-    >,
-    I,
->;

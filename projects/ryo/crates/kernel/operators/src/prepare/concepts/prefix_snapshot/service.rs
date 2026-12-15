@@ -1,5 +1,6 @@
 //! Snapshot and validated restore for [`SyntaxPrefixProgram`].
 
+use super::interface::PrefixSnapshotServicePort;
 use super::types::{
     BytePredicateSnapshot, ChildCountIndex, MatcherIndex, MatcherPlanSnapshot, OptionalEdges,
     OptionalMatcherIndex, OptionalNodeBinding, PatternRegIndex, PrefixDedupSnapshot,
@@ -19,11 +20,12 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::concepts::prefix_anchors::service::{
     build_kind_dispatch_words, build_pattern_dispatch_words, compute_fingerprint_from_parts,
 };
-use crate::prepare::concepts::prefix_pattern_snapshot::interface::PatternSnapshots;
+use crate::prepare::concepts::prefix_pattern_snapshot::interface::PrefixPatternSnapshotServicePort;
 use crate::prepare::concepts::snapshot::types::{PatternString, PreparedRestoreFault};
-use crate::prepare::concepts::step_snapshot::interface::StepSnapshots;
+use crate::prepare::concepts::step_snapshot::interface::StepSnapshotServicePort;
 use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
 use crate::prepare::types::BoundNode;
+use instrumentation::Instruments;
 use ryo_table::table::types::Count;
 
 /// Deferred union matcher awaiting target matcher validation.
@@ -262,7 +264,7 @@ impl<S, P, I> PrefixSnapshotService<S, P, I> {
         text_count: Count,
     ) -> Result<Vec<PrefixMatcher>, PreparedRestoreFault>
     where
-        P: PatternSnapshots,
+        P: PrefixPatternSnapshotServicePort,
     {
         let matcher_count = Count::from(snaps.len());
         let mut deferred_unions: Vec<DeferredUnion> = Vec::new();
@@ -345,7 +347,7 @@ impl<S, P, I> PrefixSnapshotService<S, P, I> {
 }
 /// Convert compiled data and validate it on restore.
 #[derive(Clone, Debug)]
-pub struct PrefixSnapshotService<S, P, I> {
+pub(super) struct PrefixSnapshotService<S, P, I> {
     /// Shared pool operations.
     steps: S,
     /// Tree pattern conversion.
@@ -354,10 +356,10 @@ pub struct PrefixSnapshotService<S, P, I> {
     /// Recorder chosen by the owner.
     instruments: I,
 }
-impl<S, P, I: instrumentation::Instruments> PrefixSnapshotService<S, P, I> {
+impl<S, P, I: Instruments> PrefixSnapshotService<S, P, I> {
     /// Bind dependencies once for encoding and restoration.
     #[must_use = "use the configured service"]
-    pub const fn new(steps: S, patterns: P, instruments: I) -> Self {
+    pub(super) const fn new(steps: S, patterns: P, instruments: I) -> Self {
         Self {
             steps,
             patterns,
@@ -365,8 +367,8 @@ impl<S, P, I: instrumentation::Instruments> PrefixSnapshotService<S, P, I> {
         }
     }
 }
-impl<S: StepSnapshots, P: PatternSnapshots, I: instrumentation::Instruments>
-    super::interface::PrefixSnapshots for PrefixSnapshotService<S, P, I>
+impl<S: StepSnapshotServicePort, P: PrefixPatternSnapshotServicePort, I: Instruments>
+    PrefixSnapshotServicePort for PrefixSnapshotService<S, P, I>
 {
     fn snap_matchers(&self, matchers: &[PrefixMatcher]) -> Vec<PrefixMatcherSnapshot> {
         matchers

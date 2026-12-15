@@ -1,5 +1,6 @@
 //! Snapshot and validated restore for [`TreePattern`] and its nested condition/probe types.
 
+use super::interface::PrefixPatternSnapshotServicePort;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
@@ -19,6 +20,7 @@ use crate::prepare::concepts::prefix_snapshot::types::{
     TreePatternSnapshot,
 };
 use crate::prepare::concepts::snapshot::types::PreparedRestoreFault;
+use instrumentation::Instruments;
 use ryo_table::table::types::Count;
 
 /// Convert an [`AxisPatternDir`] into its snapshot enum.
@@ -345,20 +347,18 @@ fn snap_anchors(anchors: &[AnchorPlan]) -> Vec<AnchorPlanSnapshot> {
 
 /// Convert compiled data and validate it on restore.
 #[derive(Clone, Debug)]
-pub struct PatternSnapshotService<I> {
+pub(super) struct PrefixPatternSnapshotService<I> {
     /// Recorder chosen by the owner.
     instruments: I,
 }
-impl<I: instrumentation::Instruments> PatternSnapshotService<I> {
+impl<I: Instruments> PrefixPatternSnapshotService<I> {
     /// Bind dependencies once for encoding and restoration.
     #[must_use = "use the configured service"]
-    pub const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: instrumentation::Instruments> super::interface::PatternSnapshots
-    for PatternSnapshotService<I>
-{
+impl<I: Instruments> PrefixPatternSnapshotServicePort for PrefixPatternSnapshotService<I> {
     fn snap_condition(&self, cond: &PrefixCondition) -> PrefixConditionSnapshot {
         snap_condition(cond)
     }

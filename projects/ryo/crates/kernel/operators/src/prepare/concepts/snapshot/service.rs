@@ -1,18 +1,20 @@
 //! Snapshot and validated restore for [`PreparedProgram`] with deduplicated shared pools.
+use super::interface::SnapshotServicePort;
 use super::types::{
     EmissionModeSnapshot, PartitionSubgraphSnapshot, PreparedRestoreFault, PreparedSnapshot,
     RuleDemandSnapshot,
 };
 use crate::compare::service::build_symbol_set_literals;
 use crate::compare::types::LiteralWord;
-use crate::prepare::concepts::prefix_snapshot::interface::PrefixSnapshots;
-use crate::prepare::concepts::step_snapshot::interface::StepSnapshots;
+use crate::prepare::concepts::prefix_snapshot::interface::PrefixSnapshotServicePort;
+use crate::prepare::concepts::step_snapshot::interface::StepSnapshotServicePort;
 use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
 use crate::prepare::concepts::step_snapshot::types::RestoredPools;
 use crate::prepare::types::{
     BoundGraph, BoundNode, EmissionMode, PartitionTarget, PreparedProgram, StaticPartitionEntry,
 };
 use crate::steps::types::PlanNodeId;
+use instrumentation::Instruments;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_table::table::types::Count;
 
@@ -29,7 +31,7 @@ use crate::prepare::types::{
 };
 /// Extracts prepared graphs and their pooled values for persistence.
 #[derive(Clone, Debug)]
-pub struct PreparedSnapshotService<S, P, I> {
+pub(super) struct SnapshotService<S, P, I> {
     /// Node and pool conversion.
     steps: S,
     /// Prefix conversion.
@@ -37,10 +39,10 @@ pub struct PreparedSnapshotService<S, P, I> {
     /// Recorder shared by both directions.
     instruments: I,
 }
-impl<S, P, I: instrumentation::Instruments> PreparedSnapshotService<S, P, I> {
+impl<S, P, I: Instruments> SnapshotService<S, P, I> {
     /// Bind conversion services once.
     #[must_use = "use the prepared graph service"]
-    pub const fn new(steps: S, prefixes: P, instruments: I) -> Self {
+    pub(super) const fn new(steps: S, prefixes: P, instruments: I) -> Self {
         Self {
             steps,
             prefixes,
@@ -48,8 +50,8 @@ impl<S, P, I: instrumentation::Instruments> PreparedSnapshotService<S, P, I> {
         }
     }
 }
-impl<S: StepSnapshots, P: PrefixSnapshots, I: instrumentation::Instruments>
-    super::interface::PreparedSnapshots for PreparedSnapshotService<S, P, I>
+impl<S: StepSnapshotServicePort, P: PrefixSnapshotServicePort, I: Instruments> SnapshotServicePort
+    for SnapshotService<S, P, I>
 {
     fn snapshot_prepared(&self, program: &PreparedProgram) -> PreparedSnapshot {
         self.instruments.measure(

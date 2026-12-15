@@ -4,7 +4,7 @@ use crate::fixtures::{
     CorpusInputs, build_loader, expected_lines, format_cut, generate_rules, load_inputs,
     matches_rows, run_corpus_load,
 };
-use instrumentation::{Instruments, Off};
+use instrumentation::Off;
 use ryo_operators::RuleOrdinal;
 use ryo_plan::lower::types::BindingSlice;
 use ryo_programs::{HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadedRules};
@@ -340,29 +340,6 @@ impl LoadTarget for AdmitCandidates {
         "ryo_programs::load::concepts::admission::service::classify_load_candidates";
 }
 
-/// Bind node and prefix conversion to the same format and recorder.
-#[must_use = "keep the configured graph"]
-fn prepared_snapshots<I>(kit: I) -> PreparedSnapshotGraph<I>
-where
-    I: Instruments,
-{
-    let steps = ryo_operators::StepSnapshotService::new(kit.clone());
-    let patterns = ryo_operators::PatternSnapshotService::new(kit.clone());
-    let prefixes = ryo_operators::PrefixSnapshotService::new(steps.clone(), patterns, kit.clone());
-    ryo_operators::PreparedSnapshotService::new(steps, prefixes, kit)
-}
-
-/// Concrete graph retained by roots that use the standard format.
-type PreparedSnapshotGraph<I> = ryo_operators::PreparedSnapshotService<
-    ryo_operators::StepSnapshotService<I>,
-    ryo_operators::PrefixSnapshotService<
-        ryo_operators::StepSnapshotService<I>,
-        ryo_operators::PatternSnapshotService<I>,
-        I,
-    >,
-    I,
->;
-
 /// Bind the measured encoder and an independent verifier before restoring inputs.
 pub(crate) fn snapshots(
     kit: &ryo_replay::RecordingKit,
@@ -373,12 +350,12 @@ pub(crate) fn snapshots(
     let kit = kit.at_point("ryo_programs::load::concepts::snapshot::service::snapshot_programs");
     (
         ryo_programs::ProgramSnapshotService::new(
-            prepared_snapshots(kit.clone()),
+            ryo_operators::factory::new(kit.clone()),
             ryo_symbols::factory::new(kit.clone()),
             kit,
         ),
         ryo_programs::ProgramSnapshotService::new(
-            prepared_snapshots(Off),
+            ryo_operators::factory::new(Off),
             ryo_symbols::factory::new(Off),
             Off,
         ),

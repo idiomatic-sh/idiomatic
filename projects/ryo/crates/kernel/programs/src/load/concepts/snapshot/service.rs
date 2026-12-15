@@ -11,7 +11,7 @@ use crate::load::types::{
     PoolStepIndex, Programs, ProgramsState, SharedLoadedPlan, SharedPrograms,
 };
 use ryo_operators::prepare::service::node_count;
-use ryo_operators::{PlanNodeId, PreparedProgram, PreparedSnapshots, RuleOrdinal};
+use ryo_operators::{PlanNodeId, PreparedProgram, RuleOrdinal, SnapshotServicePort};
 use ryo_plan::{
     lower::types::RuleEmit,
     partition::types::{RuleCut, RuleSlice},
@@ -59,7 +59,7 @@ pub struct ProgramSnapshotService<P, I, D> {
     instruments: I,
 }
 impl<
-    P: PreparedSnapshots,
+    P: SnapshotServicePort,
     I: instrumentation::Instruments,
     D: ryo_symbols::intern::interface::InternServicePort,
 > ProgramSnapshotService<P, I, D>
@@ -109,7 +109,7 @@ impl<
     }
 }
 impl<
-    P: PreparedSnapshots,
+    P: SnapshotServicePort,
     I: instrumentation::Instruments,
     D: ryo_symbols::intern::interface::InternServicePort,
 > super::interface::ProgramSnapshots for ProgramSnapshotService<P, I, D>

@@ -1,6 +1,6 @@
 //! Replay corpus loads, cold compilation and restoration through the programs adapter.
 
-use crate::fixtures::{prepared_snapshots, real_loader};
+use crate::fixtures::real_loader;
 use crate::load_queries::real_ryoql_for_rule;
 use crate::outbound::corpus::memory::{
     CorpusFixture, InnerOff, expected_lines, load_corpus, matches_rows,
@@ -109,7 +109,7 @@ fn verify_programs(expected: &LoadExpected, loaded: &[LoadedRules]) -> Result<St
         return Err(ReplayError::new("unexpected additional refusal"));
     }
     match ryo_programs::ProgramSnapshotService::new(
-        prepared_snapshots(InnerOff),
+        ryo_operators::factory::new(InnerOff),
         ryo_symbols::factory::new(InnerOff),
         InnerOff,
     )
@@ -506,7 +506,7 @@ fn check_program(groups: &[LoadedRules]) -> Result<(), ReplayError> {
         return Err(ReplayError::new("expected one pack group"));
     };
     let snapshot = ryo_programs::ProgramSnapshotService::new(
-        prepared_snapshots(instrumentation::Off),
+        ryo_operators::factory::new(instrumentation::Off),
         ryo_symbols::factory::new(instrumentation::Off),
         instrumentation::Off,
     )
@@ -566,7 +566,7 @@ where
         },
         ryo_relations::CatalogService,
         ryo_programs::ProgramSnapshotService::new(
-            prepared_snapshots(state.kit.clone()),
+            ryo_operators::factory::new(state.kit.clone()),
             ryo_symbols::factory::new(state.kit.clone()),
             state.kit.clone(),
         ),

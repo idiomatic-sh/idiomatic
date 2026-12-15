@@ -1,5 +1,6 @@
 //! Deduplicating pool encoder/decoder and [`PreparedStep`] snapshot helpers.
 
+use super::interface::StepSnapshotServicePort;
 use super::types::{PoolEncoder, RestoredPools, SnapshotShapeKey};
 use crate::compare::concepts::glob_pattern::types::{
     AuthoredGlob, GlobIndex, OwnedGlobText, TextGlobProgram,
@@ -15,7 +16,6 @@ use crate::operator_catalog::collections::operators::rank::types::{RankLayers, R
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
-
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::prefix_snapshot::types::{
     GlobPoolId, RegexPoolId, SnapshotBytes, SnapshotWord,
@@ -33,6 +33,8 @@ use crate::prepare::types::{
     BoundNode, BoundSource, Consumers, NodeProfile, Producer, StopDeps, StopFlags,
 };
 use crate::steps::types::PlanNodeId;
+use instrumentation::Instruments;
+use regex::bytes::{Regex, RegexSet};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_table::table::schema::Shape;
 use std::sync::Arc;
@@ -154,7 +156,7 @@ fn restore_node(
 }
 
 /// Intern `shape` in `pools` and return its dense [`ShapePoolId`].
-pub(super) fn intern_shape(pools: &mut PoolEncoder, shape: &Shape) -> ShapePoolId {
+fn intern_shape(pools: &mut PoolEncoder, shape: &Shape) -> ShapePoolId {
     let key = SnapshotShapeKey(shape.as_ref().to_vec());
     if let Some(&existing) = pools.shape_index.get(&key) {
         return existing;
@@ -242,11 +244,8 @@ fn lookup_shape(pools: &RestoredPools, id: ShapePoolId) -> Result<Shape, Prepare
         .ok_or(PreparedRestoreFault::InvalidPoolIndex)
 }
 
-/// Look up a compiled [`regex::bytes::Regex`] in `pools` by pool index.
-fn lookup_regex(
-    pools: &RestoredPools,
-    id: RegexPoolId,
-) -> Result<regex::bytes::Regex, PreparedRestoreFault> {
+/// Look up a compiled [`Regex`] in `pools` by pool index.
+fn lookup_regex(pools: &RestoredPools, id: RegexPoolId) -> Result<Regex, PreparedRestoreFault> {
     let idx = usize::try_from(id.0).map_err(|_err| PreparedRestoreFault::InvalidPoolIndex)?;
     pools
         .regexes
@@ -706,18 +705,18 @@ fn snap_node(node: &BoundNode, pools: &mut PoolEncoder) -> BoundNodeSnapshot {
 
 /// Convert compiled data and validate it on restore.
 #[derive(Clone, Debug)]
-pub struct StepSnapshotService<I> {
+pub(super) struct StepSnapshotService<I> {
     /// Recorder chosen by the owner.
     instruments: I,
 }
-impl<I: instrumentation::Instruments> StepSnapshotService<I> {
+impl<I: Instruments> StepSnapshotService<I> {
     /// Bind dependencies once for encoding and restoration.
     #[must_use = "use the configured service"]
-    pub const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: instrumentation::Instruments> super::interface::StepSnapshots for StepSnapshotService<I> {
+impl<I: Instruments> StepSnapshotServicePort for StepSnapshotService<I> {
     fn snapshot_nodes(
         &self,
         nodes: &[BoundNode],
@@ -729,21 +728,17 @@ impl<I: instrumentation::Instruments> super::interface::StepSnapshots for StepSn
         )
     }
 
-    fn compile_regex(
-        &self,
-        pattern: &PatternString,
-    ) -> Result<regex::bytes::Regex, PreparedRestoreFault> {
-        regex::bytes::Regex::new(&pattern.0)
-            .map_err(|_err| PreparedRestoreFault::InvalidPatternCompilation)
+    fn compile_regex(&self, pattern: &PatternString) -> Result<Regex, PreparedRestoreFault> {
+        Regex::new(&pattern.0).map_err(|_err| PreparedRestoreFault::InvalidPatternCompilation)
     }
     fn compile_glob_entry(
         &self,
         entry: GlobPoolEntry,
     ) -> Result<TextGlobProgram, PreparedRestoreFault> {
         let compiled = if entry.compiled_patterns.is_empty() {
-            regex::bytes::RegexSet::empty()
+            RegexSet::empty()
         } else {
-            regex::bytes::RegexSet::new(entry.compiled_patterns.iter().map(|pat| pat.0.as_str()))
+            RegexSet::new(entry.compiled_patterns.iter().map(|pat| pat.0.as_str()))
                 .map_err(|_err| PreparedRestoreFault::InvalidPatternCompilation)?
         };
         let mut interpreted = Vec::with_capacity(entry.interpreted.len());

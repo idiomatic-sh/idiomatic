@@ -569,7 +569,7 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
     let recorder = Recorder::default();
     let loader = MockLoad::default();
     let snapshots = ryo_programs::ProgramSnapshotService::new(
-        crate::outbound::load::fixtures::snapshots::prepared_snapshots(recorder.clone()),
+        ryo_operators::factory::new(recorder.clone()),
         ryo_symbols::factory::new(recorder.clone()),
         recorder.clone(),
     );
@@ -809,7 +809,7 @@ fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
         PackFormat::new(CatalogService, Off).program_codec(),
         {
             let snapshots = ryo_programs::ProgramSnapshotService::new(
-                crate::outbound::load::fixtures::snapshots::prepared_snapshots(Off),
+                ryo_operators::factory::new(Off),
                 ryo_symbols::factory::new(Off),
                 Off,
             );
@@ -853,7 +853,9 @@ impl<T> ConversionProbe<T> {
         assert_eq!(self.reads.load(Ordering::SeqCst), 1);
     }
 }
-impl<T: ryo_operators::PreparedSnapshots> ryo_operators::PreparedSnapshots for ConversionProbe<T> {
+impl<T: ryo_operators::SnapshotServicePort> ryo_operators::SnapshotServicePort
+    for ConversionProbe<T>
+{
     fn snapshot_prepared(
         &self,
         program: &ryo_operators::PreparedProgram,
@@ -974,9 +976,7 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     let build = PackBuildIdentity::from(String::from("build-v1"));
     let (loader, calls) = counting_real_load(ryo_symbols::factory::new(Off));
     let recorder = Recorder::default();
-    let plans = ConversionProbe::new(
-        crate::outbound::load::fixtures::snapshots::prepared_snapshots(recorder.clone()),
-    );
+    let plans = ConversionProbe::new(ryo_operators::factory::new(recorder.clone()));
     let programs = ConversionProbe::new(ryo_programs::ProgramSnapshotService::new(
         plans.clone(),
         ryo_symbols::factory::new(recorder.clone()),
@@ -1308,7 +1308,7 @@ where
     I: instrumentation::Instruments,
 {
     ryo_programs::ProgramSnapshotService::new(
-        crate::outbound::load::fixtures::snapshots::prepared_snapshots(kit.clone()),
+        ryo_operators::factory::new(kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
         kit,
     )

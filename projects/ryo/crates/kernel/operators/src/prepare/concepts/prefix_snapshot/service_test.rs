@@ -1,7 +1,6 @@
 //! Unit tests for [`SyntaxPrefixProgram`] snapshot and validated restore.
 
-use super::interface::PrefixSnapshots as _;
-use super::service::PrefixSnapshotService;
+use super::interface::PrefixSnapshotServicePort;
 use super::types::{
     BytePredicateSnapshot, MatcherIndex, MatcherPlanSnapshot, OptionalEdges, OptionalMatcherIndex,
     OptionalNodeBinding, PatternRegIndex, PrefixConditionSnapshot, PrefixDedupSnapshot,
@@ -9,13 +8,14 @@ use super::types::{
     PrefixNodeBindingSnapshot, PrefixOutColSnapshot, PrefixPhysicalColSnapshot, PrefixTextIndex,
     SnapshotBytes, SnapshotWord, SyntaxPrefixSnapshot,
 };
+use crate::compare::types::LiteralWord;
 use crate::operator_catalog::types::OperatorCall;
+use crate::prepare::concepts::prefix::types::{
+    MatcherPlan, PrefixCondition, PrefixMatcher, SyntaxPrefixProgram,
+};
 use crate::prepare::concepts::snapshot::types::PreparedRestoreFault;
 use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
-use crate::prepare::concepts::{
-    prefix_pattern_snapshot::service::PatternSnapshotService,
-    step_snapshot::service::StepSnapshotService,
-};
+use crate::prepare::concepts::{prefix_pattern_snapshot, step_snapshot};
 use crate::prepare::types::{
     BoundNode, Consumers, Gate, NodeProfile, RowFailure, StepScope, StepSummary, StopDeps,
     StopFlags, SubjectScope,
@@ -83,9 +83,9 @@ fn prefix_snapshot_rebuilds_dispatch_and_rejects_bad_bindings() {
 
     let nodes = [dummy_bound_node()];
     let kit = instrumentation::recording::Recorder::default();
-    let owner = PrefixSnapshotService::new(
-        StepSnapshotService::new(kit.clone()),
-        PatternSnapshotService::new(kit.clone()),
+    let owner = super::factory::new(
+        step_snapshot::factory::new(kit.clone()),
+        prefix_pattern_snapshot::factory::new(kit.clone()),
         kit.clone(),
     );
     let restored = owner
@@ -118,5 +118,71 @@ fn prefix_snapshot_rebuilds_dispatch_and_rejects_bad_bindings() {
     assert_eq!(
         owner.restore_prefix(bad, &[], &[], &nodes).unwrap_err(),
         PreparedRestoreFault::InvalidPrefixIndex
+    );
+}
+
+#[test]
+fn single_kind_matcher_survives_encoding_and_rejects_unmatched_nodes() {
+    let kit = instrumentation::Off;
+    check(&super::factory::new(
+        step_snapshot::factory::new(kit),
+        prefix_pattern_snapshot::factory::new(kit),
+        kit,
+    ));
+}
+
+/// Require the captured word and flags to survive both edges of the prefix contract.
+fn check(service: &impl PrefixSnapshotServicePort) {
+    let runtime = SyntaxPrefixProgram {
+        kind_words_snapshot: Box::new([LiteralWord(31)]),
+        matchers: Box::new([PrefixMatcher {
+            relation: RelationInput::from(0_u32),
+            edges_relation: None,
+            plan: MatcherPlan::SingleNode {
+                required_kinds: Box::new([LiteralWord(31)]),
+                condition: PrefixCondition::Always,
+                reads_base_text: Presence::Absent,
+                needs_text: Presence::Absent,
+                needs_span: Presence::Absent,
+            },
+        }]),
+        ..SyntaxPrefixProgram::default()
+    };
+    let mut stored = SyntaxPrefixSnapshot {
+        prefix_fingerprint: PrefixFingerprintValue(0),
+        kind_words: vec![SnapshotWord(31)],
+        byte_predicates: Vec::new(),
+        const_texts: Vec::new(),
+        matchers: vec![PrefixMatcherSnapshot {
+            tree_relation: RelationInput::from(0_u32),
+            edges_input: OptionalEdges::Absent,
+            matcher_plan: MatcherPlanSnapshot::SingleNode {
+                required_kinds: vec![SnapshotWord(31)],
+                condition: PrefixConditionSnapshot::Always,
+                reads_base_text: Presence::Absent,
+                needs_text: Presence::Absent,
+                needs_span: Presence::Absent,
+            },
+        }],
+        node_bindings: Vec::new(),
+        node_matchers: Vec::new(),
+    };
+    assert_eq!(service.snap_matchers(&runtime.matchers), stored.matchers);
+    assert_eq!(
+        service.snapshot_prefix(&runtime, &mut PoolEncoder::default()),
+        stored
+    );
+    assert_eq!(
+        service
+            .restore_prefix(stored.clone(), &[], &[], &[])
+            .map(|prefix| prefix.kind_words_snapshot),
+        Ok(vec![LiteralWord(31)].into_boxed_slice())
+    );
+    stored.node_bindings.push(OptionalNodeBinding::Absent);
+    assert_eq!(
+        service
+            .restore_prefix(stored, &[], &[], &[])
+            .map(|prefix| prefix.kind_words_snapshot),
+        Err(PreparedRestoreFault::InvalidNodeCount)
     );
 }

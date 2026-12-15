@@ -8,7 +8,7 @@ use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
 use crate::prepare::types::BoundNode;
 
 /// Project compiled matchers into their persistent representation.
-pub(crate) trait PrefixSnapshots {
+pub(crate) trait PrefixSnapshotServicePort {
     /// Extract compiled matchers in program order.
     fn snap_matchers(&self, matchers: &[PrefixMatcher]) -> Vec<PrefixMatcherSnapshot>;
     /// Snapshot a [`SyntaxPrefixProgram`], interning compiled regexes and globs into `pools`.

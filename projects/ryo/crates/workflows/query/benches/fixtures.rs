@@ -1,7 +1,6 @@
 //! Benchmark inputs shared by the load and reporting replays.
 
 use crate::outbound::corpus::memory::InnerOff;
-use instrumentation::Instruments;
 use ryo_operators::{CompareService, KernelsService, OperatorCatalogService, PrepareService};
 use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
@@ -150,18 +149,4 @@ pub(crate) fn real_loader() -> impl ryo_programs::load::interface::LoadServicePo
         ryo_symbols::factory::new(InnerOff),
         InnerOff,
     )
-}
-
-/// Bind node and prefix conversion to the same format and recorder.
-#[must_use = "keep the configured graph"]
-pub(crate) fn prepared_snapshots<I>(
-    kit: I,
-) -> impl ryo_operators::PreparedSnapshots + Clone + Send + Sync
-where
-    I: Instruments,
-{
-    let steps = ryo_operators::StepSnapshotService::new(kit.clone());
-    let patterns = ryo_operators::PatternSnapshotService::new(kit.clone());
-    let prefixes = ryo_operators::PrefixSnapshotService::new(steps.clone(), patterns, kit.clone());
-    ryo_operators::PreparedSnapshotService::new(steps, prefixes, kit)
 }

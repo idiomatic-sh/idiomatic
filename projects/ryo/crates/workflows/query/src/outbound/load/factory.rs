@@ -107,7 +107,7 @@ where
     pub(super) fn program_codec(self) -> impl ProgramCodec<Instruments = I> {
         let kit = self.kit.clone();
         self.codec_with(ryo_programs::ProgramSnapshotService::new(
-            super::fixtures::snapshots::prepared_snapshots(kit.clone()),
+            ryo_operators::factory::new(kit.clone()),
             ryo_symbols::factory::new(kit.clone()),
             kit,
         ))

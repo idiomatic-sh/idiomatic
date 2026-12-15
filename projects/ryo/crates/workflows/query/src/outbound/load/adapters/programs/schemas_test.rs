@@ -217,7 +217,7 @@ fn valid_frame(build: &PackBuildIdentity, key: PackGroupKey) -> Vec<u8> {
         PackFormat::new(CatalogService, Off).program_codec(),
         {
             let snapshots = ryo_programs::ProgramSnapshotService::new(
-                crate::outbound::load::fixtures::snapshots::prepared_snapshots(Off),
+                ryo_operators::factory::new(Off),
                 ryo_symbols::factory::new(Off),
                 Off,
             );
@@ -384,7 +384,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
         PackFormat::new(CatalogService, Off).program_codec(),
         {
             let snapshots = ryo_programs::ProgramSnapshotService::new(
-                crate::outbound::load::fixtures::snapshots::prepared_snapshots(Off),
+                ryo_operators::factory::new(Off),
                 ryo_symbols::factory::new(Off),
                 Off,
             );
