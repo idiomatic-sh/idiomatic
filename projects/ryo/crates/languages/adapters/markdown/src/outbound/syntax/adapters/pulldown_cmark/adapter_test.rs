@@ -298,9 +298,16 @@ fn check_source_reader() {
     let log = PrefixLog::default();
     let measured = parse_with(SourceTextService::owned(log.clone()));
     assert_eq!(log.0.load(Ordering::Relaxed), 1);
-    assert!(usize::from(plain.element_count()) > 1);
-    assert_eq!(plain.element_count(), measured.element_count());
-    for id in 0..u32::try_from(usize::from(plain.element_count())).expect("short input") {
+    assert!(usize::from(ryo_language::FileSummary::from(plain.as_ref()).elements) > 1);
+    assert_eq!(
+        ryo_language::FileSummary::from(plain.as_ref()).elements,
+        ryo_language::FileSummary::from(measured.as_ref()).elements
+    );
+    for id in 0..u32::try_from(usize::from(
+        ryo_language::FileSummary::from(plain.as_ref()).elements,
+    ))
+    .expect("short input")
+    {
         let at = Position::from(id);
         assert_eq!(plain.kind_of(at), measured.kind_of(at));
         assert_eq!(plain.span_of(at), measured.span_of(at));
@@ -312,10 +319,10 @@ fn check_source_reader() {
 /// Parse the same nonempty document with a separately observed parser kit.
 fn parse_with(
     reader: impl ryo_language::Trees + Send + Sync + 'static,
-) -> ryo_language::FileTree<PrefixLog> {
+) -> impl ryo_language::TreeRead {
     use crate::domain::file_view::types::ParserScratch;
     use crate::outbound::syntax::fixtures::contract::read;
-    use ryo_language::{Count, FileTreeFactory, FileTrees as _, finished, writer};
+    use ryo_language::{Count, FileTrees as _};
 
     let parser = PrefixLog::default();
     let adapter = super::factory::new(
@@ -326,15 +333,15 @@ fn parse_with(
         ),
         reader,
     );
-    let mut tree = FileTreeFactory::new(parser.clone()).empty();
-    let mut sink = writer(&mut tree, Count::from(64_usize));
+    let mut tree = ryo_language::testing::trees::factory::new(parser.clone()).empty();
+    let sink = ryo_language::TreeRead::writer(&mut tree, Count::from(64_usize));
     read(
         &adapter,
         b"# Heading\n\nSome *text*.\n",
-        &mut sink,
+        &mut *sink,
         &mut ParserScratch::default(),
     );
-    let _finished = finished(&mut sink);
+    let _finished = ryo_language::TreeRead::finished(sink).as_ref();
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
     tree
 }

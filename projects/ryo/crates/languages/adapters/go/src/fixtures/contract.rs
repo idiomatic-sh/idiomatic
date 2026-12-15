@@ -158,7 +158,7 @@ pub(crate) struct Count(pub(crate) i64);
 /// Node position expectation.
 #[must_use = "constructs a node expectation cell"]
 pub(crate) const fn node(place: u32) -> Position {
-    ryo_language::position_from_le_bytes(place.to_le_bytes())
+    Position(place)
 }
 
 /// Symbol text expectation.

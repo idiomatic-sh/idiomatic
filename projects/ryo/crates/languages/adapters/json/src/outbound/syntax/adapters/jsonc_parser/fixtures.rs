@@ -5,7 +5,7 @@ pub(crate) mod oracle;
 pub(crate) mod walk;
 
 use crate::domain::syntax::types::Kind;
-use ryo_language::{FileTree, Position, TreeRead as _};
+use ryo_language::{FileColumns, Position};
 
 /// One piece of a tree held to the standard's: its rule's name, the bytes it spans and the pieces under it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,17 +115,13 @@ pub(super) fn onto(raw: &Shape, out: &mut Vec<Shape>) {
 }
 
 /// Our tree at `at` as the standard has it.
-pub(super) fn ours(
-    elements: &FileTree<crate::fixtures::contract::QuietKit>,
-    at: Position,
-    out: &mut Vec<Shape>,
-) {
-    let kind = Kind::from(elements.kind_of(at));
+pub(super) fn ours(elements: &FileColumns, at: Position, out: &mut Vec<Shape>) {
+    let kind = Kind::from(ryo_language::Element::from((elements, at)).kind);
     let mut under = Vec::new();
-    for &each in elements.children_of(at) {
+    for &each in ryo_language::Element::from((elements, at)).children {
         ours(elements, each, &mut under);
     }
-    let span = elements.span_of(at);
+    let span = ryo_language::Element::from((elements, at)).span;
     out.push(Shape {
         under,
         ..leaf(

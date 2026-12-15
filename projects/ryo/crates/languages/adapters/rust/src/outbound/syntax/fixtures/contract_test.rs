@@ -10,23 +10,11 @@ struct Nothing;
 
 impl<I: Instruments> SyntaxOutboundPort<I> for Nothing {
     type Scratch = ParserScratch;
-    type Reader<'a, 'tree: 'a> = Nothing;
+    type Reader<'a, Tree: ryo_language::TreeRead> = Nothing;
 }
 
-impl<I>
-    From<(
-        &Nothing,
-        &mut ryo_language::FileTreeWriter<'_, I>,
-        &mut ParserScratch,
-    )> for Nothing
-{
-    fn from(
-        _: (
-            &Nothing,
-            &mut ryo_language::FileTreeWriter<'_, I>,
-            &mut ParserScratch,
-        ),
-    ) -> Self {
+impl<Tree: ryo_language::TreeRead> From<(&Nothing, &mut Tree, &mut ParserScratch)> for Nothing {
+    fn from(_: (&Nothing, &mut Tree, &mut ParserScratch)) -> Self {
         Self
     }
 }

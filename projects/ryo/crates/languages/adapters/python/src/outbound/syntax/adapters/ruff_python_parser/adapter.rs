@@ -209,7 +209,10 @@ where
 {
     fn parsed<'r, Tree>(
         reader: &'r mut Self::Reader<'_, Tree>,
-    ) -> Result<ParsedModule<'r>, WalkError> where Tree: ryo_language::TreeRead {
+    ) -> Result<ParsedModule<'r>, WalkError>
+    where
+        Tree: ryo_language::TreeRead,
+    {
         let ast = reader.ast.as_ref().ok_or(WalkError::Library)?;
         let writer = reader.writer.take().ok_or(WalkError::Library)?;
         let instruments = &reader.worker.passes.instruments;

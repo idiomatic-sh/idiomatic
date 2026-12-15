@@ -16,28 +16,41 @@ use ryo_language::{
 };
 
 /// Test registrar verifying that `factory::new` passes concrete walk and project implementations.
-struct CaptureRegistrar;
+struct CaptureRegistrar<T> {
+    /// File storage selected for this provider.
+    trees: T,
+}
 
 /// Inputs held until the provider commits its registration.
-type RegistrationInputs<'a, W, P> = (&'a mut CaptureRegistrar, LanguageName, LanguageBuild, W, P);
+type RegistrationInputs<'a, W, P, T> = (
+    &'a mut CaptureRegistrar<T>,
+    LanguageName,
+    LanguageBuild,
+    W,
+    P,
+);
 
 /// Retain the concrete walk and project together with the test registrar.
-struct PendingRegistration<'a, W, P>(RegistrationInputs<'a, W, P>);
+struct PendingRegistration<'a, W, P, T>(RegistrationInputs<'a, W, P, T>);
 
-impl<'a, W, P> From<RegistrationInputs<'a, W, P>> for PendingRegistration<'a, W, P> {
-    fn from(inputs: RegistrationInputs<'a, W, P>) -> Self {
+impl<'a, W, P, T> From<RegistrationInputs<'a, W, P, T>> for PendingRegistration<'a, W, P, T> {
+    fn from(inputs: RegistrationInputs<'a, W, P, T>) -> Self {
         Self(inputs)
     }
 }
 
-impl<I: Instruments> LanguageRegistration<I> for CaptureRegistrar {
+impl<I: Instruments, T: ryo_language::FileTrees> LanguageRegistration<I> for CaptureRegistrar<T> {
+    type Trees = T;
+    fn trees(&self) -> &T {
+        &self.trees
+    }
     type Table = ryo_language::SymbolTableService;
     fn symbol_table(&self) -> Self::Table {
         ryo_language::SymbolTableService
     }
     type Registered = LanguageName;
     type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D, ryo_language::SymbolTableService>, P>
+        = PendingRegistration<'a, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
     where
         Self: 'a,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -45,8 +58,8 @@ impl<I: Instruments> LanguageRegistration<I> for CaptureRegistrar {
         P: ProjectEngine + 'static;
 }
 
-impl<I: Instruments, F, P, D> ryo_language::RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D, ryo_language::SymbolTableService>, P>
+impl<I: Instruments, F, P, D, T: ryo_language::FileTrees> ryo_language::RegistrationServicePort
+    for PendingRegistration<'_, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_language::Dictionaries<Instruments = I>,
@@ -179,7 +192,9 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
             })
         }
         Scenario::Registered => {
-            let mut registrar = CaptureRegistrar;
+            let mut registrar = CaptureRegistrar {
+                trees: ryo_language::testing::trees::factory::new(QuietKit),
+            };
             let name = crate::factory::new(
                 QuietKit,
                 ryo_language::ProjectDependencies {

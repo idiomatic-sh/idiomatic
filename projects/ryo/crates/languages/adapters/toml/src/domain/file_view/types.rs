@@ -7,8 +7,7 @@ use ryo_language::{ByteSlice, ByteSpan, Count, FileColumns, FileId, Offset};
 use std::collections::HashMap;
 
 /// A walked file's syntax: its file tree in place, and its text.
-#[derive(Debug)]
-#[derive(Clone,Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct TomlSyntax<'f> {
     /// The finished file tree.
     pub(crate) table: &'f FileColumns,
@@ -19,7 +18,6 @@ pub(crate) struct TomlSyntax<'f> {
     /// What the library decoded of the file's tokens.
     pub(crate) decodings: &'f Decodings,
 }
-
 
 /// One walked file as the fillers read it: its syntax in place, its model, and reusable line-start offsets.
 #[derive(Debug)]
@@ -35,15 +33,13 @@ pub(crate) struct TomlFile<'f> {
 }
 
 /// Materialized logical document model alongside the walked file's syntax view.
-#[derive(Debug)]
-#[derive(Clone,Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct ModelledFile<'a> {
     /// Built document model for the file.
     pub(crate) model: &'a TomlModel,
     /// Syntax view of the same file.
     pub(crate) syntax: TomlSyntax<'a>,
 }
-
 
 /// Whether a file's model has been worked out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

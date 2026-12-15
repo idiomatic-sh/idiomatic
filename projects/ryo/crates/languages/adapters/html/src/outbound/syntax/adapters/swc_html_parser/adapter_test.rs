@@ -103,53 +103,62 @@ fn succeeds() {
     parser_uses_the_selected_source_reader();
     check(&syntax());
     run(CASES, Word::Succeeds, subject);
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut builder = ryo_language::writer(&mut tree, Count::from(64_usize));
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = ryo_language::TreeRead::writer(&mut tree, Count::from(64_usize));
     read(
         &syntax(),
-        &mut builder,
+        builder,
         &request("bad.html", b"<p>\xc3\xa9\xfftail"),
     )
     .expect("the valid prefix is parsed");
-    let built = ryo_language::finished(&mut builder);
-    let names = (0..u32::try_from(usize::from(built.element_count())).expect("small test tree"))
-        .map(|at| <&str>::from(kind_name(kind_of(built.kind_of(Position::from(at))))))
+    let built = ryo_language::TreeRead::finished(builder).as_ref();
+    let names = (0..u32::try_from(usize::from(ryo_language::FileSummary::from(built).elements))
+        .expect("small test tree"))
+        .map(|at| {
+            <&str>::from(kind_name(kind_of(
+                ryo_language::Element::from((built, Position::from(at))).kind,
+            )))
+        })
         .collect::<Vec<_>>();
     assert!(
         names.ends_with(&["start-tag", "characters", "error"]),
         "{names:?}"
     );
-    let error = built
-        .diagnostics()
+    let error = ryo_language::FileDiagnostics::from(built)
         .find(|each| <&str>::from(each.message) == super::constants::NOT_UTF8)
         .expect("invalid source suffix");
     assert_eq!((u32::from(error.start), u32::from(error.end)), (5, 10));
 }
 
-/// Projects `syntax_tree` and `syntax_child` rows directly from the `FileTree` built by `SyntaxSwcHtmlParserAdapter`.
+/// Projects `syntax_tree` and `syntax_child` rows directly from the `FileColumns` built by `SyntaxSwcHtmlParserAdapter`.
 fn runtime_rows(source: &str) -> Result<OracleRows, String> {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut builder = ryo_language::writer(&mut tree, Count::from(64_usize));
-    read(
-        &syntax(),
-        &mut builder,
-        &request("a.html", source.as_bytes()),
-    )
-    .map_err(|err| format!("adapter walk failed: {err:?}"))?;
-    let finished = ryo_language::finished(&mut builder);
-    let count = u32::try_from(usize::from(finished.element_count())).unwrap_or(u32::MAX);
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = ryo_language::TreeRead::writer(&mut tree, Count::from(64_usize));
+    read(&syntax(), builder, &request("a.html", source.as_bytes()))
+        .map_err(|err| format!("adapter walk failed: {err:?}"))?;
+    let published = ryo_language::TreeRead::finished(builder);
+    let finished = published.as_ref();
+    let count = u32::try_from(usize::from(
+        ryo_language::FileSummary::from(finished).elements,
+    ))
+    .unwrap_or(u32::MAX);
     let mut tree_rows = Vec::new();
     let mut child_rows = Vec::new();
     let walk = walk();
     for id in (0_u32..count).map(Position::from) {
-        let kind = kind_of(finished.kind_of(id));
+        let kind = kind_of(ryo_language::Element::from((finished, id)).kind);
         let spelled = walk.spells(kind_bits(kind)) == TextCarriage::Carries
-            && (finished.form_of(id) == ElementForm::Token || finished.children_of(id).is_empty());
+            && (published.form_of(id) == ElementForm::Token
+                || ryo_language::Element::from((finished, id))
+                    .children
+                    .is_empty());
         let text = if spelled {
-            match finished.decoded_of(id) {
+            match published.decoded_of(id) {
                 TokenText::Decoded(decoded) => <&str>::from(decoded).to_owned(),
                 TokenText::AsWritten => {
-                    let span = finished.span_of(id);
+                    let span = ryo_language::Element::from((finished, id)).span;
                     let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
                     let end = usize::try_from(u32::from(span.end)).unwrap_or(0_usize);
                     source.get(start..end).unwrap_or_default().to_owned()
@@ -163,12 +172,14 @@ fn runtime_rows(source: &str) -> Result<OracleRows, String> {
             Cell::Name(<&str>::from(kind_name(kind)).to_owned()),
             Cell::Name(text),
         ]);
-        let parent = finished.parent_of(id);
+        let parent = ryo_language::Element::from((finished, id)).parent;
         if parent != id {
             child_rows.push(vec![
                 Cell::Node(u32::from(parent)),
                 Cell::Node(u32::from(id)),
-                Cell::Number(Integer::from(i64::from(u32::from(finished.ordinal_of(id))))),
+                Cell::Number(Integer::from(i64::from(u32::from(
+                    ryo_language::Element::from((finished, id)).ordinal,
+                )))),
             ]);
         }
     }

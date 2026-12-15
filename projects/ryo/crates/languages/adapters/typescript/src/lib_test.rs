@@ -27,8 +27,9 @@ impl Instruments for RootQuietInstruments {
 }
 
 /// Capturing `LanguageRegistration` used to verify `register`.
-#[derive(Default)]
-struct RootCapturingRegistrar {
+struct RootCapturingRegistrar<T> {
+    /// File storage selected for this provider.
+    trees: T,
     /// Registered language names in call order.
     names: Vec<LanguageName>,
     /// Project usage flag observed from each registered walk.
@@ -36,8 +37,8 @@ struct RootCapturingRegistrar {
 }
 
 /// Inputs held until the provider commits its registration.
-type RegistrationInputs<'a, W, P> = (
-    &'a mut RootCapturingRegistrar,
+type RegistrationInputs<'a, W, P, T> = (
+    &'a mut RootCapturingRegistrar<T>,
     LanguageName,
     LanguageBuild,
     W,
@@ -45,22 +46,28 @@ type RegistrationInputs<'a, W, P> = (
 );
 
 /// Retain the concrete walk and project together with the test registrar.
-struct PendingRegistration<'a, W, P>(RegistrationInputs<'a, W, P>);
+struct PendingRegistration<'a, W, P, T>(RegistrationInputs<'a, W, P, T>);
 
-impl<'a, W, P> From<RegistrationInputs<'a, W, P>> for PendingRegistration<'a, W, P> {
-    fn from(inputs: RegistrationInputs<'a, W, P>) -> Self {
+impl<'a, W, P, T> From<RegistrationInputs<'a, W, P, T>> for PendingRegistration<'a, W, P, T> {
+    fn from(inputs: RegistrationInputs<'a, W, P, T>) -> Self {
         Self(inputs)
     }
 }
 
-impl<I: Instruments> LanguageRegistration<I> for RootCapturingRegistrar {
+impl<I: Instruments, T: ryo_language::FileTrees> LanguageRegistration<I>
+    for RootCapturingRegistrar<T>
+{
+    type Trees = T;
+    fn trees(&self) -> &T {
+        &self.trees
+    }
     type Table = ryo_language::SymbolTableService;
     fn symbol_table(&self) -> Self::Table {
         ryo_language::SymbolTableService
     }
     type Registered = LanguageName;
     type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D, ryo_language::SymbolTableService>, P>
+        = PendingRegistration<'a, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
     where
         Self: 'a,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -68,8 +75,8 @@ impl<I: Instruments> LanguageRegistration<I> for RootCapturingRegistrar {
         P: ProjectEngine + 'static;
 }
 
-impl<I: Instruments, F, P, D> ryo_language::RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D, ryo_language::SymbolTableService>, P>
+impl<I: Instruments, F, P, D, T: ryo_language::FileTrees> ryo_language::RegistrationServicePort
+    for PendingRegistration<'_, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_language::Dictionaries<Instruments = I>,
@@ -246,7 +253,10 @@ fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() -> Answe
             context: ryo_language::factory::new(trace.clone()).context(),
         },
         ryo_language::testing::dictionaries::factory::new(trace.clone()),
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        &mut ryo_language::OrdinaryRegistration(
+            ryo_language::SymbolTableService,
+            ryo_language::testing::trees::factory::new(trace.clone()),
+        ),
     )
     .expect("link TypeScript");
     let linked = trace.assert_complete();
@@ -257,7 +267,11 @@ fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() -> Answe
             context: ryo_language::factory::new(trace.clone()).context(),
         },
         ryo_language::testing::dictionaries::factory::new(trace.clone()),
-        &mut RootCapturingRegistrar::default(),
+        &mut RootCapturingRegistrar {
+            trees: ryo_language::testing::trees::factory::new(RootQuietInstruments),
+            names: Vec::new(),
+            project_uses: Vec::new(),
+        },
     )
     .expect("register TypeScript");
     let registered = trace.assert_complete();
@@ -273,7 +287,10 @@ fn linked_succeeds() -> Answer {
             context: ryo_language::factory::new(RootQuietInstruments).context(),
         },
         ryo_language::testing::dictionaries::factory::new(RootQuietInstruments),
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        &mut ryo_language::OrdinaryRegistration(
+            ryo_language::SymbolTableService,
+            ryo_language::testing::trees::factory::new(RootQuietInstruments),
+        ),
     )
     .expect("factory::new must succeed");
     assert_eq!(connection.name().as_ref(), "typescript");
@@ -282,7 +299,11 @@ fn linked_succeeds() -> Answer {
 
 /// Capture the registered walk and project.
 fn register_delivers_typescript_walk() -> Answer {
-    let mut registrar = RootCapturingRegistrar::default();
+    let mut registrar = RootCapturingRegistrar {
+        trees: ryo_language::testing::trees::factory::new(RootQuietInstruments),
+        names: Vec::new(),
+        project_uses: Vec::new(),
+    };
     let registered = crate::factory::new(
         RootQuietInstruments,
         ryo_language::ProjectDependencies {
@@ -400,6 +421,10 @@ fn an_invalid_host_stays_claimed_but_yields_no_partial_script() -> Answer {
         crate::factory::tree_readers(
             RootQuietInstruments,
             ryo_language::testing::dictionaries::factory::new(RootQuietInstruments),
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                RootQuietInstruments,
+            ))
+            .clone(),
         ),
     );
     let mut recognized = 0_usize;

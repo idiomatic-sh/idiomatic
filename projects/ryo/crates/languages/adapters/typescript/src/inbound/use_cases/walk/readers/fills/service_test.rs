@@ -64,6 +64,8 @@ fn succeeds() {
         crate::factory::tree_readers(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+                .clone(),
         ),
         crate::domain::model::factory::new(QuietKit, keys),
         keys,

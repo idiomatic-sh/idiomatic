@@ -10,7 +10,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::service::mirror;
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of, read, request};
-use ryo_language::{Count, FileTree, Position, SourcePath, TreeRead as _, finished, writer};
+use ryo_language::{Count, FileColumns, Position, SourcePath};
 use std::borrow::Cow;
 use std::path::Path;
 
@@ -152,24 +152,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// The text of the element at `at`.
-fn text_at<'a>(
-    elements: &FileTree<crate::fixtures::contract::QuietKit>,
-    text: &'a str,
-    at: Position,
-) -> &'a str {
-    let span = elements.span_of(at);
+fn text_at<'a>(elements: &FileColumns, text: &'a str, at: Position) -> &'a str {
+    let span = ryo_language::Element::from((elements, at)).span;
     let from = usize::try_from(u32::from(span.start)).unwrap_or(0);
     let to = usize::try_from(u32::from(span.end)).unwrap_or(0);
     text.get(from..to).unwrap_or_default()
 }
 
 /// Drops the `@charset` rule that is the first rule, from its at-keyword to its `;` or the `}` of its block.
-fn skip_charset(
-    elements: &FileTree<crate::fixtures::contract::QuietKit>,
-    text: &str,
-    kids: &mut Vec<Position>,
-) {
-    let of = |position: &Position| kind_of(elements.kind_of(*position));
+fn skip_charset(elements: &FileColumns, text: &str, kids: &mut Vec<Position>) {
+    let of = |position: &Position| kind_of(ryo_language::Element::from((elements, *position)).kind);
     let mut words = kids.iter().copied().filter(|each| {
         !matches!(
             of(each),
@@ -186,14 +178,9 @@ fn skip_charset(
     }
 }
 
-/// Projects one node of our `FileTree` into the standard's `Shape` representation.
-fn project(
-    elements: &FileTree<crate::fixtures::contract::QuietKit>,
-    text: &str,
-    at: Position,
-    out: &mut Vec<Shape>,
-) {
-    let kind = kind_of(elements.kind_of(at));
+/// Projects one node of our `FileColumns` into the standard's `Shape` representation.
+fn project(elements: &FileColumns, text: &str, at: Position, out: &mut Vec<Shape>) {
+    let kind = kind_of(ryo_language::Element::from((elements, at)).kind);
     let node = match kind {
         Kind::Token(Token::Whitespace) | Kind::Extra(Extra::Comment | Extra::ByteOrderMark) => {
             return;
@@ -208,8 +195,10 @@ fn project(
             return;
         }
     };
-    let mut kids: Vec<Position> = elements.children_of(at).to_vec();
-    let of = |position: &Position| kind_of(elements.kind_of(*position));
+    let mut kids: Vec<Position> = ryo_language::Element::from((elements, at))
+        .children
+        .to_vec();
+    let of = |position: &Position| kind_of(ryo_language::Element::from((elements, *position)).kind);
     let closer = match (node, kids.first().map(of)) {
         (Node::Function, _) => Some(Token::RightParenthesis),
         (Node::SimpleBlock, Some(Kind::Token(opener))) => mirror(opener),
@@ -281,20 +270,20 @@ fn project(
 
 /// Our tree of `text` in the standard's terms.
 fn projected(text: &str) -> Option<Shape> {
-    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
         crate::fixtures::contract::QuietKit,
     ));
     let mut scratch = ParserScratch::default();
-    let mut builder = writer(&mut table, Count::from(64_usize));
+    let builder = ryo_language::TreeRead::writer(&mut table, Count::from(64_usize));
     read(
         &crate::fixtures::contracts::syntax(),
-        &mut builder,
+        &mut *builder,
         &request(text.as_bytes(), SourcePath::from("a.css")),
         &mut scratch,
     );
     let mut out = Vec::new();
     project(
-        finished(&mut builder),
+        ryo_language::TreeRead::finished(builder).as_ref(),
         text,
         Position::from(0_u32),
         &mut out,

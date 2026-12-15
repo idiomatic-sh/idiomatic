@@ -3,8 +3,7 @@
 
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, Instruments, LanguageNaming, MeasurementCount, NoteRequest,
-    OutcomeName, PointName, SourcePath, Symbols, TreeRead as _, VisitRequest, WalkRequest,
-    WordRequest,
+    OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
 };
 
 /// Silent `Instruments` kit for integration tests that do not inspect telemetry.
@@ -33,7 +32,7 @@ pub(crate) fn run() {
         return;
     };
     let mut reader = language.walk().open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+
     let mut symbols = Symbols::default();
     let mut lent = 0_usize;
     let mut observed_elements = 0_usize;
@@ -49,9 +48,9 @@ pub(crate) fn run() {
         notes: NoteRequest::Unwanted,
         words: WordRequest::Wanted,
     };
-    let outcome = reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
+    let outcome = reader.visit(request, &mut symbols, &mut |file, _symbols| {
         lent = lent.saturating_add(1_usize);
-        observed_elements = usize::from(file.tree.element_count());
+        observed_elements = usize::from(ryo_language::FileSummary::from(file.tree).elements);
         observed_syntax = Some(file.completeness.syntax);
     });
     assert!(

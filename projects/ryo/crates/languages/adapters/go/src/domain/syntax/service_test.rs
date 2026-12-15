@@ -7,9 +7,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, Offset, Position, TreeWrite as _, finished, writer,
-};
+use ryo_language::{ByteSlice, Count, FieldCode, FileId, Offset, Position, TreeWrite as _};
 use std::collections::BTreeSet;
 
 /// What a row asks of the service.
@@ -152,10 +150,10 @@ fn subject(question: Input) -> Value {
             .to_string()
         }
         Question::WrittenTree => {
-            let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-                crate::fixtures::contract::QuietKit,
-            ));
-            let mut builder = writer(&mut table, Count::from(kinds().count()));
+            let mut table = ryo_language::FileTrees::empty(
+                &ryo_language::testing::trees::factory::new(crate::fixtures::contract::QuietKit),
+            );
+            let builder = ryo_language::TreeRead::writer(&mut table, Count::from(kinds().count()));
             builder.enter_node(
                 kind_bits(Kind::Node(Node::File)),
                 FieldCode::from(0_u16),
@@ -174,7 +172,7 @@ fn subject(question: Input) -> Value {
                 Offset::from(9_u32),
             );
             builder.leave_node(Offset::from(9_u32));
-            let built = finished(&mut builder);
+            let built = ryo_language::TreeRead::finished(builder).as_ref();
             let tree = WalkedTree {
                 table: built,
                 source: ByteSlice::from(b"package p".as_slice()),

@@ -67,8 +67,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Build one key-value tree with the same token and decoding contract as the parser.
 fn subject((text, token, end, decodings): Input) -> Value {
     let mut file_tree =
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut writer = ryo_language::writer(&mut file_tree, Count::from(32_usize));
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let writer = ryo_language::TreeRead::writer(&mut file_tree, Count::from(32_usize));
     writer.enter_node(
         kind_bits(Kind::Node(Node::Toml)),
         field_bits(Field::None),
@@ -105,7 +105,7 @@ fn subject((text, token, end, decodings): Input) -> Value {
     );
     writer.leave_node(Offset::from(end));
     writer.leave_node(Offset::from(end));
-    let table = ryo_language::finished(&mut writer);
+    let table = ryo_language::TreeRead::finished(writer).as_ref();
     let syntax = TomlSyntax {
         table,
         text: ByteSlice::from(text),
@@ -170,14 +170,15 @@ where
         ryo_language::CellsService,
     );
     let syntax = crate::factory::build_syntax(storage.clone(), view.clone());
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(storage));
-    let mut writer = ryo_language::writer(&mut tree, Count::from(32_usize));
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(storage));
+    let writer = ryo_language::TreeRead::writer(&mut tree, Count::from(32_usize));
     let mut scratch = file_view::types::TomlScratch::default();
     let source = b"a=1";
     let request = request(source);
-    read(&syntax, &mut writer, &request, &mut scratch.parser);
+    read(&syntax, writer, &request, &mut scratch.parser);
     let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
-        .open(ryo_language::finished(&mut writer), &request);
+        .open(ryo_language::TreeRead::finished(writer).as_ref(), &request);
     let key = Position::from(3_u32);
     assert_eq!(file.modelled, Modelled::Waiting);
     assert_eq!(view.key_text(&file.syntax, key), KeyText("a"));

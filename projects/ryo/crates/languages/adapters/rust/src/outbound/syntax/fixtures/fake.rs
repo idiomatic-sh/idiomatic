@@ -3,7 +3,7 @@
 use super::script::{Piece, replay_output, text_of};
 use crate::domain::syntax::types::ParserScratch;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+use ryo_language::{Instruments, WalkError, WalkRequest};
 
 /// Fake syntax adapter that replays the scripted tree spelling the input.
 #[derive(Clone, Debug)]
@@ -11,32 +11,24 @@ pub(crate) struct SyntaxFake(pub(crate) Vec<Piece>);
 
 impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
     type Scratch = ParserScratch;
-    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxFakeReader<'a, Tree>;
 }
 
 /// Script and destination for one file.
-pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+pub(crate) struct SyntaxFakeReader<'a, Tree> {
     /// Available scripted inputs.
     worker: Option<&'a SyntaxFake>,
     /// Target supplied by the engine.
-    writer: &'a mut FileTreeWriter<'tree, I>,
+    writer: &'a mut Tree,
     /// Token positions for subsequent field classification.
     scratch: &'a mut ParserScratch,
 }
 
-impl<'a, 'tree, I>
-    From<(
-        &'a SyntaxFake,
-        &'a mut FileTreeWriter<'tree, I>,
-        &'a mut ParserScratch,
-    )> for SyntaxFakeReader<'a, 'tree, I>
+impl<'a, Tree> From<(&'a SyntaxFake, &'a mut Tree, &'a mut ParserScratch)>
+    for SyntaxFakeReader<'a, Tree>
 {
     fn from(
-        (worker, writer, scratch): (
-            &'a SyntaxFake,
-            &'a mut FileTreeWriter<'tree, I>,
-            &'a mut ParserScratch,
-        ),
+        (worker, writer, scratch): (&'a SyntaxFake, &'a mut Tree, &'a mut ParserScratch),
     ) -> Self {
         Self {
             worker: Some(worker),
@@ -46,7 +38,7 @@ impl<'a, 'tree, I>
     }
 }
 
-impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let worker = self.worker.take().ok_or(WalkError::Library)?;
         let text: &[u8] = request.source.into();

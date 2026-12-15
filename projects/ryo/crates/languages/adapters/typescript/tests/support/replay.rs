@@ -8,7 +8,7 @@ use std::{collections::BTreeSet, path::Path};
 pub(crate) struct Provider;
 impl RowProvider for Provider {
     type Selection = Relation;
-    type Port = crate::support::contract::FixtureLanguage<ComponentKit>;
+    type Port = crate::support::contract::FixtureLanguage;
     type Cell = Cell;
     fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
         crate::support::contract::FixtureLanguage::linked(kit)
@@ -40,7 +40,7 @@ impl RowProvider for Provider {
         Ok(rows)
     }
     fn read(
-        port: &crate::support::contract::FixtureLanguage<ComponentKit>,
+        port: &crate::support::contract::FixtureLanguage,
         selection: Relation,
         shown: &str,
         bytes: &[u8],
@@ -173,10 +173,7 @@ impl ryo_replay::rows::PathQuery for ProjectRole {
     const POINT: &'static str =
         "ryo_typescript::inbound::use_cases::project::use_case::ProjectContract.primary_role";
     const REFERENCE: &'static str = "primary.txt";
-    fn classify(
-        port: &crate::support::contract::FixtureLanguage<ComponentKit>,
-        path: &str,
-    ) -> &'static str {
+    fn classify(port: &crate::support::contract::FixtureLanguage, path: &str) -> &'static str {
         match port
             .project()
             .primary_role(ryo_language::SourcePath::from(path))

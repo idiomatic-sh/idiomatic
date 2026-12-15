@@ -93,7 +93,7 @@ impl Source {
                 assert_eq!(id, ryo_language::FileId::from(0_u32));
                 Cell::File(self.path.to_owned())
             }
-            Value::Span(ryo_language::NO_SPAN) => Cell::Unlocated,
+            Value::Span(ryo_language::ByteSpan::NO_SPAN) => Cell::Unlocated,
             Value::Span(span) => Cell::Span(self.point(span.start), self.point(span.end)),
             Value::Number(number) => Cell::Number(number),
             Value::Flag(flag) => Cell::Flag(flag == Flag::Raised),

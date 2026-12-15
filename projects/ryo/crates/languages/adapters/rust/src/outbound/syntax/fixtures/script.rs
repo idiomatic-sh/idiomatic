@@ -9,7 +9,7 @@ use ryo_language::{
     Builders as _, BuildersService, ByteSlice, Elements, NameText, Offset, ReportText, Symbols,
     TableBuilder,
 };
-use ryo_language::{Count, FileTreeWriter, Instruments, NO_FIELD, PropertyId, TreeWrite as _};
+use ryo_language::{Count, PropertyId};
 
 /// A piece of a tree written by hand.
 #[derive(Clone, Debug)]
@@ -81,7 +81,7 @@ fn decoded_string(
 /// Write the script and record token positions independently of the native parser.
 pub(super) fn replay_output(
     piece: &Piece,
-    out: &mut FileTreeWriter<'_, impl Instruments>,
+    out: &mut impl ryo_language::TreeRead,
     scratch: &mut ParserScratch,
 ) {
     scratch.token_bits.clear();
@@ -93,7 +93,7 @@ pub(super) fn replay_output(
 fn replayed_output(
     piece: &Piece,
     at: &mut Offset,
-    out: &mut FileTreeWriter<'_, impl Instruments>,
+    out: &mut impl ryo_language::TreeRead,
     scratch: &mut ParserScratch,
 ) {
     if !matches!(piece, Piece::Error(_)) {
@@ -110,7 +110,7 @@ fn replayed_output(
     }
     match piece {
         Piece::Node(kind, children) => {
-            out.enter_node(kind_bits(*kind), NO_FIELD, *at);
+            out.enter_node(kind_bits(*kind), ryo_language::FieldCode::NO_FIELD, *at);
             for child in children {
                 replayed_output(child, at, out, scratch);
             }
@@ -121,7 +121,7 @@ fn replayed_output(
             let end =
                 Offset::from(u32::from(start) + u32::try_from(text.len()).unwrap_or(u32::MAX));
             let decoded = decoded_string(*kind, text, *value).map(NameText::from);
-            out.enter_node(kind_bits(*kind), NO_FIELD, start);
+            out.enter_node(kind_bits(*kind), ryo_language::FieldCode::NO_FIELD, start);
             if let Some(unescaped) = decoded {
                 out.node_property(PropertyId::from(0_u16), unescaped);
             }

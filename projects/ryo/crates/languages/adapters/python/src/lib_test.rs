@@ -26,8 +26,9 @@ impl Instruments for QuietInstruments {
 }
 
 /// Capturing `LanguageRegistration` for default and custom parser settings.
-#[derive(Default)]
-struct CapturingRegistrar {
+struct CapturingRegistrar<T> {
+    /// File storage selected for this provider.
+    trees: T,
     /// Registered language names in call order.
     names: Vec<LanguageName>,
     /// Project usage flag observed from each registered walk.
@@ -35,8 +36,8 @@ struct CapturingRegistrar {
 }
 
 /// Inputs held until the provider commits its registration.
-type RegistrationInputs<'a, W, P> = (
-    &'a mut CapturingRegistrar,
+type RegistrationInputs<'a, W, P, T> = (
+    &'a mut CapturingRegistrar<T>,
     LanguageName,
     LanguageBuild,
     W,
@@ -44,22 +45,26 @@ type RegistrationInputs<'a, W, P> = (
 );
 
 /// Retain the concrete walk and project together with the test registrar.
-struct PendingRegistration<'a, W, P>(RegistrationInputs<'a, W, P>);
+struct PendingRegistration<'a, W, P, T>(RegistrationInputs<'a, W, P, T>);
 
-impl<'a, W, P> From<RegistrationInputs<'a, W, P>> for PendingRegistration<'a, W, P> {
-    fn from(inputs: RegistrationInputs<'a, W, P>) -> Self {
+impl<'a, W, P, T> From<RegistrationInputs<'a, W, P, T>> for PendingRegistration<'a, W, P, T> {
+    fn from(inputs: RegistrationInputs<'a, W, P, T>) -> Self {
         Self(inputs)
     }
 }
 
-impl<I: Instruments> LanguageRegistration<I> for CapturingRegistrar {
+impl<I: Instruments, T: ryo_language::FileTrees> LanguageRegistration<I> for CapturingRegistrar<T> {
+    type Trees = T;
+    fn trees(&self) -> &T {
+        &self.trees
+    }
     type Table = ryo_language::SymbolTableService;
     fn symbol_table(&self) -> Self::Table {
         ryo_language::SymbolTableService
     }
     type Registered = LanguageName;
     type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D, ryo_language::SymbolTableService>, P>
+        = PendingRegistration<'a, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
     where
         Self: 'a,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -67,8 +72,8 @@ impl<I: Instruments> LanguageRegistration<I> for CapturingRegistrar {
         P: ProjectEngine + 'static;
 }
 
-impl<I: Instruments, F, P, D> ryo_language::RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D, ryo_language::SymbolTableService>, P>
+impl<I: Instruments, F, P, D, T: ryo_language::FileTrees> ryo_language::RegistrationServicePort
+    for PendingRegistration<'_, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_language::Dictionaries<Instruments = I>,
@@ -93,7 +98,10 @@ fn ordinary_registration_accepts_default_and_custom_settings() {
             context: ryo_language::factory::new(QuietInstruments).context(),
         },
         ryo_language::testing::dictionaries::factory::new(QuietInstruments),
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        &mut ryo_language::OrdinaryRegistration(
+            ryo_language::SymbolTableService,
+            ryo_language::testing::trees::factory::new(QuietInstruments),
+        ),
         Settings::default(),
     )
     .expect("default factory::new must succeed");
@@ -107,7 +115,10 @@ fn ordinary_registration_accepts_default_and_custom_settings() {
             context: ryo_language::factory::new(QuietInstruments).context(),
         },
         ryo_language::testing::dictionaries::factory::new(QuietInstruments),
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        &mut ryo_language::OrdinaryRegistration(
+            ryo_language::SymbolTableService,
+            ryo_language::testing::trees::factory::new(QuietInstruments),
+        ),
         settings,
     )
     .expect("factory::new with Py312 must succeed");
@@ -116,7 +127,11 @@ fn ordinary_registration_accepts_default_and_custom_settings() {
 
 #[test]
 fn custom_registrar_receives_project_reads_for_both_settings() {
-    let mut registrar = CapturingRegistrar::default();
+    let mut registrar = CapturingRegistrar {
+        trees: ryo_language::testing::trees::factory::new(QuietInstruments),
+        names: Vec::new(),
+        project_uses: Vec::new(),
+    };
     let default_name = crate::factory::new(
         QuietInstruments,
         ryo_language::ProjectDependencies {

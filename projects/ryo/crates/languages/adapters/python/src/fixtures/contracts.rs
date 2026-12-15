@@ -20,7 +20,7 @@ use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
 pub(crate) fn linked<I>(
     worker: I,
     storage: I,
-) -> Result<ryo_language::LanguageConnection<I>, ryo_language::FixedNamesError>
+) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
 {
@@ -28,12 +28,15 @@ where
         files: ryo_language::factory::new(worker.clone()).files(),
         context: ryo_language::factory::new(worker.clone()).context(),
     };
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(storage);
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(storage.clone());
     crate::factory::new(
         worker,
         dependencies,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        &mut ryo_language::OrdinaryRegistration(
+            ryo_language::SymbolTableService,
+            ryo_language::testing::trees::factory::new(storage),
+        ),
         Settings::default(),
     )
 }
@@ -73,6 +76,8 @@ pub(crate) fn walk_with_nodes(
     impl crate::domain::model_names::interface::NameBatchServicePort,
 > {
     WalkProviderService::new(crate::factory::worker_ports(
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+            .clone(),
         crate::domain::model_names::factory::new(
             crate::domain::model_names::service::ModelNamesService,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
@@ -105,6 +110,8 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 /// Keep the production worker graph while substituting its recognition policy.
 pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProviderServicePort {
     crate::inbound::use_cases::walk::factory::new(crate::factory::worker_ports(
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+            .clone(),
         crate::domain::model_names::factory::new(
             crate::domain::model_names::service::ModelNamesService,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
@@ -138,14 +145,13 @@ pub(crate) fn project()
 pub(crate) fn probe<I>(
     worker: I,
     storage: I,
-) -> super::contract::RelationProbe<I, impl ryo_language::Cells, impl ryo_language::Dictionaries>
+) -> super::contract::RelationProbe<impl ryo_language::Cells, impl ryo_language::Dictionaries>
 where
     I: ryo_language::Instruments,
 {
     super::contract::RelationProbe::new(
         ryo_language::testing::dictionaries::factory::new(storage.clone()),
-        linked(worker, storage.clone()).expect("link python"),
-        ryo_language::FileTreeFactory::new(storage),
+        linked(worker, storage).expect("link python"),
         ryo_language::CellsService,
     )
 }

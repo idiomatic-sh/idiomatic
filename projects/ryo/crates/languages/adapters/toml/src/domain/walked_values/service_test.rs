@@ -53,8 +53,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Evaluates `integer`, `radix`, and `boolean` on one scalar token.
 fn subject((token, raw, decoded): Input) -> Value {
     let mut file_tree =
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut writer = ryo_language::writer(&mut file_tree, Count::from(32_usize));
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let writer = ryo_language::TreeRead::writer(&mut file_tree, Count::from(32_usize));
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
     writer.enter_node(
         kind_bits(Kind::Node(Node::Toml)),
@@ -68,7 +68,7 @@ fn subject((token, raw, decoded): Input) -> Value {
         end,
     );
     writer.leave_node(end);
-    let table = ryo_language::finished(&mut writer);
+    let table = ryo_language::TreeRead::finished(writer).as_ref();
     let mut decodings = Decodings::default();
     let view = file_view::factory::new(
         QuietKit,
@@ -97,7 +97,10 @@ fn subject((token, raw, decoded): Input) -> Value {
 }
 
 /// Use the production traversal to obtain the same syntax and model for all row checks.
-fn reader<I>(storage: I, view: impl FileViewServicePort<I>) -> impl WalkedDocumentsServicePort<I>
+fn reader<I>(
+    storage: I,
+    view: impl FileViewServicePort<Instruments = I>,
+) -> impl WalkedDocumentsServicePort<I>
 where
     I: Instruments,
 {
@@ -155,15 +158,16 @@ where
         ryo_language::CellsService,
     );
     let parser = crate::factory::build_syntax(storage.clone(), view.clone());
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(storage.clone()));
-    let mut writer = ryo_language::writer(&mut tree, Count::from(32_usize));
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+        storage.clone(),
+    ));
+    let writer = ryo_language::TreeRead::writer(&mut tree, Count::from(32_usize));
     let mut scratch = file_view::types::TomlScratch::default();
     let source = br#"a=["x"]"#;
     let request = request(source);
-    read(&parser, &mut writer, &request, &mut scratch.parser);
+    read(&parser, writer, &request, &mut scratch.parser);
     let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
-        .open(ryo_language::finished(&mut writer), &request);
+        .open(ryo_language::TreeRead::finished(writer).as_ref(), &request);
     let mut words = ryo_language::Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(storage.clone()),
         &ryo_language::FrozenDictionary::default(),

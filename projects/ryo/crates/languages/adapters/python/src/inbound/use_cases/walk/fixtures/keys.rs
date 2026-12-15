@@ -59,10 +59,8 @@ struct KeyChecker<'a, W> {
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
     for KeyChecker<'_, W>
 {
-    fn visit<'file>(
-        &mut self,
-        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-    ) where
+    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
@@ -143,7 +141,7 @@ pub(in super::super) fn check_keys(asked: KeyCheck) -> Result<String, WalkError>
     }
     let walk = python_walk();
     let (mut table, mut scratch) = (
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
         PythonWalkScratch::default(),
     );
     let mut words = match walk_words(&walk) {
@@ -221,7 +219,7 @@ fn check_class_refusal(relation: Relation, reason: &str) {
     let mut buffers = FillBuffers::default();
     let mut visits = 0_usize;
     viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
+        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
         source,
         FileId::from(0_u32),
         &mut |view| {

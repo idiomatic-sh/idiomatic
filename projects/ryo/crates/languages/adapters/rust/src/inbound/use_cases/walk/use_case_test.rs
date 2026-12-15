@@ -201,20 +201,16 @@ where
         fields: FieldRequest::Wanted,
     };
     let mut scratch = crate::inbound::use_cases::walk::use_case::RustScratch::default();
-    let mut file_tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
-    let mut tree = ryo_language::writer(
-        &mut file_tree,
-        ryo_language::count_from_le_bytes(kinds().count().to_le_bytes()),
+    let mut file_tree = ryo_language::FileTrees::empty(
+        &ryo_language::testing::trees::factory::new(crate::fixtures::contract::QuietKit),
     );
+    let tree = ryo_language::TreeRead::writer(&mut file_tree, Count(kinds().count()));
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
         unknown,
         unsupported: Flag::Lowered,
     };
-    ryo_language::walk::factory::new(instance, &mut tree, &mut scratch, &mut visitor)
-        .walk(request)?;
+    ryo_language::walk::factory::new(instance, tree, &mut scratch, &mut visitor).walk(request)?;
     if visitor.unsupported == Flag::Raised {
         Ok("unsupported")
     } else {
@@ -238,8 +234,8 @@ fn classify_fill(summary: &FillSummary) -> &'static str {
 fn probe_accepts_named() -> Result<&'static str, WalkError> {
     let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
     let mut reader = linked.walk().open();
-    let (mut file_tree, mut symbols) = (
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+    let (_file_tree, mut symbols) = (
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
             crate::fixtures::contract::QuietKit,
         )),
         Symbols::default(),
@@ -257,7 +253,6 @@ fn probe_accepts_named() -> Result<&'static str, WalkError> {
             notes: NoteRequest::Unwanted,
             words: ryo_language::WordRequest::Unwanted,
         },
-        &mut file_tree,
         &mut symbols,
         &mut |_, _| {
             visited = true;
@@ -274,7 +269,9 @@ fn probe_accepts_named() -> Result<&'static str, WalkError> {
 fn probe_error_closes_span() -> &'static str {
     let kit = CountingKit::default();
     let bad = failing_walk_with(kit.clone());
-    let result = FillProbe::new(&bad, kit.clone()).fill(
+    let storage=CountingKit::default();
+    let result = FillProbe::new(&bad, storage.clone(),ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(storage.clone())))
+    .fill(
         SourcePath::from("sample.rs"),
         ByteSlice::from(b"fn f() {}".as_slice()),
         Relation::Function,
@@ -282,7 +279,7 @@ fn probe_error_closes_span() -> &'static str {
     );
     let enters = kit.enters.load(Ordering::Relaxed);
     let leaves = kit.leaves.load(Ordering::Relaxed);
-    if matches!(result, Err(WalkError::Library)) && enters == 1 && leaves == 1 {
+    if matches!(result, Err(WalkError::Library)) && enters == 1 && leaves == 1 && storage.enters.load(Ordering::Relaxed)==1 && storage.leaves.load(Ordering::Relaxed)==1 {
         "balanced"
     } else {
         "unbalanced"
@@ -304,7 +301,14 @@ fn probe_demand_columns() -> Result<&'static str, WalkError> {
             point: Some(point.into()),
             ..CountingKit::default()
         };
-        let summary = FillProbe::new(&walk_with(kit.clone()), kit.clone()).fill(
+        let summary = FillProbe::new(
+            &walk_with(kit.clone()),
+            (kit.clone()).clone(),
+            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+                kit.clone(),
+            )),
+        )
+        .fill(
             SourcePath::from("sample.rs"),
             ByteSlice::from(b"fn alpha() {}".as_slice()),
             Relation::Function,
@@ -332,7 +336,14 @@ fn probe_shape_demand() -> Result<&'static str, WalkError> {
             point: Some(point.into()),
             ..CountingKit::default()
         };
-        let summary = FillProbe::new(&walk_with(kit.clone()), kit.clone()).fill(
+        let summary = FillProbe::new(
+            &walk_with(kit.clone()),
+            (kit.clone()).clone(),
+            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+                kit.clone(),
+            )),
+        )
+        .fill(
             SourcePath::from("sample.rs"),
             ByteSlice::from(
                 include_bytes!("../../../../tests/fixtures/relations/syntax_error/input.rs")
@@ -358,7 +369,14 @@ fn probe_shape_demand() -> Result<&'static str, WalkError> {
         (Relation::Function, 0_usize, 1_usize),
         (Relation::ExpressionShape, 1, 34),
     ] {
-        let answer = FillProbe::new(&instance_with_probe, kit.clone()).fill(
+        let answer = FillProbe::new(
+            &instance_with_probe,
+            (kit.clone()).clone(),
+            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+                kit.clone(),
+            )),
+        )
+        .fill(
             SourcePath::from("sample.rs"),
             ByteSlice::from(
                 include_bytes!("../../../../tests/fixtures/relations/expression_shape/input.rs")
@@ -498,7 +516,11 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
     };
     let worker = crate::factory::build_worker(
         QuietKit,
-        crate::domain::language::factory::new(QuietKit),
+        (
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+                .clone(),
+            crate::domain::language::factory::new(QuietKit),
+        ),
         selected.clone(),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
@@ -534,18 +556,18 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
     ] {
         let path = SourcePath::from("sample.rs");
         let source = ByteSlice::from(b"// heading\nfn sample() { let n = 123; }".as_slice());
-        let expected = FillProbe::new(&ordinary, QuietKit).fill(
-            path,
-            source,
-            relation,
-            all_columns(Count::from(columns)),
-        )?;
-        let actual = FillProbe::new(&worker, QuietKit).fill(
-            path,
-            source,
-            relation,
-            all_columns(Count::from(columns)),
-        )?;
+        let expected = FillProbe::new(
+            &ordinary,
+            QuietKit,
+            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        )
+        .fill(path, source, relation, all_columns(Count::from(columns)))?;
+        let actual = FillProbe::new(
+            &worker,
+            QuietKit,
+            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        )
+        .fill(path, source, relation, all_columns(Count::from(columns)))?;
         for answer in [expected, actual] {
             assert_eq!(answer.answer, FactAnswer::Answered(FillExtent::Asked));
             assert_eq!(usize::from(answer.rows), 1);
@@ -561,7 +583,12 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
     let shown = "syntax_error/input.rs";
     let diagnostics = crate::fixtures::relation_fixture("syntax_error").rows;
     assert_eq!(
-        FillProbe::new(&worker, QuietKit).read::<ryo_language::SyntaxError>(shown, invalid),
+        FillProbe::new(
+            &worker,
+            QuietKit,
+            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit))
+        )
+        .read::<ryo_language::SyntaxError>(shown, invalid),
         diagnostics
     );
     assert_eq!(selected.own.load(Ordering::Relaxed), 1);
@@ -569,18 +596,18 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
     assert_eq!(selected.derived.load(Ordering::Relaxed), 12);
     let source = ByteSlice::from(b"fn sample() {}".as_slice());
     let columns = Count::from(ryo_language::Scope::columns().len());
-    let expected = FillProbe::new(&ordinary, QuietKit).fill(
-        path,
-        source,
-        Relation::Scope,
-        all_columns(columns),
-    )?;
-    let actual = FillProbe::new(&worker, QuietKit).fill(
-        path,
-        source,
-        Relation::Scope,
-        all_columns(columns),
-    )?;
+    let expected = FillProbe::new(
+        &ordinary,
+        QuietKit,
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+    )
+    .fill(path, source, Relation::Scope, all_columns(columns))?;
+    let actual = FillProbe::new(
+        &worker,
+        QuietKit,
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+    )
+    .fill(path, source, Relation::Scope, all_columns(columns))?;
     assert_eq!(actual.answer, FactAnswer::Answered(FillExtent::Asked));
     assert_eq!(usize::from(expected.rows), 2);
     assert_eq!(usize::from(actual.rows), 1);
@@ -641,7 +668,14 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::ShapeDemand => probe_shape_demand(),
         Given::DemandColumns => probe_demand_columns(),
         Given::DemandExists => {
-            let summary = FillProbe::new(&instance, crate::fixtures::contract::QuietKit).fill(
+            let summary = FillProbe::new(
+                &instance,
+                crate::fixtures::contract::QuietKit,
+                ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+                    crate::fixtures::contract::QuietKit,
+                )),
+            )
+            .fill(
                 SourcePath::from("sample.rs"),
                 ByteSlice::from(b"fn alpha() {}".as_slice()),
                 Relation::Function,
@@ -667,7 +701,14 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::LibraryError => {
             let bad = failing_walk();
             drop(
-                FillProbe::new(&bad, crate::fixtures::contract::QuietKit).fill(
+                FillProbe::new(
+                    &bad,
+                    crate::fixtures::contract::QuietKit,
+                    ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+                        crate::fixtures::contract::QuietKit,
+                    )),
+                )
+                .fill(
                     SourcePath::from("sample.rs"),
                     ByteSlice::from(b"fn f() {}".as_slice()),
                     Relation::Function,
@@ -697,7 +738,7 @@ fn refuses() {
 }
 
 fn verify_rust_declared_columns(
-    file: &mut ryo_language::NumberedFile<'_, crate::fixtures::contract::QuietKit>,
+    file: &mut ryo_language::NumberedFile<'_>,
     syms: &Symbols,
     src_bytes: ByteSlice<'_>,
     identifier: ryo_language::IdentifierClassifier,
@@ -784,7 +825,6 @@ fn verify_rust_declared_columns(
 }
 
 fn check_source_words_declared_columns() {
-    use crate::fixtures::contract::QuietKit;
     use ryo_language::{NameText, SourceWords, WordForm, WordRequest};
 
     let linked = crate::fixtures::contracts::linked().expect("link rust");
@@ -821,10 +861,7 @@ fn check_source_words_declared_columns() {
         "}\n",
     );
     let mut reader = linked.walk().open();
-    let (mut tree, mut symbols) = (
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
-        Symbols::default(),
-    );
+    let mut symbols = Symbols::default();
     let mut checked_rows = 0_usize;
     let src_bytes = ByteSlice::from(source.as_bytes());
     reader
@@ -840,7 +877,6 @@ fn check_source_words_declared_columns() {
                 notes: NoteRequest::Unwanted,
                 words: WordRequest::Wanted,
             },
-            &mut tree,
             &mut symbols,
             &mut |mut file, syms| {
                 checked_rows +=
@@ -874,7 +910,13 @@ fn check_path_readers() {
     };
     let worker = crate::factory::build_worker(
         kit.clone(),
-        crate::domain::language::factory::new(kit.clone()),
+        (
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                kit.clone(),
+            ))
+            .clone(),
+            crate::domain::language::factory::new(kit.clone()),
+        ),
         selected.clone(),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
@@ -884,8 +926,14 @@ fn check_path_readers() {
     let source = include_str!("../../../../tests/fixtures/relations/reference/input.rs");
     let expected = crate::fixtures::relation_fixture("reference").rows;
     assert_eq!(
-        FillProbe::new(&worker, kit.clone())
-            .read::<ryo_language::Reference>("reference/input.rs", source),
+        FillProbe::new(
+            &worker,
+            kit.clone().clone(),
+            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+                kit.clone()
+            ))
+        )
+        .read::<ryo_language::Reference>("reference/input.rs", source),
         expected
     );
     assert_eq!(selected.expanded.load(Ordering::Relaxed), 1);
@@ -895,8 +943,14 @@ fn check_path_readers() {
     let inherits = include_str!("../../../../tests/fixtures/relations/inherits/input.rs");
     let bounds = crate::fixtures::relation_fixture("inherits").rows;
     assert_eq!(
-        FillProbe::new(&worker, kit.clone())
-            .read::<ryo_language::Inherits>("inherits/input.rs", inherits),
+        FillProbe::new(
+            &worker,
+            kit.clone().clone(),
+            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+                kit.clone()
+            ))
+        )
+        .read::<ryo_language::Inherits>("inherits/input.rs", inherits),
         bounds
     );
     assert_eq!(selected.cells.swap(0, Ordering::Relaxed), bounds.len());
@@ -907,8 +961,12 @@ fn check_path_readers() {
     let bindings = crate::fixtures::relation_fixture("static_import").rows;
     assert_eq!(selected.self_reads.load(Ordering::Relaxed), 0);
     assert_eq!(
-        FillProbe::new(&worker, kit)
-            .read::<ryo_language::StaticImport>("static_import/input.rs", imports),
+        FillProbe::new(
+            &worker,
+            kit.clone(),
+            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(kit))
+        )
+        .read::<ryo_language::StaticImport>("static_import/input.rs", imports),
         bindings
     );
     // One group member spells self and one glob needs a derived star.
@@ -928,7 +986,11 @@ fn check_numeric_decoder() {
     let decoder = RewrittenNumber::default();
     let worker = crate::factory::build_worker(
         QuietKit,
-        crate::domain::language::factory::new(QuietKit),
+        (
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+                .clone(),
+            crate::domain::language::factory::new(QuietKit),
+        ),
         crate::factory::file_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
@@ -940,8 +1002,18 @@ fn check_numeric_decoder() {
         decoder.clone(),
     );
     let source = "fn f(){let n=(0xff_u16,1_0.5f64);}";
-    let ordinary = FillProbe::new(&walk(), QuietKit).read::<NumericLiteral>("n.rs", source);
-    let selected = FillProbe::new(&worker, QuietKit).read::<NumericLiteral>("n.rs", source);
+    let ordinary = FillProbe::new(
+        &walk(),
+        QuietKit,
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+    )
+    .read::<NumericLiteral>("n.rs", source);
+    let selected = FillProbe::new(
+        &worker,
+        QuietKit,
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+    )
+    .read::<NumericLiteral>("n.rs", source);
     assert_eq!(decoder.writes.load(Ordering::Relaxed), 1);
     assert_eq!(decoder.checks.load(Ordering::Relaxed), 1);
     let [integer, float] = ordinary.as_slice() else {
@@ -968,8 +1040,12 @@ fn check_numeric_decoder() {
     expected[1][3] = Cell::Flag(false);
     assert_eq!(selected, expected);
     let text = r#"fn f() { let s = "source.rs"; }"#;
-    let strings =
-        FillProbe::new(&worker, QuietKit).read::<ryo_language::StringLiteral>("s.rs", text);
+    let strings = FillProbe::new(
+        &worker,
+        QuietKit,
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+    )
+    .read::<ryo_language::StringLiteral>("s.rs", text);
     assert_eq!(strings.len(), 1);
     assert_eq!(strings[0][2], Cell::Name("selected.rs".into()));
 }

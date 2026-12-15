@@ -54,11 +54,7 @@ impl<K: KeyFixture, D: ryo_language::Dictionaries> ReplayCase<RecordingKit, (Com
     for KeyFill<K, D>
 {
     const OPERATION: OperationId = K::OPERATION;
-    type Prepared = (
-        crate::support::contract::FixtureLanguage<ComponentKit>,
-        Vec<u8>,
-        Key<D>,
-    );
+    type Prepared = (crate::support::contract::FixtureLanguage, Vec<u8>, Key<D>);
     type Expected = Vec<Vec<Cell>>;
     type Output<'a> = Result<Vec<Vec<Cell>>, ReplayError>;
 
@@ -182,14 +178,13 @@ trait Selection {
     /// Decode native syntax children or invoke one public fill port with the requested demand.
     fn read_fill(
         &self,
-        linked: &crate::support::contract::FixtureLanguage<ComponentKit>,
+        linked: &crate::support::contract::FixtureLanguage,
         relation: Relation,
         shown: &str,
         bytes: &[u8],
     ) -> Result<Vec<Vec<Cell>>, ReplayError> {
         let walk = linked.walk();
         let mut reader = walk.open();
-        let mut tree = linked.tree();
         let mut symbols = Symbols::default();
         let file_id = FileId::from(0_u32);
         let visit = field_request(shown, bytes, file_id);
@@ -198,7 +193,7 @@ trait Selection {
             "provider did not lend the relation fixture",
         ));
         reader
-            .visit(visit, &mut tree, &mut symbols, &mut |file, syms| {
+            .visit(visit, &mut symbols, &mut |file, syms| {
                 let dfs = dfs_order_map(file.tree);
                 if let Some(vocabulary) = &vocabulary {
                     use super::contract::{TreeRelation, TreeView, project_tree_relation};
@@ -317,7 +312,7 @@ impl<D: ryo_language::Dictionaries> Selection for Key<D> {
 pub(crate) struct Provider;
 impl RowProvider for Provider {
     type Selection = Relation;
-    type Port = crate::support::contract::FixtureLanguage<ComponentKit>;
+    type Port = crate::support::contract::FixtureLanguage;
     type Cell = Cell;
     fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
         crate::support::contract::FixtureLanguage::linked(kit)
@@ -387,7 +382,7 @@ impl RowProvider for Provider {
         Ok(rows)
     }
     fn read(
-        port: &crate::support::contract::FixtureLanguage<ComponentKit>,
+        port: &crate::support::contract::FixtureLanguage,
         selection: Relation,
         shown: &str,
         bytes: &[u8],
@@ -405,7 +400,7 @@ enum Named {
 
 impl RowProvider for Named {
     type Selection = Self;
-    type Port = crate::support::contract::FixtureLanguage<ComponentKit>;
+    type Port = crate::support::contract::FixtureLanguage;
     type Cell = Cell;
     fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
         Provider::open(kit)
@@ -420,7 +415,7 @@ impl RowProvider for Named {
         Ok(super::relations::indent_region_expected().rows)
     }
     fn read(
-        port: &crate::support::contract::FixtureLanguage<ComponentKit>,
+        port: &crate::support::contract::FixtureLanguage,
         Self::IndentRegion: Self,
         shown: &str,
         bytes: &[u8],
@@ -434,7 +429,7 @@ pub(crate) struct Python37;
 
 impl RowProvider for Python37 {
     type Selection = Relation;
-    type Port = crate::support::contract::FixtureLanguage<ComponentKit>;
+    type Port = crate::support::contract::FixtureLanguage;
     type Cell = Cell;
 
     fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
@@ -454,7 +449,7 @@ impl RowProvider for Python37 {
     }
 
     fn read(
-        port: &crate::support::contract::FixtureLanguage<ComponentKit>,
+        port: &crate::support::contract::FixtureLanguage,
         selection: Relation,
         shown: &str,
         bytes: &[u8],
@@ -673,10 +668,7 @@ impl ryo_replay::rows::PathQuery for ProjectRole {
     const POINT: &'static str =
         "ryo_python::inbound::use_cases::project::use_case::ProjectContract.primary_role";
     const REFERENCE: &'static str = "primary.txt";
-    fn classify(
-        port: &crate::support::contract::FixtureLanguage<ComponentKit>,
-        path: &str,
-    ) -> &'static str {
+    fn classify(port: &crate::support::contract::FixtureLanguage, path: &str) -> &'static str {
         match port.project().primary_role(SourcePath::from(path)) {
             ryo_language::PrimaryFileRole::Configuration => "configuration",
             ryo_language::PrimaryFileRole::Source => "source",

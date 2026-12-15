@@ -13,7 +13,7 @@ use crate::domain::syntax::service::{kind_name, kind_of, kinds};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of, tree_of};
-use ryo_language::{FileTree, Position, TreeRead as _, TreeText as _};
+use ryo_language::{FileColumns, Position, TreeRead as _};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -231,24 +231,24 @@ fn onto(raw: &Shape, out: &mut Vec<Shape>) {
 
 /// Our tree at `at` as the standard has it: the entries below a header are in the table the header opens, and the standard's table
 /// is the header alone, so they are put after it.
-fn ours(tree: &FileTree<crate::fixtures::contract::QuietKit>, at: Position, out: &mut Vec<Shape>) {
-    let kind = kind_of(tree.kind_of(at));
-    let span = tree.span_of(at);
+fn ours(tree: &FileColumns, at: Position, out: &mut Vec<Shape>) {
+    let kind = kind_of(ryo_language::Element::from((tree, at)).kind);
+    let span = ryo_language::Element::from((tree, at)).span;
     let (mut end, mut under, mut after) = (u32::from(span.end), Vec::new(), Vec::new());
     let header = matches!(kind, Kind::Node(Node::StdTable | Node::ArrayTable));
     let mut hoisting = false;
-    for &each in tree.children_of(at) {
+    for &each in ryo_language::Element::from((tree, at)).children {
         if hoisting {
             ours(tree, each, &mut after);
         } else {
             ours(tree, each, &mut under);
             let closes = matches!(
-                kind_of(tree.kind_of(each)),
+                kind_of(ryo_language::Element::from((tree, each)).kind),
                 Kind::Token(Token::StdTableClose | Token::ArrayTableClose)
             );
             if header && closes {
                 hoisting = true;
-                end = u32::from(tree.span_of(each).end);
+                end = u32::from(ryo_language::Element::from((tree, each)).span.end);
             }
         }
     }
@@ -300,14 +300,19 @@ fn against(bytes: &[u8], dump: &str) -> Option<String> {
         bytes,
     );
     if dump.starts_with("refused") {
-        let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
-        let says = usize::from(tree.syntax_error_count()) > 0
-            || (0_u32..count)
-                .any(|raw| kind_of(tree.kind_of(Position::from(raw))) == Kind::Extra(Extra::Error));
+        let count = u32::try_from(usize::from(
+            ryo_language::FileSummary::from(tree.as_ref()).elements,
+        ))
+        .unwrap_or(u32::MAX);
+        let says = usize::from(ryo_language::FileSummary::from(tree.as_ref()).errors) > 0
+            || (0_u32..count).any(|raw| {
+                kind_of(ryo_language::Element::from((tree.as_ref(), Position::from(raw))).kind)
+                    == Kind::Extra(Extra::Error)
+            });
         return (!says).then(|| "the standard refuses it and we read it clean".to_owned());
     }
     let mut built = Vec::new();
-    ours(&tree, Position::from(0_u32), &mut built);
+    ours(tree.as_ref(), Position::from(0_u32), &mut built);
     match (built.pop(), dumped(dump)) {
         (Some(mine), Some(raw)) => {
             let mut theirs = Vec::new();
@@ -363,7 +368,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
                 bytes,
             );
             Ok(Cow::Owned(
-                usize::from(tree.syntax_error_count()).to_string(),
+                usize::from(ryo_language::FileSummary::from(tree.as_ref()).errors).to_string(),
             ))
         }
         Given::Tree(text) => {
@@ -455,7 +460,10 @@ fn check_source_reader() {
     };
     let observed = parse_with(TreesService, counted);
     assert_eq!(calls.load(Ordering::Relaxed), 1);
-    assert_eq!(observed.element_count(), plain.element_count());
+    assert_eq!(
+        ryo_language::FileSummary::from(observed.as_ref()).elements,
+        ryo_language::FileSummary::from(plain.as_ref()).elements
+    );
     let log = PrefixLog::default();
     let measured = parse_with(
         SourceTextService::owned(log.clone()),
@@ -466,9 +474,16 @@ fn check_source_reader() {
         ),
     );
     assert_eq!(log.0.load(Ordering::Relaxed), 1);
-    assert!(usize::from(plain.element_count()) > 1);
-    assert_eq!(plain.element_count(), measured.element_count());
-    for id in 0..u32::try_from(usize::from(plain.element_count())).expect("short input") {
+    assert!(usize::from(ryo_language::FileSummary::from(plain.as_ref()).elements) > 1);
+    assert_eq!(
+        ryo_language::FileSummary::from(plain.as_ref()).elements,
+        ryo_language::FileSummary::from(measured.as_ref()).elements
+    );
+    for id in 0..u32::try_from(usize::from(
+        ryo_language::FileSummary::from(plain.as_ref()).elements,
+    ))
+    .expect("short input")
+    {
         let at = Position::from(id);
         assert_eq!(plain.kind_of(at), measured.kind_of(at));
         assert_eq!(plain.span_of(at), measured.span_of(at));
@@ -484,7 +499,8 @@ struct CountedTokens<T> {
     calls: Arc<AtomicUsize>,
 }
 
-impl<T: FileViewServicePort<PrefixLog>> FileViewServicePort<PrefixLog> for CountedTokens<T> {
+impl<T: FileViewServicePort<Instruments = PrefixLog>> FileViewServicePort for CountedTokens<T> {
+    type Instruments = PrefixLog;
     type Reader<'worker, 'f>
         = ObservedReader<'worker, 'f, Self>
     where
@@ -492,42 +508,38 @@ impl<T: FileViewServicePort<PrefixLog>> FileViewServicePort<PrefixLog> for Count
 
     fn key_text<'a>(
         &self,
-        tree: &TomlSyntax<'a, PrefixLog>,
+        tree: &TomlSyntax<'a>,
         at: Position,
     ) -> crate::domain::key_slots::types::KeyText<'a> {
         self.inner.key_text(tree, at)
     }
-    fn kind(&self, syntax: &TomlSyntax<'_, PrefixLog>, at: Position) -> Kind {
+    fn kind(&self, syntax: &TomlSyntax<'_>, at: Position) -> Kind {
         self.inner.kind(syntax, at)
     }
-    fn children<'f>(&self, syntax: &TomlSyntax<'f, PrefixLog>, at: Position) -> &'f [Position] {
+    fn children<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> &'f [Position] {
         self.inner.children(syntax, at)
     }
-    fn parent(&self, syntax: &TomlSyntax<'_, PrefixLog>, at: Position) -> Position {
+    fn parent(&self, syntax: &TomlSyntax<'_>, at: Position) -> Position {
         self.inner.parent(syntax, at)
     }
     fn between<'f>(
         &self,
-        syntax: &TomlSyntax<'f, PrefixLog>,
+        syntax: &TomlSyntax<'f>,
         start: ryo_language::Offset,
         end: ryo_language::Offset,
     ) -> WrittenSlice<'f> {
         self.inner.between(syntax, start, end)
     }
-    fn written<'f>(&self, syntax: &TomlSyntax<'f, PrefixLog>, at: Position) -> WrittenSlice<'f> {
+    fn written<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> WrittenSlice<'f> {
         self.inner.written(syntax, at)
     }
-    fn decoded<'f>(
-        &self,
-        syntax: &TomlSyntax<'f, PrefixLog>,
-        at: Position,
-    ) -> Option<DecodedSlice<'f>> {
+    fn decoded<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> Option<DecodedSlice<'f>> {
         self.inner.decoded(syntax, at)
     }
-    fn span_at(&self, syntax: &TomlSyntax<'_, PrefixLog>, at: Position) -> ryo_language::ByteSpan {
+    fn span_at(&self, syntax: &TomlSyntax<'_>, at: Position) -> ryo_language::ByteSpan {
         self.inner.span_at(syntax, at)
     }
-    fn node_cell(&self, syntax: &TomlSyntax<'_, PrefixLog>, at: Position) -> ryo_language::NodeId {
+    fn node_cell(&self, syntax: &TomlSyntax<'_>, at: Position) -> ryo_language::NodeId {
         self.inner.node_cell(syntax, at)
     }
     fn word(
@@ -566,13 +578,9 @@ impl<'worker, 'f, W> From<(&'worker W, &'f mut TomlScratch)> for ObservedReader<
 
 impl<'f, V> FileViewReadServicePort<'f, PrefixLog> for ObservedReader<'_, 'f, CountedTokens<V>>
 where
-    V: FileViewServicePort<PrefixLog>,
+    V: FileViewServicePort<Instruments = PrefixLog>,
 {
-    fn open(
-        self,
-        table: &'f FileTree<PrefixLog>,
-        request: &ryo_language::WalkRequest<'f>,
-    ) -> TomlFile<'f, PrefixLog> {
+    fn open(self, table: &'f FileColumns, request: &ryo_language::WalkRequest<'f>) -> TomlFile<'f> {
         V::Reader::from((&self.worker.inner, self.scratch)).open(table, request)
     }
 }
@@ -580,25 +588,25 @@ where
 /// Parse the same nonempty document with a separately observed parser kit.
 fn parse_with(
     reader: impl ryo_language::Trees + Send + Sync + 'static,
-    recording: impl FileViewServicePort<PrefixLog>,
-) -> FileTree<PrefixLog> {
+    recording: impl FileViewServicePort<Instruments = PrefixLog>,
+) -> impl ryo_language::TreeRead {
     use crate::domain::file_view::types::ParserScratch;
     use crate::outbound::syntax::fixtures::contract::{read, request};
-    use ryo_language::{Count, FileTreeFactory, FileTrees as _, finished, writer};
+    use ryo_language::{Count, FileTrees as _};
 
     let parser = PrefixLog::default();
     let adapter = super::factory::new(parser.clone(), recording, reader);
-    let mut tree = FileTreeFactory::new(parser.clone()).empty();
-    let mut sink = writer(&mut tree, Count::from(64_usize));
+    let mut tree = ryo_language::testing::trees::factory::new(parser.clone()).empty();
+    let sink = ryo_language::TreeRead::writer(&mut tree, Count::from(64_usize));
     let mut scratch = ParserScratch::default();
     read(
         &adapter,
-        &mut sink,
+        &mut *sink,
         &request(b"[package]\nname = \"demo\"\n"),
         &mut scratch,
     );
     assert_eq!(scratch.decodings.text.0, "demo");
-    let _finished = finished(&mut sink);
+    let _finished = ryo_language::TreeRead::finished(sink).as_ref();
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
     tree
 }

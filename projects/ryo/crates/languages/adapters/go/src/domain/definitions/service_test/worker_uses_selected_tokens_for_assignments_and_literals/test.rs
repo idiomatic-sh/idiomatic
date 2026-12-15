@@ -60,12 +60,12 @@ fn subject(source: Input) -> Value {
     let ordinary = Reader::new(
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         ordinary,
-        QuietKit,
+        ryo_language::testing::trees::factory::new(QuietKit),
     );
     let raw = Reader::new(
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         raw,
-        QuietKit,
+        ryo_language::testing::trees::factory::new(QuietKit),
     );
     [
         (Relation::Assigns, Assigns::columns().len()),

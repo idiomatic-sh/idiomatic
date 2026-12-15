@@ -23,6 +23,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 fn subject((): Input) -> &'static str {
     let service = super::factory::new(
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+            crate::fixtures::contract::QuietKit,
+        ))
+        .clone(),
         crate::fixtures::contracts::spelling(),
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,
@@ -96,7 +100,13 @@ fn check(service: &impl LiteralExpressionParsingServicePort) {
         source,
         ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
     );
-    let fixture = SyntaxFixture::new(source, parsed.syntax());
+    let fixture = SyntaxFixture::new(
+        source,
+        parsed.syntax(),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+            crate::fixtures::contract::QuietKit,
+        )),
+    );
     let file = fixture.file();
     let id = literal_id(&file);
 
@@ -148,6 +158,10 @@ fn succeeds() {
         )],
     );
     check(&super::factory::new(
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+            crate::fixtures::contract::QuietKit,
+        ))
+        .clone(),
         crate::fixtures::contracts::spelling(),
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,

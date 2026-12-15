@@ -26,10 +26,7 @@ fn check_item_contracts(
     fixtures: Vec<support::relations::RelationFixture>,
     link: impl Fn(
         ryo_replay::ComponentKit,
-    ) -> Result<
-        support::contract::FixtureLanguage<ryo_replay::ComponentKit>,
-        ryo_language::FixedNamesError,
-    >,
+    ) -> Result<support::contract::FixtureLanguage, ryo_language::FixedNamesError>,
 ) -> Result<(), String> {
     use ryo_replay::rows::RowProvider as _;
     ryo_replay::rows::check_item_contracts(

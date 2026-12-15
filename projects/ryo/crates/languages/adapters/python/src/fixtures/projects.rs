@@ -165,10 +165,8 @@ struct NotesCollector<'a, W>(&'a mut Bytes, &'a W);
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
     for NotesCollector<'_, W>
 {
-    fn visit<'file>(
-        &mut self,
-        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-    ) where
+    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.1, file.model);
@@ -187,7 +185,8 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
     if walk.recognizes(SourcePath::from(path)) != ryo_language::Recognition::Reads {
         return Bytes::default();
     }
-    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut table =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut scratch = crate::inbound::use_cases::walk::use_case::PythonWalkScratch::default();
     let mut out = Bytes::default();
     let mut collector = NotesCollector(&mut out, &walk);

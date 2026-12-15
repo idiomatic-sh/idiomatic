@@ -557,12 +557,7 @@ where
                 let classify = provider.ports.fields.classify(&scratch.parser.token_bits);
                 let mut fields = tree.take_fields();
                 for (index, field) in (0_u32..=u32::MAX).zip(&mut fields) {
-                    *field = classify(
-                        tree.as_ref(),
-                        Position::from(
-                            index,
-                        ),
-                    );
+                    *field = classify(tree.as_ref(), Position::from(index));
                 }
                 tree.publish_fields(fields);
             }

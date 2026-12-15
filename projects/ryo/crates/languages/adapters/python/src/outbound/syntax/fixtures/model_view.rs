@@ -14,23 +14,21 @@ use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_ENABLED,
 };
 use crate::settings::Settings;
-use ryo_language::{Count, FileId, FileTree, PropertyText, TreeText as _};
+use ryo_language::{Count, FileColumns, FileId, PropertyText};
 
 /// The buffers a test keeps between files: the node table and the model.
 #[derive(Debug)]
-pub(crate) struct ModelFixture {
+pub(crate) struct ModelFixture<T> {
     /// The node table of the file in hand.
-    pub(crate) table: FileTree<crate::fixtures::contract::QuietKit>,
+    pub(crate) table: T,
     /// The model, refilled per file.
     pub(crate) model: SemanticModel,
     /// The settings the files are parsed under.
     pub(crate) settings: Settings,
 }
-impl ModelFixture {
+impl<T: ryo_language::TreeRead> ModelFixture<T> {
     /// Open the syntax tree with the same quiet kit as this model fixture.
-    pub(crate) fn new(
-        trees: &impl ryo_language::FileTrees<Instruments = crate::fixtures::contract::QuietKit>,
-    ) -> Self {
+    pub(crate) fn new(trees: &impl ryo_language::FileTrees<File = T>) -> Self {
         Self {
             table: trees.empty(),
             model: SemanticModel::default(),
@@ -43,7 +41,7 @@ impl ModelFixture {
 #[derive(Debug)]
 pub(crate) struct FixtureView<'f> {
     /// The node table.
-    pub(crate) table: &'f FileTree<crate::fixtures::contract::QuietKit>,
+    pub(crate) table: &'f FileColumns,
     /// The nodes with their parents and the ends of their subtrees, as the model reads them.
     pub(crate) tree: TypedTree<'f, 'f>,
     /// The file's number.
@@ -59,7 +57,7 @@ pub(crate) struct FixtureView<'f> {
 impl SemanticsAccess for FixtureView<'_> {
     type Builder =
         <PythonSemantics as SemanticProvider<crate::fixtures::contract::QuietKit>>::Builder;
-    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_, crate::fixtures::contract::QuietKit> {
+    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_> {
         self.asked = Count::from(usize::from(self.asked).saturating_add(1_usize));
         Self::Builder::built(
             &crate::factory::model_builder(&crate::factory::model_lookups(
@@ -83,7 +81,7 @@ impl SemanticsAccess for FixtureView<'_> {
 
 /// Parses `source`, walks it into the fixture's table, and lends the file's view to `visit`.
 pub(crate) fn viewed(
-    fixture: &mut ModelFixture,
+    fixture: &mut ModelFixture<impl ryo_language::TreeRead>,
     source: &str,
     file: FileId,
     visit: &mut dyn FnMut(&mut FixtureView<'_>),
@@ -105,7 +103,7 @@ pub(crate) struct IndexedModel<'a> {
 impl<'a> IndexedModel<'a> {
     /// Prepare one file without borrowing its model while testing individual operations.
     pub(crate) fn new(
-        fixture: &mut ModelFixture,
+        fixture: &mut ModelFixture<impl ryo_language::TreeRead>,
         parsed: &'a ruff_python_parser::Parsed<ruff_python_ast::Mod>,
     ) -> Self {
         let nodes =
@@ -116,7 +114,7 @@ impl<'a> IndexedModel<'a> {
         fixture.model.target = crate::domain::standard_library::types::TargetVersion::from(
             fixture.settings.target_version(),
         );
-        let (parents, ends) = crate::fixtures::syntax_files::outline(&fixture.table);
+        let (parents, ends) = crate::fixtures::syntax_files::outline(fixture.table.as_ref());
         Self {
             nodes,
             parents,
@@ -127,18 +125,18 @@ impl<'a> IndexedModel<'a> {
     /// Lend the same typed tree to contract tests and callback fixtures.
     pub(crate) fn view<'v>(
         &'v self,
-        fixture: &'v mut ModelFixture,
+        fixture: &'v mut ModelFixture<impl ryo_language::TreeRead>,
         file: FileId,
     ) -> FixtureView<'v> {
-        let table = &fixture.table;
+        let table = fixture.table.as_ref();
         let model = &mut fixture.model;
-        let postponed = matches!(table.property_of(MODULE, MODULE_FUTURE_ANNOTATIONS), PropertyText::Recorded(value) if <&str>::from(value) == MODULE_FUTURE_ANNOTATIONS_ENABLED);
+        let postponed = matches!(fixture.table.property_of(MODULE, MODULE_FUTURE_ANNOTATIONS), PropertyText::Recorded(value) if <&str>::from(value) == MODULE_FUTURE_ANNOTATIONS_ENABLED);
         let annotations = if postponed {
             BindingAnnotationTiming::Deferred
         } else {
             BindingAnnotationTiming::Immediate
         };
-        let declarations = if matches!(table.property_of(MODULE, crate::domain::syntax::constants::MODULE_ANNOTATED_DECLARATIONS), PropertyText::Recorded(value) if <&str>::from(value) == crate::domain::syntax::constants::MODULE_DECLARATIONS_DECLARED)
+        let declarations = if matches!(fixture.table.property_of(MODULE, crate::domain::syntax::constants::MODULE_ANNOTATED_DECLARATIONS), PropertyText::Recorded(value) if <&str>::from(value) == crate::domain::syntax::constants::MODULE_DECLARATIONS_DECLARED)
         {
             crate::domain::model::types::AnnotatedDeclarations::Declared
         } else {

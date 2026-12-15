@@ -352,13 +352,13 @@ where
     use crate::domain::model_view::types::PythonScratch;
     use crate::outbound::syntax::fixtures::contract::request;
     use ryo_language::walk::interface::SyntaxReadServicePort as _;
-    use ryo_language::{Count, FileTreeFactory, FileTrees as _, WalkError, writer};
-    let mut tree = FileTreeFactory::new(log.clone()).empty();
+    use ryo_language::{Count, FileTrees as _, WalkError};
+    let mut tree = ryo_language::testing::trees::factory::new(log.clone()).empty();
     let mut scratch = PythonScratch::default();
     let input = request("types.py", b"value: 'pkg.Type'\n");
     let kinds = Count::from(crate::domain::syntax::service::kinds().count());
-    let mut sink = writer(&mut tree, kinds);
-    let mut reader = S::Reader::from((parser, &mut sink, &mut scratch));
+    let sink = ryo_language::TreeRead::writer(&mut tree, kinds);
+    let mut reader = S::Reader::from((parser, &mut *sink, &mut scratch));
     reader.read(&input).expect("annotation");
     let module = S::parsed(&mut reader).expect("published tree");
     assert_eq!(module.ast.segments.len(), 1);
@@ -383,8 +383,8 @@ where
             && scratch.walk.ends.is_empty()
             && scratch.walk.segments.is_empty()
     );
-    let mut next_sink = writer(&mut tree, kinds);
-    let mut next_reader = S::Reader::from((parser, &mut next_sink, &mut scratch));
+    let next_sink = ryo_language::TreeRead::writer(&mut tree, kinds);
+    let mut next_reader = S::Reader::from((parser, &mut *next_sink, &mut scratch));
     next_reader.read(&input).expect("reused annotation");
     assert_eq!(next_reader.read(&input), Err(WalkError::Library));
     drop(next_reader);

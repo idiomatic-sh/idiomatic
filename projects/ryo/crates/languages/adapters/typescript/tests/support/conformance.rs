@@ -12,21 +12,21 @@ use super::contract::{
 use super::relations::catalog_fixtures;
 use super::tables_fake::{Collect, ColumnSink};
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Catalog as _, CatalogService, Coverage, FieldRequest, FileId,
-    FilePath, FileTree, GivenProjectInventory, Integer, LanguageNaming, ManifestFile, ManifestText,
-    NO_SYMBOL, NameText, NoteRequest, ObservedEntries, Position, ProjectRequest,
+    AbsenceCause, ByteSlice, Bytes, Catalog as _, CatalogService, Coverage, FieldRequest,
+    FileColumns, FileId, FilePath, GivenProjectInventory, Integer, LanguageNaming, ManifestFile,
+    ManifestText, NO_SYMBOL, NameText, NoteRequest, ObservedEntries, Position, ProjectRequest,
     ProjectSearchScope, Recognition, Relation, Repository, RootPath, SourcePath, Symbol,
-    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _, VisitRequest,
-    WalkRequest, WordRequest,
+    SymbolTable as _, SymbolTableService, SymbolText, Symbols, VisitRequest, WalkRequest,
+    WordRequest,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// Borrowed context for projecting tree relations (`SyntaxTree`, `SyntaxChild`, `SemanticSyntax`,
-/// `SemanticChild`) from a `FileTree`.
-struct TreeView<'a, I> {
+/// `SemanticChild`) from a `FileColumns`.
+struct TreeView<'a> {
     /// Finished file tree.
-    tree: &'a FileTree<I>,
+    tree: &'a FileColumns,
     /// Per-element token words.
     words: &'a [Symbol],
     /// Symbol table for resolving token text.
@@ -41,7 +41,7 @@ struct TreeView<'a, I> {
     shown: &'a str,
 }
 
-/// Native tree relation kind for direct projection from `FileTree`.
+/// Native tree relation kind for direct projection from `FileColumns`.
 #[derive(Clone, Copy)]
 enum NativeTreeRelation {
     /// `SyntaxTree`: all nodes and tokens.
@@ -55,14 +55,13 @@ enum NativeTreeRelation {
 }
 
 /// Projects one of the four native tree relations from `view` into `Vec<Vec<Cell>>`.
-fn project_tree_relation(
-    view: &TreeView<'_, impl ryo_language::Instruments>,
-    which: NativeTreeRelation,
-) -> Vec<Vec<Cell>> {
-    let total = usize::from(view.tree.element_count());
-    let own = usize::try_from(u32::from(view.tree.own_end()))
-        .unwrap_or(total)
-        .min(total);
+fn project_tree_relation(view: &TreeView<'_>, which: NativeTreeRelation) -> Vec<Vec<Cell>> {
+    let total = usize::from(ryo_language::FileSummary::from(view.tree).elements);
+    let own = usize::try_from(u32::from(
+        ryo_language::FileSummary::from(view.tree).own_end,
+    ))
+    .unwrap_or(total)
+    .min(total);
     let (limit, is_tree) = match which {
         NativeTreeRelation::SyntaxTree => (own, true),
         NativeTreeRelation::SyntaxChild => (own, false),
@@ -73,7 +72,9 @@ fn project_tree_relation(
     if is_tree {
         for raw in 0..limit {
             let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-            let kind_idx = usize::from(u16::from(view.tree.kind_of(pos)));
+            let kind_idx = usize::from(u16::from(
+                ryo_language::Element::from((view.tree, pos)).kind,
+            ));
             let kind_text = view
                 .kinds
                 .get(kind_idx)
@@ -88,7 +89,7 @@ fn project_tree_relation(
                     SymbolText::NoBytes | SymbolText::NotUtf8 => String::new(),
                 }
             };
-            let span = view.tree.span_of(pos);
+            let span = ryo_language::Element::from((view.tree, pos)).span;
             rows.push(vec![
                 Cell::Node(u32::from(pos)),
                 Cell::Name(kind_text),
@@ -103,7 +104,7 @@ fn project_tree_relation(
     } else {
         for raw in 0..limit {
             let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-            let parent = view.tree.parent_of(pos);
+            let parent = ryo_language::Element::from((view.tree, pos)).parent;
             if parent == pos {
                 continue;
             }
@@ -111,8 +112,12 @@ fn project_tree_relation(
             if parent_raw >= limit {
                 continue;
             }
-            let ordinal = Integer::from(i64::from(u32::from(view.tree.ordinal_of(pos))));
-            let field_idx = usize::from(u16::from(view.tree.field_of(pos)));
+            let ordinal = Integer::from(i64::from(u32::from(
+                ryo_language::Element::from((view.tree, pos)).ordinal,
+            )));
+            let field_idx = usize::from(u16::from(
+                ryo_language::Element::from((view.tree, pos)).field,
+            ));
             let field_text = view
                 .fields
                 .get(field_idx)
@@ -132,7 +137,7 @@ fn project_tree_relation(
 
 /// Walks one fixture input file and decodes all rows of `relation`, remapping node ids to DFS order.
 pub(super) fn read_relation_file(
-    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage,
     relation: Relation,
     shown: &str,
     source: &[u8],
@@ -142,7 +147,6 @@ pub(super) fn read_relation_file(
     let vocabulary = walk.vocabulary();
     let unknowns = walk.unknown_reasons();
     let mut reader = walk.open();
-    let mut tree = linked.tree();
     let mut symbols = Symbols::default();
     let visit = VisitRequest {
         request: WalkRequest {
@@ -158,7 +162,7 @@ pub(super) fn read_relation_file(
     let mut actual: Vec<Vec<Cell>> = Vec::new();
     let mut called = false;
     reader
-        .visit(visit, &mut tree, &mut symbols, &mut |file, syms| {
+        .visit(visit, &mut symbols, &mut |file, syms| {
             called = true;
             record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
             let dfs = dfs_order_map(file.tree);
@@ -348,9 +352,7 @@ fn expected_coverage(relation: Relation) -> (Coverage, Coverage) {
 }
 
 /// Verifies `walk.coverage(rel)` and `project.coverage(rel)` for every relation in the catalog.
-fn check_catalog_coverage(
-    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
-) {
+fn check_catalog_coverage(linked: &crate::support::contract::FixtureLanguage) {
     let walk = linked.walk();
     let project = linked.project();
     for &rel in CatalogService.all() {
@@ -405,7 +407,7 @@ fn walk_dir_sorted(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()
 /// Walks `root` to build the file inventory, manifests, raw bytes, and per-file notes for one
 /// manifest fixture.
 fn collect_project_fixture(
-    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage,
     root: &Path,
     replay: Option<(&ryo_replay::Capture, &str)>,
 ) -> Result<CollectedProject, String> {
@@ -415,7 +417,6 @@ fn collect_project_fixture(
 
     let walk = linked.walk();
     let mut reader = walk.open();
-    let mut tree = linked.tree();
     let mut symbols = Symbols::default();
 
     let mut files = Vec::with_capacity(rel_paths.len());
@@ -458,7 +459,7 @@ fn collect_project_fixture(
                 words: WordRequest::Unwanted,
             };
             reader
-                .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+                .visit(visit, &mut symbols, &mut |file, _syms| {
                     note = file.notes.clone();
                 })
                 .map_err(|err| format!("note walk of {rel_str} failed: {err:?}"))?;
@@ -478,7 +479,7 @@ fn collect_project_fixture(
 
 /// Runs `linked.project().project(...)` on a fixture directory and returns decoded rows per relation.
 fn run_project_fixture(
-    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage,
     root: &Path,
 ) -> Result<(CollectedProject, Collect, Symbols), String> {
     let collected = collect_project_fixture(linked, root, None)?;
@@ -742,7 +743,7 @@ fn assert_rows_eq(label: &str, actual: &[Vec<Cell>], mut expected: Vec<Vec<Cell>
 
 /// Verifies `tests/fixtures/manifests/workspace/` cell-for-cell across all 6 manifest relations.
 fn check_workspace_manifest_fixture(
-    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage,
     fixtures_root: &Path,
 ) -> Result<(), String> {
     let root = fixtures_root.join("manifests/workspace");
@@ -833,7 +834,7 @@ fn check_workspace_manifest_fixture(
 
 /// Verifies `tests/fixtures/manifests/invalid-manifest/` emits the exact diagnostic row.
 fn check_invalid_manifest_fixture(
-    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage,
     fixtures_root: &Path,
 ) -> Result<(), String> {
     let root = fixtures_root.join("manifests/invalid-manifest");
@@ -866,14 +867,13 @@ fn check_invalid_manifest_fixture(
 /// Walks every recognized source file in `spelled/`, `suite/`, and `corpus/` to verify zero
 /// panics, valid trees, and spelled-kind coverage.
 fn walk_pinned_directories(
-    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage,
     fixtures_root: &Path,
     seen_spelled: &mut BTreeSet<String>,
 ) -> Result<(), String> {
     let walk = linked.walk();
     let vocabulary = walk.vocabulary();
     let mut reader = walk.open();
-    let mut tree = linked.tree();
     let mut symbols = Symbols::default();
     for subdir in ["spelled", "suite", "corpus"] {
         let dir = fixtures_root.join(subdir);
@@ -907,10 +907,10 @@ fn walk_pinned_directories(
             };
             let mut visited = false;
             reader
-                .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+                .visit(visit, &mut symbols, &mut |file, _syms| {
                     visited = true;
                     assert!(
-                        usize::from(file.tree.element_count()) > 0,
+                        usize::from(ryo_language::FileSummary::from(file.tree).elements) > 0,
                         "{subdir}/{rel_str} must produce non-empty tree"
                     );
                     record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
@@ -971,7 +971,6 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     .map_err(|err| format!("typescript project wanted-gate contract failed: {err}"))?;
     ryo_language::check_render_capability(
         &linked,
-        linked.tree(),
         SourcePath::from("probe.ts"),
         ByteSlice::from(b"const x = 1;\n".as_slice()),
         ryo_language::RenderSupport::Unsupported,
@@ -982,7 +981,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
 
 /// Prepare the same input inventory and walk notes used by the project's conformance cases.
 pub(super) fn load_replay_manifest(
-    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage,
     capture: &ryo_replay::Capture,
     folder: &str,
 ) -> Result<CollectedProject, String> {

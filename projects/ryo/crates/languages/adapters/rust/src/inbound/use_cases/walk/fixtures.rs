@@ -26,7 +26,11 @@ impl ryo_language::walk::interface::LanguageServicePort for DeclineFiles {
 pub(crate) fn declining_walk() -> impl WalkProviderServicePort {
     crate::factory::build_worker(
         QuietKit,
-        DeclineFiles,
+        (
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+                .clone(),
+            DeclineFiles,
+        ),
         crate::factory::file_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
@@ -90,7 +94,13 @@ where
 {
     crate::factory::worker_with_syntax(
         instruments.clone(),
-        crate::domain::language::factory::new(instruments.clone()),
+        (
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                instruments.clone(),
+            ))
+            .clone(),
+            crate::domain::language::factory::new(instruments.clone()),
+        ),
         crate::factory::file_view(
             instruments.clone(),
             ryo_language::testing::dictionaries::factory::new(instruments),
@@ -112,23 +122,13 @@ pub(crate) struct FailingSyntax;
 
 impl<I: Instruments> SyntaxOutboundPort<I> for FailingSyntax {
     type Scratch = ParserScratch;
-    type Reader<'a, 'tree: 'a> = FailingSyntax;
+    type Reader<'a, Tree: ryo_language::TreeRead> = FailingSyntax;
 }
 
-impl<I>
-    From<(
-        &FailingSyntax,
-        &mut ryo_language::FileTreeWriter<'_, I>,
-        &mut ParserScratch,
-    )> for FailingSyntax
+impl<Tree: ryo_language::TreeRead> From<(&FailingSyntax, &mut Tree, &mut ParserScratch)>
+    for FailingSyntax
 {
-    fn from(
-        _: (
-            &FailingSyntax,
-            &mut ryo_language::FileTreeWriter<'_, I>,
-            &mut ParserScratch,
-        ),
-    ) -> Self {
+    fn from(_: (&FailingSyntax, &mut Tree, &mut ParserScratch)) -> Self {
         Self
     }
 }
@@ -182,10 +182,8 @@ pub(crate) struct DemandVisitor<'a, W> {
 impl<I: Instruments, W: ryo_language::Fillers<Instruments = I>>
     ryo_language::ParsedVisitServicePort<W> for DemandVisitor<'_, W>
 {
-    fn visit<'file>(
-        &mut self,
-        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-    ) where
+    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
@@ -196,21 +194,21 @@ impl<I: Instruments, W: ryo_language::Fillers<Instruments = I>>
 }
 
 /// Bind each test walk to a worker tree and dictionary before walking the file.
-pub(crate) struct FillProbe<'a, W, I> {
+pub(crate) struct FillProbe<'a, W, T> {
     /// Walk under test.
     walk: &'a W,
     /// Tree storage for the worker.
-    tree: ryo_language::FileTree<I>,
+    tree: T,
     /// Words for the fill.
     words: ryo_language::Dictionary,
 }
 
-impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<'a, W, I> {
+impl<'a, W: WalkProviderServicePort, T: ryo_language::TreeRead> FillProbe<'a, W, T> {
     /// Compose a single-file fixture with one selected kit.
-    pub(crate) fn new(walk: &'a W, kit: I) -> Self {
+    pub(crate) fn new(walk: &'a W, kit: W::Instruments, tree: T) -> Self {
         Self {
             walk,
-            tree: ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit.clone())),
+            tree,
             words: ryo_language::Dictionaries::layer(
                 &ryo_language::testing::dictionaries::factory::new(kit),
                 &ryo_language::FrozenDictionary::default(),
@@ -226,7 +224,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
         demand: Demand,
     ) -> Result<FillSummary, WalkError> {
         let mut scratch = W::Scratch::default();
-        let mut tree = ryo_language::writer(&mut self.tree, W::KIND_COUNT);
+        let tree = ryo_language::TreeRead::writer(&mut self.tree, W::KIND_COUNT);
         let mut visitor = DemandVisitor {
             worker: self.walk,
             words: self.words,
@@ -241,7 +239,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
             source,
             fields: FieldRequest::Wanted,
         };
-        ryo_language::walk::factory::new(self.walk, &mut tree, &mut scratch, &mut visitor)
+        ryo_language::walk::factory::new(self.walk, tree, &mut scratch, &mut visitor)
             .walk(request)?;
         let answer = visitor
             .answer
@@ -268,10 +266,8 @@ pub(crate) struct UnsupportedNamedVisitor<'a, W> {
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
     for UnsupportedNamedVisitor<'_, W>
 {
-    fn visit<'file>(
-        &mut self,
-        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-    ) where
+    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);

@@ -96,8 +96,9 @@ where
         types::Field,
     };
     use ryo_language::{ByteSlice, Count, FileId, Offset, Position, TreeWrite as _};
-    let mut file = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(storage));
-    let mut writer = ryo_language::writer(&mut file, Count::from(32_usize));
+    let mut file =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(storage));
+    let writer = ryo_language::TreeRead::writer(&mut file, Count::from(32_usize));
     let zero = Offset::from(0_u32);
     let empty = field_bits(Field::None);
     writer.enter_node(kind_bits(Kind::Node(Node::Toml)), empty, zero);
@@ -111,7 +112,7 @@ where
     }
     writer.leave_node(zero);
     let syntax = TomlSyntax {
-        table: ryo_language::finished(&mut writer),
+        table: ryo_language::TreeRead::finished(writer).as_ref(),
         decodings: &Decodings::default(),
         file: FileId::from(0_u32),
         text: ByteSlice::from(&b""[..]),

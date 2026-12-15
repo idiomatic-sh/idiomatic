@@ -60,7 +60,14 @@ impl<W: WalkProviderServicePort<Instruments = I>, I: Instruments> Reader<W, I> {
     {
         let relation = Item::relation();
         let count = Count::from(Item::columns().len());
-        match FillProbe::new(&self.walk, self.storage).fill(
+        match FillProbe::new(
+            &self.walk,
+            (self.storage).clone(),
+            ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+                self.storage,
+            )),
+        )
+        .fill(
             SourcePath::from(shown),
             ryo_language::ByteSlice::from(source),
             relation,
@@ -79,7 +86,7 @@ pub(crate) fn file_reader<'worker, 'f, I, V>(
 ) -> V::Reader<'worker, 'f>
 where
     I: Instruments,
-    V: crate::domain::file_view::interface::FileViewServicePort<I>,
+    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
 {
     V::Reader::from((worker, scratch))
 }

@@ -20,9 +20,9 @@ use crate::outbound::notes::adapters::postcard;
 use crate::outbound::notes::interface::NotesOutboundPort as _;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
-    ByteSlice, Bytes, Count, Dictionary, FieldCode, FieldRequest, FileId, Flag, Instruments,
-    KindBits, NameText, Offset, ParameterKind, Position, PropertyId, SourcePath, Symbol,
-    TreeWrite as _, WalkFactoryServicePort as _, WalkRequest, finished,
+    ByteSlice, Bytes, Count, Dictionary, FieldCode, FieldRequest, FileId, Flag, KindBits, NameText,
+    Offset, ParameterKind, Position, PropertyId, SourcePath, Symbol, TreeWrite as _,
+    WalkFactoryServicePort as _, WalkRequest,
 };
 use std::sync::{
     Arc,
@@ -116,6 +116,8 @@ fn succeeds() {
         crate::factory::tree_readers(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+                .clone(),
         )
         .1,
         QuietKit,
@@ -125,9 +127,10 @@ fn succeeds() {
 
 /// A numbered import declaration containing one string with a decoded spelling.
 fn check(service: &impl FactNotesServicePort) {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
-    let mut builder = ryo_language::writer(&mut tree, count);
+    let builder = ryo_language::TreeRead::writer(&mut tree, count);
     let field = FieldCode::from(0_u16);
     builder.enter_node(
         kind_bits(Kind::Node(Node::ImportDeclaration)),
@@ -156,7 +159,7 @@ fn check(service: &impl FactNotesServicePort) {
         }],
     };
     let file = TypeScriptFile {
-        table: finished(&mut builder),
+        table: ryo_language::TreeRead::finished(builder).as_ref(),
         source: ByteSlice::from(&b"import './a';"[..]),
         file: FileId::from(0_u32),
         model: &mut ReadIndexes::default(),
@@ -189,7 +192,7 @@ impl<S: SyntaxReadingServicePort> SyntaxReadingServicePort for TracedSyntax<S> {
     type Instruments = S::Instruments;
     fn numeric_literal_rows(
         &self,
-        file: &TypeScriptFile<'_, impl Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
     ) {
@@ -199,25 +202,25 @@ impl<S: SyntaxReadingServicePort> SyntaxReadingServicePort for TracedSyntax<S> {
         self.reader.word_sink(words, built)
     }
 
-    fn kind_bits(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> KindBits {
+    fn kind_bits(&self, file: &TypeScriptFile<'_>, at: Position) -> KindBits {
         self.reader.kind_bits(file, at)
     }
 
-    fn kind(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Kind {
+    fn kind(&self, file: &TypeScriptFile<'_>, at: Position) -> Kind {
         self.reader.kind(file, at)
     }
 
-    fn is_token(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Leaf {
+    fn is_token(&self, file: &TypeScriptFile<'_>, at: Position) -> Leaf {
         self.reader.is_token(file, at)
     }
 
-    fn parent(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Position {
+    fn parent(&self, file: &TypeScriptFile<'_>, at: Position) -> Position {
         self.reader.parent(file, at)
     }
 
     fn children<'a>(
         &'a self,
-        file: &'a TypeScriptFile<'_, impl Instruments>,
+        file: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         self.reader.children(file, at)
@@ -225,64 +228,56 @@ impl<S: SyntaxReadingServicePort> SyntaxReadingServicePort for TracedSyntax<S> {
 
     fn nodes<'a>(
         &'a self,
-        tree: &'a TypeScriptFile<'_, impl Instruments>,
+        tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         self.reader.nodes(tree, at)
     }
 
-    fn specifier(&self, tree: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Flag {
+    fn specifier(&self, tree: &TypeScriptFile<'_>, at: Position) -> Flag {
         self.reader.specifier(tree, at)
     }
 
-    fn start_of(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Offset {
+    fn start_of(&self, file: &TypeScriptFile<'_>, at: Position) -> Offset {
         self.reader.start_of(file, at)
     }
 
-    fn end_of(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Offset {
+    fn end_of(&self, file: &TypeScriptFile<'_>, at: Position) -> Offset {
         self.reader.end_of(file, at)
     }
 
-    fn decoded_of<'a>(
-        &self,
-        file: &'a TypeScriptFile<'_, impl Instruments>,
-        at: Position,
-    ) -> Option<NameText<'a>> {
+    fn decoded_of<'a>(&self, file: &'a TypeScriptFile<'_>, at: Position) -> Option<NameText<'a>> {
         let _previous = self.decodes.fetch_add(1, Ordering::Relaxed);
         self.reader.decoded_of(file, at)
     }
 
     fn property_of<'a>(
         &self,
-        file: &'a TypeScriptFile<'_, impl Instruments>,
+        file: &'a TypeScriptFile<'_>,
         at: Position,
         property: PropertyId,
     ) -> Option<NameText<'a>> {
         self.reader.property_of(file, at, property)
     }
 
-    fn last(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Position {
+    fn last(&self, file: &TypeScriptFile<'_>, at: Position) -> Position {
         self.reader.last(file, at)
     }
 
     fn positions<'a>(
         &'a self,
-        file: &'a TypeScriptFile<'_, impl Instruments>,
+        file: &'a TypeScriptFile<'_>,
     ) -> impl Iterator<Item = Position> + 'a {
         self.reader.positions(file)
     }
 
-    fn written<'a>(
-        &self,
-        file: &TypeScriptFile<'a, impl Instruments>,
-        at: Position,
-    ) -> NameText<'a> {
+    fn written<'a>(&self, file: &TypeScriptFile<'a>, at: Position) -> NameText<'a> {
         self.reader.written(file, at)
     }
 
     fn spelling(
         &self,
-        file: &TypeScriptFile<'_, impl Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
@@ -291,18 +286,14 @@ impl<S: SyntaxReadingServicePort> SyntaxReadingServicePort for TracedSyntax<S> {
 
     fn kind_symbol(
         &self,
-        file: &TypeScriptFile<'_, impl Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
         self.reader.kind_symbol(file, words, at)
     }
 
-    fn parameter_kind(
-        &self,
-        file: &TypeScriptFile<'_, impl Instruments>,
-        at: Position,
-    ) -> ParameterKind {
+    fn parameter_kind(&self, file: &TypeScriptFile<'_>, at: Position) -> ParameterKind {
         self.reader.parameter_kind(file, at)
     }
 
@@ -321,7 +312,7 @@ struct Capture(Bytes);
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
     for Capture
 {
-    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, QuietKit, &mut W::File<'file>>)
+    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
@@ -337,11 +328,12 @@ fn read_note<W>(worker: &W) -> Vec<String>
 where
     W: WalkProviderServicePort<Instruments = QuietKit>,
 {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut capture = Capture(Bytes::default());
     let result = ryo_language::walk::factory::new(
         worker,
-        &mut ryo_language::writer(&mut tree, W::KIND_COUNT),
+        ryo_language::TreeRead::writer(&mut tree, W::KIND_COUNT),
         &mut W::Scratch::default(),
         &mut capture,
     )
@@ -371,6 +363,8 @@ fn check_reader_selection() {
             let (views, reader) = crate::factory::tree_readers(
                 kit,
                 ryo_language::testing::dictionaries::factory::new(kit),
+                ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(kit))
+                    .clone(),
             );
             (
                 views,

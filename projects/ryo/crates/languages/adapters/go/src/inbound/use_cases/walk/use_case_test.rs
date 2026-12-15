@@ -11,7 +11,6 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{selected_walk, walk};
 
-use ryo_language::TreeRead as _;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
@@ -163,15 +162,14 @@ where
     };
     let mut scratch = W::Scratch::default();
     let mut file_tree =
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let tree = ryo_language::TreeRead::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
         unknown,
         unsupported: Flag::Lowered,
     };
-    ryo_language::walk::factory::new(instance, &mut tree, &mut scratch, &mut visitor)
-        .walk(request)?;
+    ryo_language::walk::factory::new(instance, tree, &mut scratch, &mut visitor).walk(request)?;
     if visitor.unsupported == Flag::Raised {
         Ok("unsupported")
     } else {
@@ -206,10 +204,7 @@ fn probe_linked_naming(
 ) -> Result<&'static str, WalkError> {
     let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
     let mut reader = linked.walk().open();
-    let (mut file_tree, mut symbols) = (
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
-        ryo_language::Symbols::default(),
-    );
+    let mut symbols = ryo_language::Symbols::default();
     let roles = crate::domain::roles::factory::new(
         QuietKit,
         crate::domain::siblings::factory::new(QuietKit),
@@ -231,14 +226,13 @@ fn probe_linked_naming(
                 notes: NoteRequest::Unwanted,
                 words: ryo_language::WordRequest::Unwanted,
             },
-            &mut file_tree,
             &mut symbols,
             &mut |file, _| {
                 assert_eq!(
-                    file.tree
-                        .children_of(ryo_language::Position::from(0_u32))
+                    ryo_language::Element::from((file.tree, ryo_language::Position::from(0_u32)))
+                        .children
                         .first()
-                        .map(|&at| file.tree.field_of(at)),
+                        .map(|&at| ryo_language::Element::from((file.tree, at)).field),
                     Some(roles.field_bits(field))
                 );
                 visited = true;
@@ -266,7 +260,7 @@ where
     let summary = Reader::new(
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         selected,
-        QuietKit,
+        ryo_language::testing::trees::factory::new(QuietKit),
     )
     .fill(
         path,
@@ -328,7 +322,12 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(label)
         }
         Given::DemandColumns => {
-            let summary = Reader::new(dictionaries, instance, QuietKit).fill(
+            let summary = Reader::new(
+                dictionaries,
+                instance,
+                ryo_language::testing::trees::factory::new(QuietKit),
+            )
+            .fill(
                 SourcePath::from("sample.go"),
                 ByteSlice::from(b"package p\nfunc alpha() {}\n".as_slice()),
                 Relation::Function,
@@ -337,7 +336,12 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(classify_fill(&summary, 4, 1))
         }
         Given::DemandExists => {
-            let summary = Reader::new(dictionaries, instance, QuietKit).fill(
+            let summary = Reader::new(
+                dictionaries,
+                instance,
+                ryo_language::testing::trees::factory::new(QuietKit),
+            )
+            .fill(
                 SourcePath::from("sample.go"),
                 ByteSlice::from(b"package p\nfunc alpha() {}\n".as_slice()),
                 Relation::Function,
@@ -346,7 +350,12 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(classify_fill(&summary, 4, 1))
         }
         Given::GoModWalk => {
-            let summary = Reader::new(dictionaries, instance, QuietKit).fill(
+            let summary = Reader::new(
+                dictionaries,
+                instance,
+                ryo_language::testing::trees::factory::new(QuietKit),
+            )
+            .fill(
                 SourcePath::from("go.mod"),
                 ByteSlice::from(
                     b"module example.com/app\nrequire example.com/a v1.0.0\n".as_slice(),
@@ -373,7 +382,7 @@ fn succeeds() {
     let summary = Reader::new(
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         walk(),
-        QuietKit,
+        ryo_language::testing::trees::factory::new(QuietKit),
     )
     .reading::<ryo_language::Function>("item.go", "package p\nfunc f() {}\n");
     assert_eq!(usize::from(summary.rows), 1);

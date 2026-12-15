@@ -7,12 +7,12 @@ use crate::fixtures::grown::{GrownShape, SHAPES, grown_source};
 use crate::fixtures::walking::{walk_words, walked_with, whole_demand};
 use ryo_language::{
     Catalog as _, CatalogService, Count, Dictionary, FactAnswer, FactSource as _, Relation,
-    TreeRead as _, WalkError,
+    WalkError,
 };
 use std::collections::BTreeMap;
 
 /// Target element count of the smaller generated file.
-const ELEMENTS: Count = ryo_language::count_from_le_bytes((2_048_usize).to_le_bytes());
+const ELEMENTS: Count = Count(2_048_usize);
 
 /// Multiplier between the smaller and larger generated files.
 const SCALE: usize = 4_usize;
@@ -32,14 +32,12 @@ struct CountVisitor<'a, W> {
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
     for CountVisitor<'_, W>
 {
-    fn visit<'file>(
-        &mut self,
-        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-    ) where
+    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
-        self.elements = usize::from(file.tree.element_count());
+        self.elements = usize::from(ryo_language::FileSummary::from(file.tree).elements);
         for &relation in CatalogService.all() {
             let demand = whole_demand(relation);
             let mut sink = ColumnSink::default();
@@ -58,7 +56,8 @@ fn measure(
     asked: Count,
 ) -> Result<(usize, BTreeMap<Relation, usize>), WalkError> {
     let walk = python_walk();
-    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut table =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut scratch = PythonWalkScratch::default();
     let mut words = match walk_words(&walk) {
         Ok(words) => words,
