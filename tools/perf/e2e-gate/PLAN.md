@@ -27,6 +27,8 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**CLI boundary.** The command template required a public trait where the compiler requires crate visibility. The template now enforces `pub(crate)`. The CLI checks the runner surface too, with 14 command privacy scenarios. Public SDK entry contracts still serve external callers. All four impacted TM definitions and Taplo passed. The corrected CLI example compiled with warnings denied, exercised valid and invalid arguments and rejected a private import. The latest full TM baseline at `20d22d8fb` is 8,986 findings and 30 suppressions. It includes stricter single-build enforcement and the four closed program proof gaps. Product migration follows separately. #1085 has five green remote checks, with Ryo pending at the last check.
+
 **Selected program behavior.** The shared service proof and programs tests check the chosen loader, binder, snapshots and restored programs. The focused programs scan went from 54 findings to 50 with no additions or suppressions. The 491 native rule scenarios and all ten affected definitions passed, as did 96 programs tests, strict Clippy and formatting. Opus review led to explicit refused loads, distinct loader assertions and new controls for result impostors and unchecked projections. The workspace totals below still refer to the earlier full scan.
 
 **CLI and SDK guard verification.** Nine TM versions passed, including 52 direct build and 70 substitution scenarios. Six native compiler groups, strict Clippy for construction and the library, Taplo, and the generated command and SDK samples passed. The lint crate’s all-target Clippy reports an existing unused check_tests method when compiled by its BDD target. In matched focused scans on unchanged product files, CLI went from 276 to 289 and SDK from 684 to 769. The new rules surface 14 findings in CLI query run alone. These focused results cannot be added to the earlier full total. Opus caught an unsupported fourth dependency, untraced arguments and overbroad rejection of factory references. The revised scenarios include each of those cases. Runtime tests still have to demonstrate that replacement changes the result.
@@ -351,7 +353,7 @@ TM 0.1.7 validated 395 packages after two specialized specs were replaced by the
 
 Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffold generation preserved 280 files including edits to 20 factories. A filled shared expectation compiled with warnings denied and an edited span failed. The following table covers the combined local workspace scan with these changes. Asymptote 0.2.4 passed EditorConfig, merge-conflict, typos and Taplo. [#1015](https://github.com/idiomatic-sh/idiomatic/pull/1015) documents the focused check and coordinated full scan. The two cold definition checks took 2.97 seconds together. A cached repeat took 0.06 seconds. The last published tool releases are tracked separately from asset verification.
 
-**TM 0.1.8 migration inventory at local snapshot `601141c31`.** Each row is the net result for that crate.
+**TM 0.1.8 migration inventory at local snapshot `20d22d8fb`.** Each row is the net result for that crate.
 
 | Area | Crate path under `crates/` | Active | Suppressed |
 |---|---|---:|---:|
@@ -359,12 +361,12 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Adapters | `languages/interface` | 792 | 10 |
 | Adapters | `kernel/table/adapters/store` | 0 | 0 |
 | Adapters | `kernel/table/adapters/column_pool` | 0 | 0 |
-| Edges | `edges/sdk` | 511 | 3 |
-| Edges | `edges/cli` | 283 | 2 |
+| Edges | `edges/sdk` | 596 | 3 |
+| Edges | `edges/cli` | 296 | 2 |
 | Kernel | `kernel/operators` | 2,031 | 5 |
 | Kernel | `kernel/plan` | 540 | 0 |
 | Kernel | `kernel/ryoql` | 274 | 0 |
-| Kernel | `kernel/programs` | 52 | 0 |
+| Kernel | `kernel/programs` | 48 | 0 |
 | Kernel | `kernel/relations` | 116 | 0 |
 | Kernel | `kernel/table/interface` | 0 | 0 |
 | Kernel | `kernel/tree` | 0 | 0 |
@@ -380,7 +382,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/json` | 6 | 0 |
 | Workflows | `workflows/query` | 583 | 1 |
 | Workflows | `workflows/validate` | 0 | 0 |
-| **Total** | **19 crates with remaining work** | **8,892** | **30** |
+| **Total** | **19 crates with remaining work** | **8,986** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
