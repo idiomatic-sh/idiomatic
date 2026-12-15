@@ -27,6 +27,12 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Validation migration and [full scan](https://github.com/idiomatic-sh/idiomatic/tree/590f888d1716ccf02e68b7bceadda30c4d5740f5).** The workflow went from 36 active findings to zero with no suppressions. Workspace totals are 9,656 active and 30 suppressed across 20 crates. This scan removed 46 findings and added 58, including 46 in query, six in CLI, five in SDK and a changed operator length report. The count includes the new visibility obligations. Two later template scenario corrections and the refusal and vocabulary verification changes require next-batch coverage.
+
+**API and evidence.** Validation exposes the inbound contract and `factory::new(check, lower, language, kit)`. Migrate callers from `ValidationFactory` and private adapter paths. The measured invocation supplies reports including steps. An untimed probe checks the full headings and another exercises location. The public report cannot independently attest the timed call’s discarded headings. A separate direct adapter test checks exact heading forwarding. Opus review prompted handling matching front refusals and reporting a vocabulary mismatch as an oracle failure. All 19 Rust tests and doctests, 13 behavior scenarios, strict all-target Clippy, six component selections, one workflow selection and all 28 wrong-answer challenges passed locally.
+
+**Separate API checks.** After correcting two stale engine links locally, both signature modes reported nine missing factories and 2,613 references outside the contract. Five of those touch validation through language and RyoQL types. All-features consumer checks found 2,516 forbidden routes and ten missing ones. Default consumer checks stopped at a feature-gated testing module after 1,192 findings. These different checks overlap. Never add their counts to TM totals.
+
 **Workflow visibility, local.** Internal outbound modules, application services and case helpers now use crate visibility. Fixtures name inbound types directly. Public inbound types and construction remain available. A fresh 47-file scaffold produced a filled workflow with five passing unit tests, no isolated nu-hex findings and no suppressions. Ten mutations failed as expected. Seven wider visibility mutations also failed under Rust. Opus identified an ambiguous negative case. It now includes the same imports as the passing fixture.
 
 **Verification scope.** All 395 TM versions passed, including a fresh run and a follow-up with 381 cached proofs. In a scoped comparison before consumer migration, the revised definitions surfaced 57 stale declarations and cleared two. The shared case template also affects other crate families. The integrated workspace scan will establish totals. [#1041](https://github.com/idiomatic-sh/idiomatic/pull/1041) contains the batch-clock support.
@@ -167,10 +173,10 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 |---|---|---:|---:|
 | Adapters | `engine` | 1,327 | 9 |
 | Adapters | `languages/interface` | 801 | 10 |
-| Adapters | `kernel/table/adapters/store` | 19 | 0 |
+| Adapters | `kernel/table/adapters/store` | 18 | 0 |
 | Adapters | `kernel/table/adapters/column_pool` | 0 | 0 |
-| Edges | `edges/sdk` | 579 | 3 |
-| Edges | `edges/cli` | 346 | 2 |
+| Edges | `edges/sdk` | 582 | 3 |
+| Edges | `edges/cli` | 349 | 2 |
 | Kernel | `kernel/operators` | 2,202 | 5 |
 | Kernel | `kernel/plan` | 590 | 0 |
 | Kernel | `kernel/ryoql` | 313 | 0 |
@@ -188,9 +194,9 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/css` | 81 | 0 |
 | Providers | `languages/adapters/markdown` | 65 | 0 |
 | Providers | `languages/adapters/json` | 19 | 0 |
-| Workflows | `workflows/query` | 558 | 1 |
-| Workflows | `workflows/validate` | 36 | 0 |
-| **Total** | **21 crates with remaining work** | **9,644** | **30** |
+| Workflows | `workflows/query` | 601 | 1 |
+| Workflows | `workflows/validate` | 0 | 0 |
+| **Total** | **20 crates with remaining work** | **9,656** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
