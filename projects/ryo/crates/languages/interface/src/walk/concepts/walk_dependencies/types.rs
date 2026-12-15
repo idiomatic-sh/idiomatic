@@ -47,3 +47,12 @@ pub struct TargetRoles<T, S> {
     /// Encode an unknown symbol for an unbound import.
     pub unknown_symbol: S,
 }
+
+/// Link resolution policies selected independently for an HTML document.
+#[derive(Debug, Clone)]
+pub struct BaseRoles<L, B> {
+    /// Resolve links relative to the effective base.
+    pub links: L,
+    /// Resolve the base itself against the document's original address.
+    pub base: B,
+}

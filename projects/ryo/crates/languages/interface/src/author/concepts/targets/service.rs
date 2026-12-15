@@ -129,18 +129,29 @@ fn normalize(path: PathPart<'_>, out: &mut ResolvedTarget) {
 /// Resolve link targets with the instruments selected by the calling walk.
 #[derive(Debug)]
 pub struct TargetResolutionService<'i, I: instrumentation::Instruments> {
-    /// Borrowed from the link reader.
-    instruments: &'i I,
+    /// Selected by the link reader or retained by a worker.
+    instruments: std::borrow::Cow<'i, I>,
 }
 
 impl<'i, I: instrumentation::Instruments> TargetResolutionService<'i, I> {
     /// Bind target resolution to the caller's instruments.
     #[must_use = "use the bound service to resolve targets"]
     pub const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+        Self {
+            instruments: std::borrow::Cow::Borrowed(instruments),
+        }
     }
 }
 
+impl<I: instrumentation::Instruments> TargetResolutionService<'static, I> {
+    /// Keep the caller's target resolver on a long-lived reader.
+    #[must_use = "use the bound service to resolve targets"]
+    pub const fn owned(instruments: I) -> Self {
+        Self {
+            instruments: std::borrow::Cow::Owned(instruments),
+        }
+    }
+}
 impl<I: instrumentation::Instruments> Targets for TargetResolutionService<'_, I> {
     fn reach_of(&self, written: WrittenTarget<'_>) -> TargetReach {
         TargetsService.reach_of(written)

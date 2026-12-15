@@ -140,7 +140,7 @@ pub use walk::concepts::{
     numbered::interface::{LanguageRegistration, RegistrationServicePort},
     walk_dependencies::{
         interface::WalkDependenciesServicePort,
-        types::{TargetRoles, TextRoles, WalkSelection},
+        types::{BaseRoles, TargetRoles, TextRoles, WalkSelection},
     },
 };
 pub use walk::constants::UNAVAILABLE_CAPABILITY;

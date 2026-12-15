@@ -29,3 +29,24 @@ fn standalone_input_preserves_its_recorder() {
         .readable_text(crate::ByteSlice::from(b"word\xff".as_slice()));
     assert_eq!(<&str>::from(text.0), "word");
 }
+
+#[test]
+fn link_and_document_policies_resolve_the_selected_path() {
+    use crate::Targets as _;
+    let roles = super::types::BaseRoles {
+        links: crate::TargetsService,
+        base: crate::author::concepts::targets::service::TargetResolutionService::owned(
+            instrumentation::Off,
+        ),
+    };
+    let link = crate::WrittenTarget(crate::NameText::from("next"));
+    let file = crate::SourcePath::from("site/index.html");
+    assert_eq!(
+        String::from(roles.links.resolve_target(file, link)),
+        "site/next"
+    );
+    assert_eq!(
+        String::from(roles.base.resolve_target(file, link)),
+        "site/next"
+    );
+}
