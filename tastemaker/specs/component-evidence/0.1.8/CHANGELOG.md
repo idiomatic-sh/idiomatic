@@ -1,3 +1,7 @@
+## 0.1.8
+
+Accept independently bound fixture values named for the operation while rejecting aliases of the observed result.
+
 ## 0.1.7
 
 Check that a borrowed reader exercises the selected worker with local scratch and an independent expected answer.

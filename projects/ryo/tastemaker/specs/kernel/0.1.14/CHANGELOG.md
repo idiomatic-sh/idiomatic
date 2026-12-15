@@ -1,3 +1,7 @@
+## 0.1.14
+
+Accept independently bound fixture values named for the operation while rejecting aliases of the observed result.
+
 ## 0.1.13
 
 Check the service port beside each application service, domain concept service, nested service or reader discovered by these placements. Preserve passive contracts without a service.

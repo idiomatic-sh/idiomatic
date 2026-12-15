@@ -1,5 +1,5 @@
 description = "Every service implementation runs a shared behavioral checker over its ServicePort."
-why = "An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
+why = "A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
 query = '''
 param roles: set<string>;
 param declarations: set<string>;
@@ -154,7 +154,7 @@ let statements = select b.owner as owner,e.id as id,e.kind as kind from bodies a
 let expressions = select s.owner as owner,e.id as id,e.kind as kind from statements as s join edges as e on s.id=e.parent where s.kind="expr-stmt";
 let statements-and-expressions = union(left=statements,right=expressions);
 let calls = antijoin(left=statements-and-expressions,right=gates,left-on=["id"],right-on=["id"]);
-let names-to-watch = select id from words where glob_any(text,"{check,assert_eq,assert_ne,todo,unimplemented,compile_error}");
+let names-to-watch = select id from words where glob_any(text,"{check,assert,assert_eq,assert_ne,todo,unimplemented,compile_error}");
 let role-functions = union(left=tests,right=checkers);
 let proof-statements = select c.owner as owner,c.id as id,c.kind as kind from statements-and-expressions as c join role-functions as f on c.owner=f.id;
 let local-values = select owner,id from proof-statements where glob_any(kind,"{let-stmt,use}");
@@ -196,7 +196,7 @@ let all-ids = union(left=nested-ids,right=direct-ids);
 let binding-ids = select p.owner as owner,p.pos as pos,p.stmt as stmt,p.id as pattern,e.id as id from all-ids as p join edges as e on p.binding=e.parent where e.kind="name";
 let binding-parts = select b.owner as owner,b.pos as pos,b.stmt as stmt,b.pattern as pattern,e.child as id from binding-ids as b join "syntax-child" as e on b.id=e.parent;
 let test-names = select p.owner as owner,p.pos as pos,p.stmt as stmt,p.pattern as pattern,w.text as name from binding-parts as p join words as w on p.id=w.id;
-let statement-macros = select s.owner as owner,s.pos as pos,e.id as id from test-lines as s join edges as e on s.id=e.parent where glob_any(e.kind,"{macro-call,macro-expr}");
+let statement-macros = select s.checker as owner,s.pos as pos,e.id as id from lines as s join edges as e on s.stmt=e.parent where glob_any(e.kind,"{macro-call,macro-expr}");
 let expansion-words = axis(from=statement-macros,relation="syntax-child",direction=descendant,domain=words);
 let expansions = select m.owner as owner,m.pos as pos,w.text as name from expansion-words as m join words as w on m.related=w.id;
 let expanded-names = select s.call as call,m.pos as pos from supplied-locals as s join expansions as m on s.owner=m.owner and s.name=m.name where m.pos<s.pos;
@@ -278,7 +278,31 @@ let derived = union(left=source-values,right=inherited);
 let aliases = select s.checker as checker,s.name as name from stores as s join derived as d on s.stmt=d.stmt;
 let uses-in-answer = select g.owner as checker,d.site as site,d.text as name from all-groups as g join dependencies as d on g.id=d.site;
 let reused = select u.site as site from uses-in-answer as u join aliases as a on u.checker=a.checker and u.name=a.name;
-let direct-cycle = select e.site as site from ends as e join dependencies as d on e.site=d.site where d.text=e.subject or d.text=e.operation or glob_any(d.text,"{check,compile_error,todo,unimplemented}");
+let duplicate-locals = select l.checker as checker,l.name as name from stores as l join stores as r on l.checker=r.checker and l.name=r.name where l.stmt!=r.stmt;
+let direct-bindings = select l.checker as checker,l.stmt as stmt,l.id as id from local-patterns as l join ident-pats as r on l.id=r.id;
+let plain-bindings = antijoin(left=direct-bindings,right=modifiers,left-on=["id"],right-on=["id"]);
+let initialized = select b.checker as checker,b.stmt as stmt from plain-bindings as b join edges as e on b.stmt=e.parent where glob_any(e.kind,"{literal,call-expr,record-expr,path-expr,array-expr,tuple-expr}");
+let bound-names = select s.checker as checker,s.stmt as stmt,s.name as name from initialized as b join stores as s on b.stmt=s.stmt;
+let unique-answers = antijoin(left=bound-names,right=duplicate-locals,left-on=["checker","name"],right-on=["checker","name"]);
+let answers-at = select b.checker as checker,b.name as name,l.pos as pos from unique-answers as b join lines as l on b.stmt=l.stmt;
+let same-word = select e.checker as checker,e.site as site,e.operation as name from ends as e join tokens as t on e.site=t.site where t.pos=6 and t.kind="ident" and t.text=e.operation;
+let more-terms = select site from tokens where pos>6 and not glob_any(kind,"{comma,r-paren}");
+let bare-answer = antijoin(left=same-word,right=more-terms,left-on=["site"],right-on=["site"]);
+let sites-at = select a.checker as checker,a.site as id,a.name as name from bare-answer as a;
+let statement-ids = select stmt as id from lines;
+let located-answers = axis(from=sites-at,relation="syntax-child",direction=nearest-ancestor,domain=statement-ids);
+let answer-lines = select a.checker as checker,a.id as site,a.name as name,l.pos as pos from located-answers as a join lines as l on a.related=l.stmt;
+let assertion-calls = select p.site as id from macro-paths as p join "reference" as r on p.id=r.occurrence where glob_any(r.target,"{assert,assert_eq,assert_ne,std::assert,std::assert_eq,std::assert_ne,core::assert,core::assert_eq,core::assert_ne}");
+let assertion-lines = axis(from=assertion-calls,relation="syntax-child",direction=nearest-ancestor,domain=statement-ids);
+let comparisons-at = select l.checker as owner,l.pos as pos from assertion-lines as a join lines as l on a.related=l.stmt;
+let replacements = antijoin(left=expansions,right=comparisons-at,left-on=["owner","pos"],right-on=["owner","pos"]);
+let previous = select a.checker as checker,a.site as site,a.name as name,a.pos as end,b.pos as start from answer-lines as a join answers-at as b on a.checker=b.checker and a.name=b.name where b.pos<a.pos;
+let expanded-answers = select a.site as site from previous as a join replacements as m on a.checker=m.owner and a.name=m.name where a.start<m.pos and m.pos<a.end;
+let earlier = antijoin(left=previous,right=expanded-answers,left-on=["site"],right-on=["site"]);
+let operation-words = select e.site as site from ends as e join dependencies as d on e.site=d.site where d.text=e.operation;
+let unproven = antijoin(left=operation-words,right=earlier,left-on=["site"],right-on=["site"]);
+let unsafe-words = select e.site as site from ends as e join dependencies as d on e.site=d.site where d.text=e.subject or glob_any(d.text,"{check,compile_error,todo,unimplemented}");
+let direct-cycle = union(left=unproven,right=unsafe-words);
 let circular = union(left=direct-cycle,right=reused);
 let independent = antijoin(left=ends,right=circular,left-on=["site"],right-on=["site"]);
 let nested-subject = select u.site as site from uses-in-answer as u join generic as g on u.checker=g.id and u.name=g.subject;
@@ -474,7 +498,6 @@ let buffer-initializers = select b.checker as checker,b.stmt as stmt,e.id as id 
 let buffer-factories = select b.checker as checker,b.stmt as stmt,e.id as id from buffer-initializers as b join edges as e on b.id=e.parent where e.kind="path-expr";
 let buffer-kinds = select b.checker as checker,b.stmt as stmt,c.target as target from buffer-factories as b join "static-call" as c on b.id=c.occurrence;
 let buffer-labels = select b.checker as checker,b.target as target,s.name as name from buffer-kinds as b join stores as s on b.stmt=s.stmt;
-let duplicate-locals = select l.checker as checker,l.name as name from stores as l join stores as r on l.checker=r.checker and l.name=r.name where l.stmt!=r.stmt;
 let unique-buffers = antijoin(left=buffer-labels,right=duplicate-locals,left-on=["checker","name"],right-on=["checker","name"]);
 let bound-buffers = select b.checker as checker,b.file as file,b.port as port,b.site as site,b.name as name from borrowed-buffers as b join unique-buffers as u on b.checker=u.checker and b.name=u.name where u.target=concat(b.buffer,"::default");
 let read-arguments = select b.site as site,t.id as id from bound-buffers as b join tokens as t on b.site=t.site where t.pos=11;
@@ -2709,4 +2732,230 @@ fn check<W>(worker: &W) where W: super::interface::ReadServicePort {
                W::Cursor::from((worker, &mut other)).decode(3).index);
 }
 """
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "operation-as-value"
+scenario = "A literal fixture can share the operation name."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let read = 6;
+    assert_eq!(reader.read(5), read);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "fixture-by-name"
+scenario = "The same spelling is valid for an independently built answer."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> Option<Row> { Some(Row { id: n + 1 }) } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let read = Some(Row { id: 6 });
+    assert_eq!(reader.read(5), read,);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "alias-of-answer"
+scenario = "An alias of the observed result remains dependent."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let result = reader.read(5); let read = result;
+    assert_eq!(reader.read(5), read);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "repeated-method"
+scenario = "A same-named fixture cannot excuse a second call."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let read = 6;
+    assert_eq!(reader.read(5), reader.read(5));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "other-subject"
+scenario = "Another receiver does not prove the expected value is independent."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let read = 6;
+    assert_eq!(reader.read(5), another.read(5));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "mutable-result"
+scenario = "An assigned binding cannot prove an independent expectation."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let mut read = 6; read = reader.read(5);
+    assert_eq!(reader.read(5), read);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "later-binding"
+scenario = "A later binding cannot supply the earlier assertion."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    assert_eq!(reader.read(5), read);
+    let read = 6;
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "macro-shadow"
+scenario = "A statement macro can replace the meaning of an earlier binding."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let read = 6;
+    replace!(read, reader.read(5));
+    assert_eq!(reader.read(5), read);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "two-args"
+scenario = "An argument list stays inside the checked call."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8, m: u8) -> u8 { n + m + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let read = 6;
+    assert_eq!(reader.read(2, 3), read);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "borrow"
+scenario = "An explicit borrow stays inside the checked call."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: &u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let read = 6;
+    assert_eq!(reader.read(&5), read);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "prior-assertion"
+scenario = "A prior assertion can call the operation before the fixture comparison."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let read = 6;
+    assert!(reader.read(0) > 0);
+    assert_eq!(reader.read(5), read);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "wrapped-call"
+scenario = "An expected value wrapped after another read remains dependent."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> Option<u8> { Some(n + 1) } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let read = Some(reader.read(5).unwrap());
+    assert_eq!(reader.read(5), read);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "record-call"
+scenario = "An expected record built from the result remains dependent."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> Row { Row { id: n + 1 } } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let read = Row { id: reader.read(5).id };
+    assert_eq!(reader.read(5), read);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-call"
+scenario = "A qualified operation call remains dependent."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let read = ReadServicePort::read(reader, 5);
+    assert_eq!(reader.read(5), read);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "out-of-scope"
+scenario = "A local in a nested block cannot vouch for a checker parameter."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit), 6); }
+fn check(reader: &impl ReadServicePort, read: u8) {
+    { let read = 6; }
+    assert_eq!(reader.read(5), read);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "macro-prior"
+scenario = "An earlier statement macro cannot shadow a later immutable binding."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    replace!(read, reader.read(5));
+    let read = 6;
+    assert_eq!(reader.read(5), read);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "shadowed-assertion"
+scenario = "An assertion macro replaced in the file can rebind the answer."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+macro_rules! assert { ($name:ident, $value:expr) => { let $name = $value; } }
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let read = 6;
+    assert!(read, reader.read(5));
+    assert_eq!(reader.read(5), read);
+}
+'''
 then.findings = [{ path = "src/read/service.rs" }]

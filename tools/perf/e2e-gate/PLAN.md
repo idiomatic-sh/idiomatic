@@ -27,6 +27,8 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Expected answers · [asset 18](TASTEMAKER.md#asset-bugs).** Stacked on [#1006](https://github.com/idiomatic-sh/idiomatic/pull/1006). The focused checker and evidence suites passed. All 395 definitions passed locally. Comparing the isolated candidate before and after this change removed one service-contract finding in the JSON provider and added none. Opus identified nested expressions and shadowing, now covered by the rule. Separate macro work exposed 98 construction sites across 34 files in a provisional combined scan. These are outside the expected-answer change.
+
 **Shared adapter dependencies · [asset 24](TASTEMAKER.md#asset-bugs).** Stacked on [#1005](https://github.com/idiomatic-sh/idiomatic/pull/1005). The two focused suites and all 395 active definitions passed. The comparison with the earlier enum candidate changed no workspace findings. The integrated scan remains separate. Opus prompted the additional import controls. These checks establish identity and placement. The contract tests still own the behavioral proof.
 
 **Enum payload ownership · [asset 19](TASTEMAKER.md#asset-bugs).** The first candidate incorrectly cleared six parameter findings on an axis traversal whose reader is constrained on the method. Requiring proof for every payload restored all six and reproduced the parent’s 9,751 findings and 30 suppressions. After Opus review, the focused scenario also distinguishes two local scalar records by the capability one implements. All 395 definitions passed locally. The full scan with this final distinction is pending. No production code changed.

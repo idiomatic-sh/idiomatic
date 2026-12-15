@@ -1,3 +1,7 @@
+## 0.4.18
+
+Accept independently bound fixture values named for the operation while rejecting aliases of the observed result.
+
 ## 0.4.17
 
 Check the generated factory constructor name and visibility while leaving its typed inputs and return contract to the role.

@@ -1,3 +1,7 @@
+## 0.1.7
+
+Accept independently bound fixture values named for the operation while rejecting aliases of the observed result.
+
 # service-contract-test
 
 ## 0.1.6
