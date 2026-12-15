@@ -1,8 +1,9 @@
 //! Unit tests for typed query checking via `LowerServicePort::judge` (`domain/plan/tests.tsv` typing rows).
 
-use crate::cases::{check_query, check_query_with, lower_service, sample_kinds};
+use crate::cases::{check_query, check_query_with, sample_kinds};
 use crate::lower::errors::PlanError;
 use crate::lower::interface::LowerServicePort as _;
+use crate::lower::service_test::lower_fixture::lower_service;
 use ryo_ryoql::CheckError;
 
 fn assert_refused(source: &str, expected_substring: &str) {
@@ -348,7 +349,7 @@ pub(super) fn operator_input<'q>(
     query: &'q CheckedQuery,
     columns: &[(&str, CellKind)],
 ) -> (TypingState<'q>, &'q StepName, &'q Call) {
-    let mut state = crate::cases::typing_state(query);
+    let mut state = crate::lower::service_test::lower_fixture::typing_state(query);
     let input = &query.linked.steps[0];
     let result = &query.linked.steps[1];
     let Expression::Call(call) = &result.expression else {

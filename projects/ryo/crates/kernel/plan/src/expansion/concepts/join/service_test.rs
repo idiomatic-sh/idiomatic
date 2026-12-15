@@ -1,10 +1,11 @@
 //! Unit tests for lowering `join(...)` sugar calls into two-source `Select` steps.
 
-use crate::cases::{TestEventLog, check_query, count_enters, count_leaves, single_pack};
+use crate::cases::{TestEventLog, check_query, count_enters, count_leaves};
 use crate::expansion::concepts::join::service::JoinSelects;
 use crate::expansion::concepts::state::types::{OperatorSpelling, ProgramScope};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
+use crate::lower::service_test::lower_fixture::single_pack;
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, OperatorCatalogService, StepNumber};
 use ryo_relations::CatalogService;
@@ -40,12 +41,13 @@ fn lower_join_call_lowers_two_relation_inputs_into_select() {
 
     let pack = single_pack("join-rule", source);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-        pack: &pack,
-        hosted: &[],
-        declared: &[],
-        bound_observations: &[],
-    });
+    let expanded = crate::lower::service_test::lower_fixture::expansion(CatalogService, ops, Off)
+        .expand(ExpandRequest {
+            pack: &pack,
+            hosted: &[],
+            declared: &[],
+            bound_observations: &[],
+        });
     assert!(expanded.unplanned.is_empty(), "{:?}", expanded.unplanned);
     assert!(calls(&expanded.steps).iter().any(|step_call| matches!(
         step_call,

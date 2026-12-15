@@ -1,10 +1,11 @@
 //! Unit tests for two-pass pack expansion and deferred observer lowering.
 
-use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, single_pack};
+use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
 use crate::expansion::concepts::pack::service::{new_expander, rollback};
 use crate::expansion::concepts::state::types::{RelationLen, RollbackMark, StepLen};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
+use crate::lower::service_test::lower_fixture::single_pack;
 use instrumentation::Off;
 use ryo_operators::OperatorCatalogService;
 use ryo_relations::CatalogService;
@@ -30,7 +31,8 @@ fn expand_pack_inner_expands_rule_and_records_emitted_step() {
 
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let log = TestEventLog::default();
-    let owner = crate::cases::expansion(CatalogService, ops, log.clone());
+    let owner =
+        crate::lower::service_test::lower_fixture::expansion(CatalogService, ops, log.clone());
     let point = "ryo_plan::expansion::concepts::pack::service::finish_written_program";
     assert_eq!(count_enters(&log.events(), point), 0);
     let expanded = owner.expand(request);
@@ -54,7 +56,7 @@ fn finish_written_program_reports_the_unresolved_emit_and_closes_the_measurement
         "let n = select id, file, span from \"syntax-tree\";\nemit missing subject file key(span);",
     );
     let log = TestEventLog::default();
-    let owner = crate::cases::expansion(
+    let owner = crate::lower::service_test::lower_fixture::expansion(
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         log.clone(),

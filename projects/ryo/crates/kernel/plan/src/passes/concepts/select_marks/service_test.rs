@@ -1,8 +1,9 @@
 //! Unit tests for semijoin, count, and scalar predicate pushdown select marks.
 
-use crate::cases::{LogEvent, TestEventLog, single_pack};
+use crate::cases::{LogEvent, TestEventLog};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
+use crate::lower::service_test::lower_fixture::single_pack;
 use crate::passes::concepts::expressions::service::FilterExpressions;
 use crate::passes::concepts::select_marks::service::{SelectMarks, flatten_unions, mark_counts};
 use instrumentation::Off;
@@ -18,12 +19,15 @@ fn select_marks_marks_semijoin_and_pushdown() {
                  emit p subject \"file\" key(\"span\");";
     let pack = single_pack("r0", query);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let mut expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-        pack: &pack,
-        hosted: &[],
-        declared: &[],
-        bound_observations: &[],
-    });
+    let mut expanded =
+        crate::lower::service_test::lower_fixture::expansion(CatalogService, ops, Off).expand(
+            ExpandRequest {
+                pack: &pack,
+                hosted: &[],
+                declared: &[],
+                bound_observations: &[],
+            },
+        );
     let log = TestEventLog::default();
     let marks = SelectMarks::new(log.clone());
     assert_eq!(log.events(), Vec::<LogEvent>::new());
@@ -52,12 +56,15 @@ fn select_marks_pushes_consumer_filter_and_cross_equality_into_multikey_join() {
                  emit f subject \"file\" key(\"span\");";
     let pack = single_pack("r0", query);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let mut expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-        pack: &pack,
-        hosted: &[],
-        declared: &[],
-        bound_observations: &[],
-    });
+    let mut expanded =
+        crate::lower::service_test::lower_fixture::expansion(CatalogService, ops, Off).expand(
+            ExpandRequest {
+                pack: &pack,
+                hosted: &[],
+                declared: &[],
+                bound_observations: &[],
+            },
+        );
     let log = TestEventLog::default();
     SelectMarks::new(log.clone()).mark_semijoins(&mut expanded.steps);
     assert_eq!(log.events(), semijoin_events(0));
@@ -85,12 +92,15 @@ fn flatten_unions_collapses_single_consumer_chains_and_deduplicates_inputs() {
                  emit u2 subject \"file\" key(\"span\");";
     let pack = single_pack("r0", query);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let mut expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-        pack: &pack,
-        hosted: &[],
-        declared: &[],
-        bound_observations: &[],
-    });
+    let mut expanded =
+        crate::lower::service_test::lower_fixture::expansion(CatalogService, ops, Off).expand(
+            ExpandRequest {
+                pack: &pack,
+                hosted: &[],
+                declared: &[],
+                bound_observations: &[],
+            },
+        );
     assert!(flatten_unions(&mut expanded.steps).0 >= 2);
     let top_union = calls(&expanded.steps)
         .iter()

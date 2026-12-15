@@ -1,12 +1,10 @@
 //! Unit tests for unified keyed crossing demand proofs across selects and hierarchy axes.
 
-use crate::cases::{
-    ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, lower_service, sample_kinds,
-    single_pack,
-};
+use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, sample_kinds};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
 use crate::lower::interface::LowerServicePort as _;
+use crate::lower::service_test::lower_fixture::{lower_service, single_pack};
 use crate::lower::types::LowerRequest;
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::columns::types::{Locality, StepReach};
@@ -23,12 +21,13 @@ use std::collections::BTreeSet;
 fn demand_collectors_return_empty_when_no_crossing_inputs_exist() {
     let pack = single_pack("r0", ALPHA_ROOT_QUERY);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-        pack: &pack,
-        hosted: &[],
-        declared: &[],
-        bound_observations: &[],
-    });
+    let expanded = crate::lower::service_test::lower_fixture::expansion(CatalogService, ops, Off)
+        .expand(ExpandRequest {
+            pack: &pack,
+            hosted: &[],
+            declared: &[],
+            bound_observations: &[],
+        });
     let rule = RuleOrdinal::from(0_u32);
     let local = RuleLocality::new(Off).compute_local_steps(
         &expanded.steps,
@@ -172,12 +171,15 @@ fn axis_from_equal_to_source_is_refused() {
         "let e = select parent, child from \"syntax-child\";\nemit e subject \"parent\" key(\"child\");",
     );
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let mut expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-        pack: &pack,
-        hosted: &[],
-        declared: &[],
-        bound_observations: &[],
-    });
+    let mut expanded =
+        crate::lower::service_test::lower_fixture::expansion(CatalogService, ops, Off).expand(
+            ExpandRequest {
+                pack: &pack,
+                hosted: &[],
+                declared: &[],
+                bound_observations: &[],
+            },
+        );
     // Synthesize a cross-file Axis step where `from == relation == step 0`.
     let base_step = ryo_operators::StepNumber::from(0_usize);
     let axis_step = ryo_operators::StepNumber::from(expanded.steps.as_ref().calls.len());

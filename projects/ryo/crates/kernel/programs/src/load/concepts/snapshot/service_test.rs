@@ -52,8 +52,8 @@ fn real_services() -> (
     let syntax = RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off);
     let parse = ryo_ryoql::factory::new(syntax, Off);
     let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
-    let lower_load = crate::cases::real_lower();
-    let lower_bind = crate::cases::real_lower();
+    let lower_load = crate::load::service_test::lower_fixture::real_lower();
+    let lower_bind = crate::load::service_test::lower_fixture::real_lower();
     let prepare_load = PrepareService::new(
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),

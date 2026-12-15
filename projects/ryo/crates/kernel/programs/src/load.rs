@@ -11,7 +11,7 @@ pub mod interface;
 /// Loading service, admission and coverage derivation, and `Programs` readers.
 pub(crate) mod service;
 #[cfg(test)]
-mod service_test;
+pub(crate) mod service_test;
 /// Request, answer, admission, coverage, refusal, and `Programs` types.
 pub mod types;
 #[cfg(test)]

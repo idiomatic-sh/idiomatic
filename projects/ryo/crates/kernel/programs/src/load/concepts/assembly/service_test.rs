@@ -4,11 +4,11 @@
 use super::interface::AssemblyServicePort;
 use crate::cases::{
     MockLower, MockPrepare, SAMPLE_QUERY, TestEnv, assert_refused_ordinals, base, catalog_rel,
-    empty_catalog, local_rule, lock, make_plan, plan_rel, prepared_with_refused_rules, rule_id,
-    simple_rule,
+    empty_catalog, local_rule, lock, make_plan, plan_rel, rule_id, simple_rule,
 };
 use crate::load::interface::LoadServicePort as _;
 use crate::load::service::{absent_word, bases, emit, hosted, plan, symbols};
+use crate::load::service_test::lower_fixture::prepared_with_refused_rules;
 use crate::load::types::{LoadRequest, LoadedRules, PackSource, RuleRefusal, RuleSource};
 use instrumentation::Off;
 use ryo_operators::{
@@ -82,8 +82,14 @@ fn load_with_specs(
             RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
-        MockLower::with_plan(crate::cases::real_lower(), plan_data),
-        crate::cases::scripted_prepare(prepare, ryo_symbols::factory::new(Off)),
+        MockLower::with_plan(
+            crate::load::service_test::lower_fixture::real_lower(),
+            plan_data,
+        ),
+        crate::load::service_test::lower_fixture::scripted_prepare(
+            prepare,
+            ryo_symbols::factory::new(Off),
+        ),
         SampleTerms,
         ryo_relations::CatalogService,
         ryo_symbols::factory::new(Off),
@@ -460,8 +466,8 @@ fn compact_plan_deduplicates_shared_steps_and_materializes_losslessly() {
 fn build_reports_empty_lowering_and_assembly_once() {
     let kit = instrumentation::recording::Recorder::default();
     let owner = super::factory::new(
-        MockLower::empty(crate::cases::real_lower()),
-        crate::cases::scripted_prepare(
+        MockLower::empty(crate::load::service_test::lower_fixture::real_lower()),
+        crate::load::service_test::lower_fixture::scripted_prepare(
             MockPrepare::default(),
             ryo_symbols::factory::new(kit.clone()),
         ),
@@ -500,8 +506,11 @@ fn check_empty(service: &impl AssemblyServicePort) {
 #[test]
 fn assembles_the_missing_emit_refusal() {
     check(&super::factory::new(
-        MockLower::empty(crate::cases::real_lower()),
-        crate::cases::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
+        MockLower::empty(crate::load::service_test::lower_fixture::real_lower()),
+        crate::load::service_test::lower_fixture::scripted_prepare(
+            MockPrepare::default(),
+            ryo_symbols::factory::new(Off),
+        ),
         SampleTerms,
         ryo_symbols::factory::new(Off),
         crate::load::concepts::admission::factory::new(ryo_relations::CatalogService, Off),
