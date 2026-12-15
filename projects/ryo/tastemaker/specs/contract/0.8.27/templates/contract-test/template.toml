@@ -75,7 +75,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath, TreeRead as _,
+    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath,
     VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
@@ -112,20 +112,11 @@ fn subject(given: Input) -> Result<Value, Failure> {
     };
     let path = SourcePath::from("source");
     let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = ryo_language::Symbols::default();
     let mut visits = 0_usize;
     let mut elements = 0_usize;
     {
-        let mut reader = ryo_language::VisitSession::new(
-            linked.walk(),
-            &mut tree,
-            &mut symbols,
-            |file, _| {
-                visits += 1;
-                elements = usize::from(file.tree.element_count());
-            },
-        );
+        let mut reader = linked.walk().open();
         reader.visit(VisitRequest {
             request: WalkRequest {
                 path,
@@ -136,6 +127,9 @@ fn subject(given: Input) -> Result<Value, Failure> {
             naming,
             notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
+        }, &mut symbols, &mut |file, _| {
+            visits += 1;
+            elements = usize::from(ryo_language::FileSummary::from(file.tree).elements);
         })?;
     }
     let walk = linked.walk();
@@ -243,7 +237,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath, TreeRead as _,
+    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath,
     VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
@@ -280,20 +274,11 @@ fn subject(given: Input) -> Result<Value, Failure> {
     };
     let path = SourcePath::from("source");
     let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = ryo_language::Symbols::default();
     let mut visits = 0_usize;
     let mut elements = 0_usize;
     {
-        let mut reader = ryo_language::VisitSession::new(
-            linked.walk(),
-            &mut tree,
-            &mut symbols,
-            |file, _| {
-                visits += 1;
-                elements = usize::from(file.tree.element_count());
-            },
-        );
+        let mut reader = linked.walk().open();
         reader.visit(VisitRequest {
             request: WalkRequest {
                 path,
@@ -304,6 +289,9 @@ fn subject(given: Input) -> Result<Value, Failure> {
             naming,
             notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
+        }, &mut symbols, &mut |file, _| {
+            visits += 1;
+            elements = usize::from(ryo_language::FileSummary::from(file.tree).elements);
         })?;
     }
     let walk = linked.walk();
@@ -408,7 +396,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath, TreeRead as _,
+    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath,
     VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
@@ -445,20 +433,11 @@ fn subject(given: Input) -> Result<Value, Failure> {
     };
     let path = SourcePath::from("source");
     let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = ryo_language::Symbols::default();
     let mut visits = 0_usize;
     let mut elements = 0_usize;
     {
-        let mut reader = ryo_language::VisitSession::new(
-            linked.walk(),
-            &mut tree,
-            &mut symbols,
-            |file, _| {
-                visits += 1;
-                elements = usize::from(file.tree.element_count());
-            },
-        );
+        let mut reader = linked.walk().open();
         reader.visit(VisitRequest {
             request: WalkRequest {
                 path,
@@ -469,6 +448,9 @@ fn subject(given: Input) -> Result<Value, Failure> {
             naming,
             notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
+        }, &mut symbols, &mut |file, _| {
+            visits += 1;
+            elements = usize::from(ryo_language::FileSummary::from(file.tree).elements);
         })?;
     }
     let walk = linked.walk();

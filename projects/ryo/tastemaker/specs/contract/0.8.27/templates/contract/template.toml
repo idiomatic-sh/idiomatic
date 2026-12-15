@@ -10,7 +10,7 @@ use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
+use ryo_language::{TreeRead, Fillers, ParsedFile, ParsedVisitServicePort};
 use ryo_language::{
     Count, Expansions, FileRelation, Instruments, OptionalCapability, ParseConfigurationIdentity,
     ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath,
@@ -60,7 +60,7 @@ where
     V: FillsServicePort<I>,
 {
     type Instruments = I;
-    type File<'f> = RelationFile<'f, I> where Self: 'f;
+    type File<'f> = RelationFile<'f> where Self: 'f;
     type Renderer = compile_error!("TM: select the syntax renderer for this provider");
 
     fn instruments(&self) -> &I {
@@ -106,8 +106,8 @@ where
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
-    type UseCase<'a, 'tree: 'a, C: ParsedVisitServicePort<Self> + 'a> =
-        WalkUseCaseImpl<'a, 'tree, Self, C>;
+    type UseCase<'a, Tree: TreeRead, C: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, C>;
     type Scratch = compile_error!("TM: supply the provider WalkScratch type containing parser: ParserScratch");
     const KIND_COUNT: Count = compile_error!("TM: derive the complete provider vocabulary count");
 
@@ -149,29 +149,29 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(super) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
+pub(super) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
-    tree: &'a mut FileTreeWriter<'tree, W::Instruments>,
+    tree: &'a mut Tree,
     /// Reusable per-file working storage.
     scratch: &'a mut W::Scratch,
     /// Consumer of the completed tree and its facts.
     visit: &'a mut V,
 }
 
-impl<'a, 'tree, W: WalkProviderServicePort, V>
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     From<(
         &'a W,
-        &'a mut FileTreeWriter<'tree, W::Instruments>,
+        &'a mut Tree,
         &'a mut W::Scratch,
         &'a mut V,
-    )> for WalkUseCaseImpl<'a, 'tree, W, V>
+    )> for WalkUseCaseImpl<'a, Tree, W, V>
 {
     fn from(
         (provider, tree, scratch, visit): (
             &'a W,
-            &'a mut FileTreeWriter<'tree, W::Instruments>,
+            &'a mut Tree,
             &'a mut W::Scratch,
             &'a mut V,
         ),
@@ -185,7 +185,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
+impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
     S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -202,7 +202,7 @@ where
             || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
                 .read(&request),
         )?;
-        let finished_tree = ryo_language::finished(tree);
+        let finished_tree = tree.finished().as_ref();
         let mut model = compile_error!("TM: build the borrowed RelationFile from the completed tree, request and provider scratch");
         self.visit.visit(ParsedFile {
             tree: finished_tree,
@@ -305,7 +305,7 @@ use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
+use ryo_language::{TreeRead, Fillers, ParsedFile, ParsedVisitServicePort};
 use ryo_language::{
     Count, Expansions, FileRelation, Instruments,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
@@ -364,7 +364,7 @@ where
     V: FillsServicePort<I>,
 {
     type Instruments = I;
-    type File<'f> = RelationFile<'f, I> where Self: 'f;
+    type File<'f> = RelationFile<'f> where Self: 'f;
     type Renderer = ryo_language::NoSyntaxRenderer;
 
     fn instruments(&self) -> &I {
@@ -410,8 +410,8 @@ where
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
-    type UseCase<'a, 'tree: 'a, C: ParsedVisitServicePort<Self> + 'a> =
-        WalkUseCaseImpl<'a, 'tree, Self, C>;
+    type UseCase<'a, Tree: TreeRead, C: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, C>;
     type Scratch = crate::domain::syntax::types::Scratch;
 
     const KIND_COUNT: Count =
@@ -455,29 +455,29 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(super) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
+pub(super) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
-    tree: &'a mut FileTreeWriter<'tree, W::Instruments>,
+    tree: &'a mut Tree,
     /// Reusable per-file working storage.
     scratch: &'a mut W::Scratch,
     /// Consumer of the completed tree and its facts.
     visit: &'a mut V,
 }
 
-impl<'a, 'tree, W: WalkProviderServicePort, V>
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     From<(
         &'a W,
-        &'a mut FileTreeWriter<'tree, W::Instruments>,
+        &'a mut Tree,
         &'a mut W::Scratch,
         &'a mut V,
-    )> for WalkUseCaseImpl<'a, 'tree, W, V>
+    )> for WalkUseCaseImpl<'a, Tree, W, V>
 {
     fn from(
         (provider, tree, scratch, visit): (
             &'a W,
-            &'a mut FileTreeWriter<'tree, W::Instruments>,
+            &'a mut Tree,
             &'a mut W::Scratch,
             &'a mut V,
         ),
@@ -491,7 +491,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
+impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
     S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -508,7 +508,7 @@ where
             || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
                 .read(&request),
         )?;
-        let finished_tree = ryo_language::finished(tree);
+        let finished_tree = tree.finished().as_ref();
         let mut model = RelationFile::from((finished_tree, &request, scratch));
         self.visit.visit(ParsedFile {
             tree: finished_tree,
@@ -635,7 +635,7 @@ use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
+use ryo_language::{TreeRead, Fillers, ParsedFile, ParsedVisitServicePort};
 use ryo_language::{
     Count, Expansions, FileRelation, Instruments,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
@@ -694,7 +694,7 @@ where
     V: FillsServicePort<I>,
 {
     type Instruments = I;
-    type File<'f> = RelationFile<'f, I> where Self: 'f;
+    type File<'f> = RelationFile<'f> where Self: 'f;
     type Renderer = ryo_language::NoSyntaxRenderer;
 
     fn instruments(&self) -> &I {
@@ -740,8 +740,8 @@ where
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
-    type UseCase<'a, 'tree: 'a, C: ParsedVisitServicePort<Self> + 'a> =
-        WalkUseCaseImpl<'a, 'tree, Self, C>;
+    type UseCase<'a, Tree: TreeRead, C: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, C>;
     type Scratch = crate::domain::syntax::types::Scratch;
 
     const KIND_COUNT: Count =
@@ -785,29 +785,29 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(super) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
+pub(super) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
-    tree: &'a mut FileTreeWriter<'tree, W::Instruments>,
+    tree: &'a mut Tree,
     /// Reusable per-file working storage.
     scratch: &'a mut W::Scratch,
     /// Consumer of the completed tree and its facts.
     visit: &'a mut V,
 }
 
-impl<'a, 'tree, W: WalkProviderServicePort, V>
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     From<(
         &'a W,
-        &'a mut FileTreeWriter<'tree, W::Instruments>,
+        &'a mut Tree,
         &'a mut W::Scratch,
         &'a mut V,
-    )> for WalkUseCaseImpl<'a, 'tree, W, V>
+    )> for WalkUseCaseImpl<'a, Tree, W, V>
 {
     fn from(
         (provider, tree, scratch, visit): (
             &'a W,
-            &'a mut FileTreeWriter<'tree, W::Instruments>,
+            &'a mut Tree,
             &'a mut W::Scratch,
             &'a mut V,
         ),
@@ -821,7 +821,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
+impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
     S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -838,7 +838,7 @@ where
             || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
                 .read(&request),
         )?;
-        let finished_tree = ryo_language::finished(tree);
+        let finished_tree = tree.finished().as_ref();
         let mut model = RelationFile::from((finished_tree, &request, scratch));
         self.visit.visit(ParsedFile {
             tree: finished_tree,
@@ -867,7 +867,7 @@ use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
+use ryo_language::{TreeRead, Fillers, ParsedFile, ParsedVisitServicePort};
 use ryo_language::{
     Count, Expansions, FileRelation, Instruments,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
@@ -926,7 +926,7 @@ where
     V: FillsServicePort<I>,
 {
     type Instruments = I;
-    type File<'f> = RelationFile<'f, I> where Self: 'f;
+    type File<'f> = RelationFile<'f> where Self: 'f;
     type Renderer = ryo_language::NoSyntaxRenderer;
 
     fn instruments(&self) -> &I {
@@ -972,8 +972,8 @@ where
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
-    type UseCase<'a, 'tree: 'a, C: ParsedVisitServicePort<Self> + 'a> =
-        WalkUseCaseImpl<'a, 'tree, Self, C>;
+    type UseCase<'a, Tree: TreeRead, C: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, C>;
     type Scratch = crate::domain::syntax::types::Scratch;
 
     const KIND_COUNT: Count =
@@ -1017,29 +1017,29 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(super) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
+pub(super) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
-    tree: &'a mut FileTreeWriter<'tree, W::Instruments>,
+    tree: &'a mut Tree,
     /// Reusable per-file working storage.
     scratch: &'a mut W::Scratch,
     /// Consumer of the completed tree and its facts.
     visit: &'a mut V,
 }
 
-impl<'a, 'tree, W: WalkProviderServicePort, V>
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     From<(
         &'a W,
-        &'a mut FileTreeWriter<'tree, W::Instruments>,
+        &'a mut Tree,
         &'a mut W::Scratch,
         &'a mut V,
-    )> for WalkUseCaseImpl<'a, 'tree, W, V>
+    )> for WalkUseCaseImpl<'a, Tree, W, V>
 {
     fn from(
         (provider, tree, scratch, visit): (
             &'a W,
-            &'a mut FileTreeWriter<'tree, W::Instruments>,
+            &'a mut Tree,
             &'a mut W::Scratch,
             &'a mut V,
         ),
@@ -1053,7 +1053,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
+impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
     S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -1070,7 +1070,7 @@ where
             || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
                 .read(&request),
         )?;
-        let finished_tree = ryo_language::finished(tree);
+        let finished_tree = tree.finished().as_ref();
         let mut model = RelationFile::from((finished_tree, &request, scratch));
         self.visit.visit(ParsedFile {
             tree: finished_tree,
@@ -1111,7 +1111,7 @@ use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
+use ryo_language::{TreeRead, Fillers, ParsedFile, ParsedVisitServicePort};
 use ryo_language::{
     Count, Expansions, FileRelation, Instruments,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
@@ -1170,7 +1170,7 @@ where
     V: FillsServicePort<I>,
 {
     type Instruments = I;
-    type File<'f> = RelationFile<'f, I> where Self: 'f;
+    type File<'f> = RelationFile<'f> where Self: 'f;
     type Renderer = ryo_language::NoSyntaxRenderer;
 
     fn instruments(&self) -> &I {
@@ -1216,8 +1216,8 @@ where
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
-    type UseCase<'a, 'tree: 'a, C: ParsedVisitServicePort<Self> + 'a> =
-        WalkUseCaseImpl<'a, 'tree, Self, C>;
+    type UseCase<'a, Tree: TreeRead, C: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, C>;
     type Scratch = crate::domain::syntax::types::Scratch;
 
     const KIND_COUNT: Count =
@@ -1261,29 +1261,29 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(super) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
+pub(super) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
-    tree: &'a mut FileTreeWriter<'tree, W::Instruments>,
+    tree: &'a mut Tree,
     /// Reusable per-file working storage.
     scratch: &'a mut W::Scratch,
     /// Consumer of the completed tree and its facts.
     visit: &'a mut V,
 }
 
-impl<'a, 'tree, W: WalkProviderServicePort, V>
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     From<(
         &'a W,
-        &'a mut FileTreeWriter<'tree, W::Instruments>,
+        &'a mut Tree,
         &'a mut W::Scratch,
         &'a mut V,
-    )> for WalkUseCaseImpl<'a, 'tree, W, V>
+    )> for WalkUseCaseImpl<'a, Tree, W, V>
 {
     fn from(
         (provider, tree, scratch, visit): (
             &'a W,
-            &'a mut FileTreeWriter<'tree, W::Instruments>,
+            &'a mut Tree,
             &'a mut W::Scratch,
             &'a mut V,
         ),
@@ -1314,7 +1314,7 @@ where
             || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
                 .read(&request),
         )?;
-        let finished_tree = ryo_language::finished(tree);
+        let finished_tree = tree.finished().as_ref();
         let mut model = RelationFile::from((finished_tree, &request, scratch));
         self.visit.visit(ParsedFile {
             tree: finished_tree,
@@ -1596,7 +1596,7 @@ use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
+use ryo_language::{TreeRead, Fillers, ParsedFile, ParsedVisitServicePort};
 use ryo_language::{
     Count, Expansions, FileRelation, Instruments,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
@@ -1655,7 +1655,7 @@ where
     V: FillsServicePort<I>,
 {
     type Instruments = I;
-    type File<'f> = RelationFile<'f, I> where Self: 'f;
+    type File<'f> = RelationFile<'f> where Self: 'f;
     type Renderer = ryo_language::NoSyntaxRenderer;
 
     fn instruments(&self) -> &I {
@@ -1701,8 +1701,8 @@ where
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
-    type UseCase<'a, 'tree: 'a, C: ParsedVisitServicePort<Self> + 'a> =
-        WalkUseCaseImpl<'a, 'tree, Self, C>;
+    type UseCase<'a, Tree: TreeRead, C: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, C>;
     type Scratch = crate::domain::syntax::types::Scratch;
 
     const KIND_COUNT: Count =
@@ -1746,29 +1746,29 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(super) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
+pub(super) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
-    tree: &'a mut FileTreeWriter<'tree, W::Instruments>,
+    tree: &'a mut Tree,
     /// Reusable per-file working storage.
     scratch: &'a mut W::Scratch,
     /// Consumer of the completed tree and its facts.
     visit: &'a mut V,
 }
 
-impl<'a, 'tree, W: WalkProviderServicePort, V>
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     From<(
         &'a W,
-        &'a mut FileTreeWriter<'tree, W::Instruments>,
+        &'a mut Tree,
         &'a mut W::Scratch,
         &'a mut V,
-    )> for WalkUseCaseImpl<'a, 'tree, W, V>
+    )> for WalkUseCaseImpl<'a, Tree, W, V>
 {
     fn from(
         (provider, tree, scratch, visit): (
             &'a W,
-            &'a mut FileTreeWriter<'tree, W::Instruments>,
+            &'a mut Tree,
             &'a mut W::Scratch,
             &'a mut V,
         ),
@@ -1782,7 +1782,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
+impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
     S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -1799,7 +1799,7 @@ where
             || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
                 .read(&request),
         )?;
-        let finished_tree = ryo_language::finished(tree);
+        let finished_tree = tree.finished().as_ref();
         let mut model = RelationFile::from((finished_tree, &request, scratch));
         self.visit.visit(ParsedFile {
             tree: finished_tree,
@@ -1831,7 +1831,7 @@ use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
+use ryo_language::{TreeRead, Fillers, ParsedFile, ParsedVisitServicePort};
 use ryo_language::{
     Count, Expansions, FileRelation, Instruments,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
@@ -1890,7 +1890,7 @@ where
     V: FillsServicePort<I>,
 {
     type Instruments = I;
-    type File<'f> = RelationFile<'f, I> where Self: 'f;
+    type File<'f> = RelationFile<'f> where Self: 'f;
     type Renderer = ryo_language::NoSyntaxRenderer;
 
     fn instruments(&self) -> &I {
@@ -1936,8 +1936,8 @@ where
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
-    type UseCase<'a, 'tree: 'a, C: ParsedVisitServicePort<Self> + 'a> =
-        WalkUseCaseImpl<'a, 'tree, Self, C>;
+    type UseCase<'a, Tree: TreeRead, C: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, C>;
     type Scratch = crate::domain::syntax::types::Scratch;
 
     const KIND_COUNT: Count =
@@ -1981,29 +1981,29 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(super) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
+pub(super) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
-    tree: &'a mut FileTreeWriter<'tree, W::Instruments>,
+    tree: &'a mut Tree,
     /// Reusable per-file working storage.
     scratch: &'a mut W::Scratch,
     /// Consumer of the completed tree and its facts.
     visit: &'a mut V,
 }
 
-impl<'a, 'tree, W: WalkProviderServicePort, V>
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     From<(
         &'a W,
-        &'a mut FileTreeWriter<'tree, W::Instruments>,
+        &'a mut Tree,
         &'a mut W::Scratch,
         &'a mut V,
-    )> for WalkUseCaseImpl<'a, 'tree, W, V>
+    )> for WalkUseCaseImpl<'a, Tree, W, V>
 {
     fn from(
         (provider, tree, scratch, visit): (
             &'a W,
-            &'a mut FileTreeWriter<'tree, W::Instruments>,
+            &'a mut Tree,
             &'a mut W::Scratch,
             &'a mut V,
         ),
@@ -2017,7 +2017,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
+impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
     S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -2034,7 +2034,7 @@ where
             || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
                 .read(&request),
         )?;
-        let finished_tree = ryo_language::finished(tree);
+        let finished_tree = tree.finished().as_ref();
         let mut model = RelationFile::from((finished_tree, &request, scratch));
         self.visit.visit(ParsedFile {
             tree: finished_tree,
