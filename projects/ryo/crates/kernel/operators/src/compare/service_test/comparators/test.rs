@@ -2,7 +2,7 @@
 #![cfg(test)]
 use super::fixtures::{Unread, Worker};
 use crate::compare::concepts::binding::service_test::PureBinder;
-use crate::compare::service::CompareService;
+use crate::compare::service::PureComparison as _;
 use crate::compare::types::{Membership, Scalar};
 use crate::{
     FunctionItems, compare::interface::CompareServicePort as _, compare::types::Comparator,
@@ -37,7 +37,7 @@ pub(super) fn operand(cell: Cell<'_>, worker: &mut Worker<impl InternServicePort
     }
 }
 pub(super) fn verdict(expr: &Scalar, worker: &mut Worker<impl InternServicePort>) -> bool {
-    CompareService::new(FunctionItems::all(), Off)
+    crate::compare::factory::new(FunctionItems::all(), Off)
         .selected_pure::<Unread>(expr, &[], &[], worker)
         .expect("valid scalar operands")
         == PredicateOutcome::Holds
@@ -237,7 +237,7 @@ fn compares_with_the_current_rows_pattern() {
     let patterns = [glob_m, glob_o];
     let rows = [vec![Words(&names), Words(&patterns)]];
     let verdicts = [0_u32, 1].map(|row| {
-        CompareService::new(FunctionItems::all(), Off)
+        crate::compare::factory::new(FunctionItems::all(), Off)
             .selected_pure(&dynamic, &rows, &[row.into()], &mut worker)
             .expect("valid glob")
             == PredicateOutcome::Holds
@@ -251,7 +251,7 @@ fn compares_with_the_current_rows_pattern() {
     let invalid = Scalar::Call(Function::Matches, vec![column(0), column(0)]);
     let invalid_column = [bracket];
     let refused = matches!(
-        CompareService::new(FunctionItems::all(), Off).selected_pure(
+        crate::compare::factory::new(FunctionItems::all(), Off).selected_pure(
             &invalid,
             &[vec![Words(&invalid_column)]],
             &[0.into()],
@@ -286,7 +286,7 @@ fn compares_a_fixed_name_to_the_original_three_rows() {
         );
         (0..3_u32)
             .filter(|row| {
-                CompareService::new(FunctionItems::all(), Off)
+                crate::compare::factory::new(FunctionItems::all(), Off)
                     .selected_pure(&expr, &rows, &[(*row).into()], &mut worker)
                     .expect("valid name row")
                     == PredicateOutcome::Holds
@@ -305,16 +305,19 @@ fn compares_a_fixed_name_to_the_original_three_rows() {
 fn a_number_the_query_wrote_is_that_number() {
     let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
     let authored = PlanExpression::Literal(PlanConstant::Number(PlanNumber::Whole(7.into())));
-    let bound = PureBinder::new(ryo_symbols::factory::new(Off), Off)
-        .bind_pure(
-            &authored,
-            &[],
-            std::iter::empty(),
-            worker.symbols(),
-            &mut None,
-        )
-        .expect("literal number binds");
-    let value = CompareService::new(FunctionItems::all(), Off)
+    let bound = PureBinder::new(
+        ryo_symbols::factory::new(Off),
+        crate::compare::factory::new(FunctionItems::all(), Off),
+    )
+    .bind_pure(
+        &authored,
+        &[],
+        std::iter::empty(),
+        worker.symbols(),
+        &mut None,
+    )
+    .expect("literal number binds");
+    let value = crate::compare::factory::new(FunctionItems::all(), Off)
         .projected_pure::<Unread>(&bound, &[], &[], &mut worker)
         .expect("literal number projects");
     crate::cases::check(
@@ -329,7 +332,7 @@ fn a_number_the_query_wrote_is_that_number() {
 #[test]
 fn finite_text_keeps_the_original_cell_domains() {
     let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
-    let compare = CompareService::new(FunctionItems::all(), Off);
+    let compare = crate::compare::factory::new(FunctionItems::all(), Off);
     for (left, right, expected) in [
         (Text("2"), Text("1"), true),
         (Whole(2), Text("1"), false),

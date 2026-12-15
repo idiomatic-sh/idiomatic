@@ -1,6 +1,5 @@
 //! Verify kernel dispatch readiness checks reject unprepared worker buffers.
 use super::interface::ExecuteServicePort as _;
-use crate::compare::service::CompareService;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::types::Evaluation;
@@ -18,7 +17,7 @@ fn check_step_ready_rejects_unprepared_worker_shape() {
     let mut work = test_operations::workload(OperatorName::Rows, 1, Off).expect("rows workload");
     let kernels = crate::kernels::service::KernelsService::new(
         &crate::operator_catalog::factory::new(OperatorItems::all(), Off),
-        CompareService::new(FunctionItems::all(), Off),
+        crate::compare::factory::new(FunctionItems::all(), Off),
         ryo_symbols::factory::new(Off),
         Off,
         crate::kernels::concepts::select::factory::new(Off),

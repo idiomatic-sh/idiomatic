@@ -10,22 +10,22 @@ pub trait CompareServicePort {
     ///
     /// ```
     /// use instrumentation::Off;
-    /// use ryo_operators::{compare::interface::CompareServicePort, CompareService, compare::types::Function};
-    /// let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
+    /// use ryo_operators::{compare::interface::CompareServicePort, compare::types::Function};
+    /// let compare = ryo_operators::compare::factory::new(ryo_operators::FunctionItems::all(), Off);
     /// assert!(compare.bind(Function::GlobAny, b"a*".as_slice().into()).is_ok());
     /// ```
     ///
     /// ```compile_fail,E0308
     /// use instrumentation::Off;
-    /// use ryo_operators::{compare::types::Comparator, compare::interface::CompareServicePort, CompareService};
-    /// let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
+    /// use ryo_operators::{compare::types::Comparator, compare::interface::CompareServicePort};
+    /// let compare = ryo_operators::compare::factory::new(ryo_operators::FunctionItems::all(), Off);
     /// let _ = compare.bind(Comparator::Equal, b"a".as_slice().into());
     /// ```
     ///
     /// ```compile_fail,E0308
     /// use instrumentation::Off;
-    /// use ryo_operators::{compare::types::Comparator, compare::interface::CompareServicePort, CompareService};
-    /// let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
+    /// use ryo_operators::{compare::types::Comparator, compare::interface::CompareServicePort};
+    /// let compare = ryo_operators::compare::factory::new(ryo_operators::FunctionItems::all(), Off);
     /// let _ = compare.bind(Comparator::Less, b"a".as_slice().into());
     /// ```
     ///

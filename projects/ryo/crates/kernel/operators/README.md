@@ -26,7 +26,8 @@ let call = OperatorCall::Union(UnionArguments {
 assert_eq!(catalog.name(&call), OperatorName::Union);
 assert_eq!(catalog.inputs(&call), StepInputs(vec![first, second]));
 
-use ryo_operators::{compare::interface::CompareServicePort, CompareService, compare::types::Function, compare::types::PredicateOutcome, compare::concepts::scalar_selection::interface::ScalarSelectionServicePort};
+use ryo_operators::{compare::interface::CompareServicePort, compare::types::Function, compare::types::PredicateOutcome, compare::concepts::scalar_selection::interface::ScalarSelectionServicePort};
+#[derive(Clone)]
 struct UseSuffix;
 impl ScalarSelectionServicePort for UseSuffix {
     fn select(&self, function: Function) -> Function {
@@ -37,7 +38,7 @@ impl ScalarSelectionServicePort for UseSuffix {
     }
 }
 
-let compare = CompareService::new(UseSuffix, instrumentation::Off);
+let compare = ryo_operators::compare::factory::new(UseSuffix, instrumentation::Off);
 let test = compare.bind(Function::StartsWith, b".rs".as_slice().into()).unwrap();
 assert_eq!(
     ryo_operators::compare::service::holds(&test, b"lib.rs".as_slice().into()),

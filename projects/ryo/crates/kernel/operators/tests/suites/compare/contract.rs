@@ -1,13 +1,13 @@
 //! The selected predicate policy must reach real literal and alternative binding.
 use instrumentation::Off;
 use ryo_operators::{
-    CompareService, FunctionItems,
-    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
+    FunctionItems, compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::interface::CompareServicePort, compare::service::holds, compare::types::Function,
     compare::types::PredicateOutcome,
 };
 
 /// Use the suffix implementation when an authored query asks for a prefix.
+#[derive(Clone)]
 struct Suffix;
 impl ScalarSelectionServicePort for Suffix {
     fn select(&self, function: Function) -> Function {
@@ -21,8 +21,8 @@ impl ScalarSelectionServicePort for Suffix {
 
 #[test]
 fn independent_workers_keep_their_selection_across_failed_binding() {
-    let prefix = CompareService::new(FunctionItems::all(), Off);
-    let suffix = CompareService::new(Suffix, Off);
+    let prefix = ryo_operators::compare::factory::new(FunctionItems::all(), Off);
+    let suffix = ryo_operators::compare::factory::new(Suffix, Off);
     check(&prefix, PredicateOutcome::Holds, PredicateOutcome::Fails);
     check(&suffix, PredicateOutcome::Fails, PredicateOutcome::Holds);
     check(&prefix, PredicateOutcome::Holds, PredicateOutcome::Fails);

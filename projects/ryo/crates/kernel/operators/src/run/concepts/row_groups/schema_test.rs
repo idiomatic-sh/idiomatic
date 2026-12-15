@@ -1,7 +1,7 @@
 //! The original equality and key cases, through stored postings and borrowed row keys.
 #![cfg(test)]
 use super::schema::{DistinctRows, Occurrence};
-use crate::compare::service::CompareService;
+use crate::compare::service::PureComparison as _;
 use crate::compare::types::Scalar;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::run::concepts::resources::service as resources;
@@ -120,7 +120,7 @@ fn word_keys() -> Result<(), OperatorFault> {
     );
     let one = || Scalar::Value(CellKind::Number, 1.into());
     let equal = Scalar::Compare(Comparator::Equal, Box::new(one()), Box::new(one()));
-    let raised = CompareService::new(FunctionItems::all(), Off).projected_pure(
+    let raised = crate::compare::factory::new(FunctionItems::all(), Off).projected_pure(
         &equal,
         &[vec![extended.column(0.into())]],
         &[0.into()],

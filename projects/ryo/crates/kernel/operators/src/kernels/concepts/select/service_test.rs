@@ -2,7 +2,6 @@
 use super::interface::SelectServicePort;
 use super::service::seeded_target;
 use super::types::{AccessPath, Admission, CandidateSource};
-use crate::compare::service::CompareService;
 use crate::compare::types::Comparator;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::recipe::types::BoundOperation;
@@ -209,7 +208,7 @@ fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
     let node = crate::prepare::service::bound_node(&work.plan, work.node);
     let planner = crate::kernels::service::KernelsService::new(
         &crate::operator_catalog::factory::new(OperatorItems::all(), Off),
-        CompareService::new(FunctionItems::all(), Off),
+        crate::compare::factory::new(FunctionItems::all(), Off),
         ryo_symbols::factory::new(Off),
         Off,
         ScanOnly,

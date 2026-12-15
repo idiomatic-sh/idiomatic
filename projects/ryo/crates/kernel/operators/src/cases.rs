@@ -3,7 +3,7 @@ use crate::compare::collections::functions::interface::{
     FunctionInput, FunctionKind, FunctionResult, FunctionsItem, PredicateInput, PredicateMode,
 };
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
-use crate::compare::service::{CompareService, holds};
+use crate::compare::service::holds;
 use crate::compare::types::MadeText;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::collections::operators::interface::{
@@ -360,7 +360,7 @@ fn check_scalar_registration(name: Function, case: &ScalarCase<'_>, module: &str
     );
     assert_eq!(PredicateMode::from(name), mode);
     let kit = Recorder::default();
-    let binder = CompareService::new(FunctionItems::all(), kit.clone());
+    let binder = crate::compare::factory::new(FunctionItems::all(), kit.clone());
     match case {
         ScalarCase::Predicate {
             right,
@@ -416,7 +416,7 @@ pub(crate) fn check_function<T>(subject: &T, kit: &Recorder, name: Function, cas
 where
     T: FunctionsItem,
 {
-    let functions = CompareService::new(FunctionItems::all(), kit.clone());
+    let functions = crate::compare::factory::new(FunctionItems::all(), kit.clone());
     let registered = functions.scalar_function(name).expect("valid registration");
     assert_eq!(registered, name);
     let (module, _) = std::any::type_name::<T>()

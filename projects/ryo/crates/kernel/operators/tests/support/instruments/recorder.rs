@@ -7,7 +7,7 @@ use ops::compare::types::Function;
 use ops::run::interface::RunServicePort as _;
 use ryo_operators as ops;
 use ryo_operators::{
-    CompareService, FunctionItems, OperatorItems, compare::interface::CompareServicePort as _,
+    FunctionItems, OperatorItems, compare::interface::CompareServicePort as _,
     operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
     operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
@@ -76,7 +76,7 @@ pub(crate) fn operations_observed() {
 /// Bind each scalar through the real operation and check its declared response.
 pub(crate) fn bindings_observed() {
     let kit = Recorder::default();
-    let service = CompareService::new(FunctionItems::all(), kit.clone());
+    let service = ryo_operators::compare::factory::new(FunctionItems::all(), kit.clone());
     let mut expected = BTreeSet::new();
     for (function, word, predicate) in [
         (Function::Camel, "camel", false),

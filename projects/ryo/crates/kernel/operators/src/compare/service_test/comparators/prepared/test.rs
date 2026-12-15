@@ -2,7 +2,6 @@
 #![cfg(test)]
 use super::super::worker::test;
 use crate::compare::service as compare;
-use crate::compare::service::CompareService;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort as _;
@@ -208,7 +207,7 @@ fn separate_requests_have_separate_patterns_and_verdict_storage() {
 
 #[test]
 fn text_glob_polarity_and_regex_family_keep_their_own_meanings() {
-    let compare = CompareService::new(FunctionItems::all(), Off);
+    let compare = crate::compare::factory::new(FunctionItems::all(), Off);
     let star = compare
         .bind(Function::GlobAny, b"*".as_slice().into())
         .unwrap();

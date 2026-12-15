@@ -7,8 +7,8 @@ use ryo_operators::compare::service as compare;
 use ryo_operators::match_binding::interface::MatchBindingServicePort as _;
 use ryo_operators::scalar_match::interface::ScalarMatchServicePort as _;
 use ryo_operators::{
-    CompareService, FunctionItems, compare::interface::CompareServicePort as _,
-    compare::types::Function, compare::types::PredicateOutcome,
+    FunctionItems, compare::interface::CompareServicePort as _, compare::types::Function,
+    compare::types::PredicateOutcome,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -26,7 +26,7 @@ fn compiled_and_interpreted_alternatives_reuse_the_worker_program() {
     }
     let _profiler = Profiler::builder().testing().build();
     let kit = Recorder::default();
-    let compare = CompareService::new(FunctionItems::all(), kit.clone());
+    let compare = ryo_operators::compare::factory::new(FunctionItems::all(), kit.clone());
     let program = compare
         .bind_globs(&["src/*.rs".to_owned().into(), "case[1-3]".to_owned().into()])
         .expect("valid alternatives");
@@ -70,7 +70,7 @@ fn borrowing_a_worker_and_matching_symbol_cells_allocates_nothing() {
     }
     let _profiler = Profiler::builder().testing().build();
     let kit = Recorder::default();
-    let compare = CompareService::new(FunctionItems::all(), kit.clone());
+    let compare = ryo_operators::compare::factory::new(FunctionItems::all(), kit.clone());
     let predicate = compare
         .bind(Function::StartsWith, b"data/".as_slice().into())
         .expect("prefix");

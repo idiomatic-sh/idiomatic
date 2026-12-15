@@ -3,6 +3,7 @@ use divan::Divan;
 use fixtures::DirectKernel;
 use instrumentation::Instruments;
 use ordered_study::Study;
+use ryo_operators::FunctionItems;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     operator_catalog::types::OperatorName,
@@ -92,7 +93,9 @@ fn replay() -> Result<(), ReplayError> {
         bind_scan,
     )?;
     compare::register(&mut suite, &manifest_dir.join("tests/fixtures/compare"))?;
-    suite.run::<CompareReplay>(&scalar_manifest)?;
+    suite.run_with::<CompareReplay, _>(&scalar_manifest, |kit| {
+        ryo_operators::compare::factory::new(FunctionItems::all(), kit)
+    })?;
     suite.run_corpus_matrix_with::<CatalogReplay, _>(&run_dir, builder::operator_catalog)?;
     suite.run_corpus_matrix_with::<ReplacementReplay, _>(&run_dir, |kit| {
         let worker = builder::worker(kit.clone(), builder::empty_tree().lookup().clone());

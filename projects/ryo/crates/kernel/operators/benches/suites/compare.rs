@@ -5,25 +5,24 @@ use crate::projection::ProjectionKit;
 use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use divan::Bencher;
-use instrumentation::{Instruments, Off};
-use op::match_binding::interface::MatchBindingServicePort as _;
+use instrumentation::Off;
+use op::match_binding::interface::MatchBindingServicePort;
 use op::scalar_match::interface::ScalarMatchServicePort as _;
 use ryo_operators as op;
 use ryo_operators::compare::service as compare;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    CompareService, FunctionItems, compare::interface::CompareServicePort as _,
-    compare::types::BoundComparison, compare::types::ExpressionColumn, compare::types::Function,
-    compare::types::PlanExpression, compare::types::PredicateOutcome, compare::types::SourceAlias,
-    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
-    operands::types::SelectedColumns, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorCall, operator_catalog::types::SelectArguments,
-    prepare::types::PlanInput, run::types::NodeTable,
+    FunctionItems, compare::interface::CompareServicePort, compare::types::BoundComparison,
+    compare::types::ExpressionColumn, compare::types::Function, compare::types::PlanExpression,
+    compare::types::PredicateOutcome, compare::types::SourceAlias, operands::types::CountMark,
+    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectedColumns,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::SelectArguments, prepare::types::PlanInput, run::types::NodeTable,
 };
 use ryo_replay::{
-    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
-    ReplayCase, ReplayError, Suite,
+    Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError, Suite,
 };
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -40,13 +39,13 @@ use std::path::Path;
 pub(crate) fn compare_new(bencher: Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         fixtures::repeat(size, || {
-            CompareService::new(FunctionItems::all(), hint::black_box(Off))
+            op::compare::factory::new(FunctionItems::all(), hint::black_box(Off))
         });
     });
 }
 /// Compile the authored regular expression.
 pub(crate) fn compare_bind(bencher: Bencher<'_, '_>, size: u32) {
-    let service = CompareService::new(FunctionItems::all(), Off);
+    let service = op::compare::factory::new(FunctionItems::all(), Off);
     bencher.bench_local(|| {
         fixtures::repeat(size, || {
             fixtures::checked(
@@ -61,7 +60,7 @@ pub(crate) fn compare_bind(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Bind two alternative file patterns.
 pub(crate) fn compare_bind_globs(bencher: Bencher<'_, '_>, size: u32) {
-    let service = CompareService::new(FunctionItems::all(), Off);
+    let service = op::compare::factory::new(FunctionItems::all(), Off);
     let patterns = [
         "django/{db,utils}/**".to_owned().into(),
         "*/tests/*.py".to_owned().into(),
@@ -77,7 +76,7 @@ pub(crate) fn compare_bind_globs(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Evaluate alternating paths against prebound patterns.
 pub(crate) fn compare_holds(bencher: Bencher<'_, '_>, size: u32) {
-    let service = CompareService::new(FunctionItems::all(), Off);
+    let service = op::compare::factory::new(FunctionItems::all(), Off);
     let patterns = [
         "django/{db,utils}/**".to_owned().into(),
         "*/tests/*.py".to_owned().into(),
@@ -144,9 +143,9 @@ fn prefix_inputs(
     Ok((rows, expected))
 }
 
-impl<I: Instruments> ReplayCase<I> for CompareReplay {
+impl<C: CompareServicePort + 'static> ReplayCase<RecordingKit, C> for CompareReplay {
     const OPERATION: OperationId = OperationId::new("compare-prefix");
-    type Prepared = (CompareService<I>, Vec<[String; 3]>);
+    type Prepared = (C, Vec<[String; 3]>);
     type Expected = Vec<NamedVerdict>;
     type Output<'a>
         = Result<Vec<(String, bool)>, OperatorFault>
@@ -155,11 +154,12 @@ impl<I: Instruments> ReplayCase<I> for CompareReplay {
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: C,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (rows, expected) = prefix_inputs(capture, <Self as ReplayCase<I>>::OPERATION)?;
+        let (rows, expected) =
+            prefix_inputs(capture, <Self as ReplayCase<RecordingKit, C>>::OPERATION)?;
         Ok(Preparation {
-            prepared: (CompareService::new(FunctionItems::all(), kit), rows),
+            prepared: (kit, rows),
             expected,
         })
     }
@@ -243,14 +243,16 @@ struct PredicateInput {
 
 /// Bind once with the selected kit. Evaluate the resulting predicate on independent subject spellings.
 struct PredicateReplay<T>(PhantomData<T>);
-impl<T: ScalarCase> ReplayCase<RecordingKit> for PredicateReplay<T> {
+impl<T: ScalarCase, C: CompareServicePort + 'static> ReplayCase<RecordingKit, C>
+    for PredicateReplay<T>
+{
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = (CompareService<ComponentKit>, PredicateInput);
+    type Prepared = (C, PredicateInput);
     type Expected = Vec<bool>;
     type Output<'a> = Result<Vec<bool>, OperatorFault>;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: C,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let input: PredicateInput =
             serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
@@ -262,13 +264,7 @@ impl<T: ScalarCase> ReplayCase<RecordingKit> for PredicateReplay<T> {
             ));
         }
         Ok(Preparation {
-            prepared: (
-                CompareService::new(
-                    FunctionItems::all(),
-                    T::POINT.map_or_else(|| kit.component(), |point| kit.at_point(point)),
-                ),
-                input,
-            ),
+            prepared: (kit, input),
             expected,
         })
     }
@@ -429,6 +425,15 @@ impl<
     }
 }
 
+/// Bind the public comparison port with the measured scalar or its selected compiler.
+fn predicate<T>(kit: &RecordingKit) -> impl CompareServicePort + use<T>
+where
+    T: ScalarCase,
+{
+    let observer = T::POINT.map_or_else(|| kit.component(), |point| kit.at_point(point));
+    op::compare::factory::new(FunctionItems::all(), observer)
+}
+
 /// Each selected operation has a distinct typed case and digest-pinned input/output.
 /// Select the fixture storage for projections and keep pure predicates independent.
 macro_rules! scalar_case {
@@ -442,7 +447,7 @@ macro_rules! scalar_case {
         })
     };
     ($suite:ident,PredicateReplay,$case:ident,$manifest:expr) => {
-        $suite.run::<PredicateReplay<$case>>($manifest)
+        $suite.run_with::<PredicateReplay<$case>, _>($manifest, |kit| predicate::<$case>(&kit))
     };
 }
 /// Declare scalar replays and register their workload directories.
@@ -454,9 +459,15 @@ macro_rules! scalar_cases {
             const OPERATION: OperationId = OperationId::new(concat!("scalar.", stringify!($directory), ".", stringify!($action)));
         })+
         pub(crate) fn register(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
-            suite.run_with::<CellReplay,_>(&Capture::manifest(&root.join("affix")), crate::fixtures::bind_words)?;
-            suite.run::<PredicateReplay<InterpretedGlob>>(Capture::manifest(&root.join("glob_any")))?;
-            suite.run::<PredicateReplay<GlobCompiler>>(Capture::manifest(&root.join("glob_compiled")))?;
+            suite.run_with::<CellReplay,_>(&Capture::manifest(&root.join("affix")), |kit| {
+                let (kit, words) = fixtures::bind_words(kit);
+                let observer = kit.at_batch_point(
+                    "ryo_operators::compare::concepts::scalar_evaluation::service::matched",
+                );
+                (op::compare::factory::new(FunctionItems::all(), observer), words)
+            })?;
+            suite.run_with::<PredicateReplay<InterpretedGlob>, _>(Capture::manifest(&root.join("glob_any")), |kit| predicate::<InterpretedGlob>(&kit))?;
+            suite.run_with::<PredicateReplay<GlobCompiler>, _>(Capture::manifest(&root.join("glob_compiled")), |kit| predicate::<GlobCompiler>(&kit))?;
             $(scalar_case!(suite,$case,$variant,Capture::manifest(&root.join(stringify!($directory))))?;)+
             Ok(())
         }
@@ -481,13 +492,11 @@ scalar_cases!(
 
 /// Match the same two historical symbol cells after the predicate and dictionary are ready.
 struct CellReplay;
-impl<W: InternServicePort> ReplayCase<RecordingKit, (RecordingKit, W)> for CellReplay {
+impl<W: InternServicePort, C: CompareServicePort + MatchBindingServicePort + 'static>
+    ReplayCase<RecordingKit, (C, W)> for CellReplay
+{
     const OPERATION: OperationId = OperationId::new("compare.match-cell");
-    type Prepared = (
-        CompareService<ComponentKit>,
-        Context<W>,
-        Vec<(String, CellWord, BoundComparison)>,
-    );
+    type Prepared = (C, Context<W>, Vec<(String, CellWord, BoundComparison)>);
     type Expected = Vec<NamedVerdict>;
     type Output<'a>
         = Vec<(String, bool)>
@@ -495,17 +504,13 @@ impl<W: InternServicePort> ReplayCase<RecordingKit, (RecordingKit, W)> for CellR
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        (kit, dictionaries): (RecordingKit, W),
+        (service, dictionaries): (C, W),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (rows, expected) = prefix_inputs(
             capture,
-            <Self as ReplayCase<RecordingKit, (RecordingKit, W)>>::OPERATION,
+            <Self as ReplayCase<RecordingKit, (C, W)>>::OPERATION,
         )?;
         let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
-        let kit = kit.at_batch_point(
-            "ryo_operators::compare::concepts::scalar_evaluation::service::matched",
-        );
-        let service = CompareService::new(FunctionItems::all(), kit);
         let mut cells = Vec::with_capacity(rows.len());
         for [name, left, right] in rows {
             let id = dictionaries.intern(&mut dictionary, left.as_bytes().into());
@@ -539,6 +544,6 @@ impl<W: InternServicePort> ReplayCase<RecordingKit, (RecordingKit, W)> for CellR
     where
         Self::Prepared: 'a,
     {
-        <CompareReplay as ReplayCase<Off>>::verify(expected, Ok(actual), checks);
+        <CompareReplay as ReplayCase<RecordingKit, C>>::verify(expected, Ok(actual), checks);
     }
 }

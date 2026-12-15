@@ -12,7 +12,7 @@ use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    CompareService, FunctionItems, OperatorItems, PrepareService,
+    FunctionItems, OperatorItems, PrepareService,
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
     operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
     prepare::concepts::snapshot::interface::SnapshotServicePort,
@@ -54,7 +54,7 @@ pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
 /// Construct the kernel service with its comparison service.
 pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = ryo_symbols::factory::new(Off);
-    let compare = CompareService::new(FunctionItems::all(), Off);
+    let compare = ryo_operators::compare::factory::new(FunctionItems::all(), Off);
     let select = ops::kernels::concepts::select::factory::new(Off);
     let uniqueness = ops::kernels::concepts::select_uniqueness::factory::new(Off);
     bencher.bench_local(|| {

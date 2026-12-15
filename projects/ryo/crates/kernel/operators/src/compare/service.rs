@@ -4,8 +4,7 @@ use super::collections::functions::interface::{
     FunctionInput, FunctionKind, FunctionResult, FunctionsItem, PredicateInput, PredicateMode,
     ScalarFamily,
 };
-#[cfg(test)]
-use super::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
+use super::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 #[cfg(test)]
 use super::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
 #[cfg(test)]
@@ -26,11 +25,14 @@ use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServiceP
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::compare::types::{Function, LiteralText, PredicateOutcome};
+use crate::match_binding::interface::MatchBindingServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 #[cfg(test)]
 use crate::operator_catalog::errors::InvalidPatternFault;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::run::interface::Resources;
 use crate::run::types::OperatorsPoint;
+use crate::scalar_match::interface::ScalarMatchServicePort;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
@@ -197,9 +199,9 @@ where
         }
     }
 }
-/// Factory for comparisons with a compiled literal side.
+/// Bind comparisons with a compiled literal side.
 #[derive(Clone, Debug)]
-pub struct CompareService<I, Fns = FunctionItems> {
+pub(super) struct CompareService<I, Fns> {
     /// Root-selected scalar bindings and instrumentation.
     instruments: I,
     /// Scalar selection supplied by the caller for this worker.
@@ -222,12 +224,24 @@ impl<I, Fns> ScalarFamily for CompareService<I, Fns> {
 }
 impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
     /// Use the selected instrumentation for binding. Row evaluation remains unobserved.
-    pub const fn new(items: Fns, instruments: I) -> Self {
+    pub(super) const fn new(items: Fns, instruments: I) -> Self {
         Self { instruments, items }
     }
+}
+impl<I: Instruments, F: ScalarSelectionServicePort> MatchBindingServicePort
+    for CompareService<I, F>
+{
+    fn matcher<'a>(&'a self, file: &'a mut impl Resources) -> impl ScalarMatchServicePort + 'a {
+        EvaluationBindingServicePort::evaluation(self, file)
+    }
+}
 
+/// Reference evaluator for the unit tests, using the configured scalar bindings.
+#[cfg(test)]
+pub(crate) trait PureComparison:
+    ScalarDispatchServicePort + EvaluationBindingServicePort
+{
     /// Evaluate one bound expression against row cursors using pure literal binding (for unit tests).
-    #[cfg(test)]
     fn evaluate_row_pure<C>(
         &self,
         term: &Scalar,
@@ -237,7 +251,6 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
     ) -> Result<ScalarCell, OperatorFault>
     where
         C: ColumnRead,
-        I: Instruments,
     {
         Ok(match term {
             Scalar::Column(source, column, kind) => {
@@ -322,8 +335,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
         })
     }
     /// Test a prepared predicate against source cursors in unit tests.
-    #[cfg(test)]
-    pub(crate) fn selected_pure<C>(
+    fn selected_pure<C>(
         &self,
         predicate: &Scalar,
         columns: &[Vec<C>],
@@ -332,7 +344,6 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
     ) -> Result<PredicateOutcome, OperatorFault>
     where
         C: ColumnRead,
-        I: Instruments,
     {
         Ok(verdict(self.evaluate_row_pure(
             predicate,
@@ -342,8 +353,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
         )?))
     }
     /// Evaluate one output expression into the worker's word domain in unit tests.
-    #[cfg(test)]
-    pub(crate) fn projected_pure<C>(
+    fn projected_pure<C>(
         &self,
         operand: &Scalar,
         columns: &[Vec<C>],
@@ -352,15 +362,13 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
     ) -> Result<CellWord, OperatorFault>
     where
         C: ColumnRead,
-        I: Instruments,
     {
         Ok(self
             .evaluate_row_pure(operand, columns, rows, &mut self.evaluation(resources))?
             .1)
     }
     /// Evaluate a dynamic `glob_any` or `matches` predicate with worker-local per-`TextId` caching.
-    #[cfg(test)]
-    pub(crate) fn evaluate_dynamic_pattern(
+    fn evaluate_dynamic_pattern(
         &self,
         function: Function,
         left: ScalarCell,
@@ -372,6 +380,8 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
             .evaluate_dynamic_pattern(function, left, right, answers)
     }
 }
+#[cfg(test)]
+impl<C: ScalarDispatchServicePort + EvaluationBindingServicePort> PureComparison for C {}
 impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareServicePort
     for CompareService<I, Fns>
 {
@@ -728,9 +738,7 @@ pub(crate) fn spelling_id(value: ScalarCell) -> Option<TextId> {
     (value.0 == CellKind::Symbol).then_some(id.into())
 }
 
-impl<I: Instruments, Fns: ScalarSelectionServicePort> ExpressionBindingServicePort
-    for CompareService<I, Fns>
-{
+impl<C: CompareServicePort> ExpressionBindingServicePort for C {
     fn bind_expression(
         &self,
         function: Function,

@@ -14,7 +14,6 @@ use ops::run::concepts::{
 use ops::run::interface::RunServicePort;
 use ryo_operators as ops;
 use ryo_operators::compare::collections::functions::interface::ScalarFamily;
-use ryo_operators::compare::service::CompareService;
 use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::worker::interface::WorkerServicePort;
@@ -67,7 +66,7 @@ where
 {
     ryo_operators::kernels::factory::new(
         &operator_catalog(kit.clone()),
-        CompareService::new(FunctionItems::all(), kit.clone()),
+        ryo_operators::compare::factory::new(FunctionItems::all(), kit.clone()),
         dictionaries,
         kit.clone(),
         ops::kernels::concepts::select::factory::new(kit.clone()),
@@ -393,7 +392,7 @@ where
     Prefix: PrefixServicePort,
     Words: InternServicePort,
 {
-    let compare = CompareService::new(items.clone(), kit.clone());
+    let compare = ryo_operators::compare::factory::new(items.clone(), kit.clone());
     let kernels = ryo_operators::kernels::factory::new(
         &operator_catalog(kit.clone()),
         compare,

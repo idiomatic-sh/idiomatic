@@ -1,6 +1,5 @@
 //! Verify physical provider demand collection across rules.
 use super::interface::DemandsServicePort as _;
-use crate::compare::service::CompareService;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, Function, PlanConstant, PlanExpression,
     RowComparison, SourceAlias,
@@ -27,7 +26,7 @@ fn collects_empty_demands_for_empty_program() {
     let mut prepared = PreparedProgram::default();
     let faults = FxHashMap::default();
     let recorder = Recorder::default();
-    let observation = CompareService::new(FunctionItems::all(), recorder.clone());
+    let observation = crate::compare::factory::new(FunctionItems::all(), recorder.clone());
     observation
         .collect_demands(&mut prepared, &logical, &faults)
         .expect("empty program collects");

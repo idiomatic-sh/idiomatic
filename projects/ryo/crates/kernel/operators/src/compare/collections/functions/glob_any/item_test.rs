@@ -4,7 +4,6 @@ use crate::cases::ScalarCase;
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
 use crate::compare::concepts::glob_pattern::types::{GlobText, TextGlobProgram};
 use crate::compare::service as compare;
-use crate::compare::service::CompareService;
 use crate::compare::types::LiteralText;
 use crate::{
     FunctionItems, compare::interface::CompareServicePort as _, compare::types::Function,
@@ -17,7 +16,7 @@ use std::sync::Arc;
 
 #[test]
 fn matching_fixtures_contract_rows() {
-    let compare = CompareService::new(FunctionItems::all(), Off);
+    let compare = crate::compare::factory::new(FunctionItems::all(), Off);
     for (label, left, right, expected) in [
         (
             "text_star_crosses_separator",
@@ -112,7 +111,7 @@ fn matching_fixtures_contract_rows() {
 }
 #[test]
 fn matching_use_case_test_rows() {
-    let compare = CompareService::new(FunctionItems::all(), Off);
+    let compare = crate::compare::factory::new(FunctionItems::all(), Off);
     for (label, left, right, expected) in [
         (
             "text_glob_crosses_separator",
@@ -148,7 +147,7 @@ fn matching_use_case_test_rows() {
 }
 #[test]
 fn domain_comparing_collections_comparisons_glob_item_test_rows() {
-    let compare = CompareService::new(FunctionItems::all(), Off);
+    let compare = crate::compare::factory::new(FunctionItems::all(), Off);
     for (label, left, right, expected) in [
         (
             "a_star_crosses_directories_as_today",
@@ -265,7 +264,7 @@ fn function_contract() {
 
 #[test]
 fn bound_glob_reuses_unicode_classes_across_subjects() {
-    let compare = CompareService::new(FunctionItems::all(), Off);
+    let compare = crate::compare::factory::new(FunctionItems::all(), Off);
     let bound = compare
         .bind(Function::GlobAny, "*a[è-ê][!😀-😂]".as_bytes().into())
         .expect("Unicode class pattern binds");

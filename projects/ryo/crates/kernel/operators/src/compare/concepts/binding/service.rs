@@ -9,13 +9,13 @@ use super::service_test::PureBinder;
 use crate::compare::collections::functions::interface::FunctionKind;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 #[cfg(test)]
-use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort as _;
+use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 #[cfg(test)]
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort as _;
 #[cfg(test)]
 use crate::compare::concepts::glob_pattern::types::GlobText;
 #[cfg(test)]
-use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
+use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServicePort;
 #[cfg(test)]
 use crate::compare::types::BoundPredicate;
@@ -731,7 +731,9 @@ fn finish_stage_expr(
 }
 
 #[cfg(test)]
-impl<I: Instruments, Words: InternServicePort> PureBinder<I, Words> {
+impl<C: ScalarDispatchServicePort + GlobCompilerServicePort, Words: InternServicePort>
+    PureBinder<C, Words>
+{
     /// Bind a call expression using pure literal compilation (for unit tests).
     fn bind_pure_call<'a>(
         &self,

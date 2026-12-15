@@ -2,7 +2,6 @@
 use super::super::interface::{FunctionInput, FunctionsItem as _};
 use crate::cases::ScalarCase;
 use crate::compare::service as compare;
-use crate::compare::service::CompareService;
 use crate::compare::types::MadeText;
 use crate::{
     FunctionItems, compare::interface::CompareServicePort as _, compare::types::Function,
@@ -13,7 +12,7 @@ use instrumentation::recording::Recorder;
 
 #[test]
 fn domain_comparing_collections_comparisons_numeric_item_test_rows() {
-    let compare = CompareService::new(FunctionItems::all(), Off);
+    let compare = crate::compare::factory::new(FunctionItems::all(), Off);
     for (label, left, right, expected) in [
         (
             "a_whole_number_precedes_its_text_successor",

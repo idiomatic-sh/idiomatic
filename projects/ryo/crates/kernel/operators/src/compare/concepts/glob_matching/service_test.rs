@@ -4,7 +4,6 @@ use crate::compare::concepts::glob_pattern::types::{
     AuthoredGlob, GlobIndex, GlobMatch, GlobText, OwnedGlobText, Subject,
 };
 use crate::compare::service as compare;
-use crate::compare::service::CompareService;
 use crate::compare::types::LiteralText;
 use crate::{
     FunctionItems, compare::interface::CompareServicePort as _, compare::types::PredicateOutcome,
@@ -231,7 +230,7 @@ fn deep_braces_and_empty_sets_preserve_fallbacks() {
 #[test]
 fn compile_globs_records_how_alternatives_were_bound_and_keeps_unicode_matches() {
     let kit = Recorder::default();
-    let compare = CompareService::new(FunctionItems::all(), kit.clone());
+    let compare = crate::compare::factory::new(FunctionItems::all(), kit.clone());
     for (alternatives, expected) in [
         (vec![], [false, false, false]),
         (vec!["{if-expr,match-expr}"], [true, false, false]),

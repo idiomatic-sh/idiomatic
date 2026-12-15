@@ -2,6 +2,7 @@
 /// Registered scalar function implementations.
 pub mod collections;
 pub(crate) mod constants;
+pub mod factory;
 pub mod interface;
 pub(crate) mod schema;
 pub mod service;

@@ -4,7 +4,7 @@
 // Shared worker fixtures compile against the same crate name in unit and external suites.
 #[cfg(test)]
 extern crate self as ryo_operators;
-pub use compare::service::{CompareService, FunctionItems};
+pub use compare::service::FunctionItems;
 #[cfg(test)]
 use kernels::service_test as test_kernels;
 pub use operator_catalog::service::OperatorItems;

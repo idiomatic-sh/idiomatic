@@ -2,7 +2,6 @@
 use super::interface::SelectExecutionServicePort as _;
 use super::service;
 use super::service::{PairDirection, pair_direction, seed_projection};
-use crate::compare::service::CompareService;
 use crate::compare::types::{
     Comparator, ExpressionColumn, LiteralWord, Membership, PlanExpression, RowComparison, Scalar,
     SourceAlias, SymbolSet,
@@ -74,7 +73,7 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kernels = crate::kernels::service::KernelsService::new(
         &crate::operator_catalog::factory::new(OperatorItems::all(), Off),
-        CompareService::new(FunctionItems::all(), Off),
+        crate::compare::factory::new(FunctionItems::all(), Off),
         ryo_symbols::factory::new(Off),
         Off,
         crate::kernels::concepts::select::factory::new(Off),

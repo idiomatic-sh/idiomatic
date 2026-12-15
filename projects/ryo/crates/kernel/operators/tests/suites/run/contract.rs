@@ -15,7 +15,7 @@ use ryo_operators::operator_catalog::types::SelectedRecipe;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    CompareService, FunctionItems, OperatorItems, PrepareService,
+    FunctionItems, OperatorItems, PrepareService,
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::FunctionCall,
     compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
@@ -196,7 +196,7 @@ fn observe_render(kit: &impl Instruments, inputs: &[Shape], tables: Vec<TestTabl
 
 /// Compare uses the same observer as the file worker.
 fn observe_compare(kit: &impl Instruments) {
-    let compare = CompareService::new(FunctionItems::all(), kit.clone());
+    let compare = ryo_operators::compare::factory::new(FunctionItems::all(), kit.clone());
     let starts = compare
         .bind(Function::StartsWith, b"d".as_slice().into())
         .unwrap();
@@ -381,7 +381,7 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
     let prepare = |substitute| {
         let catalog =
             ops::operator_catalog::factory::new(ReplacementOperators(Some(substitute)), Off);
-        let compare = CompareService::new(FunctionItems::all(), Off);
+        let compare = ryo_operators::compare::factory::new(FunctionItems::all(), Off);
         ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _>(
             &catalog,
             compare,
@@ -463,7 +463,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
 
     let mut work = crate::operations::workload(OperatorName::Rows, 1, Off).unwrap();
     let functions = FunctionItems::all();
-    let compare = CompareService::new(functions.clone(), Off);
+    let compare = ryo_operators::compare::factory::new(functions.clone(), Off);
     let kernels = ryo_operators::kernels::factory::new(
         &catalog,
         compare,
@@ -545,7 +545,7 @@ impl ScalarSelectionServicePort for SuffixInsteadOfPrefix {
 #[test]
 fn selected_scalar_implementation_changes_the_predicate_result() {
     let recorder = Recorder::default();
-    let compare = CompareService::new(replacement(), recorder.clone());
+    let compare = ryo_operators::compare::factory::new(replacement(), recorder.clone());
     let predicate = compare
         .bind(Function::StartsWith, b"z".as_slice().into())
         .unwrap();
@@ -578,7 +578,7 @@ impl ScalarSelectionServicePort for WrongKind {
 
 #[test]
 fn scalar_predicate_cannot_replace_a_text_maker_or_list_binder() {
-    let compare = CompareService::new(WrongKind(FunctionItems::all()), Off);
+    let compare = ryo_operators::compare::factory::new(WrongKind(FunctionItems::all()), Off);
     assert!(matches!(
         compare.bind_globs(&[]),
         Err(OperatorFault::WrongBinding)
@@ -752,7 +752,7 @@ fn dynamic_pattern_binds_the_requested_name_once() {
 fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
     let items = WrongKind(FunctionItems::all());
     let mut work = scalar_work(column(), literal("Z"), items.clone());
-    let compare = CompareService::new(items.clone(), Off);
+    let compare = ryo_operators::compare::factory::new(items.clone(), Off);
     let kernels = ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _>(
         &ops::operator_catalog::factory::new(OperatorItems::all(), Off),
         compare,
@@ -785,7 +785,7 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
 #[test]
 fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
     let items = PatternChain(FunctionItems::all(), Arc::default());
-    let compare = CompareService::new(items.clone(), Off);
+    let compare = ryo_operators::compare::factory::new(items.clone(), Off);
     assert!(matches!(
         compare.bind_globs(&[]),
         Err(OperatorFault::WrongBinding)

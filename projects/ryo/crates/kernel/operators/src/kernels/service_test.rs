@@ -23,7 +23,7 @@ use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::test_tables::{Store, TestTable};
-use crate::{CompareService, OperatorItems};
+use crate::{OperatorItems};
 use crate::{
     FunctionItems, PrepareService, compare::collections::functions::interface::ScalarFamily,
     kernels::types::KernelRun, kernels::types::PreparedStep,
@@ -60,7 +60,7 @@ where
 {
     KernelsService::new(
         &crate::operator_catalog::factory::new(OperatorItems::all(), kit.clone()),
-        CompareService::new(FunctionItems::all(), kit.clone()),
+        crate::compare::factory::new(FunctionItems::all(), kit.clone()),
         dictionaries,
         kit.clone(),
         crate::kernels::concepts::select::factory::new(kit.clone()),

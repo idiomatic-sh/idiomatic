@@ -16,8 +16,7 @@ use crate::scalar_match::interface::ScalarMatchServicePort as _;
 use crate::test_tables::TestCursor;
 use crate::test_worker::Context;
 use crate::{
-    CompareService, FunctionItems,
-    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
+    FunctionItems, compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::interface::CompareServicePort as _, compare::types::Function,
     compare::types::PredicateOutcome, operator_catalog::errors::OperatorFault,
 };
@@ -42,10 +41,10 @@ fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let compiled = CompareService::new(FunctionItems::all(), Off)
+    let compiled = crate::compare::factory::new(FunctionItems::all(), Off)
         .bind(Function::StartsWith, b"django/".as_slice().into())
         .expect("valid prefix");
-    let service = CompareService::new(FunctionItems::all(), Off);
+    let service = crate::compare::factory::new(FunctionItems::all(), Off);
     let file = CellKind::File;
     assert_eq!(
         service
@@ -193,6 +192,7 @@ fn check(
     );
 }
 
+#[derive(Clone)]
 struct Suffix;
 impl ScalarSelectionServicePort for Suffix {
     fn select(&self, function: Function) -> Function {
@@ -223,8 +223,8 @@ fn file_gate_borrows_selection_and_recorder_from_the_active_worker() {
         ],
     );
     let kit = Recorder::default();
-    let worker = CompareService::new(Suffix, kit.clone());
-    let ordinary = CompareService::new(FunctionItems::all(), Off);
+    let worker = crate::compare::factory::new(Suffix, kit.clone());
+    let ordinary = crate::compare::factory::new(FunctionItems::all(), Off);
     let domain = FileDomain::SingleFileClean;
     assert!(
         ordinary
@@ -280,7 +280,7 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
         bytes: vec![],
     };
     let items = FunctionItems::all();
-    let worker = CompareService::new(items.clone(), Off);
+    let worker = crate::compare::factory::new(items.clone(), Off);
     let binder = RejectPrefix(Cell::new(0));
     let columns: &[Vec<TestCursor<'_>>] = &[];
     let mut answers = AnswerBank::default();

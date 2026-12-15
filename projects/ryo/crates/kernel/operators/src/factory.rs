@@ -11,7 +11,6 @@ use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServic
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::concepts::{glob_matching, glob_pattern};
 use crate::compare::schema::ScalarCell;
-use crate::compare::service::CompareService;
 use crate::compare::types::Scalar;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::axis::interface::AxisServicePort;
@@ -32,7 +31,6 @@ use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::schema::SelectScratch;
 use crate::kernels::service::KernelsService;
 use crate::kernels::types::Evaluation;
-use crate::match_binding::interface::MatchBindingServicePort;
 use crate::operator_catalog::concepts::columns::interface::{
     ColumnsServicePort, RowWriteServicePort,
 };
@@ -48,7 +46,6 @@ use crate::prepare::concepts::{
 use crate::prepare::service::PrepareService;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::interface::{PlanInputs, Resources};
-use crate::scalar_match::interface::ScalarMatchServicePort;
 use crate::worker::interface::WorkerServicePort;
 use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -114,14 +111,6 @@ where
             self,
             words,
         )
-    }
-}
-
-impl<I: Instruments, F: ScalarSelectionServicePort> MatchBindingServicePort
-    for CompareService<I, F>
-{
-    fn matcher<'a>(&'a self, file: &'a mut impl Resources) -> impl ScalarMatchServicePort + 'a {
-        self.evaluation(file)
     }
 }
 
