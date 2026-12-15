@@ -52,10 +52,7 @@ struct StackPad<const BYTES: usize>([u8; BYTES]);
 fn replay() -> Result<(), ReplayError> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/engine");
     let mut suite = Suite::from_env(io::stdout())?;
-    suite.run_corpus_matrix_with::<screen::ScreenReplay, _>(&dir, workers::bind)?;
-    suite
-        .run_corpus_matrix_with::<scan::ScanReplay, _>(&dir, |kit| scan::bind_scan(workers::bind(kit)))?;
-    suite.run_corpus_matrix_with::<CrossFileReplay, _>(&dir, cross_file_workers)?;
+    replay_services(&mut suite, &dir)?;
     suite.run_corpus_matrix_with::<dispatch::ScreenPlan, _>(&dir, dispatch::ScreenPlan::bind)?;
     suite.run_corpus_matrix_with::<dispatch::BindClauses, _>(&dir, dispatch::BindClauses::bind)?;
     suite.run_corpus_matrix_with::<dispatch::CompactWitness, _>(
@@ -151,6 +148,15 @@ fn replay() -> Result<(), ReplayError> {
         .run_corpus_matrix_with::<dispatch::EvaluateFold, _>(&dir, dispatch::EvaluateFold::bind)?;
     suite.run_corpus_matrix_with::<dispatch::LocateFold, _>(&dir, dispatch::LocateFold::bind)?;
     suite.finish()
+}
+
+/// Exercise complete services before their independently selected dispatches.
+fn replay_services(suite: &mut Suite, dir: &std::path::Path) -> Result<(), ReplayError> {
+    suite.run_corpus_matrix_with::<screen::ScreenReplay, _>(dir, workers::bind)?;
+    suite.run_corpus_matrix_with::<scan::ScanReplay, _>(dir, |kit| {
+        scan::bind_scan(workers::bind(kit))
+    })?;
+    suite.run_corpus_matrix_with::<CrossFileReplay, _>(dir, cross_file_workers)
 }
 
 /// Time `ScreenService` contents and witness checks over corpus-shaped files.
