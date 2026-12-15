@@ -512,7 +512,7 @@ where
     }
 }
 
-/// Shareable handle wrapping one [`MemoryOutboundPort`] for `ResidentBudget` and `FixedBudgetMemory`.
+/// Shares one [`MemoryOutboundPort`] between the rule budget and `FixedBudgetMemory`.
 #[derive(Debug)]
 pub(crate) struct SharedMemory<M>(pub(super) Arc<M>);
 

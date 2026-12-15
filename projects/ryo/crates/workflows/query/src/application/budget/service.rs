@@ -1,6 +1,8 @@
-//! Concrete [`ryo_engine::RuleBudget`] backed by an injected [`MemoryOutboundPort`] and measurement kit.
+//! Enforce the caller's fixed limit with a fresh memory reading before each rule.
 
+use super::interface::BudgetServicePort;
 use super::types::{BudgetOutcome, BudgetPoint};
+use crate::outbound::memory::errors::MemoryError;
 use crate::outbound::memory::interface::MemoryOutboundPort;
 use crate::outbound::memory::types::MemoryBytes;
 use instrumentation::{Instruments, OutcomeName, PointName};
@@ -8,52 +10,50 @@ use ryo_engine::{BudgetCheck, RuleBudget};
 use ryo_language::ToolMessage;
 use ryo_operators::RuleOrdinal;
 
-/// Enforces a captured resident-memory cap during cross-file rule evaluation.
+/// Check resident memory without re-resolving the run's configured limit.
 #[derive(Debug)]
-pub struct ResidentBudget<M, I> {
-    /// Injected memory probe.
+pub(super) struct BudgetService<M, I> {
+    /// Probe supplied by the edge.
     memory: M,
-    /// Maximum resident memory permitted for the run.
-    budget: MemoryBytes,
-    /// Injected measurement kit.
-    instruments: I,
+    /// Maximum resident memory permitted for this run.
+    limit: MemoryBytes,
+    /// Recorder shared with the caller.
+    kit: I,
 }
 
-impl<M, I> ResidentBudget<M, I> {
-    /// Creates a resident-memory budget guard over `memory`, `budget`, and `instruments`.
-    #[must_use = "pass the constructed ResidentBudget into a cross-file engine composition"]
-    pub const fn new(memory: M, budget: MemoryBytes, instruments: I) -> Self {
-        Self {
-            memory,
-            budget,
-            instruments,
-        }
+impl<M, I> BudgetService<M, I> {
+    /// Bind the selected probe and captured limit once.
+    pub(super) const fn new(memory: M, limit: MemoryBytes, kit: I) -> Self {
+        Self { memory, limit, kit }
     }
 }
 
-impl<M: MemoryOutboundPort, I: Instruments> RuleBudget for ResidentBudget<M, I> {
-    fn check(&self, _rule: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
+impl<M: MemoryOutboundPort, I: Instruments> BudgetServicePort for BudgetService<M, I> {
+    fn budget(&self) -> Result<BudgetCheck, MemoryError> {
         let point = PointName::from(BudgetPoint::Check);
-        let start = self.instruments.enter(point);
-        match self.memory.resident_bytes() {
-            Ok(used) if used <= self.budget => {
-                self.instruments
-                    .outcome(point, OutcomeName::from(BudgetOutcome::Fits));
-                self.instruments.leave(start, &[]);
-                Ok(BudgetCheck::Fits)
+        let start = self.kit.enter(point);
+        let result = self.memory.resident_bytes().map(|used| {
+            if used <= self.limit {
+                BudgetCheck::Fits
+            } else {
+                BudgetCheck::Exceeds
             }
-            Ok(_used) => {
-                self.instruments
-                    .outcome(point, OutcomeName::from(BudgetOutcome::Exceeds));
-                self.instruments.leave(start, &[]);
-                Ok(BudgetCheck::Exceeds)
-            }
-            Err(err) => {
-                self.instruments
-                    .outcome(point, OutcomeName::from(BudgetOutcome::ReadError));
-                self.instruments.leave(start, &[]);
-                Err(ToolMessage::from(err.to_string()))
-            }
-        }
+        });
+        let outcome = match &result {
+            Ok(BudgetCheck::Fits) => BudgetOutcome::Fits,
+            Ok(BudgetCheck::Exceeds) => BudgetOutcome::Exceeds,
+            Err(_) => BudgetOutcome::ReadError,
+        };
+        self.kit.outcome(point, OutcomeName::from(outcome));
+        self.kit.leave(start, &[]);
+        result
+    }
+}
+
+impl<M: MemoryOutboundPort, I: Instruments> RuleBudget for BudgetService<M, I> {
+    fn check(&self, _rule: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
+        // The cap applies to the whole process, independent of rule identity.
+        self.budget()
+            .map_err(|err| ToolMessage::from(err.to_string()))
     }
 }

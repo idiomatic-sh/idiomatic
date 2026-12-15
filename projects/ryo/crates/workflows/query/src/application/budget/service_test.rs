@@ -1,6 +1,7 @@
-//! Behavioral proofs for [`super::service::ResidentBudget`].
+//! Behavioral proofs for [`super::interface::BudgetServicePort`].
 
-use super::service::ResidentBudget;
+use super::factory;
+use super::interface::BudgetServicePort as _;
 use crate::outbound::memory::errors::MemoryError;
 use crate::outbound::memory::fixtures::fake::MemoryFake;
 use crate::outbound::memory::types::{MemoryBytes, MemoryFailure};
@@ -12,7 +13,7 @@ use ryo_operators::RuleOrdinal;
 fn reports_fits_when_resident_bytes_are_within_budget() {
     let fake = MemoryFake::with_bytes(MemoryBytes::from(1000_u64), MemoryBytes::from(500_u64));
     let recorder = Recorder::default();
-    let guard = ResidentBudget::new(fake, MemoryBytes::from(1000_u64), recorder.clone());
+    let guard = factory::new(fake, MemoryBytes::from(1000_u64), recorder.clone());
 
     assert_eq!(
         guard.check(RuleOrdinal::from(0_u32)),
@@ -26,7 +27,7 @@ fn reports_fits_when_resident_bytes_are_within_budget() {
 fn reports_exceeds_when_resident_bytes_exceed_budget() {
     let fake = MemoryFake::with_bytes(MemoryBytes::from(1000_u64), MemoryBytes::from(1500_u64));
     let recorder = Recorder::default();
-    let guard = ResidentBudget::new(fake, MemoryBytes::from(1000_u64), recorder.clone());
+    let guard = factory::new(fake, MemoryBytes::from(1000_u64), recorder.clone());
 
     assert_eq!(
         guard.check(RuleOrdinal::from(1_u32)),
@@ -34,6 +35,19 @@ fn reports_exceeds_when_resident_bytes_exceed_budget() {
         "resident bytes above budget must exceed"
     );
     assert_budget_outcome(&recorder, "exceeds");
+}
+
+#[test]
+fn preserves_the_typed_read_error_before_engine_translation() {
+    let error = MemoryError::Unreadable {
+        reason: MemoryFailure::from("resident counter missing".to_owned()),
+    };
+    let probe = MemoryFake::scripted(Ok(MemoryBytes::from(123_u64)), Err(error.clone()));
+    let recorder = Recorder::default();
+    let guard = factory::new(probe, MemoryBytes::from(123_u64), recorder.clone());
+
+    assert_eq!(guard.budget(), Err(error));
+    assert_budget_outcome(&recorder, "read_error");
 }
 
 #[test]
@@ -47,7 +61,7 @@ fn propagates_memory_read_failure_as_tool_message() {
         }),
     );
     let recorder = Recorder::default();
-    let guard = ResidentBudget::new(fake, MemoryBytes::from(1000_u64), recorder.clone());
+    let guard = factory::new(fake, MemoryBytes::from(1000_u64), recorder.clone());
 
     assert_eq!(
         guard.check(RuleOrdinal::from(2_u32)),
@@ -61,7 +75,7 @@ fn propagates_memory_read_failure_as_tool_message() {
 #[test]
 fn enforces_exact_zero_and_u64_max_budget_boundaries_fail_closed() {
     // Exact equality fits; +1 byte exceeds.
-    let at_cap = ResidentBudget::new(
+    let at_cap = factory::new(
         MemoryFake::with_bytes(MemoryBytes::from(1024_u64), MemoryBytes::from(1024_u64)),
         MemoryBytes::from(1024_u64),
         Recorder::default(),
@@ -71,7 +85,7 @@ fn enforces_exact_zero_and_u64_max_budget_boundaries_fail_closed() {
         Ok(BudgetCheck::Fits)
     );
 
-    let over_by_one = ResidentBudget::new(
+    let over_by_one = factory::new(
         MemoryFake::with_bytes(MemoryBytes::from(1024_u64), MemoryBytes::from(1025_u64)),
         MemoryBytes::from(1024_u64),
         Recorder::default(),
@@ -82,7 +96,7 @@ fn enforces_exact_zero_and_u64_max_budget_boundaries_fail_closed() {
     );
 
     // Zero budget fits only at 0 resident bytes and refuses any non-zero usage including u64::MAX.
-    let zero_at_zero = ResidentBudget::new(
+    let zero_at_zero = factory::new(
         MemoryFake::with_bytes(MemoryBytes::from(0_u64), MemoryBytes::from(0_u64)),
         MemoryBytes::from(0_u64),
         Recorder::default(),
@@ -92,7 +106,7 @@ fn enforces_exact_zero_and_u64_max_budget_boundaries_fail_closed() {
         Ok(BudgetCheck::Fits)
     );
 
-    let zero_at_one = ResidentBudget::new(
+    let zero_at_one = factory::new(
         MemoryFake::with_bytes(MemoryBytes::from(0_u64), MemoryBytes::from(1_u64)),
         MemoryBytes::from(0_u64),
         Recorder::default(),
@@ -102,7 +116,7 @@ fn enforces_exact_zero_and_u64_max_budget_boundaries_fail_closed() {
         Ok(BudgetCheck::Exceeds)
     );
 
-    let at_max = ResidentBudget::new(
+    let at_max = factory::new(
         MemoryFake::with_bytes(MemoryBytes::from(1024_u64), MemoryBytes::from(u64::MAX)),
         MemoryBytes::from(u64::MAX - 1_u64),
         Recorder::default(),
@@ -126,5 +140,42 @@ fn assert_budget_outcome(recorder: &Recorder, outcome: &'static str) {
     assert_eq!(
         point.outcomes,
         std::collections::BTreeMap::from([(outcome, 1)])
+    );
+}
+
+/// Each read reports one more resident byte. A second cap lookup would fail.
+struct GrowingMemory(std::sync::atomic::AtomicU64);
+
+impl crate::MemoryOutboundPort for GrowingMemory {
+    fn budget(&self) -> Result<MemoryBytes, MemoryError> {
+        Err(MemoryError::NoneAvailable)
+    }
+
+    fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError> {
+        Ok(MemoryBytes::from(
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        ))
+    }
+}
+
+#[test]
+fn query_factory_reuses_the_cap_and_refreshes_usage_before_each_rule() {
+    let limit = MemoryBytes::from(512_u64);
+    let recorder = Recorder::default();
+    let memory = GrowingMemory(std::sync::atomic::AtomicU64::new(512));
+    let guard = crate::factory::new((memory, limit, recorder.clone())).budget();
+    assert_eq!(guard.check(RuleOrdinal::from(0_u32)), Ok(BudgetCheck::Fits));
+    assert_eq!(
+        guard.check(RuleOrdinal::from(1_u32)),
+        Ok(BudgetCheck::Exceeds)
+    );
+
+    let snapshot = recorder.snapshot().expect("balanced checks");
+    let thread = &snapshot.threads[&std::thread::current().id()];
+    let point = &thread.points["query.budget.check"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(
+        point.outcomes,
+        std::collections::BTreeMap::from([("fits", 1), ("exceeds", 1)])
     );
 }

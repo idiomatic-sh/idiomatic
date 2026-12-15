@@ -3,7 +3,7 @@
 use super::constants::{OUTCOME_EXCEEDS, OUTCOME_FITS, OUTCOME_READ_ERROR, POINT_BUDGET_CHECK};
 use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
 
-/// Measuring points recorded by [`super::service::ResidentBudget`].
+/// Measuring points recorded by [`super::service::BudgetService`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum BudgetPoint {
     /// One `RuleBudget::check` probe.

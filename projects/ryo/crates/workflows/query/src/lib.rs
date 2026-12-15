@@ -3,6 +3,7 @@
 
 pub mod application;
 pub mod domain;
+pub mod factory;
 pub mod inbound;
 pub mod outbound;
 
@@ -12,7 +13,6 @@ pub(crate) mod cases;
 pub use crate::outbound::path_globs::types::{
     Glob, GlobPathOrdinal, GlobRefusal, GlobSchema, SortedPaths,
 };
-pub use application::budget::service::ResidentBudget;
 pub use application::pipeline::types::{
     CaseSource, Corpus, CorpusQueryRequest as QueryRequest, NamedQuery, Port, QueryCount,
     QueryOutcome, QueryPoint, QueryReport, Unread, Unreadable,

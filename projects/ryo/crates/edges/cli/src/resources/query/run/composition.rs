@@ -31,9 +31,8 @@ use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::{
     CacheOutboundPort, CorpusOutboundPort, LoadOutboundPort, MemoryBudget, MemoryBytes,
     MemoryOutboundPort, Message, PathGlobsOutboundPort, Port, ReadFailure, RefusalOutboundPort,
-    RequestHosts, ResidentBudget, RowsEnv, RowsError, RowsPorts, SchedulerCrossFileSpread,
-    SchedulerOutboundPort, SessionReportOutboundPort, SkippedDirectories, WorkerCount,
-    WorkersAsked,
+    RequestHosts, RowsEnv, RowsError, RowsPorts, SchedulerCrossFileSpread, SchedulerOutboundPort,
+    SessionReportOutboundPort, SkippedDirectories, WorkerCount, WorkersAsked,
 };
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{
@@ -668,7 +667,8 @@ where
         shared: shared_memory,
         budget: captured_budget,
     } = build_memory(settings.memory, kit.clone())?;
-    let resident_budget = ResidentBudget::new(shared_memory.clone(), captured_budget, kit.clone());
+    let resident_budget =
+        ryo_query::factory::new((shared_memory.clone(), captured_budget, kit.clone())).budget();
     let fixed_memory = FixedBudgetMemory {
         inner: shared_memory,
         captured: captured_budget,

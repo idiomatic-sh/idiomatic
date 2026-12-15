@@ -4,7 +4,7 @@ use crate::outbound::corpus::memory::{expected_lines, load_corpus, matches_rows}
 use instrumentation::Instruments;
 use ryo_engine::{BudgetCheck, RuleBudget as _};
 use ryo_operators::RuleOrdinal;
-use ryo_query::application::budget::service::ResidentBudget;
+use ryo_query::factory::{self, Query};
 use ryo_query::outbound::memory::errors::MemoryError;
 use ryo_query::outbound::memory::interface::MemoryOutboundPort;
 use ryo_query::outbound::memory::types::{MemoryBytes, MemoryFailure};
@@ -32,7 +32,7 @@ pub(crate) struct BudgetState<I> {
     kit: I,
 }
 
-/// Replay case for `ResidentBudget::check`.
+/// Replay case for `RuleBudget::check`.
 pub(crate) struct BudgetReplay<I>(PhantomData<I>);
 
 impl<I> ReplayCase<I> for BudgetReplay<I>
@@ -60,16 +60,18 @@ where
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let within = ResidentBudget::new(
+        let within = factory::new((
             CorpusMemory(state.total_bytes),
             MemoryBytes::from(state.total_bytes.saturating_add(1)),
             state.kit.clone(),
-        );
-        let exceeded = ResidentBudget::new(
+        ))
+        .budget();
+        let exceeded = factory::new((
             CorpusMemory(state.total_bytes),
             MemoryBytes::from(state.total_bytes.saturating_sub(1)),
             state.kit.clone(),
-        );
+        ))
+        .budget();
         let ok_status = matches!(
             within.check(RuleOrdinal::from(0_u32)),
             Ok(BudgetCheck::Fits)
@@ -129,7 +131,7 @@ where
     } else {
         "query.budget.fits"
     });
-    type Prepared = ResidentBudget<CorpusMemory, I>;
+    type Prepared = Option<Query<(CorpusMemory, MemoryBytes, I)>>;
     type Expected = BudgetCheck;
     type Output<'a>
         = Result<BudgetCheck, ryo_language::ToolMessage>
@@ -163,13 +165,21 @@ where
             )));
         }
         Ok(Preparation {
-            prepared: ResidentBudget::new(CorpusMemory(bytes), MemoryBytes::from(limit), kit),
+            prepared: Some(factory::new((
+                CorpusMemory(bytes),
+                MemoryBytes::from(limit),
+                kit,
+            ))),
             expected: answer,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        state.check(RuleOrdinal::from(u32::from(OVER_LIMIT)))
+        state
+            .take()
+            .expect("fresh budget inputs for each sample")
+            .budget()
+            .check(RuleOrdinal::from(u32::from(OVER_LIMIT)))
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -208,7 +218,7 @@ where
     I: Instruments + 'static,
 {
     const OPERATION: OperationId = OperationId::new("query.budget.read_error");
-    type Prepared = ResidentBudget<FailedMemory, I>;
+    type Prepared = Option<Query<(FailedMemory, MemoryBytes, I)>>;
     type Expected = String;
     type Output<'a>
         = Result<BudgetCheck, ryo_language::ToolMessage>
@@ -228,13 +238,17 @@ where
             reason: MemoryFailure::from(reason.to_owned()),
         });
         Ok(Preparation {
-            prepared: ResidentBudget::new(port, MemoryBytes::from(1000_u64), kit),
+            prepared: Some(factory::new((port, MemoryBytes::from(1000_u64), kit))),
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        state.check(RuleOrdinal::from(2_u32))
+        state
+            .take()
+            .expect("fresh budget inputs for each sample")
+            .budget()
+            .check(RuleOrdinal::from(2_u32))
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

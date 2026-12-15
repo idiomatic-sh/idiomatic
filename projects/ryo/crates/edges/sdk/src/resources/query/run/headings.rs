@@ -227,14 +227,13 @@ impl<C: Check, L: Lower> QueryHeadingsOutboundPort for SdkHeadings<C, L> {
     }
 }
 
-/// Shareable handle wrapping one [`MemoryOutboundPort`] so `ResidentBudget` and `FixedBudgetMemory` share
-/// a single probe instance.
+/// Shares one [`MemoryOutboundPort`] between the rule budget and `FixedBudgetMemory`.
 #[derive(Debug)]
 pub(super) struct SharedMemory<M>(Arc<M>);
 
 impl<M> SharedMemory<M> {
     /// Wraps `memory` in a shared handle.
-    #[must_use = "share MemoryOutboundPort between ResidentBudget and RowsPorts"]
+    #[must_use = "share the memory probe between rule and row checks"]
     pub(super) fn new(memory: M) -> Self {
         Self(Arc::new(memory))
     }
@@ -258,7 +257,7 @@ impl<M: MemoryOutboundPort> MemoryOutboundPort for SharedMemory<M> {
 
 /// Memory port adapter returning one pre-probed `MemoryBytes` budget while forwarding live
 /// `resident_bytes()` checks to `inner`, guaranteeing `memory.budget()` is probed exactly once and
-/// both `RowsUseCaseImpl` and `ResidentBudget` enforce the exact same limit.
+/// row and rule checks enforce the same limit.
 #[derive(Debug)]
 pub(super) struct FixedBudgetMemory<M> {
     /// Underlying live resident-memory probe.

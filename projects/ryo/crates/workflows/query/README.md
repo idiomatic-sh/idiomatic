@@ -1,13 +1,22 @@
 # idiomatic-sh-ryo-query
 
-This workflow selects repository files, runs RyoQL queries over them and turns engine results into findings or table rows. It gives callers a shared way to filter paths and limit the rows they keep. This is a breaking API change. Replace the `Port` suffix on the nine outbound traits with `OutboundPort` in imports, bounds and implementations. For example, `PathGlobsPort` becomes `PathGlobsOutboundPort`. The old names have no aliases.
+This workflow selects repository files, runs RyoQL queries and returns findings or table rows. When upgrading, replace the `Port` suffix on the nine outbound traits with `OutboundPort` in imports, bounds and implementations. For example, `PathGlobsPort` becomes `PathGlobsOutboundPort`. The old names have no aliases. Use `ryo_query::factory::new((ports, instruments)).query()` or `.rows()` to bind a workflow and `ryo_query::factory::new((parts, row_keeping, unclaimed_policy)).pipeline()` to build a pipeline directly. Replace `ResidentBudget::new` with `ryo_query::factory::new((memory, limit, instruments)).budget()` and `SchedulerCrossFileSpread::new` with `ryo_query::factory::new((scheduler, instruments)).spread()`.
 
 ## Usage example
 
 ```rust
+use ryo_engine::{BudgetCheck, RuleBudget as _};
 use ryo_language::FilePath;
+use ryo_operators::RuleOrdinal;
+use ryo_query::outbound::memory::factory::sysinfo;
+use ryo_query::{MemoryBudget, MemoryOutboundPort as _};
 use ryo_query::outbound::path_globs::factory::globset;
 use ryo_query::{Glob, GlobPathOrdinal, GlobSchema, PathGlobsOutboundPort, SortedPaths};
+
+let memory = sysinfo(MemoryBudget::Unbounded, instrumentation::Off);
+let limit = memory.budget().unwrap();
+let guard = ryo_query::factory::new((memory, limit, instrumentation::Off)).budget();
+assert_eq!(guard.check(RuleOrdinal::from(0_u32)), Ok(BudgetCheck::Fits));
 
 let paths = SortedPaths::from(vec![
     FilePath::from("README.md".to_owned()),

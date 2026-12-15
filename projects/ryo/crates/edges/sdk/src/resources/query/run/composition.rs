@@ -61,10 +61,9 @@ use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
 use ryo_query::{
     CacheOutboundPort, CorpusOutboundPort, LoadOutboundPort, MemoryBudget, MemoryOutboundPort,
     Message, PathGlobsError, PathGlobsOutboundPort, Port, QueryEnv, QueryError, QueryPorts,
-    QueryReport, QueryRequest, ReadFailure, Refusal, RefusalOutboundPort, RequestHosts,
-    ResidentBudget, RoundTally, RowsEnv, RowsError, RowsPorts, RunReport, RunRequest,
-    SchedulerCrossFileSpread, SchedulerError, SchedulerOutboundPort, SessionReportOutboundPort,
-    SkippedDirectories, WorkerCount,
+    QueryReport, QueryRequest, ReadFailure, Refusal, RefusalOutboundPort, RequestHosts, RoundTally,
+    RowsEnv, RowsError, RowsPorts, RunReport, RunRequest, SchedulerCrossFileSpread, SchedulerError,
+    SchedulerOutboundPort, SessionReportOutboundPort, SkippedDirectories, WorkerCount,
 };
 use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
@@ -825,7 +824,7 @@ where
     stores: SdkStores<K>,
     /// Root-accurate missing-contribution resolver for cross-file collection.
     missing: M,
-    /// Cross-file rule budget guard (`UnboundedBudget` for `Linter`, `ResidentBudget` for `Runner`).
+    /// Cross-file rule budget guard (`UnboundedBudget` for `Linter`, a resident-memory cap for `Runner`).
     budget: B,
     /// File-scan worker scheduler.
     scheduler: S,
@@ -1446,7 +1445,8 @@ where
             reason: ReadFailure::from(err.to_string()),
         })?;
         let resident_budget =
-            ResidentBudget::new(self.memory_port.clone(), captured_budget, self.kit.clone());
+            ryo_query::factory::new((self.memory_port.clone(), captured_budget, self.kit.clone()))
+                .budget();
         let fixed_memory = FixedBudgetMemory::new(self.memory_port.clone(), captured_budget);
 
         let root_key = canonical_root_key(&request.root)
@@ -1454,7 +1454,7 @@ where
         let corpus = RoundDiskCorpus::new(root_key, self.disk_factory.clone());
 
         let cross_file = SharedCrossFile(Arc::new(CrossFileService::<
-            SdkCrossFileEnv<K, ResidentBudget<SharedMemory<M>, K>, SdkClosedScheduler<S, K>, F>,
+            SdkCrossFileEnv<K, _, SdkClosedScheduler<S, K>, F>,
         >::new(CrossFileParts {
             populations: ryo_engine::ProjectPopulationFactory::default(),
             language: self.language.clone(),

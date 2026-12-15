@@ -40,7 +40,6 @@ use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, Load, LoadEntry,
     LoadRequest, LoadedRules, RefusedRule, RuleCoverage, RuleRefusal, programs,
 };
-use ryo_query::application::budget::service::ResidentBudget;
 use ryo_query::application::spread::service::SchedulerCrossFileSpread;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::use_case::{QueryEnv, QueryPorts, QueryUseCaseImpl};
@@ -1246,14 +1245,15 @@ fn assert_warm_cache_hit_outcomes(
 
 /// Exercises remaining outbound adapter measuring points (budget, spread, rayon, globset, corpus).
 fn exercise_outbound_points(repo_dir: &Path, kit: &TestInstruments) {
-    let budget_svc = ResidentBudget::new(
+    let budget_svc = ryo_query::factory::new((
         sysinfo_memory(
             MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(9999_u16)),
             kit.clone(),
         ),
         MemoryBytes::from(u64::MAX),
         kit.clone(),
-    );
+    ))
+    .budget();
     let budget_check = budget_svc
         .check(RuleOrdinal::from(0_u32))
         .expect("budget check within u64::MAX succeeds");
