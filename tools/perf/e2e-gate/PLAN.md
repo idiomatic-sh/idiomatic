@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Data modules · [asset bugs](TASTEMAKER.md#asset-bugs).** Applied the existing `hollow-types` rule to concepts and private sub-concepts. A fresh scaffold in both roles failed on the deliberate type blank. A comment still failed after removing the blank. A real declaration passed. Conversions in a private child passed, and native tests rejected a hollow module inside an application service and a workflow. TM 0.1.7 validated 394/394 definitions after Claude Opus review.
+
+The full scan added one finding to [#999](https://github.com/idiomatic-sh/idiomatic/pull/999), removing none. [The declared manifest](../../../projects/ryo/crates/languages/interface/src/connection/concepts/declared/types.rs) holds a trait in the data role. Move that trait to its interface during migration. Total **9,339 findings and 30 suppressions**. The production refactor stays paused. Separately the tool agent reproduced a second Ryo engine issue in project queries. See [TM tool bugs](TASTEMAKER.md#tm-tool-bugs).
+
 **The application proof is now enforced at its own placement.** The standalone service and enclosing workflow both rejected eight substitutions across interface, implementation, factory and test. Rust alone still compiled both test-file replacements. The workflow also rejected a disconnected checker. The generated, filled service passed TM and three compiled tests. Reopening each of the 22 required slots failed both Rust and TM. Two further controls failed the substitution test when the service ignored its dependency or its recorder. Claude Opus reviewed the patch. The [workflow example](specs/workflow.md#computing-a-weight) shows an injected fake and independent answers.
 
 All 394 definitions validated. The local workspace report was unchanged from [#998](https://github.com/idiomatic-sh/idiomatic/pull/998) at **9,338 findings and 30 suppressions**. No production edits. The [ledger](TASTEMAKER.md#asset-bugs) separates locally verified fixes from open issues and proposed improvements.
