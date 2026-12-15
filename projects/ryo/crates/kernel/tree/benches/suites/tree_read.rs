@@ -375,58 +375,6 @@ pub(crate) fn syntax_error_count(bench: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 
-/// Cold offset index build followed by reverse-order queries over the same index.
-pub(crate) struct OffsetReplay;
-impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for OffsetReplay {
-    const OPERATION: OperationId = OperationId::new("tree.read.offset_index");
-    type Prepared = (F::File, Vec<u32>);
-    type Expected = Vec<Vec<u32>>;
-    type Output<'a> = (Vec<Vec<u32>>, Vec<Vec<u32>>);
-    fn prepare(
-        capture: &Capture,
-        kit: F,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit, F>>::OPERATION)?
-            != 1
-        {
-            return Err(ReplayError::new("expected one offset index build"));
-        }
-        let trace = Trace::load(capture)?;
-        let tree = restored(&trace, &kit);
-        let mut postings = std::collections::BTreeMap::<u32, Vec<u32>>::new();
-        for (id, element) in trace.elements.into_iter().enumerate() {
-            let id = u32::try_from(id).map_err(|err| ReplayError::new(err.to_string()))?;
-            postings.entry(element.4).or_default().push(id);
-        }
-        let missing = u32::try_from(trace.source.len() + 1)
-            .map_err(|err| ReplayError::new(err.to_string()))?;
-        let _missing = postings.entry(missing).or_default();
-        let (offsets, expected) = postings.into_iter().unzip();
-        Ok(Preparation {
-            prepared: (tree, offsets),
-            expected,
-        })
-    }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let read_start = |&start: &u32| state.0.starting_at(start.into()).map(u32::from).collect();
-        (
-            state.1.iter().map(read_start).collect(),
-            state.1.iter().rev().map(read_start).collect(),
-        )
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        check(checks, "all-start-postings", actual.0 == *expected);
-        check(
-            checks,
-            "cached-start-postings",
-            actual.1.iter().rev().eq(expected),
-        );
-    }
-}
-
 impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Element {
     fn change(&mut self) -> Result<(), ReplayError> {
         self.0 ^= 1;
@@ -439,3 +387,52 @@ use ryo_tree::{
     tree_reports::interface::TreeReportsServicePort as _,
     trees::interface::TreesServicePort,
 };
+
+/// Materialize the self-parented roots beyond the main syntax root.
+pub(crate) struct RootsReplay;
+impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for RootsReplay {
+    const OPERATION: OperationId = OperationId::new("tree.read.attached_roots");
+    type Prepared = F::File;
+    type Expected = (usize, Vec<(u32, u16)>);
+    type Output<'a> = &'a [ryo_tree::tree_read::types::AttachedRoot];
+    fn prepare(
+        capture: &Capture,
+        kit: F,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit, F>>::OPERATION)?
+            != 1
+        {
+            return Err(ReplayError::new("expected one root index build"));
+        }
+        let trace = Trace::load(capture)?;
+        let roots: Vec<_> = trace
+            .elements
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(index, row)| usize::try_from(row.2) == Ok(*index))
+            .map(|(_, row)| (row.2, row.1))
+            .collect();
+        Ok(Preparation {
+            prepared: restored(&trace, &kit),
+            expected: (roots.len(), roots),
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.attached_roots()
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        check(checks, "attached-root-count", actual.len() == expected.0);
+        check(
+            checks,
+            "attached-root-positions-and-fields",
+            actual
+                .iter()
+                .map(|root| (u32::from(root.root), u16::from(root.field)))
+                .eq(expected.1.iter().copied()),
+        );
+    }
+}

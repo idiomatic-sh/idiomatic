@@ -20,6 +20,7 @@ pub fn new(
         lookup.clone(),
         move || {
             tree_read::factory::new(
+                kit.clone(),
                 indexes.clone(),
                 numbering::factory::new(kit.clone()),
                 lookup.clone(),

@@ -36,7 +36,7 @@ where
     L: LocateServicePort,
 {
     type Lookup = Q;
-    fn lookup(&self) -> &Q {
+    fn lookup(&self) -> &Self::Lookup {
         &self.lookup
     }
     type File = T;

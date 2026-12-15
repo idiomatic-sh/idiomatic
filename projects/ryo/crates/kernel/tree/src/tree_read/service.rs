@@ -52,13 +52,15 @@ fn span_of_columns(columns: &FileColumns, at: Position) -> ByteSpan {
         })
 }
 
-impl<L, N, T, P> TreeReadService<L, N, T, P> {
+impl<I, L, N, T, P> TreeReadService<I, L, N, T, P> {
     /// Bind index storage to this tree and initialize empty staging buffers.
-    pub(super) fn new(indexes: L, numbering: N, lookup: T, publication: P) -> Self
+    pub(super) fn new(instruments: I, indexes: L, numbering: N, lookup: T, publication: P) -> Self
     where
+        I: instrumentation::Instruments,
         L: RowLookupServicePort,
     {
         Self {
+            instruments,
             columns: FileColumns::default(),
 
             publication,
@@ -81,20 +83,20 @@ impl<L, N, T, P> TreeReadService<L, N, T, P> {
     }
 
     /// Recycle released posting buffers without locking an ordinary warm probe.
-    fn recycle(&mut self, stale: [Option<ColumnIndex>; 2])
+    fn recycle(&self, stale: [Option<ColumnIndex>; 2])
     where
         L: RowLookupServicePort,
     {
         if stale.iter().all(Option::is_none) {
             return;
         }
-        let buffers = self
+        let mut buffers = self
             .columns
             .postings
-            .get_mut()
+            .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for index in stale.into_iter().flatten() {
-            let _retained = self.indexes.recycle_in(buffers, index);
+            let _retained = self.indexes.recycle_in(&mut buffers, index);
         }
     }
 }
@@ -110,11 +112,12 @@ fn implied(positions: &super::schema::ImpliedPositions, at: Position) -> Implied
 }
 
 impl<
+    I: instrumentation::Instruments,
     L: RowLookupServicePort + 'static,
     N: NumberingServicePort,
     T: TreeLookupServicePort,
     P: crate::tree_write::interface::TreeWriteServicePort,
-> TreeReadServicePort for TreeReadService<L, N, T, P>
+> TreeReadServicePort for TreeReadService<I, L, N, T, P>
 {
     type Lookup = T;
     fn lookup(&self) -> &Self::Lookup {
@@ -262,19 +265,22 @@ impl<
     fn attached_roots(&self) -> &[AttachedRoot] {
         let columns = &self.columns;
         columns.roots.get_or_init(|| {
-            columns
-                .topology
-                .parent
-                .iter()
-                .copied()
-                .enumerate()
-                .skip(1)
-                .filter(|(idx, parent)| *idx == slot(*parent))
-                .map(|(_, root)| AttachedRoot {
-                    field: self.field_of(root),
-                    root,
+            self.instruments
+                .measure(FileTreePoint::AttachedRoots.into(), || {
+                    columns
+                        .topology
+                        .parent
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .skip(1)
+                        .filter(|(idx, parent)| *idx == slot(*parent))
+                        .map(|(_, root)| AttachedRoot {
+                            field: self.field_of(root),
+                            root,
+                        })
+                        .collect()
                 })
-                .collect()
         })
     }
     fn ids_of_kind(&self, kind: KindBits) -> &[Position] {
@@ -303,7 +309,7 @@ impl<
     }
 }
 
-impl<L, N, T, P> fmt::Debug for TreeReadService<L, N, T, P> {
+impl<I, L, N, T, P> fmt::Debug for TreeReadService<I, L, N, T, P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let columns = &self.columns;
         f.debug_tuple(std::any::type_name::<Self>())
@@ -317,6 +323,9 @@ impl From<FileTreePoint> for instrumentation::PointName {
     fn from(value: FileTreePoint) -> Self {
         use instrumentation::point_literal;
         match value {
+            FileTreePoint::AttachedRoots => {
+                const { point_literal(super::constants::ATTACHED_ROOTS) }
+            }
             FileTreePoint::Empty => const { point_literal(super::constants::EMPTY) },
             FileTreePoint::OffsetIndex => const { point_literal(super::constants::OFFSET_INDEX) },
             FileTreePoint::Postings => const { point_literal(super::constants::POSTINGS) },
@@ -343,7 +352,9 @@ use ryo_table::table::types::{ByteSpan, Count, NameText, Offset, Position};
 use std::fmt::{self, Write as _};
 
 /// A reusable, measured tree shared by its read and write projections.
-pub(super) struct TreeReadService<L, N, T, P> {
+pub(super) struct TreeReadService<I, L, N, T, P> {
+    /// Recorder for the lazy root index.
+    instruments: I,
     /// Reusable storage and derived indexes for one file.
     columns: FileColumns,
 
@@ -360,8 +371,8 @@ pub(super) struct TreeReadService<L, N, T, P> {
     staging: Staging,
 }
 
-impl<L, N, T: TreeLookupServicePort, P: crate::tree_write::interface::TreeWriteServicePort>
-    TreeReportsServicePort for TreeReadService<L, N, T, P>
+impl<I, L, N, T: TreeLookupServicePort, P: crate::tree_write::interface::TreeWriteServicePort>
+    TreeReportsServicePort for TreeReadService<I, L, N, T, P>
 {
     fn decoded_of(&self, at: Position) -> TokenText<'_> {
         self.lookup.decoded_of(&self.columns, at)
@@ -408,11 +419,12 @@ fn append_text(arena: &mut TextArena, text: Spelling<'_>) -> std::ops::Range<Byt
 }
 
 impl<
+    I: instrumentation::Instruments,
     L: RowLookupServicePort + 'static,
     N: NumberingServicePort,
     T: TreeLookupServicePort,
     P: crate::tree_write::interface::TreeWriteServicePort,
-> TreeEventsServicePort for TreeReadService<L, N, T, P>
+> TreeEventsServicePort for TreeReadService<I, L, N, T, P>
 {
     fn enter_node(&mut self, kind: KindBits, field: FieldCode, start: Offset) {
         if self.staging.state == Completion::Finished {
@@ -608,7 +620,7 @@ impl fmt::Debug for Staging {
     }
 }
 
-impl<L, N, T, P> AsRef<FileColumns> for TreeReadService<L, N, T, P> {
+impl<I, L, N, T, P> AsRef<FileColumns> for TreeReadService<I, L, N, T, P> {
     fn as_ref(&self) -> &FileColumns {
         &self.columns
     }
