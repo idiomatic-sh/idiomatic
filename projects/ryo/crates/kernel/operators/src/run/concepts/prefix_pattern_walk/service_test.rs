@@ -6,7 +6,6 @@ use super::types::{PatternEvalCtx, WalkOutcome};
 use crate::compare::types::Comparator;
 use crate::prepare::concepts::prefix::types::{PatternChildOrdinal, PatternGuard, PrefixReg};
 use crate::run::concepts::prefix::types::{PrefixEpoch, PrefixScratch};
-use crate::run::concepts::prefix_match::service::slice_for_extent;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use ryo_table::table::types::{CellWord, Count, Offset, Position};
@@ -63,15 +62,20 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
         guard_ctx.eval_guards(&guards, &[], &regs),
         crate::run::concepts::prefix_match::types::EvalOutcome::Match
     );
+    let restricted = super::service::PatternWalker::new(
+        &instrumentation::Off,
+        tree.lookup(),
+        PatternEvalCtx {
+            limit: Position::from(2_u32),
+            has_embedded: Presence::Present,
+            ..*guard_ctx.frame()
+        },
+    );
     assert_eq!(
-        slice_for_extent(
-            &regs[..2],
-            Presence::Present,
-            Position::from(2_u32),
-            Presence::Present
-        ),
+        restricted.visible_positions(&regs[..2]),
         &[Position::from(1_u32)]
     );
+    assert_eq!(guard_ctx.visible_positions(&regs[..2]), &regs[..2]);
     let ctx = super::service::PatternWalker::new(
         &instrumentation::Off,
         tree.lookup(),
