@@ -1,3 +1,7 @@
+## 0.5.59
+
+Use the test dictionary factory for provider fixtures and enable test support in development dependencies.
+
 ## 0.5.58
 
 Require the generated integration test modules, typed expectations and relation registry.

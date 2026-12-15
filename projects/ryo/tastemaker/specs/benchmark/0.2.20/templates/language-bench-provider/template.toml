@@ -6,7 +6,7 @@ use core::time::Duration;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     ByteSlice, Catalog, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
-    Dictionaries, DictionaryFactory, FactAnswer, FactSource, FieldRequest, FileId, FileTree,
+    Dictionaries, FactAnswer, FactSource, FieldRequest, FileId, FileTree,
     FileTreeFactory, FileTrees as _, Instruments, LanguageBuild, LanguageName, LanguageNaming,
     LanguageRegistration, MeasurementCount, NoteRequest, NumberedConsumer, NumberedFile,
     NumberedWalk, OutcomeName, PointName, ProjectEngine, RegistrationServicePort, Relation,
@@ -292,7 +292,7 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit)),
         context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit)),
     };
-{% endif %}    let dictionaries = DictionaryFactory::new(kit);
+{% endif %}    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
     let mut registrar = BenchRegistration(Some(BenchInputs {
         workload,
         catalog: CatalogService,
@@ -404,7 +404,7 @@ use core::time::Duration;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     ByteSlice, Catalog, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
-    Dictionaries, DictionaryFactory, FactAnswer, FactSource, FieldRequest, FileId, FileTree,
+    Dictionaries, FactAnswer, FactSource, FieldRequest, FileId, FileTree,
     FileTreeFactory, FileTrees as _, Instruments, LanguageBuild, LanguageName, LanguageNaming,
     LanguageRegistration, MeasurementCount, NoteRequest, NumberedConsumer, NumberedFile,
     NumberedWalk, OutcomeName, PointName, ProjectEngine, RegistrationServicePort, Relation,
@@ -689,7 +689,7 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit)),
         context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit)),
     };
-    let dictionaries = DictionaryFactory::new(kit);
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
     let mut registrar = BenchRegistration(Some(BenchInputs {
         workload,
         catalog: CatalogService,
@@ -800,7 +800,7 @@ use core::time::Duration;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     ByteSlice, Catalog, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
-    Dictionaries, DictionaryFactory, FactAnswer, FactSource, FieldRequest, FileId, FileTree,
+    Dictionaries, FactAnswer, FactSource, FieldRequest, FileId, FileTree,
     FileTreeFactory, FileTrees as _, Instruments, LanguageBuild, LanguageName, LanguageNaming,
     LanguageRegistration, MeasurementCount, NoteRequest, NumberedConsumer, NumberedFile,
     NumberedWalk, OutcomeName, PointName, ProjectEngine, RegistrationServicePort, Relation,
@@ -1069,7 +1069,7 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit)),
         context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit)),
     };
-    let dictionaries = DictionaryFactory::new(kit);
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
     let mut registrar = BenchRegistration(Some(BenchInputs {
         workload,
         catalog: CatalogService,
