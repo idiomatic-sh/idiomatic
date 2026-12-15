@@ -12,10 +12,12 @@ declarations identify operations.
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import tempfile
 from collections import defaultdict
+from functools import partial
 from pathlib import Path
 
 import surface
@@ -294,9 +296,39 @@ def build(root, members, all_features):
     return artifacts, sorted(deps)
 
 
-def accessible(root, library, deps, paths):
+def feature_gate(error):
+    """Require rustc to highlight a feature predicate on a configured-out item."""
+    for note in error["children"]:
+        if (
+            note["level"] != "note"
+            or note["message"] != "found an item that was configured out"
+        ):
+            continue
+        for span in note["spans"]:
+            if span["is_primary"] or span["file_name"] == "<anon>":
+                continue
+            # Repeated diagnostics can omit per-line highlighting in multiline spans.
+            lines = [row["text"] for row in span["text"]]
+            if not lines:
+                continue
+            lines[-1] = lines[-1][: span["column_end"] - 1]
+            lines[0] = lines[0][span["column_start"] - 1 :]
+            predicate = "\n".join(lines)
+            if re.search(r'\bfeature\s*=\s*"[^"]+"', predicate):
+                return True
+    return False
+
+
+def enabled_library(root, package, member):
+    """Build the same Cargo library with all features for a positive control."""
+    artifacts, deps = build(root, {package: member}, True)
+    return artifacts[package], deps
+
+
+def accessible(root, library, deps, paths, *, enable=None):
     """Recompile survivors until rustc positively accepts every reported path."""
     remaining = sorted(paths)
+    gated = set()
     with tempfile.TemporaryDirectory() as scratch:
         command = [
             "rustc",
@@ -325,6 +357,13 @@ def accessible(root, library, deps, paths):
                 capture_output=True,
             )
             if run.returncode == 0:
+                if gated:
+                    enabled, search = enable()
+                    confirmed = accessible(root, enabled, search, gated)
+                    if missing := gated - confirmed:
+                        raise RuntimeError(
+                            f"not public with features enabled: {sorted(missing)}"
+                        )
                 return set(remaining)
             rejected = set()
             for line in run.stderr.splitlines():
@@ -333,7 +372,12 @@ def accessible(root, library, deps, paths):
                     "aborting due to "
                 ):
                     continue
-                if (error.get("code") or {}).get("code") != "E0603":
+                reason = (error.get("code") or {}).get("code")
+                if reason != "E0603" and not (
+                    reason in {"E0432", "E0433"}
+                    and enable is not None
+                    and feature_gate(error)
+                ):
                     raise RuntimeError(error["rendered"])
                 spans = [s for s in error["spans"] if s["is_primary"]]
                 if not spans or any(
@@ -342,7 +386,11 @@ def accessible(root, library, deps, paths):
                     for s in spans
                 ):
                     raise RuntimeError(error["rendered"])
-                rejected.update(s["line_start"] - 2 for s in spans)
+                for span in spans:
+                    index = span["line_start"] - 2
+                    if reason != "E0603":
+                        gated.add(remaining[index])
+                    rejected.add(index)
             if not rejected:
                 raise RuntimeError(run.stderr)
             remaining = [p for i, p in enumerate(remaining) if i not in rejected]
@@ -367,7 +415,12 @@ def main():
         source = root / "crates" / crate / "src"
         publications = Publications()
         candidates = routes(role, source, publications=publications)
-        actual = accessible(root, artifacts[package], deps, candidates)
+        enable = (
+            None
+            if args.all_features
+            else partial(enabled_library, root, package, members[package])
+        )
+        actual = accessible(root, artifacts[package], deps, candidates, enable=enable)
         violations = sorted(p for p in actual if not candidates[p])
         missing = list(publications.missing(role, source, actual))
         print(
