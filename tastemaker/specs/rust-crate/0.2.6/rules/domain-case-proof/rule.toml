@@ -93,7 +93,7 @@ message = "The flat domain helper proof must assert an observed answer from its 
 help = "Start #[test] fn succeeds() by comparing crate::cases::helper(...) directly, through a field or via .to_string() against an expected literal using assert_eq!."
 
 [given]
-include = ["**/src/cases.rs","**/src/cases_test.rs"]
+include = ["**/src/cases.rs", "**/src/cases_test.rs"]
 params.case-layout = "flat_domain_unit"
 files.'app/src/cases.rs' = 'pub(crate) fn width() -> usize { 3 }'
 

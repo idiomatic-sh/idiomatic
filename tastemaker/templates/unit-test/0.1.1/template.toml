@@ -231,7 +231,7 @@ scenario = "A fixture declaration alone cannot serve as a proof."
 given.file = "src/cases_test.rs"
 given.params = { kind = "flat_domain_unit", part = "cases" }
 given.files.'src/cases_test.rs' = 'fn succeeds() {}'
-then.findings = [{rule = "unit-test#template", path = "src/cases_test.rs"}]
+then.findings = [{ rule = "unit-test#template", path = "src/cases_test.rs" }]
 
 [[scenarios]]
 id = "layered-case-proof-keeps-its-table"
@@ -240,9 +240,9 @@ given.file = "src/cases_test.rs"
 given.params = { kind = "layered", part = "cases" }
 given.files.'src/cases_test.rs' = '#[test] fn succeeds() { assert_eq!(crate::cases::width(), 3); }'
 then.findings = [
-  {rule = "unit-test#template", path = "src/cases_test.rs"},
-  {rule = "unit-test#template", path = "src/cases_test.rs"},
-  {rule = "unit-test#template", path = "src/cases_test.rs"},
-  {rule = "unit-test#template", path = "src/cases_test.rs"},
-  {rule = "unit-test#template", path = "src/cases_test.rs"},
+  { rule = "unit-test#template", path = "src/cases_test.rs" },
+  { rule = "unit-test#template", path = "src/cases_test.rs" },
+  { rule = "unit-test#template", path = "src/cases_test.rs" },
+  { rule = "unit-test#template", path = "src/cases_test.rs" },
+  { rule = "unit-test#template", path = "src/cases_test.rs" },
 ]
