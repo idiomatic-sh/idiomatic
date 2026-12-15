@@ -153,8 +153,8 @@ impl<I: ryo_language::Instruments, N, T, D, C, W> GoNamesService<I, N, T, D, C, 
     ) -> Self {
         Self {
             scopes,
-            dictionaries,
             instruments,
+            dictionaries,
             terms,
             tokens,
             decoder,
@@ -330,9 +330,10 @@ impl<
                 if child(tree, alias, Kind::Token(Token::Period)).is_some() {
                     self.unknown(Unresolved::DotImport)
                 } else {
-                    first_token_text(tree, alias)
-                        .map(|text| self.named(symbols, text))
-                        .unwrap_or_else(|| self.unknown(Unresolved::DeclaredByPackage))
+                    first_token_text(tree, alias).map_or_else(
+                        || self.unknown(Unresolved::DeclaredByPackage),
+                        |text| self.named(symbols, text),
+                    )
                 }
             }
             _ => self.unknown(Unresolved::DeclaredByPackage),

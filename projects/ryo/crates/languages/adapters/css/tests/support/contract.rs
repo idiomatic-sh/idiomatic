@@ -4,11 +4,10 @@
 use super::tables_fake::ColumnSink;
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
-    CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Demand, FileTree, Flag,
-    FrozenDictionary, Instruments, Integer, KindBits, LanguageConnection, Lookup as _,
-    MeasurementCount, NO_FILE, NO_SPAN, NO_SYMBOL, Offset, OutcomeName, PointName, Position,
-    Symbol, Terms as _, TermsService, TextCarriage, TextId, TreeRead as _, UnknownName, Value,
-    position_from_le_bytes,
+    CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Demand, Dictionary,
+    FileTree, Flag, Instruments, Integer, KindBits, LanguageConnection, MeasurementCount, NO_FILE,
+    NO_SPAN, NO_SYMBOL, Offset, OutcomeName, PointName, Position, Symbol, Terms as _, TermsService,
+    TextCarriage, TextId, TreeRead as _, UnknownName, Value, position_from_le_bytes,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -338,7 +337,7 @@ pub(crate) fn offset_to_point(bytes: &[u8], offset: Offset) -> Point {
 /// Borrowed context for decoding encoded `CellWord` values.
 struct DecodeContext<'a> {
     /// Frozen dictionary snapshot.
-    lookup: &'a FrozenDictionary,
+    lookup: &'a Dictionary,
     /// Source bytes for span decoding.
     bytes: &'a [u8],
     /// Display path for single-file reads.
@@ -363,7 +362,9 @@ fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
             return Cell::Unknown(<&str>::from(item.text).to_owned());
         }
     }
-    let raw = <&[u8]>::from(context.lookup.text(TextId::from(u32::from(symbol))));
+    let raw = <&[u8]>::from(ryo_language::TextBytes::from(
+        &context.lookup[TextId::from(u32::from(symbol))],
+    ));
     Cell::Name(String::from_utf8_lossy(raw).into_owned())
 }
 
@@ -400,7 +401,7 @@ fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContext<'_>) -> C
 pub(crate) fn decode_columns(
     sink: &ColumnSink,
     kinds: &[CellKind],
-    lookup: &FrozenDictionary,
+    lookup: &Dictionary,
     text: &[u8],
     shown: &str,
     unknowns: &[UnknownName],
@@ -533,7 +534,7 @@ where
         files: ryo_language::factory::new(kit.clone()).files(),
         context: ryo_language::factory::new(kit.clone()).context(),
     };
-    let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
     ryo_css::factory::new(
         kit,
         dependencies,

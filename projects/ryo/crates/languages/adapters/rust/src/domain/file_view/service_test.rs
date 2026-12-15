@@ -43,7 +43,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `file_view` test scenario.
 fn subject(scenario: Scenario) -> &'static str {
-    let view = crate::factory::file_view(QuietKit, ryo_language::ElementReadsService);
+    let view = crate::factory::file_view(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_language::ElementReadsService,
+    );
     match scenario {
         Scenario::SplitAndVisit => {
             let piece =
@@ -64,7 +68,7 @@ fn subject(scenario: Scenario) -> &'static str {
         Scenario::UnreadableSymbolBecomesNull => {
             let symbols = Symbols::default();
             let mut words = ryo_language::Dictionaries::layer(
-                &ryo_language::DictionaryFactory::new(QuietKit),
+                &ryo_language::testing::dictionaries::factory::new(QuietKit),
                 &ryo_language::FrozenDictionary::default(),
             );
             let out_of_range = view.cell(
@@ -106,7 +110,7 @@ fn check(service: &impl FileViewServicePort) {
         [0, 1]
     );
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &ryo_language::FrozenDictionary::default(),
     );
     let name = ryo_language::ElementReads::text_at(
@@ -144,6 +148,7 @@ fn check(service: &impl FileViewServicePort) {
 fn succeeds() {
     check(&super::factory::new(
         QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
         ryo_language::ElementReadsService,
         ryo_language::SymbolTableService,
     ));

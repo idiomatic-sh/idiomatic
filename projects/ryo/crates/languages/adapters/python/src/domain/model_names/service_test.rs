@@ -71,7 +71,7 @@ fn subject((names, asked): Input) -> Value {
 
 fn check(service: &impl super::interface::NameBatchServicePort) {
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
         &ryo_language::FrozenDictionary::default(),
     );
     let mut known = super::types::FixedWords::default();
@@ -93,6 +93,7 @@ fn check(service: &impl super::interface::NameBatchServicePort) {
 fn succeeds() {
     check(&super::factory::new(
         ModelNamesService,
+        ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
         crate::fixtures::contract::QuietKit,
     ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));

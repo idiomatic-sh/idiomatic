@@ -62,7 +62,7 @@ where
         files: ryo_language::factory::new(instruments.clone()).files(),
         context: ryo_language::factory::new(instruments.clone()).context(),
     };
-    let dictionaries = ryo_language::DictionaryFactory::new(instruments.clone());
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(instruments.clone());
     let language = crate::factory::new(
         instruments,
         dependencies,

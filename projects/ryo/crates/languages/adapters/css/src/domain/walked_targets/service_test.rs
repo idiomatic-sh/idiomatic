@@ -6,8 +6,8 @@ use crate::domain::file_view::types::{ParserScratch, Syntax, TextBuffer};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::contract::{read, request};
 use ryo_language::{
-    ByteSlice, Count, FileId, Flag, Lookup as _, Missing, NameText, ReportText, Rows, SourcePath,
-    TargetReach, TextId, WrittenTarget, finished, writer,
+    ByteSlice, Count, FileId, Flag, Missing, NameText, ReportText, Rows, SourcePath, TargetReach,
+    TextId, WrittenTarget, finished, writer,
 };
 
 use std::sync::Arc;
@@ -145,7 +145,10 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
     assert_eq!(out.0, "src/logo.png?v=1");
 
     let storage = Probe::default();
-    let view = crate::factory::build_view(storage.clone());
+    let view = crate::factory::build_view(
+        storage.clone(),
+        ryo_language::testing::dictionaries::factory::new(storage.clone()),
+    );
     let parser_probe = Probe::default();
     let targets = super::factory::new(
         storage.clone(),
@@ -174,7 +177,7 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
         decodings: &scratch.decodings,
     };
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(storage),
+        &ryo_language::testing::dictionaries::factory::new(storage),
         &ryo_language::FrozenDictionary::default(),
     );
     let mut imports = Captured(Vec::new());
@@ -194,9 +197,12 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
     service.reference_rows(syntax, &mut words, &mut refs);
     assert_eq!(probe.references(), 1);
 
-    let lookup = ryo_language::share(&words);
-    let name =
-        |symbol: ryo_language::Symbol| <&[u8]>::from(lookup.text(TextId::from(u32::from(symbol))));
+    let lookup = &words;
+    let name = |symbol: ryo_language::Symbol| {
+        <&[u8]>::from(ryo_language::TextBytes::from(
+            &lookup[TextId::from(u32::from(symbol))],
+        ))
+    };
     let [import] = imports.0.as_slice() else {
         panic!("expected one import")
     };
@@ -246,12 +252,19 @@ fn succeeds() {
     measured_url_rows();
     measured_reference_rows();
     let probe = Probe::default();
-    let view = crate::domain::file_view::factory::new(probe.clone(), numbered);
+    let view = crate::domain::file_view::factory::new(
+        probe.clone(),
+        ryo_language::testing::dictionaries::factory::new(probe.clone()),
+        numbered,
+    );
     check(
         &super::factory::new(Probe::clone(&probe), view, probe.clone(), binding),
         &probe,
     );
-    let plain_view = crate::factory::build_view(QuietKit);
+    let plain_view = crate::factory::build_view(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+    );
     let standard = crate::factory::build_targets(QuietKit, plain_view.clone());
     let observed = super::factory::new(QuietKit, plain_view, probe.clone(), |reason| {
         ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason)

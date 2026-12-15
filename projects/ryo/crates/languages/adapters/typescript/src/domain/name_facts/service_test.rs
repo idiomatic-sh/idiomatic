@@ -36,8 +36,14 @@ fn subject(service: &impl NameFactsServicePort, raw: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    let (views, syntax) = crate::factory::tree_readers(QuietKit);
-    let assembly = crate::domain::word_assembly::factory::new(QuietKit);
+    let (views, syntax) = crate::factory::tree_readers(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+    );
+    let assembly = crate::domain::word_assembly::factory::new(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+    );
     check(&super::factory::new(
         QuietKit,
         views.clone(),

@@ -65,7 +65,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Builds a synthetic heading tree and reads its written text and heading level.
 fn check_heading_level() -> Value {
-    let view = crate::factory::build_view(QuietKit);
+    let view = crate::factory::build_view(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+    );
     let source = b"## hi\n";
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut decodings = Decodings::default();
@@ -118,7 +121,10 @@ fn check_heading_level() -> Value {
 
 /// Builds a synthetic inline-code tree and reads its recorded decoded text.
 fn check_decoded_span() -> Value {
-    let view = crate::factory::build_view(QuietKit);
+    let view = crate::factory::build_view(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+    );
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut decodings = Decodings::default();
     {
@@ -164,7 +170,11 @@ fn subject(scenario: Input) -> Value {
             let mut out = RowText::default();
             let mut joined = JoinedTarget::default();
             let mut parts = Vec::new();
-            crate::factory::build_view(QuietKit).resolve_target(
+            crate::factory::build_view(
+                QuietKit,
+                ryo_language::testing::dictionaries::factory::new(QuietKit),
+            )
+            .resolve_target(
                 SourcePath::from("docs/a.md"),
                 NameText::from("../guide.md#setup"),
                 &mut out,
@@ -192,11 +202,17 @@ fn succeeds() {
     );
     check(&super::factory::new(
         QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
         tagged_node,
         ryo_language::TargetsService,
     ));
     let targets = ObservedTargets::default();
-    check(&super::factory::new(QuietKit, tagged_node, targets.clone()));
+    check(&super::factory::new(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        tagged_node,
+        targets.clone(),
+    ));
     assert_eq!(targets.0.load(Ordering::Relaxed), 1);
     run(CASES, Word::Succeeds, |scenario| Ok(subject(scenario)));
 }
@@ -303,7 +319,7 @@ fn check(service: &impl FileViewServicePort<QuietKit>) {
         NodeId::from(0x104_0000_0001_u64)
     );
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &ryo_language::FrozenDictionary::default(),
     );
     assert_eq!(
@@ -402,7 +418,7 @@ impl<V: FileViewServicePort<QuietKit>> FileViewServicePort<QuietKit> for Observe
         let _prior = self.calls.nodes.fetch_add(1, Ordering::Relaxed);
         self.inner.node_cell(syntax, at)
     }
-    fn word(&self, words: &mut Dictionary<QuietKit>, text: NameText<'_>) -> Symbol {
+    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
         let _prior = self.calls.words.fetch_add(1, Ordering::Relaxed);
         self.inner.word(words, text)
     }
@@ -468,6 +484,7 @@ where
     use crate::inbound::use_cases::walk::fixtures::{FillProbe, all_columns};
     let worker = crate::factory::build_worker(
         QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
         crate::domain::language::factory::new(QuietKit),
         view,
     );
@@ -503,7 +520,10 @@ where
 {
     assert_eq!(
         check_worker::<Item>(
-            crate::factory::build_view(QuietKit),
+            crate::factory::build_view(
+                QuietKit,
+                ryo_language::testing::dictionaries::factory::new(QuietKit)
+            ),
             FileId::from(0_u32),
             Source::fixture(Item::relation(), path, source)
         ),
@@ -511,7 +531,12 @@ where
     );
     let calls = Arc::new(Calls::default());
     let view = ObservedView {
-        inner: super::factory::new(QuietKit, tagged_node, ryo_language::TargetsService),
+        inner: super::factory::new(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            tagged_node,
+            ryo_language::TargetsService,
+        ),
         calls: Arc::clone(&calls),
     };
     assert_eq!(
@@ -583,7 +608,12 @@ fn the_parser_model_and_inline_reader_use_the_same_view() {
     );
     let calls = Arc::new(Calls::default());
     let view = ObservedView {
-        inner: super::factory::new(QuietKit, tagged_node, ryo_language::TargetsService),
+        inner: super::factory::new(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            tagged_node,
+            ryo_language::TargetsService,
+        ),
         calls: Arc::clone(&calls),
     };
     assert_eq!(

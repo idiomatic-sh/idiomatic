@@ -8,9 +8,8 @@ use super::{
 };
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CellWord, Cells as _, CellsService, Column,
-    ColumnNumber, Demand, FactAnswer, FieldRequest, FileId, Intern as _, LanguageNaming,
-    NoteRequest, Position, Relation, SourcePath, Symbols, TextBytes, VisitRequest, WalkRequest,
-    WordRequest,
+    ColumnNumber, Demand, FactAnswer, FieldRequest, FileId, LanguageNaming, NoteRequest, Position,
+    Relation, SourcePath, Symbols, TextBytes, VisitRequest, WalkRequest, WordRequest,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -19,7 +18,9 @@ use ryo_replay::{
 use std::{marker::PhantomData, path::Path};
 
 /// Exact key column and its independently recorded view of the value.
-struct Key {
+struct Key<D> {
+    /// Fixture key encoder selected before measurement.
+    dictionaries: D,
     /// Typed catalog ordinal verified against the selected relation.
     column: ColumnNumber,
     /// Expected DFS node or symbol text.
@@ -47,21 +48,23 @@ trait KeyFixture {
 }
 
 /// Replay a provider's independently selected keyed implementation.
-struct KeyFill<K>(PhantomData<K>);
+struct KeyFill<K, D>(PhantomData<(K, D)>);
 
-impl<K: KeyFixture> ReplayCase<RecordingKit> for KeyFill<K> {
+impl<K: KeyFixture, D: ryo_language::Dictionaries> ReplayCase<RecordingKit, (ComponentKit, D)>
+    for KeyFill<K, D>
+{
     const OPERATION: OperationId = K::OPERATION;
     type Prepared = (
         crate::support::contract::FixtureLanguage<ComponentKit>,
         Vec<u8>,
-        Key,
+        Key<D>,
     );
     type Expected = Vec<Vec<Cell>>;
     type Output<'a> = Result<Vec<Vec<Cell>>, ReplayError>;
 
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        (kit, dictionaries): (ComponentKit, D),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         if capture.file("expected.rs")? != K::EXPECTED_SOURCE {
             return Err(ReplayError::new(
@@ -92,23 +95,20 @@ impl<K: KeyFixture> ReplayCase<RecordingKit> for KeyFill<K> {
             ));
         }
         let key = Key {
+            dictionaries,
             column: ColumnNumber::from(
                 u32::try_from(ordinal).map_err(|err| ReplayError::new(err.to_string()))?,
             ),
             value,
         };
         Ok(Preparation {
-            prepared: (
-                Provider::open(K::component(kit))?,
-                capture.file(K::INPUT)?.to_vec(),
-                key,
-            ),
+            prepared: (Provider::open(kit)?, capture.file(K::INPUT)?.to_vec(), key),
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        read_fill(&state.0, K::RELATION, K::SHOWN, &state.1, Some(&state.2))
+        state.2.read_fill(&state.0, K::RELATION, K::SHOWN, &state.1)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -149,7 +149,7 @@ macro_rules! keyed {
                 const KEY_FILE: &'static str = $key_file;
                 const EXPECTED_SOURCE: &'static [u8] = include_bytes!(concat!("../fixtures/relations/", $folder, "/expected.rs"));
             }
-            $suite.run::<KeyFill<$case>>($root.join($folder).join("case.toml"))?;
+            $suite.run_with::<KeyFill<$case,_>,_>($root.join($folder).join("case.toml"),|kit| {let kit=$case::component(kit);let dictionaries=ryo_language::testing::dictionaries::factory::new(kit.clone());(kit,dictionaries)})?;
         )+
     };
 }
@@ -169,115 +169,150 @@ fn field_request<'a>(shown: &'a str, bytes: &'a [u8], file_id: FileId) -> VisitR
     }
 }
 
-/// Decode native syntax children or invoke one public fill port with the requested demand.
-fn read_fill(
-    linked: &crate::support::contract::FixtureLanguage<ComponentKit>,
-    relation: Relation,
-    shown: &str,
-    bytes: &[u8],
-    key: Option<&Key>,
-) -> Result<Vec<Vec<Cell>>, ReplayError> {
-    let walk = linked.walk();
-    let mut reader = walk.open();
-    let mut tree = linked.tree();
-    let mut symbols = Symbols::default();
-    let file_id = FileId::from(0_u32);
-    let visit = field_request(shown, bytes, file_id);
-    let vocabulary = (relation == Relation::SyntaxChild).then(|| walk.vocabulary());
-    let mut output = Err(ReplayError::new(
-        "provider did not lend the relation fixture",
-    ));
-    reader
-        .visit(visit, &mut tree, &mut symbols, &mut |file, syms| {
-            let dfs = dfs_order_map(file.tree);
-            if let Some(vocabulary) = &vocabulary {
-                use super::contract::{TreeRelation, TreeView, project_tree_relation};
-                let view = TreeView {
-                    tree: file.tree,
-                    words: file.words,
-                    symbols: syms,
-                    kinds: &vocabulary.kinds.0,
-                    fields: &file.fields.0,
-                    source: bytes,
-                    shown,
-                    dfs_map: &dfs,
-                };
-                let mut rows = project_tree_relation(TreeRelation::SyntaxChild, &view);
-                super::contract::normalize_rows(relation, &mut rows);
-                output = Ok(rows);
-                return;
-            }
-            let demand = if let Some(key) = key {
-                let value = match &key.value {
-                    Cell::Node(node) => {
-                        let Some(position) = dfs
-                            .iter()
-                            .position(|place| place == node)
-                            .and_then(|position| u32::try_from(position).ok())
-                        else {
-                            output = Err(ReplayError::new(
-                                "recorded key lies outside the restored syntax tree",
-                            ));
-                            return;
-                        };
-                        u64::from(CellsService.node_id(file_id, Position::from(position)))
-                    }
-                    Cell::Name(text) => u64::from(u32::from(
-                        file.fact_words.intern(TextBytes::from(text.as_bytes())),
-                    )),
-                    Cell::Unlocated
-                    | Cell::Unknown(_)
-                    | Cell::File(_)
-                    | Cell::Span(..)
-                    | Cell::Number(_)
-                    | Cell::Flag(_) => {
-                        output = Err(ReplayError::new("unsupported decoded key"));
+/// Demand chosen by the replay case before visiting a file.
+trait Selection {
+    /// Translate a recorded key to the restored file's numbering.
+    fn demand(
+        &self,
+        relation: Relation,
+        file_id: FileId,
+        dfs: &[u32],
+        words: &mut ryo_language::Dictionary,
+    ) -> Result<Demand, ReplayError>;
+    /// Decode native syntax children or invoke one public fill port with the requested demand.
+    fn read_fill(
+        &self,
+        linked: &crate::support::contract::FixtureLanguage<ComponentKit>,
+        relation: Relation,
+        shown: &str,
+        bytes: &[u8],
+    ) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        let walk = linked.walk();
+        let mut reader = walk.open();
+        let mut tree = linked.tree();
+        let mut symbols = Symbols::default();
+        let file_id = FileId::from(0_u32);
+        let visit = field_request(shown, bytes, file_id);
+        let vocabulary = (relation == Relation::SyntaxChild).then(|| walk.vocabulary());
+        let mut output = Err(ReplayError::new(
+            "provider did not lend the relation fixture",
+        ));
+        reader
+            .visit(visit, &mut tree, &mut symbols, &mut |file, syms| {
+                let dfs = dfs_order_map(file.tree);
+                if let Some(vocabulary) = &vocabulary {
+                    use super::contract::{TreeRelation, TreeView, project_tree_relation};
+                    let view = TreeView {
+                        tree: file.tree,
+                        words: file.words,
+                        symbols: syms,
+                        kinds: &vocabulary.kinds.0,
+                        fields: &file.fields.0,
+                        source: bytes,
+                        shown,
+                        dfs_map: &dfs,
+                    };
+                    let mut rows = project_tree_relation(TreeRelation::SyntaxChild, &view);
+                    super::contract::normalize_rows(relation, &mut rows);
+                    output = Ok(rows);
+                    return;
+                }
+                let demand = match self.demand(relation, file_id, &dfs, file.fact_words) {
+                    Ok(demand) => demand,
+                    Err(error) => {
+                        output = Err(error);
                         return;
                     }
                 };
-                Demand::Key {
-                    column: key.column,
-                    key: CellWord::from(value),
+                let mut sink = ColumnSink::default();
+                let answer = file
+                    .facts
+                    .fill(relation, &demand, file.fact_words, &mut sink);
+                let kinds = CatalogService.kinds(relation);
+                if let Err(error) = ryo_replay::rows::validate_fill(
+                    relation,
+                    &answer,
+                    &FactAnswer::Answered(super::conformance::all_columns_extent(relation)),
+                    &sink.columns,
+                    kinds.len(),
+                ) {
+                    output = Err(error);
+                    return;
                 }
-            } else {
-                super::conformance::all_columns_demand(relation)
-            };
-            let mut sink = ColumnSink::default();
-            let answer = file
-                .facts
-                .fill(relation, &demand, file.fact_words, &mut sink);
-            let kinds = CatalogService.kinds(relation);
-            if let Err(error) = ryo_replay::rows::validate_fill(
-                relation,
-                &answer,
-                &FactAnswer::Answered(super::conformance::all_columns_extent(relation)),
-                &sink.columns,
-                kinds.len(),
-            ) {
-                output = Err(error);
-                return;
-            }
-            let words = ryo_language::share(file.fact_words);
-            let decoded = reading(
-                &sink.columns,
-                kinds,
-                &words,
-                bytes,
-                shown,
-                walk.unknown_reasons(),
-            );
-            let mut rows = if relation == Relation::AnnotationEvaluation {
-                decoded
-            } else {
-                remap_nodes(decoded, &dfs)
-            };
-            super::contract::normalize_rows(relation, &mut rows);
-            output = Ok(rows);
-        })
-        .map_err(|err| ReplayError::new(format!("relation walk failed: {err:?}")))?;
-    output
+                let words = &*file.fact_words;
+                let decoded = reading(
+                    &sink.columns,
+                    kinds,
+                    words,
+                    bytes,
+                    shown,
+                    walk.unknown_reasons(),
+                );
+                let mut rows = if relation == Relation::AnnotationEvaluation {
+                    decoded
+                } else {
+                    remap_nodes(decoded, &dfs)
+                };
+                super::contract::normalize_rows(relation, &mut rows);
+                output = Ok(rows);
+            })
+            .map_err(|err| ReplayError::new(format!("relation walk failed: {err:?}")))?;
+        output
+    }
 }
-
+/// Read every projected row.
+struct Whole;
+impl Selection for Whole {
+    fn demand(
+        &self,
+        relation: Relation,
+        _file_id: FileId,
+        _dfs: &[u32],
+        _words: &mut ryo_language::Dictionary,
+    ) -> Result<Demand, ReplayError> {
+        Ok(super::conformance::all_columns_demand(relation))
+    }
+}
+impl<D: ryo_language::Dictionaries> Selection for Key<D> {
+    fn demand(
+        &self,
+        _relation: Relation,
+        file_id: FileId,
+        dfs: &[u32],
+        words: &mut ryo_language::Dictionary,
+    ) -> Result<Demand, ReplayError> {
+        let value = match &self.value {
+            Cell::Node(node) => {
+                let Some(position) = dfs
+                    .iter()
+                    .position(|place| place == node)
+                    .and_then(|position| u32::try_from(position).ok())
+                else {
+                    return Err(ReplayError::new(
+                        "recorded key lies outside the restored syntax tree",
+                    ));
+                };
+                u64::from(CellsService.node_id(file_id, Position::from(position)))
+            }
+            Cell::Name(text) => u64::from(u32::from(
+                self.dictionaries
+                    .intern(words, TextBytes::from(text.as_bytes())),
+            )),
+            Cell::Unlocated
+            | Cell::Unknown(_)
+            | Cell::File(_)
+            | Cell::Span(..)
+            | Cell::Number(_)
+            | Cell::Flag(_) => {
+                return Err(ReplayError::new("unsupported decoded key"));
+            }
+        };
+        Ok(Demand::Key {
+            column: self.column,
+            key: CellWord::from(value),
+        })
+    }
+}
 /// Compose the real provider and use its conformance row decoder for one requested relation.
 pub(crate) struct Provider;
 impl RowProvider for Provider {
@@ -357,7 +392,7 @@ impl RowProvider for Provider {
         shown: &str,
         bytes: &[u8],
     ) -> Result<Vec<Vec<Cell>>, ReplayError> {
-        read_fill(port, selection, shown, bytes, None)
+        Whole.read_fill(port, selection, shown, bytes)
     }
 }
 

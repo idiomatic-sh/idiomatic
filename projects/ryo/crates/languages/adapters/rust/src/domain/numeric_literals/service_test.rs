@@ -8,9 +8,8 @@ use crate::fixtures::{contract::QuietKit, decode::RewrittenNumber};
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use crate::outbound::syntax::fixtures::script::table_of;
 use ryo_language::{
-    ByteSlice, CellsService, DecodedService, Dictionaries as _, DictionaryFactory,
-    ElementReadsService, FileId, Flag, FrozenDictionary, Lookup as _, PointName, ReportText,
-    TextId, Tree,
+    ByteSlice, CellsService, DecodedService, Dictionaries as _, ElementReadsService, FileId, Flag,
+    FrozenDictionary, PointName, ReportText, TextId, Tree,
 };
 use std::sync::atomic::Ordering;
 
@@ -38,7 +37,8 @@ fn check(service: &impl NumericLiteralsServicePort) {
         symbols: &mut symbols,
         model: &mut ReadIndexes::default(),
     };
-    let mut words = DictionaryFactory::new(QuietKit).layer(&FrozenDictionary::default());
+    let mut words = ryo_language::testing::dictionaries::factory::new(QuietKit)
+        .layer(&FrozenDictionary::default());
     assert_eq!(
         service
             .numeric_literal_rows(file, &mut words)
@@ -58,7 +58,11 @@ fn subject(raw: Input) -> Value {
     };
     let service = super::factory::new(
         kit.clone(),
-        crate::factory::file_view(QuietKit, ElementReadsService),
+        crate::factory::file_view(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ElementReadsService,
+        ),
         ElementReadsService,
         CellsService,
         RewrittenNumber::default(),
@@ -74,7 +78,8 @@ fn subject(raw: Input) -> Value {
         symbols: &mut symbols,
         model: &mut ReadIndexes::default(),
     };
-    let mut words = DictionaryFactory::new(QuietKit).layer(&FrozenDictionary::default());
+    let mut words = ryo_language::testing::dictionaries::factory::new(QuietKit)
+        .layer(&FrozenDictionary::default());
     let rows = service.numeric_literal_rows(file, &mut words);
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 0);
@@ -83,11 +88,15 @@ fn subject(raw: Input) -> Value {
     };
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
     assert_eq!(
-        <&[u8]>::from(words.text(TextId::from(u32::from(row.kind)))),
+        <&[u8]>::from(ryo_language::TextBytes::from(
+            &words[TextId::from(u32::from(row.kind))]
+        )),
         b"float"
     );
     assert_eq!(
-        <&[u8]>::from(words.text(TextId::from(u32::from(row.value)))),
+        <&[u8]>::from(ryo_language::TextBytes::from(
+            &words[TextId::from(u32::from(row.value))]
+        )),
         b"10.500"
     );
     assert_eq!((u32::from(row.span.start), u32::from(row.span.end)), (0, 8));
@@ -98,7 +107,11 @@ fn subject(raw: Input) -> Value {
 fn succeeds() {
     check(&super::factory::new(
         QuietKit,
-        crate::factory::file_view(QuietKit, ElementReadsService),
+        crate::factory::file_view(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ElementReadsService,
+        ),
         ElementReadsService,
         CellsService,
         DecodedService,

@@ -4,10 +4,10 @@
 use super::tables_fake::ColumnSink;
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
-    CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Demand, FileTree, Flag,
-    FrozenDictionary, Instruments, Integer, KindBits, LanguageConnection, Lookup as _,
-    MeasurementCount, NO_FILE, NO_SPAN, NO_SYMBOL, Offset, OutcomeName, PointName, Position,
-    Symbol, Terms as _, TermsService, TextCarriage, TextId, TreeRead as _, UnknownName, Value,
+    CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Demand, Dictionary,
+    FileTree, Flag, Instruments, Integer, KindBits, LanguageConnection, MeasurementCount, NO_FILE,
+    NO_SPAN, NO_SYMBOL, Offset, OutcomeName, PointName, Position, Symbol, Terms as _, TermsService,
+    TextCarriage, TextId, TreeRead as _, UnknownName, Value,
 };
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -335,7 +335,7 @@ pub(crate) fn offset_to_point(bytes: &[u8], offset: Offset) -> Point {
 }
 
 /// Decodes a `Symbol` into `Cell::Name` or `Cell::Unknown`.
-fn decode_symbol(symbol: Symbol, lookup: &FrozenDictionary, unknowns: &[UnknownName]) -> Cell {
+fn decode_symbol(symbol: Symbol, lookup: &Dictionary, unknowns: &[UnknownName]) -> Cell {
     if symbol == NO_SYMBOL {
         return Cell::Name(String::new());
     }
@@ -350,7 +350,9 @@ fn decode_symbol(symbol: Symbol, lookup: &FrozenDictionary, unknowns: &[UnknownN
             return Cell::Unknown(<&str>::from(unknown.text).to_owned());
         }
     }
-    let raw = <&[u8]>::from(lookup.text(TextId::from(u32::from(symbol))));
+    let raw = <&[u8]>::from(ryo_language::TextBytes::from(
+        &lookup[TextId::from(u32::from(symbol))],
+    ));
     Cell::Name(String::from_utf8_lossy(raw).into_owned())
 }
 
@@ -358,7 +360,7 @@ fn decode_symbol(symbol: Symbol, lookup: &FrozenDictionary, unknowns: &[UnknownN
 fn decode_word(
     kind: CellKind,
     word: CellWord,
-    lookup: &FrozenDictionary,
+    lookup: &Dictionary,
     bytes: &[u8],
     shown: &str,
     unknowns: &[UnknownName],
@@ -394,7 +396,7 @@ fn decode_word(
 pub(crate) fn decode_columns(
     sink: &ColumnSink,
     kinds: &[CellKind],
-    lookup: &FrozenDictionary,
+    lookup: &Dictionary,
     bytes: &[u8],
     shown: &str,
     unknowns: &[UnknownName],
@@ -492,7 +494,7 @@ where
         files: ryo_language::factory::new(kit.clone()).files(),
         context: ryo_language::factory::new(kit.clone()).context(),
     };
-    let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
     ryo_markdown::factory::new(
         kit,
         dependencies,

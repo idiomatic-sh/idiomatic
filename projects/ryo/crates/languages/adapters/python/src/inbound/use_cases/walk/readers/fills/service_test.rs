@@ -58,13 +58,22 @@ fn subject(input: Input) -> Value {
 #[test]
 fn succeeds() {
     let nodes = crate::domain::node::service::NodeService;
-    let literals = crate::domain::literal_facts::service::LiteralWriter::new(nodes, QuietKit);
+    let literals = crate::domain::literal_facts::service::LiteralWriter::new(
+        crate::fixtures::contracts::spelling(),
+        nodes,
+        QuietKit,
+    );
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let readers = crate::factory::relation_readers(
+        crate::fixtures::contracts::spelling(),
+        ryo_language::DiagnosticRowsService::new(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ),
         &lookups,
         nodes,
         literals,
-        crate::factory::lexical_facts(nodes, &lookups),
+        crate::factory::lexical_facts(crate::fixtures::contracts::spelling(), nodes, &lookups),
     );
     check(&super::factory::new(QuietKit, readers));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));

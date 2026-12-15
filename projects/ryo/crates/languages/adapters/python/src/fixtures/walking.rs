@@ -5,9 +5,8 @@ use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CheckedNames, Column, ColumnNumber,
-    ColumnSet, Demand, Dictionary, FieldRequest, FileId, FileTree, FrozenDictionary, Intern as _,
-    Relation, RelationsItem, SourcePath, TextBytes, TreeRead as _, WalkError, WalkRequest, freeze,
-    writer,
+    ColumnSet, Demand, Dictionary, FieldRequest, FileId, FileTree, FrozenDictionary, Relation,
+    RelationsItem, SourcePath, TextBytes, TreeRead as _, WalkError, WalkRequest, writer,
 };
 
 /// How many elements the file's own tree has in the walk's table: its nodes, then its tokens; the embedded segments follow.
@@ -82,26 +81,30 @@ pub(crate) fn whole_demand(relation: Relation) -> Demand {
 /// # Errors
 ///
 /// Returns `FixedNamesError` if the language's fixed names are duplicated or empty.
-pub(crate) fn walk_words<W>(walk: &W) -> Result<Dictionary<QuietKit>, ryo_language::FixedNamesError>
+pub(crate) fn walk_words<W>(walk: &W) -> Result<Dictionary, ryo_language::FixedNamesError>
 where
     W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let names = walk.vocabulary().fixed;
     let _checked = CheckedNames::try_from(names.0.as_slice())?;
-    let mut base_words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
-        &FrozenDictionary::default(),
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
+    let mut base_words =
+        ryo_language::Dictionaries::layer(&dictionaries, &FrozenDictionary::default());
+    let _empty = ryo_language::Dictionaries::intern(
+        &dictionaries,
+        &mut base_words,
+        TextBytes::from(&b""[..]),
     );
-    let _empty = base_words.intern(TextBytes::from(&b""[..]));
     for &name in &names.0 {
         let text: &str = name.into();
-        let _id = base_words.intern(TextBytes::from(text.as_bytes()));
+        let _id = ryo_language::Dictionaries::intern(
+            &dictionaries,
+            &mut base_words,
+            TextBytes::from(text.as_bytes()),
+        );
     }
-    let frozen = freeze(base_words);
-    Ok(ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
-        &frozen,
-    ))
+    let frozen = ryo_language::Dictionaries::freeze(&dictionaries, base_words);
+    Ok(ryo_language::Dictionaries::layer(&dictionaries, &frozen))
 }
 
 /// No-op `ParsedVisitServicePort` for tests that only inspect the written `FileTree`.

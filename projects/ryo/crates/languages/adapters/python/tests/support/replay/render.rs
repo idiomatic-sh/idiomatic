@@ -1,8 +1,8 @@
 //! Verify one public render request using the linked Python walk.
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, LanguageNaming, Lookup as _, NoteRequest, Offset, Position,
-    RenderContext, RenderOutcome, RenderRequest, SourcePath, Symbols, TreeRead as _, VisitRequest,
-    WalkRequest, WordRequest,
+    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, Offset, Position, RenderContext,
+    RenderOutcome, RenderRequest, SourcePath, Symbols, TreeRead as _, VisitRequest, WalkRequest,
+    WordRequest,
 };
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
@@ -76,10 +76,11 @@ impl ReplayCase<RecordingKit> for Receiver {
                         },
                         file.fact_words,
                     ) {
-                        Ok(RenderOutcome::Rendered(id)) => {
-                            String::from_utf8(<&[u8]>::from(file.fact_words.text(id)).to_vec())
-                                .map_err(|error| ReplayError::new(error.to_string()))
-                        }
+                        Ok(RenderOutcome::Rendered(id)) => String::from_utf8(
+                            <&[u8]>::from(ryo_language::TextBytes::from(&file.fact_words[id]))
+                                .to_vec(),
+                        )
+                        .map_err(|error| ReplayError::new(error.to_string())),
                         other => Err(ReplayError::new(format!("tuple render returned {other:?}"))),
                     };
                 },

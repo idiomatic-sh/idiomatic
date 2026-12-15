@@ -9,8 +9,8 @@ use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{
-    ByteSlice, Count, FieldRequest, FileId, FrozenDictionary, Lookup as _, NameText, Offset,
-    Position, SourcePath, TextId, TreeWrite as _, WalkRequest, writer,
+    ByteSlice, Count, FieldRequest, FileId, FrozenDictionary, NameText, Offset, Position,
+    SourcePath, TextId, TreeWrite as _, WalkRequest, writer,
 };
 
 /// Byte offsets within a comment, including an unreadable range.
@@ -125,15 +125,15 @@ fn check(view: &impl FileViewServicePort<QuietKit>) {
     assert_eq!(reopened.syntax.file, FileId::from(27_u32));
     assert_eq!(view.decoded(&reopened.syntax, root), None);
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
     );
     assert_eq!(
         view.word(&mut words, NameText::from("hello")),
         ryo_language::Symbol::from(0_u32)
     );
-    let frozen = ryo_language::share(&words);
-    let bytes: &[u8] = frozen.text(TextId::from(0_u32)).into();
+    let frozen = &words;
+    let bytes: &[u8] = ryo_language::TextBytes::from(&frozen[TextId::from(0_u32)]).into();
     assert_eq!(bytes, b"hello");
 }
 
@@ -154,17 +154,24 @@ fn subject(view: &impl FileViewServicePort<QuietKit>, (start, end): Input) -> Va
 #[test]
 fn succeeds() {
     measured_completion();
-    let view = crate::factory::build_view(QuietKit);
+    let view = crate::factory::build_view(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+    );
     run(CASES, Word::Succeeds, |input| Ok(subject(&view, input)));
     let answer = crate::fixtures::reading::reading::<ryo_language::Comment>("/* hi */");
     crate::domain::relations::collections::relations::fixtures::contract::check::<
         ryo_language::Comment,
     >(&answer);
-    check(&super::factory::new(QuietKit, |file, at| {
-        assert_eq!(file, FileId::from(0_u32));
-        assert_eq!(at, Position::from(1_u32));
-        ryo_language::NodeId::from(701_u64)
-    }));
+    check(&super::factory::new(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        |file, at| {
+            assert_eq!(file, FileId::from(0_u32));
+            assert_eq!(at, Position::from(1_u32));
+            ryo_language::NodeId::from(701_u64)
+        },
+    ));
 }
 
 /// The worker measures completion once per file.

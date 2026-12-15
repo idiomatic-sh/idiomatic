@@ -205,7 +205,12 @@ fn subject(given: Input) -> Result<Value, Failure> {
             let shown = elements_of(
                 &crate::factory::build_syntax(
                     crate::fixtures::contract::QuietKit,
-                    crate::factory::build_view(crate::fixtures::contract::QuietKit),
+                    crate::factory::build_view(
+                        crate::fixtures::contract::QuietKit,
+                        ryo_language::testing::dictionaries::factory::new(
+                            crate::fixtures::contract::QuietKit,
+                        ),
+                    ),
                 ),
                 text,
             )
@@ -315,7 +320,10 @@ fn parse_with(
     let parser = PrefixLog::default();
     let adapter = super::factory::new(
         parser.clone(),
-        crate::factory::build_view(parser.clone()),
+        crate::factory::build_view(
+            parser.clone(),
+            ryo_language::testing::dictionaries::factory::new(parser.clone()),
+        ),
         reader,
     );
     let mut tree = FileTreeFactory::new(parser.clone()).empty();
@@ -336,12 +344,18 @@ fn succeeds() {
     check_source_reader();
     check(&super::factory::new(
         crate::fixtures::contract::QuietKit,
-        crate::factory::build_view(crate::fixtures::contract::QuietKit),
+        crate::factory::build_view(
+            crate::fixtures::contract::QuietKit,
+            ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
+        ),
         ryo_language::TreesService,
     ));
     check(&crate::factory::build_syntax(
         crate::fixtures::contract::QuietKit,
-        crate::factory::build_view(crate::fixtures::contract::QuietKit),
+        crate::factory::build_view(
+            crate::fixtures::contract::QuietKit,
+            ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
+        ),
     ));
     run(CASES, Word::Succeeds, subject);
 }

@@ -102,7 +102,7 @@ where
     );
     let readers = build_readers(
         instruments.clone(),
-        dictionaries.clone(),
+        dictionaries,
         views.clone(),
         ryo_language::DecodedService,
     );

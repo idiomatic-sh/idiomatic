@@ -64,11 +64,16 @@ fn subject(input: Input) -> Result<Value, Failure> {
     with_file(source, &mut |file| {
         let mut index = crate::domain::model::types::KeyTable::default();
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+            &ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
             &ryo_language::FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
-        ShapeFactsService::new(NodeService, crate::fixtures::contract::QuietKit).shapes(
+        ShapeFactsService::new(
+            crate::fixtures::contracts::spelling(),
+            NodeService,
+            crate::fixtures::contract::QuietKit,
+        )
+        .shapes(
             file,
             &mut ShapeBuild {
                 index: &mut index,
@@ -114,11 +119,20 @@ fn preflight() -> Failure {
     ));
     with_file("1\n2\n", &mut |file| {
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+            &ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
             &ryo_language::FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
-        ShapeFactsService::new(NodeService, probe.clone()).shapes(
+        ShapeFactsService::new(
+            crate::domain::model_names::factory::new(
+                crate::domain::model_names::service::ModelNamesService,
+                ryo_language::testing::dictionaries::factory::new(probe.clone()),
+                probe.clone(),
+            ),
+            NodeService,
+            probe.clone(),
+        )
+        .shapes(
             file,
             &mut ShapeBuild {
                 index: &mut index,

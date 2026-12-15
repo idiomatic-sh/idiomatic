@@ -64,8 +64,21 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(ask: Input) -> &'static str {
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let (bindings, _) = crate::factory::semantic_rows(
+        crate::domain::model_names::factory::new(
+            ModelNamesService,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            QuietKit,
+        ),
         NodeService,
-        crate::factory::lexical_facts(NodeService, &lookups),
+        crate::factory::lexical_facts(
+            crate::domain::model_names::factory::new(
+                ModelNamesService,
+                ryo_language::testing::dictionaries::factory::new(QuietKit),
+                QuietKit,
+            ),
+            NodeService,
+            &lookups,
+        ),
         ModelNamesService,
         &lookups,
     );
@@ -85,7 +98,7 @@ fn check(service: &impl BindingFactsServicePort) {
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, ryo_language::FileId::from(0));
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &ryo_language::FrozenDictionary::default(),
     );
 
@@ -162,18 +175,34 @@ fn check(service: &impl BindingFactsServicePort) {
 #[test]
 fn succeeds() {
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
-    let facts = crate::factory::lexical_facts(NodeService, &lookups);
+    let facts = crate::factory::lexical_facts(
+        crate::domain::model_names::factory::new(
+            ModelNamesService,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            QuietKit,
+        ),
+        NodeService,
+        &lookups,
+    );
     let lookup = std::sync::Arc::new(crate::domain::lookup_path::factory::new(
+        crate::domain::model_names::factory::new(
+            ModelNamesService,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            QuietKit,
+        ),
         ModelLexicalService,
-        ModelNamesService,
         std::sync::Arc::clone(&facts),
         lookups.declarations,
         lookups.definitions,
         QuietKit,
     ));
     check(&super::factory::new(
+        crate::domain::model_names::factory::new(
+            ModelNamesService,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            QuietKit,
+        ),
         ModelLexicalService,
-        ModelNamesService,
         facts,
         lookup,
         QuietKit,

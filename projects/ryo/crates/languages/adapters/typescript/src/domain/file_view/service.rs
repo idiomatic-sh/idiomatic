@@ -35,8 +35,8 @@ where
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, dictionaries: D, diagnostics: A) -> Self {
         Self {
-            dictionaries,
             diagnostics,
+            dictionaries,
             instruments,
         }
     }
