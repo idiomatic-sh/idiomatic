@@ -105,6 +105,8 @@ fn borrowing_a_worker_and_matching_symbol_cells_allocates_nothing() {
         points["ryo_operators::compare::collections::functions::starts_with::item::bind"].calls,
         1
     );
+    // Only a replay selecting this leaf opts into per-cell spans. The ordinary
+    // recorder still sees the outer binding without allocating for each match.
     assert!(
         !points
             .contains_key("ryo_operators::compare::concepts::scalar_evaluation::service::matched")

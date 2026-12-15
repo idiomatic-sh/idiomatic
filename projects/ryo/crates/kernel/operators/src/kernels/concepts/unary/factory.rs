@@ -8,7 +8,6 @@ use ryo_table::table_read::interface::TableReadServicePort;
 
 /// Keep the caller's recorder and word binding for the lifetime of the opened tables.
 pub(crate) fn new<'a, I, Worker, Source, File, Writer>(
-    kit: &'a I,
     owner: &'a Worker,
     source: &'a Source,
     file: &'a mut File,
@@ -21,5 +20,5 @@ where
     File: Resources,
     Writer: RowWriteServicePort,
 {
-    super::service::UnaryService::new(kit, owner, source, file, writer)
+    super::service::UnaryService::new(owner.operation_observer(), owner, source, file, writer)
 }

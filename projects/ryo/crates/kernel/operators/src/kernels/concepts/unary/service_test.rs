@@ -107,7 +107,7 @@ fn bound_project_keeps_first_rows_and_refuses_incompatible_modes() {
     let owner = crate::test_worker::kernels(dictionaries, kit.clone());
     let mut writer = TestWriter::new(&shape);
     check(
-        &mut super::factory::new(&kit, &owner, &table.reader(), &mut file, &mut writer),
+        &mut super::factory::new(&owner, &table.reader(), &mut file, &mut writer),
         &shape,
     );
     assert_eq!(writer.finish().rows_as_words(), vec![vec![7], vec![4]]);

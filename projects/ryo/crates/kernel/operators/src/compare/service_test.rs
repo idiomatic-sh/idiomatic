@@ -755,3 +755,45 @@ fn sparse_membership_deduplicates_literals_and_excludes_missing_cells() {
     assert_eq!(set.words.len(), 4);
     assert_eq!(set.blocks.len(), 3);
 }
+
+#[test]
+fn a_full_local_pattern_cache_retains_the_new_key_without_rebinding() {
+    use super::schema::ScalarCell;
+    use super::service::{DYNAMIC_PATTERN_CACHE_CAP, verdict};
+    use super::types::AnswerBank;
+    use ryo_table::table::types::CellKind;
+
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let mut words = DynamicTestWords {
+        dict: dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
+        dictionaries,
+        path: b"target/file".to_vec(),
+    };
+    let compare = CompareService::new(crate::FunctionItems::all(), Off);
+    let mut bank = AnswerBank::default();
+    let file = ScalarCell(CellKind::File, 0_u64.into());
+    for i in 0..DYNAMIC_PATTERN_CACHE_CAP {
+        let prefix = format!("other/{i}");
+        let id = words
+            .dictionaries
+            .intern(&mut words.dict, prefix.as_bytes().into());
+        let cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(id)).into());
+        let found = compare
+            .evaluate_dynamic_pattern(Function::StartsWith, file, cell, &mut bank, &mut words)
+            .expect("prefix");
+        assert_eq!(verdict(found), PredicateOutcome::Fails);
+    }
+    assert_eq!(bank.dynamic_local.len(), DYNAMIC_PATTERN_CACHE_CAP);
+    let id = words
+        .dictionaries
+        .intern(&mut words.dict, b"target/".as_slice().into());
+    let cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(id)).into());
+    for _ in 0..2 {
+        let found = compare
+            .evaluate_dynamic_pattern(Function::StartsWith, file, cell, &mut bank, &mut words)
+            .expect("prefix after eviction");
+        assert_eq!(verdict(found), PredicateOutcome::Holds);
+        assert_eq!(bank.dynamic_local.len(), 1);
+        assert_eq!(bank.dynamic_compilations.0, DYNAMIC_PATTERN_CACHE_CAP + 1);
+    }
+}

@@ -205,13 +205,9 @@ impl<
                 .bind_expression(function, self.symbol(slot.key.symbol))?;
             crate::compare::service::store_dynamic_pattern(answers, slot.key, slot.scope, compiled);
         }
-        if let Some(cell) = self.eval_cached_dynamic_pattern(answers, slot.key, slot.scope, left) {
-            return Ok(cell);
-        }
-        let test = self
-            .binder
-            .bind_expression(function, self.symbol(slot.key.symbol))?;
-        Ok(ScalarCell::from(self.matched(left.0, left.1, &test)))
+        // Even on eviction the chosen map must retain the just-resolved key.
+        self.eval_cached_dynamic_pattern(answers, slot.key, slot.scope, left)
+            .ok_or(OperatorFault::UnboundKey)
     }
 
     /// Evaluate one file-constant expression using `file` for every column and pure literal binding.

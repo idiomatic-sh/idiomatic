@@ -128,12 +128,6 @@ where
         File: crate::run::concepts::resources::interface::Resources,
         Writer: crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     {
-        crate::kernels::concepts::unary::factory::new(
-            self.operation_observer(),
-            self,
-            source,
-            file,
-            writer,
-        )
+        crate::kernels::concepts::unary::factory::new(self, source, file, writer)
     }
 }

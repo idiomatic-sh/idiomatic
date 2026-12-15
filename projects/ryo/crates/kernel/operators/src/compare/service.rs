@@ -430,7 +430,7 @@ fn clear_slab(slab: &mut super::types::PageSlab) {
 }
 
 /// Maximum number of dynamically compiled patterns cached per tier (`base` / `local`) in one worker.
-const DYNAMIC_PATTERN_CACHE_CAP: usize = 4096;
+pub(super) const DYNAMIC_PATTERN_CACHE_CAP: usize = 4096;
 
 /// Truncate file-local IDs (`>= base_count`) and per-file path answers at file end.
 pub(crate) fn clear_local(bank: &mut super::types::AnswerBank) {
