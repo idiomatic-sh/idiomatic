@@ -180,6 +180,18 @@ pub(crate) struct FrameSlotEntry<T> {
 }
 
 /// One worker's tables, request memo and retained per-node shape preparation.
+///
+/// To migrate from the former `run::service` table helpers, import
+/// `worker_write::interface::WorkerWriteServicePort` and call `worker.writes()`
+/// for preparation, writing, packing, population and release. Finish a fill with
+/// `FillWriterServicePort::filled`. Prepare a reduced shape to write a prefix.
+/// Pass the write loan to callers doing packing instead of treating the worker
+/// itself as a `PackTablesServicePort`.
+///
+/// Use `worker.as_ref()` for shared operations such as `raw`, `bound`, `read` and
+/// `same_rows`. These may warm indexes or retain table handles. The selected
+/// store must preserve existing bindings across shared calls. Only
+/// `run::service::bind_words` installs a worker's word map.
 pub struct FileBuffers<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> {
     /// The selected store, opened once on this worker thread.
     pub(crate) store: S,
