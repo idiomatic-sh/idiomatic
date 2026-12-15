@@ -685,6 +685,13 @@ def test_moved_component_compares_the_original_and_extracted_binaries(
         }
     )
     assert set(builds.values()) == {1}
+    if not selection and not slow:
+        sibling = new / "crates/original/tests/fixtures/local/one/case.toml"
+        sibling.write_text(
+            sibling.read_text().replace('sha256 = "answer"', 'sha256 = "changed"')
+        )
+        assert timings.run(base, head, tmp_path, None, None) == 1
+        assert "UNPRICED original/local" in capsys.readouterr().err
     if slow:
         error = capsys.readouterr().err
         assert "REGRESSION extracted/probe new/one/case.toml operation wall_ns" in error

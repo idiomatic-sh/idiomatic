@@ -42,8 +42,14 @@ fn decode_capture(capture: &Capture) -> Result<TablesFixture, ReplayError> {
         .map_err(|error| ReplayError::new(format!("invalid capture payload: {error}")))?;
     let widths = std::str::from_utf8(capture.file("pool-expected-widths.txt")?)
         .map_err(|error| ReplayError::new(error.to_string()))?;
-    let actual = fixture.columns.iter().map(|schema| schema.0.len());
-    if !actual.map(Ok).eq(widths.lines().map(str::parse::<usize>)) {
+    let actual = fixture
+        .columns
+        .iter()
+        .map(|(names, kinds, _, _)| (names.len(), kinds.len()));
+    if !actual.map(Ok).eq(widths
+        .lines()
+        .map(|line| line.parse::<usize>().map(|width| (width, width))))
+    {
         return Err(ReplayError::new("captured table schema widths changed"));
     }
     Ok(fixture)
