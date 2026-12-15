@@ -868,9 +868,9 @@ def test_added_evidence_never_matches_a_move(extended_capture):
     assert not answer_pairs([extended_capture[0], moved / "case.toml"])
 
 
-@pytest.mark.parametrize("slow", [False, True])
+@pytest.mark.parametrize("case", ["stable", "slow", "missing_answer"])
 def test_extended_answers_price_both_original_receipts(
-    tmp_path, extended_capture, monkeypatch, slow, capsys
+    tmp_path, extended_capture, monkeypatch, case, capsys
 ):
     base, head = tmp_path / "base", tmp_path / "head"
     references = {
@@ -889,11 +889,13 @@ def test_extended_answers_price_both_original_receipts(
         timings, "build_binary", lambda root, *_: root / "crates/library"
     )
     calls = Counter()
+    slow = case == "slow"
 
     def receipt(command, cwd, **kwargs):
         assert command[0] == cwd
         calls[cwd] += 1
-        rows = sample(references[cwd], "corpus")
+        missing = case == "missing_answer" and cwd.is_relative_to(head)
+        rows = sample(references[cwd], "corpus", answer=not missing)
         for stage, value in [("present", "true"), ("calls", "1")]:
             rows.insert(
                 4,
@@ -904,6 +906,10 @@ def test_extended_answers_price_both_original_receipts(
         return finished(rows).replace("wall_ns=5", f"wall_ns={price}")
 
     monkeypatch.setattr("subprocess.check_output", receipt)
+    if case == "missing_answer":
+        with pytest.raises(ValueError, match="named output"):
+            timings.run(base, head, tmp_path, "library", "probe")
+        return
     assert timings.run(base, head, tmp_path, "library", "probe") == int(slow)
     assert calls == {
         directory: 1 + timings.PAIRS * (2 if slow else 1) for directory in references
@@ -923,4 +929,12 @@ def test_added_answer_cannot_replace_an_old_pinned_answer(extended_capture):
             sha256(b"answer").hexdigest(), sha256(answer.read_bytes()).hexdigest()
         )
     )
+    assert not answer_pairs(extended_capture)
+
+
+def test_added_answer_must_not_alias_another_fixture(extended_capture):
+    _, head = extended_capture
+    sibling = head.parent.with_name("sibling")
+    sibling.mkdir()
+    (sibling / "answer.txt").hardlink_to(head.parent / "width.txt")
     assert not answer_pairs(extended_capture)

@@ -82,7 +82,7 @@ def read_clocks(operation, fixtures, output):
 
 def verified_files(directory, files):
     """Verify every pin and reject physical or logical aliases inside a capture."""
-    names, identities = set(), set()
+    names = set()
     directory = directory.resolve()
     for item in files:
         name = item["path"]
@@ -97,11 +97,8 @@ def verified_files(directory, files):
         artifact = directory / name
         if artifact.resolve() != artifact or not artifact.is_file():
             return False
-        stat = artifact.stat()
-        identity = stat.st_dev, stat.st_ino
-        if identity in identities:
+        if artifact.stat().st_nlink != 1:
             return False
-        identities.add(identity)
         with artifact.open("rb") as stream:
             if file_digest(stream, "sha256").hexdigest() != item["sha256"]:
                 return False
@@ -120,7 +117,9 @@ def added_answers(directories, name, before, after):
             raise ValueError(f"{path}: capture changed during inventory")
         manifests.append(tomllib.loads(data.decode()))
     old, new = manifests
-    original, current = old.pop("files"), new.pop("files")
+    original, current = old.pop("files", None), new.pop("files", None)
+    if not original or not current:
+        return False
     # TOML booleans, integers and floats can compare equal in Python.
     if len(current) <= len(original) or json.dumps(
         old, sort_keys=True, default=repr
