@@ -16,7 +16,6 @@ use ryo_language::{
     TokenLinkRow, TreeImpact, TreeRead, UnknownName, WalkError, WalkFactoryServicePort,
     WalkRequest, WalkScratch, WalkVocabulary,
 };
-use ryo_replay::ReplayError;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::table::schema::Shape;
@@ -407,18 +406,6 @@ impl<Tree: TreeRead, I: Instruments, V: ParsedVisitServicePort<BatchWalk<I>>> Wa
         });
         Ok(())
     }
-}
-
-/// Verify that this fixture rejects an omitted reset and permits reuse after reset.
-pub(crate) fn check_fixture_reset_guard() -> Result<(), ReplayError> {
-    let mut scratch = BatchScratch::default();
-    if scratch.enter().is_err() || scratch.enter() != Err(WalkError::Library) {
-        return Err(ReplayError::new("unguarded reuse of file scratch"));
-    }
-    scratch.reset_after_file();
-    scratch
-        .enter()
-        .map_err(|error| ReplayError::new(format!("scratch was not released: {error}")))
 }
 
 /// Builds the 5-column shape matching `TokenLinkRow`.

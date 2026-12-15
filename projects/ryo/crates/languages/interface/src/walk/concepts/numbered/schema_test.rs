@@ -28,6 +28,8 @@ fn construction_keeps_the_worker_that_supplied_the_vocabulary() {
     .expect("unique vocabulary");
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     let layer = walk.dictionaries.layer(&walk.base);
+    // Registration reserves slot zero for empty text before the one declared spelling.
+    assert_eq!(u64::from(walk.dictionaries.count(&layer)), 2);
     for (slot, spelling) in (0_u32..).zip(["", "alpha"]) {
         assert_eq!(
             walk.dictionaries.text(&layer, TextId::from(slot)),

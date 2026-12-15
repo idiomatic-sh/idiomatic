@@ -1,6 +1,6 @@
 //! Replay and synthetic growth workloads for `walk`.
 use crate::language_capture::LanguageFixture;
-use crate::numbered_fake::{BatchWalkFactory, LayerObservation};
+use crate::numbered_fake::{BatchScratch, BatchWalkFactory, LayerObservation};
 use crate::store_table::{PreparedShape, Store};
 use crate::walk_requests::{ParseMemoryReplay, ScratchReplay};
 use crate::{language_capture, numbered_fake, store_table};
@@ -13,7 +13,7 @@ use ryo_language::{
     NumberedWalk, ParseMemory as _, ParseMemorySample, ParseMemoryService, Position, Relation,
     ScratchShrinkSample, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
     Symbols, SyntaxCompleteness, TypedReader as _, VisitRequest, WalkEngine as _, WalkError,
-    WalkRequest, WordRequest,
+    WalkRequest, WalkScratch as _, WordRequest,
 };
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -24,6 +24,18 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::collections::HashMap;
 use std::hint;
+
+/// Verify that this fixture rejects an omitted reset and permits reuse after reset.
+fn check_fixture_reset_guard() -> Result<(), ReplayError> {
+    let mut scratch = BatchScratch::default();
+    if scratch.enter().is_err() || scratch.enter() != Err(WalkError::Library) {
+        return Err(ReplayError::new("unguarded reuse of file scratch"));
+    }
+    scratch.reset_after_file();
+    scratch
+        .enter()
+        .map_err(|error| ReplayError::new(format!("scratch was not released: {error}")))
+}
 
 /// `NumberedConsumer` filling `Relation::TokenLink` into a local pooled mock `TableFill`.
 struct StoreWalkConsumer<'s> {
@@ -117,7 +129,7 @@ where
         capture: &Capture,
         (kit, dictionaries, policy): (I, D, R),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        numbered_fake::check_fixture_reset_guard()?;
+        check_fixture_reset_guard()?;
         let fixture: LanguageFixture = language_capture::decode_capture(capture)?;
         language_capture::check_operation_count(
             capture,
