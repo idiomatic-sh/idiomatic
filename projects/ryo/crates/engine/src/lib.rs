@@ -16,9 +16,9 @@ pub use cross_file::concepts::carry::types::{FileHandover, Handover, TransferVoc
 pub use cross_file::concepts::missing::interface::MissingContribution;
 pub use cross_file::concepts::population::interface::{BuildPopulation, PopulationFactory};
 pub use cross_file::concepts::population::service::{
-    PopulationParts, ProjectPopulationFactory, ProjectPopulationService,
+    PopulationParts, ProjectPopulation, ProjectPopulationFactory, ProjectPopulationService,
 };
-pub use cross_file::concepts::population::types::{ClosedPopulations, ProjectPopulation};
+pub use cross_file::concepts::population::types::ClosedPopulations;
 pub use cross_file::concepts::source_read::interface::CrossFileSource;
 pub use cross_file::concepts::source_read::types::ProjectSource;
 pub use cross_file::concepts::spread::interface::CrossFileSpread;

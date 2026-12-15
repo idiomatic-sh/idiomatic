@@ -1,8 +1,9 @@
 //! Unit tests for `PopulationService`, `ProjectTables`, and `read_visit_tables`.
 
 use super::interface::{BuildPopulation as _, PopulationFactory as _};
+use super::service::ProjectPopulation;
 use super::service::{PopulationParts, ProjectPopulationFactory, ProjectPopulationService};
-use super::types::{PopulationCatalog, ProjectPopulation, VisitContext, VisitReadRequest};
+use super::types::{PopulationCatalog, VisitContext, VisitReadRequest};
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables as _;
 use crate::scan::concepts::crossing_origins::types::{ProjectFileRead, WitnessAvailability};

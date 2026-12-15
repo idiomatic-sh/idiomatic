@@ -1,7 +1,8 @@
 //! Primary cross-file evaluation contract (`CrossFileServicePort`).
 
 use super::concepts::carry::types::Handover;
-use super::concepts::population::types::{ClosedPopulations, ProjectPopulation};
+use super::concepts::population::service::ProjectPopulation;
+use super::concepts::population::types::ClosedPopulations;
 use super::concepts::source_read::interface::CrossFileSource;
 use super::errors::CrossFileError;
 use super::types::{BudgetCheck, CrossFileAnswers, CrossFileRun, Handovers, ProjectInputs};

@@ -1,8 +1,9 @@
 //! Unit tests for `ClosedPopulations` and `ProjectPopulation` reachability lookups.
 
+use super::service::ProjectPopulation;
 use super::types::{
     ClosedPopulationKey, ClosedPopulations, CollectedPopulation, InventoryInputsDigest,
-    OwnedAuthority, PopulationCatalog, ProjectPopulation,
+    OwnedAuthority, PopulationCatalog,
 };
 use crate::cross_file::constants::CLOSED_POPULATION_LIMIT;
 use crate::cross_file::types::{ProjectAuthority, ProjectReach, ProjectRoot};

@@ -7,8 +7,7 @@ use super::interface::{BuildPopulation, PopulationFactory};
 use super::types::{
     CachedPopulation, ClosedPopulationKey, ClosedPopulations, CollectedPopulation, PartSource,
     PopulationBuild, PopulationCatalog, PopulationPart, PrecollectedProviderOutput,
-    ProjectPopulation, RelationFileSlice, RuleProjectRelations, VisitContext, VisitDrainTarget,
-    VisitReadRequest,
+    RelationFileSlice, RuleProjectRelations, VisitContext, VisitDrainTarget, VisitReadRequest,
 };
 use crate::cross_file::concepts::joined::service::checked_file_id;
 use crate::cross_file::concepts::project_collect::service::{
@@ -172,6 +171,56 @@ impl VisitContext {
             notes: &[],
             wanted: &self.wanted,
         }
+    }
+}
+
+/// Owned per-file project population returned by `CrossFileServicePort::project_population` and lent to
+/// per-file scanning through `ProjectTables`.
+pub struct ProjectPopulation<F, I, Sym, P, D>
+where
+    F: ryo_table::tables::interface::TablesServicePort + Send,
+    I: Instruments,
+    Sym: SymbolTable + Send + Sync,
+    P: ryo_relations::form::interface::ProjectRows + Send + Sync,
+{
+    /// Read shared blocks without allocating a new worker.
+    pub(crate) stores: Arc<F>,
+    /// Per-rule reachability decision (`PerFile` vs `WholeProject`).
+    pub(crate) reach: FxHashMap<RuleOrdinal, ProjectReach>,
+    /// Relation parts across all per-file-eligible selected layouts.
+    pub(crate) parts: FxHashMap<
+        Relation,
+        PopulationPart<
+            <F::Store as ryo_table::pack_tables::interface::PackTablesServicePort>::Packed,
+        >,
+    >,
+    /// Frozen symbol dictionary decoding `Symbol` cells stored in precollected packed blocks.
+    pub(crate) words: FrozenDictionary,
+    /// Present when at least one eligible part reads live notes during file visits.
+    pub(crate) visit: Option<VisitContext>,
+    /// Snapshot of relation names and column kinds captured from the injected catalog.
+    pub(crate) catalog: PopulationCatalog,
+    /// Shared language symbol table reader retained for in-visit project reads.
+    pub(crate) interner: SymbolInterner<Sym, D>,
+    /// Encoder bound once for all live typed batches on this population.
+    pub(crate) projector: P,
+    /// Measuring adapter retained for `ProjectTables::file_tables`.
+    pub(crate) instruments: I,
+}
+
+impl<F, I, Sym, P, D> fmt::Debug for ProjectPopulation<F, I, Sym, P, D>
+where
+    F: ryo_table::tables::interface::TablesServicePort + Send,
+    I: Instruments,
+    Sym: SymbolTable + Send + Sync,
+    P: ryo_relations::form::interface::ProjectRows + Send + Sync,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(ProjectPopulation))
+            .field(stringify!(reach), &self.reach.len())
+            .field(stringify!(parts), &self.parts.len())
+            .field(stringify!(has_visit), &self.visit.is_some())
+            .finish_non_exhaustive()
     }
 }
 

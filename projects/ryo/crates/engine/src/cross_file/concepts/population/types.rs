@@ -2,17 +2,15 @@
 
 use crate::cross_file::concepts::project_collect::types::ProjectRowCollector;
 use crate::cross_file::types::{
-    PartialPlace, ProjectAuthority, ProjectReach, ProjectRoot, RequestDependencies, RequestUnread,
+    PartialPlace, ProjectAuthority, ProjectRoot, RequestDependencies, RequestUnread,
 };
 use crate::scan::errors::{FileRefusal, PartialCause};
 use crate::scan::types::FileLanguage;
 use core::fmt;
-use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_language::{
     Bytes, EntryObservation, FilePath, GivenProjectInventory, LanguageConnection,
-    ProjectDependency, ProjectSearchScope, Refused, Repository, RootPath, SourcePath, SymbolTable,
-    Symbols,
+    ProjectDependency, ProjectSearchScope, Refused, Repository, RootPath, SourcePath, Symbols,
 };
 use ryo_operators::RuleOrdinal;
 use ryo_relations::{
@@ -206,7 +204,7 @@ pub(crate) struct VisitContext {
     pub connections: Vec<LanguageConnection>,
 }
 
-/// Per-file in-visit project read parameters passed to [`ProjectPopulation::read_visit_tables`].
+/// Per-file in-visit project read parameters passed to [`super::service::ProjectPopulation::read_visit_tables`].
 pub(crate) struct VisitReadRequest<'a, O> {
     /// Target file identifier in the active scan.
     pub file: FileId,
@@ -263,7 +261,7 @@ pub(crate) struct RelationFileSlice<K> {
     pub slices: FxHashMap<FilePath, K>,
 }
 
-/// One relation part inside [`ProjectPopulation`], either precollected per file or read in-visit.
+/// One relation part inside [`super::service::ProjectPopulation`], either precollected per file or read in-visit.
 pub(crate) struct PopulationPart<K>
 where
     K: Send + Sync + 'static,
@@ -274,57 +272,6 @@ where
     pub source: PartSource,
     /// Precollected packed blocks keyed by repository-relative file path (empty when `InVisit`).
     pub slices: FxHashMap<FilePath, K>,
-}
-
-/// Owned per-file project population returned by `CrossFileServicePort::project_population` and lent to
-/// per-file scanning through `ProjectTables`.
-pub struct ProjectPopulation<F, I, Sym, P, D>
-where
-    F: ryo_table::tables::interface::TablesServicePort + Send,
-    I: Instruments,
-    Sym: SymbolTable + Send + Sync,
-    P: ryo_relations::form::interface::ProjectRows + Send + Sync,
-{
-    /// Read shared blocks without allocating a new worker.
-    pub(crate) stores: Arc<F>,
-    /// Per-rule reachability decision (`PerFile` vs `WholeProject`).
-    pub(crate) reach: FxHashMap<RuleOrdinal, ProjectReach>,
-    /// Relation parts across all per-file-eligible selected layouts.
-    pub(crate) parts: FxHashMap<
-        Relation,
-        PopulationPart<
-            <F::Store as ryo_table::pack_tables::interface::PackTablesServicePort>::Packed,
-        >,
-    >,
-    /// Frozen symbol dictionary decoding `Symbol` cells stored in precollected packed blocks.
-    pub(crate) words: FrozenDictionary,
-    /// Present when at least one eligible part reads live notes during file visits.
-    pub(crate) visit: Option<VisitContext>,
-    /// Snapshot of relation names and column kinds captured from the injected catalog.
-    pub(crate) catalog: PopulationCatalog,
-    /// Shared language symbol table reader retained for in-visit project reads.
-    pub(crate) interner:
-        crate::cross_file::concepts::project_collect::service::SymbolInterner<Sym, D>,
-    /// Encoder bound once for all live typed batches on this population.
-    pub(crate) projector: P,
-    /// Measuring adapter retained for `ProjectTables::file_tables`.
-    pub(crate) instruments: I,
-}
-
-impl<F, I, Sym, P, D> fmt::Debug for ProjectPopulation<F, I, Sym, P, D>
-where
-    F: ryo_table::tables::interface::TablesServicePort + Send,
-    I: Instruments,
-    Sym: SymbolTable + Send + Sync,
-    P: ryo_relations::form::interface::ProjectRows + Send + Sync,
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct(stringify!(ProjectPopulation))
-            .field(stringify!(reach), &self.reach.len())
-            .field(stringify!(parts), &self.parts.len())
-            .field(stringify!(has_visit), &self.visit.is_some())
-            .finish_non_exhaustive()
-    }
 }
 
 /// Target file and slot mapping for draining in-visit project rows into `TableFill` sinks.

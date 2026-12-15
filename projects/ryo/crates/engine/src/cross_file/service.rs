@@ -1,5 +1,6 @@
 //! Concrete `CrossFileService<E>` implementation and its `CrossFileEnv` collaborator environment.
 
+use super::concepts::population::service::ProjectPopulation;
 use crate::cross_file::concepts::carry::interface::CarryServicePort;
 use crate::cross_file::concepts::evaluate::interface::EvaluateServicePort;
 use crate::cross_file::concepts::framing::interface::FramingServicePort;
@@ -16,7 +17,7 @@ use super::concepts::population::interface::{BuildPopulation, PopulationFactory}
 use super::concepts::population::service::PopulationParts;
 use super::concepts::population::types::{
     ClosedPopulations, CollectedPopulation, CollectedRequests, InventoryInputsDigest,
-    ProjectPopulation, ProjectPopulationSlot,
+    ProjectPopulationSlot,
 };
 use super::concepts::project_collect::service::check_observation_freshness;
 use super::concepts::project_collect::types::{
