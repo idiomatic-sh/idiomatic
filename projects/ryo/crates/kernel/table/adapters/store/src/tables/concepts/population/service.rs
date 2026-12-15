@@ -5,7 +5,8 @@ use super::types::{
 };
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort;
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
-use crate::tables::concepts::packed_words as words_service;
+use crate::tables::concepts::packed_words::types::PackedCell;
+use crate::tables::concepts::packed_words::types::PackedPrefix;
 use crate::tables::concepts::packed_words::types::Words;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort;
 use crate::tables::concepts::worker_room::types::PieceBlock;
@@ -82,16 +83,16 @@ where
 
         for packed in pieces {
             match &established {
-                None => established = Some(packed.shape().clone()),
-                Some(existing) if existing != packed.shape() => {
+                None => established = Some(packed.shape.clone()),
+                Some(existing) if existing != &packed.shape => {
                     return Err(TableError::ProviderShapesDiffer {
                         existing: existing.clone(),
-                        incoming: packed.shape().clone(),
+                        incoming: packed.shape.clone(),
                     });
                 }
                 Some(_) => {}
             }
-            let piece_rows = usize::from(packed.row_count());
+            let piece_rows = usize::from(packed.rows);
             if piece_rows != 0 {
                 total_rows = total_rows
                     .checked_add(piece_rows)
@@ -169,7 +170,7 @@ where
                     .collect();
             for piece in &pop.pieces {
                 for (col_words, dst) in piece.columns.iter().zip(out_cols.iter_mut()) {
-                    words_service::append(&col_words.words, piece.rows, dst);
+                    dst.extend([PackedPrefix(&col_words.words, piece.rows)]);
                 }
             }
             self.rooms.leave_rows(start, pop.rows, pop.rows);
@@ -332,8 +333,8 @@ fn same_piece(left: &PieceBlock, right: &PieceBlock) -> PieceMatch {
                 }
                 _ => (0..row_len).all(|row| {
                     let ord = RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX));
-                    words_service::at(&left_col.words, ord)
-                        == words_service::at(&right_col.words, ord)
+                    CellWord::from(PackedCell(&left_col.words, ord))
+                        == CellWord::from(PackedCell(&right_col.words, ord))
                 }),
             }
         });

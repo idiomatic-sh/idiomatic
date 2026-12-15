@@ -7,5 +7,5 @@ use ryo_store as subject;
 mod suites;
 mod support;
 
-#[path = "support/pool/measured.rs"]
+#[path = "support/columns/fake.rs"]
 mod pool;

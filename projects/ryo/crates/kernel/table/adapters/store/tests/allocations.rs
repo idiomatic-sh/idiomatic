@@ -54,5 +54,5 @@ fn isolated(qualified: &str) -> bool {
     false
 }
 
-#[path = "support/pool/measured.rs"]
+#[path = "support/columns/fake.rs"]
 mod pool;

@@ -83,7 +83,7 @@ pub(crate) struct WorkerTableInner<C: WorkerTableServicePort> {
 #[derive(Debug)]
 pub(crate) struct WorkerTable<C: WorkerTableServicePort> {
     /// Shared inner table state (`None` only during `Drop`).
-    pub(super) inner: Option<Rc<WorkerTableInner<C>>>,
+    pub(crate) inner: Option<Rc<WorkerTableInner<C>>>,
 }
 
 impl<C: WorkerTableServicePort> Clone for WorkerTable<C> {

@@ -10,7 +10,6 @@ use ryo_table::pack_tables::interface::PackTablesServicePort as _;
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
-use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::CellWord;
 use ryo_table::table::types::ColumnNumber;
@@ -18,7 +17,6 @@ use ryo_table::table::types::Count;
 use ryo_table::table::types::PackedColumn;
 use ryo_table::table::types::RowCount;
 use ryo_table::table::types::RowNumber;
-use ryo_table::table::types::ShapeColumn;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_fill::interface::TableFillServicePort as _;
 use ryo_table::table_read::interface::TableReadServicePort as _;
@@ -398,22 +396,15 @@ where
     store.release(large_pop);
     assert_eq!(small_delta, large_delta);
 
-    let shape_2 = Shape::from(
-        (0_usize..2_usize)
-            .map(|idx| ShapeColumn {
-                name: format!("col_{idx}").into(),
-                kind: CellKind::Number,
-            })
-            .collect::<Vec<_>>(),
-    );
-    let shape_200 = Shape::from(
-        (0_usize..200_usize)
-            .map(|idx| ShapeColumn {
-                name: format!("col_{idx}").into(),
-                kind: CellKind::Number,
-            })
-            .collect::<Vec<_>>(),
-    );
+    let names = (0..200_usize)
+        .map(|idx| format!("col_{idx}"))
+        .collect::<Vec<_>>();
+    let columns = names
+        .iter()
+        .map(|name| (name.as_str(), CellKind::Number))
+        .collect::<Vec<_>>();
+    let shape_2 = make_shape(&columns[..2]);
+    let shape_200 = make_shape(&columns);
     let narrow_blocks = blocks();
     let narrow_bytes = bytes();
     let p2 = store.prepare(&shape_2);

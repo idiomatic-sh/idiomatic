@@ -9,5 +9,3 @@ pub(crate) mod types;
 mod service_test;
 #[cfg(test)]
 mod types_test;
-
-pub(crate) use service::{new_cache, population_at, translate_node, wrap};

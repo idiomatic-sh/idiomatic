@@ -62,15 +62,32 @@ pub(crate) enum PiecesCursor<'t, C: WorkerTableServicePort> {
         _pool: PhantomData<&'t C>,
     },
     /// Non-population table yielded as its own single piece.
-    Single(Option<WorkerReader<'t, C>>),
+    Single(Option<ReaderSource<'t, C>>),
 }
 
 /// Iterator over the pieces of a table a key can inhabit, each a `WorkerReader` read in place.
 pub(crate) struct WorkerPieces<'t, C: WorkerTableServicePort>(pub(super) PiecesCursor<'t, C>);
 
 /// Raw untranslated `Copy` reader returned by `WorkerTablesServicePort::raw` for validated fill extent checks.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct RawFillReader<'t> {
+#[derive(Debug)]
+pub(crate) struct RawFillReader<'t, L> {
     /// Shared validated language fill read without translation.
-    pub filled: &'t FilledInner,
+    pub(super) filled: &'t FilledInner,
+    /// The chosen column reader family.
+    pub(super) columns: PhantomData<L>,
+}
+
+impl<L> Clone for RawFillReader<'_, L> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<L> Copy for RawFillReader<'_, L> {}
+impl<'t, L> From<&'t FilledInner> for RawFillReader<'t, L> {
+    fn from(filled: &'t FilledInner) -> Self {
+        Self {
+            filled,
+            columns: PhantomData,
+        }
+    }
 }

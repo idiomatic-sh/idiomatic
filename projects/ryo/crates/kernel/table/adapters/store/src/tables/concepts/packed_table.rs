@@ -7,5 +7,3 @@ pub(crate) mod types;
 mod service_test;
 #[cfg(test)]
 mod types_test;
-
-pub(crate) use service::{intern_shape, shape_hash};

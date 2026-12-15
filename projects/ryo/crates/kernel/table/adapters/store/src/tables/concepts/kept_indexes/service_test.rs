@@ -125,7 +125,7 @@ fn an_index_is_built_once_per_column_and_kept() {
         Err(error) => panic!("filled failed: {error:?}"),
     };
     let bound = store.bound(&validated);
-    if let Some(inner) = bound.inner()
+    if let Some(inner) = bound.inner.as_deref()
         && let TableStorage::Filled(filled) = &inner.storage
     {
         assert!(filled.cache.cells[0].get().is_none());

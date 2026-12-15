@@ -124,3 +124,6 @@ pub(crate) const POINT_READER_MATCHING: &[u8] = b"store.reader.matching";
 
 /// Lend a reader to a worker.
 pub(crate) const POINT_READER_OPEN: &[u8] = b"store.reader.open";
+
+/// Acquire a read-only view over shared packed cells.
+pub(crate) const POINT_PACKED_OPEN: &[u8] = b"store.packed.open";

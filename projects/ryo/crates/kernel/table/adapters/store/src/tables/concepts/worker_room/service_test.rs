@@ -2,8 +2,8 @@
 
 use super::types::WorkerRoom;
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
-use crate::tables::concepts::packed_words::pack_slice;
 use crate::tables::concepts::packed_words::types::StoredWords;
+use crate::tables::concepts::packed_words::types::Words;
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
@@ -30,13 +30,15 @@ fn empty_packed_and_piece_block_share_canonical_allocations() {
     let decl = test_shape(&[("v", CellKind::Number)]);
     let e1 = rooms.empty_packed(&decl);
     let e2 = rooms.empty_packed(&decl);
-    assert!(Arc::ptr_eq(e1.columns(), e2.columns()));
+    assert!(Arc::ptr_eq(&e1.columns, &e2.columns));
 
-    let words = Arc::new(StoredWords::standalone(pack_slice(&[
-        CellWord::from(30_u64),
-        CellWord::from(10_u64),
-        CellWord::from(30_u64),
-    ])));
+    let words = Arc::new(StoredWords::standalone(Words::from(
+        &[
+            CellWord::from(30_u64),
+            CellWord::from(10_u64),
+            CellWord::from(30_u64),
+        ][..],
+    )));
     let packed = PackedTable::from_parts(decl, RowCount::from(3), HomeFile(1), Arc::from([words]));
     let b1 = rooms.piece_block(&packed);
     let b2 = rooms.piece_block(&packed);

@@ -8,7 +8,7 @@ use std::rc::Rc;
 #[derive(Debug)]
 pub(crate) struct PreparedShape {
     /// Cloned shared shape handle for this step.
-    pub(super) shape: Shape,
+    pub(crate) shape: Shape,
     /// Marker preventing `PreparedShape` from crossing worker threads.
     pub(super) _not_send: PhantomData<Rc<()>>,
 }

@@ -25,7 +25,7 @@ use ryo_replay::{ReplayError, Suite};
 use std::io::{self, Write as _};
 use std::process::{Command, Stdio};
 use suites::tables;
-#[path = "../tests/support/pool/measured.rs"]
+#[path = "../tests/support/columns/fake.rs"]
 mod pool;
 use builder::stores;
 /// The measurement operations present in a complete growth run.
@@ -85,6 +85,9 @@ fn replay() -> Result<(), ReplayError> {
     })?;
     suite.run_corpus_matrix_with::<tables::MatchReplay, _>(&subject_dir, |kit| {
         stores(kit.at_point("store.reader.matching"))
+    })?;
+    suite.run_corpus_matrix_with::<tables::PackedOpenReplay, _>(&subject_dir, |kit| {
+        stores(kit.at_point("store.packed.open"))
     })?;
     suite.finish()
 }

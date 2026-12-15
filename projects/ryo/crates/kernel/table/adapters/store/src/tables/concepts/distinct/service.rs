@@ -1,10 +1,10 @@
 //! `DistinctService` for `WorkerTablesServicePort::distinct`, `WorkerTablesServicePort::each_key`, and `DistinctKeys` iteration.
 
 use super::types::{DistinctKeys, DistinctKeysStorage, SharedKeyVec};
-use crate::tables::concepts::packed_words as words_service;
+use crate::tables::concepts::packed_words::types::PackedPrefix;
 use crate::tables::concepts::packed_words::types::Words;
 use crate::tables::concepts::population::interface::PopulationServicePort as _;
-use crate::tables::concepts::worker_column::translate_node;
+use crate::tables::concepts::worker_column::types::NodeWord;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
@@ -185,7 +185,8 @@ where
         let cells = (0..col_len).map(|i| ColumnWords {
             view,
             column: ColumnNumber::from(u32::try_from(i).unwrap_or(u32::MAX)),
-            rows: 0..row_len,
+            position: RowCount::from(0),
+            rows,
         });
         let kept = self
             .grouping
@@ -228,7 +229,7 @@ where
     fn keys_from_packed_words(&self, words: &Words, rows: RowCount) -> DistinctKeys {
         let row_len = usize::from(rows);
         if row_len == 0 {
-            return empty_distinct_keys();
+            return DistinctKeys::default();
         }
         match words {
             Words::Constant(value) => DistinctKeys::from_storage(DistinctKeysStorage::Inline {
@@ -242,7 +243,7 @@ where
             Words::Byte(_, _) | Words::Short(_, _) | Words::Int(_, _) | Words::Full(_) => {
                 let mut buf = self.context.rooms().take_key_scratch();
                 buf.reserve(row_len);
-                words_service::append(words, rows, &mut buf);
+                buf.extend([PackedPrefix(words, rows)]);
                 self.finalize_sorted_keys(buf)
             }
         }
@@ -266,14 +267,15 @@ where
     I: Instruments,
     G: RowKeyServicePort,
 {
-    fn distinct(&self, table: WorkerTable<C>) -> WorkerTable<C> {
-        let rows_in = table.row_count();
+    type Table = WorkerTable<C>;
+    fn distinct(&self, table: Self::Table) -> Self::Table {
+        let rows_in = RowCount::from(&table);
         let start = self.instruments.enter(StorePoint::TablesDistinct.into());
-        let result = match table.inner() {
+        let result = match table.inner.as_deref() {
             Some(inner) => self.deduplicate_storage(&inner.storage).unwrap_or(table),
             None => table,
         };
-        let rows_out = result.row_count();
+        let rows_out = RowCount::from(&result);
         self.context.rooms().leave_rows(start, rows_in, rows_out);
         result
     }
@@ -289,7 +291,7 @@ where
                         .get(col_idx)
                         .map(|stored| (&stored.words, piece.rows))
                 })
-                .map_or_else(empty_distinct_keys, |(words, rows)| {
+                .map_or_else(DistinctKeys::default, |(words, rows)| {
                     self.keys_from_packed_words(words, rows)
                 }),
             TableStorage::Owned(owned) => {
@@ -318,7 +320,7 @@ where
                 buf.reserve(usize::from(pop.rows));
                 for piece in &pop.pieces {
                     if let Some(stored) = piece.columns.get(col_idx) {
-                        words_service::append(&stored.words, piece.rows, &mut buf);
+                        buf.extend([PackedPrefix(&stored.words, piece.rows)]);
                     }
                 }
                 self.finalize_sorted_keys(buf)
@@ -333,8 +335,10 @@ struct ColumnWords<'a> {
     view: RowsView<'a>,
     /// Column selected once per cursor.
     column: ColumnNumber,
-    /// Remaining row offsets.
-    rows: std::ops::Range<usize>,
+    /// Next offset.
+    position: RowCount,
+    /// Exclusive upper bound.
+    rows: RowCount,
 }
 impl Iterator for ColumnWords<'_> {
     type Item = CellWord;
@@ -342,10 +346,15 @@ impl Iterator for ColumnWords<'_> {
         self.nth(0)
     }
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
-        let row = self.rows.nth(n)?;
+        let index = usize::from(self.position).saturating_add(n);
+        if index >= usize::from(self.rows) {
+            self.position = self.rows;
+            return None;
+        }
+        self.position = RowCount::from(index + 1);
         Some(self.view.cell(
             self.column,
-            RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX)),
+            RowNumber::from(u32::try_from(index).unwrap_or(u32::MAX)),
         ))
     }
 }
@@ -398,7 +407,7 @@ fn filled_cell_at(filled: &FilledInner, col: ColumnNumber, row: RowNumber) -> Ce
         .get(col_idx)
         .map_or(CellKind::Number, |decl| decl.kind);
     match kind {
-        CellKind::Node => translate_node(raw),
+        CellKind::Node => CellWord::from(NodeWord(raw)),
         CellKind::Symbol => filled
             .word_map
             .get()
@@ -407,15 +416,16 @@ fn filled_cell_at(filled: &FilledInner, col: ColumnNumber, row: RowNumber) -> Ce
     }
 }
 
-/// Returns an empty `DistinctKeys` iterator without allocating.
-#[inline]
-pub(crate) fn empty_distinct_keys() -> DistinctKeys {
-    DistinctKeys::from_storage(DistinctKeysStorage::Inline {
-        word: NULL_WORD,
-        len: Count::from(0),
-    })
+impl Default for DistinctKeys {
+    /// Returns an empty `DistinctKeys` iterator without allocating.
+    #[inline]
+    fn default() -> Self {
+        DistinctKeys::from_storage(DistinctKeysStorage::Inline {
+            word: NULL_WORD,
+            len: Count::from(0),
+        })
+    }
 }
-
 impl Iterator for DistinctKeys {
     type Item = CellWord;
 

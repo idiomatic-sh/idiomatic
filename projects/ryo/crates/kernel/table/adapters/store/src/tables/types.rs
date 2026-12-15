@@ -64,6 +64,8 @@ pub enum StorePoint {
     ReaderMatching,
     /// Lend a reader to a worker.
     ReaderOpen,
+    /// Open shared packed columns.
+    PackedOpen,
     /// Compact one borrowed column for a worker handover.
     PackSlice,
     /// Allocate the worker table handle, identity and lazy index slots for completed columns.
@@ -75,6 +77,7 @@ impl From<StorePoint> for PointName {
         match point {
             StorePoint::TableOwned => const { point_literal(constants::POINT_TABLE_OWNED) },
             StorePoint::PackSlice => const { point_literal(constants::POINT_PACK_SLICE) },
+            StorePoint::PackedOpen => const { point_literal(constants::POINT_PACKED_OPEN) },
             StorePoint::ReaderOpen => const { point_literal(constants::POINT_READER_OPEN) },
             StorePoint::ReaderMatching => const { point_literal(constants::POINT_READER_MATCHING) },
             StorePoint::FactoryWorker => const { point_literal(constants::POINT_FACTORY_WORKER) },

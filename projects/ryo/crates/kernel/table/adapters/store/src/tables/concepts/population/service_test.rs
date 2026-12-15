@@ -157,12 +157,9 @@ fn same_rows_reuses_shared_words_id_across_renumber_and_repack() {
         Ok(block) => block,
         Err(error) => panic!("repack failed: {error:?}"),
     };
-    assert_ne!(packed_orig.id(), packed_repacked.id());
+    assert_ne!(packed_orig.id, packed_repacked.id);
     for col in 0..3 {
-        assert_eq!(
-            packed_orig.columns()[col].id,
-            packed_repacked.columns()[col].id
-        );
+        assert_eq!(packed_orig.columns[col].id, packed_repacked.columns[col].id);
     }
     let pop_repacked = match store.population(&prepared, &[&packed_repacked]) {
         Ok(pop) => pop,
@@ -174,18 +171,23 @@ fn same_rows_reuses_shared_words_id_across_renumber_and_repack() {
     );
 
     // Identity-renumbering mints a new PackedId while sharing untouched Span/Number WordsIds.
-    let orig_span_id = packed_orig.columns()[1].id;
-    let orig_num_id = packed_orig.columns()[2].id;
-    let orig_packed_id = packed_orig.id();
+    assert!(packed_orig.columns.len() >= 3, "all three columns survive");
+    let orig_span_id = packed_orig.columns[1].id;
+    let orig_num_id = packed_orig.columns[2].id;
+    let orig_packed_id = packed_orig.id;
     let file_map = [Half::from(0), Half::from(1)];
     let packed_renumbered = store.renumber(
         packed_orig,
         FileRenumbering(&file_map),
         WordRenumbering(&[]),
     );
-    assert_ne!(orig_packed_id, packed_renumbered.id());
-    assert_eq!(packed_renumbered.columns()[1].id, orig_span_id);
-    assert_eq!(packed_renumbered.columns()[2].id, orig_num_id);
+    assert_ne!(orig_packed_id, packed_renumbered.id);
+    assert!(
+        packed_renumbered.columns.len() >= 3,
+        "all three columns survive"
+    );
+    assert_eq!(packed_renumbered.columns[1].id, orig_span_id);
+    assert_eq!(packed_renumbered.columns[2].id, orig_num_id);
     let pop_renumbered = match store.population(&prepared, &[&packed_renumbered]) {
         Ok(pop) => pop,
         Err(error) => panic!("population renumbered failed: {error:?}"),
@@ -213,8 +215,9 @@ fn same_rows_reuses_shared_words_id_across_renumber_and_repack() {
         Ok(block) => block,
         Err(error) => panic!("pack diff failed: {error:?}"),
     };
-    assert_eq!(packed_diff.columns()[1].id, orig_span_id);
-    assert_ne!(packed_diff.columns()[2].id, orig_num_id);
+    assert!(packed_diff.columns.len() >= 3, "all three columns survive");
+    assert_eq!(packed_diff.columns[1].id, orig_span_id);
+    assert_ne!(packed_diff.columns[2].id, orig_num_id);
     let pop_diff = match store.population(&prepared, &[&packed_diff]) {
         Ok(pop) => pop,
         Err(error) => panic!("population diff failed: {error:?}"),

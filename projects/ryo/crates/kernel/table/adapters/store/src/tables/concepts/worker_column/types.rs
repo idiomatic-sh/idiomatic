@@ -1,4 +1,4 @@
-//! `Copy` column cursors (`WorkerColumn`) and shared lent-column translation caches.
+//! `Copy` column cursors (`ColumnReader`) and shared lent-column translation caches.
 
 use crate::tables::concepts::packed_words::types::Words;
 use crate::tables::concepts::worker_room::types::PieceBlock;
@@ -42,7 +42,7 @@ pub(crate) enum ColumnCursor<'c> {
 
 /// A `Copy` column cursor matched once per column for repeated row reads.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct WorkerColumn<'c>(pub(super) ColumnCursor<'c>);
+pub(crate) struct ColumnReader<'c>(pub(super) ColumnCursor<'c>);
 
 /// Per-column threshold-triggered translation cache shared across views of a lent filled table.
 #[derive(Debug)]
@@ -52,3 +52,6 @@ pub(crate) struct ColumnCache {
     /// Per-column lent read counters triggering translation thresholds.
     pub reads: Vec<Cell<ReadAsks>>,
 }
+
+/// Node with a file ordinal encoded in its high half.
+pub(crate) struct NodeWord(pub CellWord);

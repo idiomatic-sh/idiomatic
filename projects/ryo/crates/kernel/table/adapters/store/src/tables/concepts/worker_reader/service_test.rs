@@ -1,6 +1,6 @@
-//! Unit tests for `WorkerReader`, `WorkerColumn` `Copy`, namespace parity, reserved words, bind order, and borrow proof.
+//! Unit tests for `WorkerReader`, `ColumnReader` `Copy`, namespace parity, reserved words, bind order, and borrow proof.
 
-use crate::tables::concepts::worker_column::types::WorkerColumn;
+use crate::tables::concepts::worker_column::types::ColumnReader;
 use crate::tables::concepts::worker_table::types::TableStorage;
 use crate::tables::types_test::{test_node, test_shape};
 use instrumentation::Off;
@@ -31,7 +31,7 @@ fn a_reader_and_a_column_are_copy() {
     {
     }
 
-    require_copy::<WorkerColumn<'_>>();
+    require_copy::<ColumnReader<'_>>();
 
     let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
@@ -293,7 +293,7 @@ fn real_fact_access_borrows_the_submitted_buffer() {
             assert_eq!(col.at(row), expected);
         }
 
-        let inner = table.inner().expect("filled table attached");
+        let inner = table.inner.as_deref().expect("filled table attached");
         match &inner.storage {
             TableStorage::Filled(lent) => {
                 assert_eq!(lent.columns[0].as_ptr(), submitted_ptr);
@@ -313,7 +313,7 @@ fn real_fact_access_borrows_the_submitted_buffer() {
     let owned = writer.finish();
     let reader = store.read(&owned);
     let col = reader.column(ColumnNumber::from(0));
-    let owned_inner = owned.inner().expect("owned table attached");
+    let owned_inner = owned.inner.as_deref().expect("owned table attached");
     let owned_ptr = match &owned_inner.storage {
         TableStorage::Owned(data) => data.columns[0].as_ptr(),
         other @ (TableStorage::Filled(_) | TableStorage::Population(_)) => {

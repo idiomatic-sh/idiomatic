@@ -90,5 +90,5 @@ pub(crate) fn stores(
 
 use ryo_table::table::interface::TableServicePort as _;
 
-#[path = "../../tests/support/pool/measured.rs"]
+#[path = "../../tests/support/columns/fake.rs"]
 pub(crate) mod pool;

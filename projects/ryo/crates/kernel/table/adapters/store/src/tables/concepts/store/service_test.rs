@@ -116,9 +116,13 @@ fn words_wait_in_a_bucket_until_the_finish() {
         }
     };
     // Original worker store is dropped; packed block still reads back on another store.
-    assert_eq!((&packed).rows(), RowCount::from(2));
     assert_eq!(
-        (&packed).cell(RowNumber::from(1), ColumnNumber::from(1)),
+        crate::tables::concepts::packed_reader::factory::new(&packed, &Off).rows(),
+        RowCount::from(2)
+    );
+    assert_eq!(
+        crate::tables::concepts::packed_reader::factory::new(&packed, &Off)
+            .cell(RowNumber::from(1), ColumnNumber::from(1)),
         CellWord::from(60_u64)
     );
     let mut coordinator = open_store();
@@ -155,9 +159,19 @@ fn a_worker_finished_on_its_own_holds_what_it_kept() {
         Ok(block) => block,
         Err(error) => panic!("pack failed: {error:?}"),
     };
-    assert_eq!((&packed).width(), Count::from(2));
-    assert_eq!((&packed).rows(), RowCount::from(3));
-    assert_eq!((&packed).kind(ColumnNumber::from(0)), CellKind::Number);
+    assert_eq!(
+        crate::tables::concepts::packed_reader::factory::new(&packed, &Off).width(),
+        Count::from(2)
+    );
+    assert_eq!(
+        crate::tables::concepts::packed_reader::factory::new(&packed, &Off).rows(),
+        RowCount::from(3)
+    );
+    assert_eq!(
+        crate::tables::concepts::packed_reader::factory::new(&packed, &Off)
+            .kind(ColumnNumber::from(0)),
+        CellKind::Number
+    );
 }
 
 #[test]
@@ -182,11 +196,13 @@ fn packed_words_come_back_as_the_words_kept() {
     };
     for row in 0_u32..3 {
         assert_eq!(
-            (&packed).cell(RowNumber::from(row), ColumnNumber::from(0)),
+            crate::tables::concepts::packed_reader::factory::new(&packed, &Off)
+                .cell(RowNumber::from(row), ColumnNumber::from(0)),
             CellWord::from(100_u64 + u64::from(row))
         );
         assert_eq!(
-            (&packed).cell(RowNumber::from(row), ColumnNumber::from(1)),
+            crate::tables::concepts::packed_reader::factory::new(&packed, &Off)
+                .cell(RowNumber::from(row), ColumnNumber::from(1)),
             CellWord::from(7_u64)
         );
     }
@@ -263,11 +279,13 @@ fn missing_pack_descriptor_reports_both_widths_without_consuming_the_source() {
         )
         .expect("retry with both descriptors");
     assert_eq!(
-        (&packed).cell(RowNumber::from(0), ColumnNumber::from(0)),
+        crate::tables::concepts::packed_reader::factory::new(&packed, &Off)
+            .cell(RowNumber::from(0), ColumnNumber::from(0)),
         CellWord::from(3_u64)
     );
     assert_eq!(
-        (&packed).cell(RowNumber::from(0), ColumnNumber::from(1)),
+        crate::tables::concepts::packed_reader::factory::new(&packed, &Off)
+            .cell(RowNumber::from(0), ColumnNumber::from(1)),
         key
     );
 }
@@ -298,7 +316,11 @@ fn packing_a_bound_symbol_column_translates_it_once_in_source_order() {
         .pack(&table, 1.into(), [PackedColumn::Original])
         .expect("bound table");
     for (row, expected) in (0_u32..).zip([42_u64, 27, 42, 91]) {
-        assert_eq!((&packed).cell(row.into(), 0.into()), expected.into());
+        assert_eq!(
+            crate::tables::concepts::packed_reader::factory::new(&packed, &Off)
+                .cell(row.into(), 0.into()),
+            expected.into()
+        );
     }
     let snapshot = recorder.snapshot().expect("closed spans");
     assert_eq!(

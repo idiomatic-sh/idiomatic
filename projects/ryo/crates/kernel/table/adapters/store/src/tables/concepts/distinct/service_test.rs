@@ -34,7 +34,7 @@ fn distinct_table_and_keys_deduplicate_in_order() {
             CellWord::from(5_u64),
         ]],
     );
-    let storage = &table.inner().expect("table inner").storage;
+    let storage = &table.inner.as_deref().expect("table inner").storage;
     let keys: Vec<CellWord> = distinct
         .distinct_keys_for(storage, ColumnNumber::from(0))
         .collect();
@@ -47,7 +47,7 @@ fn distinct_table_and_keys_deduplicate_in_order() {
         ]
     );
     let deduped = distinct.distinct(table);
-    assert_eq!(deduped.row_count(), RowCount::from(3));
+    assert_eq!(RowCount::from(&deduped), RowCount::from(3));
 }
 
 #[test]

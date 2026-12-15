@@ -19,7 +19,7 @@ fn table_rows_and_shape_report_owned_metadata() {
         RowCount::from(2),
         vec![vec![CellWord::from(1_u64), CellWord::from(2_u64)]],
     );
-    assert_eq!(table.row_count(), RowCount::from(2));
+    assert_eq!(RowCount::from(&table), RowCount::from(2));
     assert_eq!(table.shape(), Some(&shape));
 }
 

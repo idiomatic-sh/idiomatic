@@ -4,12 +4,12 @@ use super::types::{
     BoundEdge, DistinctScratch, EmptyPackEntry, PieceBlock, PiecePostingBounds, Posting, RoomId,
     RoomStamp, WorkerRoom,
 };
+use crate::tables::concepts::packed_table::types::SchemaHash;
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedId, PackedTable};
-use crate::tables::concepts::packed_table::{intern_shape, shape_hash};
+use crate::tables::concepts::packed_words::types::PackedCell;
 use crate::tables::concepts::packed_words::types::{
     OriginId, SequenceNumber, StoredWords, Words, WordsId,
 };
-use crate::tables::concepts::packed_words::{self as words_service, random_origin_id};
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
@@ -34,7 +34,7 @@ const PIECE_BLOCK_PRUNE_THRESHOLD: usize = 1024;
 
 impl Default for RoomId {
     fn default() -> Self {
-        Self(random_origin_id().0)
+        Self(OriginId::default().0)
     }
 }
 
@@ -127,27 +127,32 @@ where
 
     /// Interns `shape` by content in the worker's schema interner.
     fn intern_shape(&self, shape: &Shape) -> Shape {
-        intern_shape(&mut self.room.schemas.borrow_mut(), shape)
+        let mut interner = self.room.schemas.borrow_mut();
+        let hash = SchemaHash::from(shape);
+        let bucket = interner.buckets.entry(hash).or_default();
+        if let Some(existing) = bucket.iter().find(|candidate| *candidate == shape) {
+            return existing.clone();
+        }
+        let canonical = shape.clone();
+        bucket.push(canonical.clone());
+        canonical
     }
 
     /// Returns or creates the store's shared `PieceBlock` for `packed` so postings are reused across live populations.
     fn piece_block(&self, packed: &PackedTable) -> Rc<PieceBlock> {
-        let packed_id = packed.id();
+        let packed_id = packed.id;
         let mut blocks = self.room.piece_blocks.borrow_mut();
         if let Some(existing) = blocks.get(&packed_id).and_then(std::rc::Weak::upgrade) {
             debug_assert_eq!(
-                &existing.shape,
-                packed.shape(),
+                &existing.shape, &packed.shape,
                 "cached PieceBlock shape must match PackedTable with identical PackedId"
             );
             debug_assert_eq!(
-                existing.rows,
-                packed.row_count(),
+                existing.rows, packed.rows,
                 "cached PieceBlock rows must match PackedTable with identical PackedId"
             );
             debug_assert_eq!(
-                existing.home,
-                packed.home(),
+                existing.home, packed.home,
                 "cached PieceBlock home must match PackedTable with identical PackedId"
             );
             return existing;
@@ -155,13 +160,13 @@ where
         if blocks.len() >= PIECE_BLOCK_PRUNE_THRESHOLD && blocks.len() == blocks.capacity() {
             blocks.retain(|_id, weak| weak.strong_count() > 0);
         }
-        let shape = self.intern_shape(packed.shape());
+        let shape = self.intern_shape(&packed.shape);
         let block = Rc::new(PieceBlock {
             packed_id,
             shape,
-            rows: packed.row_count(),
-            home: packed.home(),
-            columns: Arc::clone(packed.columns()),
+            rows: packed.rows,
+            home: packed.home,
+            columns: Arc::clone(&packed.columns),
             postings: OnceCell::new(),
             identity_rows: OnceCell::new(),
         });
@@ -171,17 +176,17 @@ where
 
     /// Returns a canonical empty `PackedTable` for `shape`, sharing its backing across repeated empty packs.
     fn empty_packed(&self, shape: &Shape) -> PackedTable {
-        let hash = shape_hash(shape);
+        let hash = SchemaHash::from(shape);
         let mut cache = self.room.empty_packs.borrow_mut();
         let bucket = cache.entry(hash).or_default();
         if let Some(entry) = bucket.iter().find(|entry| entry.shape == *shape) {
             return entry_to_packed(entry);
         }
         let canonical = self.intern_shape(shape);
-        let constant_null = Arc::new(StoredWords::new(
-            self.next_words_id(),
-            Words::Constant(NULL_WORD),
-        ));
+        let constant_null = Arc::new(StoredWords {
+            id: self.next_words_id(),
+            words: Words::Constant(NULL_WORD),
+        });
         let entry = EmptyPackEntry {
             id: self.next_packed_id(),
             columns: core::iter::repeat_with(|| Arc::clone(&constant_null))
@@ -389,7 +394,10 @@ fn bound_position(
     let (mut lo, mut hi) = (usize::from(lo_start), usize::from(rows));
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
-        let word = words_service::at(words, posting_ordinal(posting, Count::from(mid), rows));
+        let word = CellWord::from(PackedCell(
+            words,
+            posting_ordinal(posting, Count::from(mid), rows),
+        ));
         let advance = match edge {
             BoundEdge::Lower => word < key,
             BoundEdge::Upper => word <= key,
@@ -421,7 +429,7 @@ fn build_posting(words: &Words, rows: RowCount) -> Posting {
     let ordered = (1..row_len).all(|row| {
         let prev = RowNumber::from(u32::try_from(row - 1).unwrap_or(u32::MAX));
         let curr = RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX));
-        words_service::at(words, prev) <= words_service::at(words, curr)
+        CellWord::from(PackedCell(words, prev)) <= CellWord::from(PackedCell(words, curr))
     });
     if ordered {
         return Posting::Ordered;
@@ -429,6 +437,6 @@ fn build_posting(words: &Words, rows: RowCount) -> Posting {
     let mut order: Vec<RowNumber> = (0..row_len)
         .map(|row| RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX)))
         .collect();
-    order.sort_unstable_by_key(|&row| (words_service::at(words, row), row));
+    order.sort_unstable_by_key(|&row| (CellWord::from(PackedCell(words, row)), row));
     Posting::Sorted(order.into_boxed_slice())
 }

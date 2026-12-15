@@ -19,13 +19,13 @@ use ryo_table::pack_tables::interface::PackTablesServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// Worker created by the caller's selected factory.
-pub(crate) type Worker<F> = <F as TablesServicePort>::Store;
+type Worker<F> = <F as TablesServicePort>::Store;
 /// Worker-owned table retained for the operation.
-pub(crate) type Table<F> = <Worker<F> as PackTablesServicePort>::Table;
+type Table<F> = <Worker<F> as PackTablesServicePort>::Table;
 /// Packed table that can leave its worker.
-pub(crate) type Packed<F> = <Worker<F> as PackTablesServicePort>::Packed;
+type Packed<F> = <Worker<F> as PackTablesServicePort>::Packed;
 /// Prepared shape bound to a worker.
-pub(crate) type PreparedShape<F> = <Worker<F> as WorkerTablesServicePort>::Prepared;
+type PreparedShape<F> = <Worker<F> as WorkerTablesServicePort>::Prepared;
 /// A worker together with its independently readable table.
 pub(crate) type WrittenRows<F> = (Worker<F>, Table<F>);
 
@@ -284,4 +284,257 @@ pub(crate) fn stores(kit: impl Instruments) -> impl TablesServicePort + Clone + 
         table,
         kit,
     )
+}
+
+/// Prepared state for `TablesReplay`.
+pub(crate) struct TablesPrepared<F> {
+    /// Store factory parameterized by the replay's measuring adapter.
+    pub(crate) stores: F,
+    /// Two-column `(file: File, key: Number)` shape.
+    pub(crate) shape: Shape,
+    /// Captured key words for each row.
+    pub(crate) keys: Vec<CellWord>,
+    /// Probed key words.
+    pub(crate) probes: Vec<CellWord>,
+}
+
+/// Output produced by one `TablesReplay` run.
+pub(crate) struct TablesObserved {
+    /// Total rows read back from the assembled population.
+    pub(crate) rows: RowCount,
+    /// Matched row lists for each probe in capture order.
+    pub(crate) replies: Vec<Vec<RowNumber>>,
+    /// Count of distinct sorted keys produced by `WorkerTablesServicePort::each_key`.
+    pub(crate) distinct_keys: usize,
+}
+
+/// Expected oracle outputs for `TablesReplay`.
+#[derive(Eq, PartialEq)]
+pub(crate) struct TablesExpected {
+    /// Expected row count.
+    pub(crate) rows: RowCount,
+    /// Expected probe row lists.
+    pub(crate) replies: Vec<Vec<RowNumber>>,
+    /// Expected distinct key count.
+    pub(crate) distinct_keys: usize,
+}
+
+/// A filled table with unbuilt per-column indexes. Construction is outside the timed interval.
+pub(crate) struct IndexPrepared<F: TablesServicePort> {
+    /// Owns the pooled buffers and the injected measuring adapter.
+    pub(crate) store: Worker<F>,
+    /// Owned table populated with the captured keys during preparation.
+    pub(crate) table: Table<F>,
+    /// Probe keys in reference order.
+    pub(crate) probes: Vec<CellWord>,
+}
+
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for TablesExpected {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        self.distinct_keys ^= 1;
+        Ok(())
+    }
+}
+
+/// Decode keys and independent postings before the timed `TablesReplay` workload.
+pub(crate) fn prepare_tables<F>(
+    capture: &Capture,
+    operation: OperationId,
+    kit: F,
+) -> Result<Preparation<TablesPrepared<F>, TablesExpected>, ReplayError>
+where
+    F: TablesServicePort,
+{
+    let fixture: TablesFixture = decode_capture(capture)?;
+    check_operation_count(capture, operation, fixture.index.probes.len())?;
+    let keys: Vec<CellWord> = fixture.index.keys.into_iter().map(CellWord::from).collect();
+    let mut sorted = keys.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let distinct_keys = sorted.len();
+
+    let (probes, replies): (Vec<_>, Vec<_>) = fixture
+        .index
+        .probes
+        .into_iter()
+        .map(|(word, rows)| {
+            (
+                CellWord::from(word),
+                rows.into_iter().map(RowNumber::from).collect::<Vec<_>>(),
+            )
+        })
+        .unzip();
+    let rows = RowCount::from(keys.len());
+    let shape = file_word_shape();
+    let stores = kit;
+    Ok(Preparation {
+        prepared: TablesPrepared {
+            stores,
+            shape,
+            keys,
+            probes,
+        },
+        expected: TablesExpected {
+            rows,
+            replies,
+            distinct_keys,
+        },
+    })
+}
+
+/// Decode keys and independent postings before the timed `KeptIndexReplay` workload.
+pub(crate) fn prepare_index<F>(
+    capture: &Capture,
+    operation: OperationId,
+    kit: F,
+) -> Result<Preparation<IndexPrepared<F>, Vec<Vec<RowNumber>>>, ReplayError>
+where
+    F: TablesServicePort,
+{
+    let fixture: TablesFixture = decode_capture(capture)?;
+    check_operation_count(capture, operation, fixture.index.probes.len())?;
+    let factory = kit;
+    let mut store = factory.worker(WorkerShare(Count::from(1)));
+    let step = store.prepare(&file_word_shape());
+    let mut writer = store.write(&step, RowCount::from(fixture.index.keys.len()));
+    for key in fixture.index.keys {
+        writer.row(&[CellWord::from(1_u64), CellWord::from(key)]);
+    }
+    let table = writer.finish();
+    let (probes, expected) = fixture
+        .index
+        .probes
+        .into_iter()
+        .map(|(key, rows)| {
+            (
+                CellWord::from(key),
+                rows.into_iter().map(RowNumber::from).collect(),
+            )
+        })
+        .unzip();
+    Ok(Preparation {
+        prepared: IndexPrepared {
+            store,
+            table,
+            probes,
+        },
+        expected,
+    })
+}
+
+/// Check every captured output of the `TablesReplay` workload.
+pub(crate) fn verify_tables(
+    expected: &TablesExpected,
+    actual: &TablesObserved,
+    checks: &mut OracleChecks,
+) {
+    checks.check(
+        "row-count",
+        (actual.rows == expected.rows)
+            .then_some(())
+            .ok_or_else(|| ReplayError::new("population row count differs from capture")),
+    );
+    checks.check(
+        "distinct-keys",
+        (actual.distinct_keys == expected.distinct_keys)
+            .then_some(())
+            .ok_or_else(|| ReplayError::new("distinct key count differs from capture")),
+    );
+    checks.check(
+        "probe-postings",
+        (actual.replies == expected.replies)
+            .then_some(())
+            .ok_or_else(|| ReplayError::new("keyed lookup postings differ from capture")),
+    );
+}
+
+/// Check every captured output of the `AnswersReplay` workload.
+pub(crate) fn verify_answers(
+    expected: &[u64],
+    actual: &impl StoredReadServicePort,
+    checks: &mut OracleChecks,
+) {
+    checks.check(
+        "answer-shape",
+        (actual.width() == Count::from(4)
+            && [0_u32, 1, 2, 3].map(|column| actual.kind(ColumnNumber::from(column)))
+                == [
+                    CellKind::File,
+                    CellKind::Number,
+                    CellKind::Number,
+                    CellKind::Number,
+                ])
+        .then_some(())
+        .ok_or_else(|| ReplayError::new("answer columns differ")),
+    );
+    let matches = usize::from(actual.rows()) == expected.len()
+        && expected.iter().zip(0_u32..).all(|(&key, row)| {
+            [0_u32, 1, 2, 3].map(|column| {
+                u64::from(actual.cell(RowNumber::from(row), ColumnNumber::from(column)))
+            }) == [1, key, u64::from(row) + 1, 2]
+        });
+    checks.check(
+        "located-rows",
+        matches
+            .then_some(())
+            .ok_or_else(|| ReplayError::new("located answer contents differ")),
+    );
+}
+
+/// Prepared worker, source, probe key and previous answers.
+type MatchInput<F> = (Worker<F>, Table<F>, CellWord, Vec<RowNumber>);
+
+/// Prepare a known hit and stale destination in advance of the matching operation.
+pub(crate) fn prepare_match<F>(
+    capture: &Capture,
+    operation: OperationId,
+    kit: F,
+) -> Result<Preparation<MatchInput<F>, Vec<RowNumber>>, ReplayError>
+where
+    F: TablesServicePort,
+{
+    let source = captured_table(capture, operation, kit)?;
+    let key = *source
+        .expected
+        .first()
+        .ok_or_else(|| ReplayError::new("expected populated source table"))?;
+    let expected = source
+        .expected
+        .iter()
+        .zip(0_u32..)
+        .filter_map(|(&value, row)| (value == key).then_some(RowNumber::from(row)))
+        .collect();
+    let (store, table) = source.prepared;
+    Ok(Preparation {
+        prepared: (
+            store,
+            table,
+            CellWord::from(key),
+            vec![RowNumber::from(u32::MAX)],
+        ),
+        expected,
+    })
+}
+
+/// Compare all file and key cells against captured row order.
+pub(crate) fn verify_packed(
+    expected: &[u64],
+    actual: (Count, [CellKind; 2], Vec<[u64; 2]>),
+    checks: &mut OracleChecks,
+) {
+    checks.check(
+        "file-key-shape",
+        (actual.0 == Count::from(2) && actual.1 == [CellKind::File, CellKind::Number])
+            .then_some(())
+            .ok_or_else(|| ReplayError::new("packed file shape changed")),
+    );
+    checks.check(
+        "ordered-file-keys",
+        actual
+            .2
+            .into_iter()
+            .eq(expected.iter().map(|&key| [1, key]))
+            .then_some(())
+            .ok_or_else(|| ReplayError::new("packed rows differ from reference order")),
+    );
 }

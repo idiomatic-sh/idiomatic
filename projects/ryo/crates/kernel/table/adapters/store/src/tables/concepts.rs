@@ -26,3 +26,6 @@ pub(crate) mod worker_room;
 pub(crate) mod worker_table;
 /// Table writers, language fillers, and validated fills.
 pub(crate) mod worker_writer;
+
+/// Positional reads over a packed block.
+pub(crate) mod packed_reader;

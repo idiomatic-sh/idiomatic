@@ -1,7 +1,7 @@
 //! Unit tests for `WorkerWriter`, `WorkerFiller` and `ValidatedFill` type state.
 
 use super::types::{ValidatedFill, WorkerFiller, WorkerWriter};
-use crate::tables::concepts::worker_column::new_cache;
+use crate::tables::concepts::worker_column::types::ColumnCache;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::concepts::worker_table::types::FilledInner;
 use crate::tables::types_test::test_shape;
@@ -46,7 +46,7 @@ fn writer_filler_and_validated_fill_accessors_hold_state() {
             rows: RowCount::from(0),
             columns: vec![Vec::new()],
             word_map: OnceCell::new(),
-            cache: new_cache(Count::from(1)),
+            cache: ColumnCache::from(Count::from(1)),
             indexes: context.indexes().new_kept(Count::from(1)),
         }),
         context,

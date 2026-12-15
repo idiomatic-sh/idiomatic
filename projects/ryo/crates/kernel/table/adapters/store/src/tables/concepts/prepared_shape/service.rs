@@ -14,13 +14,7 @@ impl PreparedShape {
             _not_send: PhantomData,
         }
     }
-
-    /// Borrows the canonical shape handle.
-    pub(crate) fn shape(&self) -> &Shape {
-        &self.shape
-    }
 }
-
 use instrumentation::Instruments;
 
 use super::interface::PreparedShapeServicePort;

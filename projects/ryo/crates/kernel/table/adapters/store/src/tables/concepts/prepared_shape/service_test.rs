@@ -5,9 +5,9 @@ use ryo_table::table::types::CellKind;
 
 #[test]
 fn prepare_shares_schema_handle() {
-    let decl = test_shape(&[("n", CellKind::Number)]);
-    let prepared = super::factory::new(instrumentation::Off).open(&decl);
-    assert_eq!(prepared.shape(), &decl);
+    check(&super::factory::new(instrumentation::Off));
 }
-
-use crate::tables::concepts::prepared_shape::interface::PreparedShapeServicePort as _;
+fn check(service: &impl super::interface::PreparedShapeServicePort) {
+    let decl = test_shape(&[("n", CellKind::Number)]);
+    assert_eq!(service.open(&decl).shape, decl);
+}

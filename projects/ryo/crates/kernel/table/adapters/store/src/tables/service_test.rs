@@ -143,15 +143,18 @@ fn compact_packed_blocks_decode_rows_and_random_access() {
     );
 
     assert_eq!(
-        (&piece_a).cell(RowNumber::from(2), ColumnNumber::from(3)),
+        crate::tables::concepts::packed_reader::factory::new(&piece_a, &Off)
+            .cell(RowNumber::from(2), ColumnNumber::from(3)),
         CellWord::from(100_000_u64)
     );
     assert_eq!(
-        (&piece_b).cell(RowNumber::from(1), ColumnNumber::from(2)),
+        crate::tables::concepts::packed_reader::factory::new(&piece_b, &Off)
+            .cell(RowNumber::from(1), ColumnNumber::from(2)),
         CellWord::from(901_u64)
     );
     assert_eq!(
-        (&piece_b).cell(RowNumber::from(1), ColumnNumber::from(3)),
+        crate::tables::concepts::packed_reader::factory::new(&piece_b, &Off)
+            .cell(RowNumber::from(1), ColumnNumber::from(3)),
         NULL_WORD
     );
 }
@@ -383,7 +386,10 @@ fn pack_interns_a_new_path_before_absent_refusal() {
         Ok(block) => block,
         Err(error) => panic!("valid pack failed: {error:?}"),
     };
-    assert_eq!((&valid).rows(), RowCount::from(2));
+    assert_eq!(
+        crate::tables::concepts::packed_reader::factory::new(&valid, &Off).rows(),
+        RowCount::from(2)
+    );
 
     let mismatched = store.pack(
         &table,

@@ -25,18 +25,18 @@ pub(crate) struct HomeFile(pub u32);
 
 /// A table's sendable form (`Send + Sync`): holds the canonical `Shape`, row count,
 /// home file ordinal, and shared compact columns (`Arc<[Arc<StoredWords>]>`).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct PackedTable {
     /// Stable domain identifier for cache lookup and piece equality.
-    pub(super) id: PackedId,
+    pub(crate) id: PackedId,
     /// Interned canonical shape shared across packed blocks.
-    pub(super) shape: Shape,
+    pub(crate) shape: Shape,
     /// Number of rows stored in this block.
-    pub(super) rows: RowCount,
+    pub(crate) rows: RowCount,
     /// Home file ordinal (`0` for empty blocks).
-    pub(super) home: HomeFile,
+    pub(crate) home: HomeFile,
     /// Shared compact per-column word storage with stable `WordsId`s.
-    pub(super) columns: Arc<[Arc<StoredWords>]>,
+    pub(crate) columns: Arc<[Arc<StoredWords>]>,
 }
 
 /// Content-hashed interner so equal `Shape` declarations share one canonical `Shape` allocation.

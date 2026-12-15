@@ -1,12 +1,19 @@
 //! Replay workloads for the table service.
 
 use crate::builder::{
-    Packed, PopulationInput, PopulationOracle, PreparedShape, SourceRows, Table, TablesFixture,
-    Worker, WrittenRows, captured_table, check_operation_count, decode_capture, file_word_shape,
-    pack_file, postings, prepare_population, source_rows, verify_file_rows, verify_rows,
-    write_rows,
+    IndexPrepared, PopulationInput, PopulationOracle, SourceRows, TablesExpected, TablesObserved,
+    TablesPrepared, WrittenRows, captured_table, file_word_shape, pack_file, postings,
+    prepare_population, source_rows, verify_file_rows, verify_rows, write_rows,
 };
 
+/// Worker created by the caller's selected factory.
+type Worker<F> = <F as TablesServicePort>::Store;
+/// Worker-owned table retained for the operation.
+type Table<F> = <Worker<F> as PackTablesServicePort>::Table;
+/// Packed table that can leave its worker.
+type Packed<F> = <Worker<F> as PackTablesServicePort>::Packed;
+/// Prepared shape bound to a worker.
+type PreparedShape<F> = <Worker<F> as WorkerTablesServicePort>::Prepared;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_table::answer_write::interface::AnswerWriteServicePort as _;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
@@ -17,7 +24,7 @@ use ryo_table::table::types::WordRenumbering;
 use ryo_table::tables::interface::TablesServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
-use ryo_table::pack_tables::interface::PackTablesServicePort as _;
+use ryo_table::pack_tables::interface::PackTablesServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::CellWord;
@@ -30,39 +37,6 @@ use ryo_table::table::types::ShapeColumn;
 use ryo_table::table_read::interface::TableReadServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::types::WorkerShare;
-
-/// Prepared state for `TablesReplay`.
-pub(crate) struct TablesPrepared<F> {
-    /// Store factory parameterized by the replay's measuring adapter.
-    stores: F,
-    /// Two-column `(file: File, key: Number)` shape.
-    shape: Shape,
-    /// Captured key words for each row.
-    keys: Vec<CellWord>,
-    /// Probed key words.
-    probes: Vec<CellWord>,
-}
-
-/// Output produced by one `TablesReplay` run.
-pub(crate) struct TablesObserved {
-    /// Total rows read back from the assembled population.
-    rows: RowCount,
-    /// Matched row lists for each probe in capture order.
-    replies: Vec<Vec<RowNumber>>,
-    /// Count of distinct sorted keys produced by `WorkerTablesServicePort::each_key`.
-    distinct_keys: usize,
-}
-
-/// Expected oracle outputs for `TablesReplay`.
-#[derive(Eq, PartialEq)]
-pub(crate) struct TablesExpected {
-    /// Expected row count.
-    rows: RowCount,
-    /// Expected probe row lists.
-    replies: Vec<Vec<RowNumber>>,
-    /// Expected distinct key count.
-    distinct_keys: usize,
-}
 
 /// Replay `Store` write, pack, population assembly, keyed lookup, and distinct keys on corpus captures.
 pub(crate) struct TablesReplay;
@@ -81,45 +55,11 @@ where
         capture: &Capture,
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture: TablesFixture = decode_capture(capture)?;
-        check_operation_count(
+        crate::builder::prepare_tables(
             capture,
             <Self as ReplayCase<RecordingKit, F>>::OPERATION,
-            fixture.index.probes.len(),
-        )?;
-        let keys: Vec<CellWord> = fixture.index.keys.into_iter().map(CellWord::from).collect();
-        let mut sorted = keys.clone();
-        sorted.sort_unstable();
-        sorted.dedup();
-        let distinct_keys = sorted.len();
-
-        let (probes, replies): (Vec<_>, Vec<_>) = fixture
-            .index
-            .probes
-            .into_iter()
-            .map(|(word, rows)| {
-                (
-                    CellWord::from(word),
-                    rows.into_iter().map(RowNumber::from).collect::<Vec<_>>(),
-                )
-            })
-            .unzip();
-        let rows = RowCount::from(keys.len());
-        let shape = file_word_shape();
-        let stores = kit;
-        Ok(Preparation {
-            prepared: TablesPrepared {
-                stores,
-                shape,
-                keys,
-                probes,
-            },
-            expected: TablesExpected {
-                rows,
-                replies,
-                distinct_keys,
-            },
-        })
+            kit,
+        )
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -188,35 +128,8 @@ where
     where
         Self::Prepared: 'a,
     {
-        checks.check(
-            "row-count",
-            (actual.rows == expected.rows)
-                .then_some(())
-                .ok_or_else(|| ReplayError::new("population row count differs from capture")),
-        );
-        checks.check(
-            "distinct-keys",
-            (actual.distinct_keys == expected.distinct_keys)
-                .then_some(())
-                .ok_or_else(|| ReplayError::new("distinct key count differs from capture")),
-        );
-        checks.check(
-            "probe-postings",
-            (actual.replies == expected.replies)
-                .then_some(())
-                .ok_or_else(|| ReplayError::new("keyed lookup postings differ from capture")),
-        );
+        crate::builder::verify_tables(expected, &actual, checks);
     }
-}
-
-/// A filled table with unbuilt per-column indexes. Construction is outside the timed interval.
-pub(crate) struct IndexPrepared<F: TablesServicePort> {
-    /// Owns the pooled buffers and the injected measuring adapter.
-    store: Worker<F>,
-    /// Owned table populated with the captured keys during preparation.
-    table: Table<F>,
-    /// Probe keys in reference order.
-    probes: Vec<CellWord>,
 }
 
 /// Build one lazy postings index and answer the original probes over that same index.
@@ -236,39 +149,11 @@ where
         capture: &Capture,
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture: TablesFixture = decode_capture(capture)?;
-        check_operation_count(
+        crate::builder::prepare_index(
             capture,
             <Self as ReplayCase<RecordingKit, F>>::OPERATION,
-            fixture.index.probes.len(),
-        )?;
-        let factory = kit;
-        let mut store = factory.worker(WorkerShare(Count::from(1)));
-        let step = store.prepare(&file_word_shape());
-        let mut writer = store.write(&step, RowCount::from(fixture.index.keys.len()));
-        for key in fixture.index.keys {
-            writer.row(&[CellWord::from(1_u64), CellWord::from(key)]);
-        }
-        let table = writer.finish();
-        let (probes, expected) = fixture
-            .index
-            .probes
-            .into_iter()
-            .map(|(key, rows)| {
-                (
-                    CellWord::from(key),
-                    rows.into_iter().map(RowNumber::from).collect(),
-                )
-            })
-            .unzip();
-        Ok(Preparation {
-            prepared: IndexPrepared {
-                store,
-                table,
-                probes,
-            },
-            expected,
-        })
+            kit,
+        )
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -582,6 +467,35 @@ where
         let slot = filler
             .filled()
             .map_err(|err| ReplayError::new(err.to_string()))?;
+        let raw = store.raw(&slot);
+        let cursor = raw.column(ColumnNumber::from(0));
+        let direct = cursor.direct_slice();
+        if !matches!(direct,DirectSlice::Contiguous(values) if values.len()==keys.len())
+            || !keys.iter().zip(0_u32..).all(|(&key, row)| {
+                u64::from(cursor.at(RowNumber::from(row))) == ((1_u64 << 32_u32) | key)
+            })
+        {
+            return Err(ReplayError::new(
+                "provider node ordinals changed before binding",
+            ));
+        }
+        if store.words_bound(&slot) != WordBinding::Unbound {
+            return Err(ReplayError::new("unexpected provider dictionary"));
+        }
+        let dictionary = ryo_table::factory::new(
+            instrumentation::Off,
+            ryo_table::row_lookup::types::IndexSpare::default(),
+        );
+        store.bind_words(
+            &slot,
+            dictionary.word_map(
+                WordRenumbering(&[]),
+                dictionary.reserved_words(CellWord::from(0_u64)),
+            ),
+        );
+        if store.words_bound(&slot) != WordBinding::Bound {
+            return Err(ReplayError::new("provider dictionary was not installed"));
+        }
         let table = store.bound(&slot);
         Ok(Preparation {
             prepared: (store, table),
@@ -661,31 +575,7 @@ where
     where
         Self::Prepared: 'a,
     {
-        checks.check(
-            "answer-shape",
-            (actual.width() == Count::from(4)
-                && [0_u32, 1, 2, 3].map(|column| actual.kind(ColumnNumber::from(column)))
-                    == [
-                        CellKind::File,
-                        CellKind::Number,
-                        CellKind::Number,
-                        CellKind::Number,
-                    ])
-            .then_some(())
-            .ok_or_else(|| ReplayError::new("answer columns differ")),
-        );
-        let matches = usize::from(actual.rows()) == expected.len()
-            && expected.iter().zip(0_u32..).all(|(&key, row)| {
-                [0_u32, 1, 2, 3].map(|column| {
-                    u64::from(actual.cell(RowNumber::from(row), ColumnNumber::from(column)))
-                }) == [1, key, u64::from(row) + 1, 2]
-            });
-        checks.check(
-            "located-rows",
-            matches
-                .then_some(())
-                .ok_or_else(|| ReplayError::new("located answer contents differ")),
-        );
+        crate::builder::verify_answers(expected, &actual, checks);
     }
 }
 
@@ -774,31 +664,11 @@ where
         capture: &Capture,
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let source = captured_table(
+        crate::builder::prepare_match(
             capture,
             <Self as ReplayCase<RecordingKit, F>>::OPERATION,
             kit,
-        )?;
-        let key = *source
-            .expected
-            .first()
-            .ok_or_else(|| ReplayError::new("expected populated source table"))?;
-        let expected = source
-            .expected
-            .iter()
-            .zip(0_u32..)
-            .filter_map(|(&value, row)| (value == key).then_some(RowNumber::from(row)))
-            .collect();
-        let (store, table) = source.prepared;
-        Ok(Preparation {
-            prepared: (
-                store,
-                table,
-                CellWord::from(key),
-                vec![RowNumber::from(u32::MAX)],
-            ),
-            expected,
-        })
+        )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         state
@@ -834,13 +704,6 @@ impl ryo_replay::Counterexample<MatchReplay> for RowNumber {
     }
 }
 
-impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for TablesExpected {
-    fn change(&mut self) -> Result<(), ReplayError> {
-        self.distinct_keys ^= 1;
-        Ok(())
-    }
-}
-
 impl ryo_replay::Counterexample<ShortPackReplay> for TableError {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = if matches!(self, Self::MissingPublicNull) {
@@ -849,5 +712,88 @@ impl ryo_replay::Counterexample<ShortPackReplay> for TableError {
             Self::MissingPublicNull
         };
         Ok(())
+    }
+}
+
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::types::{DirectSlice, PopulationEquality, WordBinding};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+
+/// Open a transported block and read its file and keys without decoding whole columns.
+pub(crate) struct PackedOpenReplay;
+impl<F> ReplayCase<RecordingKit, F> for PackedOpenReplay
+where
+    F: TablesServicePort + 'static,
+    F::Store: 'static,
+{
+    const OPERATION: OperationId = OperationId::new("store.packed.open");
+    type Prepared = (Worker<F>, Packed<F>);
+    type Expected = Vec<u64>;
+    type Output<'a> = (Count, [CellKind; 2], Vec<[u64; 2]>);
+    fn prepare(
+        capture: &Capture,
+        kit: F,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let source = captured_table(
+            capture,
+            <Self as ReplayCase<RecordingKit, F>>::OPERATION,
+            kit,
+        )?;
+        let (mut store, original) = source.prepared;
+        let prepared = store.prepare(&file_word_shape());
+        let reader = store.columns(&original);
+        let mut writer = store.write_prefix(&prepared, reader.width(), reader.rows());
+        let projected = [0_u32, 1].into_iter().map(|ordinal| {
+            let cursor = reader.column(ColumnNumber::from(ordinal));
+            (0_u32..)
+                .take(usize::from(reader.rows()))
+                .map(move |row| cursor.at(RowNumber::from(row)))
+        });
+        writer.gather(projected, reader.rows());
+        let copy = writer.finish();
+        if store.same_rows(&original, &copy) != PopulationEquality::Same {
+            return Err(ReplayError::new("gather changed projected file rows"));
+        }
+        let mut state = (store, copy);
+        let packed =
+            pack_file(&mut state, 1_u64).map_err(|err| ReplayError::new(err.to_string()))?;
+        let population = state
+            .0
+            .population(&prepared, &[&packed])
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        if state
+            .0
+            .pieces(&population, ColumnNumber::from(0), CellWord::from(1_u64))
+            .count()
+            != 1
+        {
+            return Err(ReplayError::new(
+                "packed file is missing from the population",
+            ));
+        }
+        Ok(Preparation {
+            prepared: (state.0, packed),
+            expected: source.expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let reader = state.0.packed(&state.1);
+        let kinds = [0_u32, 1].map(|column| reader.kind(ColumnNumber::from(column)));
+        let values = (0_u32..)
+            .take(usize::from(reader.rows()))
+            .map(|row| {
+                [0_u32, 1].map(|column| {
+                    u64::from(reader.cell(RowNumber::from(row), ColumnNumber::from(column)))
+                })
+            })
+            .collect();
+        (reader.width(), kinds, values)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        crate::builder::verify_packed(expected, actual, checks);
     }
 }

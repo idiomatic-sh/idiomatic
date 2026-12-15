@@ -5,7 +5,7 @@ use super::types::{
 };
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
-use crate::tables::concepts::worker_column::new_cache;
+use crate::tables::concepts::worker_column::types::ColumnCache;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use crate::tables::concepts::worker_table::types::{FilledInner, WorkerTable};
@@ -276,16 +276,18 @@ where
     C: WorkerTableServicePort<Kit = I>,
     I: Instruments,
 {
+    type Writer = WorkerWriter<C>;
+    type Filler = WorkerFiller<C>;
     /// Opens a pooled `WorkerWriter` for the full width of `prepared`.
-    fn open_pooled(&self, prepared: &PreparedShape, room: RowCount) -> WorkerWriter<C> {
+    fn open_pooled(&self, prepared: &PreparedShape, room: RowCount) -> Self::Writer {
         let start = self.instruments.enter(StorePoint::TablesWrite.into());
-        let width = Count::from(prepared.shape().as_ref().len());
+        let width = Count::from(prepared.shape.as_ref().len());
         let mut cols = self.context.pool().list(width);
         if usize::from(width) > 0 {
             self.context.pool().take(room, width, &mut cols);
         }
-        let writer = WorkerWriter::from_parts(
-            prepared.shape().clone(),
+        let writer = Self::Writer::from_parts(
+            prepared.shape.clone(),
             cols.0,
             room,
             Rc::clone(&self.context),
@@ -300,16 +302,16 @@ where
         prepared: &PreparedShape,
         prefix_width: Count,
         source_rows: RowCount,
-    ) -> WorkerWriter<C> {
-        let total_width = Count::from(prepared.shape().as_ref().len());
+    ) -> Self::Writer {
+        let total_width = Count::from(prepared.shape.as_ref().len());
         let mut cols = self.context.pool().list(total_width);
         if usize::from(prefix_width) > 0 {
             self.context
                 .pool()
                 .take(source_rows, prefix_width, &mut cols);
         }
-        WorkerWriter::from_parts(
-            prepared.shape().clone(),
+        Self::Writer::from_parts(
+            prepared.shape.clone(),
             cols.0,
             source_rows,
             Rc::clone(&self.context),
@@ -318,16 +320,16 @@ where
 
     /// Opens a retained `WorkerWriter` allocating exact `room` capacity through `ColumnPoolServicePort`
     /// accounting so retained tables cannot bypass the thread's pool budget.
-    fn open_retained(&self, prepared: &PreparedShape, room: RowCount) -> WorkerWriter<C> {
-        let width = Count::from(prepared.shape().as_ref().len());
+    fn open_retained(&self, prepared: &PreparedShape, room: RowCount) -> Self::Writer {
+        let width = Count::from(prepared.shape.as_ref().len());
         let mut cols = self.context.pool().list(width);
         let charged = if usize::from(width) > 0 {
             self.context.pool().take_retained(room, width, &mut cols)
         } else {
             Count::from(0)
         };
-        WorkerWriter::from_parts_with_retained(
-            prepared.shape().clone(),
+        Self::Writer::from_parts_with_retained(
+            prepared.shape.clone(),
             cols.0,
             room,
             Rc::clone(&self.context),
@@ -337,12 +339,12 @@ where
     }
 
     /// Opens a `WorkerFiller` backed by the worker's bounded `ColumnPoolServicePort`.
-    fn open_filler(&self, prepared: &PreparedShape) -> WorkerFiller<C> {
-        let width = Count::from(prepared.shape().as_ref().len());
+    fn open_filler(&self, prepared: &PreparedShape) -> Self::Filler {
+        let width = Count::from(prepared.shape.as_ref().len());
         let mut available = self.context.take_fill_columns(width);
         available.reverse();
-        WorkerFiller::from_parts(
-            prepared.shape().clone(),
+        Self::Filler::from_parts(
+            prepared.shape.clone(),
             available,
             width,
             Rc::clone(&self.context),
@@ -561,7 +563,7 @@ impl<C: WorkerTableServicePort> FillWriterServicePort for WorkerFiller<C> {
                 rows: row_count,
                 columns: submitted,
                 word_map: OnceCell::new(),
-                cache: new_cache(width),
+                cache: ColumnCache::from(width),
                 indexes: context.indexes().new_kept(width),
             }),
             context,
