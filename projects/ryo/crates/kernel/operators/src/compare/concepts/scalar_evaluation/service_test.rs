@@ -76,10 +76,10 @@ fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
             function: Function::GlobAny,
             symbol,
         };
-        let glob = service
-            .bind(Function::GlobAny, b"django/".as_slice().into())
-            .expect("valid literal glob");
-        crate::compare::service::store_dynamic_pattern(&mut bank, key, scope, glob);
+        assert_eq!(
+            evaluator.evaluate_dynamic_pattern(Function::GlobAny, scalar, scalar, &mut bank),
+            Ok(ScalarCell(CellKind::Flag, 1_u64.into()))
+        );
         assert_eq!(
             evaluator.eval_cached_dynamic_pattern(&mut bank, key, scope, scalar),
             Some(ScalarCell(CellKind::Flag, 1_u64.into()))

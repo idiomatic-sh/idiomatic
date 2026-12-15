@@ -7,7 +7,6 @@ use super::schema::{
 };
 use crate::compare::collections::functions::interface::FunctionKind;
 use crate::compare::schema::ScalarCell;
-use crate::compare::service as compare;
 use crate::compare::types::{Comparator, PredicateOutcome, Scalar};
 use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
 use crate::kernels::concepts::flat_eval::service as flat_eval;
@@ -1383,7 +1382,7 @@ where
         rows: &[RowNumber],
     ) -> Result<ConjunctVerdict, OperatorFault> {
         for pred in preds {
-            if compare::verdict((self.eval)(pred, rows)?) != PredicateOutcome::Holds {
+            if PredicateOutcome::from((self.eval)(pred, rows)?) != PredicateOutcome::Holds {
                 return Ok(ConjunctVerdict::Fails);
             }
         }
@@ -1636,7 +1635,8 @@ where
     {
         if shape.eqs.len() > 1 {
             for eq in &shape.eqs {
-                if compare::verdict((self.eval)(eq.original, &cur_pair)?) != PredicateOutcome::Holds
+                if PredicateOutcome::from((self.eval)(eq.original, &cur_pair)?)
+                    != PredicateOutcome::Holds
                 {
                     return Ok(ConjunctVerdict::Fails);
                 }
@@ -1644,7 +1644,7 @@ where
         }
         if kind_match == BoundKindMatch::Mixed {
             for bound in &shape.bounds {
-                if compare::verdict((self.eval)(bound.original, &cur_pair)?)
+                if PredicateOutcome::from((self.eval)(bound.original, &cur_pair)?)
                     != PredicateOutcome::Holds
                 {
                     return Ok(ConjunctVerdict::Fails);

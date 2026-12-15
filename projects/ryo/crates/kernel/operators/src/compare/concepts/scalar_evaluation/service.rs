@@ -6,12 +6,13 @@ use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServiceP
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
+use crate::compare::constants::DYNAMIC_PATTERN_CACHE_CAP;
 use crate::compare::constants::{FALSE, TRUE};
+use crate::compare::schema::MembershipHit;
 use crate::compare::schema::{
     DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, ScalarCell, WordSpelling,
 };
-use crate::compare::service as compare;
-use crate::compare::service::MembershipHit;
+use crate::compare::types::CachedDynamicPattern;
 use crate::compare::types::{
     AnswerBank, AnswerScope, BoundComparison, BoundPredicate, Comparator, DynamicPatternKey,
     FileVerdict, Function, Membership, PageBits, PageSlab, PageSlot, PredicateOutcome, Scalar,
@@ -21,6 +22,7 @@ use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::scalar_match::interface::ScalarMatchServicePort;
+use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
@@ -92,23 +94,23 @@ impl<
     {
         Ok(match term {
             Scalar::Column(source, col, kind) => {
-                ScalarCell(*kind, compare::read_row_cell(columns, rows, *source, *col)?)
+                ScalarCell(*kind, read_row_cell(columns, rows, *source, *col)?)
             }
             Scalar::Value(kind, word) => ScalarCell(*kind, *word),
             Scalar::And(left, right) => ScalarCell::from(
-                compare::verdict(self.evaluate_row(left, columns, rows, answers)?)
+                PredicateOutcome::from(self.evaluate_row(left, columns, rows, answers)?)
                     == PredicateOutcome::Holds
-                    && compare::verdict(self.evaluate_row(right, columns, rows, answers)?)
+                    && PredicateOutcome::from(self.evaluate_row(right, columns, rows, answers)?)
                         == PredicateOutcome::Holds,
             ),
             Scalar::Or(left, right) => ScalarCell::from(
-                compare::verdict(self.evaluate_row(left, columns, rows, answers)?)
+                PredicateOutcome::from(self.evaluate_row(left, columns, rows, answers)?)
                     == PredicateOutcome::Holds
-                    || compare::verdict(self.evaluate_row(right, columns, rows, answers)?)
+                    || PredicateOutcome::from(self.evaluate_row(right, columns, rows, answers)?)
                         == PredicateOutcome::Holds,
             ),
             Scalar::Not(value) => ScalarCell::from(
-                compare::verdict(self.evaluate_row(value, columns, rows, answers)?)
+                PredicateOutcome::from(self.evaluate_row(value, columns, rows, answers)?)
                     == PredicateOutcome::Fails,
             ),
             Scalar::Compare(op, left, right) => {
@@ -164,7 +166,8 @@ impl<
                         let left = self.evaluate_row(left_arg, columns, rows, answers)?;
                         let right = self.evaluate_row(right_arg, columns, rows, answers)?;
                         let mode = PredicateMode::from(item);
-                        if mode == PredicateMode::TextOnly && compare::spelling_id(right).is_none()
+                        if mode == PredicateMode::TextOnly
+                            && Option::<TextId>::from(right).is_none()
                         {
                             return Ok(ScalarCell::from(false));
                         }
@@ -201,7 +204,7 @@ impl<
             let compiled = self
                 .binder
                 .bind_expression(function, self.symbol(slot.key.symbol))?;
-            crate::compare::service::store_dynamic_pattern(answers, slot.key, slot.scope, compiled);
+            store_dynamic_pattern(answers, slot.key, slot.scope, compiled);
         }
         // Even on eviction the chosen map must retain the just-resolved key.
         self.eval_cached_dynamic_pattern(answers, slot.key, slot.scope, left)
@@ -218,17 +221,19 @@ impl<
             Scalar::Column(_, _, kind) => ScalarCell(*kind, file),
             Scalar::Value(kind, w) => ScalarCell(*kind, *w),
             Scalar::And(left, right) => ScalarCell::from(
-                (compare::verdict(self.evaluate_file(left, file)?) == PredicateOutcome::Holds)
-                    && (compare::verdict(self.evaluate_file(right, file)?)
+                (PredicateOutcome::from(self.evaluate_file(left, file)?)
+                    == PredicateOutcome::Holds)
+                    && (PredicateOutcome::from(self.evaluate_file(right, file)?)
                         == PredicateOutcome::Holds),
             ),
             Scalar::Or(left, right) => ScalarCell::from(
-                (compare::verdict(self.evaluate_file(left, file)?) == PredicateOutcome::Holds)
-                    || (compare::verdict(self.evaluate_file(right, file)?)
+                (PredicateOutcome::from(self.evaluate_file(left, file)?)
+                    == PredicateOutcome::Holds)
+                    || (PredicateOutcome::from(self.evaluate_file(right, file)?)
                         == PredicateOutcome::Holds),
             ),
             Scalar::Not(value) => ScalarCell::from(
-                compare::verdict(self.evaluate_file(value, file)?) == PredicateOutcome::Fails,
+                PredicateOutcome::from(self.evaluate_file(value, file)?) == PredicateOutcome::Fails,
             ),
             Scalar::Compare(op, left, right) => {
                 let left_value = self.evaluate_file(left, file)?;
@@ -279,7 +284,7 @@ impl<
                             return Err(OperatorFault::WrongBinding);
                         };
                         if PredicateMode::from(item) == PredicateMode::TextOnly
-                            && compare::spelling_id(right).is_none()
+                            && Option::<TextId>::from(right).is_none()
                         {
                             return Ok(ScalarCell::from(false));
                         }
@@ -336,7 +341,9 @@ impl<
             term if row_column(term, file_domain).is_none() => {
                 let value = self.evaluate_file(term, file);
                 match value {
-                    Ok(value) if compare::verdict(value) == PredicateOutcome::Fails => Some(term),
+                    Ok(value) if PredicateOutcome::from(value) == PredicateOutcome::Fails => {
+                        Some(term)
+                    }
                     _ => None,
                 }
             }
@@ -407,7 +414,7 @@ impl<
             return ScalarCell::from(membership == Membership::Outside);
         }
         let hit = if subject.0 == set_kind {
-            compare::symbol_set_contains(set, subject.1) == MembershipHit::Present
+            MembershipHit::from((set, subject.1)) == MembershipHit::Present
         } else {
             set.words.iter().any(|&word| {
                 self.order_cells(subject, ScalarCell(set_kind, word.0.into()))
@@ -427,9 +434,9 @@ impl<
         answers: Option<&mut AnswerBank>,
     ) -> ScalarCell {
         if let (AnswerScope::Worker(slot), Some(bank)) = (scope, answers) {
-            if let Some(id) = compare::spelling_id(value) {
+            if let Some(id) = Option::<TextId>::from(value) {
                 let dictionary = self.words.symbols();
-                compare::sync_base(bank, dictionary);
+                crate::compare::service::sync_base(bank, dictionary);
                 let raw_id = u32::from(id);
                 let base_count = bank.base_count.0;
                 let Some(pages) = bank.matchers.get_mut(slot.0) else {
@@ -492,8 +499,8 @@ impl<
         right: ScalarCell,
         answers: &mut AnswerBank,
     ) -> Option<DynamicPatternSlot> {
-        let symbol = compare::spelling_id(right)?;
-        compare::sync_base(answers, self.words.symbols());
+        let symbol = Option::<TextId>::from(right)?;
+        crate::compare::service::sync_base(answers, self.words.symbols());
         let scope = if u32::from(symbol) < answers.base_count.0 {
             DynamicPatternScope::Base
         } else {
@@ -549,9 +556,10 @@ impl<
     }
     fn spelling(&self, value: ScalarCell) -> WordSpelling<'_> {
         WordSpelling(match value.0 {
-            CellKind::Symbol => compare::spelling_id(value).map_or(Cow::Borrowed(&[][..]), |id| {
-                Cow::Borrowed(TextBytes::from(&self.words.symbols()[id]).into())
-            }),
+            CellKind::Symbol => Option::<TextId>::from(value)
+                .map_or(Cow::Borrowed(&[][..]), |id| {
+                    Cow::Borrowed(TextBytes::from(&self.words.symbols()[id]).into())
+                }),
             CellKind::Number => {
                 Cow::Owned(u64::from(value.1).cast_signed().to_string().into_bytes())
             }
@@ -578,9 +586,9 @@ impl<
                 }
                 let dictionary = self.words.symbols();
                 let left_text: &[u8] =
-                    TextBytes::from(&dictionary[compare::spelling_id(left)?]).into();
+                    TextBytes::from(&dictionary[Option::<TextId>::from(left)?]).into();
                 let right_text: &[u8] =
-                    TextBytes::from(&dictionary[compare::spelling_id(right)?]).into();
+                    TextBytes::from(&dictionary[Option::<TextId>::from(right)?]).into();
                 left_text.cmp(right_text)
             }
             (CellKind::Symbol, CellKind::File | CellKind::Number | CellKind::Flag)
@@ -756,7 +764,7 @@ impl<
             || {
                 let value = ScalarCell(kind, word);
                 if matches!(test.as_ref(), BoundPredicate::Finite(_))
-                    && compare::spelling_id(value).is_none()
+                    && Option::<TextId>::from(value).is_none()
                 {
                     return PredicateOutcome::Fails;
                 }
@@ -764,5 +772,69 @@ impl<
                     .evaluate_bound(test, self.spelling(value).0.as_ref().into())
             },
         )
+    }
+}
+
+/// Read a single cell from the opened source column cursors.
+fn read_row_cell<C>(
+    columns: &[Vec<C>],
+    rows: &[RowNumber],
+    source: SourceOrdinal,
+    column: ColumnNumber,
+) -> Result<CellWord, OperatorFault>
+where
+    C: ColumnRead,
+{
+    let index =
+        usize::try_from(u32::from(column)).map_err(|_overflow| OperatorFault::MissingInput)?;
+    let Some(cursor) = columns
+        .get(usize::from(source))
+        .and_then(|table| table.get(index))
+    else {
+        return Err(OperatorFault::MissingInput);
+    };
+    let Some(&row) = rows.get(usize::from(source)) else {
+        return Err(OperatorFault::MissingInput);
+    };
+    Ok(cursor.at(row))
+}
+
+/// Store a freshly compiled dynamic pattern into `answers` under its bounded base/local map.
+fn store_dynamic_pattern(
+    answers: &mut AnswerBank,
+    key: DynamicPatternKey,
+    scope: DynamicPatternScope,
+    compiled: BoundComparison,
+) {
+    #[cfg(test)]
+    {
+        answers.dynamic_compilations.0 += 1;
+    }
+    match scope {
+        DynamicPatternScope::Base => {
+            if answers.dynamic_base.len() >= DYNAMIC_PATTERN_CACHE_CAP {
+                answers.dynamic_base.clear();
+                answers.dirty_dynamic_base.clear();
+            }
+            let _prev = answers.dynamic_base.insert(
+                key,
+                CachedDynamicPattern {
+                    compiled,
+                    last_file: None,
+                },
+            );
+        }
+        DynamicPatternScope::Local => {
+            if answers.dynamic_local.len() >= DYNAMIC_PATTERN_CACHE_CAP {
+                answers.dynamic_local.clear();
+            }
+            let _prev = answers.dynamic_local.insert(
+                key,
+                CachedDynamicPattern {
+                    compiled,
+                    last_file: None,
+                },
+            );
+        }
     }
 }

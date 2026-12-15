@@ -4,7 +4,6 @@ use super::schema::{BoundColumns, BoundSelect, SelectBindStep, SelectBinder};
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::schema::ScalarCell;
-use crate::compare::service::verdict;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, Membership, PlanConstant,
     PlanExpression, PredicateOutcome, RowComparison, Scalar, SourceAlias,
@@ -222,7 +221,7 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
     let mut res = worker.evaluation(&mut res);
     let null_cell = ScalarCell(CellKind::Symbol, u64::MAX.into());
     assert_eq!(
-        verdict(res.evaluate_member_set(
+        PredicateOutcome::from(res.evaluate_member_set(
             null_cell,
             CellKind::Symbol,
             set,
@@ -231,7 +230,12 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
         PredicateOutcome::Fails
     );
     assert_eq!(
-        verdict(res.evaluate_member_set(null_cell, CellKind::Symbol, set, Membership::Outside,)),
+        PredicateOutcome::from(res.evaluate_member_set(
+            null_cell,
+            CellKind::Symbol,
+            set,
+            Membership::Outside,
+        )),
         PredicateOutcome::Holds
     );
 }

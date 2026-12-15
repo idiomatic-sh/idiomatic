@@ -1,9 +1,8 @@
 //! Compile flattened `Scalar` predicates and projections into tight zero-recursion inner loops.
 use super::interface::FlatEvalServicePort;
 use super::schema::{FlatCheck, FlatCol, FlatProj, FlatVerdict};
+use crate::compare::schema::MembershipHit;
 use crate::compare::schema::ScalarCell;
-use crate::compare::service as compare;
-use crate::compare::service::MembershipHit;
 use crate::compare::types::{Comparator, Membership, PredicateOutcome, Scalar, WholeNumber};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
@@ -236,7 +235,7 @@ where
     for &pred in preds {
         match pred {
             Scalar::Value(kind, word) => {
-                if compare::verdict(ScalarCell(*kind, *word)) != PredicateOutcome::Holds {
+                if PredicateOutcome::from(ScalarCell(*kind, *word)) != PredicateOutcome::Holds {
                     out.push(FlatCheck::AlwaysFails);
                 }
             }
@@ -378,18 +377,15 @@ where
             }
             FlatCheck::InSet { src, col, set } => {
                 let w = read_flat(*col, row_at(rows, *src)?);
-                u64::from(w) != u64::MAX
-                    && compare::symbol_set_contains(set, w) == MembershipHit::Present
+                u64::from(w) != u64::MAX && MembershipHit::from((*set, w)) == MembershipHit::Present
             }
             FlatCheck::NotInSet { src, col, set } => {
                 let w = read_flat(*col, row_at(rows, *src)?);
-                u64::from(w) == u64::MAX
-                    || compare::symbol_set_contains(set, w) == MembershipHit::Absent
+                u64::from(w) == u64::MAX || MembershipHit::from((*set, w)) == MembershipHit::Absent
             }
             FlatCheck::NotEqSet { src, col, set } => {
                 let w = read_flat(*col, row_at(rows, *src)?);
-                u64::from(w) != u64::MAX
-                    && compare::symbol_set_contains(set, w) == MembershipHit::Absent
+                u64::from(w) != u64::MAX && MembershipHit::from((*set, w)) == MembershipHit::Absent
             }
             FlatCheck::SignedCC {
                 op,
@@ -431,7 +427,7 @@ where
             }
             FlatCheck::AlwaysFails => false,
             FlatCheck::Fallback(expr) => {
-                compare::verdict(eval(expr, rows)?) == PredicateOutcome::Holds
+                PredicateOutcome::from(eval(expr, rows)?) == PredicateOutcome::Holds
             }
         };
         if !holds {

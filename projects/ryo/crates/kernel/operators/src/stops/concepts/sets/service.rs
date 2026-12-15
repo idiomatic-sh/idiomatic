@@ -1,6 +1,6 @@
 //! Single-pass membership tests against sparse `SymbolSet` bitmaps and open-file tree vocabularies.
 use super::interface::SetsServicePort;
-use crate::compare::service::MembershipHit;
+use crate::compare::schema::MembershipHit;
 use crate::compare::types::{Comparator, Membership, Scalar, SymbolSet};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -19,7 +19,7 @@ use ryo_tree::tree_read::types::{FieldCode, Presence};
 /// Fast O(1)/O(log B) membership test against a sparse 64-bit `SymbolSet`, delegating to `compare`.
 #[must_use = "Inspect symbol membership before proving a predicate leaf empty."]
 pub(crate) fn symbol_set_contains(set: &SymbolSet, word: CellWord) -> Presence {
-    match crate::compare::service::symbol_set_contains(set, word) {
+    match MembershipHit::from((set, word)) {
         MembershipHit::Present => Presence::Present,
         MembershipHit::Absent => Presence::Absent,
     }

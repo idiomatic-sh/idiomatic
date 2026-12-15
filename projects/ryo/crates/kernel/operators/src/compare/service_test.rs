@@ -6,9 +6,10 @@ use super::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use super::concepts::glob_matching::interface::GlobMatchingServicePort as _;
 use super::concepts::glob_pattern::types::GlobText;
 use super::concepts::scalar_words::interface::ScalarWordsServicePort;
+use super::constants::DYNAMIC_PATTERN_CACHE_CAP;
+use super::schema::MembershipHit;
 use super::schema::ScalarCell;
 use super::service;
-use super::service::{DYNAMIC_PATTERN_CACHE_CAP, MembershipHit, symbol_set_contains, verdict};
 use super::types::{AnswerBank, BoundComparison, PredicateOutcome};
 use super::types::{BoundPredicate, MadeText};
 use crate::compare::concepts::binding::interface::BindingServicePort as _;
@@ -634,7 +635,7 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
                 &mut words,
             )
             .expect("glob matches");
-        assert_eq!(verdict(hit), Holds);
+        assert_eq!(PredicateOutcome::from(hit), Holds);
     }
     assert_eq!(bank.dynamic_compilations.0, 1_usize);
 
@@ -656,7 +657,7 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
                 &mut words,
             )
             .expect("local glob a");
-        assert_eq!(verdict(ok), Holds);
+        assert_eq!(PredicateOutcome::from(ok), Holds);
     }
     assert_eq!(bank.dynamic_compilations.0, 2_usize);
 
@@ -682,7 +683,7 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
             &mut words,
         )
         .expect("base glob refreshed file");
-    assert_eq!(verdict(miss_file), Fails);
+    assert_eq!(PredicateOutcome::from(miss_file), Fails);
     assert_eq!(bank.dynamic_compilations.0, 2_usize);
 
     let miss_local = compare
@@ -694,7 +695,7 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
             &mut words,
         )
         .expect("local glob b");
-    assert_eq!(verdict(miss_local), Fails);
+    assert_eq!(PredicateOutcome::from(miss_local), Fails);
     assert_eq!(bank.dynamic_compilations.0, 3_usize);
 }
 
@@ -731,7 +732,7 @@ fn dynamic_regex_cache_reuses_valid_and_does_not_cache_invalid() {
                 &mut words,
             )
             .expect("dynamic regex");
-        assert_eq!(verdict(matched_re), Holds);
+        assert_eq!(PredicateOutcome::from(matched_re), Holds);
     }
     assert_eq!(bank.dynamic_compilations.0, 1_usize);
 
@@ -795,7 +796,7 @@ fn remapped_regex_and_glob_do_not_share_dynamic_pattern_answers() {
             let cell = compare
                 .evaluate_dynamic_pattern(function, subject, pattern, &mut bank, &mut words)
                 .expect("both expressions bind");
-            assert_eq!(verdict(cell), expected);
+            assert_eq!(PredicateOutcome::from(cell), expected);
         }
     }
     assert_eq!(bank.dynamic_local.len(), 2);
@@ -856,7 +857,7 @@ fn sparse_membership_deduplicates_literals_and_excludes_missing_cells() {
         (&[1, u64::MAX][..], MembershipHit::Absent),
     ] {
         for &value in values {
-            assert_eq!(symbol_set_contains(&set, value.into()), expected);
+            assert_eq!(MembershipHit::from((&set, value.into())), expected);
         }
     }
 
@@ -888,7 +889,7 @@ fn a_full_local_pattern_cache_retains_the_new_key_without_rebinding() {
         let found = compare
             .evaluate_dynamic_pattern(Function::StartsWith, file, cell, &mut bank, &mut words)
             .expect("prefix");
-        assert_eq!(verdict(found), Fails);
+        assert_eq!(PredicateOutcome::from(found), Fails);
     }
     assert_eq!(bank.dynamic_local.len(), DYNAMIC_PATTERN_CACHE_CAP);
     let id = words
@@ -899,7 +900,7 @@ fn a_full_local_pattern_cache_retains_the_new_key_without_rebinding() {
         let found = compare
             .evaluate_dynamic_pattern(Function::StartsWith, file, cell, &mut bank, &mut words)
             .expect("prefix after eviction");
-        assert_eq!(verdict(found), Holds);
+        assert_eq!(PredicateOutcome::from(found), Holds);
         assert_eq!(bank.dynamic_local.len(), 1);
         assert_eq!(bank.dynamic_compilations.0, DYNAMIC_PATTERN_CACHE_CAP + 1);
     }

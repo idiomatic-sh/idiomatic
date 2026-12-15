@@ -14,3 +14,6 @@ pub(crate) const REGEX_START: RegexFragment = RegexFragment("(?s)^");
 pub(crate) const REGEX_STAR: RegexFragment = RegexFragment(".*");
 /// Begin an alternative group without allocating a capture.
 pub(crate) const REGEX_GROUP: RegexFragment = RegexFragment("(?:");
+
+/// Maximum number of dynamically compiled patterns cached per tier (`base` / `local`) in one worker.
+pub(super) const DYNAMIC_PATTERN_CACHE_CAP: usize = 4096;

@@ -1,12 +1,13 @@
 //! The worker’s retained literal glob runs only for new spellings across file dictionaries.
 #![cfg(test)]
-use crate::compare::types::ExpressionColumn;
+use crate::compare::schema::WorkerFork;
 use crate::compare::types::Function;
 use crate::compare::types::FunctionCall;
 use crate::compare::types::PlanConstant;
 use crate::compare::types::PlanExpression;
 use crate::compare::types::SourceAlias;
 use crate::compare::types::{AnswerScope, Scalar};
+use crate::compare::types::{BoundComparison, ExpressionColumn};
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::CountMark;
@@ -14,6 +15,7 @@ use crate::operands::types::ProbeMark;
 use crate::operands::types::RowCondition;
 use crate::operands::types::SelectSource;
 use crate::operands::types::SelectedColumns;
+use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::PlanInput;
@@ -323,6 +325,29 @@ fn a_second_worker_keeps_its_own_verdicts() {
     let mut second = worker(&["main", "other"], "{main}");
     assert_eq!(kept(&mut first), kept(&mut second));
     assert_eq!((measured(&first), measured(&second)), (2, 2));
+}
+
+#[test]
+fn worker_fork_preserves_the_glob_but_leaves_its_answer_slot_with_the_source() {
+    let mut work = worker(&["frog", "frog", "toad"], "*o*");
+    assert_eq!(kept(&mut work).len(), 3);
+    let scratch = &work.worker.frame().scratch;
+    let step = scratch.steps[0].as_ref().unwrap();
+    let BoundOperation::Select(source) = &step.as_ref().as_ref().data else {
+        panic!("expected a bound select")
+    };
+    let fork = Selection::from(WorkerFork(source));
+    assert!(Option::<&BoundComparison>::from(source).is_some());
+    assert!(Option::<&BoundComparison>::from(&fork).is_some());
+    assert!(matches!(
+        fork.condition,
+        Scalar::Test(_, _, AnswerScope::Shared)
+    ));
+    let Scalar::Test(_, _, AnswerScope::Worker(slot)) = source.condition else {
+        panic!("expected a worker-scoped matcher")
+    };
+    assert_eq!(scratch.answers.matchers.len(), 1);
+    assert_eq!(scratch.answers.matchers[slot.0].evaluations.0, 2);
 }
 
 #[test]

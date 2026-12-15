@@ -6,14 +6,13 @@ use super::collections::functions::interface::{
 use super::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use super::concepts::glob_pattern::types::TextGlobProgram;
 use super::types::FunctionItems;
-
-use super::schema::{DynamicPatternScope, ScalarCell};
+use crate::compare::schema::WorkerFork;
 
 use super::types::{
-    AliasName, AliasSpelling, AnswerBank, AnswerPages, AnswerScope, AnswerSlot, BaseSymbolCount,
-    BitMask, BlockIndex, BoundComparison, BoundFinite, BoundNumeric, BoundPredicate,
-    BoundSuccessor, CachedDynamicPattern, DynamicPatternKey, ExpressionTree, LiteralWord, MadeText,
-    NaturalKey, PageSlab, PlanExpression, Scalar, SharedExpression, SymbolSet, SymbolSetBlock,
+    AliasName, AliasSpelling, AnswerBank, AnswerScope, BaseSymbolCount, BitMask, BlockIndex,
+    BoundComparison, BoundFinite, BoundNumeric, BoundPredicate, BoundSuccessor, ExpressionTree,
+    LiteralWord, MadeText, NaturalKey, PageSlab, PlanExpression, Scalar, SharedExpression,
+    SymbolSet, SymbolSetBlock,
 };
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
@@ -30,13 +29,9 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::types::OperatorsPoint;
 use crate::scalar_match::interface::ScalarMatchServicePort;
-use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::{BodyMatch, TextBytes, TextCount, TextId};
-use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
-use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellKind, CellWord, RowNumber};
+use ryo_symbols::lookup::types::{BodyMatch, TextBytes, TextCount};
 
 use std::sync::Arc;
 
@@ -338,9 +333,6 @@ fn clear_slab(slab: &mut PageSlab) {
     }
 }
 
-/// Maximum number of dynamically compiled patterns cached per tier (`base` / `local`) in one worker.
-pub(super) const DYNAMIC_PATTERN_CACHE_CAP: usize = 4096;
-
 /// Truncate file-local IDs (`>= base_count`) and per-file path answers at file end.
 pub(crate) fn clear_local(bank: &mut AnswerBank) {
     for slot in bank.dirty_local.drain(..) {
@@ -386,73 +378,6 @@ pub(crate) fn sync_base(bank: &mut AnswerBank, dictionary: &Dictionary) {
     bank.base = Some(current.clone());
 }
 
-/// Allocate lock-free answer page slots for the regex/glob predicates in one worker’s private expression.
-pub(crate) fn retain(expr: &mut Scalar, bank: &mut AnswerBank) {
-    match expr {
-        Scalar::Test(test, subject, scope) => {
-            if matches!(
-                test.as_ref(),
-                BoundPredicate::Regex(_) | BoundPredicate::Globs(_)
-            ) {
-                let slot = AnswerSlot(bank.matchers.len());
-                bank.matchers.push(AnswerPages::default());
-                *scope = AnswerScope::Worker(slot);
-            }
-            retain(subject, bank);
-        }
-        Scalar::Compare(_, left, right) | Scalar::And(left, right) | Scalar::Or(left, right) => {
-            retain(left, bank);
-            retain(right, bank);
-        }
-        Scalar::Member(left, items, _) => {
-            retain(left, bank);
-            for item in items {
-                retain(item, bank);
-            }
-        }
-        Scalar::MemberSet(left, ..) | Scalar::Not(left) => retain(left, bank),
-        Scalar::Call(_, operands) | Scalar::RejectedPattern(_, _, operands) => {
-            for item in operands {
-                retain(item, bank);
-            }
-        }
-        Scalar::Column(..) | Scalar::Value(..) => {}
-    }
-}
-
-/// Read a single cell from the opened source column cursors.
-pub(crate) fn read_row_cell<C>(
-    columns: &[Vec<C>],
-    rows: &[RowNumber],
-    source: SourceOrdinal,
-    column: ColumnNumber,
-) -> Result<CellWord, OperatorFault>
-where
-    C: ColumnRead,
-{
-    let index =
-        usize::try_from(u32::from(column)).map_err(|_overflow| OperatorFault::MissingInput)?;
-    let Some(cursor) = columns
-        .get(usize::from(source))
-        .and_then(|table| table.get(index))
-    else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let Some(&row) = rows.get(usize::from(source)) else {
-        return Err(OperatorFault::MissingInput);
-    };
-    Ok(cursor.at(row))
-}
-
-/// Whether a queried word was found in a [`super::types::SymbolSet`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MembershipHit {
-    /// Word belongs to the set.
-    Present,
-    /// Word is absent from the set.
-    Absent,
-}
-
 /// Expressions and snapshots share a single construction path for the sparse set.
 /// Null is absent. Sort and deduplicate by raw word before indexing each block.
 impl FromIterator<LiteralWord> for SymbolSet {
@@ -486,142 +411,68 @@ impl FromIterator<LiteralWord> for SymbolSet {
         }
     }
 }
-/// Test whether `word` is present in a sparse `SymbolSet` bitmask.
-#[inline]
-pub(crate) fn symbol_set_contains(set: &SymbolSet, word: CellWord) -> MembershipHit {
-    let raw = u64::from(word);
-    let block = BlockIndex(raw / 64);
-    let bit = 1_u64 << (raw % 64);
-    let found = match set.blocks.as_ref() {
-        [] => false,
-        [only] => only.block == block && (only.bits.0 & bit) != 0,
-        blocks => blocks
-            .binary_search_by_key(&block, |entry| entry.block)
-            .is_ok_and(|idx| {
-                blocks
-                    .get(idx)
-                    .is_some_and(|entry| (entry.bits.0 & bit) != 0)
-            }),
-    };
-    if found {
-        MembershipHit::Present
-    } else {
-        MembershipHit::Absent
-    }
-}
-
-/// Store a freshly compiled dynamic pattern into `answers` under its bounded base/local map.
-pub(crate) fn store_dynamic_pattern(
-    answers: &mut AnswerBank,
-    key: DynamicPatternKey,
-    scope: DynamicPatternScope,
-    compiled: BoundComparison,
-) {
-    #[cfg(test)]
-    {
-        answers.dynamic_compilations.0 += 1;
-    }
-    match scope {
-        DynamicPatternScope::Base => {
-            if answers.dynamic_base.len() >= DYNAMIC_PATTERN_CACHE_CAP {
-                answers.dynamic_base.clear();
-                answers.dirty_dynamic_base.clear();
-            }
-            let _prev = answers.dynamic_base.insert(
-                key,
-                CachedDynamicPattern {
-                    compiled,
-                    last_file: None,
-                },
-            );
-        }
-        DynamicPatternScope::Local => {
-            if answers.dynamic_local.len() >= DYNAMIC_PATTERN_CACHE_CAP {
-                answers.dynamic_local.clear();
-            }
-            let _prev = answers.dynamic_local.insert(
-                key,
-                CachedDynamicPattern {
-                    compiled,
-                    last_file: None,
-                },
-            );
-        }
-    }
-}
-
 /// Regex engines share compiled instructions across clones and keep their mutable search caches per worker.
-pub(crate) fn matcher(term: &Scalar) -> Option<&BoundComparison> {
-    match term {
-        Scalar::Test(test, subject, _) => {
-            if matches!(
-                test.as_ref(),
-                BoundPredicate::Regex(_) | BoundPredicate::Globs(_)
-            ) {
-                Some(test)
-            } else {
-                matcher(subject)
+impl<'a> From<&'a Scalar> for Option<&'a BoundComparison> {
+    fn from(term: &'a Scalar) -> Self {
+        match term {
+            Scalar::Test(test, subject, _) => {
+                if matches!(
+                    test.as_ref(),
+                    BoundPredicate::Regex(_) | BoundPredicate::Globs(_)
+                ) {
+                    Some(test)
+                } else {
+                    Self::from(subject.as_ref())
+                }
             }
+            Scalar::Compare(_, left, right)
+            | Scalar::And(left, right)
+            | Scalar::Or(left, right) => {
+                Self::from(left.as_ref()).or_else(|| Self::from(right.as_ref()))
+            }
+            Scalar::Not(value) | Scalar::MemberSet(value, ..) => Self::from(value.as_ref()),
+            Scalar::Member(value, list, _) => {
+                Self::from(value.as_ref()).or_else(|| list.iter().find_map(Self::from))
+            }
+            Scalar::Call(_, list) | Scalar::RejectedPattern(_, _, list) => {
+                list.iter().find_map(Self::from)
+            }
+            Scalar::Column(..) | Scalar::Value(..) => None,
         }
-        Scalar::Compare(_, left, right) | Scalar::And(left, right) | Scalar::Or(left, right) => {
-            matcher(left).or_else(|| matcher(right))
-        }
-        Scalar::Not(value) | Scalar::MemberSet(value, ..) => matcher(value),
-        Scalar::Member(value, list, _) => matcher(value).or_else(|| list.iter().find_map(matcher)),
-        Scalar::Call(_, list) | Scalar::RejectedPattern(_, _, list) => {
-            list.iter().find_map(matcher)
-        }
-        Scalar::Column(..) | Scalar::Value(..) => None,
     }
 }
-
 /// Copy a prepared expression into a worker with private matcher caches.
-pub(crate) fn fork(term: &Scalar) -> Scalar {
-    let boxed = |inner: &Scalar| Box::new(fork(inner));
-    match term {
-        Scalar::Column(source, column, kind) => Scalar::Column(*source, *column, *kind),
-        Scalar::Value(kind, value) => Scalar::Value(*kind, *value),
-        Scalar::Test(test, subject, _) => Scalar::Test(
-            BoundComparison::from(test.as_ref().clone()),
-            boxed(subject),
-            AnswerScope::Shared,
-        ),
-        Scalar::Compare(op, left, right) => Scalar::Compare(*op, boxed(left), boxed(right)),
-        Scalar::And(left, right) => Scalar::And(boxed(left), boxed(right)),
-        Scalar::Or(left, right) => Scalar::Or(boxed(left), boxed(right)),
-        Scalar::Not(inner) => Scalar::Not(boxed(inner)),
-        Scalar::Member(inner, list, negated) => {
-            Scalar::Member(boxed(inner), list.iter().map(fork).collect(), *negated)
+impl From<WorkerFork<'_, Scalar>> for Scalar {
+    fn from(WorkerFork(term): WorkerFork<'_, Scalar>) -> Self {
+        let fork = |inner: &Scalar| Self::from(WorkerFork(inner));
+        let boxed = |inner: &Scalar| Box::new(fork(inner));
+        match term {
+            Scalar::Column(source, column, kind) => Scalar::Column(*source, *column, *kind),
+            Scalar::Value(kind, value) => Scalar::Value(*kind, *value),
+            Scalar::Test(test, subject, _) => Scalar::Test(
+                BoundComparison::from(test.as_ref().clone()),
+                boxed(subject),
+                AnswerScope::Shared,
+            ),
+            Scalar::Compare(op, left, right) => Scalar::Compare(*op, boxed(left), boxed(right)),
+            Scalar::And(left, right) => Scalar::And(boxed(left), boxed(right)),
+            Scalar::Or(left, right) => Scalar::Or(boxed(left), boxed(right)),
+            Scalar::Not(inner) => Scalar::Not(boxed(inner)),
+            Scalar::Member(inner, list, negated) => {
+                Scalar::Member(boxed(inner), list.iter().map(fork).collect(), *negated)
+            }
+            Scalar::MemberSet(inner, kind, set, negated) => {
+                Scalar::MemberSet(boxed(inner), *kind, set.clone(), *negated)
+            }
+            Scalar::RejectedPattern(pattern, reason, arguments) => Scalar::RejectedPattern(
+                pattern.clone(),
+                Arc::clone(reason),
+                arguments.iter().map(fork).collect(),
+            ),
+            Scalar::Call(name, list) => Scalar::Call(*name, list.iter().map(fork).collect()),
         }
-        Scalar::MemberSet(inner, kind, set, negated) => {
-            Scalar::MemberSet(boxed(inner), *kind, set.clone(), *negated)
-        }
-        Scalar::RejectedPattern(pattern, reason, arguments) => Scalar::RejectedPattern(
-            pattern.clone(),
-            Arc::clone(reason),
-            arguments.iter().map(fork).collect(),
-        ),
-        Scalar::Call(name, list) => Scalar::Call(*name, list.iter().map(fork).collect()),
     }
 }
-
-/// Only the true flag admits a row.
-pub(crate) fn verdict(value: ScalarCell) -> PredicateOutcome {
-    if value.0 == CellKind::Flag && u64::from(value.1) == 1 {
-        PredicateOutcome::Holds
-    } else {
-        PredicateOutcome::Fails
-    }
-}
-
-/// Only an addressable symbol has a dictionary spelling.
-pub(crate) fn spelling_id(value: ScalarCell) -> Option<TextId> {
-    let Ok(id) = u32::try_from(u64::from(value.1)) else {
-        return None;
-    };
-    (value.0 == CellKind::Symbol).then_some(id.into())
-}
-
 impl<C: CompareServicePort> ExpressionBindingServicePort for C {
     fn bind_expression(
         &self,

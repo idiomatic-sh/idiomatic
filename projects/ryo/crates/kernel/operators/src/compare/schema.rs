@@ -1,10 +1,11 @@
 //! Data contracts for prepared scalar cells and borrowed spellings.
-use super::types::DynamicPatternKey;
+use super::types::{BlockIndex, DynamicPatternKey, SymbolSet};
 use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
 use crate::compare::types::{LiteralText, PredicateOutcome};
 use crate::operator_catalog::errors::OperatorFault;
 use regex::bytes::Regex;
 use rustc_hash::FxHashMap;
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::{CellKind, CellWord};
 use std::borrow::{Borrow, Cow};
 
@@ -90,3 +91,61 @@ pub(crate) struct DynamicPatternSlot {
     /// Whether the compiled matcher is already present in `answers`.
     pub state: DynamicPatternState,
 }
+
+/// Whether a queried word was found in a [`super::types::SymbolSet`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MembershipHit {
+    /// Word belongs to the set.
+    Present,
+    /// Word is absent from the set.
+    Absent,
+}
+
+/// Test whether `word` is present in a sparse `SymbolSet` bitmask.
+impl From<(&SymbolSet, CellWord)> for MembershipHit {
+    #[inline]
+    fn from((set, word): (&SymbolSet, CellWord)) -> Self {
+        let raw = u64::from(word);
+        let block = BlockIndex(raw / 64);
+        let bit = 1_u64 << (raw % 64);
+        let found = match set.blocks.as_ref() {
+            [] => false,
+            [only] => only.block == block && (only.bits.0 & bit) != 0,
+            blocks => blocks
+                .binary_search_by_key(&block, |entry| entry.block)
+                .is_ok_and(|idx| {
+                    blocks
+                        .get(idx)
+                        .is_some_and(|entry| (entry.bits.0 & bit) != 0)
+                }),
+        };
+        if found {
+            MembershipHit::Present
+        } else {
+            MembershipHit::Absent
+        }
+    }
+}
+/// Only the true flag admits a row.
+impl From<ScalarCell> for PredicateOutcome {
+    fn from(value: ScalarCell) -> Self {
+        if value.0 == CellKind::Flag && u64::from(value.1) == 1 {
+            PredicateOutcome::Holds
+        } else {
+            PredicateOutcome::Fails
+        }
+    }
+}
+
+/// Only an addressable symbol has a dictionary spelling.
+impl From<ScalarCell> for Option<TextId> {
+    fn from(value: ScalarCell) -> Self {
+        let Ok(id) = u32::try_from(u64::from(value.1)) else {
+            return None;
+        };
+        (value.0 == CellKind::Symbol).then_some(id.into())
+    }
+}
+
+/// Copy a resolved expression or selection for a worker with its own answer slots.
+pub(crate) struct WorkerFork<'a, T>(pub &'a T);

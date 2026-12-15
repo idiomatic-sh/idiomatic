@@ -6,6 +6,7 @@ use super::schema::{
     ProbeMode, ProjectionKey, ScanPhase, ScoredCandidate, SeedJoin, SeedProjection, SourceMask,
     SourcePredicate,
 };
+use crate::compare::schema::WorkerFork;
 use crate::compare::types::{
     BoundComparison, Comparator, Function, LiteralWord, Membership, Scalar,
 };
@@ -1057,18 +1058,6 @@ impl<S: TableRead> CandidateInputsServicePort<S> for [S] {
 }
 
 impl<S: TableRead> CandidateCursorServicePort for CandidateCursorService<'_, S> {
-    #[cfg(test)]
-    fn pair_direction(&self) -> Option<PairDirection> {
-        match self {
-            CandidateCursorService::Pair { direction, .. }
-            | CandidateCursorService::MatchingPair { direction, .. }
-            | CandidateCursorService::LinearPair { direction, .. } => Some(*direction),
-            CandidateCursorService::Literal { .. }
-            | CandidateCursorService::LinearLiteral { .. }
-            | CandidateCursorService::OwnedLiteral { .. }
-            | CandidateCursorService::All { .. } => None,
-        }
-    }
     #[inline]
     fn next_candidate(
         &mut self,
@@ -1166,27 +1155,22 @@ impl<'a> From<SeedJoin<'a, '_>> for Option<SeedProjection<'a>> {
 
 impl<'a> From<&'a Selection> for Option<&'a BoundComparison> {
     fn from(selection: &'a Selection) -> Self {
-        crate::compare::service::matcher(&selection.condition).or_else(|| {
-            selection
-                .values
-                .iter()
-                .find_map(crate::compare::service::matcher)
-        })
+        Self::from(&selection.condition).or_else(|| selection.values.iter().find_map(Self::from))
     }
 }
 
 /// Fork the resolved expressions while dropping references to another worker's answer slots.
-impl From<&Selection> for Selection {
-    fn from(selection: &Selection) -> Self {
+impl From<WorkerFork<'_, Selection>> for Selection {
+    fn from(WorkerFork(selection): WorkerFork<'_, Selection>) -> Self {
         Selection {
             admission: selection.admission.clone(),
             candidates: selection.candidates.clone(),
             multiplicity: selection.multiplicity,
-            condition: crate::compare::service::fork(&selection.condition),
+            condition: Scalar::from(WorkerFork(&selection.condition)),
             values: selection
                 .values
                 .iter()
-                .map(crate::compare::service::fork)
+                .map(|value| Scalar::from(WorkerFork(value)))
                 .collect(),
         }
     }

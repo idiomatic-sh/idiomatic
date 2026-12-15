@@ -4,7 +4,8 @@ use super::schema::{
     ColumnPredicate, Conjuncts, ProjectionKey, ScoredCandidate, SeedJoin, SeedProjection,
     SourcePredicate,
 };
-use super::schema::{ColumnWordsMatch, Fallibility, PairDirection, SourceMask};
+use super::schema::{ColumnWordsMatch, Fallibility, SourceMask};
+use crate::compare::schema::WorkerFork;
 use crate::compare::types::BoundComparison;
 use crate::compare::types::{
     Comparator, ExpressionColumn, LiteralWord, Membership, PlanExpression, RowComparison, Scalar,
@@ -31,7 +32,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::KeyReach;
-use ryo_table::table::types::{CellKind, RowHit, ShapeColumn};
+use ryo_table::table::types::{CellKind, RowHit, RowNumber, ShapeColumn};
 use ryo_table::table_read::interface::TableReadServicePort;
 
 #[test]
@@ -130,7 +131,7 @@ fn check_recipe(selection: &Selection, args: &SelectArguments) {
         Scalar::Compare(Comparator::Equal, ..)
     ));
     assert!(Option::<&BoundComparison>::from(selection).is_none());
-    let copy = Selection::from(selection);
+    let copy = Selection::from(WorkerFork(selection));
     assert!(Option::<&BoundComparison>::from(&copy).is_none());
     let last = Option::<ProjectedColumn>::from(ProjectionKey(&copy, 2.into()))
         .expect("destination column");
@@ -152,17 +153,17 @@ where
             PairPhase::SingleFile,
         )
         .expect("open scan");
-    check_cursor(&mut scan);
+    assert_eq!(visited_rows(&mut scan), vec![vec![1.into(), 0.into()]]);
 }
 
-fn check_cursor(scan: &mut impl CandidateCursorServicePort) {
+fn visited_rows(scan: &mut impl CandidateCursorServicePort) -> Vec<Vec<RowNumber>> {
     let mut visited = Vec::new();
     let mut hit = RowHit::Miss;
     while let Some(rows) = scan.next_candidate(hit).expect("candidate scan") {
         visited.push(rows.to_vec());
         hit = RowHit::Hit;
     }
-    assert_eq!(visited, vec![vec![1.into(), 0.into()]]);
+    visited
 }
 
 fn check(service: &impl SelectExecutionServicePort) {
@@ -249,20 +250,19 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
         assert_eq!(point.outcomes[outcome], 1);
     }
 
-    // Smaller-side drive: rhs (1 row) < lhs (3 rows) drives Reversed for Unmarked,
-    // while Probed(1) stays Forward.
+    // Opposing key orders reveal which input drives the scan.
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("id").into(),
         kind: CellKind::Node,
     }]);
     let big = TestTable::from_rows(&shape, &[&[1], &[2], &[3]]);
-    let small = TestTable::from_rows(&shape, &[&[2]]);
+    let small = TestTable::from_rows(&shape, &[&[3], &[1]]);
     let inputs = [big.reader(), small.reader()];
     let pair = Candidates::Pair {
         left: 0.into(),
         right: 0.into(),
     };
-    let unmarked = inputs
+    let mut unmarked = inputs
         .open_candidates_with_reach(
             &pair,
             &ProbeMark::Unmarked,
@@ -270,8 +270,11 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
             PairPhase::SingleFile,
         )
         .expect("unmarked scan");
-    assert_eq!(unmarked.pair_direction(), Some(PairDirection::Reversed));
-    let probed = inputs
+    assert_eq!(
+        visited_rows(&mut unmarked),
+        vec![vec![2.into(), 0.into()], vec![0.into(), 1.into()]]
+    );
+    let mut probed = inputs
         .open_candidates_with_reach(
             &pair,
             &ProbeMark::Probed(1.into()),
@@ -279,7 +282,10 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
             PairPhase::SingleFile,
         )
         .expect("probed scan");
-    assert_eq!(probed.pair_direction(), Some(PairDirection::Forward));
+    assert_eq!(
+        visited_rows(&mut probed),
+        vec![vec![0.into(), 1.into()], vec![2.into(), 0.into()]]
+    );
 }
 
 fn check_terms(predicate: &Scalar) {

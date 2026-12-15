@@ -1,6 +1,9 @@
 //! Worker recipe caching and installation of completed results.
 use super::interface::WorkerRecipeServicePort;
 use super::interface::{EvaluateServicePort, FrameStorageServicePort};
+use crate::compare::types::{
+    AnswerBank, AnswerPages, AnswerScope, AnswerSlot, BoundPredicate, Scalar,
+};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::recipe::types::RecipeScope;
 use crate::kernels::types::PreparedStep;
@@ -128,9 +131,9 @@ impl<S: Tables> WorkerRecipeServicePort for S {
     ) -> Result<Arc<PreparedStep>, OperatorFault> {
         let ordinal = crate::prepare::concepts::demands::service::plan_index(id).0;
         if let BoundOperation::Select(selection) = &mut step.0.data {
-            crate::compare::service::retain(&mut selection.condition, &mut state.answers);
+            retain(&mut selection.condition, &mut state.answers);
             for value in &mut selection.values {
-                crate::compare::service::retain(value, &mut state.answers);
+                retain(value, &mut state.answers);
             }
         }
         if state.steps.len() <= ordinal {
@@ -313,5 +316,39 @@ impl<S: Tables> FrameStorageServicePort for S {
             }
             None | Some(NodeTable::Absent) => SlotReplacement::FirstWrite,
         }
+    }
+}
+
+/// Allocate lock-free answer page slots for the regex/glob predicates in one worker’s private expression.
+fn retain(expr: &mut Scalar, bank: &mut AnswerBank) {
+    match expr {
+        Scalar::Test(test, subject, scope) => {
+            if matches!(
+                test.as_ref(),
+                BoundPredicate::Regex(_) | BoundPredicate::Globs(_)
+            ) {
+                let slot = AnswerSlot(bank.matchers.len());
+                bank.matchers.push(AnswerPages::default());
+                *scope = AnswerScope::Worker(slot);
+            }
+            retain(subject, bank);
+        }
+        Scalar::Compare(_, left, right) | Scalar::And(left, right) | Scalar::Or(left, right) => {
+            retain(left, bank);
+            retain(right, bank);
+        }
+        Scalar::Member(left, items, _) => {
+            retain(left, bank);
+            for item in items {
+                retain(item, bank);
+            }
+        }
+        Scalar::MemberSet(left, ..) | Scalar::Not(left) => retain(left, bank),
+        Scalar::Call(_, operands) | Scalar::RejectedPattern(_, _, operands) => {
+            for item in operands {
+                retain(item, bank);
+            }
+        }
+        Scalar::Column(..) | Scalar::Value(..) => {}
     }
 }

@@ -4,6 +4,7 @@ use crate::compare::concepts::binding::schema::{BoundColumns, SelectBindStep, Se
 use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort as _;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
+use crate::compare::schema::WorkerFork;
 use crate::compare::schema::{GlobPatternList, PatternBytes};
 use crate::compare::types::{BoundComparison, BoundPredicate, Function, LiteralText, Scalar};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
@@ -89,7 +90,9 @@ fn fork_worker_binding(
         .filter(|step| step.as_ref().as_ref().scope == RecipeScope::Worker)
         .map(|step| &step.as_ref().as_ref().data);
     Ok(match existing {
-        Some(BoundOperation::Select(selection)) => Some(BoundOperation::Select(selection.into())),
+        Some(BoundOperation::Select(selection)) => {
+            Some(BoundOperation::Select(WorkerFork(selection).into()))
+        }
         Some(BoundOperation::Pattern(pattern)) => Some(BoundOperation::Pattern(pattern.clone())),
         None
         | Some(
