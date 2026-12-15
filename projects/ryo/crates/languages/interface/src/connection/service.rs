@@ -31,7 +31,11 @@ pub struct ConnectionService;
 impl<W: Fillers + ?Sized> SyntaxRenderer<W> for NoSyntaxRenderer {
     const SUPPORT: RenderSupport = RenderSupport::Unsupported;
 
+    fn renderer(_worker: &W) -> &Self {
+        &Self
+    }
     fn render(
+        &self,
         _file: &mut W::File<'_>,
         _request: RenderRequest<'_>,
         _words: &mut Dictionary,
@@ -207,7 +211,7 @@ macro_rules! file_source_answers {
                 let expected = request.relations.len();
                 let raw_replies = match W::named() {
                     NamedFills::Unsupported => vec![Err(WalkError::Unsupported); expected],
-                    NamedFills::Provider(fill) => fill(self.file, request, out),
+                    NamedFills::Provider(fill) => fill(self.worker,self.file, request, out),
                 };
                 let replies = if raw_replies.len() == expected {
                     raw_replies
@@ -239,7 +243,7 @@ macro_rules! file_source_answers {
                 words: &mut Dictionary,
             ) -> Result<RenderOutcome, WalkError> {
                 match W::Renderer::SUPPORT {
-                    RenderSupport::Supported => W::Renderer::render(self.file, request, words),
+                    RenderSupport::Supported => W::Renderer::renderer(self.worker).render(self.file, request, words),
                     RenderSupport::Unsupported => Ok(RenderOutcome::Unsupported(
                         RenderReason::from(UNRENDERED_LANGUAGE_REASON),
                     )),

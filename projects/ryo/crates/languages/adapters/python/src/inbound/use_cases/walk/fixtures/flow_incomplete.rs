@@ -37,8 +37,6 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
         view.model.flow.state = FlowState::Incomplete;
         let target = view.model.target;
         let mut file = crate::inbound::use_cases::walk::use_case::DirectFile {
-            indentation: &walk.ports.direct.indentation,
-            renderer: &walk.ports.renderer,
             indexed: PythonFile {
                 builder: &walk.ports.builder,
                 types: &walk.ports.types,

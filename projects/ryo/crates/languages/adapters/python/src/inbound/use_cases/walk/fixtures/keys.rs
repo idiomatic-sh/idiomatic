@@ -198,7 +198,7 @@ fn class_fill<U, Voc>(
         U,
         Voc,
     >,
-    file: &mut DirectFile<'_, QuietKit, U, Voc>,
+    file: &mut DirectFile<'_, QuietKit>,
     relation: Relation,
     demand: &Demand,
     words: &mut Dictionary,
@@ -228,8 +228,6 @@ fn check_class_refusal(relation: Relation, reason: &str) {
             visits = visits.saturating_add(1);
             let target = view.model.target;
             let mut file = DirectFile {
-                indentation: &walk.ports.direct.indentation,
-                renderer: &walk.ports.renderer,
                 indexed: PythonFile {
                     builder: &walk.ports.builder,
                     types: &walk.ports.types,

@@ -89,8 +89,8 @@ pub(crate) fn named_shape(relation: &FileRelation) -> Shape {
 /// Primary local fixture language walk supporting `Function`, keyed `TokenLink`, `SyntaxError`, and `fixture_tag`.
 #[derive(Clone)]
 pub(crate) struct FixtureWalk<D> {
-    /// Dictionary operations chosen at worker construction.
-    dictionaries: D,
+    /// Function reader bound to the selected dictionary implementation.
+    functions: FixtureFunction<PointLog, D>,
     /// Diagnostic writer recording on this worker.
     diagnostics: std::sync::Arc<DiagnosticRowsService<PointLog, D>>,
     /// Selected recorder shared with the worker.
@@ -112,7 +112,10 @@ impl<D: Dictionaries> FixtureWalk<D> {
                 kit.clone(),
                 dictionaries.clone(),
             )),
-            dictionaries,
+            functions: FixtureFunction {
+                dictionaries,
+                instruments: kit.clone(),
+            },
             kit,
             force_error: None,
         }
@@ -127,9 +130,7 @@ impl<D: Dictionaries> FixtureWalk<D> {
 }
 
 /// Per-file state lent to `FixtureWalk`'s fillers.
-pub(crate) struct FixtureFile<'f, D> {
-    /// Spelling operations shared with the walk.
-    dictionaries: D,
+pub(crate) struct FixtureFile<'f> {
     /// Finished syntax tree lent for this file.
     tree: &'f FileTree<PointLog>,
     /// Raw source bytes of this file.
@@ -159,7 +160,7 @@ fn fixture_fixed_names() -> FixedNames {
 
 /// Writes adjacent token-link rows matching `keep`.
 fn emit_token_links(
-    file: &FixtureFile<'_, impl Dictionaries>,
+    file: &FixtureFile<'_>,
     rows: &mut impl Rows<TokenLinkRow>,
     keep: impl Fn(Position, Position) -> bool,
 ) {
@@ -182,19 +183,20 @@ fn emit_token_links(
 }
 
 /// Whole-relation filler for `Function`.
-struct FixtureFunction<'a, I, D> {
-    /// Bind the file type to this service.
-    words: std::marker::PhantomData<D>,
-    instruments: &'a I,
+#[derive(Clone)]
+struct FixtureFunction<I, D> {
+    /// Word operations selected for this worker.
+    dictionaries: D,
+    instruments: I,
 }
 ryo_language::fills! {
-    FixtureFunction<'_, I,D:Dictionaries> => Function, file<'f>(<FixtureWalk<D> as Fillers>::File<'f>) |file, words, rows| {
+    FixtureFunction<I,D:Dictionaries> => Function, file<'f>(FixtureFile<'f>) |file, words, rows,_kit,owner| {
         let raw = <&[u8]>::from(file.source);
         for at in token_positions(file.tree) {
             let span = file.tree.span_of(at);
             let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
             let end = usize::try_from(u32::from(span.end)).unwrap_or(0_usize);
-            let sym = Symbol::from(u32::from(file.dictionaries.intern(words,TextBytes::from(raw.get(start..end).unwrap_or(&[])))));
+            let sym = Symbol::from(u32::from(owner.dictionaries.intern(words,TextBytes::from(raw.get(start..end).unwrap_or(&[])))));
             rows.write(FunctionRow { id: CellsService.node_id(file.file, at), name: sym, file: file.file, span });
         }
         if file.mark_partial {
@@ -204,13 +206,11 @@ ryo_language::fills! {
 }
 
 /// Keyed filler for `TokenLink` keyed by `Source` and `Target`.
-struct FixtureTokenLink<'a, I, D> {
-    /// Bind the file type to this service.
-    words: std::marker::PhantomData<D>,
+struct FixtureTokenLink<'a, I> {
     instruments: &'a I,
 }
 ryo_language::fills! {
-    FixtureTokenLink<'_, I,D:Dictionaries> => TokenLink, file<'f>(<FixtureWalk<D> as Fillers>::File<'f>) |file, _words, rows| {
+    FixtureTokenLink<'_, I> => TokenLink, file<'f>(FixtureFile<'f>) |file, _words, rows| {
         emit_token_links(file, rows, |_, _| true);
     }
     key(Column::TokenLink(TokenLinkColumn::Source)) |file, _words, key, rows| {
@@ -247,16 +247,16 @@ impl<D: Dictionaries> Fillers for FixtureWalk<D> {
     fn instruments(&self) -> &Self::Instruments {
         &self.kit
     }
-    type File<'f> = FixtureFile<'f, D>;
+    type File<'f> = FixtureFile<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(fixture_default_fillers);
 
     compact_methods! {
         fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ryo_language::FillDispatch::filled(&FixtureFunction::<_,D> { words:std::marker::PhantomData, instruments: &self.kit }, file, words, demand, rows)
+            ryo_language::FillDispatch::filled(&self.functions, file, words, demand, rows)
         }
         fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            ryo_language::KeyedFillDispatch::filled_keyed(&FixtureTokenLink::<_,D> { words:std::marker::PhantomData, instruments: &self.kit }, file, words, demand, rows)
+            ryo_language::KeyedFillDispatch::filled_keyed(&FixtureTokenLink { instruments: &self.kit }, file, words, demand, rows)
         }
         fn syntax_error(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<SyntaxErrorRow>) -> Fill {
             self.diagnostics.syntax_error_rows(file.tree, file.file, words, rows);
@@ -296,7 +296,7 @@ impl<D: Dictionaries> Fillers for FixtureWalk<D> {
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Provider(|file, request, out| {
+        ryo_language::NamedFills::Provider(|worker, file, request, out| {
             let (tokens, expected_name) = (token_positions(file.tree), fixture_tag().name);
             let mut replies = Vec::with_capacity(request.relations.len());
             for (index, schema) in request.relations.iter().enumerate() {
@@ -305,7 +305,8 @@ impl<D: Dictionaries> Fillers for FixtureWalk<D> {
                     continue;
                 };
                 let (mut col_nodes, mut col_labels) = (sink.take(), sink.take());
-                let label = file
+                let label = worker
+                    .functions
                     .dictionaries
                     .intern(request.words, TextBytes::from(&b"tag"[..]));
                 for &at in &tokens {
@@ -409,7 +410,6 @@ impl<D: Dictionaries, V: ParsedVisitServicePort<FixtureWalk<D>>> WalkUseCase
         tree.leave_node(end);
         let finished = ryo_tree::tree_write::service::finished(tree);
         let mut state = FixtureFile {
-            dictionaries: provider.dictionaries.clone(),
             tree: finished,
             source: request.source,
             file: request.file,

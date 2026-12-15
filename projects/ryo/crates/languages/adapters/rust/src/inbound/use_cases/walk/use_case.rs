@@ -765,7 +765,7 @@ where
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Provider(|file, request, out| {
+        ryo_language::NamedFills::Provider(|worker, file, request, out| {
             let mut sinks = out.iter_mut();
             request
                 .relations
@@ -776,7 +776,7 @@ where
                     };
                     if relation.name == MENTION.name && relation.columns == MENTION.columns {
                         file.ensure_elements();
-                        Ok(file
+                        Ok(worker
                             .ports
                             .mentions
                             .fill(&mut file.view, request.words, *sink))
