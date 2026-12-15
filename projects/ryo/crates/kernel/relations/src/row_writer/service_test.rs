@@ -1,15 +1,15 @@
 //! Delivery uses the selected recorder and retains file and row specificity.
 use super::interface::RowWriterServicePort;
-use super::types::{Missing, ReportScope, ReportText};
+use super::types::{Missing, PartialReport, ReportScope, ReportText};
 use crate::catalog::types::SyntaxTreeRow;
 use crate::cells::types::FileId;
-use crate::row_writer::interface::Rows;
+use crate::row_writer::interface::RowsServicePort;
 use instrumentation::recording::Recorder;
 
 #[derive(Default)]
 struct Reports(Vec<(ReportScope, String, Missing)>);
 
-impl Rows<SyntaxTreeRow> for Reports {
+impl RowsServicePort<SyntaxTreeRow> for Reports {
     fn write(&mut self, _: SyntaxTreeRow) {
         panic!("a partial report must never produce a row");
     }
@@ -32,26 +32,53 @@ impl Rows<SyntaxTreeRow> for Reports {
 #[test]
 fn delivery_preserves_the_affected_rows_and_location() {
     let kit = Recorder::default();
-    check(&super::factory::new(&kit));
+    check(&super::factory::new(kit.clone()));
     let snapshot = kit.snapshot().expect("partials delivered");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points["relations.row_writer.partial"].calls, 2);
 }
-fn check(writer: &impl RowWriterServicePort) {
+fn check(service: &impl RowWriterServicePort) {
+    assert_eq!(
+        service.deliver(
+            ReportScope::File(FileId::from(13)),
+            ReportText::UNLOCATED,
+            Missing::Kind("token".into())
+        ),
+        PartialReport::File(
+            FileId::from(13),
+            "unlocated".into(),
+            Missing::Kind("token".into())
+        )
+    );
+    assert_eq!(
+        service.deliver(ReportScope::Project, "partial".into(), Missing::Any),
+        PartialReport::Project("partial".into(), Missing::Any)
+    );
+}
+
+#[test]
+fn typed_writer_dispatches_to_the_bound_sink() {
+    let kit = Recorder::default();
+    bind(&super::factory::new(kit.clone()));
+    let snapshot = kit.snapshot().expect("writer finished");
+    assert_eq!(
+        snapshot.threads[&std::thread::current().id()].points["relations.row_writer.partial"].calls,
+        2
+    );
+}
+
+fn bind<W: RowWriterServicePort>(service: &W) {
     let mut sink = Reports::default();
     let scope = ReportScope::File(FileId::from(13));
-    writer.deliver(
-        &mut sink,
-        scope,
-        ReportText::UNLOCATED,
-        Missing::Kind("token".into()),
-    );
-    writer.deliver(
-        &mut sink,
-        ReportScope::Project,
-        "partial".into(),
-        Missing::Any,
-    );
+    {
+        let mut writer = W::Writer::<SyntaxTreeRow, _>::from((service, &mut sink));
+        writer.partial_at(
+            FileId::from(13),
+            ReportText::UNLOCATED,
+            Missing::Kind("token".into()),
+        );
+        writer.partial("partial".into(), Missing::Any);
+    }
     assert_eq!(
         sink.0,
         [

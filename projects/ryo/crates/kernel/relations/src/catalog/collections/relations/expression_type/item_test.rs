@@ -1,7 +1,5 @@
 //! Expression classifications preserve resolution and source identity.
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::ExpressionTypeRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
@@ -16,7 +14,7 @@ fn expression_type_row_retains_resolution_and_type() {
         CellWord::from(7_u64),
         CellWord::from(47_244_640_269_u64),
     ];
-    let actual = <Declaration as RelationDeclaration>::Item::words(ExpressionTypeRow {
+    let actual = crate::cases::encode::<Declaration>(ExpressionTypeRow {
         id: NodeId::from(3_u64),
         resolution: Symbol::from(17_u32),
         type_: Symbol::from(23_u32),

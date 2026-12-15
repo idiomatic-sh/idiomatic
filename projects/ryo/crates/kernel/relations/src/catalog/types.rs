@@ -54,12 +54,13 @@ pub enum ColumnLookup {
 ///
 /// ```
 /// use ryo_relations::{
-///     CatalogService,
-///     catalog::interface::Catalog,
+///     factory,
+///     catalog::interface::CatalogServicePort,
 ///     catalog::types::{FactForm, NodeExtent, Relation},
 /// };
 ///
-/// assert_eq!(CatalogService.fact_form(Relation::SyntaxChild), FactForm::NodeTable(NodeExtent::Own));
+/// let catalog = factory::new(instrumentation::Off);
+/// assert_eq!(catalog.fact_form(Relation::SyntaxChild), FactForm::NodeTable(NodeExtent::Own));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FactForm {
@@ -80,12 +81,13 @@ pub enum FactForm {
 ///
 /// ```
 /// use ryo_relations::{
-///     CatalogService,
-///     catalog::interface::Catalog,
+///     factory,
+///     catalog::interface::CatalogServicePort,
 ///     catalog::types::{FactForm, FilledKey, Relation, RelationSize},
 /// };
 ///
-/// assert_eq!(CatalogService.fact_form(Relation::LanguageTarget),
+/// let catalog = factory::new(instrumentation::Off);
+/// assert_eq!(catalog.fact_form(Relation::LanguageTarget),
 ///     FactForm::Filled { key: FilledKey::Whole, size: RelationSize::PerFile });
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,13 +106,14 @@ pub enum FilledKey {
 ///
 /// ```
 /// use ryo_relations::{
-///     CatalogService,
-///     catalog::interface::Catalog,
+///     factory,
+///     catalog::interface::CatalogServicePort,
 ///     catalog::types::{FactForm, NodeExtent, Relation},
 /// };
 ///
-/// assert_eq!(CatalogService.fact_form(Relation::SyntaxTree), FactForm::NodeTable(NodeExtent::Own));
-/// assert_eq!(CatalogService.fact_form(Relation::SemanticSyntax), FactForm::NodeTable(NodeExtent::Embedded));
+/// let catalog = factory::new(instrumentation::Off);
+/// assert_eq!(catalog.fact_form(Relation::SyntaxTree), FactForm::NodeTable(NodeExtent::Own));
+/// assert_eq!(catalog.fact_form(Relation::SemanticSyntax), FactForm::NodeTable(NodeExtent::Embedded));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum NodeExtent {
@@ -161,13 +164,14 @@ pub enum RelationLookup {
 ///
 /// ```
 /// use ryo_relations::{
-///     DescriptionService,
+///     factory, catalog::interface::CatalogServicePort,
 ///     catalog::types::{Relation, RelationNotes},
-///     description::interface::Description,
+///     description::interface::DescriptionServicePort,
 /// };
 ///
-/// assert_eq!(DescriptionService.needs_notes(Relation::SourceDependency), RelationNotes::Needed);
-/// assert_eq!(DescriptionService.needs_notes(Relation::Function), RelationNotes::Unneeded);
+/// let description = factory::new(instrumentation::Off).description();
+/// assert_eq!(description.needs_notes(Relation::SourceDependency), RelationNotes::Needed);
+/// assert_eq!(description.needs_notes(Relation::Function), RelationNotes::Unneeded);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RelationNotes {
@@ -192,13 +196,14 @@ pub enum RelationPromise {
 ///
 /// ```
 /// use ryo_relations::{
-///     CatalogService,
-///     catalog::interface::Catalog,
+///     factory,
+///     catalog::interface::CatalogServicePort,
 ///     catalog::types::{FactForm, Relation, RelationSize},
 /// };
 ///
-/// assert!(matches!(CatalogService.fact_form(Relation::LanguageTarget), FactForm::Filled { size: RelationSize::PerFile, .. }));
-/// assert!(matches!(CatalogService.fact_form(Relation::TokenLink), FactForm::Filled { size: RelationSize::PerElement, .. }));
+/// let catalog = factory::new(instrumentation::Off);
+/// assert!(matches!(catalog.fact_form(Relation::LanguageTarget), FactForm::Filled { size: RelationSize::PerFile, .. }));
+/// assert!(matches!(catalog.fact_form(Relation::TokenLink), FactForm::Filled { size: RelationSize::PerElement, .. }));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RelationSize {
@@ -216,13 +221,14 @@ pub enum RelationSize {
 ///
 /// ```
 /// use ryo_relations::{
-///     CatalogService,
-///     catalog::interface::Catalog,
+///     factory,
+///     catalog::interface::CatalogServicePort,
 ///     catalog::types::{Relation, RowScope},
 /// };
 ///
-/// assert_eq!(CatalogService.scope_of(Relation::Function), RowScope::File);
-/// assert_eq!(CatalogService.scope_of(Relation::PackageDependency), RowScope::Project);
+/// let catalog = factory::new(instrumentation::Off);
+/// assert_eq!(catalog.scope_of(Relation::Function), RowScope::File);
+/// assert_eq!(catalog.scope_of(Relation::PackageDependency), RowScope::Project);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RowScope {

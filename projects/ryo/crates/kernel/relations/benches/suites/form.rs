@@ -1,22 +1,20 @@
 //! Project the captured requests through the original catalog descriptors.
 use super::catalog;
 use divan::Bencher;
-use instrumentation::Instruments;
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::{Catalog as _, RelationsItem as _};
+use instrumentation::{Instruments, Off};
+use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::Expansions::{Excluded, Included};
 use ryo_relations::catalog::types::NodeExtent::{Embedded, Own};
 use ryo_relations::catalog::types::{Relation, RowScope, SourceDependency, SourceDependencyRow};
-use ryo_relations::cells::interface::CellsServicePort as _;
+use ryo_relations::cells::interface::CellsServicePort;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::form::interface::{
-    EncodedRows, FormServicePort as _, FormSessionsServicePort as _, TypedBatch,
-};
-use ryo_relations::row_writer::interface::{RowWriter, RowWriterServicePort as _, Rows};
-use ryo_relations::row_writer::types::{Missing, ReportScope, ReportText};
+use ryo_relations::form::interface::FormServicePort;
+use ryo_relations::form::types::{EncodedEntry, TypedEntry};
+use ryo_relations::row_writer::interface::RowWriterServicePort;
+use ryo_relations::row_writer::types::{Missing, PartialReport, ReportScope};
 use ryo_replay::{
-    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
-    ReplayCase, ReplayError,
+    Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
 };
 use ryo_table::table::types::{ByteSpan, CellWord};
 
@@ -29,14 +27,14 @@ pub(crate) struct Input {
     /// Preallocated storage for observed answers.
     answers: Vec<RowScope>,
 }
-impl<I: Instruments> ReplayCase<I> for FormReplay {
+impl<I: Instruments, W: CatalogServicePort + 'static> ReplayCase<I, W> for FormReplay {
     const OPERATION: OperationId = OperationId::new("relations.form");
-    type Prepared = Input;
+    type Prepared = (W, Input);
     type Expected = Vec<RowScope>;
     type Output<'a> = &'a [RowScope];
     fn prepare(
         capture: &Capture,
-        _kit: I,
+        worker: W,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let inputs = catalog::relations(capture)?;
         let expected: Vec<RowScope> = catalog::lines(capture, "descriptors.capture")?
@@ -51,7 +49,7 @@ impl<I: Instruments> ReplayCase<I> for FormReplay {
                 }
             })
             .collect::<Result<_, _>>()?;
-        catalog::check_length(capture, <Self as ReplayCase<I>>::OPERATION, inputs.len())?;
+        catalog::check_length(capture, <Self as ReplayCase<I, W>>::OPERATION, inputs.len())?;
         if expected.len() != inputs.len() {
             return Err(ReplayError::new(
                 "reference answer count differs from the input count",
@@ -59,13 +57,14 @@ impl<I: Instruments> ReplayCase<I> for FormReplay {
         }
         let answers = Vec::with_capacity(inputs.len());
         Ok(Preparation {
-            prepared: Input { inputs, answers },
+            prepared: (worker, Input { inputs, answers }),
             expected,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let (worker, state) = state;
         for &input in &state.inputs {
-            state.answers.push(CatalogService.scope_of(input));
+            state.answers.push(worker.scope_of(input));
         }
         &state.answers
     }
@@ -77,63 +76,69 @@ impl<I: Instruments> ReplayCase<I> for FormReplay {
     }
 }
 
-/// Price one `Catalog::scope_of` per logical input.
+/// Price one `CatalogServicePort::scope_of` per logical input.
 pub(crate) fn form_scope_of(bencher: Bencher<'_, '_>, size: u32) {
-    let inputs = CatalogService.all();
+    let worker = ryo_relations::factory::new(Off);
+    let inputs = worker.all();
     let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(CatalogService.scope_of(*input));
+            let _answer = std::hint::black_box(worker.scope_of(*input));
         }
     });
 }
-/// Price one `Catalog::key_columns` per logical input.
+/// Price one `CatalogServicePort::key_columns` per logical input.
 pub(crate) fn form_key_columns(bencher: Bencher<'_, '_>, size: u32) {
-    let inputs = CatalogService.all();
+    let worker = ryo_relations::factory::new(Off);
+    let inputs = worker.all();
     let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(CatalogService.key_columns(*input));
+            let _answer = std::hint::black_box(worker.key_columns(*input));
         }
     });
 }
-/// Price one `Catalog::fact_form` per logical input.
+/// Price one `CatalogServicePort::fact_form` per logical input.
 pub(crate) fn form_fact_form(bencher: Bencher<'_, '_>, size: u32) {
-    let inputs = CatalogService.all();
+    let worker = ryo_relations::factory::new(Off);
+    let inputs = worker.all();
     let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(CatalogService.fact_form(*input));
+            let _answer = std::hint::black_box(worker.fact_form(*input));
         }
     });
 }
-/// Price one `Catalog::tree_reading` per logical input.
+/// Price one `CatalogServicePort::tree_reading` per logical input.
 pub(crate) fn form_tree_reading(bencher: Bencher<'_, '_>, size: u32) {
-    let inputs = CatalogService.all();
+    let worker = ryo_relations::factory::new(Off);
+    let inputs = worker.all();
     let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(CatalogService.tree_reading(*input));
+            let _answer = std::hint::black_box(worker.tree_reading(*input));
         }
     });
 }
-/// Price one `Catalog::is_key` per logical input.
+/// Price one `CatalogServicePort::is_key` per logical input.
 pub(crate) fn form_is_key(bencher: Bencher<'_, '_>, size: u32) {
+    let worker = ryo_relations::factory::new(Off);
     let inputs = catalog::all_columns();
     let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(CatalogService.is_key(*input));
+            let _answer = std::hint::black_box(worker.is_key(*input));
         }
     });
 }
-/// Price one `Catalog::effective_extent` per logical input.
+/// Price one `CatalogServicePort::effective_extent` per logical input.
 pub(crate) fn form_effective_extent(bencher: Bencher<'_, '_>, size: u32) {
+    let worker = ryo_relations::factory::new(Off);
     let inputs = [
         (Own, Included),
         (Own, Excluded),
@@ -144,13 +149,14 @@ pub(crate) fn form_effective_extent(bencher: Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(CatalogService.effective_extent(input.0, input.1));
+            let _answer = std::hint::black_box(worker.effective_extent(input.0, input.1));
         }
     });
 }
-/// Price one `Catalog::covers_own_tree_for` per logical input.
+/// Price one `CatalogServicePort::covers_own_tree_for` per logical input.
 pub(crate) fn form_covers_own_tree_for(bencher: Bencher<'_, '_>, size: u32) {
-    let inputs = CatalogService
+    let worker = ryo_relations::factory::new(Off);
+    let inputs = worker
         .all()
         .iter()
         .flat_map(|&relation| [(relation, Included), (relation, Excluded)])
@@ -159,8 +165,7 @@ pub(crate) fn form_covers_own_tree_for(bencher: Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer =
-                std::hint::black_box(CatalogService.covers_own_tree_for(input.0, input.1));
+            let _answer = std::hint::black_box(worker.covers_own_tree_for(input.0, input.1));
         }
     });
 }
@@ -203,33 +208,31 @@ fn stored(relation: Relation, words: &[CellWord]) -> String {
 
 /// One independently selected row encoding.
 pub(crate) struct EncodeReplay;
-impl ReplayCase<RecordingKit> for EncodeReplay {
-    const OPERATION: OperationId = OperationId::new("relations.cells.encode-row");
-    type Prepared = (
-        ryo_relations::factory::Relations<ComponentKit>,
-        SourceDependencyRow,
-    );
+impl EncodeReplay {
+    /// The production point sampled for this operation.
+    pub(crate) const POINT: &'static str = "relations.cells.encode-row";
+}
+impl<W: CellsServicePort + 'static> ReplayCase<RecordingKit, W> for EncodeReplay {
+    const OPERATION: OperationId = OperationId::new(Self::POINT);
+    type Prepared = (W, SourceDependencyRow);
     type Expected = String;
     type Output<'a> = [CellWord; 4];
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        worker: W,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        catalog::check_length(capture, Self::OPERATION, 1)?;
+        catalog::check_length(capture, <Self as ReplayCase<RecordingKit, W>>::OPERATION, 1)?;
         let expected = catalog::lines(capture, "expected.capture")?
             .next()
             .ok_or_else(|| ReplayError::new("missing encoded row"))?
             .to_owned();
         Ok(Preparation {
-            prepared: (
-                ryo_relations::factory::new(kit.at_point("relations.cells.encode-row")),
-                dependency(capture)?,
-            ),
+            prepared: (worker, dependency(capture)?),
             expected,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        state.0.cells().encode_row::<SourceDependency>(state.1)
+        state.0.encode_row::<SourceDependency>(state.1)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -252,162 +255,27 @@ pub(crate) struct Batch {
     /// Original diagnostic.
     report: String,
 }
-impl TypedBatch for Batch {
-    fn drain(&mut self, out: &mut impl RowWriter) {
-        if let Some(row) = self.row.take() {
-            out.write(row);
-            Rows::<SourceDependencyRow>::partial_at(
-                out,
-                self.file,
-                self.report.as_str().into(),
-                Missing::Any,
-            );
-        }
-    }
-}
 
-/// One observation in emission order.
-pub(crate) enum Event {
-    /// Four stored words or a malformed width.
-    Row(Relation, [CellWord; 4]),
-    /// An unexpected width can never match the captured row.
-    WrongWidth,
-    /// The relation, scope and report that followed it.
-    Partial(Relation, ReportScope, String, Missing),
-}
-/// Preserve duplicates and emission order for comparison.
-pub(crate) struct Sink(Vec<Event>);
-impl EncodedRows for Sink {
-    fn words(&mut self, relation: Relation, words: &[CellWord]) {
-        self.0.push(match words.try_into() {
-            Ok(row) => Event::Row(relation, row),
-            Err(_) => Event::WrongWidth,
-        });
-    }
-    fn report(
-        &mut self,
-        relation: Relation,
-        scope: ReportScope,
-        report: ReportText<'_>,
-        missing: Missing,
-    ) {
-        self.0.push(Event::Partial(
-            relation,
-            scope,
-            <&str>::from(report).to_owned(),
-            missing,
-        ));
-    }
-}
+/// Keep the two expected events and one overflow slot on the stack.
+pub(crate) type Events<'a> = [Option<EncodedEntry<'a>>; 3];
 
-/// Drain the dependency batch through the same projection as live project reads.
-pub(crate) struct ProjectReplay;
-impl ReplayCase<RecordingKit> for ProjectReplay {
-    const OPERATION: OperationId = OperationId::new("relations.form.project");
-    type Prepared = (ryo_relations::factory::Relations<ComponentKit>, Batch, Sink);
-    type Expected = Vec<String>;
-    type Output<'a> = &'a [Event];
-    fn prepare(
-        capture: &Capture,
-        kit: RecordingKit,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (batch, expected) = project_input(capture, Self::OPERATION)?;
-        let kit = kit.at_point(<&str>::from(Self::OPERATION));
-        let projector = ryo_relations::factory::new(kit);
-        Ok(Preparation {
-            prepared: (projector, batch, Sink(Vec::with_capacity(2))),
-            expected,
-        })
-    }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        state.0.form().project_rows(&mut state.1, &mut state.2);
-        &state.2.0
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        let matched = match actual {
+/// Validate the exact sequence, including absence of any extra output.
+fn verify_events(expected: &[String], actual: Events<'_>, checks: &mut OracleChecks) {
+    let matched = match actual {
+        [
+            Some(EncodedEntry::SourceDependency(words)),
+            Some(EncodedEntry::Partial(source, PartialReport::File(file, report, missing))),
+            None,
+        ] => {
+            let text = <&str>::from(report);
             [
-                Event::Row(relation, words),
-                Event::Partial(source, ReportScope::File(file), report, missing),
-            ] => {
-                [
-                    stored(*relation, words),
-                    format!("{source:?} {} {report} {missing:?}", u32::from(*file)),
-                ] == expected.as_slice()
-            }
-            _ => false,
-        };
-        catalog::verdict(checks, "ordered-row-and-partial", matched);
-    }
-}
-
-/// A typed dependency sink for the direct partial-delivery entry.
-impl Rows<SourceDependencyRow> for Sink {
-    fn write(&mut self, row: SourceDependencyRow) {
-        self.words(Relation::SourceDependency, &SourceDependency::words(row));
-    }
-
-    fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-        self.report(
-            Relation::SourceDependency,
-            ReportScope::Project,
-            report,
-            missing,
-        );
-    }
-
-    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
-        self.report(
-            Relation::SourceDependency,
-            ReportScope::File(file),
-            report,
-            missing,
-        );
-    }
-}
-
-/// Measure file-scoped delivery independently of encoding and batch preparation.
-pub(crate) struct PartialReplay;
-impl ReplayCase<RecordingKit> for PartialReplay {
-    const OPERATION: OperationId = OperationId::new("relations.row_writer.partial");
-    type Prepared = (ryo_relations::factory::Relations<ComponentKit>, Batch, Sink);
-    type Expected = Vec<String>;
-    type Output<'a> = &'a [Event];
-    fn prepare(
-        capture: &Capture,
-        kit: RecordingKit,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (batch, expected) = project_input(capture, Self::OPERATION)?;
-        Ok(Preparation {
-            prepared: (
-                ryo_relations::factory::new(kit.at_point(<&str>::from(Self::OPERATION))),
-                batch,
-                Sink(Vec::with_capacity(2)),
-            ),
-            expected,
-        })
-    }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let (writer, batch, sink) = state;
-        if let Some(row) = batch.row.take() {
-            sink.write(row);
+                stored(Relation::SourceDependency, &words),
+                format!("{source:?} {} {text} {missing:?}", u32::from(file)),
+            ] == expected
         }
-        writer.row_writer().deliver(
-            sink,
-            ReportScope::File(batch.file),
-            batch.report.as_str().into(),
-            Missing::Any,
-        );
-        &sink.0
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        ProjectReplay::verify(expected, actual, checks);
-    }
+        _ => false,
+    };
+    catalog::verdict(checks, "ordered-row-and-partial", matched);
 }
 
 /// The batch and partial selectors share an exact row, scope and diagnostic reference.
@@ -444,5 +312,94 @@ impl Counterexample<FormReplay> for RowScope {
             Self::Project => Self::File,
         };
         Ok(())
+    }
+}
+
+/// Drain a dependency row and its partial through the injected projector.
+pub(crate) struct ProjectReplay;
+impl ProjectReplay {
+    /// The production point sampled for this operation.
+    pub(crate) const POINT: &'static str = "relations.form.project";
+}
+impl<W: FormServicePort + 'static> ReplayCase<RecordingKit, W> for ProjectReplay {
+    const OPERATION: OperationId = OperationId::new(Self::POINT);
+    type Prepared = (W, Batch);
+    type Expected = Vec<String>;
+    type Output<'a> = Events<'a>;
+    fn prepare(
+        capture: &Capture,
+        worker: W,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (batch, expected) =
+            project_input(capture, <Self as ReplayCase<RecordingKit, W>>::OPERATION)?;
+        Ok(Preparation {
+            prepared: (worker, batch),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let (worker, batch) = state;
+        let row = batch.row.take().map(TypedEntry::SourceDependency);
+        let partial = TypedEntry::Partial {
+            relation: Relation::SourceDependency,
+            scope: ReportScope::File(batch.file),
+            report: batch.report.as_str().into(),
+            missing: Missing::Any,
+        };
+        let mut events = worker.project_rows(row.into_iter().chain([partial]));
+        [events.next(), events.next(), events.next()]
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_events(expected, actual, checks);
+    }
+}
+
+/// Deliver a file-scoped partial independently of row projection.
+pub(crate) struct PartialReplay;
+impl PartialReplay {
+    /// The production point sampled for this operation.
+    pub(crate) const POINT: &'static str = "relations.row_writer.partial";
+}
+impl<W: RowWriterServicePort + 'static> ReplayCase<RecordingKit, W> for PartialReplay {
+    const OPERATION: OperationId = OperationId::new(Self::POINT);
+    type Prepared = (W, Batch);
+    type Expected = Vec<String>;
+    type Output<'a> = Events<'a>;
+    fn prepare(
+        capture: &Capture,
+        worker: W,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (batch, expected) =
+            project_input(capture, <Self as ReplayCase<RecordingKit, W>>::OPERATION)?;
+        Ok(Preparation {
+            prepared: (worker, batch),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let (worker, batch) = state;
+        let row = batch
+            .row
+            .take()
+            .map(|row| EncodedEntry::SourceDependency(row.into()));
+        let partial = worker.deliver(
+            ReportScope::File(batch.file),
+            batch.report.as_str().into(),
+            Missing::Any,
+        );
+        [
+            row,
+            Some(EncodedEntry::Partial(Relation::SourceDependency, partial)),
+            None,
+        ]
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_events(expected, actual, checks);
     }
 }

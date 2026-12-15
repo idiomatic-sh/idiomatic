@@ -1,10 +1,10 @@
 //! Compiled external consumers of typed rows, catalog metadata and file-scoped notifications.
 #![cfg(test)]
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::{Catalog as _, RelationsItem as _};
-use ryo_relations::catalog::types::{Relation, SyntaxChild, SyntaxChildRow};
+use instrumentation::Off;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::catalog::types::{Relation, SyntaxChildRow};
 use ryo_relations::cells::types::{FileId, Integer};
-use ryo_relations::row_writer::interface::{RowWriter, Rows};
+use ryo_relations::row_writer::interface::{RowWriter, RowsServicePort};
 use ryo_relations::row_writer::types::{Missing, ReportText, RowKind};
 use ryo_table::table::types::CellWord;
 
@@ -14,13 +14,13 @@ struct FileSink {
     partials: Vec<(FileId, String, Missing)>,
 }
 
-impl<Row> Rows<Row> for FileSink {
+impl<Row> RowsServicePort<Row> for FileSink {
     fn write(&mut self, _: Row) {
         self.total_rows += 1;
     }
 
     fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-        <Self as Rows<Row>>::partial_at(self, FileId::from(0), report, missing);
+        <Self as RowsServicePort<Row>>::partial_at(self, FileId::from(0), report, missing);
     }
 
     fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
@@ -30,8 +30,8 @@ impl<Row> Rows<Row> for FileSink {
 }
 
 fn submit(writer: &mut impl RowWriter, row: SyntaxChildRow, file: FileId, missing: Missing) {
-    Rows::<SyntaxChildRow>::write(writer, row);
-    Rows::<SyntaxChildRow>::partial_at(writer, file, ReportText::UNLOCATED, missing);
+    RowsServicePort::<SyntaxChildRow>::write(writer, row);
+    RowsServicePort::<SyntaxChildRow>::partial_at(writer, file, ReportText::UNLOCATED, missing);
 }
 
 #[test]
@@ -60,7 +60,7 @@ fn a_project_writer_accepts_a_typed_row_and_file_scoped_partial() {
 
 #[test]
 fn catalog_metadata_and_row_encoding_agree_in_external_column_order() {
-    let catalog = CatalogService;
+    let catalog = ryo_relations::factory::new(Off);
     let relation = Relation::SyntaxChild;
     let columns = catalog.columns(relation);
     let names: Vec<_> = columns
@@ -68,7 +68,7 @@ fn catalog_metadata_and_row_encoding_agree_in_external_column_order() {
         .map(|column| <&str>::from(catalog.column_name(*column)))
         .collect();
     assert_eq!(names, ["parent", "child", "ordinal", "field", "file"]);
-    let words = SyntaxChild::words(SyntaxChildRow {
+    let words = <[CellWord; 5]>::from(SyntaxChildRow {
         parent: 31_u64.into(),
         child: 41_u64.into(),
         ordinal: (-3_i64).into(),

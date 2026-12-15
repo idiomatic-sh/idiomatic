@@ -1,7 +1,5 @@
 //! Typed item contract for pattern edges.
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::PatternChildRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
@@ -16,7 +14,7 @@ fn pattern_child_preserves_typed_columns() {
         CellWord::from(4_u64),
         CellWord::from(5_u64),
     ];
-    let actual = <Declaration as RelationDeclaration>::Item::words(PatternChildRow {
+    let actual = crate::cases::encode::<Declaration>(PatternChildRow {
         parent: NodeId::from(1_u64),
         child: NodeId::from(2_u64),
         ordinal: Integer::from(3_i64),

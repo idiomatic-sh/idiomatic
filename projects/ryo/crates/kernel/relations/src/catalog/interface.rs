@@ -5,20 +5,33 @@ use crate::catalog::types::{
     NodeExtent, Relation, RelationLookup, RelationNotes, RowScope, TreeColumn, TreeCoverage,
     TreeReading,
 };
+use crate::cells::interface::CellsServicePort;
 use crate::description::interface::DescriptionServicePort;
 use crate::description::types::HostKind;
+use crate::form::interface::FormServicePort;
+use crate::row_writer::interface::RowWriterServicePort;
 use crate::terms::interface::TermsServicePort;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, CellWord, Count};
 
-/// What a query and a plan read of each relation: names, columns, kinds, form, scope and keys. Every call is total
-/// and answers from compile-time data on the unit service `CatalogService`; read once per relation per load or binding.
-pub trait Catalog {
+/// Read declared schemas and select the worker's vocabulary and description services.
+pub trait CatalogServicePort {
+    /// Select the typed row encoder with this worker's recorder.
+    fn cells(&self) -> impl CellsServicePort + Clone + Send + Sync + use<Self>;
+    /// Select the file-scoped and project-scoped report writer.
+    fn row_writer(&self) -> impl RowWriterServicePort + Clone + Send + Sync + use<Self>;
+    /// Select the streaming projection bound to both row services.
+    fn form(&self) -> impl FormServicePort + Clone + Send + Sync + use<Self>;
     /// Every relation of the catalog, in declaration order.
     fn all(&self) -> &'static [Relation];
     /// The relation's name as rule text writes it.
     fn name(&self, relation: Relation) -> NameRef<'static>;
     /// The relation `text` names, or `NotARelation` when no relation has that name.
     fn relation_named(&self, text: NameRef<'_>) -> RelationLookup;
+    /// Resolve a typed declaration without comparing its spelling.
+    fn typed_relation<R: RelationsItem>(&self) -> Relation
+    where
+        CatalogMembership: From<[R; 0]>;
     /// The relation a column belongs to.
     fn relation_of(&self, column: Column) -> Relation;
     /// The relation's number, its index in `all()`.
@@ -39,34 +52,37 @@ pub trait Catalog {
     ///
     /// ```
     /// use ryo_relations::{
-    ///     CatalogService,
-    ///     catalog::interface::Catalog,
+    ///     factory,
+    ///     catalog::interface::CatalogServicePort,
     ///     catalog::types::{FactForm, NodeExtent, Relation},
     /// };
     ///
-    /// assert_eq!(CatalogService.fact_form(Relation::SyntaxChild), FactForm::NodeTable(NodeExtent::Own));
+    /// let catalog = factory::new(instrumentation::Off);
+    /// assert_eq!(catalog.fact_form(Relation::SyntaxChild), FactForm::NodeTable(NodeExtent::Own));
     /// ```
     ///
     /// ```
     /// use ryo_relations::{
-    ///     CatalogService,
-    ///     catalog::interface::Catalog,
+    ///     factory,
+    ///     catalog::interface::CatalogServicePort,
     ///     catalog::types::{FactForm, NodeExtent, Relation},
     /// };
     ///
-    /// assert_eq!(CatalogService.fact_form(Relation::SyntaxTree), FactForm::NodeTable(NodeExtent::Own));
-    /// assert_eq!(CatalogService.fact_form(Relation::SemanticSyntax), FactForm::NodeTable(NodeExtent::Embedded));
+    /// let catalog = factory::new(instrumentation::Off);
+    /// assert_eq!(catalog.fact_form(Relation::SyntaxTree), FactForm::NodeTable(NodeExtent::Own));
+    /// assert_eq!(catalog.fact_form(Relation::SemanticSyntax), FactForm::NodeTable(NodeExtent::Embedded));
     /// ```
     ///
     /// ```
     /// use ryo_relations::{
-    ///     CatalogService,
-    ///     catalog::interface::Catalog,
+    ///     factory,
+    ///     catalog::interface::CatalogServicePort,
     ///     catalog::types::{FactForm, Relation, RelationSize},
     /// };
     ///
-    /// assert!(matches!(CatalogService.fact_form(Relation::LanguageTarget), FactForm::Filled { size: RelationSize::PerFile, .. }));
-    /// assert!(matches!(CatalogService.fact_form(Relation::TokenLink), FactForm::Filled { size: RelationSize::PerElement, .. }));
+    /// let catalog = factory::new(instrumentation::Off);
+    /// assert!(matches!(catalog.fact_form(Relation::LanguageTarget), FactForm::Filled { size: RelationSize::PerFile, .. }));
+    /// assert!(matches!(catalog.fact_form(Relation::TokenLink), FactForm::Filled { size: RelationSize::PerElement, .. }));
     /// ```
     fn fact_form(&self, relation: Relation) -> FactForm;
     /// Whether the relation's rows are per file or need the whole project.
@@ -75,13 +91,14 @@ pub trait Catalog {
     ///
     /// ```
     /// use ryo_relations::{
-    ///     CatalogService,
-    ///     catalog::interface::Catalog,
+    ///     factory,
+    ///     catalog::interface::CatalogServicePort,
     ///     catalog::types::{Relation, RowScope},
     /// };
     ///
-    /// assert_eq!(CatalogService.scope_of(Relation::Function), RowScope::File);
-    /// assert_eq!(CatalogService.scope_of(Relation::PackageDependency), RowScope::Project);
+    /// let catalog = factory::new(instrumentation::Off);
+    /// assert_eq!(catalog.scope_of(Relation::Function), RowScope::File);
+    /// assert_eq!(catalog.scope_of(Relation::PackageDependency), RowScope::Project);
     /// ```
     fn scope_of(&self, relation: Relation) -> RowScope;
     /// The columns a fill by key is promised on (the item's `KEYS`).
@@ -89,10 +106,11 @@ pub trait Catalog {
     /// # Examples
     ///
     /// ```
-    /// use ryo_relations::{CatalogService, catalog::interface::Catalog, catalog::types::Relation};
+    /// use ryo_relations::{factory, catalog::interface::CatalogServicePort, catalog::types::Relation};
     ///
-    /// let keys = CatalogService.key_columns(Relation::TokenLink);
-    /// let names = keys.iter().map(|&c| CatalogService.column_name(c)).collect::<Vec<_>>();
+    /// let catalog = factory::new(instrumentation::Off);
+    /// let keys = catalog.key_columns(Relation::TokenLink);
+    /// let names = keys.iter().map(|&c| catalog.column_name(c)).collect::<Vec<_>>();
     /// assert_eq!(names, ["source".into(), "target".into()]);
     /// ```
     fn key_columns(&self, relation: Relation) -> &'static [Column];
@@ -104,12 +122,13 @@ pub trait Catalog {
     ///
     /// ```
     /// use ryo_relations::{
-    ///     CatalogService,
-    ///     catalog::interface::Catalog,
+    ///     factory,
+    ///     catalog::interface::CatalogServicePort,
     ///     catalog::types::{Expansions, NodeExtent},
     /// };
     ///
-    /// assert_eq!(CatalogService.effective_extent(NodeExtent::Embedded, Expansions::Excluded), NodeExtent::Own);
+    /// let catalog = factory::new(instrumentation::Off);
+    /// assert_eq!(catalog.effective_extent(NodeExtent::Embedded, Expansions::Excluded), NodeExtent::Own);
     /// ```
     fn effective_extent(&self, extent: NodeExtent, expansions: Expansions) -> NodeExtent;
     /// Whether the relation's rows cover the file's own tree (effective extent `Own`).
@@ -118,22 +137,19 @@ pub trait Catalog {
     ///
     /// ```
     /// use ryo_relations::{
-    ///     CatalogService,
-    ///     catalog::interface::Catalog,
+    ///     factory,
+    ///     catalog::interface::CatalogServicePort,
     ///     catalog::types::{Expansions, Relation, TreeCoverage},
     /// };
     ///
-    /// assert_eq!(CatalogService.covers_own_tree_for(Relation::SemanticSyntax, Expansions::Included), TreeCoverage::NotOwnTree);
+    /// let catalog = factory::new(instrumentation::Off);
+    /// assert_eq!(catalog.covers_own_tree_for(Relation::SemanticSyntax, Expansions::Included), TreeCoverage::NotOwnTree);
     /// ```
     fn covers_own_tree_for(&self, relation: Relation, expansions: Expansions) -> TreeCoverage;
     /// Static native eligibility for the plan. The file binding selects the provider.
     fn tree_reading(&self, relation: Relation) -> TreeReading;
     /// The table cell kind a host-declared column of kind `k` is stored as.
     fn host_cell_kind(&self, kind: HostKind) -> CellKind;
-}
-
-/// Catalog services used when binding declared and hosted schemas.
-pub trait ResolveCatalog {
     /// Resolve a name to its relation, scope and tree reading.
     fn resolve(&self, name: NameRef<'_>) -> SourceLookup;
     /// Declared columns in schema order.
@@ -142,6 +158,10 @@ pub trait ResolveCatalog {
     fn field(&self, column: Column) -> CatalogField;
     /// Map the public representation of a hosted cell to its storage kind.
     fn host_kind(&self, kind: HostKind) -> CellKind;
+    /// Describe the schema of a resolved source.
+    fn description(&self) -> impl DescriptionServicePort + Send + Sync + use<Self>;
+    /// Project closed vocabulary blocks for typed columns.
+    fn terms(&self) -> impl TermsServicePort + Send + Sync + use<Self>;
 }
 
 /// One relation's declaration, sealed to this crate's items. Languages write rows through
@@ -151,9 +171,9 @@ where
     CatalogMembership: From<[Self; 0]>,
 {
     /// The relation's row struct, one pub field per column.
-    type Row;
+    type Row: Into<Self::Words>;
     /// The relation's column enum, one unit variant per column.
-    type Column: Copy;
+    type Column: Copy + Into<ColumnNumber> + Into<CellKind>;
     /// A row's cells as table words (`[CellWord; N]` on the stack).
     type Words: AsRef<[CellWord]>;
     /// The relation's class.
@@ -172,20 +192,8 @@ where
     const KEYS: &'static [Column];
     /// Which columns map to which tree node column, for node tables.
     const NODE_COLUMNS: &'static [TreeColumn<Self::Column>];
-    /// A row's cells as words; called once per row a language writes.
-    fn words(row: Self::Row) -> Self::Words;
-    /// The relation this item declares.
-    fn relation() -> Relation;
-    /// The cell kinds in row order.
-    fn kinds() -> &'static [CellKind];
-    /// The cell kind declared by this item for a typed column.
-    fn kind(&self, column: Self::Column) -> CellKind;
-}
-
-/// Select the readers used to bind declared schemas and closed vocabulary.
-pub trait CatalogServicePort: Catalog + ResolveCatalog {
-    /// Describe the schema of a resolved source.
-    fn description(&self) -> impl DescriptionServicePort + Send + Sync + use<Self>;
-    /// Project closed vocabulary blocks for typed columns.
-    fn terms(&self) -> impl TermsServicePort + Send + Sync + use<Self>;
+    /// Stable identity of this relation in the catalog.
+    const RELATION: Relation;
+    /// The cell kinds in column order.
+    const KINDS: &'static [CellKind];
 }

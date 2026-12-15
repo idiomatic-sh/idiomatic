@@ -1,17 +1,15 @@
 //! Form regression cases.
-use crate::CatalogService;
-use crate::catalog::interface::Catalog as _;
+use super::types::{EncodedEntry, TypedEntry};
+use crate::catalog::interface::CatalogServicePort as _;
 use crate::catalog::types::{
     Expansions, FactForm, FilesystemLineCountRow, NodeExtent, Relation, TreeCoverage,
 };
 use crate::cells;
 use crate::cells::types::FileId;
-use crate::form::interface::{
-    EncodedRows, FormServicePort, FormSessionsServicePort as _, TypedBatch,
-};
+use crate::form::interface::FormServicePort;
 use crate::row_writer;
-use crate::row_writer::interface::{RowWriter, RowWriterServicePort, Rows};
-use crate::row_writer::types::{Missing, ReportScope, ReportText};
+use crate::row_writer::interface::{RowWriterServicePort, RowsServicePort};
+use crate::row_writer::types::{Missing, PartialReport, ReportScope, ReportText};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::CellWord;
@@ -19,20 +17,21 @@ use std::cell::RefCell;
 
 #[test]
 fn embedded_coverage_depends_on_language_expansions() {
+    let catalog = crate::factory::new(Off);
     assert_eq!(
-        CatalogService.effective_extent(NodeExtent::Embedded, Expansions::Excluded),
+        catalog.effective_extent(NodeExtent::Embedded, Expansions::Excluded),
         NodeExtent::Own
     );
     assert_eq!(
-        CatalogService.covers_own_tree_for(Relation::SemanticSyntax, Expansions::Excluded),
+        catalog.covers_own_tree_for(Relation::SemanticSyntax, Expansions::Excluded),
         TreeCoverage::OwnTree
     );
     assert_eq!(
-        CatalogService.covers_own_tree_for(Relation::SemanticSyntax, Expansions::Included),
+        catalog.covers_own_tree_for(Relation::SemanticSyntax, Expansions::Included),
         TreeCoverage::NotOwnTree
     );
     assert_eq!(
-        CatalogService.covers_own_tree_for(Relation::Function, Expansions::Excluded),
+        catalog.covers_own_tree_for(Relation::Function, Expansions::Excluded),
         TreeCoverage::NotOwnTree
     );
 }
@@ -40,20 +39,18 @@ fn embedded_coverage_depends_on_language_expansions() {
 /// Each item's declared form determines its two effective coverage answers.
 #[test]
 fn own_tree_coverage_matches_every_declared_form_and_expansion() {
-    for &relation in CatalogService.all() {
+    let catalog = crate::factory::new(Off);
+    for &relation in catalog.all() {
         for expansions in [Expansions::Included, Expansions::Excluded] {
-            let expected = match CatalogService.fact_form(relation) {
+            let expected = match catalog.fact_form(relation) {
                 FactForm::NodeTable(extent)
-                    if CatalogService.effective_extent(extent, expansions) == NodeExtent::Own =>
+                    if catalog.effective_extent(extent, expansions) == NodeExtent::Own =>
                 {
                     TreeCoverage::OwnTree
                 }
                 FactForm::NodeTable(_) | FactForm::Filled { .. } => TreeCoverage::NotOwnTree,
             };
-            assert_eq!(
-                CatalogService.covers_own_tree_for(relation, expansions),
-                expected
-            );
+            assert_eq!(catalog.covers_own_tree_for(relation, expansions), expected);
         }
     }
 }
@@ -69,72 +66,61 @@ fn relation_row_checks_reject_reordering_extra_cells_and_short_rows() {
     }
 }
 
-struct Batch;
-impl TypedBatch for Batch {
-    fn drain(&mut self, out: &mut impl RowWriter) {
-        Rows::<FilesystemLineCountRow>::partial(
-            out,
-            "missing".into(),
-            Missing::Kind("generated".into()),
-        );
-        out.write(FilesystemLineCountRow {
+fn batch() -> [TypedEntry<'static>; 4] {
+    [
+        TypedEntry::Partial {
+            relation: Relation::FilesystemLineCount,
+            scope: ReportScope::Project,
+            report: "missing".into(),
+            missing: Missing::Kind("generated".into()),
+        },
+        TypedEntry::FilesystemLineCount(FilesystemLineCountRow {
             path: 4_u32.into(),
             lines: 19_i64.into(),
-        });
-        Rows::<FilesystemLineCountRow>::partial_at(
-            out,
-            FileId::from(4),
-            "short".into(),
-            Missing::Any,
-        );
-        out.write(FilesystemLineCountRow {
+        }),
+        TypedEntry::Partial {
+            relation: Relation::FilesystemLineCount,
+            scope: ReportScope::File(FileId::from(4)),
+            report: "short".into(),
+            missing: Missing::Any,
+        },
+        TypedEntry::FilesystemLineCount(FilesystemLineCountRow {
             path: 8_u32.into(),
             lines: 9_i64.into(),
-        });
-    }
+        }),
+    ]
 }
-#[derive(Default)]
-struct Sink(Vec<String>);
-impl EncodedRows for Sink {
-    fn words(&mut self, relation: Relation, words: &[CellWord]) {
-        assert_eq!(relation, Relation::FilesystemLineCount);
-        self.0.push(format!(
-            "{:?}",
-            words.iter().copied().map(u64::from).collect::<Vec<_>>()
-        ));
-    }
-    fn report(
-        &mut self,
-        relation: Relation,
-        scope: ReportScope,
-        report: ReportText<'_>,
-        missing: Missing,
-    ) {
-        assert_eq!(relation, Relation::FilesystemLineCount);
-        let file = match scope {
-            ReportScope::Project => {
-                assert_eq!(missing, Missing::Kind("generated".into()));
-                None
-            }
-            ReportScope::File(id) => {
-                assert_eq!(missing, Missing::Any);
-                Some(u32::from(id))
-            }
-        };
-        self.0.push(format!("{file:?} {}", <&str>::from(report)));
-    }
+
+fn expected() -> Vec<EncodedEntry<'static>> {
+    vec![
+        EncodedEntry::Partial(
+            Relation::FilesystemLineCount,
+            PartialReport::Project("missing".into(), Missing::Kind("generated".into())),
+        ),
+        EncodedEntry::FilesystemLineCount([4_u64, 19].map(CellWord::from)),
+        EncodedEntry::Partial(
+            Relation::FilesystemLineCount,
+            PartialReport::File(FileId::from(4), "short".into(), Missing::Any),
+        ),
+        EncodedEntry::FilesystemLineCount([8_u64, 9].map(CellWord::from)),
+    ]
+}
+
+fn check(service: &impl FormServicePort) {
+    assert_eq!(
+        service.project_rows(batch()).collect::<Vec<_>>(),
+        expected()
+    );
 }
 
 #[test]
 fn typed_batches_preserve_partial_scope_and_row_order() {
     let kit = Recorder::default();
-    let projector = super::factory::new(
+    check(&super::factory::new(
         cells::factory::new(kit.clone()),
-        row_writer::factory::new(&kit),
-        &kit,
-    );
-    check(&projector);
-
+        row_writer::factory::new(kit.clone()),
+        kit.clone(),
+    ));
     let snapshot = kit.snapshot().expect("batch completed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points["relations.row_writer.partial"].calls, 2);
@@ -143,20 +129,59 @@ fn typed_batches_preserve_partial_scope_and_row_order() {
     assert_eq!(points["relations.form.project"].calls, 1);
 }
 
-struct ObservedDelivery<'a>(&'a RefCell<Vec<ReportScope>>);
+#[test]
+fn stopping_a_drain_preserves_unread_input_and_closes_the_span() {
+    let kit = Recorder::default();
+    let form = crate::factory::new(kit.clone()).form();
+    let mut entries = batch().into_iter();
+    let wanted = expected();
+    assert_eq!(form.project_rows(&mut entries).next(), Some(wanted[0]));
+    let snapshot = kit
+        .snapshot()
+        .expect("dropping the iterator closes the batch");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["relations.row_writer.partial"].calls, 1);
+    assert_eq!(points["relations.form.project"].calls, 1);
+    assert!(!points.contains_key("relations.cells.encode-row"));
+    assert_eq!(form.project_rows(entries).collect::<Vec<_>>(), wanted[1..]);
+}
 
+struct ObservedDelivery<'a>(&'a RefCell<Vec<ReportScope>>);
+struct ObservedWriter<'a, W>(&'a RefCell<Vec<ReportScope>>, &'a mut W);
+impl<'a, W> From<(&'a ObservedDelivery<'_>, &'a mut W)> for ObservedWriter<'a, W> {
+    fn from((observer, sink): (&'a ObservedDelivery<'_>, &'a mut W)) -> Self {
+        Self(observer.0, sink)
+    }
+}
+impl<R, W: RowsServicePort<R>> RowsServicePort<R> for ObservedWriter<'_, W> {
+    fn write(&mut self, row: R) {
+        self.1.write(row);
+    }
+    fn partial(&mut self, text: ReportText<'_>, missing: Missing) {
+        self.0.borrow_mut().push(ReportScope::Project);
+        self.1.partial(text, missing);
+    }
+    fn partial_at(&mut self, file: FileId, text: ReportText<'_>, missing: Missing) {
+        self.0.borrow_mut().push(ReportScope::File(file));
+        self.1.partial_at(file, text, missing);
+    }
+}
 impl RowWriterServicePort for ObservedDelivery<'_> {
-    fn deliver<R>(
+    type Writer<'a, R, W>
+        = ObservedWriter<'a, W>
+    where
+        Self: 'a,
+        W: RowsServicePort<R> + 'a;
+    fn deliver<'a>(
         &self,
-        out: &mut impl Rows<R>,
         scope: ReportScope,
-        report: ReportText<'_>,
+        report: ReportText<'a>,
         missing: Missing,
-    ) {
+    ) -> PartialReport<'a> {
         self.0.borrow_mut().push(scope);
         match scope {
-            ReportScope::Project => out.partial(report, missing),
-            ReportScope::File(file) => out.partial_at(file, report, missing),
+            ReportScope::Project => PartialReport::Project(report, missing),
+            ReportScope::File(file) => PartialReport::File(file, report, missing),
         }
     }
 }
@@ -164,34 +189,13 @@ impl RowWriterServicePort for ObservedDelivery<'_> {
 #[test]
 fn projection_uses_the_selected_delivery_for_both_report_scopes() {
     let scopes = RefCell::default();
-    let kit = Off;
-    let projector = super::factory::new(
-        cells::factory::new(kit.clone()),
+    check(&super::factory::new(
+        cells::factory::new(Off),
         ObservedDelivery(&scopes),
-        &kit,
-    );
-    let mut sink = Sink::default();
-    projector.project_rows(&mut Batch, &mut sink);
+        Off,
+    ));
     assert_eq!(
-        *scopes.borrow(),
+        scopes.into_inner(),
         [ReportScope::Project, ReportScope::File(FileId::from(4))]
     );
-    assert_eq!(
-        sink.0,
-        ["None missing", "[4, 19]", "Some(4) short", "[8, 9]"]
-    );
-}
-
-fn check(projector: &impl FormServicePort) {
-    let mut sink = Sink::default();
-    projector.project_rows(&mut Batch, &mut sink);
-    assert_eq!(
-        sink.0,
-        ["None missing", "[4, 19]", "Some(4) short", "[8, 9]"]
-    );
-}
-
-#[test]
-fn production_worker_lends_the_same_batch_contract() {
-    check(&crate::factory::new(Off).form());
 }

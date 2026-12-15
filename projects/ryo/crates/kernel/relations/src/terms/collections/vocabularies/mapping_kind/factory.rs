@@ -1,8 +1,10 @@
-//! Bind the mapping kind vocabulary to its reader.
-use super::super::interface::{VocabulariesItem, VocabularyProjectionServicePort};
+//! Bind the mapping kind vocabulary to the worker's recorder.
+use super::super::interface::VocabulariesItem;
 use super::item::MappingKind;
+use crate::terms::types::MappingKind as Word;
+use instrumentation::Instruments;
 
-/// Return the closed vocabulary with the caller’s projection policy.
-pub(crate) fn new(projection: impl VocabularyProjectionServicePort) -> impl VocabulariesItem {
-    MappingKind(projection)
+/// Bind the worker's recorder to this vocabulary.
+pub(crate) fn new(instruments: impl Instruments) -> impl VocabulariesItem<Word = Word> {
+    MappingKind(instruments)
 }

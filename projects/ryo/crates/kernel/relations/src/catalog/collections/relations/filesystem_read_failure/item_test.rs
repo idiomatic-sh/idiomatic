@@ -1,7 +1,5 @@
 //! Typed failure rows preserve the primary identity, derived detail and real file origin.
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::FilesystemReadFailureRow;
 use crate::cells::types::FileId;
 use crate::terms::types::Symbol;
@@ -14,7 +12,7 @@ fn the_primary_file_detail_and_origin_have_distinct_columns() {
         CellWord::from(5_u64),
         CellWord::from(0_u64),
     ];
-    let actual = <Declaration as RelationDeclaration>::Item::words(FilesystemReadFailureRow {
+    let actual = crate::cases::encode::<Declaration>(FilesystemReadFailureRow {
         path: FileId::from(3_u32),
         detail: Symbol::from(5_u32),
         span: ByteSpan {

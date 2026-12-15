@@ -1,7 +1,8 @@
 //! Terms regression cases.
 use super::types::{ReasonName, Symbol, UnknownReason};
-use crate::TermsService;
-use crate::terms::interface::{Terms as _, TermsServicePort};
+use crate::catalog::interface::CatalogServicePort as _;
+use crate::terms::collections::vocabularies;
+use crate::terms::interface::TermsServicePort;
 use crate::terms::types::{
     AbsenceCause, DeclarationKind, DeclaredTerm, DependencyKind, MappingKind, ParameterKind,
     Symbol as TermsSymbol, SymbolMeaning, UnknownName, ValueKind, WordBlock, Wordness,
@@ -14,102 +15,106 @@ use std::path::Path;
 
 #[test]
 fn a_declaration_word_reads_as_its_text() {
-    let symbol = TermsService.term_symbol(DeclarationKind::EnumMember);
-    assert_eq!(TermsService.is_term(symbol), Wordness::Term);
+    let terms = crate::factory::new(Off).terms();
+    let symbol = terms.term_symbol(DeclarationKind::EnumMember);
+    assert_eq!(terms.is_term(symbol), Wordness::Term);
     assert_eq!(
-        TermsService.symbol_meaning(symbol),
+        terms.symbol_meaning(symbol),
         SymbolMeaning::Word("enum-member".into())
     );
 }
 
 #[test]
 fn a_parameter_word_reads_as_its_text() {
-    let symbol = TermsService.term_symbol(ParameterKind::PositionalOrKeyword);
-    assert_eq!(TermsService.is_term(symbol), Wordness::Term);
+    let terms = crate::factory::new(Off).terms();
+    let symbol = terms.term_symbol(ParameterKind::PositionalOrKeyword);
+    assert_eq!(terms.is_term(symbol), Wordness::Term);
     assert_eq!(
-        TermsService.symbol_meaning(symbol),
+        terms.symbol_meaning(symbol),
         SymbolMeaning::Word("positional-or-keyword".into())
     );
 }
 
 #[test]
 fn a_value_word_reads_as_its_text() {
-    let symbol = TermsService.term_symbol(ValueKind::SequenceOfMappings);
-    assert_eq!(TermsService.is_term(symbol), Wordness::Term);
+    let terms = crate::factory::new(Off).terms();
+    let symbol = terms.term_symbol(ValueKind::SequenceOfMappings);
+    assert_eq!(terms.is_term(symbol), Wordness::Term);
     assert_eq!(
-        TermsService.symbol_meaning(symbol),
+        terms.symbol_meaning(symbol),
         SymbolMeaning::Word("sequence-of-mappings".into())
     );
 }
 
 #[test]
 fn the_null_word_reads_as_its_text() {
-    let symbol = TermsService.term_symbol(ValueKind::Null);
-    assert_eq!(TermsService.is_term(symbol), Wordness::Term);
+    let terms = crate::factory::new(Off).terms();
+    let symbol = terms.term_symbol(ValueKind::Null);
+    assert_eq!(terms.is_term(symbol), Wordness::Term);
     assert_eq!(
-        TermsService.symbol_meaning(symbol),
+        terms.symbol_meaning(symbol),
         SymbolMeaning::Word("null".into())
     );
 }
 
 #[test]
 fn a_mapping_word_reads_as_its_text() {
-    let symbol = TermsService.term_symbol(MappingKind::SequenceMember);
-    assert_eq!(TermsService.is_term(symbol), Wordness::Term);
+    let terms = crate::factory::new(Off).terms();
+    let symbol = terms.term_symbol(MappingKind::SequenceMember);
+    assert_eq!(terms.is_term(symbol), Wordness::Term);
     assert_eq!(
-        TermsService.symbol_meaning(symbol),
+        terms.symbol_meaning(symbol),
         SymbolMeaning::Word("sequence-member".into())
     );
 }
 
 #[test]
 fn a_dependency_word_reads_as_its_text() {
-    let symbol = TermsService.term_symbol(DependencyKind::Dev);
-    assert_eq!(TermsService.is_term(symbol), Wordness::Term);
+    let terms = crate::factory::new(Off).terms();
+    let symbol = terms.term_symbol(DependencyKind::Dev);
+    assert_eq!(terms.is_term(symbol), Wordness::Term);
     assert_eq!(
-        TermsService.symbol_meaning(symbol),
+        terms.symbol_meaning(symbol),
         SymbolMeaning::Word("dev".into())
     );
 }
 
 #[test]
 fn a_name_a_file_wrote_is_no_word() {
-    assert_eq!(
-        TermsService.symbol_meaning(7_u32.into()),
-        SymbolMeaning::Name
-    );
+    let terms = crate::factory::new(Off).terms();
+    assert_eq!(terms.symbol_meaning(7_u32.into()), SymbolMeaning::Name);
 }
 
 #[test]
 fn a_number_past_the_last_word_is_no_word() {
+    let terms = crate::factory::new(Off).terms();
     assert_eq!(
-        TermsService.symbol_meaning(0xffff_00ff_u32.into()),
+        terms.symbol_meaning(0xffff_00ff_u32.into()),
         SymbolMeaning::Unassigned
     );
 }
 
 #[test]
 fn symbol_meaning_names_every_corner() {
+    let terms = crate::factory::new(Off).terms();
+    assert_eq!(terms.symbol_meaning(7_u32.into()), SymbolMeaning::Name);
     assert_eq!(
-        TermsService.symbol_meaning(7_u32.into()),
-        SymbolMeaning::Name
-    );
-    assert_eq!(
-        TermsService.symbol_meaning(0xffff_0000_u32.into()),
+        terms.symbol_meaning(0xffff_0000_u32.into()),
         SymbolMeaning::Word("function".into())
     );
     assert_eq!(
-        TermsService.symbol_meaning(0xffff_05ff_u32.into()),
+        terms.symbol_meaning(0xffff_05ff_u32.into()),
         SymbolMeaning::Unknown(255_u8.into())
     );
     assert_eq!(
-        TermsService.symbol_meaning(0xffff_0700_u32.into()),
+        terms.symbol_meaning(0xffff_0700_u32.into()),
         SymbolMeaning::Unassigned
     );
 }
 
 #[test]
 fn every_reason_has_a_name_of_its_own() {
+    let terms = crate::factory::new(Off).terms();
     let cases = [
         (AbsenceCause::NoSuchConstruct, "no-such-construct"),
         (AbsenceCause::NotCode, "not-code"),
@@ -119,15 +124,16 @@ fn every_reason_has_a_name_of_its_own() {
         (AbsenceCause::NoManifests, "no-manifests"),
     ];
     for (cause, name) in cases {
-        assert_eq!(<&str>::from(TermsService.reason_name(cause)), name);
+        assert_eq!(<&str>::from(terms.reason_name(cause)), name);
     }
 }
 
 #[test]
 fn declared_terms_and_reserved_reasons_retain_their_wire_spellings() {
+    let terms = crate::factory::new(Off).terms();
     let symbol = Symbol::from(0xffff_0000_u32);
     assert_eq!(
-        TermsService.declared_terms().next(),
+        terms.declared_terms().next(),
         Some(DeclaredTerm {
             symbol,
             text: "function".into()
@@ -138,18 +144,16 @@ fn declared_terms_and_reserved_reasons_retain_their_wire_spellings() {
         text: ReasonName::literal("wildcard-import"),
     };
     assert_eq!(<&str>::from(reason.text), "wildcard-import");
-    assert_eq!(
-        u32::from(TermsService.unknown_symbol(reason.reason)),
-        0xffff_0503
-    );
+    assert_eq!(u32::from(terms.unknown_symbol(reason.reason)), 0xffff_0503);
     assert_eq!(u32::from(Symbol::EMPTY_WORD), 0);
     assert_eq!(u32::from(Symbol::NO_SYMBOL), u32::MAX);
 }
 
 #[test]
-fn typing_and_stateless_vocabularies_agree_at_every_wire_ordinal() {
+fn recorded_and_unrecorded_vocabularies_agree_at_every_wire_ordinal() {
+    let terms = crate::factory::new(Off).terms();
     let kit = Recorder::default();
-    let reader = super::factory::new(kit.clone());
+    let reader = crate::factory::new(kit.clone()).terms();
     let input = include_str!("../../tests/fixtures/terms/closed-vocabularies/expected.capture");
     let blocks = [
         WordBlock::Declaration,
@@ -176,10 +180,7 @@ fn typing_and_stateless_vocabularies_agree_at_every_wire_ordinal() {
         assert_eq!(reader.words_of(block), expected);
         for (ordinal, word) in expected.into_iter().enumerate() {
             let symbol = (start + u32::try_from(ordinal).expect("finite vocabulary")).into();
-            assert_eq!(
-                TermsService.symbol_meaning(symbol),
-                SymbolMeaning::Word(word)
-            );
+            assert_eq!(terms.symbol_meaning(symbol), SymbolMeaning::Word(word));
             assert_eq!(reader.symbol_meaning(symbol), SymbolMeaning::Word(word));
         }
     }
@@ -271,11 +272,12 @@ fn each_projection_records_its_own_member_and_point() {
     .zip(expected.lines())
     {
         let recorder = Recorder::default();
-        let reader = super::factory::new(AttributedWords {
+        let reader = crate::factory::new(AttributedWords {
             point,
             member,
             recorder: recorder.clone(),
-        });
+        })
+        .terms();
         assert_eq!(
             reader.words_of(block),
             words
@@ -293,9 +295,42 @@ fn each_projection_records_its_own_member_and_point() {
 
 #[test]
 fn projected_words_preserve_the_owner_and_the_whole_block() {
-    check(&super::factory::new(Off));
+    check(&super::factory::new(
+        Off,
+        vocabularies::declaration_kind::factory::new(Off),
+        vocabularies::parameter_kind::factory::new(Off),
+        vocabularies::value_kind::factory::new(Off),
+        vocabularies::mapping_kind::factory::new(Off),
+        vocabularies::dependency_kind::factory::new(Off),
+        vocabularies::dependency_origin::factory::new(Off),
+    ));
 }
 fn check(service: &impl TermsServicePort) {
+    let symbol = Symbol::from(0xffff_0000_u32);
+    let function = NameText::from("function");
+    assert_eq!(service.term_symbol(DeclarationKind::Function), symbol);
+    assert_eq!(
+        service.symbol_meaning(symbol),
+        SymbolMeaning::Word(function)
+    );
+    assert_eq!(service.is_term(symbol), Wordness::Term);
+    assert_eq!(
+        service.reason_name(AbsenceCause::NotCode),
+        NameText::from("not-code")
+    );
+    let unknown = Symbol::from(0xffff_0503_u32);
+    assert_eq!(service.unknown_symbol(UnknownReason::from(3)), unknown);
+    let declared = include_str!("../../tests/fixtures/catalog/django/declared-terms.capture")
+        .lines()
+        .map(|entry| {
+            let (wire, spelling) = entry.split_once('\t').expect("wire and spelling");
+            DeclaredTerm {
+                symbol: Symbol::from(wire.parse::<u32>().expect("decimal symbol")),
+                text: NameText::from(spelling),
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(service.declared_terms().collect::<Vec<_>>(), declared);
     let input = include_str!("../../tests/fixtures/terms/closed-vocabularies/expected.capture");
     let expected = input
         .lines()
@@ -311,7 +346,7 @@ fn check(service: &impl TermsServicePort) {
 #[test]
 fn individual_symbol_reads_do_not_collect_or_measure_whole_vocabularies() {
     let kit = Recorder::default();
-    let reader = super::factory::new(kit.clone());
+    let reader = crate::factory::new(kit.clone()).terms();
     let function = TermsSymbol::from(0xffff_0000);
     assert_eq!(reader.is_term(function), Wordness::Term);
     assert_eq!(

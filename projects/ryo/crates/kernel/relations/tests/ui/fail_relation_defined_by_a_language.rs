@@ -20,10 +20,8 @@ impl RelationsItem for Local {
     const SCOPE: RowScope = SyntaxChild::SCOPE;
 
     const TYPED_COLUMNS: &'static [SyntaxChildColumn] = SyntaxChild::TYPED_COLUMNS;
-    fn kinds() -> &'static [CellKind] { SyntaxChild::kinds() }
-    fn kind(&self, column: SyntaxChildColumn) -> CellKind { SyntaxChild.kind(column) }
-    fn relation() -> Relation { SyntaxChild::relation() }
-    fn words(row: SyntaxChildRow) -> <SyntaxChild as RelationsItem>::Words { SyntaxChild::words(row) }
+    const KINDS: &'static [CellKind] = SyntaxChild::KINDS;
+    const RELATION: Relation = SyntaxChild::RELATION;
 }
 
 fn main() {}

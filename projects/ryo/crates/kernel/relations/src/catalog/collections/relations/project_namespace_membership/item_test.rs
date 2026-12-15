@@ -54,7 +54,7 @@ fn file_root_path_membership_kind_keep_five_distinct_cells() {
     };
     let actual = Observed {
         class: <Declaration as RelationDeclaration>::Item::CLASS,
-        relation: <Declaration as RelationDeclaration>::Item::relation(),
+        relation: <Declaration as RelationDeclaration>::Item::RELATION,
         columns: <Declaration as RelationDeclaration>::Item::TYPED_COLUMNS
             .iter()
             .copied()
@@ -62,11 +62,8 @@ fn file_root_path_membership_kind_keep_five_distinct_cells() {
             .collect::<Vec<_>>()
             .try_into()
             .unwrap_or_default(),
-        kinds: <Declaration as RelationDeclaration>::Item::kinds(),
+        kinds: <Declaration as RelationDeclaration>::Item::KINDS,
     };
-    crate::cases::words(
-        &<Declaration as RelationDeclaration>::Item::words(row()),
-        &expected_words,
-    );
+    crate::cases::words(&crate::cases::encode::<Declaration>(row()), &expected_words);
     assert_eq!(actual, expected);
 }

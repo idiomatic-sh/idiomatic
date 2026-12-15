@@ -1,5 +1,4 @@
 //! The contract and number blocks shared by the closed term vocabularies.
-use crate::terms::interface::Term;
 use ryo_table::table::types::NameText;
 use ryo_tree::tree_read::types::ChildOrdinal;
 
@@ -29,23 +28,10 @@ pub(crate) enum VocabularyPoint {
     Origin,
 }
 
-/// Materialize a member's ordered spellings under the reader's measurement policy.
-pub(crate) trait VocabularyProjectionServicePort {
-    /// Collect the lazy iterator at the declaring vocabulary's measurement point.
-    #[track_caller]
-    fn project<V>(&self, words: impl Iterator<Item = NameText<'static>>) -> Vec<NameText<'static>>
-    where
-        V: VocabulariesItem;
-}
-
-/// One vocabulary selected by its declared term type.
-pub(crate) trait CollectWords<V: Term> {
-    /// Bind the caller's projection policy without allocating an ordered block.
-    fn vocabulary(&self) -> impl VocabulariesItem;
-}
-
 /// Static spellings and wire order of a closed vocabulary.
-pub(crate) trait VocabulariesItem {
+pub(crate) trait VocabulariesItem: Clone + Send + Sync {
+    /// The vocabulary's public wire value.
+    type Word;
     /// Measurement identified by this vocabulary’s own wire declaration.
     const POINT: VocabularyPoint;
     /// Look up a single ordinal without collecting the block.
@@ -54,38 +40,61 @@ pub(crate) trait VocabulariesItem {
     fn ordered_words(&self) -> Vec<NameText<'static>>;
 }
 
-/// Keep the numeric encoder and static spelling decoder on the same wire ordinals.
-macro_rules! vocabulary_ordinals {
-    ($kind:ident, $block:ident; $( $variant:ident = $ordinal:literal ),+ $(,)?) => {
+/// Use the declared wire ordinal for both directions of the vocabulary codec.
+macro_rules! vocabulary_conversions {
+    ($(#[$doc:meta])* $kind:ident, $block:ident; $( $(#[$variant_doc:meta])* $variant:ident = $ordinal:literal ),+ $(,)?) => {
         impl Term for crate::terms::types::$kind {
             const BLOCK: WordBlock = WordBlock::$block;
-            fn number(self) -> ChildOrdinal {
-                let ordinal: u32 = match self { $( Self::$variant => $ordinal, )+ };
-                ordinal.into()
-            }
-            fn text(self) -> NameText<'static> {
-                let text: &'static str = self.into();
-                text.into()
+        }
+
+        impl From<crate::terms::types::$kind> for ChildOrdinal {
+            fn from(word: crate::terms::types::$kind) -> Self {
+                let ordinal: u32 = match word { $( crate::terms::types::$kind::$variant => $ordinal, )+ };
+                Self::from(ordinal)
             }
         }
 
-        impl<P> VocabulariesItem for $kind<P>
-        where
-            P: super::super::interface::VocabularyProjectionServicePort,
-        {
-            const POINT: super::super::interface::VocabularyPoint = super::super::interface::VocabularyPoint::$block;
+        impl From<crate::terms::types::$kind> for NameText<'static> {
+            fn from(word: crate::terms::types::$kind) -> Self {
+                let text: &'static str = word.into();
+                Self::from(text)
+            }
+        }
+
+        impl TryFrom<ChildOrdinal> for crate::terms::types::$kind {
+            type Error = ChildOrdinal;
+
+            fn try_from(number: ChildOrdinal) -> Result<Self,Self::Error> {
+                match u32::from(number) {
+                    $( $ordinal => Ok(Self::$variant), )+
+                    _ => Err(number),
+                }
+            }
+        }
+    };
+}
+
+/// Bind the member's projection to the selected worker kit.
+macro_rules! vocabulary_ordinals {
+    ($kind:ident, $block:ident) => {
+        impl<I: Instruments> VocabulariesItem for $kind<I> {
+            type Word = crate::terms::types::$kind;
+            const POINT: super::super::interface::VocabularyPoint =
+                super::super::interface::VocabularyPoint::$block;
 
             #[inline]
             fn spelling_at(&self, number: ChildOrdinal) -> Option<NameText<'static>> {
-                match u32::from(number) {
-                    $( $ordinal => Some(crate::terms::types::$kind::$variant.text()), )+
-                    _ => None,
-                }
+                crate::terms::types::$kind::try_from(number)
+                    .ok()
+                    .map(NameText::from)
             }
 
             fn ordered_words(&self) -> Vec<NameText<'static>> {
-                let words = (0..=u8::MAX).map_while(|number| self.spelling_at(u32::from(number).into()));
-                self.0.project::<Self>(words)
+                self.0.measure(Self::POINT.into(), || {
+                    crate::terms::types::$kind::iter()
+                        .map(NameText::from)
+                        .collect()
+                })
             }
         }
     };

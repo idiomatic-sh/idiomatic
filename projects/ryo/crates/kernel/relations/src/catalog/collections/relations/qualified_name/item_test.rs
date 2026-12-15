@@ -1,7 +1,5 @@
 //! Distinct values prove the shared row layout, including ordered version components.
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::QualifiedNameRow;
 use crate::{
     cells::types::{FileId, Integer, NodeId},
@@ -20,7 +18,7 @@ fn canonical_name_row_preserves_provenance_and_numeric_version_components() {
         CellWord::from(17_u64),
         CellWord::from(47_244_640_269_u64),
     ];
-    let actual = <Declaration as RelationDeclaration>::Item::words(QualifiedNameRow {
+    let actual = crate::cases::encode::<Declaration>(QualifiedNameRow {
         id: NodeId::from(3_u64),
         path: Symbol::from(5_u32),
         provenance: Symbol::from(7_u32),

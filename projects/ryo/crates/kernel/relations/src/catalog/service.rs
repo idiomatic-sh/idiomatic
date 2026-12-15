@@ -1,19 +1,21 @@
 //! Static catalog access.
-use super::interface::{CatalogServicePort, ResolveCatalog};
+use super::interface::{CatalogServicePort, RelationsItem};
 use super::types::{CatalogField, LookupPoint, NameSpelling, RelationShape, SourceLookup};
-use crate::CatalogService as StaticCatalog;
 use crate::catalog::collections::relations;
 use crate::catalog::collections::relations::interface::ErasedColumns as _;
-use crate::catalog::interface::{Catalog, RelationsItem};
 use crate::catalog::types::{
-    Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, Folder, NameRef, NodeExtent,
-    Relation, RelationLookup, RowScope, TreeCoverage, TreeReading,
+    CatalogMembership, Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, Folder, NameRef,
+    NodeExtent, Relation, RelationLookup, RowScope, TreeCoverage, TreeReading,
 };
+use crate::cells::interface::CellsServicePort;
 use crate::description::interface::DescriptionServicePort;
 use crate::description::types::HostKind;
+use crate::form::interface::FormServicePort;
+use crate::row_writer::interface::RowWriterServicePort;
 use crate::terms::interface::TermsServicePort;
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::{Instruments, PointName};
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, Count};
 use std::path::Path;
 
@@ -44,7 +46,7 @@ macro_rules! catalog {
 }
 each_relation!(catalog);
 
-/// Keep all raw and instrumented lookups on the same sealed schema.
+/// Derive static lookups from the same declarations as the measured resolver.
 macro_rules! catalog_methods {
     ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )*) => {
         fn all(&self) -> &'static [Relation] {
@@ -70,10 +72,10 @@ macro_rules! catalog_methods {
             match column { $($(Column::$item(_) => Relation::$item,)*)* }
         }
         fn kind(&self, column: Column) -> CellKind {
-            match column { $($(Column::$item(column) => crate::catalog::types::$item.kind(column),)*)* }
+            match column { $($(Column::$item(column) => CellKind::from(column),)*)* }
         }
         fn kinds(&self, relation: Relation) -> &'static [CellKind] {
-            match relation { $($(Relation::$item => crate::catalog::types::$item::kinds(),)*)* }
+            match relation { $($(Relation::$item => crate::catalog::types::$item::KINDS,)*)* }
         }
         fn host_cell_kind(&self, kind: HostKind) -> CellKind {
             match kind { HostKind::Text => CellKind::Symbol, HostKind::Number => CellKind::Number, HostKind::File => CellKind::File }
@@ -93,11 +95,11 @@ macro_rules! catalog_methods {
         #[inline]
         fn is_key(&self, column: Column) -> ColumnKeyness {
             const UNIQUE: &[Option<core::num::NonZeroU32>] = &[$($(crate::catalog::types::$item::UNIQUE_ORDINAL,)*)*];
-            let relation = crate::catalog::interface::Catalog::relation_of(self, column);
-            let index = usize::from(crate::catalog::interface::Catalog::number_of(self, relation));
+            let relation = self.relation_of(column);
+            let index = usize::from(self.number_of(relation));
             let Some(key) = UNIQUE.get(index).copied().flatten() else { return ColumnKeyness::Plain; };
             let ordinal = match column {
-                $($( Column::$item(typed) => crate::catalog::types::$item.ordinal(typed), )*)*
+                $($( Column::$item(typed) => ColumnNumber::from(typed), )*)*
             };
             let unique = key.get() == u32::from(ordinal) + 1;
             if unique { ColumnKeyness::Key } else { ColumnKeyness::Plain }
@@ -128,13 +130,6 @@ macro_rules! catalog_methods {
         }
     };
 }
-impl Catalog for StaticCatalog {
-    each_relation!(catalog_methods);
-}
-
-impl<D, T, I> Catalog for CatalogService<D, T, I> {
-    each_relation!(catalog_methods);
-}
 impl Display for Folder {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         Display::fmt(<&str>::from(*self), f)
@@ -161,27 +156,81 @@ impl From<LookupPoint> for PointName {
 
 /// Resolve named relations on the query worker.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct CatalogService<D, T, I> {
+pub(super) struct CatalogService<D, T, C, W, F, I> {
     /// Selected column metadata reader.
     description: D,
     /// Selected closed vocabulary reader.
     terms: T,
+    /// Typed encoder selected by the worker.
+    cells: C,
+    /// Project and file report delivery.
+    writer: W,
+    /// Streamed projection using the worker's encoder and writer.
+    form: F,
     /// Worker instrumentation selected at composition.
     instruments: I,
 }
 
-impl<D, T, I: Instruments> CatalogService<D, T, I> {
+impl<D, T, C, W, F, I: Instruments> CatalogService<D, T, C, W, F, I> {
     /// Bind the typed catalog and its worker.
-    pub(super) const fn new(description: D, terms: T, instruments: I) -> Self {
+    pub(super) const fn new(
+        description: D,
+        terms: T,
+        cells: C,
+        writer: W,
+        form: F,
+        instruments: I,
+    ) -> Self {
         Self {
             description,
             terms,
+            cells,
+            writer,
+            form,
             instruments,
         }
     }
 }
 
-impl<D, T, I: Instruments> ResolveCatalog for CatalogService<D, T, I> {
+/// Issue the sealed witness only for the catalog's declared member types.
+macro_rules! admissions {
+    ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )*) => {
+        $($( impl From<[crate::catalog::types::$item; 0]> for crate::catalog::types::CatalogMembership {
+            fn from(_: [crate::catalog::types::$item; 0]) -> Self { Self(()) }
+        } )*)*
+    };
+}
+each_relation!(admissions);
+
+impl<D, T, C, W, F, I> CatalogServicePort for CatalogService<D, T, C, W, F, I>
+where
+    D: DescriptionServicePort + Clone + Send + Sync,
+    T: TermsServicePort + Clone + Send + Sync,
+    C: CellsServicePort + Clone + Send + Sync,
+    W: RowWriterServicePort + Clone + Send + Sync,
+    F: FormServicePort + Clone + Send + Sync,
+    I: Instruments,
+{
+    each_relation!(catalog_methods);
+    fn cells(&self) -> impl CellsServicePort + Clone + Send + Sync + use<D, T, C, W, F, I> {
+        self.cells.clone()
+    }
+    fn row_writer(
+        &self,
+    ) -> impl RowWriterServicePort + Clone + Send + Sync + use<D, T, C, W, F, I> {
+        self.writer.clone()
+    }
+    fn form(&self) -> impl FormServicePort + Clone + Send + Sync + use<D, T, C, W, F, I> {
+        self.form.clone()
+    }
+
+    fn typed_relation<R: RelationsItem>(&self) -> Relation
+    where
+        CatalogMembership: From<[R; 0]>,
+    {
+        R::RELATION
+    }
+
     fn resolve(&self, name: NameRef<'_>) -> SourceLookup {
         self.instruments.measure(LookupPoint::Resolve.into(), || {
             let RelationLookup::Found(relation) = self.relation_named(name) else {
@@ -207,28 +256,11 @@ impl<D, T, I: Instruments> ResolveCatalog for CatalogService<D, T, I> {
     fn host_kind(&self, kind: HostKind) -> CellKind {
         self.host_cell_kind(kind)
     }
-}
 
-/// Issue the sealed witness only for the catalog's declared member types.
-macro_rules! admissions {
-    ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )*) => {
-        $($( impl From<[crate::catalog::types::$item; 0]> for crate::catalog::types::CatalogMembership {
-            fn from(_: [crate::catalog::types::$item; 0]) -> Self { Self(()) }
-        } )*)*
-    };
-}
-each_relation!(admissions);
-
-impl<D, T, I> CatalogServicePort for CatalogService<D, T, I>
-where
-    D: DescriptionServicePort + Clone + Send + Sync,
-    T: TermsServicePort + Clone + Send + Sync,
-    I: Instruments,
-{
-    fn description(&self) -> impl DescriptionServicePort + Send + Sync + use<D, T, I> {
+    fn description(&self) -> impl DescriptionServicePort + Send + Sync + use<D, T, C, W, F, I> {
         self.description.clone()
     }
-    fn terms(&self) -> impl TermsServicePort + Send + Sync + use<D, T, I> {
+    fn terms(&self) -> impl TermsServicePort + Send + Sync + use<D, T, C, W, F, I> {
         self.terms.clone()
     }
 }

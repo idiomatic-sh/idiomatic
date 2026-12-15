@@ -1,8 +1,7 @@
 //! Measure borrowed columns and lookup operations independently.
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 
 /// A transient block or a change in retained storage fails the observed workload.
 fn check_heap(workload: fn()) {
@@ -24,10 +23,11 @@ fn measure_catalog() {
         observed += 1;
     });
     assert_eq!(observed, 2, "the heap probe must run both operations");
-    let reader = ryo_relations::factory::new(Off).catalog();
-    for &relation in CatalogService.all() {
-        let first = std::hint::black_box(CatalogService.columns(relation));
-        assert!(std::ptr::eq(first, CatalogService.columns(relation)));
+    let catalog = ryo_relations::factory::new(Off);
+    let reader = ryo_relations::factory::new(Off);
+    for &relation in catalog.all() {
+        let first = std::hint::black_box(catalog.columns(relation));
+        assert!(std::ptr::eq(first, catalog.columns(relation)));
         assert_eq!(first, reader.columns(relation));
     }
 

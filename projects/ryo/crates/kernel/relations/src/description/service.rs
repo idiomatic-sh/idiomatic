@@ -1,13 +1,11 @@
 //! Relation descriptions and promises.
 use super::interface::DescriptionServicePort;
 use super::types::{ColumnDescription, DescriptionPoint};
-use crate::DescriptionService as StaticDescription;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::{
     CatalogField, Class, Column, Folder, OptionalCapability, Provenance, Relation, RelationNotes,
     RelationPromise,
 };
-use crate::description::interface::Description;
 use crate::description::types::HostRelationName;
 use crate::terms::types::{Vocabulary, WordBlock};
 use core::fmt::{Display, Formatter, Result as FmtResult};
@@ -81,14 +79,6 @@ macro_rules! description {
             }
         }
     };
-}
-
-impl Description for StaticDescription {
-    each_relation!(@declared description);
-}
-
-impl<I> Description for DescriptionService<I> {
-    each_relation!(@declared description);
 }
 
 /// Reverse lookup of an admitted optional capability.
@@ -170,6 +160,8 @@ impl<I: Instruments> DescriptionService<I> {
 }
 
 impl<I: Instruments> DescriptionServicePort for DescriptionService<I> {
+    each_relation!(@declared description);
+
     fn describe(
         &self,
         fields: impl ExactSizeIterator<Item = CatalogField>,

@@ -2,19 +2,14 @@
 use super::super::interface::VocabulariesItem;
 use crate::terms::interface::Term;
 use crate::terms::types::WordBlock;
+use instrumentation::Instruments;
 use ryo_table::table::types::NameText;
 use ryo_tree::tree_read::types::ChildOrdinal;
+use strum::IntoEnumIterator as _;
 
-/// The parameter kind codec and its caller's projection policy.
-pub(super) struct ParameterKind<P>(pub(super) P);
+/// The parameter kind codec and its worker recorder.
+#[derive(Clone)]
+pub(super) struct ParameterKind<I>(pub(super) I);
 
-vocabulary_ordinals! {
-    ParameterKind, Parameter;
-    Receiver = 0,
-    Positional = 1,
-    PositionalOrKeyword = 2,
-    KeywordOnly = 3,
-    VariadicPositional = 4,
-    VariadicKeyword = 5,
-    Result = 6,
-}
+parameter_kind_words!(vocabulary_conversions);
+vocabulary_ordinals!(ParameterKind, Parameter);

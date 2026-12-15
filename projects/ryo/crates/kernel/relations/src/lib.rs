@@ -11,15 +11,3 @@ pub mod factory;
 pub mod form;
 pub mod row_writer;
 pub mod terms;
-
-/// Answers catalog lookups from static declarations.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CatalogService;
-
-/// Describes the catalog's provenance and language obligations.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DescriptionService;
-
-/// Resolves each closed term to its declared text and number.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct TermsService;

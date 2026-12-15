@@ -1,7 +1,5 @@
 //! Independent distinct cells guard the public binding fact layout.
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::BindingUseRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
@@ -19,7 +17,7 @@ fn distinct_identities_and_state_preserve_their_columns() {
         CellWord::from(15_u64),
         CellWord::from(47_244_640_269_u64),
     ];
-    let actual = <Declaration as RelationDeclaration>::Item::words(BindingUseRow {
+    let actual = crate::cases::encode::<Declaration>(BindingUseRow {
         reference: NodeId::from(3_u64),
         binding: NodeId::from(5_u64),
         scope: NodeId::from(7_u64),

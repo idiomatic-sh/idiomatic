@@ -1,55 +1,58 @@
 //! Catalog regression cases.
-use super::interface::{CatalogServicePort, ResolveCatalog as _};
+use super::interface::{CatalogServicePort, RelationsItem};
 use super::types::{RelationShape, SourceLookup};
-use crate::catalog::collections::relations::interface::ErasedColumns;
-use crate::catalog::interface::{Catalog as _, RelationsItem};
 use crate::catalog::types::{
     CatalogField, CatalogMembership, Class, Column, ColumnKeyness, ColumnLookup, DefinesColumn,
-    DocumentLinkColumn, FactForm, FilesystemLineColumn, FilledKey, ImplBlockColumn, NameRef,
-    NodeExtent, OptionalCapability, Provenance, Relation, RelationLookup, RelationNotes,
-    RelationPromise, RelationSize, RowScope, TreeReading, TypeBoundColumn,
+    DocumentLinkColumn, FactForm, FilesystemLineColumn, FilledKey, Function, FunctionColumn,
+    ImplBlockColumn, NameRef, NodeExtent, OptionalCapability, Provenance, Relation, RelationLookup,
+    RelationNotes, RelationPromise, RelationSize, RowScope, SyntaxChild, SyntaxChildColumn,
+    TreeReading, TypeBoundColumn,
 };
-use crate::description::interface::{Description as _, DescriptionServicePort as _};
+use crate::description::interface::DescriptionServicePort as _;
 use crate::description::types::{ColumnDescription, HostKind};
 use crate::terms::interface::TermsServicePort as _;
 use crate::terms::types::{Vocabulary, WordBlock};
-use crate::{CatalogService, DescriptionService};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, ColumnName, NameText};
 
 fn count(predicate: impl Fn(Relation) -> bool) -> usize {
-    CatalogService
+    let catalog = crate::factory::new(Off);
+    catalog
         .all()
         .iter()
         .filter(|relation| predicate(**relation))
         .count()
 }
 fn key(relation: &str, column: &str) -> ColumnKeyness {
-    let RelationLookup::Found(relation) = CatalogService.relation_named(relation.into()) else {
+    let catalog = crate::factory::new(Off);
+    let RelationLookup::Found(relation) = catalog.relation_named(relation.into()) else {
         panic!("missing relation")
     };
-    let ColumnLookup::Found(column) = CatalogService.column_named(relation, column.into()) else {
+    let ColumnLookup::Found(column) = catalog.column_named(relation, column.into()) else {
         panic!("missing column")
     };
-    CatalogService.is_key(column)
+    catalog.is_key(column)
 }
 
 #[test]
 fn the_list_names_as_many_relations_as_the_catalog_has() {
+    let catalog = crate::factory::new(Off);
     macro_rules! count { ($( $group:ident { $( $item:ident $module:ident $row:ident $col:ident ; )* } )*) => {
-    assert_eq!([$($(stringify!($item)),*,)*].len(), CatalogService.all().len());
+    assert_eq!([$($(stringify!($item)),*,)*].len(), catalog.all().len());
 }; }
     crate::each_relation!(count);
 }
 
 #[test]
 fn every_relation_is_found_by_its_name() {
-    assert_eq!(CatalogService.all().len(), 82);
-    for (index, &relation) in CatalogService.all().iter().enumerate() {
-        assert_eq!(usize::from(CatalogService.number_of(relation)), index);
+    let catalog = crate::factory::new(Off);
+    assert_eq!(catalog.all().len(), 82);
+    for (index, &relation) in catalog.all().iter().enumerate() {
+        assert_eq!(usize::from(catalog.number_of(relation)), index);
         assert_eq!(
-            CatalogService.relation_named(CatalogService.name(relation)),
+            catalog.relation_named(catalog.name(relation)),
             RelationLookup::Found(relation)
         );
     }
@@ -57,6 +60,7 @@ fn every_relation_is_found_by_its_name() {
 
 #[test]
 fn a_name_no_relation_has_finds_nothing() {
+    let catalog = crate::factory::new(Off);
     let names = [
         "nothing",
         "",
@@ -68,31 +72,33 @@ fn a_name_no_relation_has_finds_nothing() {
     ];
     for name in names {
         assert_eq!(
-            CatalogService.relation_named(name.into()),
+            catalog.relation_named(name.into()),
             RelationLookup::NotARelation,
             "{name:?}"
         );
     }
     let owned = String::from("syntax-child");
     assert_eq!(
-        CatalogService.relation_named(owned.as_str().into()),
+        catalog.relation_named(owned.as_str().into()),
         RelationLookup::Found(Relation::SyntaxChild)
     );
 }
 
 #[test]
 fn function_has_four_columns() {
-    assert_eq!(CatalogService.columns(Relation::Function).len(), 4);
+    let catalog = crate::factory::new(Off);
+    assert_eq!(catalog.columns(Relation::Function).len(), 4);
 }
 
 #[test]
 fn a_column_is_found_by_name_in_its_relation() {
-    let result = CatalogService.column_named(Relation::Function, "name".into());
+    let catalog = crate::factory::new(Off);
+    let result = catalog.column_named(Relation::Function, "name".into());
     let ColumnLookup::Found(col) = result else {
         panic!("missing name column")
     };
-    assert_eq!(CatalogService.relation_of(col), Relation::Function);
-    assert_eq!(CatalogService.kind(col), CellKind::Symbol);
+    assert_eq!(catalog.relation_of(col), Relation::Function);
+    assert_eq!(catalog.kind(col), CellKind::Symbol);
 }
 
 #[test]
@@ -106,57 +112,62 @@ fn a_key_column_says_which_row_it_is() {
 
 #[test]
 fn the_engine_gives_the_files_and_the_manifests_are_the_projects() {
+    let description = crate::factory::new(Off).description();
     assert_eq!(
-        DescriptionService.provenance_of(Relation::FilesystemFile),
+        description.provenance_of(Relation::FilesystemFile),
         Provenance::Engine
     );
     assert_eq!(
-        DescriptionService.provenance_of(Relation::PackageDependency),
+        description.provenance_of(Relation::PackageDependency),
         Provenance::Manifests
     );
     assert_eq!(
-        DescriptionService.provenance_of(Relation::Function),
+        description.provenance_of(Relation::Function),
         Provenance::Trees
     );
 }
 
 #[test]
 fn the_catalog_lists_the_function_relation() {
-    assert!(CatalogService.all().contains(&Relation::Function));
+    let catalog = crate::factory::new(Off);
+    assert!(catalog.all().contains(&Relation::Function));
 }
 
 #[test]
 fn catalog_fake_contract() {
-    let ColumnLookup::Found(column) =
-        CatalogService.column_named(Relation::Function, "file".into())
+    let catalog = crate::factory::new(Off);
+    let ColumnLookup::Found(column) = catalog.column_named(Relation::Function, "file".into())
     else {
         panic!("missing file")
     };
-    assert_eq!(CatalogService.kind(column), CellKind::File);
+    assert_eq!(catalog.kind(column), CellKind::File);
     assert_eq!(
-        CatalogService.column_named(Relation::Function, "absent".into()),
+        catalog.column_named(Relation::Function, "absent".into()),
         ColumnLookup::NotAColumn
     );
 }
 
 #[test]
 fn every_catalog_relation_declares_its_scope() {
+    let catalog = crate::factory::new(Off);
     assert_eq!(
-        count(|relation| CatalogService.scope_of(relation) == RowScope::Project),
+        count(|relation| catalog.scope_of(relation) == RowScope::Project),
         8
     );
 }
 
 #[test]
 fn every_catalog_relation_declares_whether_it_needs_notes() {
+    let catalog = crate::factory::new(Off);
+    let description = catalog.description();
     let original = [
         Relation::AnalyzedSource,
         Relation::SourceDependency,
         Relation::ProjectNamespaceMembership,
     ];
-    for &relation in CatalogService.all() {
+    for &relation in catalog.all() {
         assert_eq!(
-            DescriptionService.needs_notes(relation) == RelationNotes::Needed,
+            description.needs_notes(relation) == RelationNotes::Needed,
             original.contains(&relation),
             "{relation:?}"
         );
@@ -165,29 +176,36 @@ fn every_catalog_relation_declares_whether_it_needs_notes() {
 
 #[test]
 fn node_table_relations() {
+    let catalog = crate::factory::new(Off);
     assert_eq!(
-        count(|relation| matches!(CatalogService.fact_form(relation), FactForm::NodeTable(_))),
+        count(|relation| matches!(catalog.fact_form(relation), FactForm::NodeTable(_))),
         4
     );
 }
 
 #[test]
 fn every_typed_column_has_the_same_dispatch_ordinal() {
-    fn check<I>(item: &I, tag: fn(I::Column) -> Column)
+    let catalog = crate::factory::new(Off);
+    fn check<I>(catalog: &impl CatalogServicePort, tag: fn(I::Column) -> Column)
     where
-        I: ErasedColumns,
+        I: RelationsItem,
         CatalogMembership: From<[I; 0]>,
     {
+        let relation = catalog.typed_relation::<I>();
+        assert_eq!(catalog.columns(relation), I::COLUMNS);
+        assert_eq!(catalog.kinds(relation), I::KINDS);
         assert_eq!(I::COLUMNS.len(), I::TYPED_COLUMNS.len());
         for &column in I::TYPED_COLUMNS {
-            let index = usize::try_from(u32::from(item.ordinal(column))).expect("column index");
+            let ordinal: ColumnNumber = column.into();
+            let kind: CellKind = column.into();
+            let index = usize::try_from(u32::from(ordinal)).expect("column index");
             assert_eq!(I::COLUMNS.get(index), Some(&tag(column)));
-            assert_eq!(I::kinds()[index], item.kind(column));
+            assert_eq!(I::KINDS[index], kind);
         }
     }
     macro_rules! check_columns {
         ($( $group:ident { $( $item:ident $module:ident $row:ident $col:ident ; )* } )*) => {
-            $($(check(&crate::catalog::types::$item, crate::catalog::types::Column::$item);)*)*
+            $($(check::<crate::catalog::types::$item>(&catalog, crate::catalog::types::Column::$item);)*)*
         };
     }
     crate::each_relation!(check_columns);
@@ -223,21 +241,22 @@ fn node_table_relations_map_every_column_once() {
 
 #[test]
 fn every_relation_declares_what_its_form_requires() {
-    for &relation in CatalogService.all() {
-        match CatalogService.fact_form(relation) {
-            FactForm::NodeTable(_) => assert_eq!(CatalogService.key_columns(relation), []),
+    let catalog = crate::factory::new(Off);
+    for &relation in catalog.all() {
+        match catalog.fact_form(relation) {
+            FactForm::NodeTable(_) => assert_eq!(catalog.key_columns(relation), []),
             FactForm::Filled {
                 key: FilledKey::Many(column) | FilledKey::Unique(column),
                 ..
-            } => assert!(CatalogService.columns(relation).contains(&column)),
+            } => assert!(catalog.columns(relation).contains(&column)),
             FactForm::Filled {
                 key: FilledKey::Whole,
                 ..
             } => assert!(
-                CatalogService
+                catalog
                     .key_columns(relation)
                     .iter()
-                    .all(|column| CatalogService.relation_of(*column) == relation)
+                    .all(|column| catalog.relation_of(*column) == relation)
             ),
         }
     }
@@ -245,19 +264,21 @@ fn every_relation_declares_what_its_form_requires() {
 
 #[test]
 fn relations_that_promise_a_fill_by_key() {
+    let catalog = crate::factory::new(Off);
     assert_eq!(
-        count(|relation| !CatalogService.key_columns(relation).is_empty()),
+        count(|relation| !catalog.key_columns(relation).is_empty()),
         17
     );
 }
 
 #[test]
 fn declared_key_columns() {
+    let catalog = crate::factory::new(Off);
     assert_eq!(
-        CatalogService
+        catalog
             .all()
             .iter()
-            .map(|relation| CatalogService.key_columns(*relation).len())
+            .map(|relation| catalog.key_columns(*relation).len())
             .sum::<usize>(),
         19
     );
@@ -265,11 +286,12 @@ fn declared_key_columns() {
 
 #[test]
 fn key_columns_that_are_not_their_relations_own_once() {
-    for &relation in CatalogService.all() {
-        let keys = CatalogService.key_columns(relation);
+    let catalog = crate::factory::new(Off);
+    for &relation in catalog.all() {
+        let keys = catalog.key_columns(relation);
         for key in keys {
-            assert_eq!(CatalogService.relation_of(*key), relation);
-            assert!(CatalogService.columns(relation).contains(key));
+            assert_eq!(catalog.relation_of(*key), relation);
+            assert!(catalog.columns(relation).contains(key));
             assert_eq!(keys.iter().filter(|column| *column == key).count(), 1);
         }
     }
@@ -277,30 +299,33 @@ fn key_columns_that_are_not_their_relations_own_once() {
 
 #[test]
 fn a_keys_only_column_is_plain() {
+    let catalog = crate::factory::new(Off);
     for (relation, name) in [(Relation::Scope, "child"), (Relation::TokenLink, "source")] {
-        let ColumnLookup::Found(column) = CatalogService.column_named(relation, name.into()) else {
+        let ColumnLookup::Found(column) = catalog.column_named(relation, name.into()) else {
             panic!("missing key")
         };
-        assert!(CatalogService.key_columns(relation).contains(&column));
-        assert_eq!(CatalogService.is_key(column), ColumnKeyness::Plain);
+        assert!(catalog.key_columns(relation).contains(&column));
+        assert_eq!(catalog.is_key(column), ColumnKeyness::Plain);
     }
 }
 
 #[test]
 fn every_form_names_its_one_extra_fact() {
+    let catalog = crate::factory::new(Off);
     assert_eq!(
-        count(|relation| matches!(CatalogService.fact_form(relation), FactForm::NodeTable(_))),
+        count(|relation| matches!(catalog.fact_form(relation), FactForm::NodeTable(_))),
         4
     );
     assert_eq!(
-        count(|relation| matches!(CatalogService.fact_form(relation), FactForm::Filled { .. })),
+        count(|relation| matches!(catalog.fact_form(relation), FactForm::Filled { .. })),
         78
     );
 }
 
 #[test]
 fn tree_reading_names_the_six_relations_the_engine_reads_from_the_tree() {
-    for &relation in CatalogService.all() {
+    let catalog = crate::factory::new(Off);
+    for &relation in catalog.all() {
         let expected = if [Relation::SyntaxTree, Relation::SemanticSyntax].contains(&relation) {
             TreeReading::Nodes
         } else if [Relation::SyntaxChild, Relation::SemanticChild].contains(&relation) {
@@ -313,15 +338,16 @@ fn tree_reading_names_the_six_relations_the_engine_reads_from_the_tree() {
             TreeReading::Filled
         };
 
-        assert_eq!(CatalogService.tree_reading(relation), expected);
+        assert_eq!(catalog.tree_reading(relation), expected);
     }
 }
 
 #[test]
 fn relations_of_one_row_for_a_file() {
+    let catalog = crate::factory::new(Off);
     assert_eq!(
         count(|relation| matches!(
-            CatalogService.fact_form(relation),
+            catalog.fact_form(relation),
             FactForm::Filled {
                 size: RelationSize::PerFile,
                 ..
@@ -333,9 +359,10 @@ fn relations_of_one_row_for_a_file() {
 
 #[test]
 fn relations_of_rows_for_each_element() {
+    let catalog = crate::factory::new(Off);
     assert_eq!(
         count(|relation| matches!(
-            CatalogService.fact_form(relation),
+            catalog.fact_form(relation),
             FactForm::Filled {
                 size: RelationSize::PerElement,
                 ..
@@ -347,9 +374,10 @@ fn relations_of_rows_for_each_element() {
 
 #[test]
 fn relations_of_a_row_for_a_pair() {
+    let catalog = crate::factory::new(Off);
     assert_eq!(
         count(|relation| matches!(
-            CatalogService.fact_form(relation),
+            catalog.fact_form(relation),
             FactForm::Filled {
                 size: RelationSize::PerPair,
                 ..
@@ -361,23 +389,25 @@ fn relations_of_a_row_for_a_pair() {
 
 #[test]
 fn node_table_relations_of_the_own_tree() {
+    let catalog = crate::factory::new(Off);
     assert_eq!(
-        count(|relation| CatalogService.fact_form(relation) == FactForm::NodeTable(NodeExtent::Own)),
+        count(|relation| catalog.fact_form(relation) == FactForm::NodeTable(NodeExtent::Own)),
         2
     );
 }
 
 #[test]
 fn node_table_relations_of_the_embedded_segments_too() {
+    let catalog = crate::factory::new(Off);
     assert_eq!(
-        count(|relation| CatalogService.fact_form(relation)
-            == FactForm::NodeTable(NodeExtent::Embedded)),
+        count(|relation| catalog.fact_form(relation) == FactForm::NodeTable(NodeExtent::Embedded)),
         2
     );
 }
 
 #[test]
 fn is_key_equals_the_twelve_columns_it_replaces() {
+    let catalog = crate::factory::new(Off);
     let expected = [
         ("syntax-tree", "id"),
         ("source-location", "id"),
@@ -395,14 +425,14 @@ fn is_key_equals_the_twelve_columns_it_replaces() {
         ("impl-block", "id"),
     ];
     let mut found = 0;
-    for &relation in CatalogService.all() {
-        for &column in CatalogService.columns(relation) {
+    for &relation in catalog.all() {
+        for &column in catalog.columns(relation) {
             let pair = (
-                <&str>::from(CatalogService.name(relation)),
-                <&str>::from(CatalogService.column_name(column)),
+                <&str>::from(catalog.name(relation)),
+                <&str>::from(catalog.column_name(column)),
             );
             assert_eq!(
-                CatalogService.is_key(column) == ColumnKeyness::Key,
+                catalog.is_key(column) == ColumnKeyness::Key,
                 expected.contains(&pair),
                 "{pair:?}"
             );
@@ -424,6 +454,8 @@ fn catalog_protocol_spellings_match_exported_values() {
 
 #[test]
 fn new_catalog_relations_expose_expected_metadata_and_columns() {
+    let catalog = crate::factory::new(Off);
+    let description = catalog.description();
     struct ExpectedRelation {
         name: &'static str,
         relation: Relation,
@@ -495,21 +527,18 @@ fn new_catalog_relations_expose_expected_metadata_and_columns() {
 
     for case in cases {
         assert_eq!(
-            CatalogService.relation_named(case.name.into()),
+            catalog.relation_named(case.name.into()),
             RelationLookup::Found(case.relation)
         );
-        assert_eq!(DescriptionService.class_of(case.relation), case.class);
-        assert_eq!(
-            DescriptionService.provenance_of(case.relation),
-            case.provenance
-        );
-        assert_eq!(DescriptionService.promise_of(case.relation), case.promise);
-        assert_eq!(CatalogService.fact_form(case.relation), case.form);
-        assert_eq!(CatalogService.key_columns(case.relation), case.keys);
-        let actual_columns: Vec<&str> = CatalogService
+        assert_eq!(description.class_of(case.relation), case.class);
+        assert_eq!(description.provenance_of(case.relation), case.provenance);
+        assert_eq!(description.promise_of(case.relation), case.promise);
+        assert_eq!(catalog.fact_form(case.relation), case.form);
+        assert_eq!(catalog.key_columns(case.relation), case.keys);
+        let actual_columns: Vec<&str> = catalog
             .columns(case.relation)
             .iter()
-            .map(|&col| <&str>::from(CatalogService.column_name(col)))
+            .map(|&col| <&str>::from(catalog.column_name(col)))
             .collect();
         assert_eq!(actual_columns, case.columns);
     }
@@ -518,7 +547,7 @@ fn new_catalog_relations_expose_expected_metadata_and_columns() {
 #[test]
 fn bound_sources_keep_scope_tree_strategy_and_misses_distinct() {
     let kit = Recorder::default();
-    let sources = crate::factory::new(kit.clone()).catalog();
+    let sources = crate::factory::new(kit.clone());
     assert_eq!(
         sources.resolve("syntax-child".into()),
         SourceLookup::Found(RelationShape {
@@ -554,8 +583,8 @@ fn bound_sources_keep_scope_tree_strategy_and_misses_distinct() {
 fn each_bound_reader_uses_the_selected_query_recorder() {
     let selected = Recorder::default();
     let separate = Recorder::default();
-    let readers = crate::factory::new(selected.clone()).catalog();
-    let other = crate::factory::new(separate.clone()).catalog();
+    let readers = crate::factory::new(selected.clone());
+    let other = crate::factory::new(separate.clone());
     let catalog = &readers;
     assert_eq!(
         catalog.resolve("package-dependency".into()),
@@ -604,14 +633,54 @@ fn each_bound_reader_uses_the_selected_query_recorder() {
 
 #[test]
 fn bound_readers_preserve_the_declared_vocabulary_and_owner() {
-    check(&super::factory::new(
-        crate::description::factory::new(Off),
-        crate::terms::factory::new(Off),
-        Off,
-    ));
+    check(&crate::factory::new(Off));
 }
 
 fn check(service: &impl CatalogServicePort) {
+    assert_eq!(service.typed_relation::<Function>(), Relation::Function);
+    assert_eq!(
+        service.typed_relation::<SyntaxChild>(),
+        Relation::SyntaxChild
+    );
+    let function_fields = [
+        Column::Function(FunctionColumn::Id),
+        Column::Function(FunctionColumn::Name),
+        Column::Function(FunctionColumn::File),
+        Column::Function(FunctionColumn::Span),
+    ];
+    let edge_fields = [
+        Column::SyntaxChild(SyntaxChildColumn::Parent),
+        Column::SyntaxChild(SyntaxChildColumn::Child),
+        Column::SyntaxChild(SyntaxChildColumn::Ordinal),
+        Column::SyntaxChild(SyntaxChildColumn::Field),
+        Column::SyntaxChild(SyntaxChildColumn::File),
+    ];
+    let edge = SourceLookup::Found(RelationShape {
+        relation: Relation::SyntaxChild,
+        scope: RowScope::File,
+        reading: TreeReading::Edges,
+    });
+    assert_eq!(service.resolve("syntax-child".into()), edge);
+    assert_eq!(
+        service.resolve("syntax-children".into()),
+        SourceLookup::Missing
+    );
+    assert_eq!(service.declared_fields(Relation::Function), function_fields);
+    assert_eq!(service.declared_fields(Relation::SyntaxChild), edge_fields);
+    assert_eq!(
+        service.field(Column::Function(FunctionColumn::Name)).kind,
+        CellKind::Symbol
+    );
+    assert_eq!(
+        service
+            .field(Column::SyntaxChild(SyntaxChildColumn::Ordinal))
+            .kind,
+        CellKind::Number
+    );
+    assert_eq!(service.host_kind(HostKind::Text), CellKind::Symbol);
+    assert_eq!(service.host_kind(HostKind::Number), CellKind::Number);
+    assert_eq!(service.host_kind(HostKind::File), CellKind::File);
+
     let kind = CatalogField {
         column: Column::Defines(DefinesColumn::Kind),
         name: "kind".into(),

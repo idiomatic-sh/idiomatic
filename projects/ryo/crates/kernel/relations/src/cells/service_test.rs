@@ -1,6 +1,5 @@
 //! Cells regression cases.
 use super::interface::CellsServicePort;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::{SourceDependency, SourceDependencyRow};
 use crate::cells::types::{
     FileId, Flag, Integer, Locatedness, Name, NamePlace, NodeId, Origin, PlaceNumber, Value,
@@ -142,7 +141,7 @@ fn check(encoder: &impl CellsServicePort) {
         written: 97_u32.into(),
     };
     for words in [
-        SourceDependency::words(dependency),
+        dependency.into(),
         encoder.encode_row::<SourceDependency>(dependency),
     ] {
         assert_eq!(words.map(u64::from), [3, 7, 8_589_934_603, 97]);

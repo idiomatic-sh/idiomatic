@@ -2,7 +2,7 @@
 use crate::catalog::types::SyntaxChildRow;
 use crate::{
     cells::types::FileId,
-    row_writer::interface::{RowWriter, Rows},
+    row_writer::interface::{RowWriter, RowsServicePort},
     row_writer::types::{Missing, ReportText},
 };
 
@@ -37,12 +37,12 @@ macro_rules! receive {
 }
 macro_rules! receive_all {($( $g:ident { $( $i:ident $m:ident $r:ident $c:ident; )* } )*)=>{$($(receive!($i $m $r);)*)*};}
 crate::each_relation!(receive_all);
-impl<R: Receive> Rows<R> for Sink {
+impl<R: Receive> RowsServicePort<R> for Sink {
     fn write(&mut self, row: R) {
         row.receive(self);
     }
     fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-        <Self as Rows<R>>::partial_at(self, self.current, report, missing);
+        <Self as RowsServicePort<R>>::partial_at(self, self.current, report, missing);
     }
     fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
         self.events.push(Event::Partial(
@@ -63,11 +63,20 @@ fn typed_writer_preserves_rows_and_reports() {
             file: 1_u32.into(),
         };
         writer.write(row(10, 11));
-        Rows::<SyntaxChildRow>::partial(writer, "first".into(), Missing::Any);
-        Rows::<SyntaxChildRow>::partial(writer, "second".into(), Missing::Kind("token".into()));
+        RowsServicePort::<SyntaxChildRow>::partial(writer, "first".into(), Missing::Any);
+        RowsServicePort::<SyntaxChildRow>::partial(
+            writer,
+            "second".into(),
+            Missing::Kind("token".into()),
+        );
         writer.write(row(20, 21));
-        Rows::<SyntaxChildRow>::partial_at(writer, 2_u32.into(), "third".into(), Missing::Any);
-        Rows::<SyntaxChildRow>::partial_at(
+        RowsServicePort::<SyntaxChildRow>::partial_at(
+            writer,
+            2_u32.into(),
+            "third".into(),
+            Missing::Any,
+        );
+        RowsServicePort::<SyntaxChildRow>::partial_at(
             writer,
             3_u32.into(),
             "fourth".into(),

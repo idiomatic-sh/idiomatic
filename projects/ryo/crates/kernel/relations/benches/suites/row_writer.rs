@@ -1,14 +1,14 @@
 //! Write real tree edges through a typed caller and report a token-kind partial.
 use super::catalog;
 use instrumentation::Instruments;
-use ryo_relations::CellsService;
-use ryo_relations::catalog::interface::RelationsItem as _;
-use ryo_relations::catalog::types::{SyntaxChild, SyntaxChildRow};
-use ryo_relations::cells::interface::Cells as _;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::catalog::types::SyntaxChildRow;
+use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::row_writer::interface::RowsServicePort;
 use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_table::table::types::CellWord;
 
 /// Stable row kind used for the independent partial-row check.
 const TOKEN: &str = "token";
@@ -19,9 +19,9 @@ pub(crate) struct Sink {
     /// Partial row kinds reported during the operation.
     reports: Vec<Missing>,
 }
-impl Rows<SyntaxChildRow> for Sink {
+impl RowsServicePort<SyntaxChildRow> for Sink {
     fn write(&mut self, row: SyntaxChildRow) {
-        self.words.push(SyntaxChild::words(row).map(u64::from));
+        self.words.push(<[CellWord; 5]>::from(row).map(u64::from));
     }
     fn partial(&mut self, _report: ReportText<'_>, missing: Missing) {
         self.reports.push(missing);
@@ -47,16 +47,17 @@ impl<I: Instruments> ReplayCase<I> for RowWriterReplay {
     type Output<'a> = &'a Sink;
     fn prepare(
         capture: &Capture,
-        _kit: I,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let cells = ryo_relations::factory::new(kit).cells();
         let edges = catalog::edges(capture)?;
         catalog::check_length(capture, <Self as ReplayCase<I>>::OPERATION, edges.len())?;
         let file = FileId::from(13);
         let rows = edges
             .iter()
             .map(|row| SyntaxChildRow {
-                parent: CellsService.node_id(file, row[0].into()),
-                child: CellsService.node_id(file, row[1].into()),
+                parent: cells.node_id(file, row[0].into()),
+                child: cells.node_id(file, row[1].into()),
                 ordinal: i64::from(row[2]).into(),
                 field: row[3].into(),
                 file,

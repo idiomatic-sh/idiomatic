@@ -1,7 +1,5 @@
 //! Typed item contract for pattern parse outcomes.
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::PatternParseRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
@@ -17,7 +15,7 @@ fn pattern_parse_preserves_typed_columns() {
         CellWord::from(5_u64),
         CellWord::from((0x6_u64 << 32_u32) | 0x7),
     ];
-    let actual = <Declaration as RelationDeclaration>::Item::words(PatternParseRow {
+    let actual = crate::cases::encode::<Declaration>(PatternParseRow {
         carrier: NodeId::from(1_u64),
         flags: Symbol::from(2_u32),
         outcome: Symbol::from(3_u32),

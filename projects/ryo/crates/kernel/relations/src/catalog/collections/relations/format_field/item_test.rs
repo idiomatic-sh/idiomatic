@@ -1,7 +1,5 @@
 //! The field shape distinguishes positional conversion selectors from decoded mapping keys.
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::FormatFieldRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
@@ -20,7 +18,7 @@ fn format_field_retains_its_conversion_and_consumption_modes() {
         CellWord::from(8_u64),
         CellWord::from((0x9_u64 << 32_u32) | 0x9),
     ];
-    let actual = <Declaration as RelationDeclaration>::Item::words(FormatFieldRow {
+    let actual = crate::cases::encode::<Declaration>(FormatFieldRow {
         id: NodeId::from(1_u64),
         ordinal: Integer::from(2_i64),
         argument_kind: Symbol::from(3_u32),

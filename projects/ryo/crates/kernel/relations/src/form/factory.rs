@@ -7,9 +7,9 @@ use instrumentation::Instruments;
 
 /// Bind the selected services to a single recorder.
 pub(crate) fn new(
-    encoder: impl CellsServicePort,
-    reports: impl RowWriterServicePort,
-    instruments: &impl Instruments,
-) -> impl FormServicePort {
+    encoder: impl CellsServicePort + Clone + Send + Sync,
+    reports: impl RowWriterServicePort + Clone + Send + Sync,
+    instruments: impl Instruments,
+) -> impl FormServicePort + Clone + Send + Sync {
     FormService::new(encoder, reports, instruments)
 }

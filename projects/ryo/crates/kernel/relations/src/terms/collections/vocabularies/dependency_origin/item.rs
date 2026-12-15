@@ -2,17 +2,14 @@
 use super::super::interface::VocabulariesItem;
 use crate::terms::interface::Term;
 use crate::terms::types::WordBlock;
+use instrumentation::Instruments;
 use ryo_table::table::types::NameText;
 use ryo_tree::tree_read::types::ChildOrdinal;
+use strum::IntoEnumIterator as _;
 
-/// The dependency origin codec and its caller's projection policy.
-pub(super) struct DependencyOrigin<P>(pub(super) P);
+/// The dependency origin codec and its worker recorder.
+#[derive(Clone)]
+pub(super) struct DependencyOrigin<I>(pub(super) I);
 
-vocabulary_ordinals! {
-    DependencyOrigin, Origin;
-    Registry = 0,
-    Path = 1,
-    Git = 2,
-    Url = 3,
-    Workspace = 4,
-}
+dependency_origin_words!(vocabulary_conversions);
+vocabulary_ordinals!(DependencyOrigin, Origin);

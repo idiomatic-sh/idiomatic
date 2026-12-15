@@ -1,7 +1,5 @@
 //! Distinct occurrence and representative IDs protect the shared row contract.
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::ExpressionShapeRow;
 use crate::cells::types::{FileId, NodeId};
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};
@@ -14,7 +12,7 @@ fn opaque_class_retains_original_occurrence_span() {
         CellWord::from(7_u64),
         CellWord::from(47_244_640_269_u64),
     ];
-    let actual = <Declaration as RelationDeclaration>::Item::words(ExpressionShapeRow {
+    let actual = crate::cases::encode::<Declaration>(ExpressionShapeRow {
         id: NodeId::from(3_u64),
         shape: NodeId::from(11_u64),
         file: FileId::from(7_u32),

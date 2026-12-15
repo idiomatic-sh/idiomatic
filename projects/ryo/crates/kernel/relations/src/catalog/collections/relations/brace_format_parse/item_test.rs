@@ -1,7 +1,5 @@
 //! Typed item contract for brace-format outcomes.
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::BraceFormatParseRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
@@ -21,7 +19,7 @@ fn brace_format_parse_preserves_typed_columns() {
         CellWord::from(9_u64),
         CellWord::from((0xa_u64 << 32_u32) | 0xa),
     ];
-    let actual = <Declaration as RelationDeclaration>::Item::words(BraceFormatParseRow {
+    let actual = crate::cases::encode::<Declaration>(BraceFormatParseRow {
         id: NodeId::from(1_u64),
         representation: Symbol::from(2_u32),
         outcome: Symbol::from(3_u32),

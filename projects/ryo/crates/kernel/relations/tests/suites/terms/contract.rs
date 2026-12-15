@@ -7,7 +7,7 @@ use ryo_table::table::types::NameText;
 
 #[test]
 fn each_vocabulary_retains_its_wire_order_and_owner() {
-    let terms = ryo_relations::factory::new(Off).catalog().terms();
+    let terms = ryo_relations::factory::new(Off).terms();
     let blocks = [
         (WordBlock::Declaration, "defines"),
         (WordBlock::Parameter, "parameter"),

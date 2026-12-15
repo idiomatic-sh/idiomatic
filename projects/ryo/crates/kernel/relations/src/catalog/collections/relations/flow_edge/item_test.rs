@@ -1,7 +1,5 @@
 //! Typed item contract for `flow-edge`.
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::FlowEdgeRow;
 
 use crate::cells::types::{FileId, Integer};
@@ -17,7 +15,7 @@ fn flow_edge_preserves_typed_columns() {
         CellWord::from(4_u64),
         CellWord::from(5_u64),
     ];
-    let actual = <Declaration as RelationDeclaration>::Item::words(FlowEdgeRow {
+    let actual = crate::cases::encode::<Declaration>(FlowEdgeRow {
         source: Integer::from(1_i64),
         target: Integer::from(2_i64),
         edge_kind: Symbol::from(3_u32),

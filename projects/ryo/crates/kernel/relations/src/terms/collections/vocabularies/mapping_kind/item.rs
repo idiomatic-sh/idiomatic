@@ -2,17 +2,14 @@
 use super::super::interface::VocabulariesItem;
 use crate::terms::interface::Term;
 use crate::terms::types::WordBlock;
+use instrumentation::Instruments;
 use ryo_table::table::types::NameText;
 use ryo_tree::tree_read::types::ChildOrdinal;
+use strum::IntoEnumIterator as _;
 
-/// The mapping kind codec and its caller's projection policy.
-pub(super) struct MappingKind<P>(pub(super) P);
+/// The mapping kind codec and its worker recorder.
+#[derive(Clone)]
+pub(super) struct MappingKind<I>(pub(super) I);
 
-vocabulary_ordinals! {
-    MappingKind, Mapping;
-    Standard = 0,
-    Implicit = 1,
-    Dotted = 2,
-    Inline = 3,
-    SequenceMember = 4,
-}
+mapping_kind_words!(vocabulary_conversions);
+vocabulary_ordinals!(MappingKind, Mapping);

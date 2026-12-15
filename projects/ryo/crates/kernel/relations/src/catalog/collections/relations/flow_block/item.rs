@@ -21,34 +21,37 @@ macro_rules! flow_block {
         /// ```
         /// use ryo_relations::{
         ///     catalog::types::FlowBlock,
-        ///     DescriptionService,
-        ///     catalog::interface::RelationsItem,
+        ///     factory, catalog::interface::CatalogServicePort,
         ///     catalog::types::{OptionalCapability, RelationPromise},
-        ///     description::interface::Description,
+        ///     description::interface::DescriptionServicePort,
         /// };
         ///
-        /// assert_eq!(DescriptionService.promise_of(FlowBlock::relation()), RelationPromise::Optional(OptionalCapability::FlowBlock));
+        /// let catalog = factory::new(instrumentation::Off);
+        /// let description = catalog.description();
+        /// assert_eq!(description.promise_of(catalog.typed_relation::<FlowBlock>()), RelationPromise::Optional(OptionalCapability::FlowBlock));
         /// ```
         ///
         /// ```
         /// use ryo_relations::{
-        ///     CatalogService,
-        ///     catalog::interface::Catalog,
+        ///     factory,
+        ///     catalog::interface::CatalogServicePort,
         ///     catalog::types::{Relation, RelationLookup},
         /// };
         ///
-        /// assert_eq!(CatalogService.relation_named("flow-block".into()), RelationLookup::Found(Relation::FlowBlock));
+        /// let catalog = factory::new(instrumentation::Off);
+        /// assert_eq!(catalog.relation_named("flow-block".into()), RelationLookup::Found(Relation::FlowBlock));
         /// ```
         ///
         /// ```
         /// use ryo_relations::{
         ///     catalog::types::FlowBlockColumn,
-        ///     CatalogService,
-        ///     catalog::interface::Catalog,
+        ///     factory,
+        ///     catalog::interface::CatalogServicePort,
         ///     catalog::types::Column,
         /// };
         ///
-        /// assert_eq!(CatalogService.column_name(Column::FlowBlock(FlowBlockColumn::ImplicitReturn)), "implicit-return".into());
+        /// let catalog = factory::new(instrumentation::Off);
+        /// assert_eq!(catalog.column_name(Column::FlowBlock(FlowBlockColumn::ImplicitReturn)), "implicit-return".into());
         /// ```
         #[derive(Clone, Copy, Debug)]
         pub struct FlowBlock;

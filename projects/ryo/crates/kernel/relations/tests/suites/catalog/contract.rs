@@ -1,15 +1,14 @@
 //! Compare each public answer with the independent reference response.
 use instrumentation::Off;
-use ryo_relations::catalog::interface::{Catalog as _, CatalogServicePort as _};
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::RelationLookup;
-use ryo_relations::description::interface::Description as _;
-use ryo_relations::terms::interface::{Term, Terms as _, TermsServicePort as _};
+use ryo_relations::description::interface::DescriptionServicePort as _;
+use ryo_relations::terms::interface::{Term, TermsServicePort as _};
 use ryo_relations::terms::types::{
     DeclarationKind, DeclarationKindIter, DeclaredTerm, DependencyKind, DependencyKindIter,
     DependencyOrigin, DependencyOriginIter, MappingKind, MappingKindIter, ParameterKind,
     ParameterKindIter, SymbolMeaning, ValueKind, ValueKindIter, Wordness,
 };
-use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_replay::{Capture, ReplayError};
 use std::iter::FusedIterator;
 use std::path::Path;
@@ -17,6 +16,8 @@ use strum::IntoEnumIterator;
 
 #[test]
 fn captured_catalog_columns_match() -> Result<(), ReplayError> {
+    let catalog = ryo_relations::factory::new(Off);
+    let description = catalog.description();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/catalog/django");
     let capture = Capture::load(&Capture::manifest(&root))?;
     let read = |name: &str| {
@@ -34,24 +35,24 @@ fn captured_catalog_columns_match() -> Result<(), ReplayError> {
         .zip(expected.lines())
         .zip(descriptors.lines())
     {
-        let RelationLookup::Found(relation) = CatalogService.relation_named(name.into()) else {
+        let RelationLookup::Found(relation) = catalog.relation_named(name.into()) else {
             return Err(ReplayError::new(format!(
                 "missing captured relation {name}"
             )));
         };
-        assert_eq!(<&str>::from(CatalogService.name(relation)), name);
+        assert_eq!(<&str>::from(catalog.name(relation)), name);
         assert_eq!(
             format!(
                 "{:?}\t{:?}",
-                DescriptionService.class_of(relation),
-                CatalogService.scope_of(relation)
+                description.class_of(relation),
+                catalog.scope_of(relation)
             ),
             descriptor,
             "reference descriptor differs for {name}"
         );
-        let actual = CatalogService.columns(relation).iter().map(|&column| {
-            assert_eq!(CatalogService.relation_of(column), relation);
-            <&str>::from(CatalogService.column_name(column))
+        let actual = catalog.columns(relation).iter().map(|&column| {
+            assert_eq!(catalog.relation_of(column), relation);
+            <&str>::from(catalog.column_name(column))
         });
         assert!(
             actual.eq(columns.split(',')),
@@ -94,11 +95,8 @@ fn all_declared_words_round_trip_through_their_original_blocks() {
         T: Term + IntoEnumIterator,
         &'static str: From<T>,
     {
-        let mut spellings = ryo_relations::factory::new(Off)
-            .catalog()
-            .terms()
-            .words_of(T::BLOCK)
-            .into_iter();
+        let terms = ryo_relations::factory::new(Off).terms();
+        let mut spellings = terms.words_of(T::BLOCK).into_iter();
         for (offset, word) in T::iter().enumerate() {
             let ordinal = u32::try_from(offset).expect("a closed vocabulary fits its wire block");
             let expected_symbol = (base + ordinal).into();
@@ -106,10 +104,10 @@ fn all_declared_words_round_trip_through_their_original_blocks() {
             let entry = declared.next().expect("expected a declared word");
             assert_eq!(entry.symbol, expected_symbol, "{expected_text}");
             assert_eq!(entry.text, expected_text.into());
-            assert_eq!(TermsService.term_symbol(word), expected_symbol);
-            assert_eq!(TermsService.is_term(expected_symbol), Wordness::Term);
+            assert_eq!(terms.term_symbol(word), expected_symbol);
+            assert_eq!(terms.is_term(expected_symbol), Wordness::Term);
             assert_eq!(
-                TermsService.symbol_meaning(expected_symbol),
+                terms.symbol_meaning(expected_symbol),
                 SymbolMeaning::Word(expected_text.into()),
                 "wrong decoder entry for {expected_text}"
             );
@@ -119,7 +117,8 @@ fn all_declared_words_round_trip_through_their_original_blocks() {
     }
     // Build 139 produced these IDs and spellings using its own six enumerations and wire table.
     let original = include_str!("../../fixtures/catalog/django/declared-terms.capture");
-    let mut listing = TermsService.declared_terms();
+    let terms = ryo_relations::factory::new(Off).terms();
+    let mut listing = terms.declared_terms();
     for entry in original.lines() {
         let (wire, name) = entry.split_once('\t').expect("wire ID and spelling");
         let wire: u32 = wire.parse().expect("decimal wire ID");
@@ -127,7 +126,7 @@ fn all_declared_words_round_trip_through_their_original_blocks() {
         assert_eq!(u32::from(actual.symbol), wire);
         assert_eq!(<&str>::from(actual.text), name);
         assert_eq!(
-            TermsService.symbol_meaning(actual.symbol),
+            terms.symbol_meaning(actual.symbol),
             SymbolMeaning::Word(name.into())
         );
     }
@@ -135,7 +134,7 @@ fn all_declared_words_round_trip_through_their_original_blocks() {
         listing.next().is_none(),
         "extra entry relative to build 139"
     );
-    let mut declared = TermsService.declared_terms();
+    let mut declared = terms.declared_terms();
     check_block::<DeclarationKind>(0xffff_0000, &mut declared);
     check_block::<ParameterKind>(0xffff_0100, &mut declared);
     check_block::<ValueKind>(0xffff_0200, &mut declared);
@@ -151,14 +150,15 @@ fn all_declared_words_round_trip_through_their_original_blocks() {
 /// The ordinary contract target checks the same answers and repeated borrows.
 #[test]
 fn columns_answer_a_static_slice() {
+    let catalog = ryo_relations::factory::new(Off);
     let mut observed = 0_usize;
     crate::catalog::catalog_workloads(|workload| {
         workload();
         observed += 1;
     });
     assert_eq!(observed, 2, "the heap probe must run both operations");
-    for &relation in CatalogService.all() {
-        let first = std::hint::black_box(CatalogService.columns(relation));
-        assert!(std::ptr::eq(first, CatalogService.columns(relation)));
+    for &relation in catalog.all() {
+        let first = std::hint::black_box(catalog.columns(relation));
+        assert!(std::ptr::eq(first, catalog.columns(relation)));
     }
 }

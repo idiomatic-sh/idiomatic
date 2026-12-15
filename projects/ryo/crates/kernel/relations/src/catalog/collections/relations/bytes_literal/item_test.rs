@@ -1,8 +1,6 @@
 //! The `bytes_literal` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::BytesLiteralRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
@@ -30,6 +28,6 @@ fn a_row_is_5_numbers_in_column_order() {
         CellWord::from(11_u64),
         CellWord::from(55_834_574_865_u64),
     ];
-    let actual = <Declaration as RelationDeclaration>::Item::words(row());
+    let actual = crate::cases::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

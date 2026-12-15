@@ -55,3 +55,12 @@ pub enum ReportScope {
     /// Applies to one file.
     File(FileId),
 }
+
+/// A scoped report ready to send to the relation's destination.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartialReport<'a> {
+    /// All project rows of the specified kind are affected.
+    Project(ReportText<'a>, Missing),
+    /// Only the named file's rows are affected.
+    File(FileId, ReportText<'a>, Missing),
+}

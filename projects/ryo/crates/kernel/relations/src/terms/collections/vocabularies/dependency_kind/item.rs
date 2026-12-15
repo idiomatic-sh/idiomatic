@@ -2,16 +2,14 @@
 use super::super::interface::VocabulariesItem;
 use crate::terms::interface::Term;
 use crate::terms::types::WordBlock;
+use instrumentation::Instruments;
 use ryo_table::table::types::NameText;
 use ryo_tree::tree_read::types::ChildOrdinal;
+use strum::IntoEnumIterator as _;
 
-/// The dependency kind codec and its caller's projection policy.
-pub(super) struct DependencyKind<P>(pub(super) P);
+/// The dependency kind codec and its worker recorder.
+#[derive(Clone)]
+pub(super) struct DependencyKind<I>(pub(super) I);
 
-vocabulary_ordinals! {
-    DependencyKind, Dependency;
-    Normal = 0,
-    Dev = 1,
-    Build = 2,
-    Peer = 3,
-}
+dependency_kind_words!(vocabulary_conversions);
+vocabulary_ordinals!(DependencyKind, Dependency);

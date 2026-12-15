@@ -3,7 +3,7 @@
 pub(crate) mod factory;
 pub mod interface;
 mod service;
-mod types;
+pub mod types;
 
 #[cfg(test)]
 mod service_test;

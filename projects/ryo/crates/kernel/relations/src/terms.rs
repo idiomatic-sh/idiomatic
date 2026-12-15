@@ -1,5 +1,7 @@
 //! Declared words, unknowns and their stable symbols.
 
+#[macro_use]
+mod schema;
 pub(crate) mod collections;
 mod constants;
 pub(crate) mod factory;

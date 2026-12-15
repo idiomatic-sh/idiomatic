@@ -1,8 +1,6 @@
 //! The `comment` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::CommentRow;
 use crate::cells::types::{FileId, Flag, NodeId};
 use crate::terms::types::Symbol;
@@ -30,6 +28,6 @@ fn a_row_is_5_numbers_in_column_order() {
         CellWord::from(47_244_640_271_u64),
         CellWord::from(1_u64),
     ];
-    let actual = <Declaration as RelationDeclaration>::Item::words(row());
+    let actual = crate::cases::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

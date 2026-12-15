@@ -1,7 +1,5 @@
 //! Every embedded-expression column has an independently chosen value.
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::EmbeddedExpressionRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
@@ -18,7 +16,7 @@ fn embedded_provenance_row_layout() {
         CellWord::from(13_u64),
         CellWord::from(73_014_444_051_u64),
     ];
-    let actual = <Declaration as RelationDeclaration>::Item::words(EmbeddedExpressionRow {
+    let actual = crate::cases::encode::<Declaration>(EmbeddedExpressionRow {
         root: NodeId::from(3_u64),
         host: NodeId::from(5_u64),
         context: Symbol::from(7_u32),

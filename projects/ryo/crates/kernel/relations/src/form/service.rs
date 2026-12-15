@@ -1,13 +1,12 @@
 //! Builds each admitted relation schema from its declaration.
-use super::interface::{EncodedRows, FormServicePort, TypedBatch};
-use super::types::ProjectionPoint;
+use super::interface::FormServicePort;
+use super::types::{EncodedEntry, ProjectionPoint, TypedEntry};
 use crate::catalog::collections::relations::interface::ErasedColumns;
 use crate::catalog::interface::RelationsItem;
-use crate::catalog::types::{Column, Relation};
+use crate::catalog::types::Column;
 use crate::cells::interface::CellsServicePort;
-use crate::cells::types::{FileId, Flag};
-use crate::row_writer::interface::{RowWriterServicePort, Rows};
-use crate::row_writer::types::{Missing, ReportScope, ReportText};
+use crate::cells::types::Flag;
+use crate::row_writer::interface::RowWriterServicePort;
 use crate::terms::types::Optionality;
 use instrumentation::{Instruments, PointName};
 
@@ -59,9 +58,6 @@ macro_rules! relation_row {
                 Some(column) => core::num::NonZeroU32::new(relation_row!(@ordinal column, $module $column; 1; []; $( $variant, )*)),
                 None => None,
             };
-            fn ordinal(&self, column: Self::Column) -> ryo_table::table::schema::ColumnNumber {
-                ryo_table::table::schema::ColumnNumber::from(relation_row!(@ordinal column, $module $column; 0; []; $( $variant, )*))
-            }
         }
         impl RelationsItem for $crate::catalog::types::$item {
             type Row = $crate::catalog::types::$row;
@@ -76,21 +72,26 @@ macro_rules! relation_row {
             const COLUMNS: &'static [Column] = &[$(Column::$item($crate::catalog::types::$column::$variant)),*];
             const KEYS: &'static [$crate::catalog::types::Column] = &[ $( $keys )* ];
 
-            fn relation() -> $crate::catalog::types::Relation {
-                Self::ID
-            }
+            const RELATION: $crate::catalog::types::Relation = Self::ID;
+            const KINDS: &'static [ryo_table::table::types::CellKind] = &[ $( ryo_table::table::types::CellKind::$kind ),* ];
+        }
 
-            fn kinds() -> &'static [ryo_table::table::types::CellKind] {
-                &[ $( ryo_table::table::types::CellKind::$kind ),* ]
+        impl From<$crate::catalog::types::$column> for ryo_table::table::schema::ColumnNumber {
+            fn from(column: $crate::catalog::types::$column) -> Self {
+                Self::from(relation_row!(@ordinal column, $module $column; 0; []; $( $variant, )*))
             }
+        }
 
-            fn kind(&self, column: Self::Column) -> ryo_table::table::types::CellKind {
+        impl From<$crate::catalog::types::$column> for ryo_table::table::types::CellKind {
+            fn from(column: $crate::catalog::types::$column) -> Self {
                 match column {
-                    $( Self::Column::$variant => ryo_table::table::types::CellKind::$kind, )*
+                    $( $crate::catalog::types::$column::$variant => Self::$kind, )*
                 }
             }
+        }
 
-            fn words(row: Self::Row) -> [ryo_table::table::types::CellWord; [$( ryo_table::table::types::CellKind::$kind ),*].len()] {
+        impl From<$crate::catalog::types::$row> for [ryo_table::table::types::CellWord; [$( ryo_table::table::types::CellKind::$kind ),*].len()] {
+            fn from(row: $crate::catalog::types::$row) -> Self {
                 [ $( relation_row!(@word (row.$field) $kind $( $convert )?) ),* ]
             }
         }
@@ -150,17 +151,17 @@ impl From<ProjectionPoint> for PointName {
 
 /// Project typed rows into a worker's existing staging buffers.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct FormService<'a, E, D, I> {
+pub(super) struct FormService<E, D, I> {
     /// Typed row encoder for the admitted catalog.
     encoder: E,
     /// Delivery of partial reports to this batch's destination.
     reports: D,
     /// Worker measurement capability.
-    instruments: &'a I,
+    instruments: I,
 }
-impl<'a, E: CellsServicePort, D: RowWriterServicePort, I: Instruments> FormService<'a, E, D, I> {
+impl<E: CellsServicePort, D: RowWriterServicePort, I: Instruments> FormService<E, D, I> {
     /// Bind the worker's encoder, report delivery and instruments.
-    pub(super) const fn new(encoder: E, reports: D, instruments: &'a I) -> Self {
+    pub(super) const fn new(encoder: E, reports: D, instruments: I) -> Self {
         Self {
             encoder,
             reports,
@@ -169,79 +170,36 @@ impl<'a, E: CellsServicePort, D: RowWriterServicePort, I: Instruments> FormServi
     }
 }
 
-impl<E: CellsServicePort, D: RowWriterServicePort, I: Instruments> FormServicePort
-    for FormService<'_, E, D, I>
-{
-    #[inline]
-    fn project_rows(&self, batch: &mut impl TypedBatch, out: &mut impl EncodedRows) {
-        self.instruments.measure(ProjectionPoint::Batch.into(), || {
-            let sink = Projection {
-                encoder: &self.encoder,
-                out,
-            };
-            batch.drain(&mut Reporting::with(&self.reports, sink));
-        });
-    }
-}
-
-/// Borrow the worker's encoder and the destination for a single batch.
-struct Projection<'a, E, W> {
-    /// The selected encoder.
-    encoder: &'a E,
-    /// The existing staging buffers.
-    out: &'a mut W,
-}
-
-/// Route rows and partial reports without a dynamic dispatch per field.
-macro_rules! project_items {
+/// Encode exactly one row, preserving the declared relation and fixed column count.
+macro_rules! encode_entry {
     ( $( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
-        $( $(
-            impl<E: CellsServicePort, W: EncodedRows> Rows<crate::catalog::types::$row> for Projection<'_, E, W> {
-                #[inline]
-                fn write(&mut self, row: crate::catalog::types::$row) {
-                    let words = self.encoder.encode_row::<crate::catalog::types::$item>(row);
-                    self.out.words(Relation::$item, words.as_ref());
-                }
-                fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-                    self.out.report(Relation::$item, ReportScope::Project, report, missing);
-                }
-                fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
-                    self.out.report(Relation::$item, ReportScope::File(file), report, missing);
+        impl<E: CellsServicePort, D: RowWriterServicePort, I> FormService<E, D, I> {
+            /// Dispatch an admitted relation without erasing its stack representation.
+            fn encode<'a>(&self, entry: TypedEntry<'a>) -> EncodedEntry<'a> {
+                match entry {
+                    $( $(
+                        TypedEntry::$item(row) => EncodedEntry::$item(self.encoder.encode_row::<crate::catalog::types::$item>(row)),
+                    )* )*
+                    TypedEntry::Partial {relation, scope, report, missing} =>
+                        EncodedEntry::Partial(relation, self.reports.deliver(scope, report, missing)),
                 }
             }
-        )* )*
+        }
     };
 }
-each_relation!(project_items);
+each_relation!(encode_entry);
 
-/// Couple the partial-report service to this batch's typed sink.
-struct Reporting<'a, D, W> {
-    /// The worker's selected delivery service.
-    reports: &'a D,
-    /// The row encoder and destination for this drain.
-    sink: W,
-}
-
-impl<'a, D, W> Reporting<'a, D, W> {
-    /// Borrow the configured report service for the lifetime of this drain.
-    pub(crate) const fn with(reports: &'a D, sink: W) -> Self {
-        Self { reports, sink }
-    }
-}
-
-impl<R, D: RowWriterServicePort, W: Rows<R>> Rows<R> for Reporting<'_, D, W> {
-    #[inline]
-    fn write(&mut self, row: R) {
-        self.sink.write(row);
-    }
-
-    fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-        self.reports
-            .deliver::<R>(&mut self.sink, ReportScope::Project, report, missing);
-    }
-
-    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
-        self.reports
-            .deliver::<R>(&mut self.sink, ReportScope::File(file), report, missing);
+impl<E: CellsServicePort, D: RowWriterServicePort, I: Instruments> FormServicePort
+    for FormService<E, D, I>
+{
+    fn project_rows<'a>(
+        &self,
+        batch: impl IntoIterator<Item = TypedEntry<'a>>,
+    ) -> impl Iterator<Item = EncodedEntry<'a>> {
+        let span = self.instruments.span(ProjectionPoint::Batch.into());
+        batch.into_iter().map(move |entry| {
+            let _batch = &span;
+            self.encode(entry)
+        })
     }
 }

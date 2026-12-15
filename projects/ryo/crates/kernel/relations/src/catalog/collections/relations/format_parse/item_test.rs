@@ -1,7 +1,5 @@
 //! The parser outcome, not the summary's zero values, distinguishes empty, malformed and dynamic inputs.
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::FormatParseRow;
 use crate::cells::types::{FileId, Flag, Integer, NodeId};
 use crate::terms::types::Symbol;
@@ -24,7 +22,7 @@ fn format_parser_output_keeps_error_state_and_summary_columns_distinct() {
         CellWord::from(12_u64),
         CellWord::from((0xd_u64 << 32_u32) | 0xd),
     ];
-    let actual = <Declaration as RelationDeclaration>::Item::words(FormatParseRow {
+    let actual = crate::cases::encode::<Declaration>(FormatParseRow {
         id: NodeId::from(1_u64),
         dialect: Symbol::from(2_u32),
         representation: Symbol::from(3_u32),

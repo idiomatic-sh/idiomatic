@@ -21,34 +21,37 @@ macro_rules! flow_member {
         /// ```
         /// use ryo_relations::{
         ///     catalog::types::FlowMember,
-        ///     DescriptionService,
-        ///     catalog::interface::RelationsItem,
+        ///     factory, catalog::interface::CatalogServicePort,
         ///     catalog::types::{OptionalCapability, RelationPromise},
-        ///     description::interface::Description,
+        ///     description::interface::DescriptionServicePort,
         /// };
         ///
-        /// assert_eq!(DescriptionService.promise_of(FlowMember::relation()), RelationPromise::Optional(OptionalCapability::FlowMember));
+        /// let catalog = factory::new(instrumentation::Off);
+        /// let description = catalog.description();
+        /// assert_eq!(description.promise_of(catalog.typed_relation::<FlowMember>()), RelationPromise::Optional(OptionalCapability::FlowMember));
         /// ```
         ///
         /// ```
         /// use ryo_relations::{
-        ///     CatalogService,
-        ///     catalog::interface::Catalog,
+        ///     factory,
+        ///     catalog::interface::CatalogServicePort,
         ///     catalog::types::{Relation, RelationLookup},
         /// };
         ///
-        /// assert_eq!(CatalogService.relation_named("flow-member".into()), RelationLookup::Found(Relation::FlowMember));
+        /// let catalog = factory::new(instrumentation::Off);
+        /// assert_eq!(catalog.relation_named("flow-member".into()), RelationLookup::Found(Relation::FlowMember));
         /// ```
         ///
         /// ```
         /// use ryo_relations::{
         ///     catalog::types::FlowMemberColumn,
-        ///     CatalogService,
-        ///     catalog::interface::Catalog,
+        ///     factory,
+        ///     catalog::interface::CatalogServicePort,
         ///     catalog::types::Column,
         /// };
         ///
-        /// assert_eq!(CatalogService.column_name(Column::FlowMember(FlowMemberColumn::Block)), "block".into());
+        /// let catalog = factory::new(instrumentation::Off);
+        /// assert_eq!(catalog.column_name(Column::FlowMember(FlowMemberColumn::Block)), "block".into());
         /// ```
         #[derive(Clone, Copy, Debug)]
         pub struct FlowMember;

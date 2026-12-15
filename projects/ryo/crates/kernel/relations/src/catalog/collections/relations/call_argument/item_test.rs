@@ -1,8 +1,6 @@
 //! The `call_argument` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::CallArgumentRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
@@ -32,6 +30,6 @@ fn a_row_is_6_numbers_in_column_order() {
         CellWord::from(13_u64),
         CellWord::from(73_014_444_051_u64),
     ];
-    let actual = <Declaration as RelationDeclaration>::Item::words(row());
+    let actual = crate::cases::encode::<Declaration>(row());
     crate::cases::words(&actual, &expected);
 }

@@ -1,16 +1,14 @@
 //! Description regression cases.
 use super::interface::DescriptionServicePort;
 use super::types::ColumnDescription;
-use crate::catalog::interface::{Catalog as _, CatalogServicePort as _, ResolveCatalog as _};
+use crate::catalog::interface::CatalogServicePort as _;
 use crate::catalog::types::{
     CatalogField, Column, ColumnKeyness, DefinesColumn, FunctionColumn, Relation, RelationPromise,
 };
-use crate::description::interface::Description as _;
 use crate::description::types::{
     HostKind, HostedColumn, HostedRelation, KindVocabularies, KindVocabulary,
 };
 use crate::terms::types::{Vocabulary, WordBlock};
-use crate::{CatalogService, DescriptionService};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellKind, ColumnName};
@@ -18,42 +16,47 @@ use std::collections::BTreeSet;
 
 #[test]
 fn a_column_has_its_vocabulary_and_its_keyness() {
+    let catalog = crate::factory::new(Off);
+    let description = super::factory::new(Off);
     assert_eq!(
-        DescriptionService.vocabulary_of(Column::Defines(DefinesColumn::Kind)),
+        description.vocabulary_of(Column::Defines(DefinesColumn::Kind)),
         Vocabulary::Closed(WordBlock::Declaration)
     );
     assert_eq!(
-        DescriptionService.vocabulary_of(Column::Defines(DefinesColumn::Id)),
+        description.vocabulary_of(Column::Defines(DefinesColumn::Id)),
         Vocabulary::Open
     );
     assert_eq!(
-        CatalogService.is_key(Column::Function(FunctionColumn::Id)),
+        catalog.is_key(Column::Function(FunctionColumn::Id)),
         ColumnKeyness::Key
     );
     assert_eq!(
-        CatalogService.is_key(Column::Defines(DefinesColumn::Kind)),
+        catalog.is_key(Column::Defines(DefinesColumn::Kind)),
         ColumnKeyness::Plain
     );
 }
 
 #[test]
 fn optional_capability_identities_round_trip_without_weakening_baseline() {
+    let catalog = crate::factory::new(Off);
+    let description = super::factory::new(Off);
     let mut capabilities = BTreeSet::new();
-    for &relation in CatalogService.all() {
-        if let RelationPromise::Optional(capability) = DescriptionService.promise_of(relation) {
+    for &relation in catalog.all() {
+        if let RelationPromise::Optional(capability) = description.promise_of(relation) {
             assert!(capabilities.insert(capability));
             assert_eq!(super::service::capability_relation(capability), relation);
         }
     }
     assert_eq!(capabilities.len(), 45);
     assert_eq!(
-        DescriptionService.promise_of(Relation::Function),
+        description.promise_of(Relation::Function),
         RelationPromise::Baseline
     );
 }
 
 #[test]
 fn host_columns_and_language_vocabularies_keep_the_declared_spellings() {
+    let catalog = crate::factory::new(Off);
     let relation = HostedRelation {
         name: String::from("events").into(),
         columns: vec![HostedColumn {
@@ -62,17 +65,11 @@ fn host_columns_and_language_vocabularies_keep_the_declared_spellings() {
         }],
     };
     assert_eq!(
-        CatalogService.host_cell_kind(relation.columns[0].kind),
+        catalog.host_cell_kind(relation.columns[0].kind),
         CellKind::Number
     );
-    assert_eq!(
-        CatalogService.host_cell_kind(HostKind::Text),
-        CellKind::Symbol
-    );
-    assert_eq!(
-        CatalogService.host_cell_kind(HostKind::File),
-        CellKind::File
-    );
+    assert_eq!(catalog.host_cell_kind(HostKind::Text), CellKind::Symbol);
+    assert_eq!(catalog.host_cell_kind(HostKind::File), CellKind::File);
     assert_eq!(relation.name.as_ref(), "events");
     assert_eq!(relation.columns[0].name.as_ref(), "code");
     let words = KindVocabularies(vec![KindVocabulary {
@@ -91,7 +88,7 @@ fn host_columns_and_language_vocabularies_keep_the_declared_spellings() {
 #[test]
 fn bound_description_preserves_order_types_and_both_dependency_blocks() {
     let kit = Recorder::default();
-    let catalog = crate::factory::new(kit.clone()).catalog();
+    let catalog = crate::factory::new(kit.clone());
     let reader = catalog.description();
     let columns = reader.describe(
         catalog

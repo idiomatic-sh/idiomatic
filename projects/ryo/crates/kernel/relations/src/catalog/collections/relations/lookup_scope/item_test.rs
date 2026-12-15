@@ -1,7 +1,5 @@
 //! Independent distinct cells guard the public lookup-path fact layout.
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::LookupScopeRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
@@ -18,7 +16,7 @@ fn distinct_identities_and_depths_preserve_their_columns() {
         CellWord::from(13_u64),
         CellWord::from(64_424_509_457_u64),
     ];
-    let actual = <Declaration as RelationDeclaration>::Item::words(LookupScopeRow {
+    let actual = crate::cases::encode::<Declaration>(LookupScopeRow {
         reference: NodeId::from(3_u64),
         name: Symbol::from(5_u32),
         scope: NodeId::from(7_u64),

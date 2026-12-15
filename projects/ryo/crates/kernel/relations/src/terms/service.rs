@@ -4,18 +4,16 @@ use super::constants::{
     NO_SUCH_CONSTRUCT, NOT_A_DOCUMENT, NOT_A_KEYED_DOCUMENT, NOT_CODE, NOT_YET_READ, ORIGIN_OWNER,
     PARAMETER_OWNER, TERM_BASE, UNKNOWN_OWNER, VALUE_OWNER,
 };
-use super::interface::{Term, Terms, TermsServicePort};
+use super::interface::{Term, TermsServicePort};
 use super::types::{ReasonName, ReasonSpelling};
-use crate::TermsService as StaticTerms;
-use crate::terms::collections::vocabularies::interface::{
-    CollectWords, VocabulariesItem, VocabularyPoint, VocabularyProjectionServicePort,
-};
+use crate::terms::collections::vocabularies::interface::{VocabulariesItem, VocabularyPoint};
 use crate::terms::types::{
     AbsenceCause, DeclarationKind, DeclaredTerm, DependencyKind, DependencyOrigin, MappingKind,
     ParameterKind, Symbol, SymbolMeaning, UnknownReason, ValueKind, WordBlock, Wordness,
 };
 use instrumentation::{Instruments, PointName};
 use ryo_table::table::types::NameText;
+use ryo_tree::tree_read::types::ChildOrdinal;
 use strum::IntoEnumIterator as _;
 
 /// First reserved symbol assigned to this vocabulary block.
@@ -36,12 +34,76 @@ const fn start_of(block: WordBlock) -> Symbol {
 }
 impl<T: Term> From<T> for Symbol {
     fn from(term: T) -> Self {
-        (u32::from(start_of(T::BLOCK)) + u32::from(term.number())).into()
+        let ordinal: ChildOrdinal = term.into();
+        (u32::from(start_of(T::BLOCK)) + u32::from(ordinal)).into()
     }
 }
-impl<R> Terms for R
+impl From<VocabularyPoint> for PointName {
+    fn from(value: VocabularyPoint) -> Self {
+        Self::from(<&'static str>::from(value))
+    }
+}
+
+/// Read closed vocabularies during typing using the query worker's measurement adapter.
+#[derive(Clone)]
+pub(super) struct TermsService<I, D, P, V, M, K, O> {
+    /// The recorder selected for the whole vocabulary request.
+    instruments: I,
+    /// Closed declaration kind words.
+    declarations: D,
+    /// Closed parameter kind words.
+    parameters: P,
+    /// Closed value kind words.
+    values: V,
+    /// Closed mapping kind words.
+    mappings: M,
+    /// Closed dependency kind words.
+    dependencies: K,
+    /// Closed dependency origin words.
+    origins: O,
+}
+
+impl<I, D, P, V, M, K, O> TermsService<I, D, P, V, M, K, O>
 where
-    for<'a> &'a R: VocabularyProjectionServicePort,
+    I: Instruments,
+    D: VocabulariesItem<Word = DeclarationKind>,
+    P: VocabulariesItem<Word = ParameterKind>,
+    V: VocabulariesItem<Word = ValueKind>,
+    M: VocabulariesItem<Word = MappingKind>,
+    K: VocabulariesItem<Word = DependencyKind>,
+    O: VocabulariesItem<Word = DependencyOrigin>,
+{
+    /// Bind the query worker's instruments.
+    pub(super) const fn new(
+        instruments: I,
+        declarations: D,
+        parameters: P,
+        values: V,
+        mappings: M,
+        dependencies: K,
+        origins: O,
+    ) -> Self {
+        Self {
+            instruments,
+            declarations,
+            parameters,
+            values,
+            mappings,
+            dependencies,
+            origins,
+        }
+    }
+}
+
+impl<I, D, P, V, M, K, O> TermsServicePort for TermsService<I, D, P, V, M, K, O>
+where
+    I: Instruments,
+    D: VocabulariesItem<Word = DeclarationKind>,
+    P: VocabulariesItem<Word = ParameterKind>,
+    V: VocabulariesItem<Word = ValueKind>,
+    M: VocabulariesItem<Word = MappingKind>,
+    K: VocabulariesItem<Word = DependencyKind>,
+    O: VocabulariesItem<Word = DependencyOrigin>,
 {
     fn term_symbol<T>(&self, term: T) -> Symbol
     where
@@ -62,13 +124,13 @@ where
         };
         let ordinal = u32::from(number).into();
         let text = match within / BLOCK_SIZE {
-            0 => CollectWords::<DeclarationKind>::vocabulary(self).spelling_at(ordinal),
-            1 => CollectWords::<ParameterKind>::vocabulary(self).spelling_at(ordinal),
-            2 => CollectWords::<ValueKind>::vocabulary(self).spelling_at(ordinal),
-            3 => CollectWords::<MappingKind>::vocabulary(self).spelling_at(ordinal),
-            4 => CollectWords::<DependencyKind>::vocabulary(self).spelling_at(ordinal),
+            0 => self.declarations.spelling_at(ordinal),
+            1 => self.parameters.spelling_at(ordinal),
+            2 => self.values.spelling_at(ordinal),
+            3 => self.mappings.spelling_at(ordinal),
+            4 => self.dependencies.spelling_at(ordinal),
             5 => return SymbolMeaning::Unknown(number.into()),
-            6 => CollectWords::<DependencyOrigin>::vocabulary(self).spelling_at(ordinal),
+            6 => self.origins.spelling_at(ordinal),
             _ => None,
         };
         text.map_or(SymbolMeaning::Unassigned, SymbolMeaning::Word)
@@ -88,7 +150,7 @@ where
         {
             DeclaredTerm {
                 symbol: Symbol::from(term),
-                text: term.text(),
+                text: term.into(),
             }
         }
         DeclarationKind::iter()
@@ -109,48 +171,6 @@ where
             AbsenceCause::NoManifests => NO_MANIFESTS,
         }
     }
-}
-impl From<VocabularyPoint> for PointName {
-    fn from(value: VocabularyPoint) -> Self {
-        Self::from(<&'static str>::from(value))
-    }
-}
-
-/// Read closed vocabularies during typing using the query worker's measurement adapter.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct TermsService<I> {
-    /// The worker's kit, shared only with this owner’s vocabulary implementations.
-    instruments: I,
-}
-
-impl<I: Instruments> TermsService<I> {
-    /// Bind the query worker's instruments.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
-    }
-}
-
-impl VocabularyProjectionServicePort for &StaticTerms {
-    fn project<V>(&self, words: impl Iterator<Item = NameText<'static>>) -> Vec<NameText<'static>>
-    where
-        V: VocabulariesItem,
-    {
-        words.collect()
-    }
-}
-
-impl<I: Instruments> VocabularyProjectionServicePort for &TermsService<I> {
-    #[track_caller]
-    fn project<V>(&self, words: impl Iterator<Item = NameText<'static>>) -> Vec<NameText<'static>>
-    where
-        V: VocabulariesItem,
-    {
-        self.instruments
-            .measure(V::POINT.into(), || words.collect())
-    }
-}
-
-impl<I: Instruments> TermsServicePort for TermsService<I> {
     fn owner_of(&self, block: WordBlock) -> NameText<'static> {
         vocabulary_owner(block)
     }
@@ -160,20 +180,12 @@ impl<I: Instruments> TermsServicePort for TermsService<I> {
         }
         self.instruments
             .measure(VocabularyPoint::Words.into(), || match block {
-                WordBlock::Declaration => {
-                    CollectWords::<DeclarationKind>::vocabulary(self).ordered_words()
-                }
-                WordBlock::Parameter => {
-                    CollectWords::<ParameterKind>::vocabulary(self).ordered_words()
-                }
-                WordBlock::Value => CollectWords::<ValueKind>::vocabulary(self).ordered_words(),
-                WordBlock::Mapping => CollectWords::<MappingKind>::vocabulary(self).ordered_words(),
-                WordBlock::Dependency => {
-                    CollectWords::<DependencyKind>::vocabulary(self).ordered_words()
-                }
-                WordBlock::Origin => {
-                    CollectWords::<DependencyOrigin>::vocabulary(self).ordered_words()
-                }
+                WordBlock::Declaration => self.declarations.ordered_words(),
+                WordBlock::Parameter => self.parameters.ordered_words(),
+                WordBlock::Value => self.values.ordered_words(),
+                WordBlock::Mapping => self.mappings.ordered_words(),
+                WordBlock::Dependency => self.dependencies.ordered_words(),
+                WordBlock::Origin => self.origins.ordered_words(),
                 WordBlock::Unknown => Vec::new(),
             })
     }

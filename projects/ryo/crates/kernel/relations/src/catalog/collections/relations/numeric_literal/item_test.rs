@@ -1,8 +1,6 @@
 //! Five fixed words preserve IDs, symbols and the real source span.
 
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::NumericLiteralRow;
 use crate::cells::types::Value as CellValue;
 use crate::cells::types::{FileId, Flag, NodeId};
@@ -25,7 +23,7 @@ fn numeric_payload_is_a_symbol_without_widening_row_values() {
         CELL_VALUE_BYTES,
     );
     let actual = (
-        <Declaration as RelationDeclaration>::Item::words(NumericLiteralRow {
+        crate::cases::encode::<Declaration>(NumericLiteralRow {
             id: NodeId::from(3_u64),
             kind: Symbol::from(17_u32),
             value: Symbol::from(23_u32),

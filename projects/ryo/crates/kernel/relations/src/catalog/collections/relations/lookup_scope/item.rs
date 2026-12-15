@@ -22,34 +22,37 @@ macro_rules! lookup_scope {
         /// ```
         /// use ryo_relations::{
         ///     catalog::types::LookupScope,
-        ///     DescriptionService,
-        ///     catalog::interface::RelationsItem,
+        ///     factory, catalog::interface::CatalogServicePort,
         ///     catalog::types::{OptionalCapability, RelationPromise},
-        ///     description::interface::Description,
+        ///     description::interface::DescriptionServicePort,
         /// };
         ///
-        /// assert_eq!(DescriptionService.promise_of(LookupScope::relation()), RelationPromise::Optional(OptionalCapability::LookupScope));
+        /// let catalog = factory::new(instrumentation::Off);
+        /// let description = catalog.description();
+        /// assert_eq!(description.promise_of(catalog.typed_relation::<LookupScope>()), RelationPromise::Optional(OptionalCapability::LookupScope));
         /// ```
         ///
         /// ```
         /// use ryo_relations::{
-        ///     CatalogService,
-        ///     catalog::interface::Catalog,
+        ///     factory,
+        ///     catalog::interface::CatalogServicePort,
         ///     catalog::types::{Relation, RelationLookup},
         /// };
         ///
-        /// assert_eq!(CatalogService.relation_named("lookup-scope".into()), RelationLookup::Found(Relation::LookupScope));
+        /// let catalog = factory::new(instrumentation::Off);
+        /// assert_eq!(catalog.relation_named("lookup-scope".into()), RelationLookup::Found(Relation::LookupScope));
         /// ```
         ///
         /// ```
         /// use ryo_relations::{
         ///     catalog::types::LookupScopeColumn,
-        ///     CatalogService,
-        ///     catalog::interface::Catalog,
+        ///     factory,
+        ///     catalog::interface::CatalogServicePort,
         ///     catalog::types::Column,
         /// };
         ///
-        /// assert_eq!(CatalogService.column_name(Column::LookupScope(LookupScopeColumn::Depth)), "depth".into());
+        /// let catalog = factory::new(instrumentation::Off);
+        /// assert_eq!(catalog.column_name(Column::LookupScope(LookupScopeColumn::Depth)), "depth".into());
         /// ```
         #[derive(Clone, Copy, Debug)]
         pub struct LookupScope;

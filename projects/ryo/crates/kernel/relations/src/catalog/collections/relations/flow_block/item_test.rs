@@ -1,7 +1,5 @@
 //! Typed item contract for `flow-block`.
 use super::item::Declaration;
-use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::FlowBlockRow;
 
 use crate::cells::types::{FileId, Flag, Integer};
@@ -16,7 +14,7 @@ fn flow_block_preserves_typed_columns() {
         CellWord::from(1_u64),
         CellWord::from(5_u64),
     ];
-    let actual = <Declaration as RelationDeclaration>::Item::words(FlowBlockRow {
+    let actual = crate::cases::encode::<Declaration>(FlowBlockRow {
         block: Integer::from(1_i64),
         reachable: Flag::Raised,
         live: Flag::Raised,

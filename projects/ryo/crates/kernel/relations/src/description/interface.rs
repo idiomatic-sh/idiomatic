@@ -7,7 +7,7 @@ use crate::terms::types::Vocabulary;
 
 /// What is said of a relation beyond its shape: class, folder, provenance, promise, notes and vocabularies. Read by
 /// screen (`class_of`), project (`needs_notes`), the language and programs (the promise), per request or at link.
-pub trait Description {
+pub trait DescriptionServicePort {
     /// The relation's class (code, document, manifest, ..), which screen groups by.
     fn class_of(&self, relation: Relation) -> Class;
     /// The folder the relation's item lives in.
@@ -22,21 +22,18 @@ pub trait Description {
     ///
     /// ```
     /// use ryo_relations::{
-    ///     DescriptionService,
+    ///     catalog::interface::CatalogServicePort as _,
     ///     catalog::types::{Relation, RelationNotes},
-    ///     description::interface::Description,
+    ///     description::interface::DescriptionServicePort as _,
     /// };
     ///
-    /// assert_eq!(DescriptionService.needs_notes(Relation::SourceDependency), RelationNotes::Needed);
-    /// assert_eq!(DescriptionService.needs_notes(Relation::Function), RelationNotes::Unneeded);
+    /// let description = ryo_relations::factory::new(instrumentation::Off).description();
+    /// assert_eq!(description.needs_notes(Relation::SourceDependency), RelationNotes::Needed);
+    /// assert_eq!(description.needs_notes(Relation::Function), RelationNotes::Unneeded);
     /// ```
     fn needs_notes(&self, relation: Relation) -> RelationNotes;
     /// Whether the column's symbols are open names or words of a closed block.
     fn vocabulary_of(&self, column: Column) -> Vocabulary;
-}
-
-/// Produce an owned schema from the catalog's field stream.
-pub trait DescriptionServicePort: Description {
     /// Keep declaration order and resolve the vocabulary of every field.
     fn describe(
         &self,
