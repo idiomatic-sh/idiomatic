@@ -1,6 +1,6 @@
 //! Verify refused requests leave no output and complete both recorder spans.
 use super::interface::{ActiveKernelFactory, ActiveKernelServicePort};
-use crate::kernels::service_test::unary;
+use crate::kernels::service_test;
 use crate::run::interface::FrameAccess as _;
 use crate::test_tables::{Store, TestTable};
 use crate::{KernelRun, NodeTable, OperatorFault, PlanInput, PreparedStep, test_worker};
@@ -21,7 +21,7 @@ fn check<'a>(
 
 #[test]
 fn kernel_refuses_a_step_it_did_not_prepare() {
-    let (shape, project, union) = unary();
+    let (shape, project, union) = service_test::unary();
     let sources = [PlanInput::Relation(0.into())];
     let both = [sources[0], sources[0]];
     let input = TestTable::from_rows(&shape, &[&[41]]);
