@@ -3,7 +3,7 @@
 //! silently losing a row.
 
 use super::constants::{LIST_SEPARATOR, UNRENDERED};
-use super::interface::Rendering;
+use super::interface::RenderingServicePort;
 use super::types::{RenderRead, RenderRole, RenderedText};
 use crate::domain::node::types::SyntaxFile;
 use ruff_python_ast::{ExprContext, ExprRef};
@@ -58,17 +58,19 @@ fn render_list(list: &ruff_python_ast::ExprList, source: NameText<'_>) -> Option
 
 /// The `rendering` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct RenderingService<I, Voc> {
+pub(super) struct RenderingService<I, Voc> {
     /// Worker-selected spelling operations.
     spelling: Voc,
     /// Kit selected once for all render requests.
     instruments: I,
 }
 
-impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I> RenderingService<I, Voc> {
+impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I: ryo_language::Instruments>
+    RenderingService<I, Voc>
+{
     /// Bind the provider kit before the walk.
     #[must_use = "returns the expression renderer"]
-    pub(crate) const fn new(spelling: Voc, instruments: I) -> Self {
+    pub(super) const fn new(spelling: Voc, instruments: I) -> Self {
         Self {
             spelling,
             instruments,
@@ -77,7 +79,7 @@ impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I> Render
 }
 
 impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I: ryo_language::Instruments>
-    Rendering for RenderingService<I, Voc>
+    RenderingServicePort for RenderingService<I, Voc>
 {
     type Instruments = I;
 

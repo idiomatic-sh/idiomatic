@@ -6,7 +6,6 @@ use crate::domain::model_flow::service::ModelFlowService;
 use crate::domain::model_frames::service::ModelFramesService;
 use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::LexicalBuilder;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_reaching::service::ModelReachingService;
 use crate::domain::model_resolution::types::ResolutionBuilder;
 use crate::domain::model_schedule::service::ModelScheduleService;
@@ -20,8 +19,13 @@ pub(crate) fn new<I, L>(
 ) -> <PythonSemantics as SemanticProvider<I>>::Stages<L>
 where
     I: Instruments,
-    L: ModelLexical<Builder<I, ModelNamesService> = LexicalBuilder<I, L, ModelNamesService>>
-        + Clone,
+    L: ModelLexical<
+            Builder<I, <PythonSemantics as SemanticProvider<I>>::Names> = LexicalBuilder<
+                I,
+                L,
+                <PythonSemantics as SemanticProvider<I>>::Names,
+            >,
+        > + Clone,
 {
     let instruments = model.instruments.clone();
     let names = model.names;

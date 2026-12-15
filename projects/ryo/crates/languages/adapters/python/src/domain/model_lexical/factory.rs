@@ -24,7 +24,7 @@ where
         L,
         <PythonSemantics as SemanticProvider<I>>::Declarations<L>,
         <PythonSemantics as SemanticProvider<I>>::Definitions<L>,
-        ModelNamesService,
+        <PythonSemantics as SemanticProvider<I>>::Names,
         I,
     ) -> <PythonSemantics as SemanticProvider<I>>::ModelResolution<L>,
     I: Instruments,

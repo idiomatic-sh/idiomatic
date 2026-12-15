@@ -1,8 +1,8 @@
 //! Bind Python parsing and catalog readers to one semantic model.
 use super::use_case::{WalkNotes, WalkPorts, WalkProviderService, fixed_names};
 
+use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::settings::Settings;
 use crate::types::ModelLookups;
 use crate::types::{PythonSemantics, PythonWalk, SemanticProvider};
@@ -15,6 +15,7 @@ pub(crate) fn new<
     C,
     Q,
     Diag,
+    Scope,
     Constructors,
     Fields,
     Children,
@@ -64,7 +65,11 @@ pub(crate) fn new<
     BuiltinsFactory,
     LexicalFactory,
     LiteralsFactory,
+    Render,
+    Writer,
+    SpecFacts,
     RendererFactory,
+    SpecFactsFactory,
     LinksFactory,
     LayoutFactory,
     IndentFactory,
@@ -125,6 +130,14 @@ pub(crate) fn new<
         impl crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
         impl crate::domain::model_names::interface::NameBatchServicePort,
         impl ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+        impl crate::domain::rendering::interface::RenderingServicePort<Instruments = I>
+        + Send
+        + Sync
+        + 'static,
+        impl crate::domain::standard_format_spec::interface::StandardFormatSpecServicePort
+        + Send
+        + Sync
+        + 'static,
     >,
 >
 where
@@ -156,6 +169,7 @@ where
         LexicalFactory,
         LiteralsFactory,
         RendererFactory,
+        SpecFactsFactory,
         LinksFactory,
         LayoutFactory,
         IndentFactory,
@@ -183,67 +197,54 @@ where
     ExpressionFactory: FnOnce(I) -> L,
     NodesFactory: FnOnce() -> G,
     LabelsFactory: FnOnce(I) -> Labels,
-    DeclareFactory: FnOnce(
-        ModelLexicalService,
-        I,
-    ) -> <PythonSemantics as SemanticProvider<I>>::Declarations<
-        ModelLexicalService,
-    >,
-    DefineFactory: FnOnce(
-        ModelLexicalService,
-        <PythonSemantics as SemanticProvider<I>>::Declarations<ModelLexicalService>,
-        I,
-    ) -> <PythonSemantics as SemanticProvider<I>>::Definitions<
-        ModelLexicalService,
-    >,
-    ResolveFactory: FnOnce(
-        ModelLexicalService,
-        <PythonSemantics as SemanticProvider<I>>::Declarations<ModelLexicalService>,
-        <PythonSemantics as SemanticProvider<I>>::Definitions<ModelLexicalService>,
-        ModelNamesService,
-        I,
-    ) -> <PythonSemantics as SemanticProvider<I>>::ModelResolution<
-        ModelLexicalService,
-    >,
+    Scope: ModelLexical + Copy + Send + Sync + 'static,
     LookupsFactory: FnOnce(
         ModelLexicalService,
         I,
         DeclareFactory,
         DefineFactory,
         ResolveFactory,
-    ) -> ModelLookups<I, ModelLexicalService>,
-    BuilderFactory: FnOnce(
-        &ModelLookups<I, ModelLexicalService>,
-    ) -> <PythonSemantics as SemanticProvider<I>>::Builder,
-    BatchFactory: FnOnce(ModelNamesService, Words, I) -> Voc,
+    ) -> ModelLookups<I, Scope>,
+    BuilderFactory:
+        FnOnce(&ModelLookups<I, Scope>) -> <PythonSemantics as SemanticProvider<I>>::Builder,
+    BatchFactory: FnOnce(<PythonSemantics as SemanticProvider<I>>::Names, Words, I) -> Voc,
     OriginsFactory:
         FnOnce(crate::domain::unresolved_names::service::UnresolvedNamesService, I) -> Origins,
     BuiltinsFactory:
         FnOnce(crate::domain::qualification::service::QualificationService, I) -> Builtins,
     LexicalFactory: FnOnce(
-        ModelLexicalService,
-        ModelNamesService,
+        Scope,
+        <PythonSemantics as SemanticProvider<I>>::Names,
         G,
         C,
-        <PythonSemantics as SemanticProvider<I>>::ModelResolution<ModelLexicalService>,
+        <PythonSemantics as SemanticProvider<I>>::ModelResolution<Scope>,
         crate::domain::lexical_facts::interface::LexicalVocabulary<Voc, Origins, Builtins>,
         I,
     ) -> Lexical,
     LiteralsFactory: FnOnce(Voc, G, I) -> <PythonSemantics as SemanticProvider<I>>::Literals<Voc>,
-    RendererFactory: FnOnce(Voc, I) -> crate::domain::rendering::service::RenderingService<I, Voc>,
+    RendererFactory: FnOnce(Voc, I) -> Render,
+    Render: crate::domain::rendering::interface::RenderingServicePort<Instruments = I>
+        + Send
+        + Sync
+        + 'static,
     LinksFactory: FnOnce(I) -> Links,
     LayoutFactory: FnOnce(G, Links, I) -> Layout,
     IndentFactory: FnOnce(Voc, G, Layout, C, I) -> U,
     FormatFactory: FnOnce(Voc, G, I) -> D,
     RawFactory: FnOnce(Q, Voc, G, I) -> P,
     ParseFactory: FnOnce(Q, Voc, G, I) -> T,
-    FstringsFactory: FnOnce(Voc, G, I) -> <PythonSemantics as SemanticProvider<I>>::FStrings<Voc>,
+    SpecFactsFactory: FnOnce(G, I) -> SpecFacts,
+    FstringsFactory: FnOnce(Voc, G, SpecFacts, I) -> Writer,
+    Writer: crate::domain::standard_format_spec::interface::StandardFormatSpecServicePort
+        + Send
+        + Sync
+        + 'static,
     TypesFactory: FnOnce(G, I) -> crate::domain::type_facts::service::TypeFactsService<I, G>,
     ChildFactory: FnOnce(I) -> Children,
     FieldsFactory: FnOnce(I, Children) -> Fields,
     AnnotationsFactory: FnOnce(
         <PythonSemantics as SemanticProvider<I>>::Builder,
-        ModelLexicalService,
+        Scope,
         Arc<Lexical>,
         Semantic,
         I,
@@ -256,7 +257,7 @@ where
         Q,
         Voc,
         Diag,
-        &ModelLookups<I, ModelLexicalService>,
+        &ModelLookups<I, Scope>,
         G,
         <PythonSemantics as SemanticProvider<I>>::Literals<Voc>,
         Arc<Lexical>,
@@ -312,6 +313,7 @@ where
         lexical,
         literals,
         renderer,
+        spec_facts,
         links,
         layout,
         indent,
@@ -373,7 +375,7 @@ where
         formats: format(words(), nodes, kit()),
         raw_fields: raw(lookup.clone(), words(), nodes, kit()),
         literal_parses: parse(lookup, words(), nodes, kit()),
-        fstrings: fstrings(words(), nodes, kit()),
+        fstrings: fstrings(words(), nodes, spec_facts(nodes, kit()), kit()),
         direct,
         types: types(nodes, kit()),
         language: language(kit()),

@@ -2,9 +2,7 @@
 use super::constants::PARTIAL_CAUSE;
 use crate::domain::node::interface::NodeServicePort;
 
-use crate::domain::standard_format_spec::interface::StandardFormatSpec as _;
-use crate::domain::standard_format_spec::interface::WriteFString;
-use crate::domain::standard_format_spec::service::StandardFormatSpecService;
+use crate::domain::standard_format_spec::interface::StandardFormatSpecServicePort;
 use crate::domain::standard_format_spec::types::FStringInput;
 
 use crate::domain::raw_format::types::BraceFieldContext;
@@ -37,7 +35,7 @@ pub(crate) struct FormatSpecificationReader<'p, B, I, G, Voc> {
 impl<
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
     B,
-    I: WriteFString,
+    I: StandardFormatSpecServicePort,
     G: NodeServicePort,
 > FormatSpecificationReader<'_, B, I, G, Voc>
 where
@@ -78,7 +76,7 @@ where
                 let nested = parsed.fields.iter().any(|each| {
                     matches!(each.context, BraceFieldContext::FormatSpec { parent_ordinal } if parent_ordinal == field.ordinal)
                 });
-                let outcome = StandardFormatSpecService.recognize(FormatSpecText(&spec.0), nested.into(), target);
+                let outcome = self.writer.recognize(FormatSpecText(&spec.0), nested.into(), target);
                 rows.write(ryo_language::FormatSpecificationRow {
                     id: self.nodes.node_cell(&syntax, id),
                     ordinal: ryo_language::Integer::from(i64::try_from(field.ordinal.0).unwrap_or(i64::MAX)),
@@ -86,7 +84,7 @@ where
                     origin: self.nodes.node_cell(&syntax, id),
                     source_kind: self.spelling.fixed_word(words, memo, ryo_language::NameText::from(BRACE_STRING)),
                     value: self.spelling.word(words, ryo_language::NameText::from(spec.0.as_ref())),
-                    outcome: self.spelling.fixed_word(words, memo, StandardFormatSpecService.label(outcome)),
+                    outcome: self.spelling.fixed_word(words, memo, self.writer.label(outcome)),
                     invalid_type: self.writer.invalid_type_word(words, outcome),
                     selector: self.spelling.word(words, ryo_language::NameText::from(field.selector_text.0.as_ref())),
                     conversion: self.writer.conversion_word(words, field.conversion),

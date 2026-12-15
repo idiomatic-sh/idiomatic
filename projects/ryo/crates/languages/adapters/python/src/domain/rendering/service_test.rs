@@ -1,7 +1,11 @@
 //! Unit tests for the `rendering` service.
 
-use super::interface::Rendering as _;
-use super::service::RenderingService;
+use super::interface::RenderingServicePort;
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{
+    Dictionaries as _, Flag, Position, RenderContext, RenderOutcome, RenderRequest, TextBytes,
+};
+
 use super::types::RenderRole;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::syntax_files::with_file;
@@ -47,18 +51,61 @@ fn subject((source, role): Input) -> Value {
         });
         rendered = expr
             .and_then(|expr_ref| {
-                RenderingService::new(
-                    crate::fixtures::contracts::spelling(),
-                    crate::fixtures::contract::QuietKit,
+                super::factory::new(crate::fixtures::contracts::spelling(), QuietKit).render(
+                    expr_ref,
+                    role,
+                    NameText::from(source),
                 )
-                .render(expr_ref, role, NameText::from(source))
             })
             .map(|value| value.0);
     });
     rendered.map(|text| -> &'static str { Box::leak(text.into_boxed_str()) })
 }
 
+/// Check the same parsed expression and its independently interned spelling.
+fn check(service: &impl RenderingServicePort) {
+    let source = "value\n";
+    let parsed = ruff_python_parser::parse_unchecked(
+        source,
+        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
+    );
+    let table =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let walked = crate::fixtures::syntax_files::SyntaxFixture::new(source, parsed.syntax(), table);
+    let file = walked.file();
+    let at = Position::from(2_u32);
+    let expr = file
+        .nodes
+        .iter()
+        .find_map(|node| node.as_expr_ref())
+        .expect("expression");
+    let expected = Some(super::types::RenderedText("value".to_owned()));
+    assert_eq!(service.target(expr), Flag::Lowered);
+    assert_eq!(
+        service.render(expr, RenderRole::AttributeReceiver, file.text),
+        expected
+    );
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
+    let mut words = ryo_language::Dictionaries::layer(
+        &dictionaries,
+        &ryo_language::FrozenDictionary::default(),
+    );
+    let text = dictionaries.intern(&mut words, TextBytes::from(b"value".as_slice()));
+    let expected_rendering = RenderOutcome::Rendered(text);
+    let request = RenderRequest {
+        node: at,
+        context: &RenderContext::from("attribute-receiver".to_owned()),
+    };
+    assert_eq!(
+        service.render_file(&file, &request, &mut words),
+        expected_rendering
+    );
+}
 #[test]
 fn succeeds() {
+    check(&super::factory::new(
+        crate::fixtures::contracts::spelling(),
+        QuietKit,
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

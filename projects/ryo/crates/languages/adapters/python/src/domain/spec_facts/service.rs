@@ -2,7 +2,7 @@
 //! that holds it, through any format spec it stands in; the interpolations of one f-string are numbered in the order they are
 //! written, and one that stands in the format spec of another has that one for its parent.
 
-use super::interface::SpecFacts;
+use super::interface::SpecFactsServicePort;
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeIndexServicePort;
 
@@ -15,21 +15,23 @@ use ryo_language::Position;
 
 /// The `spec_facts` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct SpecFactsService<I, G> {
+pub(super) struct SpecFactsService<I, G> {
     /// The kit selected by the worker.
     instruments: I,
     /// Selected field index.
     nodes: G,
 }
 
-impl<I, G> SpecFactsService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeIndexServicePort> SpecFactsService<I, G> {
     /// Bind the worker kit without copying it into any field record.
-    pub(crate) const fn new(nodes: G, instruments: I) -> Self {
+    pub(super) const fn new(nodes: G, instruments: I) -> Self {
         Self { instruments, nodes }
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeIndexServicePort> SpecFacts for SpecFactsService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeIndexServicePort> SpecFactsServicePort
+    for SpecFactsService<I, G>
+{
     fn owner(&self, file: &SyntaxFile<'_>, at: Position) -> Option<Position> {
         let mut below = at;
         let mut above = ryo_language::Element::from((file.table, at)).parent;

@@ -6,7 +6,7 @@ use ruff_python_ast::ExprRef;
 use ryo_language::{Dictionary, Flag, Instruments, NameText, RenderOutcome, RenderRequest};
 
 /// The `rendering` concept interface.
-pub(crate) trait Rendering {
+pub(crate) trait RenderingServicePort {
     /// Worker owning both the syntax tree and the output dictionary.
     type Instruments: Instruments;
 

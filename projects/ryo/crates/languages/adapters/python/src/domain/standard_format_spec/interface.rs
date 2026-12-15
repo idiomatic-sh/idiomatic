@@ -3,7 +3,7 @@
 use super::types::{FormatSpecText, NestedFields, StandardFormatTarget, StandardSpecOutcome};
 
 /// The `standard_format_spec` concept interface.
-pub(crate) trait StandardFormatSpec {
+pub(crate) trait StandardFormatSpecServicePort {
     /// The label of an outcome, as the relation names it.
     fn label(&self, outcome: StandardSpecOutcome) -> ryo_language::NameText<'static>;
 
@@ -16,10 +16,7 @@ pub(crate) trait StandardFormatSpec {
         nested: NestedFields,
         target: StandardFormatTarget,
     ) -> StandardSpecOutcome;
-}
 
-/// Emit standard format specifications for a complete f-string batch.
-pub(crate) trait WriteFString {
     /// A conversion as a word of the file; the word of no text for none.
     fn conversion_word(
         &self,

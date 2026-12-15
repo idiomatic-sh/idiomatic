@@ -1,6 +1,6 @@
 //! Finite recognition of static standard format specs for Python language facts.
 use super::constants::{DYNAMIC, INVALID_TYPE, OTHER_ERROR, RECOGNIZED};
-use super::interface::StandardFormatSpec;
+use super::interface::StandardFormatSpecServicePort;
 use super::types::{
     Alignment, DecimalDigit, FormatSpecText, NestedFields, PresentationCharacter,
     StandardFormatTarget, StandardSpecOutcome,
@@ -12,17 +12,50 @@ use crate::domain::literal_facts::types::StringValue;
 use crate::domain::node::interface::NodeServicePort;
 
 use crate::domain::spec_facts::constants::{FSTRING, NO_TEXT};
-use crate::domain::spec_facts::interface::SpecFacts;
+use crate::domain::spec_facts::interface::SpecFactsServicePort;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
 use crate::domain::unresolved_names::types::Unresolved;
 use ruff_python_ast::AnyNodeRef;
 
-/// The `standard_format_spec` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct StandardFormatSpecService;
+/// Project interpolation rows using the selected field and node readers.
+#[derive(Debug)]
+pub(super) struct StandardFormatSpecService<I, G, F, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
+    /// Worker recorder.
+    instruments: I,
+    /// Read typed nodes and intern words.
+    nodes: G,
+    /// Interpolation ownership and ordering.
+    facts: F,
+}
 
-impl StandardFormatSpec for StandardFormatSpecService {
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    G,
+    F,
+> StandardFormatSpecService<I, G, F, Voc>
+{
+    /// Bind the two readers once per worker.
+    pub(super) const fn new(spelling: Voc, nodes: G, facts: F, instruments: I) -> Self {
+        Self {
+            spelling,
+            instruments,
+            nodes,
+            facts,
+        }
+    }
+}
+
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    G: NodeServicePort,
+    F: SpecFactsServicePort,
+> StandardFormatSpecServicePort for StandardFormatSpecService<I, G, F, Voc>
+{
     fn label(&self, outcome: StandardSpecOutcome) -> ryo_language::NameText<'static> {
         ryo_language::NameText::from(match outcome {
             StandardSpecOutcome::Recognized => RECOGNIZED,
@@ -111,42 +144,6 @@ impl StandardFormatSpec for StandardFormatSpecService {
             StandardSpecOutcome::Recognized
         }
     }
-}
-
-/// Project interpolation rows using the selected field and node readers.
-#[derive(Debug)]
-pub(crate) struct FStringWriter<I, G, F, Voc> {
-    /// Worker-selected spelling operations.
-    spelling: Voc,
-    /// Worker recorder.
-    instruments: I,
-    /// Read typed nodes and intern words.
-    nodes: G,
-    /// Interpolation ownership and ordering.
-    facts: F,
-}
-
-impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G, F>
-    FStringWriter<I, G, F, Voc>
-{
-    /// Bind the two readers once per worker.
-    pub(crate) const fn new(spelling: Voc, nodes: G, facts: F, instruments: I) -> Self {
-        Self {
-            spelling,
-            instruments,
-            nodes,
-            facts,
-        }
-    }
-}
-
-impl<
-    Voc: crate::domain::model_names::interface::NameBatchServicePort,
-    I: ryo_language::Instruments,
-    G: NodeServicePort,
-    F: SpecFacts,
-> super::interface::WriteFString for FStringWriter<I, G, F, Voc>
-{
     fn conversion_word(
         &self,
         words: &mut ryo_language::Dictionary,
@@ -214,22 +211,19 @@ impl<
                 let Some(origin) = self.nodes.id_of(&**spec) else {
                     continue;
                 };
-                let (value, outcome) =
-                    match LiteralFactsService.format_spec_value(AnyNodeRef::from(&**spec), text) {
-                        Some(StringValue::Known(text)) => (
-                            self.spelling.word(words, text),
-                            StandardFormatSpecService.recognize(
-                                FormatSpecText(<&str>::from(text)),
-                                false.into(),
-                                target,
-                            ),
-                        ),
-                        Some(StringValue::Interpolated) => (
-                            UnresolvedNamesService.unknown(Unresolved::InterpolatedString),
-                            StandardSpecOutcome::Dynamic,
-                        ),
-                        None => continue,
-                    };
+                let (value, outcome) = match LiteralFactsService
+                    .format_spec_value(AnyNodeRef::from(&**spec), text)
+                {
+                    Some(StringValue::Known(text)) => (
+                        self.spelling.word(words, text),
+                        self.recognize(FormatSpecText(<&str>::from(text)), false.into(), target),
+                    ),
+                    Some(StringValue::Interpolated) => (
+                        UnresolvedNamesService.unknown(Unresolved::InterpolatedString),
+                        StandardSpecOutcome::Dynamic,
+                    ),
+                    None => continue,
+                };
                 let parent = self.facts.parent_place(syntax, group, *each);
                 rows.write(ryo_language::FormatSpecificationRow {
                     id: self.nodes.node_cell(syntax, each.owner),
@@ -246,11 +240,7 @@ impl<
                         ryo_language::NameText::from(FSTRING),
                     ),
                     value,
-                    outcome: self.spelling.fixed_word(
-                        words,
-                        memo,
-                        StandardFormatSpecService.label(outcome),
-                    ),
+                    outcome: self.spelling.fixed_word(words, memo, self.label(outcome)),
                     invalid_type: self.invalid_type_word(words, outcome),
                     selector: self.spelling.fixed_word(
                         words,

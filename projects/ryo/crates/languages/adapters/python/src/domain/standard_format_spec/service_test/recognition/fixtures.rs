@@ -1,12 +1,22 @@
 //! The support of the group's tests.
 use super::super::super::{
-    interface::StandardFormatSpec as _, service::StandardFormatSpecService,
-    types::StandardSpecOutcome as Outcome,
+    interface::StandardFormatSpecServicePort, types::StandardSpecOutcome as Outcome,
 };
 use crate::domain::standard_format_spec::types::StandardFormatTarget;
 use crate::domain::standard_format_spec::types::{FormatSpecText, PresentationCharacter};
 use crate::domain::standard_library::types::{PythonMajor, PythonMinor, TargetVersion};
 
+/// Select the actual worker implementation for grammar probes.
+fn reader() -> impl StandardFormatSpecServicePort {
+    use crate::fixtures::contract::QuietKit;
+    let nodes = crate::domain::node::factory::new();
+    crate::domain::standard_format_spec::factory::new(
+        crate::fixtures::contracts::spelling(),
+        nodes,
+        crate::domain::spec_facts::factory::new(nodes, QuietKit),
+        QuietKit,
+    )
+}
 /// Python 3 at the given minor release, as the recognizer is asked about it.
 pub(super) fn target(minor: i64) -> StandardFormatTarget {
     TargetVersion {
@@ -31,7 +41,7 @@ pub(super) fn static_clauses_and_unicode_fill_are_recognized() -> String {
     ] {
         observed.push(format!(
             "{:?}",
-            StandardFormatSpecService.recognize(FormatSpecText(spec), false.into(), target(10))
+            reader().recognize(FormatSpecText(spec), false.into(), target(10))
         ));
     }
     observed.join("|")
@@ -51,7 +61,7 @@ pub(super) fn unsupported_type_is_distinct_from_other_structural_error() -> Stri
     ] {
         observed.push(format!(
             "{:?}",
-            StandardFormatSpecService.recognize(FormatSpecText(spec), false.into(), target(10))
+            reader().recognize(FormatSpecText(spec), false.into(), target(10))
         ));
     }
     observed.join("|")
@@ -61,11 +71,11 @@ pub(super) fn dynamic_outer_is_deferred_but_nested_specs_can_be_observed_separat
     let mut observed: Vec<String> = Vec::new();
     observed.push(format!(
         "{:?}",
-        StandardFormatSpecService.recognize(FormatSpecText(".{width}g"), true.into(), target(10))
+        reader().recognize(FormatSpecText(".{width}g"), true.into(), target(10))
     ));
     observed.push(format!(
         "{:?}",
-        StandardFormatSpecService.recognize(FormatSpecText("y"), false.into(), target(10))
+        reader().recognize(FormatSpecText("y"), false.into(), target(10))
     ));
     observed.join("|")
 }
@@ -74,11 +84,11 @@ pub(super) fn zero_coercion_is_version_bound() -> String {
     let mut observed: Vec<String> = Vec::new();
     observed.push(format!(
         "{:?}",
-        StandardFormatSpecService.recognize(FormatSpecText("z.2f"), false.into(), target(10))
+        reader().recognize(FormatSpecText("z.2f"), false.into(), target(10))
     ));
     observed.push(format!(
         "{:?}",
-        StandardFormatSpecService.recognize(FormatSpecText("z.2f"), false.into(), target(11))
+        reader().recognize(FormatSpecText("z.2f"), false.into(), target(11))
     ));
     observed.join("|")
 }

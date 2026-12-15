@@ -75,7 +75,69 @@ fn subject(given: Input) -> &'static str {
     Box::leak(observed.into_boxed_str())
 }
 
+use crate::domain::standard_format_spec::interface::StandardFormatSpecServicePort;
+use crate::domain::standard_format_spec::types::{
+    FStringInput, FormatSpecText, PresentationCharacter, StandardSpecOutcome,
+};
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts::{Positions, node};
+use ryo_language::{Dictionaries as _, NameText, Symbol, TextBytes};
+
+/// Check the grammar, projected vocabulary and the actual interpolation row.
+fn check(service: &impl StandardFormatSpecServicePort) {
+    let target = super::fixtures::target(11);
+    let outcome = StandardSpecOutcome::InvalidType(PresentationCharacter('y'));
+    let label = NameText::from("invalid-type");
+    assert_eq!(
+        service.recognize(FormatSpecText("*^30y"), false.into(), target),
+        outcome
+    );
+    assert_eq!(service.label(outcome), label);
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
+    let mut words = ryo_language::Dictionaries::layer(
+        &dictionaries,
+        &ryo_language::FrozenDictionary::default(),
+    );
+    let converted = Symbol::from(u32::from(
+        dictionaries.intern(&mut words, TextBytes::from(b"r".as_slice())),
+    ));
+    let invalid = Symbol::from(u32::from(
+        dictionaries.intern(&mut words, TextBytes::from(b"y".as_slice())),
+    ));
+    let conversion = Some(crate::domain::format_syntax::types::FormatCharacter('r'));
+    assert_eq!(service.conversion_word(&mut words, conversion), converted);
+    assert_eq!(service.invalid_type_word(&mut words, outcome), invalid);
+    let source = "f'{x:03d}'\n";
+    let parsed = ruff_python_parser::parse_unchecked(
+        source,
+        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
+    );
+    let table =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let walked = crate::fixtures::syntax_files::SyntaxFixture::new(source, parsed.syntax(), table);
+    let file = walked.file();
+    let input = FStringInput {
+        syntax: &file,
+        target,
+        owned: &mut Vec::new(),
+        memo: &mut crate::domain::model_names::types::FixedWords::default(),
+        text: &mut crate::domain::model::types::TextBuffer::default(),
+    };
+    let expected = Positions(vec![node(2)]);
+    let mut rows = Positions::default();
+    assert_ne!(rows, expected);
+    service.fstring_rows(input, &mut words, &mut rows);
+    assert_eq!(rows, expected);
+}
 #[test]
 fn succeeds() {
+    let nodes = crate::domain::node::factory::new();
+    check(&super::super::super::factory::new(
+        crate::fixtures::contracts::spelling(),
+        nodes,
+        crate::domain::spec_facts::factory::new(nodes, QuietKit),
+        QuietKit,
+    ));
+
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

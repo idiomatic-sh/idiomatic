@@ -5,7 +5,7 @@ use crate::domain::spec_facts::types::{OwnedField, SpecOrdinal};
 use ryo_language::Position;
 
 /// The `spec_facts` concept interface.
-pub(crate) trait SpecFacts {
+pub(crate) trait SpecFactsServicePort {
     /// The f-string that holds the element at `at`: the nearest f-string above it that is no format spec; none outside one.
     #[must_use = "returns a value that should be used by the caller"]
     fn owner(&self, file: &SyntaxFile<'_>, at: Position) -> Option<Position>;

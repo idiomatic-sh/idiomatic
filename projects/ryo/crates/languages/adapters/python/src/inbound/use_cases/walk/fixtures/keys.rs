@@ -196,6 +196,10 @@ fn class_fill<U, Voc>(
         U,
         Voc,
         impl ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+        impl crate::domain::rendering::interface::RenderingServicePort<Instruments = QuietKit>
+        + Send
+        + Sync
+        + 'static,
     >,
     file: &mut DirectFile<'_, QuietKit>,
     relation: Relation,

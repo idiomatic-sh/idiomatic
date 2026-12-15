@@ -1,8 +1,8 @@
 //! The `spec_facts` service's cases: the interpolations of the f-strings of a source, each with the f-string that holds it and
 //! the interpolation whose format spec it stands in.
 
-use super::interface::SpecFacts as _;
-use super::service::SpecFactsService;
+use super::interface::SpecFactsServicePort;
+
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
@@ -37,7 +37,7 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut owned = Vec::new();
-        let facts = SpecFactsService::new(NodeService, QuietKit);
+        let facts = super::factory::new(NodeService, QuietKit);
         facts.owned_fields(file, &mut owned);
         for group in owned.chunk_by(|left, right| left.owner == right.owner) {
             for each in group {
@@ -55,8 +55,46 @@ fn subject(source: Input) -> &'static str {
     Box::leak(shown.join("|").into_boxed_str())
 }
 
+/// Read the two nested fields and verify their ownership and parent order.
+fn check(service: &impl SpecFactsServicePort) {
+    use super::types::{OwnedField, SpecOrdinal};
+    let source = "f'{x:{width}}'\n";
+    let parsed = ruff_python_parser::parse_unchecked(
+        source,
+        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
+    );
+    let table =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let walked = crate::fixtures::syntax_files::SyntaxFixture::new(source, parsed.syntax(), table);
+    let file = walked.file();
+    let owner = Position::from(2_u32);
+    let outer = OwnedField {
+        owner,
+        field: Position::from(4_u32),
+    };
+    let inner = OwnedField {
+        owner,
+        field: Position::from(7_u32),
+    };
+    let expected = vec![outer, inner];
+    let mut fields = Vec::new();
+    assert_ne!(fields, expected);
+    service.owned_fields(&file, &mut fields);
+    assert_eq!(fields, expected);
+    assert_eq!(service.owner(&file, inner.field), Some(owner));
+    assert_eq!(service.owner(&file, owner), None);
+    assert_eq!(
+        service.parent_place(&file, &expected, inner),
+        Some(SpecOrdinal(0))
+    );
+    assert_eq!(service.parent_place(&file, &expected, outer), None);
+}
 #[test]
 fn succeeds() {
+    check(&super::factory::new(
+        crate::domain::node::factory::new(),
+        QuietKit,
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
@@ -125,8 +163,8 @@ fn worker_index_controls_nested_field_ownership() {
     with_file("f'{x:{width}}'\n", &mut |file| {
         let requests = RefCell::new(Vec::new());
         let kit = FieldKit::default();
-        let ordinary = SpecFactsService::new(NodeService, QuietKit);
-        let linked = SpecFactsService::new(
+        let ordinary = super::factory::new(NodeService, QuietKit);
+        let linked = super::factory::new(
             FieldIndex {
                 requested: &requests,
                 spec: Field::FormatSpec,
@@ -153,7 +191,7 @@ fn worker_index_controls_nested_field_ownership() {
             Some(super::types::SpecOrdinal(0))
         );
         requests.borrow_mut().clear();
-        let redirected = SpecFactsService::new(
+        let redirected = super::factory::new(
             FieldIndex {
                 requested: &requests,
                 spec: Field::Annotation,

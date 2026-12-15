@@ -1,9 +1,13 @@
-//! Construct the rendering component for one worker.
-
-/// Bind the renderer to this parser's spelling.
-pub(crate) const fn new<I, V>(spelling: V, kit: I) -> super::service::RenderingService<I, V>
+//! Bind expression rendering to the selected Python vocabulary.
+use super::interface::RenderingServicePort;
+use crate::domain::model_names::interface::NameBatchServicePort;
+/// Keep the vocabulary and measurements on the file worker.
+pub(crate) fn new<I>(
+    spelling: impl NameBatchServicePort,
+    instruments: I,
+) -> impl RenderingServicePort<Instruments = I> + Send + Sync + 'static
 where
-    V: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
 {
-    super::service::RenderingService::new(spelling, kit)
+    super::service::RenderingService::new(spelling, instruments)
 }

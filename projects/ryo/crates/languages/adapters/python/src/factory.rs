@@ -151,6 +151,7 @@ where
             crate::domain::lexical_facts::factory::new,
             crate::domain::literal_facts::factory::new,
             crate::domain::rendering::factory::new,
+            crate::domain::spec_facts::factory::new,
             crate::domain::token_links::factory::new,
             crate::domain::layout_facts::factory::new,
             crate::domain::indent_region::factory::new,
@@ -202,6 +203,11 @@ pub(crate) fn direct_walk<Q, I, L, S, Voc, Diag>(
     + use<Q, Diag, Voc, I, L, S>,
     Voc,
     impl ryo_language::walk::interface::SyntaxServicePort
+    + Send
+    + Sync
+    + 'static
+    + use<Q, Diag, Voc, I, L, S>,
+    impl crate::domain::rendering::interface::RenderingServicePort<Instruments = I>
     + Send
     + Sync
     + 'static
@@ -538,19 +544,24 @@ type Declarations<I, L> = ModelDeclarationsService<I, L>;
 /// Indexed definitions with the same declaration rules.
 type Definitions<I, L> = ModelDefinitionsService<I, L, Declarations<I, L>>;
 /// Resolution over the worker's namespace and definition indexes.
-type Resolution<I, L> =
-    ModelResolutionService<I, L, Declarations<I, L>, Definitions<I, L>, ModelNamesService>;
+type Resolution<I, L> = ModelResolutionService<
+    I,
+    L,
+    Declarations<I, L>,
+    Definitions<I, L>,
+    <PythonSemantics as SemanticProvider<I>>::Names,
+>;
 
 /// The worker's complete model graph, parameterized by its selected lexical reader.
 type WorkerModel<I, L> = ModelBuilder<
     I,
-    <L as ModelLexical>::Builder<I, ModelNamesService>,
+    <L as ModelLexical>::Builder<I, <PythonSemantics as SemanticProvider<I>>::Names>,
     <Declarations<I, L> as ModelDeclarationsServicePort>::Builder<I, L, Declarations<I, L>>,
     <Definitions<I, L> as ModelDefinitionsServicePort>::Builder<
         I,
         L,
         Declarations<I, L>,
-        ModelNamesService,
+        <PythonSemantics as SemanticProvider<I>>::Names,
     >,
     <Resolution<I, L> as ModelResolutionServicePort>::Builder<I, L, Resolution<I, L>>,
     ModelScheduleService<I, L, Definitions<I, L>>,
@@ -566,10 +577,10 @@ type WorkerModel<I, L> = ModelBuilder<
             Definitions<I, L>,
             Declarations<I, L>,
             ModelFramesService<I>,
-            ModelNamesService,
+            <PythonSemantics as SemanticProvider<I>>::Names,
         >,
     >,
-    ModelNamesService,
+    <PythonSemantics as SemanticProvider<I>>::Names,
     Definitions<I, L>,
 >;
 
@@ -578,16 +589,10 @@ impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
     type Definitions<L: ModelLexical> = Definitions<I, L>;
     type ModelResolution<L: ModelLexical + Clone> = Resolution<I, L>;
     type Stages<L: ModelLexical> = WorkerModel<I, L>;
-    type FStrings<Voc: crate::domain::model_names::interface::NameBatchServicePort> =
-        crate::domain::standard_format_spec::service::FStringWriter<
-            I,
-            Self::Nodes,
-            crate::domain::spec_facts::service::SpecFactsService<I, Self::Nodes>,
-            Voc,
-        >;
     type Literals<Voc: crate::domain::model_names::interface::NameBatchServicePort> =
         LiteralWriter<I, Self::Nodes, Voc>;
     type Nodes = crate::domain::node::service::NodeService;
+    type Names = ModelNamesService;
     type Builder = WorkerModel<I, ModelLexicalService>;
 }
 

@@ -54,8 +54,9 @@ where
 }
 
 /// Keep the worker's selected ports visible to tests of indexed file views.
-type FixtureWalk<S, N, B, F, L, A, E, R, D, P, T, U, Voc, Y> =
-    WalkProviderService<WalkPorts<S, N, QuietKit, B, F, L, A, E, R, D, P, T, U, Voc, Y>>;
+type FixtureWalk<S, N, B, F, L, A, E, R, D, P, T, U, Voc, Y, Render, Writer> = WalkProviderService<
+    WalkPorts<S, N, QuietKit, B, F, L, A, E, R, D, P, T, U, Voc, Y, Render, Writer>,
+>;
 
 /// Builds the concrete `WalkProviderServicePort` over Python's default parser settings and quiet instruments.
 #[must_use = "caller walks Python files through this use case"]
@@ -87,6 +88,14 @@ pub(crate) fn walk_with_nodes(
     impl crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
     impl crate::domain::model_names::interface::NameBatchServicePort,
     impl ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+    impl crate::domain::rendering::interface::RenderingServicePort<Instruments = QuietKit>
+    + Send
+    + Sync
+    + 'static,
+    impl crate::domain::standard_format_spec::interface::StandardFormatSpecServicePort
+    + Send
+    + Sync
+    + 'static,
 > {
     crate::inbound::use_cases::walk::factory::new(
         QuietKit,
@@ -127,6 +136,7 @@ pub(crate) fn walk_with_nodes(
                 crate::domain::lexical_facts::factory::new,
                 crate::domain::literal_facts::factory::new,
                 crate::domain::rendering::factory::new,
+                crate::domain::spec_facts::factory::new,
                 crate::domain::token_links::factory::new,
                 crate::domain::layout_facts::factory::new,
                 crate::domain::indent_region::factory::new,
@@ -202,6 +212,7 @@ pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProvide
                 crate::domain::lexical_facts::factory::new,
                 crate::domain::literal_facts::factory::new,
                 crate::domain::rendering::factory::new,
+                crate::domain::spec_facts::factory::new,
                 crate::domain::token_links::factory::new,
                 crate::domain::layout_facts::factory::new,
                 crate::domain::indent_region::factory::new,
@@ -323,6 +334,7 @@ observe!(ReferenceRow, occurrence);
 observe!(ResolvesRow, definition);
 observe!(DefinesRow, id);
 observe!(QualifiedNameRow, id);
+observe!(FormatSpecificationRow, id);
 observe!(BindingEventRow, occurrence);
 observe!(BindingReadRow, reference);
 observe!(BindingResolutionRow, event);

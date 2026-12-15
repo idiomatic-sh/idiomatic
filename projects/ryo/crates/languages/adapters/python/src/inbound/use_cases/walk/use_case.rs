@@ -26,7 +26,8 @@ use crate::domain::qualification::constants::{
 };
 use crate::domain::raw_format::interface::RawFormatServicePort;
 use crate::domain::relations::types::{PythonFile, PythonWalkFile};
-use crate::domain::rendering::interface::Rendering as _;
+use crate::domain::rendering::interface::RenderingServicePort;
+use crate::domain::standard_format_spec::interface::StandardFormatSpecServicePort;
 use crate::domain::standard_library::interface::StandardLibrary as _;
 use crate::domain::standard_library::service::StandardLibraryService;
 use crate::domain::standard_library::types::{
@@ -130,6 +131,8 @@ pub(crate) struct WalkPorts<
     U,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
     Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+    Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
+    Writer: StandardFormatSpecServicePort + Send + Sync + 'static,
 > {
     /// Worker projection for formats.
     pub(crate) formats: D,
@@ -140,9 +143,9 @@ pub(crate) struct WalkPorts<
     /// Interpolation rows for the standard format grammar.
     pub(crate) spelling: Voc,
     /// Worker interpolation projection.
-    pub(crate) fstrings: <PythonSemantics as SemanticProvider<I>>::FStrings<Voc>,
+    pub(crate) fstrings: Writer,
     /// Readers shared by direct and lazy file views.
-    pub(crate) direct: PythonWalk<I, R, U, Voc, Y>,
+    pub(crate) direct: PythonWalk<I, R, U, Voc, Y, Render>,
     /// Lazy semantic stages selected by the provider.
     pub(crate) builder: <PythonSemantics as SemanticProvider<I>>::Builder,
     /// Whole-file expression types.
@@ -302,9 +305,13 @@ impl<
         + Sync
         + 'static,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
+    Writer: StandardFormatSpecServicePort + Send + Sync + 'static,
     Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
 > WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y>>
+    for WalkProviderService<
+        WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y, Render, Writer>,
+    >
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -497,12 +504,16 @@ impl<
     Tree: ryo_language::TreeRead,
     V,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
+    Writer: StandardFormatSpecServicePort + Send + Sync + 'static,
     Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
 > WalkUseCase
     for WalkUseCaseImpl<
         '_,
         Tree,
-        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y>>,
+        WalkProviderService<
+            WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y, Render, Writer>,
+        >,
         V,
     >
 where
@@ -515,7 +526,9 @@ where
     F: FormatSyntaxOutboundPort,
     L: LiteralExpressionOutboundPort,
     V: ParsedVisitServicePort<
-        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y>>,
+        WalkProviderService<
+            WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y, Render, Writer>,
+        >,
     >,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -890,8 +903,9 @@ impl<
     R: FillsServicePort<I>,
     U: IndentRegionServicePort + Send + Sync + 'static,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
     Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
-> PythonWalk<I, R, U, Voc, Y>
+> PythonWalk<I, R, U, Voc, Y, Render>
 {
     /// Direct readers also serve already indexed views.
     const fn direct(&self) -> &Self {
@@ -913,11 +927,13 @@ impl<
     T,
     U,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
+    Writer: StandardFormatSpecServicePort + Send + Sync + 'static,
     Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
-> WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y>>
+> WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y, Render, Writer>>
 {
     /// Readers shared by lazy and direct views.
-    const fn direct(&self) -> &PythonWalk<I, R, U, Voc, Y> {
+    const fn direct(&self) -> &PythonWalk<I, R, U, Voc, Y, Render> {
         &self.ports.direct
     }
 }
@@ -927,8 +943,10 @@ impl<
     R: FillsServicePort<I>,
     U: IndentRegionServicePort + Send + Sync + 'static,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
     Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
-> ryo_language::SyntaxRenderer<PythonWalk<I, R, U, Voc, Y>> for PythonWalk<I, R, U, Voc, Y>
+> ryo_language::SyntaxRenderer<PythonWalk<I, R, U, Voc, Y, Render>>
+    for PythonWalk<I, R, U, Voc, Y, Render>
 {
     const RENDER: Option<ryo_language::SyntaxWriter<Self>> =
         Some(|worker, file, request, words| {
@@ -943,8 +961,9 @@ impl<
     R: FillsServicePort<I>,
     U: IndentRegionServicePort + Send + Sync + 'static,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
     Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
-> Fillers for PythonWalk<I, R, U, Voc, Y>
+> Fillers for PythonWalk<I, R, U, Voc, Y, Render>
 {
     type Instruments = I;
     fn instruments(&self) -> &Self::Instruments {
@@ -1061,11 +1080,18 @@ impl<
         + Sync
         + 'static,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
+    Writer: StandardFormatSpecServicePort + Send + Sync + 'static,
     Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
 >
     ryo_language::SyntaxRenderer<
-        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y>>,
-    > for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y>>
+        WalkProviderService<
+            WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y, Render, Writer>,
+        >,
+    >
+    for WalkProviderService<
+        WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y, Render, Writer>,
+    >
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -1108,8 +1134,13 @@ impl<
         + Sync
         + 'static,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
+    Writer: StandardFormatSpecServicePort + Send + Sync + 'static,
     Y: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
-> Fillers for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y>>
+> Fillers
+    for WalkProviderService<
+        WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc, Y, Render, Writer>,
+    >
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,

@@ -51,11 +51,12 @@ pub(crate) struct PythonWalk<
     U,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
     Y,
+    Render,
 > {
     /// Worker-selected grammar and field names.
     pub(crate) vocabulary: Y,
     /// Renderer shared by ordinary and lazy file callbacks.
-    pub(crate) renderer: crate::domain::rendering::service::RenderingService<I, Voc>,
+    pub(crate) renderer: Render,
     /// Named indentation reader shared by indexed and lazy views.
     pub(crate) indentation: U,
     /// Recorder for direct relation calls.
@@ -70,8 +71,10 @@ pub(crate) struct PythonWalk<
 
 /// Static type selection for the linked provider's semantic stages.
 pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
-    /// Interpolation writer selected for the standard format grammar.
-    type FStrings<Voc: crate::domain::model_names::interface::NameBatchServicePort>: crate::domain::standard_format_spec::interface::WriteFString
+    /// The vocabulary shared by all passes using the selected scope policy.
+    type Names: crate::domain::model_names::interface::ModelNames
+        + crate::domain::model_names::interface::InternNames
+        + Copy
         + Send
         + Sync
         + 'static;
@@ -168,7 +171,7 @@ pub(crate) struct ModelLookups<
     /// Read syntax and scope positions.
     pub(crate) lexical: L,
     /// Intern and classify names.
-    pub(crate) names: crate::domain::model_names::service::ModelNamesService,
+    pub(crate) names: <PythonSemantics as SemanticProvider<I>>::Names,
     /// Redirect global and nonlocal bindings.
     pub(crate) declarations: <PythonSemantics as SemanticProvider<I>>::Declarations<L>,
     /// Read and route indexed definitions.
