@@ -69,7 +69,7 @@ fn replay() -> Result<(), ReplayError> {
             fixtures::bind_worker,
         )?;
     suite.run_corpus_matrix_with::<run::UnionReplay, _>(&run_dir, fixtures::bind_worker)?;
-    suite.run_corpus_matrix_with::<run::WorkerWriteReplay, _>(&run_dir, fixtures::bind_worker)?;
+    suite.run_corpus_matrix_with::<run::WorkerWriteReplay, _>(&run_dir, fixtures::bind_words)?;
     suite
         .run_corpus_matrix_with::<run::BoundItemReplay<true>, _>(&run_dir, fixtures::bind_worker)?;
     suite.run_corpus_matrix_with::<run::BoundItemReplay<false>, _>(
@@ -291,8 +291,13 @@ use ryo_replay::{OperationId, ReplayError};
 
 /// Pair one syntax operation with its exact point and fixture.
 macro_rules! syntax_case {
+    ($suite:ident; SnapshotReplay, $case:ident, $manifest:ident, $op:literal, $point:literal) => {
+        syntax_case!($suite; SnapshotReplay, $case, $manifest, $op, $point, |kit: ryo_replay::RecordingKit| {
+            (crate::fixtures::bind_scan(kit.clone(), kit.at_point($point)), ryo_operators::factory::new)
+        });
+    };
     ($suite:ident; $replay:ident, $case:ident, $manifest:ident, $op:literal, $point:literal) => {
-        syntax_case!($suite; $replay, $case, $manifest, $op, $point, crate::fixtures::bind_worker);
+        syntax_case!($suite; $replay, $case, $manifest, $op, $point, |kit:ryo_replay::RecordingKit| crate::fixtures::bind_scan(kit.clone(),kit.at_point($point)));
     };
     ($suite:ident; $replay:ident, $case:ident, $manifest:ident, $op:literal, $point:literal, $bind:expr) => {
         struct $case;
@@ -399,38 +404,33 @@ fn edge_replays(
         "run.pattern-dispatch",
         "ryo_operators::run::concepts::prefix_pattern_walk::service::resolve_pattern_dispatch"
     );
-    let with_snapshots = |kit| (fixtures::bind_worker(kit), ryo_operators::factory::new);
     syntax_case!(suite;
         SnapshotReplay,
         SnapshotSteps,
         edge,
         "prepare.snapshot-steps",
-        "ryo_operators::prepare::concepts::step_snapshot::service::snapshot_nodes",
-        with_snapshots
+        "ryo_operators::prepare::concepts::step_snapshot::service::snapshot_nodes"
     );
     syntax_case!(suite;
         SnapshotReplay,
         SnapshotPattern,
         edge,
         "prepare.snapshot-pattern",
-        "ryo_operators::prepare::concepts::prefix_pattern_snapshot::service::snap_tree_pattern",
-        with_snapshots
+        "ryo_operators::prepare::concepts::prefix_pattern_snapshot::service::snap_tree_pattern"
     );
     syntax_case!(suite;
         SnapshotReplay,
         SnapshotPrefix,
         edge,
         "prepare.snapshot-prefix",
-        "ryo_operators::prepare::concepts::prefix_snapshot::service::snapshot_prefix",
-        with_snapshots
+        "ryo_operators::prepare::concepts::prefix_snapshot::service::snapshot_prefix"
     );
     syntax_case!(suite;
         SnapshotReplay,
         SnapshotGraph,
         edge,
         "prepare.snapshot-graph",
-        "ryo_operators::prepare::concepts::snapshot::service::snapshot_prepared",
-        with_snapshots
+        "ryo_operators::prepare::concepts::snapshot::service::snapshot_prepared"
     );
     syntax_case!(suite;
         PrefixReplay,

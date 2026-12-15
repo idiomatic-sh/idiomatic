@@ -312,6 +312,33 @@ where
     Words: ryo_symbols::intern::interface::InternServicePort,
 {
     let scan = prefix(kit.clone(), &file_tree);
+    using_dictionary_bound(
+        (file_tree, scan),
+        dictionaries,
+        steps,
+        shapes,
+        tables,
+        kit,
+        dictionary,
+    )
+}
+/// Restore a replay using its already selected syntax worker.
+pub(crate) fn using_dictionary_bound<'plan, Tree, I, Words, Prefix>(
+    file_tree: (Tree, Prefix),
+    dictionaries: Words,
+    steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
+    shapes: &[Shape],
+    tables: Vec<TestTable>,
+    kit: I,
+    dictionary: ryo_symbols::intern::types::Dictionary,
+) -> Result<Work<I, Tree, Words, Prefix>, ops::OperatorFault>
+where
+    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    I: Instruments,
+    Words: ryo_symbols::intern::interface::InternServicePort,
+{
+    let (file_tree, scan) = file_tree;
     with_selection(
         (file_tree, dictionaries, scan),
         steps,

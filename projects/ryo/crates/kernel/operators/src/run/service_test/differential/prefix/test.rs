@@ -1342,13 +1342,8 @@ fn prepare_coloring_test_program(
     (program, first_node, second_node)
 }
 
-#[test]
-fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let kind_vocab = intern_kind_words(&mut dict);
-    let kind_words = kind_vocab.vocabulary_words();
-    let text_kinds = [TextCarriage::Carries; 6];
-    let source = b"eval exec".to_vec();
+/// Mixed repeated and singleton token postings for the frame coloring test.
+fn build_coloring_tree() -> impl TreeReadServicePort {
     let mut tree = builder::empty_tree();
     let sink = tree.writer(Count::from(6_000_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
@@ -1359,6 +1354,16 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     sink.leave_node(Offset::from(9));
     let _done = sink.finished();
 
+    tree
+}
+#[test]
+fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let kind_vocab = intern_kind_words(&mut dict);
+    let kind_words = kind_vocab.vocabulary_words();
+    let text_kinds = [TextCarriage::Carries; 6];
+    let source = b"eval exec".to_vec();
+    let tree = build_coloring_tree();
     let (program, first_node, second_node) = prepare_coloring_test_program(kind_words, &mut dict);
     let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     let prefix = builder::prefix(Off, &tree);

@@ -270,16 +270,66 @@ pub(crate) fn invocation(
     })
 }
 
+/// Restore a replay using its already selected syntax worker.
+pub(crate) fn restore_bound<Tree, I, Words, Inputs, Prefix>(
+    file_tree: (Tree, Prefix),
+    dictionaries: Words,
+    op: &op::OperatorCall,
+    inputs: Inputs,
+    shapes: &[Shape],
+    tables: Vec<TestTable>,
+    kit: I,
+) -> Result<builder::Work<I, Tree, Words, Prefix>, op::OperatorFault>
+where
+    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
+    Inputs: IntoIterator<Item = op::PlanInput<'static>>,
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    I: Instruments,
+    Words: ryo_symbols::intern::interface::InternServicePort,
+{
+    let sources = inputs.into_iter().collect::<Vec<_>>();
+    restore_graph_bound(
+        file_tree,
+        dictionaries,
+        &[(op, sources.as_slice())],
+        shapes,
+        tables,
+        kit,
+    )
+}
+/// Restore a replay using its already selected syntax worker.
+pub(crate) fn restore_graph_bound<'plan, Tree, I, Words, Prefix>(
+    file_tree: (Tree, Prefix),
+    dictionaries: Words,
+    steps: &[(&'plan op::OperatorCall, &'plan [op::PlanInput<'plan>])],
+    shapes: &[Shape],
+    tables: Vec<TestTable>,
+    kit: I,
+) -> Result<builder::Work<I, Tree, Words, Prefix>, op::OperatorFault>
+where
+    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    I: Instruments,
+    Words: ryo_symbols::intern::interface::InternServicePort,
+{
+    let base = dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    builder::using_dictionary_bound(file_tree, dictionaries, steps, shapes, tables, kit, base)
+}
+
+/// A captured worker together with its independently recorded answer.
+type PreparedWork<I, Tree, Words, Prefix> =
+    Preparation<builder::Work<I, Tree, Words, Prefix>, Oracle>;
 /// Build one worker over the captured source tables.
-pub(crate) fn prepare<Tree, I, Words>(
-    file_tree: Tree,
+pub(crate) fn prepare<Tree, I, Words, Prefix>(
+    file_tree: (Tree, Prefix),
     dictionaries: Words,
     cap: &Capture,
     kit: I,
     project: bool,
     op: OperationId,
-) -> Result<Preparation<builder::Work<I, Tree, Words>, Oracle>, ReplayError>
+) -> Result<PreparedWork<I, Tree, Words, Prefix>, ReplayError>
 where
+    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     I: Instruments,
     Words: ryo_symbols::intern::interface::InternServicePort,
@@ -288,13 +338,14 @@ where
 }
 
 /// Restore a decoded worker with one supplied source per captured table.
-pub(crate) fn prepare_invocation<Tree, I, Words>(
-    file_tree: Tree,
+pub(crate) fn prepare_invocation<Tree, I, Words, Prefix>(
+    file_tree: (Tree, Prefix),
     dictionaries: Words,
     data: Invocation,
     kit: I,
-) -> Result<Preparation<builder::Work<I, Tree, Words>, Oracle>, ReplayError>
+) -> Result<PreparedWork<I, Tree, Words, Prefix>, ReplayError>
 where
+    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     I: Instruments,
     Words: ryo_symbols::intern::interface::InternServicePort,
@@ -307,7 +358,7 @@ where
     } = data;
     let sources = (0..shapes.len()).map(|ordinal| op::PlanInput::Supplied(ordinal.into()));
     Ok(Preparation {
-        prepared: builder::restore(
+        prepared: restore_bound(
             file_tree,
             dictionaries,
             &call,
@@ -572,13 +623,14 @@ fn partition_steps(
 }
 
 /// Restore and bind all supplied relations before the measured probe.
-pub(crate) fn partition_work<Tree, Words>(
-    file_tree: Tree,
+pub(crate) fn partition_work<Tree, Words, Prefix>(
+    file_tree: (Tree, Prefix),
     dictionaries: Words,
     input: PartitionInput,
     kit: ryo_replay::ComponentKit,
-) -> Result<builder::Work<ryo_replay::ComponentKit, Tree, Words>, ReplayError>
+) -> Result<builder::Work<ryo_replay::ComponentKit, Tree, Words, Prefix>, ReplayError>
 where
+    Prefix: ryo_operators::prefix::interface::PrefixServicePort,
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     Words: ryo_symbols::intern::interface::InternServicePort,
 {
@@ -619,7 +671,9 @@ where
     }
     let operators = op::OperatorCatalogService::new(op::OperatorItems::all(), kit.clone());
     let compare = op::CompareService::new(op::FunctionItems::all(), kit.clone());
-    let stop_policy = op::StopsService::new(compare.selected_functions().clone(), kit.clone());
+    let (file_tree, prefix) = file_tree;
+    let stop_policy =
+        op::StopsService::new(compare.selected_functions().clone(), prefix, kit.clone());
     let kernels = op::KernelsService::new(&operators, compare, dictionaries.clone(), kit.clone());
     let plan = op::PrepareService::new(kernels.clone(), dictionaries.clone(), kit.clone())
         .prepare(&graph, &[], &mut dictionary)
@@ -709,12 +763,31 @@ pub(crate) fn bind_worker(
 ) -> (
     ryo_replay::RecordingKit,
     impl ryo_symbols::intern::interface::InternServicePort,
-    impl ryo_tree::tree_read::interface::TreeReadServicePort,
+    (
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
+    ),
 ) {
+    bind_scan(kit.clone(), kit)
+}
+/// Select the syntax recorder while preparing the worker, outside the measured operation.
+pub(crate) fn bind_scan(
+    kit: ryo_replay::RecordingKit,
+    observer: impl Instruments,
+) -> (
+    ryo_replay::RecordingKit,
+    impl ryo_symbols::intern::interface::InternServicePort,
+    (
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_operators::prefix::interface::PrefixServicePort,
+    ),
+) {
+    let tree = builder::empty_tree();
+    let prefix = builder::prefix(observer, &tree);
     (
         kit,
         ryo_symbols::factory::new(instrumentation::Off),
-        builder::empty_tree(),
+        (tree, prefix),
     )
 }
 

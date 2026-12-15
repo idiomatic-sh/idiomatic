@@ -1,10 +1,12 @@
 //! Construct the observer-backed stop service.
 /// Construct the stop service with its observer.
 pub(crate) fn stops_new(bencher: divan::Bencher<'_, '_>, size: u32) {
+    let prefix = crate::builder::prefix(instrumentation::Off, &crate::builder::empty_tree());
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
             ryo_operators::StopsService::new(
                 ryo_operators::FunctionItems::all(),
+                prefix.clone(),
                 std::hint::black_box(instrumentation::Off),
             )
         });
@@ -39,7 +41,11 @@ pub(crate) fn stopped(bencher: divan::Bencher<'_, '_>, size: u32, empty: bool) {
         crate::builder::at(&mut work, 0.into()),
         "driver publishes producer rows",
     ));
-    let service = ops::StopsService::new(ryo_operators::FunctionItems::all(), instrumentation::Off);
+    let service = ops::StopsService::new(
+        ryo_operators::FunctionItems::all(),
+        crate::builder::prefix(instrumentation::Off, &work.input.tree),
+        instrumentation::Off,
+    );
     let mut answer = || {
         service.stopped(
             &work.plan,
@@ -75,15 +81,16 @@ use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, Re
 /// The original projection produced fifteen rows, so its source must pass admission.
 pub(crate) struct StopsReplay;
 impl<
+    Prefix: ryo_operators::prefix::interface::PrefixServicePort + 'static,
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     Words: ryo_symbols::intern::interface::InternServicePort,
     I: Instruments,
-> ReplayCase<I, (I, Words, Tree)> for StopsReplay
+> ReplayCase<I, (I, Words, (Tree, Prefix))> for StopsReplay
 {
     const OPERATION: OperationId = OperationId::new("stop-project");
     type Prepared = (
-        ryo_operators::StopsService<I>,
-        crate::builder::Work<I, Tree, Words>,
+        ryo_operators::StopsService<I, Prefix>,
+        crate::builder::Work<I, Tree, Words, Prefix>,
     );
     type Expected = ryo_operators::StopAnswer;
     type Output<'a>
@@ -92,16 +99,17 @@ impl<
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (I, Words, Tree),
+        kit: (I, Words, (Tree, Prefix)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (kit, dictionaries, file_tree) = kit;
+        let prefix = file_tree.1.clone();
         let result = crate::fixtures::prepare(
             file_tree,
             dictionaries.clone(),
             capture,
             kit.clone(),
             true,
-            <Self as ReplayCase<I, (I, Words, Tree)>>::OPERATION,
+            <Self as ReplayCase<I, (I, Words, (Tree, Prefix))>>::OPERATION,
         )?;
         let answer = if result.expected.rows == 0 {
             return Err(crate::fixtures::err(
@@ -112,7 +120,7 @@ impl<
         };
         Ok(Preparation {
             prepared: (
-                ryo_operators::StopsService::new(ryo_operators::FunctionItems::all(), kit),
+                ryo_operators::StopsService::new(ryo_operators::FunctionItems::all(), prefix, kit),
                 result.prepared,
             ),
             expected: answer,

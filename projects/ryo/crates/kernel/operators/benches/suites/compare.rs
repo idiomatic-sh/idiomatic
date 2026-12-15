@@ -270,13 +270,17 @@ use crate::projection::ProjectionKit;
 /// Restore one real select projection on materialized symbol columns so the kernel calls its text writer.
 struct TextReplay<T>(PhantomData<T>);
 impl<
+    Prefix: ryo_operators::prefix::interface::PrefixServicePort + 'static,
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     Words: ryo_symbols::intern::interface::InternServicePort,
     T: ScalarCase,
-> ReplayCase<RecordingKit, (RecordingKit, Words, Tree)> for TextReplay<T>
+> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Prefix))> for TextReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = (builder::Work<ProjectionKit, Tree, Words>, ProjectionKit);
+    type Prepared = (
+        builder::Work<ProjectionKit, Tree, Words, Prefix>,
+        ProjectionKit,
+    );
     type Expected = String;
     type Output<'a> = (
         Result<
@@ -290,7 +294,7 @@ impl<
     );
     fn prepare(
         capture: &Capture,
-        kit: (RecordingKit, Words, Tree),
+        kit: (RecordingKit, Words, (Tree, Prefix)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (kit, dictionaries, file_tree) = kit;
         let operands: Vec<String> =
@@ -338,7 +342,7 @@ impl<
             count: op::CountMark::Unmarked,
         });
         let observer = ProjectionKit::new(&kit);
-        let prepared = builder::using_dictionary(
+        let prepared = builder::using_dictionary_bound(
             file_tree,
             dictionaries.clone(),
             &[(&call, &[op::PlanInput::Supplied(0.into())])],

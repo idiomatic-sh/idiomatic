@@ -1178,15 +1178,12 @@ fn shield_a_multihop_prefix_differential_oracle_300_plans() {
         };
 
         let program = plan.prepare(&[root], kind_words, &mut dict);
+        let compiled = usize::from(builder::prefix(Off, &tree).compiled_matcher_count(&program));
         assert!(
-            usize::from(
-                builder::prefix(Off, &builder::empty_tree()).compiled_matcher_count(&program)
-            ) > 0,
+            compiled > 0,
             "case {case_idx} failed to compile any prefix matcher"
         );
-        total_compiled += usize::from(
-            builder::prefix(Off, &builder::empty_tree()).compiled_matcher_count(&program),
-        );
+        total_compiled += compiled;
         let frozen = fixture_words.freeze(dict);
         let out = assert_multihop_parity(&MultiParityRun {
             program: &program,
@@ -1559,13 +1556,12 @@ fn multihop_probed_base_unification_seed_anchor_and_sibling_semijoin_parity() {
     );
 
     let program = plan.prepare(&[has_later_sib], kind_words, &mut dict);
+    let tree = build_two_ident_call_tree(7);
     assert!(
-        builder::prefix(Off, &builder::empty_tree()).compiled_node_count(&program)
-            >= Count::from(2_usize),
+        builder::prefix(Off, &tree).compiled_node_count(&program) >= Count::from(2_usize),
         "expected both probed Base unification and sibling semijoin to compile"
     );
     let frozen = ryo_symbols::factory::new(Off).freeze(dict);
-    let tree = build_two_ident_call_tree(7);
     let run = |src: &[u8], tr: &_| {
         run_own_parity(
             &program,
