@@ -124,3 +124,70 @@ pub(crate) const TYPE_FLAG: &str = "flag";
 pub(crate) const ARTICLE_AN: &str = "an";
 /// Indefinite article before consonant-leading column names.
 pub(crate) const ARTICLE_A: &str = "a";
+
+/// Operator name for an antijoin.
+pub(crate) const OP_ANTIJOIN: &str = "antijoin";
+/// `as-of` operator name.
+pub(crate) const OP_AS_OF: &str = "as-of";
+/// `axis` operator name.
+pub(crate) const OP_AXIS: &str = "axis";
+/// `capture` operator name.
+pub(crate) const OP_CAPTURE: &str = "capture";
+/// `closure` operator name.
+pub(crate) const OP_CLOSURE: &str = "closure";
+/// `cycles` operator name.
+pub(crate) const OP_CYCLES: &str = "cycles";
+/// `difference` operator name.
+pub(crate) const OP_DIFFERENCE: &str = "difference";
+/// `extend` operator name.
+pub(crate) const OP_EXTEND: &str = "extend";
+/// `fits-rendered` operator name.
+pub(crate) const OP_FITS_RENDERED: &str = "fits-rendered";
+/// `follow` operator name.
+pub(crate) const OP_FOLLOW: &str = "follow";
+/// `group-count` operator name.
+pub(crate) const OP_GROUP_COUNT: &str = "group-count";
+/// `group-digest` operator name.
+pub(crate) const OP_GROUP_DIGEST: &str = "group-digest";
+/// `group-max` operator name.
+pub(crate) const OP_GROUP_MAX: &str = "group-max";
+/// `group-min` operator name.
+pub(crate) const OP_GROUP_MIN: &str = "group-min";
+/// `group-ordinal` operator name.
+pub(crate) const OP_GROUP_ORDINAL: &str = "group-ordinal";
+/// `intersection` operator name.
+pub(crate) const OP_INTERSECTION: &str = "intersection";
+/// `join` sugar call name lowered to a two-source `select`.
+pub(crate) const OP_JOIN: &str = "join";
+/// `order` operator name.
+pub(crate) const OP_ORDER: &str = "order";
+/// `ordered-dfs` operator name.
+pub(crate) const OP_ORDERED_DFS: &str = "ordered-dfs";
+/// `ordered-match` operator name.
+pub(crate) const OP_ORDERED_MATCH: &str = "ordered-match";
+/// `prefixes` operator name.
+pub(crate) const OP_PREFIXES: &str = "prefixes";
+/// `project` operator name.
+pub(crate) const OP_PROJECT: &str = "project";
+/// `rank` operator name.
+pub(crate) const OP_RANK: &str = "rank";
+/// `render-syntax` operator name.
+pub(crate) const OP_RENDER_SYNTAX: &str = "render-syntax";
+/// `replace` operator name.
+pub(crate) const OP_REPLACE: &str = "replace";
+/// `rows` operator name.
+pub(crate) const OP_ROWS: &str = "rows";
+/// `source-matches` operator name.
+pub(crate) const OP_SOURCE_MATCHES: &str = "source-matches";
+/// `span-between` operator name.
+pub(crate) const OP_SPAN_BETWEEN: &str = "span-between";
+/// `span-bounds` operator name.
+pub(crate) const OP_SPAN_BOUNDS: &str = "span-bounds";
+/// `subtree-class` operator name.
+pub(crate) const OP_SUBTREE_CLASS: &str = "subtree-class";
+/// `union` operator name.
+pub(crate) const OP_UNION: &str = "union";
+/// `words` operator name.
+pub(crate) const OP_WORDS: &str = "words";
+/// `worklist` operator name.
+pub(crate) const OP_WORKLIST: &str = "worklist";

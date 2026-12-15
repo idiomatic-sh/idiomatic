@@ -14,9 +14,16 @@ fn decode_projection_within_output_budget() {
     }
     let _prof = Profiler::builder().testing().build();
     let retained = crate::live_bytes();
-    for n in [256_u64, 1024] {
+    for (n, columns) in [
+        (256_u64, &["file", "span"][..]),
+        (
+            1024,
+            &[
+                "id", "file", "span", "kind", "parent", "start", "end", "text",
+            ][..],
+        ),
+    ] {
         let initial = crate::blocks();
-        let mut allocated = 0_u64;
         for _ in 0..n {
             let binding = crate::blocks();
             let arguments = ryo_plan::factory::new(Off).arguments();
@@ -25,7 +32,7 @@ fn decode_projection_within_output_budget() {
             let service = ryo_plan::factory::new((arguments, parsers, text, Off)).operator_calls();
 
             assert_eq!(crate::blocks(), binding);
-            let (given, lookup, expected) = inputs::projection();
+            let (given, lookup, expected) = inputs::projection_of(columns);
             let before = crate::blocks();
             assert_eq!(
                 service.build_operator_call(
@@ -36,10 +43,12 @@ fn decode_projection_within_output_budget() {
                 ),
                 Ok(expected)
             );
-            allocated += crate::blocks() - before;
+            assert!(
+                crate::blocks() - before <= 1,
+                "only the output vector may allocate"
+            );
         }
         assert!(crate::blocks() > initial);
-        assert!(allocated <= n, "{allocated} allocations for {n} decodes");
         assert_eq!(crate::live_bytes(), retained);
     }
 }

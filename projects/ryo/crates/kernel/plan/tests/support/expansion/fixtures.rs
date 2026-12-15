@@ -37,21 +37,23 @@ fn source() -> LoweredArg {
     }
 }
 
-pub(crate) fn projection() -> (GivenArgs<'static>, OperatorLookup, OperatorCall) {
+pub(crate) fn projection_of(
+    columns: &[&str],
+) -> (GivenArgs<'static>, OperatorLookup, OperatorCall) {
     let given = GivenArgs {
         operator: OperatorSpelling("project"),
         arguments: vec![
             source(),
             constant(
                 "columns",
-                PlanConstant::List(vec![text("span"), text("file")]),
+                PlanConstant::List(columns.iter().map(|name| text(name)).collect()),
             ),
         ],
         written_inputs: vec![StepNumber::from(3_usize)],
     };
     let expected = OperatorCall::Project(ProjectArguments {
         from: StepNumber::from(3_usize),
-        columns: vec![column("span"), column("file")],
+        columns: columns.iter().map(|name| column(name)).collect(),
     });
     (
         given,

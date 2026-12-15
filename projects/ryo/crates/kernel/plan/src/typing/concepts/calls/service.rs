@@ -4,13 +4,6 @@ use crate::arguments::constants::{
     ARG_BOUND, ARG_LEFT, ARG_LEFT_ON, ARG_LEFT_ORDER, ARG_OUTPUT, ARG_RIGHT, ARG_RIGHT_ON,
     ARG_RIGHT_ORDER, BOUND_AFTER, BOUND_AT_OR_AFTER, BOUND_AT_OR_BEFORE, BOUND_BEFORE,
 };
-use crate::expansion::constants::{
-    OP_ANTIJOIN, OP_AS_OF, OP_AXIS, OP_CAPTURE, OP_CLOSURE, OP_CYCLES, OP_DIFFERENCE, OP_EXTEND,
-    OP_FITS_RENDERED, OP_FOLLOW, OP_GROUP_COUNT, OP_GROUP_DIGEST, OP_GROUP_MAX, OP_GROUP_MIN,
-    OP_GROUP_ORDINAL, OP_INTERSECTION, OP_JOIN, OP_ORDER, OP_ORDERED_DFS, OP_ORDERED_MATCH,
-    OP_PREFIXES, OP_PROJECT, OP_RANK, OP_RENDER_SYNTAX, OP_REPLACE, OP_ROWS, OP_SOURCE_MATCHES,
-    OP_SPAN_BETWEEN, OP_SPAN_BOUNDS, OP_SUBTREE_CLASS, OP_UNION, OP_WORDS, OP_WORKLIST,
-};
 use crate::lower::types::WrittenText;
 use crate::typing::concepts::checks::service as checks;
 use crate::typing::concepts::graph::interface::GraphServicePort;
@@ -19,6 +12,13 @@ use crate::typing::concepts::patterns::interface::PatternsServicePort;
 use crate::typing::concepts::reshape::interface::ReshapeServicePort;
 use crate::typing::concepts::resolve::service as resolve;
 use crate::typing::constants::OP_SELECT;
+use crate::typing::constants::{
+    OP_ANTIJOIN, OP_AS_OF, OP_AXIS, OP_CAPTURE, OP_CLOSURE, OP_CYCLES, OP_DIFFERENCE, OP_EXTEND,
+    OP_FITS_RENDERED, OP_FOLLOW, OP_GROUP_COUNT, OP_GROUP_DIGEST, OP_GROUP_MAX, OP_GROUP_MIN,
+    OP_GROUP_ORDINAL, OP_INTERSECTION, OP_JOIN, OP_ORDER, OP_ORDERED_DFS, OP_ORDERED_MATCH,
+    OP_PREFIXES, OP_PROJECT, OP_RANK, OP_RENDER_SYNTAX, OP_REPLACE, OP_ROWS, OP_SOURCE_MATCHES,
+    OP_SPAN_BETWEEN, OP_SPAN_BOUNDS, OP_SUBTREE_CLASS, OP_UNION, OP_WORDS, OP_WORKLIST,
+};
 use crate::typing::errors::TypingError;
 use crate::typing::types::{
     ArgumentFault, ColumnKey, KindCompat, NativeEdges, OpName, SlotName, TypedStep, TypingState,

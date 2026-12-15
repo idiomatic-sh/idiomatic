@@ -1,9 +1,7 @@
 //! A span materializes the requested named endpoints.
-use crate::inputs;
+use crate::{fixtures, inputs};
 use instrumentation::Off;
 use ryo_plan::text_ops::interface::TextOpsServicePort;
-
-use crate::fixtures;
 
 #[test]
 fn span_bounds_bind_both_endpoints() {

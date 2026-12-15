@@ -1,9 +1,7 @@
 //! A projection keeps authored column order.
-use crate::inputs;
+use crate::{fixtures, inputs};
 use instrumentation::Off;
 use ryo_plan::operators::interface::OperatorsServicePort;
-
-use crate::fixtures;
 
 #[test]
 fn project_preserves_column_order() {
@@ -19,7 +17,7 @@ fn project_preserves_column_order() {
 }
 
 fn check(service: &impl OperatorsServicePort) {
-    let (given, lookup, expected) = inputs::projection();
+    let (given, lookup, expected) = inputs::projection_of(&["span", "file"]);
     assert_eq!(
         service.build_operator_call(
             lookup,

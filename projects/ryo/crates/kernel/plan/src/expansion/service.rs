@@ -1,4 +1,5 @@
 //! Expansion service: lowers a pack's rules and fragments into numbered, hash-consed steps.
+use crate::arguments::constants::RELATION_ARGUMENTS;
 use crate::arguments::constants::{ARG_FROM, ARG_LEFT, ARG_RIGHT};
 use crate::arguments::types::{ArgKey, ArgKeyRef, LoweredArg, LoweredArgValue, OperatorSpelling};
 use crate::deduplication::interface::DeduplicationServicePort;
@@ -15,7 +16,6 @@ use crate::expansion::concepts::state::types::{
     FragmentAlias, FragmentInstance, ModuleId, ModuleRef, ObservationVisibility, PackExpander,
     ProgramScope, RelationKeyRef, RelationLen, RollbackMark, StepBinding, StepLen, UnboundStepKind,
 };
-use crate::expansion::constants::RELATION_ARGUMENTS;
 use crate::expansion::interface::{ExpandRequest, ExpansionParts, ExpansionServicePort};
 use crate::expansion::types::{ExpandedFailure, ExpandedPack, Steps};
 use crate::lower::constants::{PlanCount, PlanPoint};

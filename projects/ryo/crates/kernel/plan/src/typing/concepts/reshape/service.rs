@@ -4,11 +4,11 @@ use crate::arguments::constants::{
     ARG_CAPTURES, ARG_COLUMN, ARG_COLUMNS, ARG_FROM, ARG_LABELS, ARG_LEAVES, ARG_OUTPUT, ARG_PATH,
     ARG_PATTERN, ARG_RELATION, ARG_SETS, ARG_TEXT, ARG_VALUES, ARG_WORD,
 };
-use crate::expansion::constants::{
-    OP_CAPTURE, OP_EXTEND, OP_PREFIXES, OP_PROJECT, OP_RANK, OP_ROWS, OP_WORDS,
-};
 use crate::typing::concepts::checks::service as checks;
 use crate::typing::concepts::resolve::service as resolve;
+use crate::typing::constants::{
+    OP_CAPTURE, OP_EXTEND, OP_PREFIXES, OP_PROJECT, OP_RANK, OP_ROWS, OP_WORDS,
+};
 use crate::typing::errors::TypingError;
 use crate::typing::types::{
     ArgWord, ArgumentFault, ColumnKey, ColumnPresence, NativeEdges, OpName, SlotName, TypedStep,

@@ -5,13 +5,13 @@ use crate::arguments::constants::{
     ARG_KEYS, ARG_LITERALS, ARG_MAX_LINE, ARG_NODE, ARG_ORDER, ARG_OUTPUT, ARG_POSITION, ARG_RANK,
     ARG_SPAN, ARG_START, ARG_START_OUTPUT, ARG_STEP, ARG_TAB_WIDTH, ARG_TEXTS,
 };
-use crate::expansion::constants::{
-    OP_GROUP_COUNT, OP_GROUP_DIGEST, OP_GROUP_MAX, OP_GROUP_MIN, OP_GROUP_ORDINAL,
-};
 use crate::lower::types::WrittenText;
 use crate::typing::concepts::checks::service as checks;
 use crate::typing::concepts::resolve::service as resolve;
 use crate::typing::constants::RENDER_CONTEXTS;
+use crate::typing::constants::{
+    OP_GROUP_COUNT, OP_GROUP_DIGEST, OP_GROUP_MAX, OP_GROUP_MIN, OP_GROUP_ORDINAL,
+};
 use crate::typing::errors::TypingError;
 use crate::typing::types::{
     ArgPresence, ColumnKey, NativeEdges, OpName, SlotName, TypedStep, TypingState, UniqueArgError,

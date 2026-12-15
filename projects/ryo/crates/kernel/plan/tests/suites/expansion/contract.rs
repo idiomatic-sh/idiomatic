@@ -34,7 +34,10 @@ fn failure_in_one_root_does_not_contaminate_the_next_pack() {
             ExpandedFailure::Lowering(PlanLoweringError::Unread(_))
         ));
         let events = log.events();
-        assert_eq!(events[before], Event::Enter(String::from("plan.expansion")));
+        assert_eq!(
+            events.get(before),
+            Some(&Event::Enter(String::from("plan.expansion")))
+        );
         assert_eq!(
             events.last(),
             Some(&Event::Leave {

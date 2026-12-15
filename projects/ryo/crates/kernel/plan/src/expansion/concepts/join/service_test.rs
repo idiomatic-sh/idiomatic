@@ -12,8 +12,9 @@ use crate::lower::types::WrittenText;
 use crate::{cases, lower_fixture};
 use instrumentation::Off;
 use ryo_operators::{
-    AliasName, CountMark, ExpressionColumn, PlanExpression, ProbeMark, RowCondition,
-    SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias,
+    AliasName, Comparator, CountMark, ExpressionColumn, ExpressionPair, PlanExpression, ProbeMark,
+    RowComparison, RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
+    SourceAlias,
 };
 use ryo_operators::{OperatorCall, OperatorCatalogService, OperatorItems, StepNumber};
 use ryo_relations::CatalogService;
@@ -172,4 +173,57 @@ fn check(service: &impl JoinServicePort) {
         service.lower_join_select(OperatorSpelling("join"), left, right, &[], &scope),
         Err(error)
     );
+}
+
+#[test]
+fn join_preserves_the_order_and_left_association_of_three_key_pairs() {
+    let pack = lower_fixture::single_pack(
+        "pair",
+        r#"let j = join(left="syntax-tree",right="comment",left-on=["file","id","span"],right-on=["file","node","span"],output={id:["left","id"]}); emit j subject id key(id);"#,
+    );
+    let RuleProgram::Parsed(parsed) = &pack.rules[0].program else {
+        panic!("expected a parsed rule")
+    };
+    let Expression::Call(call) = &parsed.as_ref().steps[0].expression else {
+        panic!("expected a join call")
+    };
+    let conditions = select_conditions::factory::new(Off);
+    let service = super::factory::new(
+        Off,
+        conditions.clone(),
+        fragment_statements::factory::new(Off, conditions),
+    );
+    let OperatorCall::Select(select) = service
+        .lower_join_select(
+            OperatorSpelling("join"),
+            StepNumber::from(0_usize),
+            StepNumber::from(1_usize),
+            &call.arguments,
+            &ProgramScope::default(),
+        )
+        .expect("three matching key pairs")
+    else {
+        panic!("expected a select")
+    };
+    let column = |alias: &str, name: &str| {
+        PlanExpression::Column(ExpressionColumn {
+            column: ColumnName::from(name.to_owned()),
+            alias: SourceAlias::Written(AliasName::from(alias.to_owned())),
+        })
+    };
+    let equals = |left: &str, right: &str| {
+        PlanExpression::Compare(RowComparison {
+            comparator: Comparator::Equal,
+            left: Box::new(column("l", left)),
+            right: Box::new(column("r", right)),
+        })
+    };
+    let expected = PlanExpression::And(ExpressionPair {
+        left: Box::new(PlanExpression::And(ExpressionPair {
+            left: Box::new(equals("file", "file")),
+            right: Box::new(equals("id", "node")),
+        })),
+        right: Box::new(equals("span", "span")),
+    });
+    assert_eq!(select.condition, RowCondition::Tested(expected.into()));
 }

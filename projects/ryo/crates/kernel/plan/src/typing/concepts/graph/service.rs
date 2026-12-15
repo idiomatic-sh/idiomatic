@@ -6,9 +6,9 @@ use crate::arguments::constants::{
     ARG_SOURCE, ARG_STATE, ARG_UPPER, DIR_ANCESTOR, DIR_CHILD, DIR_DEEP, DIR_DESCENDANT,
     DIR_NEAREST_ANCESTOR, DIR_NEXT_SIBLING, DIR_PARENT, DIR_PREVIOUS_SIBLING,
 };
-use crate::expansion::constants::OP_CYCLES;
 use crate::typing::concepts::checks::service as checks;
 use crate::typing::concepts::resolve::service as resolve;
+use crate::typing::constants::OP_CYCLES;
 use crate::typing::constants::{COL_CHILD, COL_ID, COL_PARENT, COL_RELATED};
 use crate::typing::errors::TypingError;
 use crate::typing::types::{

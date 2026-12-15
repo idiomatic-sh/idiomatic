@@ -181,3 +181,16 @@ pub(crate) const SORT_DESC: &str = "desc";
 /// Stable point for the recorded `deduplicate_args` workload.
 pub(crate) const POINT_DEDUPLICATE_ARGS: &str =
     "ryo_plan::expansion::concepts::arguments::service::deduplicate_args";
+
+/// Argument names that carry a relation or step input (except `from` on `rows`).
+pub(crate) const RELATION_ARGUMENTS: &[&str] = &[
+    ARG_FROM,
+    ARG_LEFT,
+    ARG_RIGHT,
+    ARG_RELATION,
+    ARG_DOMAIN,
+    ARG_EDGES,
+    ARG_LABELS,
+    ARG_LEAVES,
+    ARG_LATTICE,
+];
