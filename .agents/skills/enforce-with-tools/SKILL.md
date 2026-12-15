@@ -42,6 +42,10 @@ Generalize by default. Write each asset for every instance of the design, even w
 
 **Check the selection.** Validation filters match substrings of `<package>/<kind>/<name>@<version>`. In Ryo, `tm validate spec/language@` selects only that spec. Add `spec/language-crate@` for its parent. Check version counts and use full IDs to disambiguate. Report cached proofs (“kept from an earlier run”) separately from fresh ones.
 
+**Select packages before compiling.** For one crate run `cargo nextest run --locked --all-features --no-tests=fail -p <package>`. Add `-E` for one test. Run changed doctests with `cargo test --locked --all-features -p <package> --doc`. In Ryo, `asymptote check --tool test-language/<language>` already selects one package. Check the manifest before assuming a tool is cheap. Ryo’s `test-cli` and `test-core` use `--workspace -E`, which still builds unrelated test binaries.
+
+**Keep the integration check.** A package build can resolve different Cargo features even when Nextest selects identical tests. Use the focused result for feedback. Run the configured Asymptote checks on the integrated snapshot before claiming coverage.
+
 **Avoid duplicate scans.** `tm check <path>` filters reports and can still scan the workspace. Asymptote’s `--tool tastemaker` runs a full check. At the [repository root](../../../asymptote.toml), it can select multiple products. For repository-only checks, run `asymptote check --root . --groups repository,repository-check` from the repository root.
 
 **Verify a reduced workspace before trusting it.** Preserve assignments, pins, parents and dependencies in a disposable copy. Match findings and suppressions to the full baseline by path, rule, message and count. Break required inputs and a cross-file link, verify rejection, restore and reproduce the baseline. Repeat against fresh scans per checker version. Use only fresh scans during a cache bug. If results differ, restore missing context or rely on focused tests until integration.

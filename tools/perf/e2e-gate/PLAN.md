@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Integrated SDK, RyoQL and CLI snapshot.** Published through [#1070](https://github.com/idiomatic-sh/idiomatic/pull/1070). TM 0.1.8 exited 1 on local snapshot `6b2dfa997` after 11m20s with **9,364 active and 30 suppressed** across 20 of 25 crates, down 22 net. The table below uses this snapshot. There were 26 removals and four additions. Resolve three factory calls in planner and program test composition and the RyoQL factory’s Rust documentation fence. This snapshot predates the final CLI dispatch guard and unwind fix. Local Asymptote workspace tests passed on the parser batch. Component replay and wrong-answer checks passed during CLI integration. The two newest PRs failed the same Taplo check. The corrected runner spec passed local Taplo and its focused proofs. Remote reruns are pending. Planner and engine work remains local.
+
+**Package selection experiment.** The same parser commit selected 75 CLI tests from 5 binaries instead of 123 and 2,318 core tests from 52 instead of 123. The local Asymptote candidate passed both suites. Opus prompted a Cargo feature comparison. Package-only selection changes dependency features, including language testing and replay paired inputs. Keep existing workspace gates intact. Use package selection for local iteration as documented in the [TM skill](../../../.agents/skills/enforce-with-tools/SKILL.md#fast-local-checks-and-full-verification). No timing gain claimed.
+
 **CLI runner.** [#1069](https://github.com/idiomatic-sh/idiomatic/pull/1069) is published with remote checks running. On the parser batch, Asymptote test-main passed. The CLI now binds the recorder and the lazy connection and presentation factories once. Console and capture share one inclusive dispatch clock. Opus flagged a caught provider panic that could strand the measurement. The regression now exercises two panics, a connection refusal and successful reuse, checking the recorder after each call. All 77 package tests and the doctest passed locally, as did formatting and strict Clippy. All 82 replay assertions for nine operations passed before the final change to defer the renderer recorder clone until after parsing. The focused check cleared the targeted CLI findings. All 1,624 earlier captures still pair and the new runner brings the inventory to 947 operations. The full scan began on an earlier integrated snapshot and cannot certify these last changes. Remote CI, complete signatures, workspace replays and final TM remain open.
 
 **CLI assets.** Published through [#1068](https://github.com/idiomatic-sh/idiomatic/pull/1068), with Ryo CI still running. Local Asymptote formatting, Clippy and documentation passed on the parser batch. Opus found mismatched startup, lost write flags and an unrelated measurement that could satisfy the new dispatch rule. The [render CLI spec](specs/cli.md#cli-with-a-render-adapter) now requires both public destinations, a private runner with its own factory and a measured handoff to the selected command. All 395 definitions pass, including negative dispatch scenarios. Before product changes, the reduced CLI inventory gained ten findings on the old runner with no suppression changes. These are an expected migration cost. The next PR supplies the runner, tests and replay. Full TM and remote checks remain outstanding.
@@ -273,12 +277,12 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Adapters | `languages/interface` | 794 | 10 |
 | Adapters | `kernel/table/adapters/store` | 13 | 0 |
 | Adapters | `kernel/table/adapters/column_pool` | 0 | 0 |
-| Edges | `edges/sdk` | 570 | 3 |
-| Edges | `edges/cli` | 337 | 2 |
+| Edges | `edges/sdk` | 566 | 3 |
+| Edges | `edges/cli` | 333 | 2 |
 | Kernel | `kernel/operators` | 2,195 | 5 |
-| Kernel | `kernel/plan` | 585 | 0 |
-| Kernel | `kernel/ryoql` | 312 | 0 |
-| Kernel | `kernel/programs` | 105 | 0 |
+| Kernel | `kernel/plan` | 587 | 0 |
+| Kernel | `kernel/ryoql` | 295 | 0 |
+| Kernel | `kernel/programs` | 106 | 0 |
 | Kernel | `kernel/relations` | 163 | 0 |
 | Kernel | `kernel/table/interface` | 0 | 0 |
 | Kernel | `kernel/tree` | 0 | 0 |
@@ -294,7 +298,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/json` | 6 | 0 |
 | Workflows | `workflows/query` | 585 | 1 |
 | Workflows | `workflows/validate` | 0 | 0 |
-| **Total** | **20 crates with remaining work** | **9,386** | **30** |
+| **Total** | **20 crates with remaining work** | **9,364** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
