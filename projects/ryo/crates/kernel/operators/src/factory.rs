@@ -49,7 +49,7 @@ use crate::run::concepts::{
     prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
     prefix_union,
 };
-use crate::run::interface::{PlanInputs, Resources, RunServicePort};
+use crate::run::interface::{PlanInputs, Resources, RunDriverServicePort};
 use crate::scalar_match::interface::ScalarMatchServicePort;
 use crate::worker::interface::WorkerServicePort;
 use instrumentation::Instruments;
@@ -99,8 +99,15 @@ impl<Owner: ObservationServicePort> GlobCompilerServicePort for Owner {
     }
 }
 
-impl<C, I: Instruments, Words: InternServicePort, Ops, Fns: ScalarSelectionServicePort>
-    KernelsService<C, I, Words, Ops, Fns>
+impl<
+    Select,
+    Uniqueness,
+    C,
+    I: Instruments,
+    Words: InternServicePort,
+    Ops,
+    Fns: ScalarSelectionServicePort,
+> KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 {
     /// Bind the worker's column resolver and recorder for an entire selection.
     pub(crate) fn select_resolver(&self) -> impl BindingServicePort {
@@ -134,7 +141,8 @@ impl<I: Instruments, F: ScalarSelectionServicePort> MatchBindingServicePort
     }
 }
 
-impl<C, I, Words, Ops, Fns> UnaryBindingServicePort for KernelsService<C, I, Words, Ops, Fns>
+impl<Select, Uniqueness, C, I, Words, Ops, Fns> UnaryBindingServicePort
+    for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 where
     I: Instruments,
     Words: InternServicePort,
@@ -268,7 +276,7 @@ where
     ) -> impl KernelExecutionServicePort<'scope, 'r, Store = Store> + 'scope
     where
         Store: Tables + 'r,
-        D: RunServicePort<Store>,
+        D: RunDriverServicePort<Store>,
         P: PlanInputs<Store>,
         R: Resources,
     {
