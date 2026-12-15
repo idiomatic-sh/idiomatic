@@ -27,11 +27,11 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
-**Worker store loans and prefix matching, local integration.** [#1037](https://github.com/idiomatic-sh/idiomatic/pull/1037) is the published baseline. The table records the full scan at [42264a07e](https://github.com/idiomatic-sh/idiomatic/tree/42264a07e104c780c6077a87e20c8db143666c6a) on the integration branch. TM removed 351 findings and added four, for 9,645 active and 30 suppressed. Three additions report file lengths. One identifies the inherent writes operation that still needs a contract. A scoped result is never substituted for this full scan.
+**Worker loans and prefix matching.** The [full scan](https://github.com/idiomatic-sh/idiomatic/tree/aa6729be9e9811320b2ec6769357c35f58b497d7) covers the isolated pack replay and live suspension test. It found 9,644 active and 30 suppressed findings across 21 crates. From #1037 the first integrated scan removed 351 and added four. The isolated replay then cleared one unpaid replay obligation. A length diagnostic moved. The inherent `writes` operation still needs a contract. [#1038](https://github.com/idiomatic-sh/idiomatic/pull/1038) includes subsequent test and operation name changes. Recheck those in the next batch.
 
-**Evidence and review.** Separate the worker store from passive scratch and bind one syntax reader for the entire matcher pass. Opus flagged a replaceable mutable store. The opaque loan rejected three invalid consumers and accepted the permitted writer operation. A further test proves suspension with a live binding and epoch. Removing the guard failed that test, restoring it passed all 671 operator unit tests. The first worker transfer replay timed upstream union execution alongside the transfer. Its timing is invalid for attribution until setup and measurement are separated. Do not use it for performance conclusions. The next full scan must include the corrected runner and all test changes.
+**Local verification.** The matcher binds one reader for the whole pass. Opus identified a possible split between selected and bound readers. The pass now has a single source. Removing the suspension guard failed the live binding test at the same epoch. Restoring it passed the test. Workspace Clippy, formatting and 3,222 tests and doctests passed at the scan revision. After the last pack test changes the combined stack passed 724 operator tests and doctests, 2,181 audit checks and Asymptote formatting and Clippy.
 
-**Remaining priorities.** Keep JSON and workflow migration in separate worktrees. Resolve private replay access without re-importing the production crate or leaking private implementations. Confirm the shared language factory contract against the actual public interfaces. Latest integrated work is on a checkpoint pending these verifications. Active boundary failures, timing signals and remaining suppressions block performance tuning.
+**Remote failures.** [#1030](https://github.com/idiomatic-sh/idiomatic/pull/1030) failed the [Ryo check](https://github.com/idiomatic-sh/idiomatic/actions/runs/49509798309/job/152421420226). The standalone gate still names a registration without its tree provider. The timing comparison lost track of the retained-column oracle as its package moved. Four boundary checks also failed. Resolve these separately. Local workspace tests do not cover the standalone runner.
 
 **Owned worker and forwarded reader checks.** The integrated full scan at `251fbcdef` includes [#1036](https://github.com/idiomatic-sh/idiomatic/pull/1036). Compared with `e96ae25f6`, it removed 15 store service checks and added none. The table now shows 9,992 active and 30 suppressed. Store has 19 active. Multi-step column reads, terminal publication and external ownership without visible bounds remain open.
 
@@ -161,7 +161,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Adapters | `kernel/table/adapters/column_pool` | 0 | 0 |
 | Edges | `edges/sdk` | 579 | 3 |
 | Edges | `edges/cli` | 346 | 2 |
-| Kernel | `kernel/operators` | 2,203 | 5 |
+| Kernel | `kernel/operators` | 2,202 | 5 |
 | Kernel | `kernel/plan` | 590 | 0 |
 | Kernel | `kernel/ryoql` | 313 | 0 |
 | Kernel | `kernel/programs` | 169 | 0 |
@@ -180,7 +180,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/json` | 19 | 0 |
 | Workflows | `workflows/query` | 558 | 1 |
 | Workflows | `workflows/validate` | 36 | 0 |
-| **Total** | **21 crates with remaining work** | **9,645** | **30** |
+| **Total** | **21 crates with remaining work** | **9,644** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
