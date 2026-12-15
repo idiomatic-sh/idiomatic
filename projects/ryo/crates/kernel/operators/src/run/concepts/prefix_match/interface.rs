@@ -1,12 +1,21 @@
 //! Choose a pattern anchor using the active seed states and native posting counts.
 use super::types::AnchorChoice;
+use super::types::{ChildCountOutcome, EvalOutcome, GuardEvalCtx};
+use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
+use crate::prepare::concepts::prefix::types::{
+    BytePredicate, ChildCountSpec, NodeCheck, PatternGuard,
+};
 use crate::prepare::concepts::prefix::types::{PrefixReg, TreePattern};
 use crate::run::concepts::prefix::types::{MatcherFileState, PrefixEpoch};
+use crate::run::concepts::resources::types::OpenFileBytes;
+use crate::run::types::{PrefixPassInput, TextCarriage};
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::Count;
+use ryo_table::table::types::Position;
 use ryo_tree::tree_read::types::Presence;
 
 /// Choose a starting register before walking the pattern.
-pub(crate) trait AnchorSelection {
+pub(crate) trait AnchorSelection<'lookup> {
     /// Prefer fused seeds and break ties by static branching cost.
     fn select_rarest_anchor<'a>(
         &self,
@@ -16,4 +25,47 @@ pub(crate) trait AnchorSelection {
         is_own: Presence,
         postings: impl Fn(PrefixReg) -> Count,
     ) -> Option<AnchorChoice<'a>>;
+    /// Configured syntax lookup.
+    type Reader: ryo_tree::tree_lookup::interface::TreeLookupServicePort;
+    /// Resolve syntax positions through the reader selected by the worker.
+    fn reader(&self) -> &'lookup Self::Reader;
+    /// Evaluate all pairwise, ordinal, and child-count guards on the fully bound `regs`.
+    fn eval_pattern_guards(
+        &self,
+        ctx: &GuardEvalCtx<'_>,
+        guards: &[PatternGuard],
+        child_counts: &[ChildCountSpec],
+        regs: &[Position; MAX_PATTERN_REGS],
+    ) -> EvalOutcome;
+    /// Count visible direct children of `parent` satisfying `spec` under `ctx`.
+    fn count_matching_children(
+        &self,
+        ctx: &GuardEvalCtx<'_>,
+        parent: Position,
+        spec: &ChildCountSpec,
+    ) -> ChildCountOutcome;
+    /// Evaluate a complete `NodeCheck` on tree position `pos` with zero dictionary interning.
+    fn eval_node_check(
+        &self,
+        file: &PrefixPassInput<'_>,
+        check: &NodeCheck,
+        predicates: &[BytePredicate],
+        pos: Position,
+    ) -> EvalOutcome;
+    /// Check that a text-carrying token has either a decoded value or an in-bounds span.
+    fn validate_text_span(
+        &self,
+        tree: &ryo_tree::tree_read::types::FileColumns,
+        source: OpenFileBytes<'_>,
+        text_kinds: &[TextCarriage],
+        at: Position,
+    ) -> Result<(), crate::operator_catalog::errors::OperatorFault>;
+    /// Extract element `text` bytes matching `native_tables::native_word` (`None` on out-of-bounds span).
+    fn resolve_text<'file>(
+        &self,
+        tree: &'file ryo_tree::tree_read::types::FileColumns,
+        source: OpenFileBytes<'file>,
+        pos: Position,
+        carriage: TextCarriage,
+    ) -> Option<TextBytes<'file>>;
 }

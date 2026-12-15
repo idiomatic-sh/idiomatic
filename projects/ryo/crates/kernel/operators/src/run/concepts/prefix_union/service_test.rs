@@ -9,6 +9,7 @@ use crate::prepare::concepts::prefix::types::{
 use crate::run::concepts::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
 };
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::Presence;
 
 #[test]
@@ -119,8 +120,10 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
         ..Default::default()
     });
     let kit = instrumentation::recording::Recorder::default();
-    let owner =
-        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
+    let owner = crate::run::concepts::prefix_match::service::PrefixPass::new(
+        &kit,
+        work.input.tree.lookup(),
+    );
     let run = |worker: &mut crate::FileBuffers<crate::test_tables::Store>,
                context: &mut crate::test_worker::Context<_>,
                register| {

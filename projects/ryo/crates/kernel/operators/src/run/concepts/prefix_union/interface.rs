@@ -2,10 +2,14 @@
 
 use super::types::{ResolvedUnion, UnionMaterialize};
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prepare::concepts::prefix::types::PrefixMatcherId;
+use crate::prepare::concepts::prefix::types::SyntaxPrefixProgram;
+use crate::run::concepts::prefix::types::PrefixScratch;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
+use crate::run::types::PrefixPassInput;
 use crate::run::types::TableHandle;
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -30,7 +34,7 @@ pub(crate) trait PrefixUnion {
         shape: &ryo_table::table::schema::Shape,
         buffers: &mut FileBuffers<S>,
         raw_table: S::Table,
-        rows_emitted: Count,
+        rows_emitted: Result<Count, OperatorFault>,
         skip_dedup: Presence,
     ) -> Result<NodeTable<TableHandle<S::Table>>, OperatorFault>
     where
@@ -47,7 +51,7 @@ pub(crate) trait PrefixUnion {
         S: Tables;
 }
 
-/// Resolve branches using one borrowed worker.
+/// Check whether a pending union can still yield a hit.
 pub(crate) trait PendingUnion {
     /// Lazily resolve `Pending*` branches of a `Union` matcher inside `StopsService::known`,
     /// short-circuiting immediately as soon as any branch proves non-empty or falls back.
@@ -60,6 +64,3 @@ pub(crate) trait PendingUnion {
         scratch: &mut PrefixScratch,
     );
 }
-use crate::prepare::concepts::prefix::types::{PrefixMatcherId, SyntaxPrefixProgram};
-use crate::run::concepts::prefix::types::PrefixScratch;
-use crate::run::types::PrefixPassInput;

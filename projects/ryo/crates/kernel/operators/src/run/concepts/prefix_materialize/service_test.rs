@@ -34,9 +34,9 @@ fn try_materialize_returns_none_when_suspended_or_unbound() {
             .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
         bytes: Vec::new(),
     };
-    let answer = crate::test_worker::kernels(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
+    let answer = crate::run::concepts::prefix_match::service::PrefixPass::new(
+        &instrumentation::Off,
+        inputs.tree.lookup(),
     )
     .materialize_prefix(
         &program,
@@ -60,7 +60,6 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
         tree_events::interface::TreeEventsServicePort as _, tree_read::types::Presence,
     };
     let kit = instrumentation::recording::Recorder::default();
-    let owner = builder::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
     let mut work = builder::restore_graph(
         builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
@@ -95,6 +94,10 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
         extent: NativeExtent::Own,
         file: 0.into(),
     };
+    let owner = crate::run::concepts::prefix_match::service::PrefixPass::new(
+        &kit,
+        work.input.tree.lookup(),
+    );
     let positions = [1.into(), 2.into()];
     let mut write = |context: &mut builder::Context<_>| {
         owner.write_hit_tuples(&mut work.worker, &work.input, context, &spec, &positions)

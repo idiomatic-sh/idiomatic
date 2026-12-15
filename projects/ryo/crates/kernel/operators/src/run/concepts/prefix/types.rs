@@ -113,6 +113,25 @@ pub(crate) struct PrefixScratch {
     pub pattern_active: Vec<PrefixMatcherId>,
     /// Per-file active union matchers prescreened after single-node and pattern prescreening.
     pub union_active: Vec<PrefixMatcherId>,
+    /// Reuse the bounds checks for each extent and grammar kind.
+    pub span_epochs: SpanEpochs,
+    /// Reusable stack for `Axis(Descendant)` walks inside multi-hop patterns (shrunk in `ended`).
+    pub desc_stack: Vec<Position>,
+    /// Cached CSR dispatch index built once per worker when `prepare` had empty `kind_words`.
+    pub dispatch_cache: PrefixKindDispatch,
+    /// Fingerprint of the program cached inside `root_matchers`.
+    pub root_cache_fp: PrefixFingerprint,
+    /// Cross-file worker cache mapping each rule root `PlanNodeId` to its frontier `PrefixMatcherId`s.
+    pub root_matchers: rustc_hash::FxHashMap<PlanNodeId, Box<[PrefixMatcherId]>>,
+    /// Reusable DFS stack for lazy root-matcher discovery.
+    pub walk_stack: Vec<PlanNodeId>,
+    /// Reusable visited set for lazy root-matcher discovery.
+    pub walk_visited: rustc_hash::FxHashSet<PlanNodeId>,
+}
+
+/// Validity epochs of the text spans observed at each syntax extent.
+#[derive(Debug, Default)]
+pub(crate) struct SpanEpochs {
     /// Per-`KindBits` epoch stamps caching span-bounds validity for `upstream_text_kinds` (`Own` extent).
     pub spans_valid_own: Vec<PrefixEpoch>,
     /// Per-`KindBits` epoch stamps caching span-bounds invalidity (`Own` extent).
@@ -129,16 +148,4 @@ pub(crate) struct PrefixScratch {
     pub all_spans_valid_whole: PrefixEpoch,
     /// File epoch when at least one `TextCarriage::Carries` element in `Whole` failed span validation.
     pub all_spans_invalid_whole: PrefixEpoch,
-    /// Reusable stack for `Axis(Descendant)` walks inside multi-hop patterns (shrunk in `ended`).
-    pub desc_stack: Vec<Position>,
-    /// Cached CSR dispatch index built once per worker when `prepare` had empty `kind_words`.
-    pub dispatch_cache: PrefixKindDispatch,
-    /// Fingerprint of the program cached inside `root_matchers`.
-    pub root_cache_fp: PrefixFingerprint,
-    /// Cross-file worker cache mapping each rule root `PlanNodeId` to its frontier `PrefixMatcherId`s.
-    pub root_matchers: rustc_hash::FxHashMap<PlanNodeId, Box<[PrefixMatcherId]>>,
-    /// Reusable DFS stack for lazy root-matcher discovery.
-    pub walk_stack: Vec<PlanNodeId>,
-    /// Reusable visited set for lazy root-matcher discovery.
-    pub walk_visited: rustc_hash::FxHashSet<PlanNodeId>,
 }
