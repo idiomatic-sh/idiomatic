@@ -114,22 +114,22 @@ struct ParseCapture {
 
 /// Execute `request` through real [`LoadServicePort`] and capture the parsed packs forwarded to `Lower`.
 fn run_parse(parse: &MockParse, request: LoadRequest<'_>) -> ParseCapture {
-    let lower = MockLower::empty();
+    let lower = MockLower::empty(crate::cases::real_lower());
     let service = crate::factory::new(
         parse.clone(),
         lower.clone(),
-        MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
+        crate::cases::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
         TermsService,
         ryo_relations::CatalogService,
         ryo_symbols::factory::new(Off),
         Off,
     );
     let loaded = service.load(request);
-    let packs = lock(&lower.lower_calls)
+    let packs = lock(&lower.trace().packs)
         .first()
         .cloned()
         .unwrap_or_default();
-    let declarations = lock(&lower.declaration_counts).clone();
+    let declarations = lock(&lower.trace().declaration_counts).clone();
     ParseCapture {
         packs,
         declarations,

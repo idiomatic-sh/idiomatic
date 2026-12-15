@@ -88,8 +88,8 @@ fn load_with_specs(
             RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
-        MockLower::with_plan(plan_data),
-        prepare.bind(ryo_symbols::factory::new(Off)),
+        MockLower::with_plan(crate::cases::real_lower(), plan_data),
+        crate::cases::scripted_prepare(prepare, ryo_symbols::factory::new(Off)),
         SampleTerms,
         ryo_relations::CatalogService,
         ryo_symbols::factory::new(Off),
@@ -466,8 +466,11 @@ fn compact_plan_deduplicates_shared_steps_and_materializes_losslessly() {
 fn build_reports_empty_lowering_and_assembly_once() {
     let kit = instrumentation::recording::Recorder::default();
     let owner = super::factory::new(
-        MockLower::empty(),
-        MockPrepare::default().bind(ryo_symbols::factory::new(kit.clone())),
+        MockLower::empty(crate::cases::real_lower()),
+        crate::cases::scripted_prepare(
+            MockPrepare::default(),
+            ryo_symbols::factory::new(kit.clone()),
+        ),
         SampleTerms,
         ryo_symbols::factory::new(kit.clone()),
         crate::load::concepts::admission::factory::new(ryo_relations::CatalogService, kit.clone()),
@@ -503,8 +506,8 @@ fn check_empty(service: &impl AssemblyServicePort) {
 #[test]
 fn assembles_the_missing_emit_refusal() {
     check(&super::factory::new(
-        MockLower::empty(),
-        MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
+        MockLower::empty(crate::cases::real_lower()),
+        crate::cases::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
         SampleTerms,
         ryo_symbols::factory::new(Off),
         crate::load::concepts::admission::factory::new(ryo_relations::CatalogService, Off),

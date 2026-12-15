@@ -22,7 +22,7 @@ use ryo_operators::{
     SelectSource, SelectedColumns, SourceAlias, StepNumber, StepScope,
 };
 use ryo_plan::{
-    LowerParts, LowerService,
+    LowerService,
     lower::errors::PlanError,
     lower::types::{
         BindingNumber, BindingSlice, ContextObservation, ObservationProducer, PlanRelation,
@@ -31,7 +31,7 @@ use ryo_plan::{
     partition::types::RuleCut,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService, TermsService,
     catalog::types::Relation,
     description::types::{
         HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, RelationName,
@@ -80,20 +80,25 @@ impl Instruments for EventKit {
 }
 
 /// Recording test environment wiring [`EventKit`].
-struct RecordingEnv<D>(std::marker::PhantomData<D>);
+struct RecordingEnv<D, P>(std::marker::PhantomData<(D, P)>);
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = EventKit>> BindEnv
-    for RecordingEnv<D>
+impl<
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = EventKit>,
+    P: ryo_operators::Prepare + Send,
+> BindEnv for RecordingEnv<D, P>
 {
     type Dictionaries = D;
-    type Lower = MockLower;
-    type Prepare = crate::cases::Scripted<D>;
+    type Lower = MockLower<LowerService<TestEnv>>;
+    type Prepare = P;
     type Catalog = CatalogService;
     type Instruments = EventKit;
 }
 
 /// Construct a [`LoadServicePort`] wired to `TestEnv` with explicit `lower` and `prepare`.
-fn load_svc(lower: MockLower, prepare: MockPrepare) -> impl LoadServicePort {
+fn load_svc(
+    lower: impl ryo_plan::lower::interface::Lower,
+    prepare: MockPrepare,
+) -> impl LoadServicePort {
     let parse = ryo_ryoql::ParseService::new(
         ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
         Off,
@@ -101,7 +106,7 @@ fn load_svc(lower: MockLower, prepare: MockPrepare) -> impl LoadServicePort {
     crate::factory::new(
         parse,
         lower,
-        prepare.bind(ryo_symbols::factory::new(Off)),
+        crate::cases::scripted_prepare(prepare, ryo_symbols::factory::new(Off)),
         TermsService,
         CatalogService,
         ryo_symbols::factory::new(Off),
@@ -138,7 +143,7 @@ fn succeeds() {
         vec![simple_rule(ord, 0, RuleCut::FileLocal)],
         Vec::new(),
     );
-    let lower = MockLower::with_plan(plan_data);
+    let lower = MockLower::with_plan(crate::cases::real_lower(), plan_data);
     let svc = load_svc(lower.clone(), MockPrepare::default());
     assert!(
         load_pack(&svc, &["named-rule"], &[ord], &[])
@@ -146,7 +151,7 @@ fn succeeds() {
             .is_empty()
     );
     assert_eq!(
-        lock(&lower.lower_calls)[0][0].rules[0].rule,
+        lock(&lower.trace().packs)[0][0].rules[0].rule,
         rule_id("named-rule")
     );
 }
@@ -170,14 +175,14 @@ fn distinct_rules_compile() {
 
 #[test]
 fn an_empty_request_is_prepared() {
-    let lower = MockLower::empty();
+    let lower = MockLower::empty(crate::cases::real_lower());
     let svc = load_svc(lower.clone(), MockPrepare::default());
     let loaded = svc.load(LoadRequest {
         packs: &[],
         hosted: &[],
         languages: &[],
     });
-    assert!(loaded.refused.is_empty() && lock(&lower.lower_calls).is_empty());
+    assert!(loaded.refused.is_empty() && lock(&lower.trace().packs).is_empty());
     assert!(
         u64::from(ryo_symbols::lookup::types::TextCount::from(symbols(
             &loaded.programs
@@ -193,14 +198,14 @@ fn lowerable_typed_fault_runs() {
         vec![simple_rule(ord, 0, RuleCut::FileLocal)],
         Vec::new(),
     );
-    let lower = MockLower::with_plan(plan_data);
+    let lower = MockLower::with_plan(crate::cases::real_lower(), plan_data);
     let svc = load_svc(lower.clone(), MockPrepare::default());
     assert!(
         load_pack(&svc, &["typed-fault"], &[ord], &[])
             .refused
             .is_empty()
     );
-    assert_eq!(lower.judge_calls.load(Ordering::Relaxed), 0);
+    assert_eq!(lower.trace().judgments.load(Ordering::Relaxed), 0);
 }
 
 #[test]
@@ -222,7 +227,10 @@ fn programs_is_send_sync_and_shares() {
     {
     }
     assert_send_sync::<Programs>();
-    let svc = load_svc(MockLower::empty(), MockPrepare::default());
+    let svc = load_svc(
+        MockLower::empty(crate::cases::real_lower()),
+        MockPrepare::default(),
+    );
     let loaded = svc.load(LoadRequest {
         packs: &[],
         hosted: &[],
@@ -241,7 +249,7 @@ fn nothing_changes_after_load() {
         vec![simple_rule(ord, 0, RuleCut::FileLocal)],
         Vec::new(),
     );
-    let lower = MockLower::with_plan(plan_data);
+    let lower = MockLower::with_plan(crate::cases::real_lower(), plan_data);
     let svc = load_svc(lower.clone(), MockPrepare::default());
     let loaded = load_pack(&svc, &["immutable"], &[ord], &[]);
     let before = (
@@ -250,9 +258,9 @@ fn nothing_changes_after_load() {
         *admission(&loaded.programs, ord),
         bases(&loaded.programs, ord).to_vec(),
     );
-    let binder = BindService::<crate::cases::ServiceEnv<_>>::new(
+    let binder = BindService::<crate::cases::ServiceEnv<_, _>>::new(
         lower,
-        MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
+        crate::cases::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
         CatalogService,
         ryo_symbols::factory::new(Off),
         Off,
@@ -287,20 +295,23 @@ fn nothing_changes_after_load() {
 fn load_enters_its_points() {
     let kit = EventKit::default();
     let [o0, o1, o2] = [0_u32, 1, 2].map(RuleOrdinal::from);
-    let lower = MockLower::with_plan(make_plan(
-        vec![
-            catalog_rel(Relation::Function),
-            catalog_rel(Relation::PackageDependency),
-        ],
-        vec![
-            simple_rule(o0, 0, RuleCut::FileLocal),
-            simple_rule(o1, 1, RuleCut::FileLocal),
-        ],
-        vec![UnplannedRule {
-            rule: o2,
-            reason: PlanError::MissingEmit,
-        }],
-    ));
+    let lower = MockLower::with_plan(
+        crate::cases::real_lower(),
+        make_plan(
+            vec![
+                catalog_rel(Relation::Function),
+                catalog_rel(Relation::PackageDependency),
+            ],
+            vec![
+                simple_rule(o0, 0, RuleCut::FileLocal),
+                simple_rule(o1, 1, RuleCut::FileLocal),
+            ],
+            vec![UnplannedRule {
+                rule: o2,
+                reason: PlanError::MissingEmit,
+            }],
+        ),
+    );
     let prepare = MockPrepare::default();
     lock(&prepare.answers).extend([
         Ok(PreparedProgram::default()),
@@ -313,7 +324,7 @@ fn load_enters_its_points() {
             Off,
         ),
         lower.clone(),
-        prepare.clone().bind(dictionaries.clone()),
+        crate::cases::scripted_prepare(prepare.clone(), dictionaries.clone()),
         TermsService,
         CatalogService,
         dictionaries.clone(),
@@ -332,9 +343,9 @@ fn load_enters_its_points() {
         kind_words: &[],
     };
     let mut dict = dictionaries.seeded(symbols(&loaded.programs));
-    let _bound = BindService::<RecordingEnv<_>>::new(
+    let _bound = BindService::<RecordingEnv<_, _>>::new(
         lower,
-        prepare.bind(dictionaries.clone()),
+        crate::cases::scripted_prepare(prepare, dictionaries.clone()),
         CatalogService,
         dictionaries,
         kit.clone(),
@@ -422,7 +433,10 @@ fn keyless_join_loads() {
         catalog_rel(Relation::Comment),
     ];
     let svc = load_svc(
-        MockLower::with_plan(make_plan(rels, vec![planned], Vec::new())),
+        MockLower::with_plan(
+            crate::cases::real_lower(),
+            make_plan(rels, vec![planned], Vec::new()),
+        ),
         prepare,
     );
     let loaded = load_pack(&svc, &["keyless-join"], &[ord], &[]);
@@ -514,37 +528,6 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Bi
     type Instruments = Off;
 }
 
-/// Build a real [`LowerService`] with zero-cost instrumentation.
-fn real_lower() -> LowerService<TestEnv> {
-    ryo_plan::factory::new(LowerParts {
-        sessions: TestEnv {
-            catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            instruments: Off,
-        },
-        expand: crate::cases::expansion(
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            Off,
-        ),
-        kind_check: ryo_plan::KindCheckService::new(
-            CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
-            Off,
-        ),
-        typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
-            ryo_plan::factory::QuerySessions(Off),
-        ))
-        .typing(),
-        passes: ryo_plan::passes::service::PassesService::new(Off),
-        partition: ryo_plan::partition::service::PartitionService::new(Off),
-        instruments: Off,
-    })
-    .lower()
-}
-
 /// Build a real [`LoadServicePort`] whose `PrepareService` records events into `kit`.
 fn real_load_svc(kit: EventKit) -> impl LoadServicePort {
     crate::factory::new(
@@ -552,7 +535,7 @@ fn real_load_svc(kit: EventKit) -> impl LoadServicePort {
             ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
-        real_lower(),
+        crate::cases::real_lower(),
         PrepareService::new(
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
@@ -749,7 +732,7 @@ fn assert_shared_emit_shapes(programs: &Programs, ordinals: &[RuleOrdinal]) {
 /// Bind `ordinals` against [`sample_language`] using real lowering/preparation and verify every rule binds.
 fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
     let binder = BindService::<RealPrepareEnv<_>>::new(
-        real_lower(),
+        crate::cases::real_lower(),
         PrepareService::new(
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
@@ -992,8 +975,8 @@ fn load_preserves_missing_emit_and_empty_results() {
     let parse = catalog_parse::factory::new(parser, Off);
     let admit = admission::factory::new(CatalogService, Off);
     let assemble = assembly::factory::new(
-        MockLower::empty(),
-        MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
+        MockLower::empty(crate::cases::real_lower()),
+        crate::cases::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
         TermsService,
         ryo_symbols::factory::new(Off),
         admit,
@@ -1033,7 +1016,10 @@ fn check(service: &impl LoadServicePort) {
 #[test]
 fn missing_emit_oracle_checks_the_ordinal_and_the_refusal_in_both_reports() {
     use crate::cases::ExpectedLoad;
-    let subject = load_svc(MockLower::empty(), MockPrepare::default());
+    let subject = load_svc(
+        MockLower::empty(crate::cases::real_lower()),
+        MockPrepare::default(),
+    );
     let rule = RuleOrdinal::from(17_u32);
     let mut loaded = load_pack(&subject, &["missing"], &[rule], &[]);
     assert_eq!(loaded, ExpectedLoad::MissingEmit(rule));

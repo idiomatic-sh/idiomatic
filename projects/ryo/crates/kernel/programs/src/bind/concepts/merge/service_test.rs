@@ -153,9 +153,9 @@ fn crossings_equal_tip() {
     let lang = sample_language();
     let workers = [ordinary_worker(ord0, b0), ordinary_worker(ord1, b1)];
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let bound = BindService::<crate::cases::ServiceEnv<_>>::new(
-        MockLower::empty(),
-        MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
+    let bound = BindService::<crate::cases::ServiceEnv<_, _>>::new(
+        MockLower::empty(crate::cases::real_lower()),
+        crate::cases::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
         CatalogService,
         ryo_symbols::factory::new(Off),
         Off,
@@ -360,7 +360,7 @@ fn bound_plan_shares_equal_steps() {
         ],
         vec![planned],
     );
-    let lower = MockLower::empty();
+    let lower = MockLower::empty(crate::cases::real_lower());
     let [b_ord, b_lay] = [0_usize, 1].map(|idx| BindingNumber(Count::from(idx)));
     let lang = sample_language();
     let workers = [
@@ -376,9 +376,9 @@ fn bound_plan_shares_equal_steps() {
         },
     ];
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let binder = BindService::<crate::cases::ServiceEnv<_>>::new(
+    let binder = BindService::<crate::cases::ServiceEnv<_, _>>::new(
         lower.clone(),
-        MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
+        crate::cases::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
         CatalogService,
         ryo_symbols::factory::new(Off),
         Off,
@@ -401,7 +401,7 @@ fn bound_plan_shares_equal_steps() {
     );
     assert_eq!(emit(&bound, b_lay).node, node(&bound, b_lay, s1));
     assert_eq!(
-        lock(&lower.logical_calls)[0][1].given[0].alias,
+        lock(&lower.trace().workers)[0][1].given[0].alias,
         BaseAlias::from(7_u32)
     );
 }

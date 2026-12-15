@@ -126,8 +126,11 @@ fn injected_components_receive_every_attempt() {
     let assembly = Traced {
         events,
         inner: assembly::factory::new(
-            MockLower::with_plan(plan),
-            MockPrepare::default().bind(ryo_symbols::factory::new(kit.clone())),
+            MockLower::with_plan(crate::cases::real_lower(), plan),
+            crate::cases::scripted_prepare(
+                MockPrepare::default(),
+                ryo_symbols::factory::new(kit.clone()),
+            ),
             TermsService,
             ryo_symbols::factory::new(kit.clone()),
             admission,
@@ -166,4 +169,60 @@ fn injected_components_receive_every_attempt() {
     ] {
         assert_eq!(points[name].calls, 3);
     }
+}
+
+#[test]
+fn repeated_loads_reuse_the_selected_lowerer_and_preparer() {
+    use crate::cases::{ordinary_worker, real_lower, scripted_prepare};
+    use instrumentation::Off;
+    use ryo_operators::OperatorFault;
+    use ryo_plan::lower::types::BindingNumber;
+    use ryo_table::table::types::Count;
+    use std::sync::atomic::Ordering;
+
+    let rule = RuleOrdinal::from(12_u32);
+    let plan = make_plan(
+        vec![catalog_rel(Relation::Function)],
+        vec![simple_rule(rule, 0, RuleCut::FileLocal)],
+        Vec::new(),
+    );
+    let logical = MockLower::empty(real_lower());
+    let lower = MockLower::with_plan(logical.clone(), plan);
+    let first = MockPrepare::default();
+    lock(&first.answers).push_back(Err(OperatorFault::LiteralRowWidth));
+    let next = MockPrepare::default();
+    lock(&next.answers).push_back(Err(OperatorFault::SourceNotText));
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let delegate = scripted_prepare(next.clone(), dictionaries.clone());
+    let prepare = first.clone().bind(dictionaries.clone(), delegate);
+    let loader = crate::factory::new(
+        ParseService::new(RyoQlSyntaxService::<TestEnv>::new(grammar(), Off), Off),
+        lower,
+        prepare,
+        TermsService,
+        CatalogService,
+        dictionaries,
+        Off,
+    );
+
+    for (fault, delegated) in [
+        (OperatorFault::LiteralRowWidth, 0),
+        (OperatorFault::SourceNotText, 1),
+    ] {
+        let report = load_pack(&loader, &["selected"], &[rule], &[]);
+        assert_eq!(report.refused.len(), 1);
+        assert_eq!(report.refused[0].rule, rule);
+        assert!(matches!(&report.refused[0].refusal,RuleRefusal::Operator(found) if *found==fault));
+        assert_eq!(next.calls.load(Ordering::Relaxed), delegated);
+    }
+
+    let report = load_pack(&loader, &["selected"], &[rule], &[]);
+    assert!(report.refused.is_empty());
+    assert_eq!(report.programs.as_ref().admitted.len(), 1);
+    assert_eq!(first.calls.load(Ordering::Relaxed), 3);
+    assert_eq!(next.calls.load(Ordering::Relaxed), 2);
+    let expected = ordinary_worker(rule, BindingNumber(Count::from(0_usize)));
+    assert_eq!(*lock(&logical.trace().workers), vec![vec![expected]; 3]);
+    assert!(lock(&logical.trace().packs).is_empty());
+    assert_eq!(logical.trace().judgments.load(Ordering::Relaxed), 0);
 }

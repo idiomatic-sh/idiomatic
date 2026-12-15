@@ -58,7 +58,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Bi
     for KindWordsBindEnv<D>
 {
     type Dictionaries = D;
-    type Lower = MockLower;
+    type Lower = MockLower<ryo_plan::LowerService<TestEnv>>;
     type Prepare = KindWordsPrepare;
     type Catalog = CatalogService;
     type Instruments = Off;
@@ -189,9 +189,9 @@ fn two_binds_give_equal_reads() {
         ],
         vec![local_rule(ord, vec![base(0), base(1)], 0)],
     );
-    let binder = BindService::<crate::cases::ServiceEnv<_>>::new(
-        MockLower::empty(),
-        MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
+    let binder = BindService::<crate::cases::ServiceEnv<_, _>>::new(
+        MockLower::empty(crate::cases::real_lower()),
+        crate::cases::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
         CatalogService,
         ryo_symbols::factory::new(Off),
         Off,
@@ -232,7 +232,7 @@ fn bind_passes_kind_words_only_for_claimed_language() {
     );
     let prepare = KindWordsPrepare::default();
     let binder = BindService::<KindWordsBindEnv<_>>::new(
-        MockLower::empty(),
+        MockLower::empty(crate::cases::real_lower()),
         prepare.clone(),
         CatalogService,
         ryo_symbols::factory::new(Off),

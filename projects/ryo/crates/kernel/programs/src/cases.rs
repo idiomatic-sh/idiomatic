@@ -122,14 +122,14 @@ pub(crate) fn expansion(
     ryo_plan::ExpansionService::new(CatalogService, operators, arguments, calls, kit)
 }
 /// Bind the selected dictionary operations to the fixture.
-pub(crate) struct ServiceEnv<D>(std::marker::PhantomData<D>);
+pub(crate) struct ServiceEnv<D, P>(std::marker::PhantomData<(D, P)>);
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> BindEnv
-    for ServiceEnv<D>
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>, P: Prepare + Send>
+    BindEnv for ServiceEnv<D, P>
 {
     type Dictionaries = D;
-    type Lower = MockLower;
-    type Prepare = Scripted<D>;
+    type Lower = MockLower<ryo_plan::LowerService<TestEnv>>;
+    type Prepare = P;
     type Catalog = CatalogService;
     type Instruments = Off;
 }
@@ -289,42 +289,91 @@ pub(crate) fn sample_language() -> LinkedLanguage {
     }
 }
 
-/// Controllable [`Lower`] mock returning a scripted `Plan` and delegating `logical` to [`LowerService`].
-#[derive(Clone)]
-pub(crate) struct MockLower {
+/// Bind a real planner for the duration of a test session.
+pub(crate) fn real_lower() -> ryo_plan::LowerService<TestEnv> {
+    ryo_plan::factory::new(LowerParts {
+        sessions: TestEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            instruments: Off,
+        },
+        expand: expansion(
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            Off,
+        ),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
+        typing: ryo_plan::factory::new((
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            ryo_plan::factory::QuerySessions(Off),
+        ))
+        .typing(),
+        passes: ryo_plan::passes::service::PassesService::new(Off),
+        partition: ryo_plan::partition::service::PartitionService::new(Off),
+        instruments: Off,
+    })
+    .lower()
+}
+/// Record lowering requests while using the selected planner for logical plans and checks.
+pub(crate) struct MockLower<L> {
+    /// Planner shared by this fixture and all its clones.
+    delegate: Arc<L>,
     /// Configured plan returned by `lower`.
-    pub plan: Plan,
-    /// Captured `packs` per `lower` call.
-    pub lower_calls: Arc<Mutex<Vec<Vec<PackPrograms>>>>,
-    /// Number of merged relation declarations forwarded in each request.
-    pub declaration_counts: Arc<Mutex<Vec<usize>>>,
-    /// Captured `rules` per `logical` call.
-    pub logical_calls: Arc<Mutex<Vec<Vec<WorkerRule>>>>,
-    /// Count of `judge` calls.
-    pub judge_calls: Arc<AtomicUsize>,
+    plan: Plan,
+    /// Request observations shared with the assertion side of the test.
+    trace: Arc<LowerTrace>,
 }
 
-impl MockLower {
-    /// Create a mock lowerer returning `plan`.
-    pub(crate) fn with_plan(plan: Plan) -> Self {
+/// Recorded input batches from a single planner.
+#[derive(Default)]
+pub(crate) struct LowerTrace {
+    /// Captured `packs` per `lower` call.
+    pub packs: Mutex<Vec<Vec<PackPrograms>>>,
+    /// Number of merged relation declarations forwarded in each request.
+    pub declaration_counts: Mutex<Vec<usize>>,
+    /// Captured `rules` per `logical` call.
+    pub workers: Mutex<Vec<Vec<WorkerRule>>>,
+    /// Count of `judge` calls.
+    pub judgments: AtomicUsize,
+}
+
+impl<L> Clone for MockLower<L> {
+    fn clone(&self) -> Self {
         Self {
+            delegate: Arc::clone(&self.delegate),
+            plan: self.plan.clone(),
+            trace: Arc::clone(&self.trace),
+        }
+    }
+}
+impl<L: Lower> MockLower<L> {
+    /// Inspect calls observed on any clone of this fixture.
+    pub(crate) fn trace(&self) -> &LowerTrace {
+        &self.trace
+    }
+    /// Create a mock lowerer returning `plan`.
+    pub(crate) fn with_plan(delegate: L, plan: Plan) -> Self {
+        Self {
+            delegate: Arc::new(delegate),
             plan,
-            lower_calls: Arc::default(),
-            declaration_counts: Arc::default(),
-            logical_calls: Arc::default(),
-            judge_calls: Arc::default(),
+            trace: Arc::default(),
         }
     }
     /// Create a mock lowerer returning an empty plan.
-    pub(crate) fn empty() -> Self {
-        Self::with_plan(make_plan(Vec::new(), Vec::new(), Vec::new()))
+    pub(crate) fn empty(delegate: L) -> Self {
+        Self::with_plan(delegate, make_plan(Vec::new(), Vec::new(), Vec::new()))
     }
 }
 
-impl Lower for MockLower {
+impl<L: Lower> Lower for MockLower<L> {
     fn lower(&self, request: LowerRequest<'_>) -> Plan {
-        lock(&self.lower_calls).push(request.packs.to_vec());
-        lock(&self.declaration_counts).push(request.declared.len());
+        lock(&self.trace.packs).push(request.packs.to_vec());
+        lock(&self.trace.declaration_counts).push(request.declared.len());
         self.plan.clone()
     }
     fn logical<T>(
@@ -333,39 +382,16 @@ impl Lower for MockLower {
         rules: &[WorkerRule],
         then: impl FnOnce(&LogicalProgram<'_>, StepNodes) -> T,
     ) -> T {
-        lock(&self.logical_calls).push(rules.to_vec());
-        ryo_plan::factory::new(LowerParts {
-            sessions: TestEnv {
-                catalog: CatalogService,
-                operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-                instruments: Off,
-            },
-            expand: expansion(
-                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-                Off,
-            ),
-            kind_check: ryo_plan::KindCheckService::new(
-                CatalogService,
-                CompareService::new(ryo_operators::FunctionItems::all(), Off),
-                Off,
-            ),
-            typing: ryo_plan::factory::new((
-                CatalogService,
-                DescriptionService,
-                TermsService,
-                ryo_plan::factory::QuerySessions(Off),
-            ))
-            .typing(),
-            passes: ryo_plan::passes::service::PassesService::new(Off),
-            partition: ryo_plan::partition::service::PartitionService::new(Off),
-            instruments: Off,
-        })
-        .lower()
-        .logical(plan, rules, then)
+        lock(&self.trace.workers).push(rules.to_vec());
+        self.delegate.logical(plan, rules, then)
     }
-    fn judge(&self, _q: &CheckedQuery, _k: &KindVocabularies) -> Result<JudgedQuery, PlanError> {
-        let _prev = self.judge_calls.fetch_add(1, Ordering::Relaxed);
-        Err(PlanError::MissingEmit)
+    fn judge(
+        &self,
+        query: &CheckedQuery,
+        kinds: &KindVocabularies,
+    ) -> Result<JudgedQuery, PlanError> {
+        let _prev = self.trace.judgments.fetch_add(1, Ordering::Relaxed);
+        self.delegate.judge(query, kinds)
     }
 }
 
@@ -381,7 +407,9 @@ pub(crate) struct MockPrepare {
 }
 
 /// Scripted preparation with the dictionary selected by the fixture.
-pub(crate) struct Scripted<D> {
+pub(crate) struct Scripted<D, P> {
+    /// Chosen preparation service for requests beyond the scripted answers.
+    delegate: P,
     /// Explicit responses and invocation history.
     script: MockPrepare,
     /// Word operations selected with the test kit.
@@ -389,14 +417,19 @@ pub(crate) struct Scripted<D> {
 }
 impl MockPrepare {
     /// Install the worker dictionary before the script runs.
-    pub(crate) fn bind<D>(self, dictionaries: D) -> Scripted<D> {
+    pub(crate) fn bind<D, P>(self, dictionaries: D, delegate: P) -> Scripted<D, P>
+    where
+        D: ryo_symbols::intern::interface::InternServicePort,
+        P: Prepare,
+    {
         Scripted {
+            delegate,
             script: self,
             dictionaries,
         }
     }
 }
-impl<D: ryo_symbols::intern::interface::InternServicePort> Prepare for Scripted<D> {
+impl<D: ryo_symbols::intern::interface::InternServicePort, P: Prepare> Prepare for Scripted<D, P> {
     fn prepare(
         &self,
         program: &LogicalProgram<'_>,
@@ -409,20 +442,35 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> Prepare for Scripted<
                 .dictionaries
                 .intern(symbols, TextBytes::from(word.to_string().as_bytes()));
         }
-        lock(&self.script.answers).pop_front().unwrap_or_else(|| {
-            PrepareService::new(
-                KernelsService::new(
-                    &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-                    CompareService::new(ryo_operators::FunctionItems::all(), Off),
-                    self.dictionaries.clone(),
-                    Off,
-                ),
-                self.dictionaries.clone(),
-                Off,
-            )
-            .prepare(program, kind_words, symbols)
-        })
+        let response = lock(&self.script.answers).pop_front();
+        response.unwrap_or_else(|| self.delegate.prepare(program, kind_words, symbols))
     }
+}
+
+/// Use the chosen word service to prepare a real graph when the test supplies no scripted result.
+pub(crate) fn scripted_prepare<D>(script: MockPrepare, dictionaries: D) -> impl Prepare + Send
+where
+    D: ryo_symbols::intern::interface::InternServicePort,
+{
+    let delegate = real_prepare(dictionaries.clone());
+    script.bind(dictionaries, delegate)
+}
+
+/// Bind one graph preparer to the caller's word store.
+fn real_prepare<D>(dictionaries: D) -> impl Prepare + Send
+where
+    D: ryo_symbols::intern::interface::InternServicePort,
+{
+    PrepareService::new(
+        KernelsService::new(
+            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            dictionaries.clone(),
+            Off,
+        ),
+        dictionaries,
+        Off,
+    )
 }
 
 /// Build a [`PreparedProgram`] containing refused faults for every dense ordinal in `rules`.
@@ -440,21 +488,9 @@ pub(crate) fn prepared_with_refused_rules(rules: &[RuleOrdinal]) -> PreparedProg
     for &rule in rules {
         ryo_operators::prepare::service::emit(&mut graph, rule, nid, ColumnNumber::from(0_u32));
     }
-    let Ok(prepared) = PrepareService::new(
-        KernelsService::new(
-            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
-            ryo_symbols::factory::new(Off),
-            Off,
-        ),
-        ryo_symbols::factory::new(Off),
-        Off,
-    )
-    .prepare(
-        &graph,
-        &[],
-        &mut ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
-    ) else {
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let mut words = dictionaries.layer(&FrozenDictionary::default());
+    let Ok(prepared) = real_prepare(dictionaries).prepare(&graph, &[], &mut words) else {
         panic!("prepared fault fixture");
     };
     prepared
@@ -501,13 +537,14 @@ pub(crate) fn load_pack(
 
 /// Run a single-pack load with a fresh `LoadServicePort` returning `plan`.
 pub(crate) fn load_plan(plan: Plan, ords: &[RuleOrdinal], langs: &[LinkedLanguage]) -> LoadedRules {
+    let dictionaries = ryo_symbols::factory::new(Off);
     let svc = crate::factory::new(
         ParseService::new(RyoQlSyntaxService::<TestEnv>::new(grammar(), Off), Off),
-        MockLower::with_plan(plan),
-        MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
+        MockLower::with_plan(real_lower(), plan),
+        scripted_prepare(MockPrepare::default(), dictionaries.clone()),
         TermsService,
         CatalogService,
-        ryo_symbols::factory::new(Off),
+        dictionaries,
         Off,
     );
     load_pack(&svc, &vec!["r"; ords.len()], ords, langs)
@@ -520,11 +557,13 @@ pub(crate) fn bind_with(
     bindings: &[WorkerRule],
     prepare: MockPrepare,
 ) -> BoundPrograms {
-    BindService::<ServiceEnv<_>>::new(
-        MockLower::empty(),
-        prepare.bind(ryo_symbols::factory::new(Off)),
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let mut words = dictionaries.layer(&FrozenDictionary::default());
+    BindService::<ServiceEnv<_, _>>::new(
+        MockLower::empty(real_lower()),
+        scripted_prepare(prepare, dictionaries.clone()),
         CatalogService,
-        ryo_symbols::factory::new(Off),
+        dictionaries,
         Off,
     )
     .bind(
@@ -534,7 +573,7 @@ pub(crate) fn bind_with(
             bindings,
             kind_words: &[],
         },
-        &mut ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        &mut words,
     )
 }
 
