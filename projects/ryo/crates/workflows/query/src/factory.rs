@@ -65,7 +65,20 @@ impl<Inputs> QueryFactoryServicePort<Inputs> for Query<Inputs> {
             projects: ProjectHasher::new(parts.instruments.clone()),
             scopes: ScopeHasher::new(parts.instruments.clone()),
         };
-        pipeline::factory::new(parts, domain, keeping, policy)
+        let inputs = pipeline::interface::PipelineInputs::<PipelineParts<E>> {
+            scan: parts.scan,
+            cross_file: parts.cross_file,
+            language: parts.language,
+            load: parts.load,
+            corpus: parts.corpus,
+            path_globs: parts.path_globs,
+            cache: parts.cache,
+            session_report: parts.session_report,
+            refusal: parts.refusal,
+            scheduler: parts.scheduler,
+            instruments: parts.instruments,
+        };
+        pipeline::factory::new(inputs, domain, keeping, policy)
     }
 
     fn bind_findings<E>(self) -> impl QueryUseCase
@@ -151,4 +164,32 @@ impl<Inputs> QueryFactoryServicePort<Inputs> for Query<Inputs> {
         let (scheduler, instruments) = self.inputs.into();
         crate::application::spread::factory::new(scheduler, instruments)
     }
+}
+
+impl<E: RowsEnv> PipelineEnv for RowsPorts<E> {
+    type CrossFile = E::CrossFile;
+    type Scan = E::Scan;
+    type Language = E::Language;
+    type Load = E::Load;
+    type Corpus = E::Corpus;
+    type PathGlobs = E::PathGlobs;
+    type Cache = E::Cache;
+    type SessionReport = E::SessionReport;
+    type Refusal = E::Refusal;
+    type Scheduler = E::Scheduler;
+    type Instruments = E::Instruments;
+}
+
+impl<E: PipelineEnv> pipeline::interface::PipelineEnv for PipelineParts<E> {
+    type CrossFile = E::CrossFile;
+    type Scan = E::Scan;
+    type Language = E::Language;
+    type Load = E::Load;
+    type Corpus = E::Corpus;
+    type PathGlobs = E::PathGlobs;
+    type Cache = E::Cache;
+    type SessionReport = E::SessionReport;
+    type Refusal = E::Refusal;
+    type Scheduler = E::Scheduler;
+    type Instruments = E::Instruments;
 }

@@ -1,6 +1,5 @@
 //! Plain data types and closed instrumentation vocabulary for the `rows` use case.
 
-use super::super::query::types::PipelineEnv;
 use super::constants::{
     COUNT_QUERIES_IN, COUNT_ROWS_OUT, OUTCOME_OK, OUTCOME_REFUSED, POINT_ROWS, POINT_ROWS_MEMORY,
     POINT_ROWS_REPORT, POINT_ROWS_REQUEST, RULE_ID_SEPARATOR,
@@ -187,7 +186,7 @@ pub trait RowsEnv: Send + Sync {
     /// Ordered query projection headings resolver.
     type Headings: QueryHeadingsOutboundPort;
     /// Measuring kit.
-    type Instruments: Instruments + Clone;
+    type Instruments: Instruments;
 }
 
 /// Caller-selected ports for the standard rows pipeline.
@@ -223,18 +222,4 @@ impl<E: RowsEnv> fmt::Debug for RowsPorts<E> {
         f.debug_struct(stringify!(RowsPorts))
             .finish_non_exhaustive()
     }
-}
-
-impl<E: RowsEnv> PipelineEnv for RowsPorts<E> {
-    type CrossFile = E::CrossFile;
-    type Scan = E::Scan;
-    type Language = E::Language;
-    type Load = E::Load;
-    type Corpus = E::Corpus;
-    type PathGlobs = E::PathGlobs;
-    type Cache = E::Cache;
-    type SessionReport = E::SessionReport;
-    type Refusal = E::Refusal;
-    type Scheduler = E::Scheduler;
-    type Instruments = E::Instruments;
 }

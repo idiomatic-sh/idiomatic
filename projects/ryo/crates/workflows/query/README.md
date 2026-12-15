@@ -1,8 +1,14 @@
 # idiomatic-sh-ryo-query
 
-This workflow selects repository files, runs RyoQL queries and returns findings or table rows. When upgrading, replace the `Port` suffix on the nine outbound traits with `OutboundPort` in imports, bounds and implementations. For example, `PathGlobsPort` becomes `PathGlobsOutboundPort`. The old names have no aliases. Use `ryo_query::factory::new(parts).bind_findings()` for findings or `ryo_query::factory::new((ports, kit)).bind_rows()` for tables. To supply your own `PipelineServicePort`, call `ryo_query::factory::new((pipeline, kit)).query()` or `ryo_query::factory::new((pipeline, memory, headings, kit)).rows()`. To select the row and file policies directly, build the pipeline with `ryo_query::factory::new((parts, row_keeping, unclaimed_policy)).pipeline()`. Replace `ResidentBudget::new` with `ryo_query::factory::new((memory, limit, instruments)).budget()` and `SchedulerCrossFileSpread::new` with `ryo_query::factory::new((scheduler, instruments)).spread()`.
+This workflow selects repository files, runs RyoQL queries and returns findings or table rows.
 
 ## Usage example
+
+Import `QueryFactoryServicePort` from `ryo_query::inbound::use_cases::query::interface` for the construction methods. The factory owns its inputs and returns a private implementation. Callers no longer name `factory::Query`.
+
+For findings, use `PipelineEnv` and `PipelineParts` from `inbound::use_cases::query::types` in place of `QueryEnv` and `QueryPorts`. Supply the recorder in `PipelineParts::instruments` and call `factory::new(parts).bind_findings()`. For tables, import `RowsEnv` and `RowsPorts` from `inbound::use_cases::rows::types` and call `factory::new((ports, kit)).bind_rows()`. Both replace the earlier `bind_pipeline()` chains.
+
+To supply a pipeline directly, use `factory::new((pipeline, kit)).query()` or `factory::new((pipeline, memory, headings, kit)).rows()`. The same use cases run with either selection.
 
 ```rust
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;

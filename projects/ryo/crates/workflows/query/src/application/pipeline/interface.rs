@@ -1,5 +1,14 @@
 //! The query pipeline contract.
 
+use crate::{
+    CacheOutboundPort, CorpusOutboundPort, LoadOutboundPort, PathGlobsOutboundPort,
+    RefusalOutboundPort, RequestHosts, SchedulerOutboundPort, SessionReportOutboundPort,
+};
+use instrumentation::Instruments;
+use ryo_engine::{CrossFile, ProjectPopulation, Scan};
+use ryo_language::LanguagePort;
+use ryo_table::PackTables;
+
 use super::errors::PipelineError;
 use super::types::{CheckedBatchResult, CorpusQueryRequest, QueryReport};
 use crate::domain::admit::service::AdmissionGroups;
@@ -41,4 +50,67 @@ pub(crate) struct PipelineDomain<I> {
     pub(crate) projects: ProjectHasher<I>,
     /// Derives the final kept scope key.
     pub(crate) scopes: ScopeHasher<I>,
+}
+
+/// Collaborator environment binding all static ports, engine services, and measurement kit for
+/// the query pipeline.
+pub(crate) trait PipelineEnv: Send + Sync {
+    /// Cross-file execution engine.
+    type CrossFile: CrossFile<Host = RequestHosts, Instruments = Self::Instruments>;
+    /// Per-file scan engine sharing the same table store and project population type.
+    type Scan: Scan<
+            Instruments = Self::Instruments,
+            Store = <Self::CrossFile as CrossFile>::Store,
+            Host = RequestHosts,
+            Project = ProjectPopulation<
+                <<Self::CrossFile as CrossFile>::Store as PackTables>::Packed,
+                <Self::CrossFile as CrossFile>::Instruments,
+                <Self::CrossFile as CrossFile>::Symbols,
+                <Self::CrossFile as CrossFile>::Projector,
+            >,
+        >;
+    /// Linked languages port.
+    type Language: LanguagePort<Instruments = Self::Instruments>;
+    /// Rule-group loading port.
+    type Load: LoadOutboundPort;
+    /// Repository file corpus port.
+    type Corpus: CorpusOutboundPort;
+    /// Path glob compiler and matcher port.
+    type PathGlobs: PathGlobsOutboundPort;
+    /// Persistent cross-run findings cache port.
+    type Cache: CacheOutboundPort;
+    /// Round measurement tally sink port.
+    type SessionReport: SessionReportOutboundPort;
+    /// Refused-query span attribution port.
+    type Refusal: RefusalOutboundPort;
+    /// Worker pool scheduler port.
+    type Scheduler: SchedulerOutboundPort;
+    /// Measuring kit.
+    type Instruments: Instruments;
+}
+
+/// Dependencies owned by one pipeline session. No inbound request or workflow state is retained.
+pub(crate) struct PipelineInputs<E: PipelineEnv> {
+    /// Per-file scan engine.
+    pub(crate) scan: E::Scan,
+    /// Cross-file evaluation engine.
+    pub(crate) cross_file: E::CrossFile,
+    /// Linked languages.
+    pub(crate) language: E::Language,
+    /// Compatible-group rule loader.
+    pub(crate) load: E::Load,
+    /// Repository file corpus.
+    pub(crate) corpus: E::Corpus,
+    /// Path glob matcher.
+    pub(crate) path_globs: E::PathGlobs,
+    /// Cross-run cache port.
+    pub(crate) cache: E::Cache,
+    /// Per-round tally reporter.
+    pub(crate) session_report: E::SessionReport,
+    /// Refused-query attribution port.
+    pub(crate) refusal: E::Refusal,
+    /// Worker scheduler.
+    pub(crate) scheduler: E::Scheduler,
+    /// Measuring kit.
+    pub(crate) instruments: E::Instruments,
 }

@@ -12,6 +12,8 @@ use super::constants::{
 };
 use super::errors::PipelineError;
 use super::interface::PipelineDomain;
+use super::interface::PipelineEnv;
+use super::interface::PipelineInputs;
 use super::interface::PipelineServicePort;
 use super::types::CheckedBatchResult;
 use super::types::{
@@ -56,8 +58,6 @@ use crate::domain::route::concepts::engine_plan::types::{
     SlotExecutionPlan,
 };
 use crate::domain::route::types::{ByteLength, FileIndex, OverlayEntry, Shard, ShardBudget};
-use crate::inbound::use_cases::query::types::PipelineEnv;
-use crate::inbound::use_cases::query::types::PipelineParts;
 use crate::outbound::cache::interface::CacheOutboundPort as _;
 use crate::outbound::cache::types::{
     CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, ScopeIndex,
@@ -187,7 +187,7 @@ pub(super) struct PipelineService<E: PipelineEnv> {
     /// Domain operations bound at the composition root.
     domain: PipelineDomain<E::Instruments>,
     /// Injected ports and engine services.
-    parts: PipelineParts<E>,
+    parts: PipelineInputs<E>,
     /// Owned bounded in-session admission cache (`SESSION_CACHE` cap).
     session: SessionCache,
     /// Per-rule duplicate-key retention policy (`OnePerKey` for lint, `EveryRow` for rows).
@@ -1392,7 +1392,7 @@ impl<E: PipelineEnv> PipelineServicePort for PipelineService<E> {
 impl<E: PipelineEnv> PipelineService<E> {
     /// Bind the caller's collaborators and keep one admission cache for the session.
     pub(super) fn new(
-        parts: PipelineParts<E>,
+        parts: PipelineInputs<E>,
         domain: PipelineDomain<E::Instruments>,
         row_keeping: RowKeeping,
         unclaimed_policy: UnclaimedPolicy,
