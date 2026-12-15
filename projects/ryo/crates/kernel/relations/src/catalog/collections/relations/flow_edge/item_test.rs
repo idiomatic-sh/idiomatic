@@ -6,7 +6,7 @@ use crate::catalog::types::FlowEdgeRow;
 
 use crate::cells::types::{FileId, Integer};
 use crate::terms::types::Symbol;
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn flow_edge_preserves_typed_columns() {

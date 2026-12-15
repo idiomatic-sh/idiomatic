@@ -5,7 +5,7 @@ use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::BraceFormatFieldRow;
 use crate::cells::types::{FileId, Flag, Integer, NodeId};
 use crate::terms::types::Symbol;
-use ryo_table::{ByteSpan, CellWord, Offset};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn brace_format_field_preserves_typed_columns() {

@@ -2,8 +2,8 @@
 
 use rustc_hash::FxHashMap;
 use ryo_relations::terms::types::Symbol;
-use ryo_table::Position;
-use ryo_tree::{FieldCode, KindBits, PropertyId};
+use ryo_table::table::types::Position;
+use ryo_tree::tree_read::types::{FieldCode, KindBits, PropertyId};
 
 /// Result of attempting to intern a complete structural key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,7 +1,10 @@
 //! `store_factory` contract checks.
 use crate::support::store_factory::fake::Factory;
 use crate::support::tables::builder::*;
-use ryo_table::{CellKind, StoreFactory as _, Tables as _, WorkerShare};
+use ryo_table::{
+    table::types::CellKind, tables::interface::TablesServicePort as _, tables::types::WorkerShare,
+    worker_tables::interface::WorkerTablesServicePort as _,
+};
 
 /// Each worker constructs and releases its own tables on its thread.
 #[test]

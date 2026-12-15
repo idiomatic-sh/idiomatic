@@ -26,9 +26,9 @@ pub trait Term: Copy {
     /// The block of numbers the set's words are in.
     const BLOCK: WordBlock;
     /// The word's number within its set.
-    fn number(self) -> ryo_tree::ChildOrdinal;
+    fn number(self) -> ryo_tree::tree_read::types::ChildOrdinal;
     /// The word as text, for where it leaves the engine.
-    fn text(self) -> ryo_table::NameText<'static>;
+    fn text(self) -> ryo_table::table::types::NameText<'static>;
 }
 
 /// Projection of a closed vocabulary requested by a query.
@@ -63,8 +63,8 @@ pub(crate) trait VocabularyProjectionServicePort {
     #[track_caller]
     fn project<V>(
         &self,
-        words: impl Iterator<Item = ryo_table::NameText<'static>>,
-    ) -> Vec<ryo_table::NameText<'static>>
+        words: impl Iterator<Item = ryo_table::table::types::NameText<'static>>,
+    ) -> Vec<ryo_table::table::types::NameText<'static>>
     where
         V: VocabulariesItem;
 }
@@ -80,9 +80,12 @@ pub(crate) trait VocabulariesItem {
     /// Measurement identified by this vocabulary’s own wire declaration.
     const POINT: VocabularyPoint;
     /// Look up a single ordinal without collecting the block.
-    fn spelling_at(&self, number: ryo_tree::ChildOrdinal) -> Option<ryo_table::NameText<'static>>;
+    fn spelling_at(
+        &self,
+        number: ryo_tree::tree_read::types::ChildOrdinal,
+    ) -> Option<ryo_table::table::types::NameText<'static>>;
     /// Collect every declared spelling in wire order.
-    fn ordered_words(&self) -> Vec<ryo_table::NameText<'static>>;
+    fn ordered_words(&self) -> Vec<ryo_table::table::types::NameText<'static>>;
 }
 
 /// Keep the numeric encoder and static spelling decoder on the same wire ordinals.

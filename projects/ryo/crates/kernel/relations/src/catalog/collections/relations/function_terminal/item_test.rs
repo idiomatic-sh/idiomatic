@@ -4,7 +4,7 @@ use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::FunctionTerminalRow;
 use crate::cells::types::{FileId, NodeId};
-use ryo_table::{ByteSpan, CellWord, Offset};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
 fn terminal_outcome_row_retains_identity() {

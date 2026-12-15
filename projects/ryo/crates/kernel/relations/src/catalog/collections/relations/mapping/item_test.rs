@@ -6,7 +6,7 @@ use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::MappingRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::MappingKind;
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 fn row() -> MappingRow {
     MappingRow {

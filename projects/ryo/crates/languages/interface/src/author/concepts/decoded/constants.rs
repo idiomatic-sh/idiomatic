@@ -1,16 +1,15 @@
 //! Buffer capacities and IEEE-754 binary64 bit-layout constants.
 
-use ryo_table::Count;
-use ryo_table::table::service::count_from_le_bytes;
+use ryo_table::table::types::Count;
 
 /// Internal stack array capacity for formatting one finite binary64 value plus `.0`.
 pub(super) const FLOAT_TEXT_CAPACITY: usize = 350;
 
 /// Maximum bytes needed to spell any finite binary64 value with `.0` suffix on the stack.
-pub const FLOAT_TEXT_BYTES: Count = count_from_le_bytes(FLOAT_TEXT_CAPACITY.to_le_bytes());
+pub const FLOAT_TEXT_BYTES: Count = Count(FLOAT_TEXT_CAPACITY);
 
 /// Maximum bytes needed to hold any exact numeric literal's significant digits plus base prefix.
-pub const WRITTEN_DIGITS_BYTES: Count = count_from_le_bytes(1026_usize.to_le_bytes());
+pub const WRITTEN_DIGITS_BYTES: Count = Count(1026_usize);
 
 /// Suffix appended to whole-valued finite binary64 spellings so they remain floats.
 pub(super) const FLOAT_SUFFIX: &[u8] = b".0";

@@ -6,7 +6,7 @@ use ryo_relations::{
     cells::types::{NamePlace, TextHash},
     terms::types::Symbol,
 };
-use ryo_table::{CellWord, NameText, Offset};
+use ryo_table::table::types::{CellWord, NameText, Offset};
 
 /// Outcome of resolving a cross-file or per-file `Name` to its stored `NamePlace`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

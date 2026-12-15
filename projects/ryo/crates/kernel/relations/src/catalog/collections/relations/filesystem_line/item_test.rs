@@ -8,7 +8,7 @@ use crate::{
     cells::types::{FileId, Integer},
     terms::types::Symbol,
 };
-use ryo_table::{ByteSpan, CellWord, Offset};
+use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 fn row() -> FilesystemLineRow {
     FilesystemLineRow {

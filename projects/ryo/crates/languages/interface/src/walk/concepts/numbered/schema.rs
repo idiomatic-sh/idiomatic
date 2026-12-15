@@ -23,13 +23,16 @@ use ryo_symbols::{
 /// [`NumberedWalk::try_from`] returns [`FixedNamesError::Empty`] with the position
 /// of an empty name or [`FixedNamesError::Twice`] with the first and repeated
 /// positions of a duplicate name.
-pub struct NumberedWalk<W, I, D, S>
+pub struct NumberedWalk<W, I, D, S, Trees>
 where
+    Trees: ryo_tree::trees::interface::TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
 {
     /// Factory selected by the provider for every reader.
     pub(super) workers: W,
+    /// Tree factory selected at registration.
+    pub(super) trees: Trees,
     /// Registration instance used exclusively for metadata.
     pub(super) walk: W::Worker,
     /// Shared spelling policy supplied at registration.
@@ -52,8 +55,9 @@ pub(super) struct CheckedVocabulary {
     pub(super) base: FrozenDictionary,
 }
 
-impl<W, I, D, S, F> TryFrom<(W, D, F, I)> for NumberedWalk<W, I, D, S>
+impl<W, I, D, S, F, Trees> TryFrom<(W, D, F, I, Trees)> for NumberedWalk<W, I, D, S, Trees>
 where
+    Trees: ryo_tree::trees::interface::TreesServicePort,
     F: FnOnce() -> S,
     S: SymbolTable + Send + Sync + 'static,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -63,7 +67,7 @@ where
     type Error = FixedNamesError;
 
     fn try_from(
-        (workers, dictionaries, select_table, instruments): (W, D, F, I),
+        (workers, dictionaries, select_table, instruments, trees): (W, D, F, I, Trees),
     ) -> Result<Self, Self::Error> {
         let start = instruments.enter(PointName::from(LanguagePoint::Vocabulary));
         let walk = workers.worker();
@@ -79,6 +83,7 @@ where
             select_table(),
             instruments,
             CheckedVocabulary { vocabulary, base },
+            trees,
         ))
     }
 }

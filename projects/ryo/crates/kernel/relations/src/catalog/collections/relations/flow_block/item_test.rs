@@ -5,7 +5,7 @@ use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::FlowBlockRow;
 
 use crate::cells::types::{FileId, Flag, Integer};
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn flow_block_preserves_typed_columns() {

@@ -1,8 +1,10 @@
-//! Counting `ColumnPool` fake verifying batching, drop returns, and share restoration.
+//! Counting `ColumnPoolServicePort` fake verifying batching, drop returns, and share restoration.
 
-use ryo_store::column_pool::interface::ColumnPool;
-use ryo_store::column_pool::types::PoolColumns;
-use ryo_table::{Count, RowCount, WorkerShare};
+use ryo_table::column_pool::interface::ColumnPoolServicePort;
+use ryo_table::column_pool::types::PoolColumns;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::RowCount;
+use ryo_table::tables::types::WorkerShare;
 use std::sync::{Arc, Mutex};
 
 /// Snapshot of call counts recorded by `CountingPool`.
@@ -10,6 +12,10 @@ use std::sync::{Arc, Mutex};
 pub(crate) struct PoolCalls {
     /// Number of `share` calls.
     pub shares: usize,
+    /// Most recently observed worker count.
+    pub latest_workers: usize,
+    /// Current retained capacity charged to the store.
+    pub retained: usize,
     /// Number of share guard drops (`restore`).
     pub restores: usize,
     /// Number of `list` calls.
@@ -25,13 +31,13 @@ pub(crate) struct PoolCalls {
 /// Shared state kept by `CountingPool` clones.
 #[derive(Default)]
 struct PoolBook {
-    /// Pooled columns recycled via `PoolColumns::take_from`.
+    /// Pooled columns recycled into a cleared batch.
     columns: PoolColumns,
     /// Aggregate call counters.
     calls: PoolCalls,
 }
 
-/// External `ColumnPool` implementation backed solely by `ryo_store`'s public `PoolColumns` API.
+/// External `ColumnPoolServicePort` implementation backed solely by `ryo_table`'s public `PoolColumns` API.
 #[derive(Clone, Default)]
 pub(crate) struct CountingPool {
     /// Shared pool book across factory and worker clones.
@@ -59,12 +65,13 @@ impl Drop for CountedShare {
     }
 }
 
-impl ColumnPool for CountingPool {
+impl ColumnPoolServicePort for CountingPool {
     type Share = CountedShare;
 
-    fn share(&self, _share: WorkerShare) -> Self::Share {
+    fn share(&self, share: WorkerShare) -> Self::Share {
         if let Ok(mut book) = self.book.lock() {
             book.calls.shares += 1;
+            book.calls.latest_workers = usize::from(share.0);
         }
         CountedShare {
             book: Arc::clone(&self.book),
@@ -79,14 +86,19 @@ impl ColumnPool for CountingPool {
         if let Ok(mut book) = self.book.lock() {
             book.calls.lists += 1;
         }
-        PoolColumns::with_capacity(columns)
+        PoolColumns(Vec::with_capacity(usize::from(columns)))
     }
 
     fn take(&self, room: RowCount, columns: Count, into: &mut PoolColumns) {
         if let Ok(mut book) = self.book.lock() {
             book.calls.takes += 1;
             book.calls.taken_columns += usize::from(columns);
-            into.take_from(&mut book.columns, room, columns);
+            for _ in 0..usize::from(columns) {
+                let mut col = book.columns.0.pop().unwrap_or_default();
+                col.clear();
+                col.reserve_exact(usize::from(room));
+                into.0.push(col);
+            }
         }
     }
 
@@ -94,13 +106,19 @@ impl ColumnPool for CountingPool {
         if let Ok(mut book) = self.book.lock() {
             book.calls.takes += 1;
             book.calls.taken_columns += usize::from(columns);
+            book.calls.retained += usize::from(room) * usize::from(columns);
         }
-        let mut empty = PoolColumns::with_capacity(Count::from(0));
-        into.take_from(&mut empty, room, columns);
+        into.0.extend(
+            std::iter::repeat_with(|| Vec::with_capacity(usize::from(room)))
+                .take(usize::from(columns)),
+        );
         Count::from(usize::from(room).saturating_mul(usize::from(columns)))
     }
 
-    fn recharge_retained(&self, _previous: Count, next: Count) -> Count {
+    fn recharge_retained(&self, previous: Count, next: Count) -> Count {
+        let mut book = self.book.lock().expect("pool book");
+        book.calls.retained -= usize::from(previous);
+        book.calls.retained += usize::from(next);
         next
     }
 
@@ -111,7 +129,8 @@ impl ColumnPool for CountingPool {
         }
     }
 
-    fn give_retained(&self, _retained_cells: Count, columns: PoolColumns) {
+    fn give_retained(&self, retained_cells: Count, columns: PoolColumns) {
+        self.book.lock().expect("pool book").calls.retained -= usize::from(retained_cells);
         self.give(columns);
     }
 }

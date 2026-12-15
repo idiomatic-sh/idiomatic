@@ -20,6 +20,10 @@ pub trait RegistrationServicePort {
 
 /// Selects how to register each checked walk and its paired project engine.
 pub trait LanguageRegistration<I: Instruments>: Sized {
+    /// Tree storage selected by the registration owner.
+    type Trees: ryo_tree::trees::interface::TreesServicePort;
+    /// Selected file storage and read policy.
+    fn trees(&self) -> &Self::Trees;
     /// Policy shared by the registered walk and its readers.
     type Table: SymbolTable + Send + Sync + 'static;
 
@@ -34,7 +38,7 @@ pub trait LanguageRegistration<I: Instruments>: Sized {
             &'a mut Self,
             LanguageName,
             LanguageBuild,
-            NumberedWalk<W, I, D, Self::Table>,
+            NumberedWalk<W, I, D, Self::Table, Self::Trees>,
             P,
         )> + RegistrationServicePort<Registered = Self::Registered>
     where

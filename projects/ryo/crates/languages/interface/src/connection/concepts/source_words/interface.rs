@@ -1,7 +1,7 @@
 //! Identifier classifier contract for source-word screening.
 
 use crate::connection::concepts::vocabulary::types::WordForm;
-use ryo_table::NameText;
+use ryo_table::table::types::NameText;
 
 /// Classifies candidate texts as identifiers or non-identifiers for source-word screening.
 pub trait IdentifierTest: Sync {

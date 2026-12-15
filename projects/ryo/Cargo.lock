@@ -1327,6 +1327,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "idiomatic-sh-ryo-column-pool"
+version = "0.2.0"
+dependencies = [
+ "dhat",
+ "divan",
+ "idiomatic-instrumentation",
+ "idiomatic-sh-ryo-replay",
+ "idiomatic-sh-ryo-table",
+ "rustc-hash 2.1.3",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "idiomatic-sh-ryo-css"
 version = "0.2.0"
 dependencies = [

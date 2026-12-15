@@ -17,9 +17,9 @@ use crate::author::concepts::symbol_table::service::{SymbolTableService, intern}
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
 use ryo_relations::{NO_SYMBOL, row_writer::types::ReportText, terms::types::Symbol};
-use ryo_table::{NameText, Offset, Position};
-use ryo_tree::{
-    ChildOrdinal, DiagnosticMetadata, DiagnosticPhase, Extent, Flags, KindBits, PropertyId, TOKEN,
+use ryo_table::table::types::{NameText, Offset, Position};
+use ryo_tree::tree_read::types::{
+    ChildOrdinal, DiagnosticMetadata, DiagnosticPhase, Extent, Flags, KindBits, PropertyId,
     TreeImpact,
 };
 use std::fmt::Write as _;
@@ -82,7 +82,7 @@ impl Builders for BuildersService {
             return;
         }
         let text = token_name(engine, start, end);
-        let element = pushed(engine.elements, kind, TOKEN, start, end, text);
+        let element = pushed(engine.elements, kind, Flags::TOKEN, start, end, text);
         if engine.keep_decoded != DecodedRetention::Keep {
             return;
         }
@@ -150,7 +150,7 @@ impl Builders for BuildersService {
             let below = Extent::from(current_end.saturating_sub(open_pos).saturating_sub(1_u32));
             set_number(&mut elements.inner_mut().size, open.position, below);
             let flags = u16::from(ElementReadsService.flags_at(elements, open.position));
-            if flags & u16::from(ryo_tree::IMPLIED) == 0_u16 {
+            if flags & u16::from(Flags::IMPLIED) == 0_u16 {
                 set_number(&mut elements.inner_mut().end, open.position, end);
             }
         }
@@ -251,7 +251,7 @@ impl Builders for BuildersService {
             return;
         }
         let text = token_name(engine, start, end);
-        push(engine.elements, kind, TOKEN, start, end, text);
+        push(engine.elements, kind, Flags::TOKEN, start, end, text);
     }
 }
 
@@ -379,7 +379,7 @@ pub(crate) fn discarding_builder<'a>(
 #[cfg(test)]
 pub(crate) fn set_syntax_acceptance(
     builder: &mut TableBuilder<'_>,
-    acceptance: ryo_tree::SyntaxAcceptance,
+    acceptance: ryo_tree::tree_read::types::SyntaxAcceptance,
 ) {
     builder
         .engine_mut()
@@ -389,7 +389,7 @@ pub(crate) fn set_syntax_acceptance(
         .syntax_acceptance = acceptance;
 }
 
-/// Opens a grammar-implied node without claiming source bytes (`NO_SPAN`).
+/// Opens a grammar-implied node without claiming source bytes (`ryo_table::table::types::ByteSpan::NO_SPAN`).
 #[cfg(test)]
 pub(crate) fn enter_implied_node(builder: &mut TableBuilder<'_>, kind: KindBits) {
     let engine = builder.engine_mut();
@@ -399,9 +399,9 @@ pub(crate) fn enter_implied_node(builder: &mut TableBuilder<'_>, kind: KindBits)
     let position = pushed(
         engine.elements,
         kind,
-        ryo_tree::IMPLIED,
-        ryo_table::NO_SPAN.start,
-        ryo_table::NO_SPAN.end,
+        ryo_tree::tree_read::types::Flags::IMPLIED,
+        ryo_table::table::types::ByteSpan::NO_SPAN.start,
+        ryo_table::table::types::ByteSpan::NO_SPAN.end,
         NO_SYMBOL,
     );
     engine.elements.inner_mut().engine.open.push(OpenElement {

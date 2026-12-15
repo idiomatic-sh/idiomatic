@@ -10,6 +10,7 @@ members = [
   "crates/kernel/ryoql",
   "crates/kernel/symbols",
   "crates/kernel/table/adapters/store",
+  "crates/kernel/table/adapters/column_pool",
   "crates/kernel/table/interface",
   "crates/kernel/tree",
   "crates/languages/interface",

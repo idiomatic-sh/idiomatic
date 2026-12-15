@@ -28,6 +28,5 @@ pub use description::service::DescriptionService;
 pub use form::service::FormService;
 pub use row_writer::constants::UNLOCATED;
 pub use row_writer::service::RowWriterService;
-pub use ryo_table::NO_SPAN;
 pub use terms::constants::NO_SYMBOL;
 pub use terms::service::TermsService;

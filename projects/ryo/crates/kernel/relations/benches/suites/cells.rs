@@ -4,7 +4,7 @@ use super::catalog::{edges, lines};
 use instrumentation::Instruments;
 use ryo_relations::{CellsService, cells::interface::Cells as _, cells::types::Value};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_table::{ByteSpan, CellWord};
+use ryo_table::table::types::{ByteSpan, CellWord};
 
 /// Replay workload for cells.
 pub(crate) struct CellsReplay;
@@ -67,7 +67,7 @@ impl<I: Instruments> ReplayCase<I> for CellsReplay {
 }
 
 use ryo_relations::cells::types::{Flag, Name};
-use ryo_table::CellKind;
+use ryo_table::table::types::CellKind;
 
 /// Price one `Cells::to_bits` per logical input.
 pub(crate) fn cells_to_bits(bencher: divan::Bencher<'_, '_>, size: u32) {
@@ -76,7 +76,7 @@ pub(crate) fn cells_to_bits(bencher: divan::Bencher<'_, '_>, size: u32) {
         Value::Flag(Flag::Raised),
         Value::Flag(Flag::Lowered),
         Value::Number((-5_i64).into()),
-        Value::Span(ryo_table::NO_SPAN),
+        Value::Span(ByteSpan::NO_SPAN),
         Value::Node(13_u64.into()),
         Value::Symbol(11_u32.into()),
         Value::Name(Name {
@@ -160,7 +160,7 @@ pub(crate) fn cells_node_position(bencher: divan::Bencher<'_, '_>, size: u32) {
 /// Price one `Cells::location` per logical input.
 pub(crate) fn cells_location(bencher: divan::Bencher<'_, '_>, size: u32) {
     let inputs = [
-        ryo_table::NO_SPAN,
+        ByteSpan::NO_SPAN,
         ByteSpan {
             start: 0_u32.into(),
             end: 13_u32.into(),

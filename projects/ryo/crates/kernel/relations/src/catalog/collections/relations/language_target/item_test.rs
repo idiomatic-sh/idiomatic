@@ -5,7 +5,7 @@ use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::LanguageTargetRow;
 use crate::cells::types::{FileId, Integer};
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn target_version_belongs_to_its_source_file() {

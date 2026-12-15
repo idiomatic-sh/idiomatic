@@ -4,8 +4,8 @@ use crate::author::concepts::element_reads::types::{Elements, TableBuilder};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
 use ryo_relations::row_writer::types::ReportText;
-use ryo_table::{NameText, Offset};
-use ryo_tree::{KindBits, PropertyId};
+use ryo_table::table::types::{NameText, Offset};
+use ryo_tree::tree_read::types::{KindBits, PropertyId};
 
 /// Populates one file's `Elements` and `Symbols` through a `TableBuilder`.
 pub trait Builders {

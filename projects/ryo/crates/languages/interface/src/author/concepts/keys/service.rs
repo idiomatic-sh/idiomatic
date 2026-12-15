@@ -8,7 +8,7 @@ use super::types::{
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use rustc_hash::FxHasher;
-use ryo_table::{Count, Position};
+use ryo_table::table::types::{Count, Position};
 use std::hash::{Hash, Hasher as _};
 
 /// Stateless unit service for `Keys` operations.

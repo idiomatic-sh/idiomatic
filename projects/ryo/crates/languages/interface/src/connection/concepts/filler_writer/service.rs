@@ -12,7 +12,7 @@ use ryo_relations::{
     row_writer::interface::Rows,
     row_writer::types::{Missing, ReportText},
 };
-use ryo_table::{CellWord, TableFill};
+use ryo_table::{table::types::CellWord, table_fill::interface::TableFillServicePort as TableFill};
 
 /// Statically monomorphized fill callback avoiding `dyn Rows` indirect calls per row.
 pub(crate) trait FillRunner<R: RelationsItem>

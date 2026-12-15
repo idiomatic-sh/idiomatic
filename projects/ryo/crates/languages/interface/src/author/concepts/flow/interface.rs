@@ -1,7 +1,7 @@
 //! Contract for control-flow catalog vocabulary words.
 
 use super::types::{FlowEdgeKind, FlowStepKind};
-use ryo_table::NameText;
+use ryo_table::table::types::NameText;
 
 /// Translates control-flow edge and step kinds to their catalog spellings.
 pub trait Flow {

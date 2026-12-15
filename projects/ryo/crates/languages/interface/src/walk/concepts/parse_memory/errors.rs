@@ -5,7 +5,7 @@ use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::connection::concepts::manifest::types::PerFileSupport;
 use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::types::{FillCompleteness, RenderSupport};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Why a language adapter failed the uniform parse-memory multiplier contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

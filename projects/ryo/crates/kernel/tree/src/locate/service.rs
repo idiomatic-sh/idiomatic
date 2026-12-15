@@ -1,14 +1,10 @@
 //! Cache line starts while a caller visits offsets in a single file.
 
 use super::constants::{LINE_STARTS_NAME, NEXT_FILE_NAME, SOFT_CAP_LINE_OFFSETS};
-use super::interface::Locate;
-use super::types::EncodedColumn;
-use super::types::EncodedLine;
-use super::types::{
-    Line, LineColumn, LineIndex, Place, PlaceBytes, TreePoint, wrap_column, wrap_line,
-};
+use super::interface::LocateServicePort;
+use super::types::{Line, LineColumn, LineIndex, Place, PlaceBytes, TreePoint};
 use instrumentation::{Instruments, PointName, point_literal};
-use ryo_table::Offset;
+use ryo_table::table::types::Offset;
 
 impl From<TreePoint> for PointName {
     fn from(point: TreePoint) -> Self {
@@ -19,21 +15,9 @@ impl From<TreePoint> for PointName {
     }
 }
 
-/// Turn a little-endian coordinate into a line.
-#[must_use = "the decoded line identifies a source location"]
-pub const fn line_from_le_bytes(bytes: EncodedLine) -> Line {
-    wrap_line(u32::from_le_bytes(bytes))
-}
-
-/// Turn a little-endian coordinate into a character column.
-#[must_use = "the decoded column identifies a character position"]
-pub const fn line_column_from_le_bytes(bytes: EncodedColumn) -> LineColumn {
-    wrap_column(u32::from_le_bytes(bytes))
-}
-
 /// Source-coordinate service for a worker visiting one file at a time.
 #[derive(Clone, Debug)]
-pub struct LocateService<I> {
+pub(super) struct LocateService<I> {
     /// The kit selected by the caller.
     instruments: I,
     /// Zero-based byte addresses of line starts, including the first line.
@@ -42,7 +26,7 @@ pub struct LocateService<I> {
 
 impl<I: Instruments> LocateService<I> {
     /// Start a worker with an empty line index.
-    pub const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self {
             instruments,
             starts: LineIndex {
@@ -53,7 +37,7 @@ impl<I: Instruments> LocateService<I> {
     }
 }
 
-impl<I: Instruments> Locate for LocateService<I> {
+impl<I: Instruments> LocateServicePort for LocateService<I> {
     fn place_of(&mut self, bytes: PlaceBytes<'_>, at: Offset) -> Place {
         let source = <&[u8]>::from(bytes);
         let offset = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);

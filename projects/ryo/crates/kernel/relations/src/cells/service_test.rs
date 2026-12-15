@@ -4,7 +4,7 @@ use crate::{
     cells::interface::Cells as _,
     cells::types::{Flag, Name, Value},
 };
-use ryo_table::{ByteSpan, CellKind};
+use ryo_table::table::types::{ByteSpan, CellKind};
 
 #[test]
 fn values_survive_their_bits() {
@@ -112,7 +112,7 @@ fn node_halves_and_reserved_locations_preserve_their_stored_meaning() {
         Locatedness::Located
     );
     assert_eq!(
-        CellsService.location(ryo_table::NO_SPAN),
+        CellsService.location(ByteSpan::NO_SPAN),
         Locatedness::Absent
     );
 }

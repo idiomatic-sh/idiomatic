@@ -1,7 +1,7 @@
 //! Retained diagnostic columns and syntax-completeness classification.
 
-use ryo_table::Offset;
-use ryo_tree::{DiagnosticCode, DiagnosticPhase, TreeImpact};
+use ryo_table::table::types::Offset;
+use ryo_tree::tree_read::types::{DiagnosticCode, DiagnosticPhase, TreeImpact};
 
 /// Whether a file's syntax or lexical stream remained complete.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
