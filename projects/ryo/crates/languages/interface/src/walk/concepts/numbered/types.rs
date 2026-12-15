@@ -9,7 +9,7 @@ use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
 use core::fmt;
 use instrumentation::Instruments;
 use ryo_relations::terms::types::Symbol;
-use ryo_symbols::Dictionary;
+use ryo_symbols::intern::types::Dictionary;
 
 /// Request a connection that can be placed in the ordinary language registry.
 #[derive(Clone, Copy, Debug)]
@@ -46,9 +46,9 @@ where
     /// Reusable token-word buffer populated when `WordRequest::Wanted` is requested.
     pub(super) words: Vec<Symbol>,
     /// Per-file dictionary layer for catalog fills and concrete renders.
-    pub(super) fact_words: Dictionary<I>,
+    pub(super) fact_words: Dictionary,
     /// Independent per-file dictionary layer for named relations.
-    pub(super) named_words: Dictionary<I>,
+    pub(super) named_words: Dictionary,
     /// Reusable per-file notes buffer cleared before each visit.
     pub(super) notes: Bytes,
 }

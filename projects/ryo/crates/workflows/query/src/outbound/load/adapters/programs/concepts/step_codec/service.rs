@@ -16,7 +16,7 @@ use ryo_operators::{
     SnapshotBytes, SnapshotWord, SourceOrdinal, SubgraphWeightValue, SuccessorValue,
     SymbolSetPoolId, TraversalCostSnapshot, WordList,
 };
-use ryo_symbols::TextId;
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::{CellWord, ColumnNumber};
 
 use super::super::operator_codec::service::OperatorCodec;

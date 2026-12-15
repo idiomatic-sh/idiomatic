@@ -442,7 +442,7 @@ pub(crate) struct DynamicPatternKey {
     /// Predicate function (`Function::GlobAny` or `Function::Matches`).
     pub function: Function,
     /// Dictionary symbol ID of the pattern text.
-    pub symbol: ryo_symbols::TextId,
+    pub symbol: ryo_symbols::lookup::types::TextId,
 }
 
 /// Cached dynamically compiled pattern paired with an active-file path verdict.
@@ -458,7 +458,7 @@ pub(crate) struct CachedDynamicPattern {
 #[derive(Debug, Default)]
 pub(crate) struct AnswerBank {
     /// Shared frozen base dictionary whose IDs `< base_count` remain valid across files.
-    pub base: Option<ryo_symbols::FrozenDictionary>,
+    pub base: Option<ryo_symbols::lookup::types::FrozenDictionary>,
     /// Exclusive upper bound of immutable base-dictionary IDs.
     pub base_count: BaseSymbolCount,
     /// Per-matcher answer pages indexed by `AnswerSlot`.

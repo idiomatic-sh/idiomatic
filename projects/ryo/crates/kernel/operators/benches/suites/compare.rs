@@ -2,7 +2,6 @@
 use divan::Bencher;
 use instrumentation::Off;
 use ryo_operators::{Compare as _, CompareService, Function, compare::service::holds};
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use std::hint::black_box;
 
 /// Construct a scalar comparison service with instrumentation off.
@@ -172,7 +171,6 @@ impl<I: Instruments> ReplayCase<I> for CompareReplay {
 use crate::{builder, fixtures::err, tables::TestTable};
 use ryo_operators as op;
 use ryo_replay::{ComponentKit, RecordingKit, Suite};
-use ryo_symbols::{Intern as _, Lookup as _};
 use std::{marker::PhantomData, path::Path};
 
 /// Typed selection shared by the capture, oracle and production caller.
@@ -271,24 +269,33 @@ impl<T: ScalarCase> ReplayCase<RecordingKit> for PredicateReplay<T> {
 use crate::projection::ProjectionKit;
 /// Restore one real select projection on materialized symbol columns so the kernel calls its text writer.
 struct TextReplay<T>(PhantomData<T>);
-impl<T: ScalarCase> ReplayCase<RecordingKit> for TextReplay<T> {
+impl<Words: ryo_symbols::intern::interface::InternServicePort, T: ScalarCase>
+    ReplayCase<RecordingKit, (RecordingKit, Words)> for TextReplay<T>
+{
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = (builder::Work<ProjectionKit>, ProjectionKit);
+    type Prepared = (builder::Work<ProjectionKit, Words>, ProjectionKit);
     type Expected = String;
     type Output<'a> = (
-        Result<(op::NodeTable<TestTable>, &'a ryo_symbols::Dictionary<Off>), op::OperatorFault>,
+        Result<
+            (
+                op::NodeTable<TestTable>,
+                &'a ryo_symbols::intern::types::Dictionary,
+            ),
+            op::OperatorFault,
+        >,
         &'a ProjectionKit,
     );
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: (RecordingKit, Words),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (kit, dictionaries) = kit;
         let operands: Vec<String> =
             serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
         let expected: String =
             serde_json::from_slice(capture.file("expected.capture")?).map_err(err)?;
         let mut dictionary =
-            DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
+            dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
         let mut columns = Vec::new();
         let mut row = Vec::new();
         let mut arguments = Vec::new();
@@ -299,7 +306,7 @@ impl<T: ScalarCase> ReplayCase<RecordingKit> for TextReplay<T> {
                 kind: ryo_table::CellKind::Symbol,
             });
             row.push(u64::from(u32::from(
-                dictionary.intern(operand.as_bytes().into()),
+                dictionaries.intern(&mut dictionary, operand.as_bytes().into()),
             )));
             arguments.push(op::PlanExpression::Column(op::ExpressionColumn {
                 alias: op::SourceAlias::Unwritten,
@@ -329,6 +336,7 @@ impl<T: ScalarCase> ReplayCase<RecordingKit> for TextReplay<T> {
         });
         let observer = ProjectionKit::new(&kit);
         let prepared = builder::using_dictionary(
+            dictionaries.clone(),
             &[(&call, &[op::PlanInput::Supplied(0.into())])],
             &[shape],
             vec![table],
@@ -368,10 +376,13 @@ impl<T: ScalarCase> ReplayCase<RecordingKit> for TextReplay<T> {
                     return Err(err("expected exactly one scalar output column"));
                 };
                 let value = u32::try_from(*word).map_err(err)?;
-                if u64::from(value) >= u64::from(dictionary.count()) {
+                if u64::from(value)
+                    >= u64::from(ryo_symbols::lookup::types::TextCount::from(dictionary))
+                {
                     return Err(err("scalar returned an unknown symbol"));
                 }
-                let spelling: &[u8] = dictionary.text(value.into()).into();
+                let spelling: &[u8] =
+                    ryo_symbols::lookup::types::TextBytes::from(&dictionary[value.into()]).into();
                 if table.names().eq(["answer"]) && spelling == expected.as_bytes() {
                     Ok(())
                 } else {
@@ -386,6 +397,16 @@ impl<T: ScalarCase> ReplayCase<RecordingKit> for TextReplay<T> {
 }
 
 /// Each selected operation has a distinct typed case and digest-pinned input/output.
+/// Select the fixture storage for projections and keep pure predicates independent.
+macro_rules! scalar_case {
+    ($suite:ident,TextReplay,$case:ident,$manifest:expr) => {
+        $suite.run_with::<TextReplay<$case>, _>($manifest, crate::fixtures::bind_words)
+    };
+    ($suite:ident,PredicateReplay,$case:ident,$manifest:expr) => {
+        $suite.run::<PredicateReplay<$case>>($manifest)
+    };
+}
+/// Declare scalar replays and register their workload directories.
 macro_rules! scalar_cases {
     ($($case:ident($variant:ident, $directory:ident, $action:ident)),+ $(,)?) => {
         $(struct $variant;
@@ -396,7 +417,7 @@ macro_rules! scalar_cases {
         pub(crate) fn register(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
             suite.run::<PredicateReplay<InterpretedGlob>>(Capture::manifest(&root.join("glob_any")))?;
             suite.run::<PredicateReplay<GlobCompiler>>(Capture::manifest(&root.join("glob_compiled")))?;
-            $(suite.run::<$case<$variant>>(Capture::manifest(&root.join(stringify!($directory))))?;)+
+            $(scalar_case!(suite,$case,$variant,Capture::manifest(&root.join(stringify!($directory))))?;)+
             Ok(())
         }
     };

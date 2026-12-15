@@ -9,8 +9,8 @@ use ryo_plan::{
     lower::types::{BindingNumber, PlanEmit, PlanRelation, RuleEmit},
     partition::types::{RuleCut, RuleSlice},
 };
-use ryo_symbols::TextId;
 use ryo_symbols::intern::types::{DictionaryRestoreFault, DictionarySnapshot};
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::Count;
 
 /// Dense index into [`ProgramsSnapshot::plans`].

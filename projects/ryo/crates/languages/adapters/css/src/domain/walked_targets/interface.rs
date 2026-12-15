@@ -21,21 +21,21 @@ pub(crate) trait WalkedTargetsServicePort<I: ryo_language::Instruments>:
     fn reference_rows(
         &self,
         syntax: Syntax<'_, I>,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::ReferenceRow>,
     );
     /// Write static import rows from the walked stylesheet.
     fn static_import_rows(
         &self,
         syntax: Syntax<'_, I>,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::StaticImportRow>,
     );
     /// Write string literal rows from the walked stylesheet.
     fn string_literal_rows(
         &self,
         syntax: Syntax<'_, I>,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::StringLiteralRow>,
     );
 }

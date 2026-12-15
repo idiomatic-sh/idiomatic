@@ -55,6 +55,11 @@ fn subject(source: Input) -> usize {
     viewed(&mut fixture, source, FileId::from(0_u32), &mut |view| {
         let mut sink = ScopeSink::default();
         crate::factory::lexical_facts(
+            crate::domain::model_names::factory::new(
+                ModelNamesService,
+                ryo_language::testing::dictionaries::factory::new(QuietKit),
+                QuietKit,
+            ),
             NodeService,
             &crate::factory::model_lookups(ModelLexicalService, QuietKit),
         )
@@ -130,7 +135,7 @@ fn check(service: &impl LexicalFactsServicePort) {
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, FileId::from(0));
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &ryo_language::FrozenDictionary::default(),
     );
 
@@ -226,7 +231,11 @@ fn check(service: &impl LexicalFactsServicePort) {
 fn succeeds() {
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let vocabulary = super::interface::LexicalVocabulary {
-        batch: crate::domain::model_names::factory::new(ModelNamesService, QuietKit),
+        batch: crate::domain::model_names::factory::new(
+            ModelNamesService,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            QuietKit,
+        ),
         origins: crate::domain::unresolved_names::factory::new(
             crate::domain::unresolved_names::service::UnresolvedNamesService,
             QuietKit,
@@ -256,11 +265,16 @@ fn unknown_path_in_the_qualified_name_reader() {
     const POINT: &str = "ryo_python::domain::unresolved_names::service::OriginSymbols.unknown_path";
     let point = ryo_replay::PointProbe::new(POINT);
     let service = crate::factory::lexical_facts(
+        crate::domain::model_names::factory::new(
+            ModelNamesService,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            QuietKit,
+        ),
         NodeService,
         &crate::factory::model_lookups(ModelLexicalService, point.worker().at_point(POINT)),
     );
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(point.storage()),
+        &ryo_language::testing::dictionaries::factory::new(point.storage()),
         &ryo_language::FrozenDictionary::default(),
     );
     let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
@@ -277,6 +291,11 @@ fn unknown_path_in_the_qualified_name_reader() {
 /// A keyed lookup does not require the whole-file resolution pass.
 fn single_resolution_works_before_the_resolution_pass() {
     let service = crate::factory::lexical_facts(
+        crate::domain::model_names::factory::new(
+            ModelNamesService,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            QuietKit,
+        ),
         NodeService,
         &crate::factory::model_lookups(ModelLexicalService, QuietKit),
     );
@@ -286,7 +305,7 @@ fn single_resolution_works_before_the_resolution_pass() {
     let mut file = indexed.view(&mut fixture, FileId::from(0));
     let read = file.semantics(ModelPart::Lexical);
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &ryo_language::FrozenDictionary::default(),
     );
     let mut known = crate::domain::model_names::types::FactWords::default();

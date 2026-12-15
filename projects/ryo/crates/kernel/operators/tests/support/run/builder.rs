@@ -2,16 +2,17 @@
 use crate::tables::{Store, TestTable};
 use instrumentation::Instruments;
 use ryo_operators::{self as ops, PlanInputs, Prepare as _, Resources, Run as _};
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellWord, Shape};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 
 /// Inject the same observer into scalar comparison and kernel execution.
-pub(crate) fn kernels<I>(
+pub(crate) fn kernels<I, Words>(
+    dictionaries: Words,
     kit: I,
-) -> ops::kernels::service::KernelsService<ops::compare::service::CompareService<I>, I>
+) -> ops::kernels::service::KernelsService<ops::compare::service::CompareService<I>, I, Words>
 where
     I: Instruments,
+    Words: ryo_symbols::intern::interface::InternServicePort,
 {
     ops::kernels::service::KernelsService::new(
         &ryo_operators::OperatorCatalogService::new(
@@ -22,6 +23,7 @@ where
             ryo_operators::FunctionItems::all(),
             kit.clone(),
         ),
+        dictionaries,
         kit,
     )
 }
@@ -94,7 +96,7 @@ impl<const COUNTED: bool> PlanInputs<Store<COUNTED>> for Inputs<COUNTED> {
         relation: ops::RelationInput,
         _: &ops::Demand,
         _: &mut ops::FileBuffers<Store<COUNTED>>,
-        _: &mut ryo_symbols::Dictionary<instrumentation::Off>,
+        _: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<(), ops::OperatorFault> {
         if std::mem::take(&mut self.fail_next_fill) {
             return Err(ops::OperatorFault::Fill(
@@ -150,21 +152,24 @@ impl<const COUNTED: bool> PlanInputs<Store<COUNTED>> for Inputs<COUNTED> {
     }
 }
 /// Source bytes and the dictionary used for rendering and interning.
-pub(crate) struct Context {
+pub(crate) struct Context<Words> {
+    /// Worker word operations.
+    pub dictionaries: Words,
     /// Captured renderer spellings by syntax context and requested node.
     pub rendered: std::collections::BTreeMap<String, Vec<Option<String>>>,
     /// Per-worker interned text.
-    pub dictionary: ryo_symbols::Dictionary<instrumentation::Off>,
+    pub dictionary: ryo_symbols::intern::types::Dictionary,
     /// Contents of the open source file.
     pub bytes: Vec<u8>,
 }
-impl ops::RenderRows for &mut Context {
+impl<Words: ryo_symbols::intern::interface::InternServicePort> ops::RenderRows
+    for &mut Context<Words>
+{
     fn render<'a>(
         &mut self,
         requests: impl Iterator<Item = ops::RenderRequest<'a>>,
         mut each: impl FnMut(ops::RenderOutcome) -> Result<(), ops::OperatorFault>,
     ) -> Result<(), ops::OperatorFault> {
-        use ryo_symbols::Intern as _;
         for request in requests {
             let text = self
                 .rendered
@@ -172,17 +177,36 @@ impl ops::RenderRows for &mut Context {
                 .and_then(|words| words.get(usize::try_from(u32::from(request.node)).ok()?))
                 .and_then(Option::as_ref);
             let outcome = text.map_or(ops::RenderOutcome::NotApplicable, |word| {
-                ops::RenderOutcome::Rendered(self.dictionary.intern(word.as_bytes().into()))
+                ops::RenderOutcome::Rendered(
+                    self.dictionaries
+                        .intern(&mut self.dictionary, word.as_bytes().into()),
+                )
             });
             each(outcome)?;
         }
         Ok(())
     }
 }
-impl Resources for Context {
+impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for Context<Words> {
+    fn find_word(
+        &self,
+        text: ryo_symbols::lookup::types::TextBytes<'_>,
+    ) -> ryo_symbols::lookup::types::TextLookup {
+        self.dictionaries.find(&self.dictionary, text)
+    }
+    fn intern_word(
+        &mut self,
+        text: ryo_symbols::lookup::types::TextBytes<'_>,
+    ) -> ryo_symbols::lookup::types::TextId {
+        self.dictionaries.intern(&mut self.dictionary, text)
+    }
+    fn words(&self) -> &ryo_symbols::intern::types::Dictionary {
+        &self.dictionary
+    }
+
     type Instruments = instrumentation::Off;
     type Render<'a> = &'a mut Self;
-    fn path(&self, _: CellWord) -> ryo_symbols::TextBytes<'_> {
+    fn path(&self, _: CellWord) -> ryo_symbols::lookup::types::TextBytes<'_> {
         b"django/input.py".as_slice().into()
     }
     fn capture_path(&self, _: CellWord) -> Result<ops::CapturePath, ops::OperatorFault> {
@@ -190,7 +214,7 @@ impl Resources for Context {
             std::path::Path::new("django/input.py").into(),
         ))
     }
-    fn absent_word(&self) -> ryo_symbols::TextId {
+    fn absent_word(&self) -> ryo_symbols::lookup::types::TextId {
         u32::MAX.into()
     }
     fn renderer(&mut self) -> Self::Render<'_> {
@@ -199,55 +223,62 @@ impl Resources for Context {
     fn source(&self) -> ops::OpenFileBytes<'_> {
         self.bytes.as_slice().into()
     }
-    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary<Self::Instruments> {
+    fn symbols(&mut self) -> &mut ryo_symbols::intern::types::Dictionary {
         &mut self.dictionary
     }
 }
 /// Compile the caller's real operation and run it on its borrowed tables using an injected observer.
-pub(crate) fn restore<I>(
+pub(crate) fn restore<I, Words>(
+    dictionaries: Words,
     op: &ops::OperatorCall,
     inputs: impl IntoIterator<Item = ops::PlanInput<'static>>,
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-) -> Result<Work<I>, ops::OperatorFault>
+) -> Result<Work<I, Words>, ops::OperatorFault>
 where
     I: Instruments,
+    Words: ryo_symbols::intern::interface::InternServicePort,
 {
     let sources = inputs.into_iter().collect::<Vec<_>>();
-    restore_graph(&[(op, sources.as_slice())], shapes, tables, kit)
-}
-/// Prepare a genuine multi-node graph; call sites may hold or release intermediate results.
-pub(crate) fn restore_graph<'plan, I>(
-    steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
-    shapes: &[Shape],
-    tables: Vec<TestTable>,
-    kit: I,
-) -> Result<Work<I>, ops::OperatorFault>
-where
-    I: Instruments,
-{
-    using_dictionary(
-        steps,
+    restore_graph(
+        dictionaries,
+        &[(op, sources.as_slice())],
         shapes,
         tables,
         kit,
-        DictionaryFactory::new(instrumentation::Off)
-            .layer(&ryo_symbols::FrozenDictionary::default()),
     )
 }
-/// Prepare operations using the same dictionary that supplied the fixture's stored word IDs.
-pub(crate) fn using_dictionary<'plan, I>(
+/// Prepare a genuine multi-node graph; call sites may hold or release intermediate results.
+pub(crate) fn restore_graph<'plan, I, Words>(
+    dictionaries: Words,
     steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-    dictionary: ryo_symbols::Dictionary<instrumentation::Off>,
-) -> Result<Work<I>, ops::OperatorFault>
+) -> Result<Work<I, Words>, ops::OperatorFault>
 where
     I: Instruments,
+    Words: ryo_symbols::intern::interface::InternServicePort,
+{
+    let base = dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    using_dictionary(dictionaries, steps, shapes, tables, kit, base)
+}
+/// Prepare operations using the same dictionary that supplied the fixture's stored word IDs.
+pub(crate) fn using_dictionary<'plan, I, Words>(
+    dictionaries: Words,
+    steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
+    shapes: &[Shape],
+    tables: Vec<TestTable>,
+    kit: I,
+    dictionary: ryo_symbols::intern::types::Dictionary,
+) -> Result<Work<I, Words>, ops::OperatorFault>
+where
+    I: Instruments,
+    Words: ryo_symbols::intern::interface::InternServicePort,
 {
     with_selection(
+        dictionaries,
         steps,
         shapes,
         tables,
@@ -257,17 +288,19 @@ where
     )
 }
 /// Prepare and execute with the same configured scalar selection.
-pub(crate) fn with_selection<'plan, I, Fns>(
+pub(crate) fn with_selection<'plan, I, Fns, Words>(
+    dictionaries: Words,
     steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-    dictionary: ryo_symbols::Dictionary<instrumentation::Off>,
+    dictionary: ryo_symbols::intern::types::Dictionary,
     items: Fns,
-) -> Result<Work<I, Fns>, ops::OperatorFault>
+) -> Result<Work<I, Words, Fns>, ops::OperatorFault>
 where
     I: Instruments,
     Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
+    Words: ryo_symbols::intern::interface::InternServicePort,
 {
     use ops::{prepare::service as preparing, run::service as running};
     let mut logical = preparing::logical_program();
@@ -321,6 +354,7 @@ where
     });
     let node = nodes.last().ok_or(ops::OperatorFault::MissingInput)?;
     let mut context = Context {
+        dictionaries: dictionaries.clone(),
         rendered: std::collections::BTreeMap::new(),
         dictionary,
         bytes: b"fixture text".to_vec(),
@@ -329,9 +363,10 @@ where
     let kernels = ops::KernelsService::new(
         &ops::OperatorCatalogService::new(ops::OperatorItems::all(), kit.clone()),
         compare,
+        dictionaries.clone(),
         kit.clone(),
     );
-    let plan = preparing::PrepareService::new(kernels.clone(), kit.clone()).prepare(
+    let plan = preparing::PrepareService::new(kernels.clone(), dictionaries, kit.clone()).prepare(
         &logical,
         &[],
         context.symbols(),
@@ -361,16 +396,16 @@ where
     })
 }
 /// A test worker with the same scalar selection type at each boundary.
-type Driver<I, Fns> = ops::RunService<
-    ops::KernelsService<ops::CompareService<I, Fns>, I, ops::OperatorItems, Fns>,
+type Driver<I, Words, Fns> = ops::RunService<
+    ops::KernelsService<ops::CompareService<I, Fns>, I, Words, ops::OperatorItems, Fns>,
     ops::StopsService<I, Fns>,
     I,
 >;
 
 /// Prepared graph, physical worker and file inputs for a single invocation.
-pub(crate) struct Work<I: Instruments, Fns = ops::FunctionItems> {
+pub(crate) struct Work<I: Instruments, Words, Fns = ops::FunctionItems> {
     /// Execution services built with the caller’s observer.
-    pub driver: Driver<I, Fns>,
+    pub driver: Driver<I, Words, Fns>,
     /// Retained file-local tables and intermediate results.
     pub worker: ops::FileBuffers<Store>,
     /// Compiled logical program.
@@ -378,28 +413,30 @@ pub(crate) struct Work<I: Instruments, Fns = ops::FunctionItems> {
     /// Physical sources visible to this invocation.
     pub input: Inputs,
     /// Render and dictionary resources for this file.
-    pub context: Context,
+    pub context: Context<Words>,
     /// Final requested output node.
     pub node: ops::PlanNodeId,
 }
 /// Evaluate the last node and read its recorded table.
-pub(crate) fn execute<I, Fns>(
-    work: &mut Work<I, Fns>,
+pub(crate) fn execute<I, Fns, Words>(
+    work: &mut Work<I, Words, Fns>,
 ) -> Result<ops::NodeTable<TestTable>, ops::OperatorFault>
 where
     I: Instruments,
     Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
+    Words: ryo_symbols::intern::interface::InternServicePort,
 {
     at(work, work.node)
 }
 /// Evaluate the requested node in the existing worker.
-pub(crate) fn at<I, Fns>(
-    work: &mut Work<I, Fns>,
+pub(crate) fn at<I, Fns, Words>(
+    work: &mut Work<I, Words, Fns>,
     node: ops::PlanNodeId,
 ) -> Result<ops::NodeTable<TestTable>, ops::OperatorFault>
 where
     I: Instruments,
     Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
+    Words: ryo_symbols::intern::interface::InternServicePort,
 {
     work.driver.run(
         &work.plan,

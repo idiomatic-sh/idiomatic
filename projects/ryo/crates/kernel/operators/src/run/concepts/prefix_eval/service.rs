@@ -18,7 +18,7 @@ use crate::run::concepts::prefix_pattern_eval::interface::PatternEvaluation as _
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{NativeExtent, PrefixPassInput, TextCarriage};
 use crate::steps::types::RelationInput;
-use ryo_symbols::TextBytes;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::{CellWord, Count, Position};
 use ryo_tree::{Presence, TreeRead};
 

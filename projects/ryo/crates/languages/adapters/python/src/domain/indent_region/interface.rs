@@ -13,7 +13,7 @@ pub(crate) trait IndentRegionServicePort {
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         regions: &mut Vec<IndentationRegion>,
         open: &mut Vec<IndentationRegion>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         sink: &mut (impl TableFill + ?Sized),
     ) -> FileRows;
 }

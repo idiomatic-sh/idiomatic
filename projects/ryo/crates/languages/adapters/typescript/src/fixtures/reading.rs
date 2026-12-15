@@ -1,9 +1,9 @@
 // The unit and integration suites use the same typed oracle, dictionary and tree numbering.
 use ryo_language::{
-    ByteSlice, CellKind, CellWord, Cells as _, CellsService, FileTree, Flag, FrozenDictionary,
-    Instruments, Integer, Lookup as _, NO_FILE, NO_SPAN, NO_SYMBOL, Offset, Position, Symbol,
-    SymbolTable as _, SymbolTableService, SymbolText, Symbols, Terms as _, TermsService, TextId,
-    TreeRead as _, UnknownName, Value,
+    ByteSlice, CellKind, CellWord, Cells as _, CellsService, Dictionary, FileTree, Flag,
+    Instruments, Integer, NO_FILE, NO_SPAN, NO_SYMBOL, Offset, Position, Symbol, SymbolTable as _,
+    SymbolTableService, SymbolText, Symbols, Terms as _, TermsService, TextId, TreeRead as _,
+    UnknownName, Value,
 };
 
 /// One-based line and column coordinate matching build-139 `Want` debug formatting.
@@ -310,7 +310,7 @@ struct DecodeContext<'a> {
     /// Optional per-file symbol arena.
     symbols: Option<&'a Symbols>,
     /// Optional frozen dictionary snapshot.
-    lookup: Option<&'a FrozenDictionary>,
+    lookup: Option<&'a Dictionary>,
     /// Source bytes for span decoding and source-slice symbol reads.
     bytes: &'a [u8],
     /// File path table for multi-file project reads.
@@ -376,7 +376,9 @@ fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
         }
     }
     if let Some(table) = context.lookup {
-        let raw = <&[u8]>::from(table.text(TextId::from(u32::from(symbol))));
+        let raw = <&[u8]>::from(ryo_language::TextBytes::from(
+            &table[TextId::from(u32::from(symbol))],
+        ));
         Cell::Name(String::from_utf8_lossy(raw).into_owned())
     } else if let Some(table) = context.symbols {
         match SymbolTableService.text_of(table, ByteSlice::from(context.bytes), symbol) {
@@ -393,7 +395,7 @@ fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
 pub(crate) fn reading(
     columns: &[Vec<CellWord>],
     kinds: &[CellKind],
-    lookup: &FrozenDictionary,
+    lookup: &Dictionary,
     text: &[u8],
     shown: &str,
     unknowns: &[UnknownName],

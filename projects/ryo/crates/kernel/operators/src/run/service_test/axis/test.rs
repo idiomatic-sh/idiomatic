@@ -51,6 +51,7 @@ fn computed_axis(
         exists: ExistsMark::Unmarked,
     });
     let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &axis,
         [0, 1, 2].map(|slot| PlanInput::Relation(slot.into())),
         &[source, edge, domain],

@@ -55,13 +55,22 @@ fn subject(source: Input) -> Value {
     let ordinary = crate::fixtures::contracts::walk();
     let raw = crate::factory::build_walk(
         QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
         crate::domain::language::factory::new,
         ryo_language::TermsService,
         |kit| RawStrings(crate::domain::string_token::factory::new(kit)),
     )
     .worker();
-    let ordinary = Reader::new(ordinary, QuietKit);
-    let raw = Reader::new(raw, QuietKit);
+    let ordinary = Reader::new(
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ordinary,
+        QuietKit,
+    );
+    let raw = Reader::new(
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        raw,
+        QuietKit,
+    );
     [
         (Relation::Assigns, Assigns::columns().len()),
         (Relation::StringLiteral, StringLiteral::columns().len()),

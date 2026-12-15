@@ -19,7 +19,7 @@ use ryo_language::{
     FileRelation, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition, Relation,
     SourcePath, TextCarriage, WalkError, WalkRequest,
 };
-use ryo_language::{Dictionary, Elements, Instruments, Position, Symbol, Symbols};
+use ryo_language::{Dictionary, Elements, Position, Symbol, Symbols};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -435,7 +435,7 @@ impl<V: FileViewServicePort> FileViewServicePort for ObservedView<V> {
         value: Symbol,
         symbols: &Symbols,
         source: ByteSlice<'_>,
-        words: &mut Dictionary<impl Instruments>,
+        words: &mut Dictionary,
     ) -> Symbol {
         let _previous = self.cells.fetch_add(1, Ordering::Relaxed);
         self.view.cell(value, symbols, source, words)
@@ -487,8 +487,9 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
     use crate::fixtures::contract::QuietKit;
     use ryo_language::RelationsItem as _;
 
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
     let selected = ObservedView {
-        view: crate::factory::file_view(QuietKit, ryo_language::ElementReadsService),
+        view: crate::factory::file_view(QuietKit, dictionaries, ryo_language::ElementReadsService),
         own: Arc::default(),
         expanded: Arc::default(),
         cells: Arc::default(),
@@ -704,8 +705,8 @@ fn verify_rust_declared_columns(
 ) -> usize {
     use crate::fixtures::contract::ColumnSink;
     use ryo_language::{
-        Catalog as _, CatalogService, ColumnNumber, ColumnSet, Lookup as _, NO_SYMBOL, NameText,
-        Spelling, SymbolTable as _, SymbolTableService, SymbolText, TextId, TextLookup, WordForm,
+        Catalog as _, CatalogService, ColumnNumber, ColumnSet, NO_SYMBOL, NameText, Spelling,
+        SymbolTable as _, SymbolTableService, SymbolText, TextId, TextLookup, WordForm,
     };
     use std::collections::HashSet;
 
@@ -749,8 +750,15 @@ fn verify_rust_declared_columns(
                 continue;
             };
             let id = TextId::from(id_u32);
-            let bytes: &[u8] = file.fact_words.text(id).into();
-            if file.fact_words.find(file.fact_words.text(id)) != TextLookup::Found(id) {
+            let bytes: &[u8] = ryo_language::TextBytes::from(&file.fact_words[id]).into();
+            if ryo_language::Lookup::find(
+                &ryo_language::testing::dictionaries::factory::new(
+                    crate::fixtures::contract::QuietKit,
+                ),
+                &*file.fact_words,
+                ryo_language::TextBytes::from(&file.fact_words[id]),
+            ) != TextLookup::Found(id)
+            {
                 continue;
             }
             let Ok(raw) = core::str::from_utf8(bytes) else {
@@ -853,7 +861,11 @@ fn check_path_readers() {
         ..CountingKit::default()
     };
     let selected = ObservedView {
-        view: crate::factory::file_view(kit.clone(), ryo_language::ElementReadsService),
+        view: crate::factory::file_view(
+            kit.clone(),
+            ryo_language::testing::dictionaries::factory::new(kit.clone()),
+            ryo_language::ElementReadsService,
+        ),
         own: Arc::default(),
         expanded: Arc::default(),
         cells: Arc::default(),
@@ -917,7 +929,11 @@ fn check_numeric_decoder() {
     let worker = crate::factory::build_worker(
         QuietKit,
         crate::domain::language::factory::new(QuietKit),
-        crate::factory::file_view(QuietKit, ryo_language::ElementReadsService),
+        crate::factory::file_view(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_language::ElementReadsService,
+        ),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
         crate::domain::scopes::service::ScopesService,

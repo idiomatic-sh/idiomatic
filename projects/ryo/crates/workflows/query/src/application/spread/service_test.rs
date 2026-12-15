@@ -48,7 +48,7 @@ use ryo_relations::{
     cells::types::FileId,
     description::types::{KindVocabularies, RelationName},
 };
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
+use ryo_symbols::{lookup::types::{FrozenDictionary, TextBytes}, intern::interface::InternServicePort as _};
 use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use ryo_tree::LocateService;
 use std::path::Path;
@@ -213,7 +213,7 @@ where
     );
     CrossFileService::new(CrossFileParts {
         populations: ryo_engine::ProjectPopulationFactory::default(),
-        dictionaries: ryo_symbols::DictionaryFactory::new(Off),
+        dictionaries: ryo_symbols::factory::new(Off),
         trees: ryo_tree::FileTreeFactory::new(Off),
         language: EmptyLanguage,
         stores: MinimalStore,
@@ -393,8 +393,8 @@ fn build_two_group_programs() -> Programs {
         rec,
     );
 
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     let _empty = dict.intern(TextBytes::from(&[][..]));

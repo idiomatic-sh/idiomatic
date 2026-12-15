@@ -395,6 +395,7 @@ fn lazy_places() -> Result<&'static str, WalkError> {
     let visits = super::fixtures::OrdinalPasses::default();
     let walk = crate::factory::build_worker(
         visits.clone(),
+        ryo_language::testing::dictionaries::factory::new(visits.clone()),
         crate::domain::language::factory::new(visits.clone()),
     );
     let mut scratch = JsonScratch::default();

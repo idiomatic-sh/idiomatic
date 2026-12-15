@@ -32,7 +32,7 @@ impl<I: ryo_language::Instruments, C: ScopesServicePort + Send + Sync + 'static>
         method ScopeItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            _words: &mut ryo_language::Dictionary<I>,
+            _words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<ryo_language::ScopeRow>,
         ) {
             for row in self.scopes.scope_rows(&file.tree) { rows.write(row); }

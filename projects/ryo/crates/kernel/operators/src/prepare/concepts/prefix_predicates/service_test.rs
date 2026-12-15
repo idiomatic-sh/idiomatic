@@ -11,16 +11,17 @@ use crate::prepare::concepts::prefix::types::{
     PrefixPhysicalCol, PrefixReg,
 };
 use crate::run::concepts::prefix_match::service::eval_predicate;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{FrozenDictionary, Intern as _};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::{CellKind, CellWord};
 use ryo_tree::Presence;
 
 #[test]
 fn compiles_kind_and_text_predicates_and_evaluates_directly_on_bytes() {
-    let mut dict = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
-    let kind_id = dict.intern(b"ident".as_slice().into());
-    let text_id = dict.intern(b"alpha".as_slice().into());
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
+    let kind_id = fixture_words.intern(&mut dict, b"ident".as_slice().into());
+    let text_id = fixture_words.intern(&mut dict, b"alpha".as_slice().into());
     let cols = [
         PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id),
         PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Kind),
@@ -89,7 +90,11 @@ fn compiles_kind_and_text_predicates_and_evaluates_directly_on_bytes() {
 fn bind_kinds_refuses_empty_dispatch_and_false_residuals() {
     use super::interface::KindBinding as _;
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
+    let owner = crate::PrepareService::new(
+        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
+        kit.clone(),
+    );
     let kind = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(7)));
     let kinds = [LiteralWord(7)];
     assert_eq!(owner.bind_kinds(&kind, &[]), None);

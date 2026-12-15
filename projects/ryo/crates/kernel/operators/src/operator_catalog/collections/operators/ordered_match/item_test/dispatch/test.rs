@@ -60,7 +60,14 @@ pub(in crate::operator_catalog::collections::operators::ordered_match::item_test
         ];
         let shapes = vec![shape.clone(); sources.len()];
         let tables = available.into_iter().take(sources.len()).collect();
-        let mut work = test_worker::restore(&call, sources, &shapes, tables, recorder.clone())?;
+        let mut work = test_worker::restore(
+            ryo_symbols::factory::new(instrumentation::Off),
+            &call,
+            sources,
+            &shapes,
+            tables,
+            recorder.clone(),
+        )?;
         let NodeTable::Materialized(result) = test_worker::execute(&mut work)? else {
             return Err(OperatorFault::NotRun);
         };

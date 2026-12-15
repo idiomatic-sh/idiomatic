@@ -5,6 +5,7 @@ use crate::test_streams::{
     all_selected, column, defines_shape, file, literal, output, relation, select,
 };
 use instrumentation::{Off, recording::Recorder};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 const COUNTS: &str =
     "crates/ryo/crates/operators/src/domain/physical_plan/types/node_counters/value_test.rs";
@@ -20,6 +21,7 @@ fn observe(recorder: &Recorder, source: &[&str], target: &str) -> usize {
         vec![relation()],
     )];
     let mut work = file(
+        ryo_symbols::factory::new(Off),
         &calls,
         &["a", "b"],
         source.iter().map(|&name| (name, 1)),
@@ -95,7 +97,14 @@ fn authored_rule_ordinals_reach_only_their_roots() {
     use crate::prepare::service as preparing;
     use crate::{LogicalNode, PlanInputList, Prepare as _, Resources as _, StepScope};
     let calls = [(all_selected(), vec![relation()])];
-    let mut work = file(&calls, &["a"], [("a", 1)], Off).unwrap();
+    let mut work = file(
+        ryo_symbols::factory::new(Off),
+        &calls,
+        &["a"],
+        [("a", 1)],
+        Off,
+    )
+    .unwrap();
     let mut authored = preparing::logical_program();
     preparing::input(&mut authored, relation(), defines_shape());
     let root = preparing::node(
@@ -109,9 +118,13 @@ fn authored_rule_ordinals_reach_only_their_roots() {
     for ordinal in [4_u32, 5, u32::MAX] {
         preparing::emit(&mut authored, ordinal.into(), root, 0.into());
     }
-    let plan = crate::PrepareService::new(crate::test_worker::kernels(Off), Off)
-        .prepare(&authored, &[], work.context.symbols())
-        .unwrap();
+    let plan = crate::PrepareService::new(
+        crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
+    )
+    .prepare(&authored, &[], work.context.symbols())
+    .unwrap();
     let count = |id: u32| preparing::rule_demands(&plan, id.into()).len();
     check(
         RULE,
@@ -210,6 +223,7 @@ fn empty_producer_reuses_its_shape_and_releases_the_input() -> Result<(), crate:
         extra: Vec::new(),
     });
     let mut work = test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (
                 &crate::test_streams::project(&["0"]),
@@ -271,7 +285,7 @@ fn select_fault_recycles_the_writer_without_releasing_the_provider()
         Function, FunctionCall, NodeTable, OperatorFault, PlanExpression, PlanInput, Run as _,
         test_worker,
     };
-    use ryo_symbols::Intern as _;
+
     use ryo_table::{CellKind, Shape, ShapeColumn};
     let shape: Shape = ["word", "pattern"]
         .map(|name| ShapeColumn {
@@ -285,6 +299,7 @@ fn select_fault_recycles_the_writer_without_releasing_the_provider()
         arguments: vec![column("word"), column("pattern")],
     }));
     let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &selection,
         [PlanInput::Supplied(0.into())],
         std::slice::from_ref(&shape),
@@ -293,7 +308,9 @@ fn select_fault_recycles_the_writer_without_releasing_the_provider()
     )?;
     let [subject, matching, invalid] = ["abcd", "^a", "["].map(|value| {
         u64::from(u32::from(
-            work.context.dictionary.intern(value.as_bytes().into()),
+            work.context
+                .dictionaries
+                .intern(&mut work.context.dictionary, value.as_bytes().into()),
         ))
     });
     let source = TestTable::from_rows(&shape, &[&[subject, matching], &[subject, invalid]]);

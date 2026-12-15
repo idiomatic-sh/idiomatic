@@ -9,7 +9,7 @@ pub(crate) trait AttributePathsServicePort {
     fn attribute_path_rows(
         &self,
         file: crate::domain::file_view::types::FileParts<'_>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::AttributePathRow>,
     );
 

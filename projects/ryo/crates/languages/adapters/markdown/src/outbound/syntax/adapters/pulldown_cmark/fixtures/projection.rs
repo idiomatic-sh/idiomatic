@@ -213,7 +213,12 @@ pub(in super::super) fn walked_table(text: &str) -> FileTree<crate::fixtures::co
         let mut builder = writer(&mut table, Count::from(64_usize));
         let adapter = crate::factory::build_syntax(
             crate::fixtures::contract::QuietKit,
-            crate::factory::build_view(crate::fixtures::contract::QuietKit),
+            crate::factory::build_view(
+                crate::fixtures::contract::QuietKit,
+                ryo_language::testing::dictionaries::factory::new(
+                    crate::fixtures::contract::QuietKit,
+                ),
+            ),
         );
         read(
             &adapter,

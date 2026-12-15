@@ -13,7 +13,7 @@ use ryo_relations::{
     cells::types::FileId,
     description::types::{HostColumnName, HostKind, HostRelationName, HostedColumn},
 };
-use ryo_symbols::{Dictionaries as _, DictionaryFactory, FrozenDictionary};
+use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
 use ryo_table::CellWord;
 use std::collections::BTreeMap;
 
@@ -177,7 +177,7 @@ fn request_hosts_fills_file_number_and_text_columns() {
     );
     assert_eq!(hosts.shapes().len(), 1_usize, "one host shape built");
 
-    let mut dict = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let mut sink = CaptureSink::default();
     let () = hosts
         .fill(HostedNumber::from(0_u32), &mut dict, &mut sink)
@@ -233,7 +233,7 @@ fn build_proved_sliceable_programs() -> ryo_programs::Programs {
         CatalogService, catalog::interface::Catalog as _, catalog::types::Relation,
         description::types::RelationName,
     };
-    use ryo_symbols::TextId;
+    use ryo_symbols::lookup::types::TextId;
     use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
     use std::collections::HashMap;
 

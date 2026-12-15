@@ -3,7 +3,7 @@ use super::service::{CompareService, holds};
 use crate::compare::interface::ScalarDispatchServicePort as _;
 use crate::{Compare as _, Function, OperatorFault, PredicateOutcome};
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 #[test]
 fn text_maker_refused_as_a_test() {
     let compare = CompareService::new(crate::FunctionItems::all(), Off);
@@ -182,7 +182,7 @@ impl crate::compare::interface::Compare for CountingCompare {
     fn bind(
         &self,
         function: Function,
-        right: ryo_symbols::TextBytes<'_>,
+        right: ryo_symbols::lookup::types::TextBytes<'_>,
     ) -> Result<super::types::BoundComparison, OperatorFault> {
         let _prev = self
             .bind_calls
@@ -215,7 +215,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
     use crate::prepare::interface::Prepare as _;
     use crate::prepare::service::{input, logical_program, node};
     use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
-    use ryo_symbols::FrozenDictionary;
+    use ryo_symbols::lookup::types::FrozenDictionary;
     use ryo_table::{CellKind, Shape, ShapeColumn};
     use std::sync::{
         Arc,
@@ -233,8 +233,10 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
         KernelsService::new(
             &crate::OperatorCatalogService::new(crate::OperatorItems::all(), Off),
             counting,
+            ryo_symbols::factory::new(Off),
             Off,
         ),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let shape = Shape::from(vec![ShapeColumn {
@@ -312,7 +314,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
             },
         );
     }
-    let mut symbols = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let prepared = prepare
         .prepare(&logical, &[], &mut symbols)
         .expect("prepare with duplicate patterns succeeds");
@@ -345,7 +347,7 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
         CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
     };
     use crate::operator_catalog::types::SelectArguments;
-    use ryo_symbols::FrozenDictionary;
+    use ryo_symbols::lookup::types::FrozenDictionary;
     use ryo_table::{CellKind, Shape, ShapeColumn};
 
     let set = build_symbol_set(&[0.into(), 63.into(), 64.into(), 1000.into(), u64::MAX.into()]);
@@ -402,9 +404,9 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
         count: CountMark::Unmarked,
     };
     let compare = CompareService::new(crate::FunctionItems::all(), Off);
-    let mut symbols = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kit = instrumentation::recording::Recorder::default();
-    let kernels = crate::test_worker::kernels(kit.clone());
+    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let mut binder = begin_select(&args);
     let mut compiled = None;
     let bound = loop {
@@ -439,17 +441,27 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
     assert!(matches!(*right, Scalar::Test(..)));
 }
 
-struct DynamicTestWords {
-    dict: ryo_symbols::Dictionary<Off>,
+struct DynamicTestWords<Words> {
+    /// Injected word operations.
+    dictionaries: Words,
+    dict: ryo_symbols::intern::types::Dictionary,
     path: Vec<u8>,
 }
 
-impl super::concepts::binding::interface::ScalarWords for DynamicTestWords {
+impl<Words: ryo_symbols::intern::interface::InternServicePort>
+    super::concepts::binding::interface::ScalarWords for DynamicTestWords<Words>
+{
+    fn intern_word(
+        &mut self,
+        text: ryo_symbols::lookup::types::TextBytes<'_>,
+    ) -> ryo_symbols::lookup::types::TextId {
+        self.dictionaries.intern(&mut self.dict, text)
+    }
     type Instruments = Off;
-    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary<Self::Instruments> {
+    fn symbols(&mut self) -> &mut ryo_symbols::intern::types::Dictionary {
         &mut self.dict
     }
-    fn path(&self, _file: ryo_table::CellWord) -> ryo_symbols::TextBytes<'_> {
+    fn path(&self, _file: ryo_table::CellWord) -> ryo_symbols::lookup::types::TextBytes<'_> {
         self.path.as_slice().into()
     }
 }
@@ -459,17 +471,19 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
     use super::schema::ScalarCell;
     use super::service::{clear_local, verdict};
     use super::types::{AnswerBank, PredicateOutcome};
-    use ryo_symbols::intern::service::{clear, freeze};
-    use ryo_symbols::{FrozenDictionary, Intern as _};
+
+    use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
     use ryo_table::{CellKind, CellWord};
 
+    let fixture_words = ryo_symbols::factory::new(Off);
     let compare = CompareService::new(crate::FunctionItems::all(), Off);
-    let mut base_builder = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
-    let base_glob = base_builder.intern(b"crates/**/*.rs".as_slice().into());
-    let frozen = freeze(base_builder);
+    let mut base_builder = fixture_words.layer(&FrozenDictionary::default());
+    let base_glob = fixture_words.intern(&mut base_builder, b"crates/**/*.rs".as_slice().into());
+    let frozen = fixture_words.freeze(base_builder);
 
     let mut words = DynamicTestWords {
-        dict: DictionaryFactory::new(Off).layer(&frozen),
+        dictionaries: ryo_symbols::factory::new(Off),
+        dict: fixture_words.layer(&frozen),
         path: b"crates/kernel/lib.rs".to_vec(),
     };
     let mut bank = AnswerBank::default();
@@ -490,9 +504,13 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
     }
     assert_eq!(bank.dynamic_compilations.0, 1_usize);
 
-    let local_pat_a = words.dict.intern(b"*.rs".as_slice().into());
+    let local_pat_a = words
+        .dictionaries
+        .intern(&mut words.dict, b"*.rs".as_slice().into());
     let local_cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(local_pat_a)).into());
-    let rs_sym = words.dict.intern(b"main.rs".as_slice().into());
+    let rs_sym = words
+        .dictionaries
+        .intern(&mut words.dict, b"main.rs".as_slice().into());
     let rs_cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(rs_sym)).into());
     for _ in 0_usize..2_usize {
         let ok = compare
@@ -508,12 +526,16 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
     }
     assert_eq!(bank.dynamic_compilations.0, 2_usize);
 
-    clear(&mut words.dict);
+    words.dictionaries.clear(&mut words.dict);
     clear_local(&mut bank);
     words.path = b"docs/readme.md".to_vec();
-    let local_pat_b = words.dict.intern(b"*.py".as_slice().into());
+    let local_pat_b = words
+        .dictionaries
+        .intern(&mut words.dict, b"*.py".as_slice().into());
     assert_eq!(local_pat_a, local_pat_b);
-    let rs_sym_2 = words.dict.intern(b"main.rs".as_slice().into());
+    let rs_sym_2 = words
+        .dictionaries
+        .intern(&mut words.dict, b"main.rs".as_slice().into());
     let rs_cell_2 = ScalarCell(CellKind::Symbol, u64::from(u32::from(rs_sym_2)).into());
     let local_cell_b = ScalarCell(CellKind::Symbol, u64::from(u32::from(local_pat_b)).into());
 
@@ -547,22 +569,26 @@ fn dynamic_regex_cache_reuses_valid_and_does_not_cache_invalid() {
     use super::schema::ScalarCell;
     use super::service::verdict;
     use super::types::{AnswerBank, PredicateOutcome};
-    use ryo_symbols::intern::service::freeze;
-    use ryo_symbols::{FrozenDictionary, Intern as _};
+
+    use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
     use ryo_table::CellKind;
 
+    let fixture_words = ryo_symbols::factory::new(Off);
     let compare = CompareService::new(crate::FunctionItems::all(), Off);
-    let mut base_builder = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
-    let base_regex = base_builder.intern(b"^foo_[0-9]+$".as_slice().into());
-    let frozen = freeze(base_builder);
+    let mut base_builder = fixture_words.layer(&FrozenDictionary::default());
+    let base_regex = fixture_words.intern(&mut base_builder, b"^foo_[0-9]+$".as_slice().into());
+    let frozen = fixture_words.freeze(base_builder);
 
     let mut words = DynamicTestWords {
-        dict: DictionaryFactory::new(Off).layer(&frozen),
+        dictionaries: ryo_symbols::factory::new(Off),
+        dict: fixture_words.layer(&frozen),
         path: Vec::new(),
     };
     let mut bank = AnswerBank::default();
     let base_regex_cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(base_regex)).into());
-    let foo_sym = words.dict.intern(b"foo_123".as_slice().into());
+    let foo_sym = words
+        .dictionaries
+        .intern(&mut words.dict, b"foo_123".as_slice().into());
     let foo_cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(foo_sym)).into());
     for _ in 0_usize..3_usize {
         let matched_re = compare
@@ -578,7 +604,9 @@ fn dynamic_regex_cache_reuses_valid_and_does_not_cache_invalid() {
     }
     assert_eq!(bank.dynamic_compilations.0, 1_usize);
 
-    let bad_re = words.dict.intern(b"[unclosed".as_slice().into());
+    let bad_re = words
+        .dictionaries
+        .intern(&mut words.dict, b"[unclosed".as_slice().into());
     let bad_re_cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(bad_re)).into());
     for _ in 0_usize..2_usize {
         let err = compare.evaluate_dynamic_pattern(
@@ -640,16 +668,17 @@ fn remapped_regex_and_glob_do_not_share_dynamic_pattern_answers() {
     use super::schema::ScalarCell;
     use super::service::verdict;
     use super::types::AnswerBank;
-    use ryo_symbols::{FrozenDictionary, Intern as _};
+    use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
     use ryo_table::CellKind;
 
     let compare = CompareService::new(DynamicSelection(crate::FunctionItems::all()), Off);
     let mut words = DynamicTestWords {
-        dict: DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
+        dictionaries: ryo_symbols::factory::new(Off),
+        dict: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         path: Vec::new(),
     };
     let mut intern = |text: &[u8]| {
-        let symbol = words.dict.intern(text.into());
+        let symbol = words.dictionaries.intern(&mut words.dict, text.into());
         ScalarCell(CellKind::Symbol, u64::from(u32::from(symbol)).into())
     };
     let subject = intern(b"abc");

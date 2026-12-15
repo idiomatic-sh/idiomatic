@@ -12,7 +12,7 @@ use ryo_query::outbound::load::types::{
 };
 use ryo_ryoql::RuleText;
 use ryo_ryoql::syntax::service::query_module_catalog_try_new;
-use ryo_symbols::{FrozenDictionary, TextId};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 
 /// Every load adapter variant built by `load::factory`.
 #[derive(Clone, Copy, Debug)]

@@ -36,25 +36,32 @@ use std::fmt::Write as _;
 
 /// The `shape_facts` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct ShapeFactsService<I, G> {
+pub(crate) struct ShapeFactsService<I, G, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Syntax node access selected by the provider.
     nodes: G,
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    G: NodeServicePort,
+> ShapeFactsService<I, G, Voc>
+{
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
-    pub(crate) const fn new(nodes: G, instruments: I) -> Self {
-        Self { nodes, instruments }
+    pub(crate) const fn new(spelling: Voc, nodes: G, instruments: I) -> Self {
+        Self {
+            spelling,
+            nodes,
+            instruments,
+        }
     }
 
     /// The class a node was found to have.
-    fn class_of(
-        &self,
-        build: &ShapeBuild<'_, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> Option<Position> {
+    fn class_of(&self, build: &ShapeBuild<'_>, id: Position) -> Option<Position> {
         build
             .index
             .classes
@@ -64,13 +71,8 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
     }
 
     /// Appends a property of the node whose value is one of the language's fixed words.
-    fn property(
-        &self,
-        build: &mut ShapeBuild<'_, impl ryo_language::Instruments>,
-        named: PropertyId,
-        value: NameText<'_>,
-    ) {
-        let text = self.nodes.word(build.words, value);
+    fn property(&self, build: &mut ShapeBuild<'_>, named: PropertyId, value: NameText<'_>) {
+        let text = self.spelling.word(build.words, value);
         let _room = KeysService.push_key_word(
             &mut build.index.index,
             ShapeWord::Property {
@@ -83,7 +85,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
     /// Appends a property whose value is written out: a number's value, an interpolation's conversion.
     fn written_property(
         &self,
-        build: &mut ShapeBuild<'_, impl ryo_language::Instruments>,
+        build: &mut ShapeBuild<'_>,
         named: PropertyId,
         value: impl std::fmt::Display,
     ) {
@@ -91,7 +93,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
         // Writing into a `String` does not fail.
         let _written: std::fmt::Result = write!(build.text.0, "{value}");
         let text = self
-            .nodes
+            .spelling
             .word(build.words, NameText::from(build.text.0.as_str()));
         let _room = KeysService.push_key_word(
             &mut build.index.index,
@@ -105,11 +107,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
 
     /// Appends the payload the parser holds for a node: the kind and the value of a scalar, the debug text and the conversion of an
     /// interpolation. A node of any other kind holds none.
-    fn payload(
-        &self,
-        build: &mut ShapeBuild<'_, impl ryo_language::Instruments>,
-        node: AnyNodeRef<'_>,
-    ) {
+    fn payload(&self, build: &mut ShapeBuild<'_>, node: AnyNodeRef<'_>) {
         if let AnyNodeRef::ExprNumberLiteral(number) = node {
             match &number.value {
                 Number::Int(integer) => {
@@ -140,7 +138,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
                 let _written: std::fmt::Result = write!(build.text.0, "{byte:02x}");
             }
             let text = self
-                .nodes
+                .spelling
                 .word(build.words, NameText::from(build.text.0.as_str()));
             let _room = KeysService.push_key_word(
                 &mut build.index.index,
@@ -163,7 +161,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
                     }
                 }
                 let text = self
-                    .nodes
+                    .spelling
                     .word(build.words, NameText::from(build.text.0.as_str()));
                 let _room = KeysService.push_key_word(
                     &mut build.index.index,
@@ -183,14 +181,10 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
     }
 
     /// Appends the literal text that waits in the buffer, if any, as one piece.
-    fn flush(
-        &self,
-        build: &mut ShapeBuild<'_, impl ryo_language::Instruments>,
-        pending: &mut Pending,
-    ) {
+    fn flush(&self, build: &mut ShapeBuild<'_>, pending: &mut Pending) {
         if *pending == Pending::Text {
             let text = self
-                .nodes
+                .spelling
                 .word(build.words, NameText::from(build.text.0.as_str()));
             let _room = KeysService.push_key_word(&mut build.index.index, ShapeWord::Literal(text));
             build.text.0.clear();
@@ -202,7 +196,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
     /// piece, and an interpolation is a child of the string whatever part of it holds it.
     fn segments(
         &self,
-        build: &mut ShapeBuild<'_, impl ryo_language::Instruments>,
+        build: &mut ShapeBuild<'_>,
         elements: &InterpolatedStringElements,
         pending: &mut Pending,
     ) {
@@ -234,11 +228,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
 
     /// Appends what a name or a string is by its value, not by its children: a name's spelling as the language reads it, a string's
     /// decoded text; a scalar is its payload alone. Answers how `node` is read.
-    fn valued(
-        &self,
-        build: &mut ShapeBuild<'_, impl ryo_language::Instruments>,
-        node: AnyNodeRef<'_>,
-    ) -> ShapeReading {
+    fn valued(&self, build: &mut ShapeBuild<'_>, node: AnyNodeRef<'_>) -> ShapeReading {
         let mut pending = Pending::Nothing;
         build.text.0.clear();
         let name = if let AnyNodeRef::ExprName(name) = node {
@@ -289,7 +279,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
             return ShapeReading::ByChildren;
         };
         if let Some(spelling) = name {
-            let text = self.nodes.word(build.words, NameText::from(spelling));
+            let text = self.spelling.word(build.words, NameText::from(spelling));
             let _room =
                 KeysService.push_key_word(&mut build.index.index, ShapeWord::Identifier(text));
         }
@@ -302,7 +292,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
     fn children(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        build: &mut ShapeBuild<'_, impl ryo_language::Instruments>,
+        build: &mut ShapeBuild<'_>,
         id: Position,
         kind: Kind,
     ) {
@@ -346,7 +336,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
                     TokenText::Decoded(decoded) => decoded,
                     TokenText::AsWritten => self.nodes.written(file, *child),
                 };
-                let text = self.nodes.word(build.words, spelling);
+                let text = self.spelling.word(build.words, spelling);
                 let _room = KeysService.push_key_word(
                     &mut build.index.index,
                     ShapeWord::Token { kind: bits, text },
@@ -358,7 +348,12 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFacts for ShapeFactsService<I, G> {
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    G: NodeServicePort,
+> ShapeFacts for ShapeFactsService<I, G, Voc>
+{
     /// Operators are meaningful; separators, redundant parentheses and lexical trivia are not.
     fn shape_token(&self, token: Token) -> Option<ShapeToken> {
         matches!(
@@ -392,7 +387,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFacts for ShapeFacts
     fn shapes(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        build: &mut ShapeBuild<'_, impl ryo_language::Instruments>,
+        build: &mut ShapeBuild<'_>,
     ) {
         let mark = self
             .instruments

@@ -3,6 +3,7 @@
 /// Bind the worker's measuring kit and node identifier codec.
 pub(crate) fn new<I, C>(
     instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     node_id: C,
 ) -> impl super::interface::FileViewServicePort<I> + Clone
 where
@@ -13,5 +14,5 @@ where
         + Sync
         + 'static,
 {
-    super::service::FileViewService::new(instruments, node_id)
+    super::service::FileViewService::new(instruments, dictionaries, node_id)
 }

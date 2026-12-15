@@ -68,8 +68,14 @@ fn file_axis(
     if reverse {
         steps.push((&projection, input.as_slice()));
     }
-    let mut job = test_worker::restore_graph(&steps, &[id.clone(), edges, id], vec![], Off)
-        .expect("valid file traversal");
+    let mut job = test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
+        &steps,
+        &[id.clone(), edges, id],
+        vec![],
+        Off,
+    )
+    .expect("valid file traversal");
     job.input.hosted = vec![from.clone(), from, domain];
     job.context.bytes = b"abcd".to_vec();
     job.input.tree = tree;
@@ -261,6 +267,7 @@ fn the_selected_element_domain_controls_the_native_walk() {
             })
         };
         let mut work = test_worker::restore_graph(
+            ryo_symbols::factory::new(Off),
             &[
                 (
                     &selected,

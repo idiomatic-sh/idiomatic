@@ -2,6 +2,7 @@
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I>(
+    spelling: impl crate::domain::model_names::interface::NameBatchServicePort,
     instruments: I,
 ) -> impl for<'a> ryo_language::FillItem<
     Instruments = I,
@@ -13,5 +14,5 @@ pub(crate) fn new<I>(
 where
     I: ryo_language::Instruments,
 {
-    super::item::CompilerFeatureItem::new(instruments)
+    super::item::CompilerFeatureItem::new(spelling, instruments)
 }

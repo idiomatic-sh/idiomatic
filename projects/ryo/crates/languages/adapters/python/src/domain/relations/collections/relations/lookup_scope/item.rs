@@ -40,7 +40,7 @@ impl<I: ryo_language::Instruments, W: BindingFactsServicePort, K: KeyedRowsServi
         method LookupScopeItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary<I>,
+            words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
         ) {
             self.bindings.lookup_scope_rows(file, words, rows);

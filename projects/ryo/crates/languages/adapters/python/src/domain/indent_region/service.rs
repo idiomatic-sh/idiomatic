@@ -13,7 +13,9 @@ use ryo_language::{
 
 /// The named relation reader selected by a linked walk.
 #[derive(Debug)]
-pub(super) struct IndentRegionService<I, G, L, C> {
+pub(super) struct IndentRegionService<I, G, L, C, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Syntax node access selected by the provider.
     nodes: G,
     /// File-level indentation scan.
@@ -24,13 +26,19 @@ pub(super) struct IndentRegionService<I, G, L, C> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort, L: LayoutFactsServicePort, C: Cells>
-    IndentRegionService<I, G, L, C>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    G: NodeServicePort,
+    L: LayoutFactsServicePort,
+    C: Cells,
+> IndentRegionService<I, G, L, C, Voc>
 {
     /// Binds the measuring kit once at link time.
     #[must_use = "returns the named relation reader"]
-    pub(super) const fn new(nodes: G, layout: L, cells: C, instruments: I) -> Self {
+    pub(super) const fn new(spelling: Voc, nodes: G, layout: L, cells: C, instruments: I) -> Self {
         Self {
+            spelling,
             nodes,
             layout,
             cells,
@@ -43,7 +51,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, L: LayoutFactsServicePort
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         regions: &[IndentationRegion],
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         sink: &mut (impl TableFill + ?Sized),
         completeness: SyntaxCompleteness,
     ) -> FileRows {
@@ -72,7 +80,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, L: LayoutFactsServicePort
             );
             indent_col.push(
                 self.cells
-                    .to_bits(Value::Symbol(self.nodes.word(words, indentation))),
+                    .to_bits(Value::Symbol(self.spelling.word(words, indentation))),
             );
             start_col.push(
                 self.cells
@@ -102,15 +110,20 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, L: LayoutFactsServicePort
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort, L: LayoutFactsServicePort, C: Cells>
-    IndentRegionServicePort for IndentRegionService<I, G, L, C>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    G: NodeServicePort,
+    L: LayoutFactsServicePort,
+    C: Cells,
+> IndentRegionServicePort for IndentRegionService<I, G, L, C, Voc>
 {
     fn fill(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         regions: &mut Vec<IndentationRegion>,
         open: &mut Vec<IndentationRegion>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         sink: &mut (impl TableFill + ?Sized),
     ) -> FileRows {
         let mark = self

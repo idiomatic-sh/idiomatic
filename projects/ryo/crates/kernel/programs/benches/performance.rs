@@ -37,23 +37,55 @@ fn bind_rules(bencher: divan::Bencher<'_, '_>, size: u32) {
 fn replay() -> Result<(), ryo_replay::ReplayError> {
     let subject_dir = fixtures::subject_dir();
     let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
-    suite.run_corpus_matrix::<suites::load::LoadReplay<ryo_replay::RecordingKit>>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::bind::BindReplay<suites::bind::FullBind>>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::load::SnapshotReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::load::LoadStageReplay<suites::load::ParsePacks>>(
+    suite.run_corpus_matrix_with::<suites::load::LoadReplay<_>, _>(
         &subject_dir,
+        fixtures::build_loader,
+    )?;
+    suite.run_corpus_matrix_with::<suites::bind::BindReplay<suites::bind::FullBind, _>, _>(
+        &subject_dir,
+        |kit| {
+            suites::bind::build_binder(<suites::bind::FullBind as suites::bind::BindTarget>::kit(
+                kit,
+            ))
+        },
+    )?;
+    suite.run_corpus_matrix_with::<suites::load::SnapshotReplay<_, _>, _>(&subject_dir, |kit| {
+        suites::load::snapshots(&kit)
+    })?;
+    suite.run_corpus_matrix_with::<suites::load::LoadStageReplay<suites::load::ParsePacks, _>, _>(
+        &subject_dir,
+        |kit| {
+            fixtures::build_loader(
+                kit.at_point(<suites::load::ParsePacks as suites::load::LoadTarget>::POINT),
+            )
+        },
+    )?;
+    suite.run_corpus_matrix_with::<suites::load::LoadStageReplay<suites::load::Assemble, _>, _>(
+        &subject_dir,
+        |kit| {
+            fixtures::build_loader(
+                kit.at_point(<suites::load::Assemble as suites::load::LoadTarget>::POINT),
+            )
+        },
+    )?;
+    suite.run_corpus_matrix_with::<suites::load::LoadStageReplay<suites::load::AdmitCandidates,_>,_>(&subject_dir,|kit| fixtures::build_loader(kit.at_point(<suites::load::AdmitCandidates as suites::load::LoadTarget>::POINT)))?;
+    suite.run_corpus_matrix_with::<suites::bind::BindReplay<suites::bind::PublishBindings, _>, _>(
+        &subject_dir,
+        |kit| {
+            suites::bind::build_binder(
+                <suites::bind::PublishBindings as suites::bind::BindTarget>::kit(kit),
+            )
+        },
     )?;
     suite
-        .run_corpus_matrix::<suites::load::LoadStageReplay<suites::load::Assemble>>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::load::LoadStageReplay<suites::load::AdmitCandidates>>(
-        &subject_dir,
-    )?;
-    suite.run_corpus_matrix::<suites::bind::BindReplay<suites::bind::PublishBindings>>(
-        &subject_dir,
-    )?;
-    suite.run_corpus_matrix::<suites::bind::BindReplay<suites::bind::ClassifyBindings>>(
-        &subject_dir,
-    )?;
+        .run_corpus_matrix_with::<suites::bind::BindReplay<suites::bind::ClassifyBindings, _>, _>(
+            &subject_dir,
+            |kit| {
+                suites::bind::build_binder(
+                    <suites::bind::ClassifyBindings as suites::bind::BindTarget>::kit(kit),
+                )
+            },
+        )?;
     suite.finish()
 }
 

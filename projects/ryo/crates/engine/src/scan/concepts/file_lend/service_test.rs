@@ -41,7 +41,7 @@ use ryo_programs::{
     Bind, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, Programs, RuleReads,
 };
 use ryo_relations::{CatalogService, TermsService, catalog::types::Relation, cells::types::FileId};
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern, TextBytes};
+use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as Intern}, lookup::types::{FrozenDictionary, TextBytes}};
 use ryo_table::{ColumnNumber, Count, Shape, TableFill, WorkerShare};
 use ryo_tree::{FileTree, LocateService};
 use std::collections::BTreeMap;
@@ -57,7 +57,7 @@ impl HostTables for EmptyHost {
     fn fill<W, K>(
         &self,
         _relation: HostedNumber,
-        _words: &mut Dictionary<K>,
+        _words: &mut Dictionary,
         _sink: &mut W,
     ) -> Result<(), FileRefusal>
     where
@@ -80,7 +80,7 @@ impl<K: instrumentation::Instruments> ProjectTables<K> for StubProject {
         _part: Relation,
         _path: SourcePath<'_>,
         _file: FileId,
-        _words: &mut Dictionary<K>,
+        _words: &mut Dictionary,
         _sink: &mut W,
     ) -> WitnessAvailability
     where
@@ -90,7 +90,7 @@ impl<K: instrumentation::Instruments> ProjectTables<K> for StubProject {
     }
     fn file_tables<O, W>(
         &self,
-        _request: FileTablesRequest<'_, O, W, K>,
+        _request: FileTablesRequest<'_, O, W>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
@@ -230,8 +230,8 @@ impl Run<TestStore> for StubRunner {
 }
 
 fn empty_programs() -> Programs {
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     let absent = dict.reserve(TextBytes::from(&b""[..]));
@@ -314,7 +314,7 @@ fn make_test_visit_svc() -> TestVisitService {
         LocateService::new(Off),
         CatalogService,
         TermsService,
-        ryo_symbols::DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         ryo_tree::FileTreeFactory::new(Off),
         Off,
     )
@@ -565,7 +565,7 @@ impl ryo_language::FactSource for DummyFacts {
         &mut self,
         _relation: Relation,
         _demand: &ryo_operators::Demand,
-        _words: &mut Dictionary<Off>,
+        _words: &mut Dictionary,
         _out: &mut dyn TableFill,
     ) -> ryo_language::FactAnswer {
         ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Whole)
@@ -575,7 +575,7 @@ impl ryo_language::FactSource for DummyFacts {
     }
     fn named(
         &mut self,
-        _request: ryo_language::NamedRequest<'_, '_, Off>,
+        _request: ryo_language::NamedRequest<'_, '_>,
         _out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<ryo_language::FileRows, WalkError>> {
         Vec::new()
@@ -590,7 +590,7 @@ impl ryo_language::FactSource for DummyFacts {
     fn render(
         &mut self,
         _request: ryo_operators::RenderRequest<'_>,
-        _words: &mut Dictionary<Off>,
+        _words: &mut Dictionary,
     ) -> Result<ryo_operators::RenderOutcome, WalkError> {
         Ok(ryo_operators::RenderOutcome::NotApplicable)
     }
@@ -617,12 +617,12 @@ impl TypedReader for TestReader {
             Self::FailAfterDelivery => 1_usize,
             Self::Deliver(count) => *count,
         };
-        let mut fact_words = ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(Off),
+        let mut fact_words = ryo_symbols::intern::interface::InternServicePort::layer(
+            &ryo_symbols::factory::new(Off),
             &FrozenDictionary::default(),
         );
-        let mut named_words = ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(Off),
+        let mut named_words = ryo_symbols::intern::interface::InternServicePort::layer(
+            &ryo_symbols::factory::new(Off),
             &FrozenDictionary::default(),
         );
         let notes = ryo_language::Bytes::default();

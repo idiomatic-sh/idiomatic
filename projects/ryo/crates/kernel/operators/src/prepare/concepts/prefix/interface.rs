@@ -1,7 +1,7 @@
 //! Compile syntax prefixes from a prepared graph.
 use super::types::SyntaxPrefixProgram;
 use crate::prepare::types::BoundGraph;
-use ryo_symbols::Lookup;
+
 use ryo_table::CellWord;
 
 /// Compile prefix plans using the planner's observation policy.
@@ -11,6 +11,6 @@ pub(crate) trait PrefixCompilation {
         &self,
         graph: &BoundGraph,
         kind_words: &[CellWord],
-        symbols: &impl Lookup,
+        symbols: &ryo_symbols::intern::types::Dictionary,
     ) -> SyntaxPrefixProgram;
 }

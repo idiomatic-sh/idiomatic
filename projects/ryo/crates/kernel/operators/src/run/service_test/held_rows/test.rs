@@ -45,7 +45,7 @@ impl<const COUNTED: bool> PlanInputs<Store<COUNTED>> for Host<'_, COUNTED> {
         relation: RelationInput,
         demand: &Demand,
         buffers: &mut FileBuffers<Store<COUNTED>>,
-        symbols: &mut ryo_symbols::Dictionary<Off>,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<(), OperatorFault> {
         self.original.fill(relation, demand, buffers, symbols)
     }
@@ -82,6 +82,7 @@ fn hosted_rows() {
     let original = TestTable::from_rows(&shape, &[&[2], &[1]]);
     let plain = all_selected();
     let mut worker = test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (&plain, &[PlanInput::Hosted(0.into())]),
             (&plain, &[node(0)]),
@@ -128,6 +129,7 @@ fn frontier(held: HeldRows<TestTable>, shape: &Shape) -> Result<Vec<Vec<u64>>, O
         input: 0.into(),
     };
     let mut worker = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &all_selected(),
         [PlanInput::Frontier(place)],
         std::slice::from_ref(shape),
@@ -219,7 +221,15 @@ fn rows_by_key() {
         keys
     );
     let literal = OperatorCall::Rows(shared);
-    let mut worker = test_worker::restore(&literal, [], &[], Vec::new(), Off).unwrap();
+    let mut worker = test_worker::restore(
+        ryo_symbols::factory::new(Off),
+        &literal,
+        [],
+        &[],
+        Vec::new(),
+        Off,
+    )
+    .unwrap();
     worker.input.closed = true;
     let declared =
         ryo_table::table::service::columns(crate::prepare::service::shape(&worker.plan, 0.into()));
@@ -279,6 +289,7 @@ fn scans_only_the_requested_source() -> Result<(), OperatorFault> {
         ),
     ] {
         let mut worker = test_worker::restore(
+            ryo_symbols::factory::new(Off),
             &scan,
             [source],
             std::slice::from_ref(&shape),
@@ -335,6 +346,7 @@ fn verify_seeded(
     let append = extend(vec![("new", number(8))]);
     for (call, expected) in [(&scan, rows), (&append, vec![vec![5, 8], vec![2, 8]])] {
         let mut worker = test_worker::restore_graph(
+            ryo_symbols::factory::new(Off),
             &[
                 (&scan, &[PlanInput::Relation(0.into())]),
                 (call, &[node(0)]),

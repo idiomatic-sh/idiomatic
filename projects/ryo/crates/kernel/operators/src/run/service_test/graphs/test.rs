@@ -7,7 +7,6 @@ use crate::{
     test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 
 const ORIGINAL: &str =
@@ -47,7 +46,9 @@ fn table(shape: &Shape, edges: &[[u64; 3]]) -> TestTable {
         &edges.iter().map(<[u64; 3]>::as_slice).collect::<Vec<_>>(),
     )
 }
-fn output(work: &mut test_worker::Work<Off>) -> Result<Vec<Vec<u64>>, OperatorFault> {
+fn output(
+    work: &mut test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+) -> Result<Vec<Vec<u64>>, OperatorFault> {
     match test_worker::execute(work)? {
         NodeTable::Materialized(table) => Ok(table.rows_as_words()),
         NodeTable::Empty => Ok(vec![]),
@@ -61,6 +62,7 @@ pub(in crate::run::service_test) fn complete(
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     let schema = shape();
     let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &closure(partitioned),
         [PlanInput::Relation(0.into())],
         std::slice::from_ref(&schema),
@@ -138,9 +140,13 @@ pub(in crate::run::service_test) fn joined(
     seeds: &[[u64; 3]],
     residual: bool,
     protect: bool,
-) -> Result<test_worker::Work<Off>, OperatorFault> {
+) -> Result<
+    test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>>,
+    OperatorFault,
+> {
     let schema = shape();
     let mut work = test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (&closure(false), &[PlanInput::Relation(1.into())]),
             (
@@ -256,8 +262,9 @@ fn succeeds() -> Result<(), OperatorFault> {
 
 /// The original driver and edge filters fail on distinct rows with distinct patterns.
 fn check_graph_fault_order() -> Result<(), OperatorFault> {
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
 
+    let fixture_words = ryo_symbols::factory::new(Off);
     let defines = crate::test_streams::defines_shape();
     let schema: Shape = [
         ("parent", CellKind::Node),
@@ -273,9 +280,12 @@ fn check_graph_fault_order() -> Result<(), OperatorFault> {
     .to_vec()
     .into();
     let mut dictionary =
-        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let [valid, driver_fault, edge_fault] = ["f", "(", "["]
-        .map(|pattern| u64::from(u32::from(dictionary.intern(pattern.as_bytes().into()))));
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let [valid, driver_fault, edge_fault] = ["f", "(", "["].map(|pattern| {
+        u64::from(u32::from(
+            fixture_words.intern(&mut dictionary, pattern.as_bytes().into()),
+        ))
+    });
     let left_rows: [[u64; 7]; 6] = std::array::from_fn(|row| {
         let parent = u64::try_from(row).unwrap() + 1;
         let field = if row == 1 { driver_fault } else { valid };
@@ -298,6 +308,7 @@ fn check_graph_fault_order() -> Result<(), OperatorFault> {
     let closed = closure(false);
     let select = join("node", false);
     let mut work = test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
         &[
             (&driver_filter, &[PlanInput::Relation(0.into())]),
             (&edge_filter, &[PlanInput::Relation(1.into())]),
@@ -346,6 +357,7 @@ fn empty_ordinary_join_skips_its_refusing_partner() -> Result<(), OperatorFault>
     let shape = shape();
     for seeds in [Vec::new(), vec![[1, 2, 0]]] {
         let mut run = test_worker::restore(
+            ryo_symbols::factory::new(Off),
             &join("parent", false),
             [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
             &[shape.clone(), shape.clone()],

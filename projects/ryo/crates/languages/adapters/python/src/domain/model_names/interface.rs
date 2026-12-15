@@ -15,12 +15,14 @@ pub(crate) trait ModelNames: InternNames + FindName {
     #[must_use = "returns a value that should be used by the caller"]
     fn builtin_of(&self, table: &NameTable, code: NameCode) -> Option<Version>;
 
+    /// Forgets the words of the last file's names, keeping the buffers. The handles of the fixed texts hold for the run.
+    fn clear_words(&self, known: &mut FactWords);
+}
+
+/// Resolve a complete vocabulary for a projection in declaration order.
+pub(crate) trait NameBatchServicePort: Clone + Send + Sync + 'static {
     /// The word of `text` among the file's words.
-    fn word(
-        &self,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        text: NameText<'_>,
-    ) -> Symbol;
+    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol;
 
     /// The word of the name `code`, interned the first time a filler writes it into `words` and written from `known` after that;
     /// the unknown word of a wildcard import for the names one binds. A kept word is written only while `words` still holds the
@@ -29,7 +31,7 @@ pub(crate) trait ModelNames: InternNames + FindName {
     fn name_word(
         &self,
         names: &NameTable,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         known: &mut NameWords,
         code: NameCode,
     ) -> Symbol;
@@ -40,21 +42,15 @@ pub(crate) trait ModelNames: InternNames + FindName {
     /// never a hash of the text.
     fn fixed_word(
         &self,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         known: &mut FixedWords,
         text: NameText<'static>,
     ) -> Symbol;
 
-    /// Forgets the words of the last file's names, keeping the buffers. The handles of the fixed texts hold for the run.
-    fn clear_words(&self, known: &mut FactWords);
-}
-
-/// Resolve a complete vocabulary for a projection in declaration order.
-pub(crate) trait NameBatchServicePort {
     /// Preserve dictionary insertion order, duplicates and the empty symbol.
     fn fixed_words<const N: usize>(
         &self,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         known: &mut FixedWords,
         names: [NameText<'static>; N],
     ) -> [Symbol; N];

@@ -10,19 +10,23 @@ use crate::prepare::concepts::prefix::types::{
     BytePredicate, ConditionNeeds, PrefixAtom, PrefixCondition, PrefixExpr, PrefixOutCol,
     PrefixPatternBytes, PrefixPhysicalCol, PrefixPredicateId, PrefixReg,
 };
-use ryo_symbols::{Lookup, TextId};
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::CellKind;
 use ryo_tree::Presence;
 
 /// Resolve a non-null symbol `LiteralWord` to its owned dictionary bytes.
-fn symbol_bytes(word: LiteralWord, symbols: &impl Lookup) -> Option<PrefixPatternBytes> {
+fn symbol_bytes(
+    word: LiteralWord,
+    symbols: &ryo_symbols::intern::types::Dictionary,
+) -> Option<PrefixPatternBytes> {
     if word.0 == u64::MAX {
         return None;
     }
     let Ok(id) = u32::try_from(word.0) else {
         return None;
     };
-    let bytes: &[u8] = symbols.text(TextId::from(id)).into();
+    let bytes: &[u8] =
+        ryo_symbols::lookup::types::TextBytes::from(&symbols[TextId::from(id)]).into();
     Some(PrefixPatternBytes(bytes.into()))
 }
 
@@ -246,7 +250,7 @@ fn compile_membership(
     col: PrefixPhysicalCol,
     words: &[LiteralWord],
     membership: Membership,
-    symbols: &impl Lookup,
+    symbols: &ryo_symbols::intern::types::Dictionary,
     compiler: &mut PrefixCompiler,
 ) -> Option<CompiledExpr> {
     let inside = membership == Membership::Inside;
@@ -359,7 +363,7 @@ fn compile_compare_scalar(
     right: &Scalar,
     target_reg: PrefixReg,
     cols: PrefixColMap<'_>,
-    symbols: &impl Lookup,
+    symbols: &ryo_symbols::intern::types::Dictionary,
     compiler: &mut PrefixCompiler,
 ) -> Option<CompiledExpr> {
     let (col, word) = match (left, right) {
@@ -406,7 +410,7 @@ pub(crate) fn compile_reg_scalar(
     scalar: &Scalar,
     target_reg: PrefixReg,
     cols: PrefixColMap<'_>,
-    symbols: &impl Lookup,
+    symbols: &ryo_symbols::intern::types::Dictionary,
     compiler: &mut PrefixCompiler,
     preserve_fault_shape: Presence,
 ) -> Option<CompiledExpr> {
@@ -503,7 +507,7 @@ pub(crate) fn compile_reg_scalar(
 pub(crate) fn compile_scalar(
     scalar: &Scalar,
     cols: &[PrefixOutCol],
-    symbols: &impl Lookup,
+    symbols: &ryo_symbols::intern::types::Dictionary,
     compiler: &mut PrefixCompiler,
     preserve_fault_shape: Presence,
 ) -> Option<CompiledExpr> {

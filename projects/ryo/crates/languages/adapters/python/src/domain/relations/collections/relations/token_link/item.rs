@@ -2,7 +2,6 @@
 
 use super::constants::TOKEN_LINK_INCOMPLETE;
 use crate::domain::layout_facts::interface::LayoutFactsServicePort;
-use crate::domain::model_names::interface::ModelNames;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::model_view::types::PartState;
 use crate::domain::node::interface::NodeServicePort;
@@ -13,13 +12,14 @@ use crate::types::IndexedFile;
 use ryo_language::Instruments;
 
 /// Reads the optional lexical links between physical native tokens.
-pub(super) struct TokenLinkItem<I, G, N, L, A> {
+pub(super) struct TokenLinkItem<I, G, L, A, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Recorder selected by the worker.
     instruments: I,
     /// Token positions and source spans.
     nodes: G,
     /// Interned vocabulary of the current file.
-    names: N,
     /// Lexical link vocabulary.
     links: L,
     /// Worker layout projection.
@@ -27,19 +27,19 @@ pub(super) struct TokenLinkItem<I, G, N, L, A> {
 }
 
 impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: Instruments,
     G: NodeServicePort,
-    N: ModelNames,
     L: TokenLinksServicePort,
     A: LayoutFactsServicePort,
-> TokenLinkItem<I, G, N, L, A>
+> TokenLinkItem<I, G, L, A, Voc>
 {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, nodes: G, names: N, links: L, layout: A) -> Self {
+    pub(super) const fn new(spelling: Voc, instruments: I, nodes: G, links: L, layout: A) -> Self {
         Self {
+            spelling,
             instruments,
             nodes,
-            names,
             links,
             layout,
         }
@@ -49,7 +49,7 @@ impl<
     fn link_row(
         &self,
         syntax: &SyntaxFile<'_, I>,
-        words: &mut ryo_language::Dictionary<I>,
+        words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,
         link: TokenLink,
     ) -> ryo_language::TokenLinkRow {
@@ -57,7 +57,7 @@ impl<
             source: self.nodes.node_cell(syntax, link.source),
             target: self.nodes.node_cell(syntax, link.target),
             link_kind: self
-                .names
+                .spelling
                 .fixed_word(words, memo, self.links.link_kind(link.kind)),
             file: syntax.file,
             span: self.nodes.span_at(syntax, link.source),
@@ -84,12 +84,12 @@ impl<
 }
 
 impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: Instruments,
     G: NodeServicePort,
-    N: ModelNames,
     L: TokenLinksServicePort,
     A: LayoutFactsServicePort,
-> ryo_language::FillItem for TokenLinkItem<I, G, N, L, A>
+> ryo_language::FillItem for TokenLinkItem<I, G, L, A, Voc>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
@@ -99,7 +99,7 @@ impl<
         method TokenLinkItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary<I>,
+            words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<ryo_language::TokenLinkRow>,
         ) {
             let syntax = file.syntax;
@@ -115,12 +115,12 @@ impl<
 }
 
 impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: Instruments,
     G: NodeServicePort,
-    N: ModelNames,
     L: TokenLinksServicePort,
     A: LayoutFactsServicePort,
-> ryo_language::KeyedFillItem for TokenLinkItem<I, G, N, L, A>
+> ryo_language::KeyedFillItem for TokenLinkItem<I, G, L, A, Voc>
 {
     ryo_language::fills! {
         method TokenLinkItem, self, kit = &self.instruments;

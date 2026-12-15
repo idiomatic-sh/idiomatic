@@ -40,7 +40,7 @@ impl<I: ryo_language::Instruments, W: LexicalFactsServicePort, K: KeyedRowsServi
         method ReferenceItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary<I>,
+            words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
         ) {
             self.lexical.reference_rows(file, words, rows);

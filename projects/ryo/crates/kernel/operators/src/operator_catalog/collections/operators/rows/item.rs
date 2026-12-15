@@ -6,10 +6,9 @@ use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::SharedRows;
 
 use super::super::interface::OperatorsItem;
-use crate::kernels::concepts::recipe::types::BoundOperation;
+
 use crate::operator_catalog::concepts::columns::service::field;
 
-use ryo_symbols::Intern;
 use ryo_table::{CellKind, Shape};
 
 /// A literal table has no upstream relation and obtains its symbols once during binding.
@@ -35,22 +34,10 @@ impl OperatorsItem for RowsItem<'_> {
     fn prepare(
         &self,
         _: &[&Shape],
-        symbols: &mut impl Intern,
-    ) -> Result<BoundOperation, OperatorFault> {
-        let arguments = self.0.as_ref().0.as_ref();
-        let mut rows = Vec::with_capacity(arguments.rows.len());
-        for row in &arguments.rows {
-            if row.cells.len() != arguments.columns.len() {
-                return Err(OperatorFault::LiteralRowWidth);
-            }
-            rows.push(
-                row.cells
-                    .iter()
-                    .map(|text| symbols.intern(text.as_ref().as_bytes().into()))
-                    .collect(),
-            );
-        }
-        Ok(BoundOperation::Rows(rows.into()))
+    ) -> Result<crate::operator_catalog::types::SelectedRecipe, OperatorFault> {
+        Ok(crate::operator_catalog::types::SelectedRecipe::Rows(
+            self.0.clone(),
+        ))
     }
 }
 
@@ -60,7 +47,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     /// Write a bound table of symbol literals.
     fn write_rows(
         &self,
-        rows: &[Box<[ryo_symbols::TextId]>],
+        rows: &[Box<[ryo_symbols::lookup::types::TextId]>],
         out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
     ) {
         use instrumentation::Instruments as _;

@@ -618,7 +618,7 @@ macro_rules! written {
             fn $module(
                 &self,
                 file: &mut Self::File<'_>,
-                words: &mut Dictionary<I>,
+                words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
@@ -638,7 +638,7 @@ macro_rules! absent {
             fn $module(
                 &self,
                 _file: &mut Self::File<'_>,
-                _words: &mut Dictionary<I>,
+                _words: &mut Dictionary,
                 _demand: &Demand,
                 _rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
@@ -765,7 +765,7 @@ where
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Provider(|file, request, out| {
+        ryo_language::NamedFills::Provider(|worker, file, request, out| {
             let mut sinks = out.iter_mut();
             request
                 .relations
@@ -776,7 +776,7 @@ where
                     };
                     if relation.name == MENTION.name && relation.columns == MENTION.columns {
                         file.ensure_elements();
-                        Ok(file
+                        Ok(worker
                             .ports
                             .mentions
                             .fill(&mut file.view, request.words, *sink))

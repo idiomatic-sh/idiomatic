@@ -7,7 +7,7 @@ use crate::fixtures::grown::{GrownShape, SHAPES, grown_source};
 use crate::fixtures::walking::{walk_words, walked_with, whole_demand};
 use ryo_language::{
     Catalog as _, CatalogService, Count, Dictionary, FactAnswer, FactSource as _, Relation,
-    TreeRead as _, WalkError, clear,
+    TreeRead as _, WalkError,
 };
 use std::collections::BTreeMap;
 
@@ -22,7 +22,7 @@ struct CountVisitor<'a, W> {
     /// Worker whose parsed model is being exercised.
     worker: &'a W,
     /// Shared words layer.
-    words: &'a mut Dictionary<QuietKit>,
+    words: &'a mut Dictionary,
     /// Total elements written to the tree.
     elements: usize,
     /// Row counts per answered catalog relation.
@@ -64,7 +64,10 @@ fn measure(
         Ok(words) => words,
         Err(_error) => return Err(WalkError::Library),
     };
-    clear(&mut words);
+    ryo_language::Dictionaries::clear(
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &mut words,
+    );
     let source = grown_source(shape, asked);
     let mut visitor = CountVisitor {
         worker: &walk,

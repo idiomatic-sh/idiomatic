@@ -43,6 +43,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(token: Input) -> Value {
     crate::domain::literal_facts::service::LiteralWriter::new(
+        crate::fixtures::contracts::spelling(),
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,
     )
@@ -157,6 +158,7 @@ fn succeeds() {
         )],
     );
     check(&super::factory::new(
+        crate::fixtures::contracts::spelling(),
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,
     ));

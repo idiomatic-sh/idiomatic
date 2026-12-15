@@ -5,15 +5,16 @@ Ryo interns byte strings in layered dictionaries so workers can compare compact 
 ## Usage example
 
 ```rust
-use ryo_symbols::{Dictionaries, DictionaryFactory, FrozenDictionary, Intern, Lookup, freeze};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::{interface::LookupServicePort, types::FrozenDictionary};
 
-let factory = DictionaryFactory::new(instrumentation::Off);
-let mut words = factory.layer(&FrozenDictionary::default());
+let symbols = ryo_symbols::factory::new(instrumentation::Off);
+let mut words = symbols.layer(&FrozenDictionary::default());
 let name = b"parse".as_slice().into();
-let id = words.intern(name);
-let base = freeze(words);
+let id = symbols.intern(&mut words, name);
+let base = symbols.freeze(words);
 
-let mut worker = factory.seeded(&base);
-assert_eq!(worker.intern(name), id);
-assert_eq!(base.text(id), name);
+let mut worker = symbols.seeded(&base);
+assert_eq!(symbols.intern(&mut worker, name), id);
+assert_eq!(symbols.text(&base, id), name);
 ```

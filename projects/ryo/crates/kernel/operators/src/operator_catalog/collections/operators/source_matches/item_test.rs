@@ -7,8 +7,8 @@ use crate::{
     test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::Lookup as _;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/source_matches/service_test.rs";
@@ -36,7 +36,7 @@ fn arguments() -> SourceMatchesArguments {
 fn execute(
     arguments: SourceMatchesArguments,
     span: u64,
-) -> Result<(Vec<Vec<u64>>, ryo_symbols::Dictionary<Off>), OperatorFault> {
+) -> Result<(Vec<Vec<u64>>, ryo_symbols::intern::types::Dictionary), OperatorFault> {
     let shape = Shape::from(vec![
         ShapeColumn {
             name: "src".to_owned().into(),
@@ -49,6 +49,7 @@ fn execute(
     ]);
     let input = TestTable::from_rows(&shape, &[&[span, 1]]);
     let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &OperatorCall::SourceMatches(arguments),
         [PlanInput::Relation(0.into())],
         &[shape],
@@ -66,7 +67,8 @@ fn execute(
         rows,
         std::mem::replace(
             work.context.symbols(),
-            DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default()),
+            ryo_symbols::factory::new(Off)
+                .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
         ),
     ))
 }
@@ -75,10 +77,11 @@ fn packed(start: u64, end: u64) -> u64 {
 }
 #[test]
 fn domain_source_matches_service_test_succeeds() {
+    let fixture_words = ryo_symbols::factory::new(Off);
     let (rows, words) = execute(arguments(), 8).unwrap();
-    let id = |spelling: &[u8]| match words.find(spelling.into()) {
-        ryo_symbols::TextLookup::Found(id) => u64::from(u32::from(id)),
-        ryo_symbols::TextLookup::Missing => panic!("captured spelling missing"),
+    let id = |spelling: &[u8]| match fixture_words.find(&words, spelling.into()) {
+        ryo_symbols::lookup::types::TextLookup::Found(id) => u64::from(u32::from(id)),
+        ryo_symbols::lookup::types::TextLookup::Missing => panic!("captured spelling missing"),
     };
     let expected = vec![
         vec![8, 1, packed(3, 4), 2, packed(3, 4), id(b"b"), 2],
@@ -93,6 +96,7 @@ fn domain_source_matches_service_test_succeeds() {
 }
 #[test]
 fn domain_source_matches_service_test_refuses() {
+    let fixture_words = ryo_symbols::factory::new(Off);
     let mut unknown = arguments();
     unknown.capture = named("absent");
     let expected = OperatorFault::MissingCapture(Box::new("absent".to_owned().into()));
@@ -113,7 +117,12 @@ fn domain_source_matches_service_test_refuses() {
 
     let regex = regex::bytes::Regex::new("(?P<cap>b|c)").unwrap();
     let args = arguments();
-    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
+    let mut resources = test_worker::Context {
+        dictionaries: ryo_symbols::factory::new(Off),
+        dictionary: fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
+        bytes: Vec::new(),
+        rendered: std::collections::BTreeMap::new(),
+    };
     let mut deliveries = 0_usize;
     let mut fields = vec![0.into(); 5];
     let failed = occurrences(
@@ -129,7 +138,7 @@ fn domain_source_matches_service_test_refuses() {
             fields: &mut fields,
             prefix: 0.into(),
         },
-        &mut words,
+        &mut resources,
         |_| {
             deliveries += 1;
             Err(OperatorFault::Interrupted)
@@ -137,12 +146,12 @@ fn domain_source_matches_service_test_refuses() {
     );
     assert_eq!(deliveries, 1);
     assert!(matches!(
-        words.find(b"b".as_slice().into()),
-        ryo_symbols::TextLookup::Found(_)
+        fixture_words.find(&resources.dictionary, b"b".as_slice().into()),
+        ryo_symbols::lookup::types::TextLookup::Found(_)
     ));
     assert!(!matches!(
-        words.find(b"c".as_slice().into()),
-        ryo_symbols::TextLookup::Found(_)
+        fixture_words.find(&resources.dictionary, b"c".as_slice().into()),
+        ryo_symbols::lookup::types::TextLookup::Found(_)
     ));
     crate::cases::check(
         SOURCE,
@@ -163,7 +172,7 @@ fn domain_source_matches_service_test_refuses() {
             fields: &mut fields,
             prefix: 0.into(),
         },
-        &mut words,
+        &mut resources,
         |_| panic!("overflow must precede delivery"),
     );
     crate::cases::check(
@@ -257,7 +266,13 @@ fn matched(
     args.capture_line_output = OptionalColumn::Unwritten;
     args.line_output = OptionalColumn::Unwritten;
     let regex = regex::bytes::Regex::new(pattern).unwrap();
-    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
+    let mut resources = test_worker::Context {
+        dictionaries: ryo_symbols::factory::new(Off),
+        dictionary: ryo_symbols::factory::new(Off)
+            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
+        bytes: Vec::new(),
+        rendered: std::collections::BTreeMap::new(),
+    };
     let mut rows = Vec::new();
     let mut visits = 0;
     let mut fields = vec![0.into(); if capture.is_some() { 2 } else { 1 }];
@@ -274,7 +289,7 @@ fn matched(
             fields: &mut fields,
             prefix: 0.into(),
         },
-        &mut words,
+        &mut resources,
         |row| {
             visits += 1;
             if Some(visits) == stop_on {

@@ -5,11 +5,10 @@ use super::tables_fake::{Collect, ColumnSink};
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CellWord, Cells as _, CellsService,
-    ColumnNumber, ColumnSet, Demand, FileTree, Flag, FrozenDictionary, Instruments, Integer,
-    KindBits, LanguageConnection, Lookup as _, MeasurementCount, NO_FILE, NO_SPAN, NO_SYMBOL,
-    Offset, OutcomeName, PointName, Position, Relation, Symbol, SymbolTable as _,
-    SymbolTableService, SymbolText, Symbols, Terms as _, TermsService, TextCarriage, TextId,
-    TreeRead as _, UnknownName, Value,
+    ColumnNumber, ColumnSet, Demand, Dictionary, FileTree, Flag, Instruments, Integer, KindBits,
+    LanguageConnection, MeasurementCount, NO_FILE, NO_SPAN, NO_SYMBOL, Offset, OutcomeName,
+    PointName, Position, Relation, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
+    Symbols, Terms as _, TermsService, TextCarriage, TextId, TreeRead as _, UnknownName, Value,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -355,7 +354,7 @@ struct DecodeContext<'a> {
     /// Optional per-file symbol arena.
     symbols: Option<&'a Symbols>,
     /// Optional frozen dictionary snapshot.
-    lookup: Option<&'a FrozenDictionary>,
+    lookup: Option<&'a Dictionary>,
     /// Source bytes for span decoding and source-slice symbol reads.
     bytes: &'a [u8],
     /// File path table for multi-file project reads.
@@ -421,7 +420,9 @@ fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
         }
     }
     if let Some(table) = context.lookup {
-        let raw = <&[u8]>::from(table.text(TextId::from(u32::from(symbol))));
+        let raw = <&[u8]>::from(ryo_language::TextBytes::from(
+            &table[TextId::from(u32::from(symbol))],
+        ));
         Cell::Name(String::from_utf8_lossy(raw).into_owned())
     } else if let Some(table) = context.symbols {
         match SymbolTableService.text_of(table, ByteSlice::from(context.bytes), symbol) {
@@ -438,7 +439,7 @@ fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
 pub(crate) fn decode_columns(
     sink: &ColumnSink,
     kinds: &[CellKind],
-    lookup: &FrozenDictionary,
+    lookup: &Dictionary,
     text: &[u8],
     shown: &str,
     unknowns: &[UnknownName],
@@ -620,7 +621,7 @@ where
         files: ryo_language::factory::new(kit.clone()).files(),
         context: ryo_language::factory::new(kit.clone()).context(),
     };
-    let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
     ryo_rust::factory::new(
         kit,
         dependencies,

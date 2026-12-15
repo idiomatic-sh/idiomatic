@@ -17,13 +17,11 @@ use crate::scan::concepts::file_relations::types::ExtentBounds;
 use crate::scan::concepts::file_visit::types::{
     GroupKey, GroupWorkerState, PreparedGroup, ScanScratch, ScanScratchCore,
 };
-use crate::scan::concepts::upfront_fill::service::{
-    fill_group_upfront, fill_surviving_tail_engine_and_project, sync_group_fact_cache,
-};
+use crate::scan::concepts::upfront_fill::service::UpfrontWords;
 use crate::scan::concepts::upfront_fill::types::{GroupRuleEntry, UpfrontFillContext};
 use crate::scan::concepts::word_projection::service::{
     FileEntryGrouper, can_find_only, contents_needs_position_words, is_normalizable_bare_word,
-    lend_completeness, refresh_file_fields, surviving_word_demand,
+    lend_completeness, surviving_word_demand,
 };
 use crate::scan::types::{FileBytes, FileLanguage, FileRead, ScanFile, ScanPoint};
 use crate::screen::concepts::screen_results::interface::ScreenResults as _;
@@ -36,7 +34,13 @@ use ryo_language::{
 use ryo_operators::FieldWords;
 use ryo_plan::{lower::types::BindingNumber, partition::types::RuleCut};
 use ryo_relations::{NO_SYMBOL, description::types::LanguageName};
-use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup};
+use ryo_symbols::{
+    intern::{interface::InternServicePort as _, types::Dictionary},
+    lookup::{
+        interface::LookupServicePort as _,
+        types::{TextBytes, TextId, TextLookup},
+    },
+};
 use ryo_table::{Count, Tables};
 use ryo_tree::{FileTree, Locate, Presence, TreeRead as _};
 use std::cell::RefCell;
@@ -99,56 +103,6 @@ fn build_fill_ctx<'a, P, O>(
     }
 }
 
-/// Builds a `FileInputs` view over `inputs` for `Screen::contents`/`checks`.
-#[must_use = "Pass the built FileInputs view into Screen::contents or Screen::checks."]
-pub(super) fn make_screen_view<'a, 'f, S, F, I>(
-    inputs: &'a GroupViewInputs<'a, S>,
-    tree: &'a FileTree<I>,
-    cache: &'a FileFactCache<S>,
-    run_words: RunWordsView<'a, I>,
-    lazy: Option<LazyScreenHandles<'a, 'f, S, F, I>>,
-) -> FileInputs<'a, 'f, S, F, I>
-where
-    S: Tables,
-    F: FactAccess<I>,
-{
-    let (provider, lazy_buffers) = match lazy {
-        Some(handles) => (Some(handles.provider), Some(handles.buffers)),
-        None => (None, None),
-    };
-    FileInputs {
-        file: inputs.file_id,
-        path: inputs.path,
-        source: inputs.source,
-        tree,
-        parse: inputs.lend_state.parse,
-        completeness: inputs.lend_state.completeness,
-        position_words: inputs.position_words,
-        kind_words: inputs.group.kind_words.as_slice(),
-        field_words: match inputs.vocab {
-            FieldVocabulary::Fixed => FieldWords::Fixed(inputs.field_words),
-            FieldVocabulary::PerFile => FieldWords::File(inputs.field_words),
-        },
-        text_kinds: &inputs.group.text_kinds,
-        bound: &inputs.group.bound,
-        catalog: inputs.catalog,
-        reader_store: inputs.reader_store,
-        cache,
-        provider,
-        hosted: inputs.hosted,
-        binding_hosted: &[],
-        named_tables: &[],
-        named_errors: &[],
-        project_tables: &[],
-        run_words_view: run_words,
-        lazy_buffers,
-        refusal_out: None,
-        walk: &inputs.group.walk,
-        file_language: inputs.file_language,
-        demanded_catalog: RefCell::new(Vec::new()),
-    }
-}
-
 /// Returns the lent syntax tree when lent, or `empty_tree` on the no-lend path.
 #[must_use = "Pass the selected tree into ScreenViewContext."]
 fn lend_tree<'a, F, I>(
@@ -168,6 +122,8 @@ where
 pub trait ScreeningPassEnv: Send + Sync {
     /// Two-pass file screener (`contents` and `checks`).
     type Screen: Screen;
+    /// Resolve screening vocabulary.
+    type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
     /// Language symbol table reader for position word projection.
     type Symbols: SymbolTable + Send + Sync;
     /// Measuring adapter for `execute.scan.{contents,fill,checks}`.
@@ -188,6 +144,10 @@ pub struct ScreeningPassService<E>
 where
     E: ScreeningPassEnv,
 {
+    /// Fill file inputs.
+    upfront: UpfrontWords<E::Dictionaries>,
+    /// Bind grammar fields.
+    fields: crate::scan::concepts::word_projection::service::FieldWords<E::Dictionaries>,
     /// Clears fact state at each file boundary.
     cache_reset: FactCacheReset<E::Instruments>,
     /// Partition file work before applying screens.
@@ -204,10 +164,91 @@ impl<E> ScreeningPassService<E>
 where
     E: ScreeningPassEnv,
 {
+    /// Builds a `FileInputs` view over `inputs` for `Screen::contents`/`checks`.
+    #[must_use = "Pass the built FileInputs view into Screen::contents or Screen::checks."]
+    pub(super) fn make_screen_view<'a, 'f, S, F, I>(
+        &'a self,
+        inputs: &'a GroupViewInputs<'a, S>,
+        tree: &'a FileTree<I>,
+        cache: &'a FileFactCache<S>,
+        run_words: RunWordsView<'a>,
+        lazy: Option<LazyScreenHandles<'a, 'f, S, F>>,
+    ) -> FileInputs<'a, 'f, S, F, I, E::Dictionaries>
+    where
+        S: Tables,
+        F: FactAccess<I>,
+    {
+        let (provider, lazy_buffers) = match lazy {
+            Some(handles) => (Some(handles.provider), Some(handles.buffers)),
+            None => (None, None),
+        };
+        FileInputs {
+            catalog_words: &self.upfront.catalog,
+            file: inputs.file_id,
+            path: inputs.path,
+            source: inputs.source,
+            tree,
+            parse: inputs.lend_state.parse,
+            completeness: inputs.lend_state.completeness,
+            position_words: inputs.position_words,
+            kind_words: inputs.group.kind_words.as_slice(),
+            field_words: match inputs.vocab {
+                FieldVocabulary::Fixed => FieldWords::Fixed(inputs.field_words),
+                FieldVocabulary::PerFile => FieldWords::File(inputs.field_words),
+            },
+            text_kinds: &inputs.group.text_kinds,
+            bound: &inputs.group.bound,
+            catalog: inputs.catalog,
+            reader_store: inputs.reader_store,
+            cache,
+            provider,
+            hosted: inputs.hosted,
+            binding_hosted: &[],
+            named_tables: &[],
+            named_errors: &[],
+            project_tables: &[],
+            run_words_view: run_words,
+            lazy_buffers,
+            refusal_out: None,
+            walk: &inputs.group.walk,
+            file_language: inputs.file_language,
+            demanded_catalog: RefCell::new(Vec::new()),
+        }
+    }
+    /// Completes post-checks tail fills and writes group screening verdicts.
+    fn finish_group_screen<S, P, O, I>(
+        &self,
+        post_fill_ctx: &UpfrontFillContext<'_, P, O>,
+        worker_group: &mut GroupWorkerState<S>,
+        entries: &[GroupRuleEntry],
+        verdicts: &[Verdict],
+        results: &mut [ScreenedRule],
+    ) where
+        I: Instruments,
+        S: Tables,
+        P: ProjectTables<I>,
+    {
+        self.upfront
+            .fill_surviving_tail_engine_and_project(post_fill_ctx, worker_group);
+        for (entry, &verdict) in entries.iter().zip(verdicts.iter()) {
+            if let Some(slot) = results.get_mut(usize::from(entry.rule_index)) {
+                slot.verdict = verdict;
+            }
+        }
+    }
     /// Builds the screening pass over `screen`, `symbols`, and `instruments`.
     #[must_use = "Pass ScreeningPassService into ScanService::new."]
-    pub fn new(screen: E::Screen, symbols: E::Symbols, instruments: E::Instruments) -> Self {
+    pub fn new(
+        screen: E::Screen,
+        symbols: E::Symbols,
+        dictionaries: E::Dictionaries,
+        instruments: E::Instruments,
+    ) -> Self {
         Self {
+            fields: crate::scan::concepts::word_projection::service::FieldWords::new(
+                dictionaries.clone(),
+            ),
+            upfront: UpfrontWords::new(dictionaries),
             cache_reset: FactCacheReset::new(instruments.clone()),
             grouper: FileEntryGrouper::new(instruments.clone()),
             screen,
@@ -224,7 +265,7 @@ where
         &self,
         lend: &FileLend<'_, '_, F, E::Instruments>,
         source: FileBytes<'_>,
-        dict: &mut Dictionary<E::Instruments>,
+        dict: &mut Dictionary,
         mode: WordProjectionMode,
         cache: &mut Vec<TextId>,
         out: &mut Vec<TextId>,
@@ -268,11 +309,22 @@ where
                     }
                     let bytes = TextBytes::from(<&str>::from(name).as_bytes());
                     match mode {
-                        WordProjectionMode::FindOnly => match dict.find(bytes) {
+                        WordProjectionMode::FindOnly => match self
+                            .upfront
+                            .catalog
+                            .relations
+                            .dictionaries
+                            .find(&*dict, bytes)
+                        {
                             TextLookup::Found(found) => found,
                             TextLookup::Missing => zero,
                         },
-                        WordProjectionMode::Intern => dict.intern(bytes),
+                        WordProjectionMode::Intern => self
+                            .upfront
+                            .catalog
+                            .relations
+                            .dictionaries
+                            .intern(dict, bytes),
                     }
                 }
                 SymbolText::NoBytes | SymbolText::NotUtf8 => zero,
@@ -296,7 +348,7 @@ where
         catalog_len: Count,
         group: &PreparedGroup,
         contents_words: Option<WordProjectionRequest<'_>>,
-        worker_group: &mut GroupWorkerState<S, E::Instruments>,
+        worker_group: &mut GroupWorkerState<S>,
         lend: &FileLend<'_, '_, F, E::Instruments>,
         proj_bufs: &mut GroupProjectionBuffers<'_>,
     ) -> GroupProjectionState
@@ -314,7 +366,7 @@ where
         } else {
             FieldVocabulary::Fixed
         };
-        refresh_file_fields(
+        self.fields.refresh_file_fields(
             lend,
             vocab,
             &mut worker_group.dictionary,
@@ -348,7 +400,7 @@ where
         binding_nums: &[BindingNumber],
         view_inputs: &GroupViewInputs<'_, S>,
         tree: &FileTree<E::Instruments>,
-        worker_group: &mut GroupWorkerState<S, E::Instruments>,
+        worker_group: &mut GroupWorkerState<S>,
         verdicts: &mut [Verdict],
     ) where
         S: Tables,
@@ -356,7 +408,7 @@ where
     {
         let contents_start = self.instruments.enter(ScanPoint::ScanContents.into());
         if matches!(file.read, FileRead::Available { .. }) {
-            let view = make_screen_view::<S, F, E::Instruments>(
+            let view = self.make_screen_view::<S, F, E::Instruments>(
                 view_inputs,
                 tree,
                 &worker_group.fact_cache,
@@ -390,7 +442,7 @@ where
         binding_nums: &[BindingNumber],
         view_inputs: &GroupViewInputs<'_, S>,
         lend: &mut FileLend<'_, '_, F, E::Instruments>,
-        worker_group: &mut GroupWorkerState<S, E::Instruments>,
+        worker_group: &mut GroupWorkerState<S>,
         verdicts: &mut [Verdict],
     ) -> ChecksCounts
     where
@@ -427,7 +479,7 @@ where
                         },
                         buffers: &buffers_cell,
                     };
-                    let view = make_screen_view::<S, F, E::Instruments>(
+                    let view = self.make_screen_view::<S, F, E::Instruments>(
                         view_inputs,
                         num_file.tree,
                         &worker_group.fact_cache,
@@ -444,7 +496,7 @@ where
                     worker_group.file_word_cache = word_cache_cell.into_inner();
                 }
                 FileLend::NotLent => {
-                    let view = make_screen_view::<S, F, E::Instruments>(
+                    let view = self.make_screen_view::<S, F, E::Instruments>(
                         view_inputs,
                         empty_tree,
                         &worker_group.fact_cache,
@@ -497,7 +549,8 @@ where
         let word_state = phase.projection.word_state;
 
         // Reuse any relations already filled by an earlier load group on this (file, language).
-        sync_group_fact_cache(key, core.shared, &core.reader_store, &mut core.groups);
+        self.upfront
+            .sync_group_fact_cache(key, core.shared, &core.reader_store, &mut core.groups);
 
         let hosted = core
             .group_host_tables
@@ -512,7 +565,8 @@ where
             FileLend::NotLent => None,
         };
         let fill_ctx = build_fill_ctx(catalog, group, entries, &binding_nums, &verdicts, ctx);
-        fill_group_upfront(&fill_ctx, lent_file, worker_group);
+        self.upfront
+            .fill_group_upfront(&fill_ctx, lent_file, worker_group);
         self.instruments.leave(fill_start, &[]);
 
         if ctx.lend_state.parse == ParseRecovery::Whole
@@ -553,7 +607,7 @@ where
             worker_group,
             &mut verdicts,
         );
-        finish_group_screen(
+        self.finish_group_screen(
             &build_fill_ctx(catalog, group, entries, &binding_nums, &verdicts, ctx),
             worker_group,
             entries,
@@ -643,26 +697,6 @@ where
             binding_nums,
             projection,
         })
-    }
-}
-
-/// Completes post-checks tail fills and writes group screening verdicts.
-fn finish_group_screen<S, P, O, I>(
-    post_fill_ctx: &UpfrontFillContext<'_, P, O>,
-    worker_group: &mut GroupWorkerState<S, I>,
-    entries: &[GroupRuleEntry],
-    verdicts: &[Verdict],
-    results: &mut [ScreenedRule],
-) where
-    I: Instruments,
-    S: Tables,
-    P: ProjectTables<I>,
-{
-    fill_surviving_tail_engine_and_project(post_fill_ctx, worker_group);
-    for (entry, &verdict) in entries.iter().zip(verdicts.iter()) {
-        if let Some(slot) = results.get_mut(usize::from(entry.rule_index)) {
-            slot.verdict = verdict;
-        }
     }
 }
 

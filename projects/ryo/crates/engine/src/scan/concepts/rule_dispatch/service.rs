@@ -46,7 +46,7 @@ use ryo_operators::{FileBuffers, PreparedProgram, StepCount};
 use ryo_plan::partition::types::{Crossing, CrossingBound, Cut, NodeDemand, RuleCut};
 use ryo_programs::BoundKey;
 use ryo_relations::{catalog::types::NodeExtent, cells::types::FileId};
-use ryo_symbols::{Lookup as _, TextLookup};
+use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::{
     ByteSpan, CellKind, CellWord, ColumnNumber, Count, Position, Shape, StoredRead as _, Tables,
 };
@@ -101,8 +101,8 @@ fn resolve_rule_group<'a, 's, S, H, I>(
     enabled: &EnabledRule,
     language: FileLanguage,
     shared: &'s FrozenScan<'s, H, I>,
-    groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S, I>>,
-) -> Result<ResolvedRuleGroup<'a, 's, S, I>, BindingRefusal>
+    groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S>>,
+) -> Result<ResolvedRuleGroup<'a, 's, S>, BindingRefusal>
 where
     S: Tables,
 {
@@ -365,7 +365,7 @@ struct ResolvedRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess<I>, P, O, Loc
     /// Optional provider loan for lazy reads.
     lent: &'a mut Option<LentFile<'f, F, I>>,
     /// Worker buffers and screen scratch.
-    worker_group: &'a mut GroupWorkerState<S, I>,
+    worker_group: &'a mut GroupWorkerState<S>,
     /// Span locator bound to the file.
     locate: &'a mut Loc,
     /// Publication destinations.
@@ -933,12 +933,10 @@ where
                 }
                 let mut key_words = Vec::with_capacity(keys.len());
                 for key in keys {
-                    match self
-                        .rule
-                        .worker_group
-                        .dictionary
-                        .find(ryo_plan::partition::service::bytes(&key.text))
-                    {
+                    match self.rule.dispatch.eval.find_word(
+                        &self.rule.worker_group.dictionary,
+                        ryo_plan::partition::service::bytes(&key.text),
+                    ) {
                         TextLookup::Found(word) => {
                             key_words.push(KeyWordTest {
                                 column: key.column,

@@ -25,7 +25,7 @@ where
         files: ryo_language::factory::new(worker.clone()).files(),
         context: ryo_language::factory::new(worker.clone()).context(),
     };
-    let dictionaries = ryo_language::DictionaryFactory::new(storage);
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(storage);
     crate::factory::new(
         worker,
         dependencies,
@@ -40,8 +40,14 @@ pub(crate) fn walk()
 -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit> {
     crate::factory::build_walk(
         QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
         crate::domain::language::factory::new,
-        crate::factory::tree_readers,
+        |kit| {
+            crate::factory::tree_readers(
+                kit,
+                ryo_language::testing::dictionaries::factory::new(kit),
+            )
+        },
     )
     .worker()
 }
@@ -74,7 +80,18 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
 pub(crate) fn selected_walk()
 -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit> {
-    crate::factory::build_walk(QuietKit, |_| SelectedFile, crate::factory::tree_readers).worker()
+    crate::factory::build_walk(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        |_| SelectedFile,
+        |kit| {
+            crate::factory::tree_readers(
+                kit,
+                ryo_language::testing::dictionaries::factory::new(kit),
+            )
+        },
+    )
+    .worker()
 }
 
 /// Bind the worker separately from tree and dictionary storage.
@@ -171,15 +188,19 @@ pub(crate) fn sample(source: &'static [u8], elements: &[Element<'_>]) -> SyntaxS
 }
 
 /// Populate a fresh dictionary in known order so the oracle can specify symbol numbers.
-pub(crate) fn dictionary<I>(storage: I, spellings: &[&str]) -> ryo_language::Dictionary<I>
+pub(crate) fn dictionary<I>(storage: I, spellings: &[&str]) -> ryo_language::Dictionary
 where
     I: ryo_language::Instruments,
 {
-    use ryo_language::{Dictionaries as _, FrozenDictionary, Intern as _, TextBytes};
-    let mut words =
-        ryo_language::DictionaryFactory::new(storage).layer(&FrozenDictionary::default());
+    use ryo_language::{Dictionaries as _, FrozenDictionary, TextBytes};
+    let mut words = ryo_language::testing::dictionaries::factory::new(storage)
+        .layer(&FrozenDictionary::default());
     for (index, text) in spellings.iter().enumerate() {
-        let id = words.intern(TextBytes::from(text.as_bytes()));
+        let id = ryo_language::Dictionaries::intern(
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &mut words,
+            TextBytes::from(text.as_bytes()),
+        );
         assert_eq!(
             u32::from(id),
             u32::try_from(index).expect("fixture symbol index")
@@ -243,21 +264,27 @@ pub(crate) fn names() -> (
     impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = QuietKit>,
     impl crate::domain::name_facts::interface::NameFactsServicePort<Instruments = QuietKit>,
 ) {
-    let (views, syntax) = crate::factory::tree_readers(QuietKit);
+    let (views, syntax) = crate::factory::tree_readers(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+    );
     let names = crate::domain::name_facts::factory::new(
         QuietKit,
         views.clone(),
         syntax.clone(),
-        crate::domain::word_assembly::factory::new(QuietKit),
+        crate::domain::word_assembly::factory::new(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ),
     );
     (views, syntax, names)
 }
 
 /// Read a fixture's interned symbols using a separate scratch buffer.
 pub(crate) fn sink<'a>(
-    words: &'a mut ryo_language::Dictionary<QuietKit>,
+    words: &'a mut ryo_language::Dictionary,
     buf: &'a mut crate::domain::model::types::WordBuffer,
-) -> crate::domain::syntax_reading::types::WordSink<'a, QuietKit> {
+) -> crate::domain::syntax_reading::types::WordSink<'a> {
     crate::domain::syntax_reading::types::WordSink { words, built: buf }
 }
 

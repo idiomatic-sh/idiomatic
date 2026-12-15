@@ -45,7 +45,14 @@ pub(crate) type IndexedFile<'f, I> = crate::domain::relations::types::PythonFile
 >;
 
 /// The worker's readers for indexed files and lazy walk views.
-pub(crate) struct PythonWalk<I: ryo_language::Instruments, R, U> {
+pub(crate) struct PythonWalk<
+    I: ryo_language::Instruments,
+    R,
+    U,
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+> {
+    /// Renderer shared by ordinary and lazy file callbacks.
+    pub(crate) renderer: crate::domain::rendering::service::RenderingService<I, Voc>,
     /// Named indentation reader shared by indexed and lazy views.
     pub(crate) indentation: U,
     /// Recorder for direct relation calls.
@@ -53,7 +60,7 @@ pub(crate) struct PythonWalk<I: ryo_language::Instruments, R, U> {
     /// Syntax reader shared by relation items and format grammars.
     pub(crate) nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
     /// String token projection shared with the source-based grammars.
-    pub(crate) literals: <PythonSemantics as SemanticProvider<I>>::Literals,
+    pub(crate) literals: <PythonSemantics as SemanticProvider<I>>::Literals<Voc>,
     /// Relation readers selected during worker construction.
     pub(crate) fills: R,
 }
@@ -61,12 +68,12 @@ pub(crate) struct PythonWalk<I: ryo_language::Instruments, R, U> {
 /// Static type selection for the linked provider's semantic stages.
 pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
     /// Interpolation writer selected for the standard format grammar.
-    type FStrings: crate::domain::standard_format_spec::interface::WriteFString
+    type FStrings<Voc: crate::domain::model_names::interface::NameBatchServicePort>: crate::domain::standard_format_spec::interface::WriteFString
         + Send
         + Sync
         + 'static;
     /// One worker-selected projection for token and decoded literal consumers.
-    type Literals: crate::domain::literal_facts::interface::WriteLiteralFacts
+    type Literals<Voc: crate::domain::model_names::interface::NameBatchServicePort>: crate::domain::literal_facts::interface::WriteLiteralFacts
         + Clone
         + Send
         + Sync

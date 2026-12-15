@@ -6,14 +6,15 @@ This crate prepares compatible rules together and binds them to each language. W
 
 ```rust
 use ryo_programs::{absent_word, programs, symbols};
-use ryo_symbols::{Dictionaries, DictionaryFactory, FrozenDictionary, Intern, freeze};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 
-let factory = DictionaryFactory::new(instrumentation::Off);
-let mut words = factory.layer(&FrozenDictionary::default());
+let dictionaries = ryo_symbols::factory::new(instrumentation::Off);
+let mut words = dictionaries.layer(&FrozenDictionary::default());
 let empty = b"".as_slice().into();
-let absent = words.reserve(empty);
-let loaded = programs(freeze(words), absent, vec![], vec![]);
+let absent = dictionaries.reserve(&mut words, empty);
+let loaded = programs(dictionaries.freeze(words), absent, vec![], vec![]);
 
-let mut worker = factory.seeded(symbols(&loaded));
-assert_ne!(worker.intern(empty), absent_word(&loaded));
+let mut worker = dictionaries.seeded(symbols(&loaded));
+assert_ne!(dictionaries.intern(&mut worker, empty), absent_word(&loaded));
 ```

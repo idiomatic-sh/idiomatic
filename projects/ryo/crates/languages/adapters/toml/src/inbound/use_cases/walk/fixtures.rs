@@ -79,11 +79,15 @@ pub(crate) fn failing_walk_with<I>(
 where
     I: Instruments,
 {
-    let views =
-        crate::domain::file_view::factory::new(instruments.clone(), ryo_language::CellsService);
+    let views = crate::domain::file_view::factory::new(
+        instruments.clone(),
+        ryo_language::testing::dictionaries::factory::new(instruments.clone()),
+        ryo_language::CellsService,
+    );
     let model = crate::domain::model::service::ModelService::new(instruments.clone());
     let readers = crate::factory::build_readers(
         instruments.clone(),
+        ryo_language::testing::dictionaries::factory::new(instruments.clone()),
         views.clone(),
         crate::domain::key_slots::service::KeySlotsService,
         model.clone(),
@@ -109,7 +113,7 @@ pub(crate) struct FillSummary {
     /// Columns in catalog order, before decoding.
     pub(crate) sink: ColumnSink,
     /// Dictionary containing the symbols written during this fill.
-    pub(crate) lookup: ryo_language::FrozenDictionary,
+    pub(crate) lookup: ryo_language::Dictionary,
     /// Answer returned by `FactSource::fill`.
     pub(crate) answer: FactAnswer,
     /// Number of columns written into the sink.
@@ -119,11 +123,11 @@ pub(crate) struct FillSummary {
 }
 
 /// Visitor recording a relation fill's `FactAnswer` and row count.
-pub(crate) struct DemandVisitor<'a, W, I> {
+pub(crate) struct DemandVisitor<'a, W> {
     /// Same worker that owns the parsed model.
     pub(super) worker: &'a W,
     /// Worker words selected by the fixture.
-    words: ryo_language::Dictionary<I>,
+    words: ryo_language::Dictionary,
     /// Relation to request during the visit.
     pub(crate) relation: Relation,
     /// Demand passed to `facts.fill`.
@@ -135,7 +139,7 @@ pub(crate) struct DemandVisitor<'a, W, I> {
 }
 
 impl<I: Instruments, W: ryo_language::Fillers<Instruments = I>>
-    ryo_language::ParsedVisitServicePort<W> for DemandVisitor<'_, W, I>
+    ryo_language::ParsedVisitServicePort<W> for DemandVisitor<'_, W>
 {
     fn visit<'file>(
         &mut self,
@@ -156,7 +160,7 @@ pub(crate) struct FillProbe<'a, W, I> {
     /// Tree storage for the worker.
     tree: ryo_language::FileTree<I>,
     /// Words for the fill.
-    words: ryo_language::Dictionary<I>,
+    words: ryo_language::Dictionary,
 }
 
 impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<'a, W, I> {
@@ -166,7 +170,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
             walk,
             tree: ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit.clone())),
             words: ryo_language::Dictionaries::layer(
-                &ryo_language::DictionaryFactory::new(kit),
+                &ryo_language::testing::dictionaries::factory::new(kit),
                 &ryo_language::FrozenDictionary::default(),
             ),
         }
@@ -206,7 +210,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
             rows: Count::from(visitor.sink.columns.first().map_or(0, Vec::len)),
             preorder: fixture_nodes(&self.tree),
             sink: visitor.sink,
-            lookup: ryo_language::freeze(visitor.words),
+            lookup: visitor.words,
         })
     }
 }
@@ -231,7 +235,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &ryo_language::FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();

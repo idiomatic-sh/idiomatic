@@ -43,7 +43,7 @@ use ryo_relations::{
     catalog::types::Relation, cells::types::FileId, description::types::RelationName,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
+use ryo_symbols::{lookup::types::{FrozenDictionary, TextBytes}, intern::interface::InternServicePort as _};
 use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use ryo_tree::LocateService;
 use std::marker::PhantomData;
@@ -160,8 +160,8 @@ fn file_package_name() -> RelationName {
 fn build_replay_spread_programs() -> Programs {
     let lower = build_spread_lower();
     let prepare = PrepareService::new(build_spread_kernels(), InnerOff);
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(InnerOff),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(InnerOff),
         &FrozenDictionary::default(),
     );
     let _empty = dict.intern(TextBytes::from(&[][..]));
@@ -438,7 +438,7 @@ where
                 ryo_language::Languages::default(),
                 InnerOff,
             ),
-            dictionaries: ryo_symbols::DictionaryFactory::new(InnerOff),
+            dictionaries: ryo_symbols::factory::new(InnerOff),
             trees: ryo_tree::FileTreeFactory::new(InnerOff),
             stores: ReplayStore,
             catalog: CatalogService,

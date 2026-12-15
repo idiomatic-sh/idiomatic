@@ -9,7 +9,9 @@ use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::interface::Fillers as _;
 use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
 use instrumentation::{Instruments, PointName};
-use ryo_symbols::{Dictionaries, FrozenDictionary};
+use ryo_symbols::{
+    intern::interface::InternServicePort as Dictionaries, lookup::types::FrozenDictionary,
+};
 
 /// Wraps a worker factory and its checked vocabulary as a walk engine.
 ///

@@ -188,7 +188,7 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
             "bench-lang",
             walk: walk,
             project: ConnProject,
-            dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+            dictionaries: ryo_symbols::factory::new(kit.clone()),
             instruments: kit.clone(),
             register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         )
@@ -284,7 +284,7 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
             "bench-lang",
             walk: walk,
             project: ConnProject,
-            dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+            dictionaries: ryo_symbols::factory::new(kit.clone()),
             instruments: kit.clone(),
             register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         )

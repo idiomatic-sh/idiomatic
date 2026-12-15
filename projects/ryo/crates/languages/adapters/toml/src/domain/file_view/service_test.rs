@@ -48,7 +48,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `file_view` scenario.
 fn subject(scenario: Input) -> Value {
-    let service = super::factory::new(QuietKit, ryo_language::CellsService);
+    let service = super::factory::new(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_language::CellsService,
+    );
     match scenario {
         Scenario::RecordAndDecode => {
             let mut file_tree =
@@ -87,7 +91,7 @@ fn subject(scenario: Input) -> Value {
         }
         Scenario::WordInterning => {
             let mut words = ryo_language::Dictionaries::layer(
-                &ryo_language::DictionaryFactory::new(QuietKit),
+                &ryo_language::testing::dictionaries::factory::new(QuietKit),
                 &FrozenDictionary::default(),
             );
             let first = service.word(&mut words, NameText::from("package"));
@@ -175,18 +179,17 @@ where
     );
     assert_eq!(service.decoded(syntax, token), Some(DecodedSlice("a\nb")));
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(storage),
+        &ryo_language::testing::dictionaries::factory::new(storage),
         &FrozenDictionary::default(),
     );
     assert_eq!(
         service.word(&mut words, NameText::from(decoded_text)),
         ryo_language::Symbol::from(0_u32)
     );
-    let lookup = ryo_language::share(&words);
+    let lookup = &words;
     assert_eq!(
-        <&[u8]>::from(ryo_language::Lookup::text(
-            &lookup,
-            ryo_language::TextId::from(0_u32)
+        <&[u8]>::from(ryo_language::TextBytes::from(
+            &lookup[ryo_language::TextId::from(0_u32)]
         )),
         b"a\nb"
     );
@@ -195,7 +198,11 @@ where
 #[test]
 fn succeeds() {
     check(
-        &super::factory::new(QuietKit, ryo_language::CellsService),
+        &super::factory::new(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_language::CellsService,
+        ),
         QuietKit,
     );
     let point =
@@ -203,7 +210,11 @@ fn succeeds() {
     point
         .verify_once(|| {
             check(
-                &super::factory::new(point.worker(), ryo_language::CellsService),
+                &super::factory::new(
+                    point.worker(),
+                    ryo_language::testing::dictionaries::factory::new(point.worker()),
+                    ryo_language::CellsService,
+                ),
                 point.storage(),
             );
         })

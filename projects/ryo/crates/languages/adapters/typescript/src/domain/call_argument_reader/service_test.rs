@@ -52,11 +52,14 @@ fn subject(service: &impl CallArgumentReaderServicePort, (): ()) -> usize {
         decoded: &decoded,
     };
     let mut dict = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
     );
     let mut buf = WordBuffer::default();
-    let (_, syntax) = crate::factory::tree_readers(QuietKit);
+    let (_, syntax) = crate::factory::tree_readers(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+    );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
     assert_eq!(
         service.passed(&file, &mut sink, Position::from(0_u32)),

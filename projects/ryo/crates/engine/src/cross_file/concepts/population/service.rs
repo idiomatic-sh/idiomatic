@@ -13,7 +13,7 @@ use super::types::{
 use crate::cross_file::concepts::joined::service::checked_file_id;
 use crate::cross_file::concepts::project_collect::service::{
     ProjectWriterService, SymbolInterner, observe_sorted_entries, pack_whole_table,
-    receipt_matches, release_writers, repository_kind, write_empty_fill, write_packed_slice,
+    receipt_matches, release_writers, repository_kind, write_empty_fill,
 };
 use crate::cross_file::concepts::project_collect::types::{
     ProjectRowCollector, ReceiptCheck, RelationWriter,
@@ -47,7 +47,7 @@ use ryo_relations::{
     cells::types::FileId,
     description::interface::Description,
 };
-use ryo_symbols::{Dictionary, FrozenDictionary};
+use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
 use ryo_table::{
     CellKind, ColumnName, ColumnNumber, Count, PackTables, RowCount, RowNumber, Shape, ShapeColumn,
     StoreFactory, StoredRead, TableFill, TableWrite as _, Tables, WorkerShare,
@@ -168,7 +168,8 @@ impl<I: Instruments> VisitContext<I> {
     }
 }
 
-impl<K, I, Sym, P> ProjectPopulation<K, I, Sym, P>
+impl<K, I, Sym, P, D: ryo_symbols::intern::interface::InternServicePort>
+    ProjectPopulation<K, I, Sym, P, D>
 where
     K: StoredRead + Send + Sync + 'static,
     I: Instruments,
@@ -194,7 +195,7 @@ where
         &self,
         visit: &VisitContext<I>,
         req: &VisitReadRequest<'_, O>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         fills: &mut [W],
         result: &mut ProjectFileRead,
     ) -> Result<Count, FileRefusal>
@@ -263,8 +264,7 @@ where
                     visit_rels: req.visit_rels,
                     visit_indices: req.visit_indices,
                 };
-                let interner = SymbolInterner::new(Arc::clone(&self.symbols));
-                let rows = interner.drain_visit_rows(
+                let rows = self.interner.drain_visit_rows(
                     collector,
                     &target,
                     words,
@@ -356,7 +356,7 @@ pub struct ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D> {
     /// Shared relation catalog metadata.
     catalog: Arc<Cat>,
     /// Relation writer service owning the shared catalog and symbol table.
-    writers: ProjectWriterService<Cat, Sym>,
+    writers: ProjectWriterService<Cat, Sym, D>,
     /// Shared language symbol table reader.
     symbols: Arc<Sym>,
     /// Relation description metadata (`needs_notes`).
@@ -387,7 +387,7 @@ where
     Desc: Description,
     Sym: SymbolTable + Send + Sync,
     P: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone,
-    D: ryo_symbols::Dictionaries<Instruments = I>,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments + Clone,
 {
     fn from(inputs: PopulationParts<L, F, Cat, Desc, Sym, I, P, D>) -> Self {
@@ -403,7 +403,7 @@ where
     Desc: Description,
     Sym: SymbolTable + Send + Sync,
     P: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone,
-    D: ryo_symbols::Dictionaries<Instruments = I>,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments + Clone,
 {
     /// Shares the coordinator's inputs and binds the project writer once.
@@ -418,7 +418,11 @@ where
             instruments,
             dictionaries,
         } = inputs;
-        let writers = ProjectWriterService::new(Arc::clone(&catalog), Arc::clone(&symbols));
+        let writers = ProjectWriterService::new(
+            Arc::clone(&catalog),
+            Arc::clone(&symbols),
+            dictionaries.clone(),
+        );
         Self {
             language,
             stores,
@@ -657,7 +661,7 @@ where
         store: &mut S,
         inputs: &ProjectInputs<'_, O>,
         kept: &[Relation],
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
     ) -> Option<Vec<RelationFileSlice<S::Packed>>>
     where
         S: Tables,
@@ -686,7 +690,7 @@ where
         let mut partials = Vec::new();
         if self
             .writers
-            .drain_into_writers::<S, I>(
+            .drain_into_writers::<S>(
                 collector,
                 &symbols,
                 &all_paths,
@@ -727,7 +731,7 @@ where
         store: &mut S,
         inputs: &ProjectInputs<'_, O>,
         rels: &[Relation],
-        build: &mut PopulationBuild<S::Packed, I>,
+        build: &mut PopulationBuild<S::Packed>,
     ) -> ProjectReach
     where
         S: Tables,
@@ -800,11 +804,11 @@ where
     Desc: Description,
     Sym: SymbolTable + Send + Sync,
     P: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone,
-    D: ryo_symbols::Dictionaries<Instruments = I>,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments + Clone,
 {
     type Instruments = I;
-    type Population = ProjectPopulation<<F::Store as PackTables>::Packed, I, Sym, P>;
+    type Population = ProjectPopulation<<F::Store as PackTables>::Packed, I, Sym, P, D>;
 
     /// Builds the owned per-file [`ProjectPopulation`] for `selected` rule ordinals.
     fn build_project_population<O>(
@@ -829,12 +833,13 @@ where
             }
             self.instruments.leave(start, &[]);
             return ProjectPopulation {
+                interner: SymbolInterner::new(Arc::clone(&self.symbols), self.dictionaries.clone()),
                 reach,
                 parts: FxHashMap::default(),
                 words: FrozenDictionary::default(),
                 visit: None,
                 catalog: catalog_snapshot,
-                symbols: Arc::clone(&self.symbols),
+
                 projector: self.projector.clone(),
                 instruments: self.instruments.clone(),
             };
@@ -869,7 +874,7 @@ where
         } else {
             self.probe_visit_context(inputs, &build.visit_relations)
         };
-        let frozen_words = ryo_symbols::intern::service::freeze(build.words);
+        let frozen_words = self.dictionaries.freeze(build.words);
         let per_file_count = reach
             .values()
             .filter(|&&verdict| verdict == ProjectReach::PerFile)
@@ -883,12 +888,13 @@ where
         );
 
         ProjectPopulation {
+            interner: SymbolInterner::new(Arc::clone(&self.symbols), self.dictionaries.clone()),
             reach,
             parts: build.parts,
             words: frozen_words,
             visit,
             catalog: catalog_snapshot,
-            symbols: Arc::clone(&self.symbols),
+
             projector: self.projector.clone(),
             instruments: self.instruments.clone(),
         }
@@ -925,7 +931,8 @@ where
     }
 }
 
-impl<K, I, Sym, P> ProjectTables<I> for ProjectPopulation<K, I, Sym, P>
+impl<K, I, Sym, P, D: ryo_symbols::intern::interface::InternServicePort> ProjectTables<I>
+    for ProjectPopulation<K, I, Sym, P, D>
 where
     K: StoredRead + Send + Sync + 'static,
     I: Instruments,
@@ -945,7 +952,7 @@ where
         part: Relation,
         path: SourcePath<'_>,
         file: FileId,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         output: &mut W,
     ) -> WitnessAvailability
     where
@@ -959,13 +966,15 @@ where
         }
         let key = FilePath::from(path.as_ref().to_owned());
         let packed = entry.slices.get(&key);
-        let _rows = write_packed_slice(packed, entry.kinds, &self.words, file, words, output);
+        let _rows =
+            self.interner
+                .write_packed_slice(packed, entry.kinds, &self.words, file, words, output);
         WitnessAvailability::Known
     }
 
     fn file_tables<O, W>(
         &self,
-        request: FileTablesRequest<'_, O, W, I>,
+        request: FileTablesRequest<'_, O, W>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
@@ -996,8 +1005,14 @@ where
             match self.parts.get(&rel) {
                 Some(entry) if entry.source == PartSource::Precollected => {
                     let packed = entry.slices.get(&path_key);
-                    let rows =
-                        write_packed_slice(packed, entry.kinds, &self.words, file, words, sink);
+                    let rows = self.interner.write_packed_slice(
+                        packed,
+                        entry.kinds,
+                        &self.words,
+                        file,
+                        words,
+                        sink,
+                    );
                     total_rows = total_rows.saturating_add(usize::from(rows));
                 }
                 Some(_) => {

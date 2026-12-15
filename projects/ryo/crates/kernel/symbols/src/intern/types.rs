@@ -3,23 +3,8 @@
 use crate::lookup::types::{FrozenDictionary, SymbolSlots};
 
 /// Worker-owned additions over an immutable base.
-///
-/// ```
-/// use ryo_symbols::{FrozenDictionary, Intern, Lookup, TextBytes, TextLookup};
-/// use ryo_symbols::{Dictionaries as _, DictionaryFactory, freeze};
-///
-/// let factory = DictionaryFactory::new(instrumentation::Off);
-/// let mut words = factory.layer(&FrozenDictionary::default());
-/// let name = TextBytes::from(&b"name"[..]);
-/// let id = words.intern(name);
-/// let base = freeze(words);
-/// assert_eq!(base.find(name), TextLookup::Found(id));
-/// assert_eq!(base.text(id), name);
-/// ```
 #[derive(Debug)]
-pub struct Dictionary<I> {
-    /// Worker measurements selected by the dictionary factory.
-    pub(crate) instruments: I,
+pub struct Dictionary {
     /// File origin retained by clear.
     pub(crate) base: FrozenDictionary,
     /// A read-only layer allocates its private suffix on its first write.

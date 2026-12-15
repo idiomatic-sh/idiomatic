@@ -112,7 +112,7 @@ where
             impl crate::domain::model_view::interface::BuildModel,
             impl NodeServicePort,
         >,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::LiteralExpressionParseRow>,
     ) {
         let syntax = file.syntax;

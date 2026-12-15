@@ -13,8 +13,8 @@ use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::syntax;
 use crate::outbound::syntax::fixtures::contract::read;
 use ryo_language::{
-    ByteSlice, Count, FieldRequest, FileId, FrozenDictionary, Lookup as _, Missing, ReportText,
-    Rows, SourcePath, Symbol, TextId, WalkRequest,
+    ByteSlice, Count, FieldRequest, FileId, FrozenDictionary, Missing, ReportText, Rows,
+    SourcePath, Symbol, TextId, WalkRequest,
 };
 use ryo_language::{ByteSpan, Dictionary, FileTree, Instruments, NameText, NodeId, Position};
 use std::sync::{
@@ -65,13 +65,15 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>, probe: &ViewProbe) {
     };
     read(&syntax(), &mut writer, &request).expect("HTML syntax");
     let mut scratch = HtmlScratch::default();
-    let view = file_view::factory::new(QuietKit, |file, at| {
-        ryo_language::Cells::node_id(&ryo_language::CellsService, file, at)
-    });
+    let view = file_view::factory::new(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        |file, at| ryo_language::Cells::node_id(&ryo_language::CellsService, file, at),
+    );
     let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
         .open(ryo_language::finished(&mut writer), &request);
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
     );
     let mut definitions = Captured(Vec::new());
@@ -94,8 +96,12 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>, probe: &ViewProbe) {
     assert_ne!(probe.take(), scopes_calls);
     service.scope_rows(&file, &mut scopes);
     assert_eq!(probe.take(), scopes_calls);
-    let frozen = ryo_language::share(&words);
-    let text = |symbol: Symbol| <&[u8]>::from(frozen.text(TextId::from(u32::from(symbol))));
+    let frozen = &words;
+    let text = |symbol: Symbol| {
+        <&[u8]>::from(ryo_language::TextBytes::from(
+            &frozen[TextId::from(u32::from(symbol))],
+        ))
+    };
     let [section, label] = definitions.0.as_slice() else {
         panic!("expected a section and its id");
     };
@@ -132,9 +138,11 @@ fn subject(input: Input) -> Value {
 #[test]
 fn succeeds() {
     let probe = ViewProbe::default();
-    let view = file_view::factory::new(QuietKit, |file, at| {
-        ryo_language::Cells::node_id(&ryo_language::CellsService, file, at)
-    });
+    let view = file_view::factory::new(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        |file, at| ryo_language::Cells::node_id(&ryo_language::CellsService, file, at),
+    );
     check(
         &super::factory::new(QuietKit, ObservedView::new(view, &probe)),
         &probe,
@@ -162,12 +170,20 @@ fn direct_readers_use_the_injected_view() {
     let mut scratch = HtmlScratch::default();
     let probe = ViewProbe::default();
     let marker = NodeId::from(901_u64);
-    let view = file_view::factory::new(QuietKit, move |_, _| marker);
-    let readers = crate::factory::build_readers(QuietKit, ObservedView::new(view.clone(), &probe));
+    let view = file_view::factory::new(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        move |_, _| marker,
+    );
+    let readers = crate::factory::build_readers(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ObservedView::new(view.clone(), &probe),
+    );
     let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
         .open(ryo_language::finished(&mut writer), &request);
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
     );
     let mut comments = Captured(Vec::new());
@@ -308,7 +324,7 @@ impl<I: Instruments, V: FileViewServicePort<I>> FileViewServicePort<I> for Obser
         let _previous = self.probe.nodes.fetch_add(1, Ordering::Relaxed);
         self.inner.node_cell(file, at)
     }
-    fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol {
+    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
         let _previous = self.probe.words.fetch_add(1, Ordering::Relaxed);
         self.inner.word(words, text)
     }

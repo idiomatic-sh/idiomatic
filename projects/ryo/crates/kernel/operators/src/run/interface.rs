@@ -67,7 +67,7 @@ pub trait PlanInputs<S: ryo_table::Tables> {
         relation: RelationInput,
         demand: &Demand,
         buffers: &mut FileBuffers<S>,
-        symbols: &mut ryo_symbols::Dictionary<Self::Instruments>,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<(), OperatorFault>;
     /// Read the rows handed off for this frontier.
     fn frontier(&self, place: FrontierPlace) -> HeldRows<S::Table>;

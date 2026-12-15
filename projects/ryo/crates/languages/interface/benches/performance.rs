@@ -78,6 +78,14 @@ fn replay_project_context(suite: &mut Suite) -> Result<(), ReplayError> {
     Ok(())
 }
 
+/// Compose the word service on the selected worker kit before measurement.
+fn symbols<I>(kit: I) -> (I, impl ryo_language::Dictionaries<Instruments = I>)
+where
+    I: instrumentation::Instruments,
+{
+    let dictionaries = ryo_symbols::factory::new(kit.clone());
+    (kit, dictionaries)
+}
 /// Replay all four language interface services across the standard four-corpus matrix.
 fn replay() -> Result<(), ReplayError> {
     let subject_dir =
@@ -96,7 +104,9 @@ fn replay() -> Result<(), ReplayError> {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/author/kind_names/case.toml"),
     )?;
-    suite.run_corpus_matrix::<author::DiagnosticsReplay>(&subject_dir)?;
+    suite.run_corpus_matrix_with::<author::DiagnosticsReplay, _>(&subject_dir, |kit| {
+        symbols(kit.at_point("language.diagnostics.rows"))
+    })?;
     suite.run_corpus_matrix::<author::ShapeReplay<true>>(&subject_dir)?;
     suite.run_corpus_matrix::<author::ShapeReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<author::KeyReplay>(&subject_dir)?;
@@ -141,9 +151,23 @@ fn replay() -> Result<(), ReplayError> {
     suite.run::<author::PrefixReplay<1>>(sources.join("invalid/case.toml"))?;
     suite.run::<author::PrefixReplay<2>>(sources.join("empty/case.toml"))?;
     suite.run_corpus_matrix::<author::AuthorReplay>(&subject_dir)?;
-    suite.run::<connection::RegistrationReplay>(
+    replay_walks(&mut suite, &subject_dir)?;
+    suite.run_corpus_matrix::<project::ProjectReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<project::FileRowsReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<project::DeliveryReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<project::AppendReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<project::CandidateReplay<true>>(&subject_dir)?;
+    suite.run_corpus_matrix::<project::CandidateReplay<false>>(&subject_dir)?;
+    suite.run_corpus_matrix::<project::EntriesReplay>(&subject_dir)?;
+    suite.finish()
+}
+
+/// Exercise linked workers, demand dispatch and single-file visits with their own recording kits.
+fn replay_walks(suite: &mut Suite, subject_dir: &std::path::Path) -> Result<(), ReplayError> {
+    suite.run_with::<connection::RegistrationReplay, _>(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/linked/registration/case.toml"),
+        |kit| symbols(kit.at_point("language.connection.register")),
     )?;
     suite.run::<connection::LinkedVocabularyReplay<true>>(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -153,11 +177,17 @@ fn replay() -> Result<(), ReplayError> {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/linked/vocabularies/case.toml"),
     )?;
-    suite.run_corpus_matrix::<connection::ConnectionReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<connection::FillReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<connection::ColumnReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<walk::WalkReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<walk::VocabularyReplay>(&subject_dir)?;
+    suite.run_corpus_matrix_with::<connection::ConnectionReplay, _>(subject_dir, symbols)?;
+    suite.run_corpus_matrix_with::<connection::FillReplay, _>(subject_dir, |kit| {
+        symbols(kit.at_point("language.fill.token_link"))
+    })?;
+    suite.run_corpus_matrix_with::<connection::ColumnReplay, _>(subject_dir, |kit| {
+        symbols(kit.at_point("language.columns.submit"))
+    })?;
+    suite.run_corpus_matrix_with::<walk::WalkReplay, _>(subject_dir, symbols)?;
+    suite.run_corpus_matrix_with::<walk::VocabularyReplay, _>(subject_dir, |kit| {
+        symbols(kit.at_point("language.vocabulary.freeze"))
+    })?;
     suite.run::<walk_requests::KeyReplay>(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/walk/keyed_fill/case.toml"),
@@ -170,17 +200,16 @@ fn replay() -> Result<(), ReplayError> {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/walk/scratch_shrink/case.toml"),
     )?;
-    suite.run_corpus_matrix::<walk::VisitReplay<false>>(&subject_dir)?;
-    suite.run_corpus_matrix::<walk::NumberedReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<walk::VisitReplay<true>>(&subject_dir)?;
-    suite.run_corpus_matrix::<project::ProjectReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<project::FileRowsReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<project::DeliveryReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<project::AppendReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<project::CandidateReplay<true>>(&subject_dir)?;
-    suite.run_corpus_matrix::<project::CandidateReplay<false>>(&subject_dir)?;
-    suite.run_corpus_matrix::<project::EntriesReplay>(&subject_dir)?;
-    suite.finish()
+    suite.run_corpus_matrix_with::<walk::VisitReplay<false>, _>(subject_dir, |kit| {
+        symbols(kit.at_point("language.token_words"))
+    })?;
+    suite.run_corpus_matrix_with::<walk::NumberedReplay, _>(subject_dir, |kit| {
+        symbols(kit.at_point("language.walk"))
+    })?;
+    suite.run_corpus_matrix_with::<walk::VisitReplay<true>, _>(subject_dir, |kit| {
+        symbols(kit.at_point("language.numbered_visit"))
+    })?;
+    Ok(())
 }
 
 /// Time `AuthorService` element building, symbol interning, shapes, keys, targets, and decoded floats.

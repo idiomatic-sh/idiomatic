@@ -4,12 +4,12 @@ use crate::{
     test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{Intern as _, Lookup as _};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 #[test]
 fn prefixes_preserve_overlapping_separators_and_binary_spellings() -> Result<(), OperatorFault> {
+    let fixture_words = ryo_symbols::factory::new(Off);
     let shape = Shape::from(vec![
         ShapeColumn {
             name: "text".to_owned().into(),
@@ -20,9 +20,9 @@ fn prefixes_preserve_overlapping_separators_and_binary_spellings() -> Result<(),
             kind: CellKind::Number,
         },
     ]);
-    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
+    let mut words = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let encoded = [b"aaa".as_slice(), b"\xffaa\x80".as_slice(), b"".as_slice()]
-        .map(|text| u64::from(u32::from(words.intern(text.into()))));
+        .map(|text| u64::from(u32::from(fixture_words.intern(&mut words, text.into()))));
     let rows = TestTable::from_rows(
         &shape,
         &[
@@ -42,6 +42,7 @@ fn prefixes_preserve_overlapping_separators_and_binary_spellings() -> Result<(),
         })
     };
     let mut job = test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
         &[(&args("aa"), &[PlanInput::Supplied(0.into())])],
         std::slice::from_ref(&shape),
         vec![rows.clone()],
@@ -59,7 +60,10 @@ fn prefixes_preserve_overlapping_separators_and_binary_spellings() -> Result<(),
                 return Err(OperatorFault::ShapeMismatch);
             };
             let id = u32::try_from(*prefix).map_err(|_overflow| OperatorFault::Unbound)?;
-            let spelling = <&[u8]>::from(job.context.symbols().text(id.into())).to_vec();
+            let spelling = <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
+                &job.context.symbols()[id.into()],
+            ))
+            .to_vec();
             Ok((*text, *payload, spelling))
         })
         .collect::<Result<Vec<_>, OperatorFault>>()?;
@@ -79,6 +83,7 @@ fn prefixes_preserve_overlapping_separators_and_binary_spellings() -> Result<(),
         expected.map(|(source, payload, bytes)| (encoded[source], payload, bytes.to_vec()))
     );
     let mut bad = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &args(""),
         [PlanInput::Supplied(0.into())],
         &[shape],

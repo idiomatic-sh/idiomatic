@@ -160,7 +160,7 @@ impl<
     fn function_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<FunctionRow>,
     ) {
         let start_point = self

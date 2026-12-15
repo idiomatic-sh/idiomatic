@@ -36,7 +36,7 @@ use crate::compare::types::Function;
 use crate::compare::types::{LiteralText, PredicateOutcome};
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
-use ryo_symbols::TextBytes;
+use ryo_symbols::lookup::types::TextBytes;
 
 /// The standard scalar selection preserves every authored function.
 #[derive(Clone, Debug)]
@@ -225,7 +225,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> ScalarFunctions<I, Fns> {
         }
         Ok(ScalarCell(
             CellKind::Symbol,
-            u64::from(u32::from(res.symbols().intern(scratch.0.as_slice().into()))).into(),
+            u64::from(u32::from(res.intern_word(scratch.0.as_slice().into()))).into(),
         ))
     }
     /// Evaluate one file-constant expression using `file` for every column and pure literal binding.
@@ -514,7 +514,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
             return Ok(ScalarCell::from(matched(left, &test, res)));
         };
         if slot.state == DynamicPatternState::Missing {
-            let compiled = self.bind(function, res.symbols().text(slot.key.symbol))?;
+            let compiled = self.bind(function, TextBytes::from(&res.symbols()[slot.key.symbol]))?;
             store_dynamic_pattern(answers, slot.key, slot.scope, compiled);
         }
         Ok(
@@ -751,11 +751,12 @@ pub(crate) fn clear_local(bank: &mut super::types::AnswerBank) {
 /// Ensure `bank`'s cached base verdicts belong to `dictionary`'s immutable frozen base.
 fn sync_base(
     bank: &mut super::types::AnswerBank,
-    dictionary: &ryo_symbols::Dictionary<impl Instruments>,
+    dictionary: &ryo_symbols::intern::types::Dictionary,
 ) {
-    let current = ryo_symbols::intern::service::base(dictionary);
+    let current = dictionary.as_ref();
     if bank.base.as_ref().is_some_and(|prev| {
-        ryo_symbols::lookup::service::same(prev, current) == ryo_symbols::BodyMatch::Shared
+        ryo_symbols::lookup::types::BodyMatch::from((prev, current))
+            == ryo_symbols::lookup::types::BodyMatch::Shared
     }) {
         return;
     }
@@ -769,7 +770,10 @@ fn sync_base(
     bank.dynamic_local.clear();
     bank.dirty_dynamic_base.clear();
     bank.base_count = super::types::BaseSymbolCount(
-        u32::try_from(u64::from(current.count())).unwrap_or(u32::MAX),
+        u32::try_from(u64::from(ryo_symbols::lookup::types::TextCount::from(
+            current,
+        )))
+        .unwrap_or(u32::MAX),
     );
     bank.base = Some(current.clone());
 }
@@ -813,7 +817,7 @@ use super::constants::{FALSE, TRUE};
 use super::schema::{ScalarCell, WordSpelling};
 use super::types::{AnswerScope, Comparator, Scalar};
 use crate::steps::types::SourceOrdinal;
-use ryo_symbols::{Intern as _, Lookup as _};
+
 use ryo_table::{CellKind, CellWord, ColumnNumber, ColumnRead, RowNumber};
 use std::borrow::Cow;
 
@@ -1024,14 +1028,14 @@ pub(crate) fn test_scalar(
             let lookup = if raw_id < base_count {
                 let offset = SymbolOffset(usize::try_from(raw_id).unwrap_or(usize::MAX));
                 lookup_slab(&mut pages.base, offset, || {
-                    holds(test, res.symbols().text(id))
+                    holds(test, TextBytes::from(&res.symbols()[id]))
                 })
             } else {
                 let was_clean = pages.local.slots.is_empty() && pages.last_file.is_none();
                 let offset =
                     SymbolOffset(usize::try_from(raw_id - base_count).unwrap_or(usize::MAX));
                 let result = lookup_slab(&mut pages.local, offset, || {
-                    holds(test, res.symbols().text(id))
+                    holds(test, TextBytes::from(&res.symbols()[id]))
                 });
                 if was_clean {
                     bank.dirty_local.push(slot);
@@ -1291,7 +1295,7 @@ pub(crate) fn verdict(value: ScalarCell) -> PredicateOutcome {
 }
 
 /// Only an addressable symbol has a dictionary spelling.
-pub(crate) fn spelling_id(value: ScalarCell) -> Option<ryo_symbols::TextId> {
+pub(crate) fn spelling_id(value: ScalarCell) -> Option<ryo_symbols::lookup::types::TextId> {
     let Ok(id) = u32::try_from(u64::from(value.1)) else {
         return None;
     };
@@ -1314,7 +1318,7 @@ pub(crate) fn matched(
 pub(crate) fn spelling(value: ScalarCell, words: &mut impl ScalarWords) -> WordSpelling<'_> {
     WordSpelling(match value.0 {
         CellKind::Symbol => spelling_id(value).map_or(Cow::Borrowed(&[][..]), |id| {
-            Cow::Borrowed(words.symbols().text(id).into())
+            Cow::Borrowed(TextBytes::from(&words.symbols()[id]).into())
         }),
         CellKind::Number => Cow::Owned(u64::from(value.1).cast_signed().to_string().into_bytes()),
         CellKind::File => Cow::Borrowed(words.path(value.1).into()),
@@ -1345,8 +1349,8 @@ pub(crate) fn compare(
                 return Some(std::cmp::Ordering::Equal);
             }
             let dictionary = res.symbols();
-            let left_text: &[u8] = dictionary.text(spelling_id(left)?).into();
-            let right_text: &[u8] = dictionary.text(spelling_id(right)?).into();
+            let left_text: &[u8] = TextBytes::from(&dictionary[spelling_id(left)?]).into();
+            let right_text: &[u8] = TextBytes::from(&dictionary[spelling_id(right)?]).into();
             left_text.cmp(right_text)
         }
         (CellKind::Symbol, CellKind::File | CellKind::Number | CellKind::Flag)

@@ -3,13 +3,15 @@
 use super::interface::{FileViewServicePort, RelationScopeServicePort};
 use super::types::{FileParts, RustFile, VisitScope};
 use ryo_language::{
-    ByteSlice, Dictionary, ElementReads, Elements, Instruments, Intern as _, NO_SYMBOL, Position,
-    Symbol, SymbolTable, SymbolText, Symbols, TextBytes, Tree,
+    ByteSlice, Dictionary, ElementReads, Elements, Instruments, NO_SYMBOL, Position, Symbol,
+    SymbolTable, SymbolText, Symbols, TextBytes, Tree,
 };
 
 /// Walked-file access shared by all readers on a worker.
 #[derive(Clone, Debug)]
-pub(super) struct FileViewService<I, E, S> {
+pub(super) struct FileViewService<I, E, S, D> {
+    /// Resolve worker-local spellings.
+    dictionaries: D,
     /// The provider's recorder.
     instruments: I,
     /// Traversal of original and expanded elements.
@@ -18,10 +20,11 @@ pub(super) struct FileViewService<I, E, S> {
     symbols: S,
 }
 
-impl<I: Instruments, E, S> FileViewService<I, E, S> {
+impl<D: ryo_language::Dictionaries, I: Instruments, E, S> FileViewService<I, E, S, D> {
     /// Bind the worker's recorder and traversal policy.
-    pub(super) const fn new(instruments: I, elements: E, symbols: S) -> Self {
+    pub(super) const fn new(instruments: I, dictionaries: D, elements: E, symbols: S) -> Self {
         Self {
+            dictionaries,
             instruments,
             elements,
             symbols,
@@ -29,8 +32,8 @@ impl<I: Instruments, E, S> FileViewService<I, E, S> {
     }
 }
 
-impl<I: Instruments, E: ElementReads, S: SymbolTable> FileViewServicePort
-    for FileViewService<I, E, S>
+impl<D: ryo_language::Dictionaries, I: Instruments, E: ElementReads, S: SymbolTable>
+    FileViewServicePort for FileViewService<I, E, S, D>
 {
     fn split<'a>(&self, file: &'a mut RustFile<'_>) -> FileParts<'a> {
         FileParts {
@@ -77,11 +80,13 @@ impl<I: Instruments, E: ElementReads, S: SymbolTable> FileViewServicePort
         value: Symbol,
         symbols: &Symbols,
         source: ByteSlice<'_>,
-        words: &mut Dictionary<impl Instruments>,
+        words: &mut Dictionary,
     ) -> Symbol {
         match self.text_of(symbols, source, value) {
             SymbolText::Text(text) => {
-                let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
+                let id = self
+                    .dictionaries
+                    .intern(words, TextBytes::from(<&str>::from(text).as_bytes()));
                 Symbol::from(u32::from(id))
             }
             SymbolText::NoBytes | SymbolText::NotUtf8 => NO_SYMBOL,

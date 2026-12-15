@@ -198,7 +198,9 @@ pub(crate) struct SectionedFile<'a, I> {
 
 /// Collaborators retained by a view worker between files.
 #[derive(Clone, Debug)]
-pub(super) struct ViewPorts<C, T> {
+pub(super) struct ViewPorts<C, T, D> {
+    /// Worker dictionary operations.
+    pub(super) dictionaries: D,
     /// The worker's encoding for node and owner columns.
     pub(super) node_id: C,
     /// Worker-bound targets operations.

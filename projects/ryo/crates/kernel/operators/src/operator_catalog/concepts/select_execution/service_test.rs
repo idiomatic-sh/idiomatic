@@ -16,8 +16,8 @@ use crate::steps::types::PlanNodeId;
 use crate::test_tables::TestTable;
 use crate::test_worker;
 use instrumentation::Off;
-use ryo_symbols::FrozenDictionary;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::{CellKind, RowHit, Shape, ShapeColumn};
 
 #[test]
@@ -68,16 +68,18 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
     let shape = projected(&args, &[&left_shape, &right_shape]).expect("projected shape");
     assert_eq!(ryo_table::table::service::columns(&shape).len(), 3);
 
-    let mut symbols = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kernels = KernelsService::new(
         &crate::OperatorCatalogService::new(crate::OperatorItems::all(), Off),
         CompareService::new(crate::FunctionItems::all(), Off),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let call = OperatorCall::Select(args.clone());
     let left = TestTable::from_rows(&left_shape, &[&[1], &[2]]);
     let right = TestTable::from_rows(&right_shape, &[&[2, 9]]);
     let work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &call,
         [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
         &[left_shape.clone(), right_shape.clone()],
@@ -124,7 +126,7 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
     use super::service::{PairDirection, pair_direction};
     use crate::compare::types::{Membership, Scalar};
     let kit = instrumentation::recording::Recorder::default();
-    let kernels = test_worker::kernels(kit.clone());
+    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
 
     let file_eq = Scalar::Compare(
         Comparator::Equal,

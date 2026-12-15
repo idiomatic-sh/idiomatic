@@ -5,13 +5,12 @@ use crate::store_table::open_worker;
 use crate::subject::walk::interface::WalkProviderServicePort;
 use crate::subject::{
     ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnRead as _, FactSource,
-    FieldRequest, FileId, FileRows, LanguageNaming, Lookup as _, NamedRequest, NoteRequest,
-    NumberedConsumer, NumberedFile, NumberedWalk, Position, RowNumber, SourcePath, Symbols, TextId,
-    TreeRead as _, TypedReader as _, VisitRequest, WalkRequest, WordRequest,
+    FieldRequest, FileId, FileRows, LanguageNaming, NamedRequest, NoteRequest, NumberedConsumer,
+    NumberedFile, NumberedWalk, Position, RowNumber, SourcePath, Symbols, TextId, TreeRead as _,
+    TypedReader as _, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::walk_fixture::{FixtureWalk, fixture_tag, named_shape};
 use instrumentation::Off;
-use ryo_language::DictionaryFactory;
 use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_table::{StoredRead as _, TableColumns as _, Tables};
 use sha2::{Digest as _, Sha256};
@@ -167,7 +166,7 @@ where
             let pos = u32::try_from(u64::from(nodes.at(row)) & 0xffff_ffff).expect("pos fits u32");
             let span = file.tree.span_of(Position::from(pos));
             let sym = u32::try_from(u64::from(labels.at(row))).expect("sym fits u32");
-            let bytes = <&[u8]>::from(file.named_words.text(TextId::from(sym)));
+            let bytes = &file.named_words[TextId::from(sym)];
             let label = std::str::from_utf8(bytes).expect("utf8 label");
             self.rows.push(format!(
                 "{}..{}\t{label}",
@@ -184,8 +183,8 @@ where
 fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
     let kit = PointLog::default();
     let walk = NumberedWalk::try_from((
-        FixtureWalk::factory(kit.clone()),
-        DictionaryFactory::new(kit.clone()),
+        FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
+        ryo_symbols::factory::new(kit.clone()),
         || ryo_language::SymbolTableService,
         kit.clone(),
     ))
@@ -365,7 +364,10 @@ fn record_then_verify_named_corpus() {
 
 #[test]
 fn declared_relation_folders() {
-    let walk = FixtureWalk::new(PointLog::default());
+    let walk = FixtureWalk::new(
+        PointLog::default(),
+        ryo_symbols::factory::new(PointLog::default()),
+    );
     assert_eq!(
         resolve_relation_folder("token-link", &walk),
         Ok("token_link".to_owned()),

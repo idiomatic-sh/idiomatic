@@ -120,7 +120,7 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
                     files: ryo_language::factory::new(QuietKit).files(),
                     context: ryo_language::factory::new(QuietKit).context(),
                 },
-                ryo_language::DictionaryFactory::new(QuietKit),
+                ryo_language::testing::dictionaries::factory::new(QuietKit),
                 &mut registrar,
             )?;
             Ok(if name.as_ref() == "json" {

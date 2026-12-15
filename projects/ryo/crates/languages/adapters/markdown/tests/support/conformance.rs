@@ -351,9 +351,9 @@ impl<'a, I: ryo_language::Instruments> FixtureReader<'a, I> {
                             kinds.len(),
                         );
                         assert!(shape.is_ok(), "{shown}: {shape:?}");
-                        let lookup = ryo_language::share(file.fact_words);
+                        let lookup = &*file.fact_words;
                         let decoded =
-                            decode_columns(&self.sink, kinds, &lookup, bytes, shown, unknowns);
+                            decode_columns(&self.sink, kinds, lookup, bytes, shown, unknowns);
                         remap_nodes(decoded, &dfs_map)
                     };
                     actual_rows = Some(rows);

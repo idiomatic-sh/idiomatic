@@ -92,7 +92,7 @@ where
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         numeric: Option<NameText<'_>>,
     ) -> Option<ShapeWord> {
         match self.syntax.kind(tree, at) {
@@ -132,7 +132,7 @@ where
     fn expression_shape_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::ExpressionShapeRow>,
     ) {
         let start = self
@@ -217,7 +217,7 @@ where
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         key: &mut ShapeKeyBuffer<'_>,
     ) -> Option<()> {
         self.push_word(key, ShapeWord::Kind(self.syntax.kind_bits(tree, at)));

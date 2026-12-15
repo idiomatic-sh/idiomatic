@@ -66,9 +66,25 @@ fn refuses() {
 /// Model the same source-only worker capability that an empty operator sees.
 struct InvalidDocument;
 impl crate::Resources for InvalidDocument {
+    fn find_word(
+        &self,
+        _text: ryo_symbols::lookup::types::TextBytes<'_>,
+    ) -> ryo_symbols::lookup::types::TextLookup {
+        panic!("empty input cannot access row words")
+    }
+    fn intern_word(
+        &mut self,
+        _text: ryo_symbols::lookup::types::TextBytes<'_>,
+    ) -> ryo_symbols::lookup::types::TextId {
+        panic!("empty input cannot access row words")
+    }
+    fn words(&self) -> &ryo_symbols::intern::types::Dictionary {
+        panic!("empty input cannot access row words")
+    }
+
     type Instruments = instrumentation::Off;
     type Render<'a> = Self;
-    fn path(&self, _file: ryo_table::CellWord) -> ryo_symbols::TextBytes<'_> {
+    fn path(&self, _file: ryo_table::CellWord) -> ryo_symbols::lookup::types::TextBytes<'_> {
         panic!("empty input cannot read paths")
     }
     fn capture_path(
@@ -77,7 +93,7 @@ impl crate::Resources for InvalidDocument {
     ) -> Result<crate::CapturePath, OperatorFault> {
         panic!("empty input cannot capture paths")
     }
-    fn absent_word(&self) -> ryo_symbols::TextId {
+    fn absent_word(&self) -> ryo_symbols::lookup::types::TextId {
         panic!("empty input cannot query absent words")
     }
     fn renderer(&mut self) -> Self::Render<'_> {
@@ -86,7 +102,7 @@ impl crate::Resources for InvalidDocument {
     fn source(&self) -> crate::OpenFileBytes<'_> {
         [0xff].as_slice().into()
     }
-    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary<Self::Instruments> {
+    fn symbols(&mut self) -> &mut ryo_symbols::intern::types::Dictionary {
         panic!("empty input cannot read row words")
     }
 }
@@ -116,7 +132,10 @@ fn source_not_text_before_rows() {
         tab_width: 4.into(),
     };
     let mut writer = crate::test_tables::TestWriter::new(&shape);
-    let worker = crate::test_worker::kernels(instrumentation::Off);
+    let worker = crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
     let actual = worker.fits_rendered(
         &arguments,
         &source.reader(),

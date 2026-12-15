@@ -34,7 +34,7 @@ where
         method StringLiteralItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut Dictionary<I>,
+            words: &mut Dictionary,
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             self.prose.string_literal_rows(file.syntax, file.text, words, rows);

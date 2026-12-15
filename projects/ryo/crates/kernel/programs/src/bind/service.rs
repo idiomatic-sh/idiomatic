@@ -29,7 +29,7 @@ use ryo_plan::{
     partition::types::RuleCut,
 };
 use ryo_relations::catalog::interface::Catalog;
-use ryo_symbols::{Dictionaries as _, Intern, Lookup};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::Count;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -43,7 +43,7 @@ pub trait BindEnv: Send + Sync {
     /// Relations' catalog for scope, tree reading, and fact form lookup.
     type Catalog: Catalog + Send + Sync;
     /// Opens writable symbol layers with the worker kit.
-    type Dictionaries: ryo_symbols::Dictionaries<Instruments = Self::Instruments>;
+    type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
     /// The measuring adapter.
     type Instruments: Instruments;
 }
@@ -56,7 +56,7 @@ pub struct BindService<E: BindEnv> {
     /// Operators preparation collaborator.
     prepare: E::Prepare,
     /// Classifies file steps before the surviving workers are merged.
-    classifier: BindingClassifier<E::Catalog, E::Instruments>,
+    classifier: BindingClassifier<E::Catalog, E::Instruments, E::Dictionaries>,
     /// Publishes the outcomes of merged preparation.
     publisher: BindingPublisher<E::Instruments>,
     /// Opens independent symbol suffixes for binding.
@@ -80,8 +80,8 @@ impl<E: BindEnv> BindService<E> {
         Self {
             lower,
             prepare,
+            classifier: BindingClassifier::new(catalog, dictionaries.clone(), instruments.clone()),
             dictionaries,
-            classifier: BindingClassifier::new(catalog, instruments.clone()),
             publisher: BindingPublisher::new(instruments.clone()),
             instruments,
             slice_cache: Mutex::new(Vec::new()),
@@ -94,7 +94,7 @@ impl<E: BindEnv> BindService<E> {
         compact: &CompactCatalog,
         merge_rules: &[WorkerRule],
         kind_words: &[ryo_table::CellWord],
-        words: &mut impl Intern,
+        words: &mut ryo_symbols::intern::types::Dictionary,
     ) -> MergedBuild {
         let temp_plan = materialize_plan_for_workers(compact, merge_rules);
         let (owned_logical, step_nodes) =
@@ -131,7 +131,7 @@ impl<E: BindEnv> BindService<E> {
         programs: &Programs,
         compact: &CompactCatalog,
         merge_rules: &[WorkerRule],
-        words: &impl Lookup,
+        words: &ryo_symbols::intern::types::Dictionary,
     ) -> Option<MergedBuild> {
         if merge_rules.is_empty() {
             return None;
@@ -177,9 +177,9 @@ impl<E: BindEnv> BindService<E> {
         };
 
         let mut slice_dict = self.dictionaries.seeded(&programs.as_ref().symbols);
-        let seed_count = slice_dict.count();
+        let seed_count = ryo_symbols::lookup::types::TextCount::from(&slice_dict);
         let built = self.build_merged_program(compact, &slice_workers, &[], &mut slice_dict);
-        if slice_dict.count() != seed_count {
+        if ryo_symbols::lookup::types::TextCount::from(&slice_dict) != seed_count {
             let mut guard = self
                 .slice_cache
                 .lock()
@@ -220,7 +220,7 @@ impl<E: BindEnv> Bind for BindService<E> {
         &self,
         programs: &Programs,
         request: BindRequest<'_>,
-        words: &mut impl Intern,
+        words: &mut ryo_symbols::intern::types::Dictionary,
     ) -> BoundPrograms {
         let bind_start = self.instruments.enter(ProgramsPoint::Bind.into());
         let ClassifiedBindings {

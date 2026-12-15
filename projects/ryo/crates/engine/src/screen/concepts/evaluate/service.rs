@@ -41,7 +41,7 @@ use crate::screen::types::{
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_operators::FrontierPlace;
 use ryo_plan::lower::types::BindingNumber;
-use ryo_symbols::{TextBytes, TextId, TextLookup};
+use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::{Count, Position};
 use ryo_tree::{Presence, TreeRead as _};
 

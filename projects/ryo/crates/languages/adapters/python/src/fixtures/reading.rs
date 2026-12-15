@@ -1,8 +1,8 @@
 // Typed expectations and decoding shared by relation unit tests and provider conformance.
 use ryo_language::{
-    CellKind, CellWord, Cells as _, CellsService, FileTree, Flag, FrozenDictionary, Instruments,
-    Integer, Lookup as _, NO_FILE, NO_SPAN, NO_SYMBOL, Offset, Position, Relation, Symbol,
-    Terms as _, TermsService, TextId, TreeRead as _, UnknownName, Value,
+    CellKind, CellWord, Cells as _, CellsService, Dictionary, FileTree, Flag, Instruments, Integer,
+    NO_FILE, NO_SPAN, NO_SYMBOL, Offset, Position, Relation, Symbol, Terms as _, TermsService,
+    TextId, TreeRead as _, UnknownName, Value,
 };
 use std::collections::BTreeMap;
 
@@ -315,7 +315,7 @@ pub(crate) fn offset_to_point(bytes: &[u8], offset: Offset) -> Point {
 }
 
 /// Decodes a `Symbol` from `lookup` into `Cell::Name` or `Cell::Unknown`.
-fn decode_symbol(symbol: Symbol, lookup: &FrozenDictionary, unknowns: &[UnknownName]) -> Cell {
+fn decode_symbol(symbol: Symbol, lookup: &Dictionary, unknowns: &[UnknownName]) -> Cell {
     if symbol == NO_SYMBOL {
         return Cell::Name(String::new());
     }
@@ -330,7 +330,9 @@ fn decode_symbol(symbol: Symbol, lookup: &FrozenDictionary, unknowns: &[UnknownN
             return Cell::Unknown(<&str>::from(unknown_item.text).to_owned());
         }
     }
-    let raw = <&[u8]>::from(lookup.text(TextId::from(u32::from(symbol))));
+    let raw = <&[u8]>::from(ryo_language::TextBytes::from(
+        &lookup[TextId::from(u32::from(symbol))],
+    ));
     Cell::Name(String::from_utf8_lossy(raw).into_owned())
 }
 
@@ -338,7 +340,7 @@ fn decode_symbol(symbol: Symbol, lookup: &FrozenDictionary, unknowns: &[UnknownN
 fn decode_word(
     kind: CellKind,
     word: CellWord,
-    lookup: &FrozenDictionary,
+    lookup: &Dictionary,
     bytes: &[u8],
     shown: &str,
     unknowns: &[UnknownName],
@@ -375,7 +377,7 @@ fn decode_word(
 pub(crate) fn reading(
     columns: &[Vec<CellWord>],
     kinds: &[CellKind],
-    lookup: &FrozenDictionary,
+    lookup: &Dictionary,
     bytes: &[u8],
     shown: &str,
     unknowns: &[UnknownName],

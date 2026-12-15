@@ -1,6 +1,6 @@
 //! The integer successor comparison.
 /// Read the signed decimal integer spelling used by the original successor test.
-fn integer(text: ryo_symbols::TextBytes<'_>) -> Option<SuccessorInteger> {
+fn integer(text: ryo_symbols::lookup::types::TextBytes<'_>) -> Option<SuccessorInteger> {
     let Ok(value) = std::str::from_utf8(text.into()) else {
         return None;
     };
@@ -46,8 +46,8 @@ impl<Owner: OperationInstruments> FunctionsItem for IntegerSuccessorItem<Owner> 
 }
 
 use crate::compare::types::BoundSuccessor;
-impl From<ryo_symbols::TextBytes<'_>> for BoundSuccessor {
-    fn from(text: ryo_symbols::TextBytes<'_>) -> Self {
+impl From<ryo_symbols::lookup::types::TextBytes<'_>> for BoundSuccessor {
+    fn from(text: ryo_symbols::lookup::types::TextBytes<'_>) -> Self {
         Self(integer(text))
     }
 }

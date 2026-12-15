@@ -47,7 +47,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || {
             let mut decodings = Decodings::default();
-            file_view::factory::new(QuietKit, ryo_language::CellsService).record(
+            file_view::factory::new(
+                QuietKit,
+                ryo_language::testing::dictionaries::factory::new(QuietKit),
+                ryo_language::CellsService,
+            )
+            .record(
                 &mut decodings,
                 Offset::from(4_u32),
                 Offset::from(6_u32),
@@ -108,7 +113,11 @@ fn subject((text, token, end, decodings): Input) -> Value {
         decodings: &decodings,
     };
     let mut model = TomlModel::default();
-    let view = file_view::factory::new(QuietKit, ryo_language::CellsService);
+    let view = file_view::factory::new(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_language::CellsService,
+    );
     let calls = Arc::new(AtomicUsize::new(0));
     let reader = super::factory::new(
         QuietKit,
@@ -155,7 +164,11 @@ where
     use crate::domain::model::types::EntryFact;
     use crate::outbound::syntax::fixtures::contract::{read, request};
     use ryo_language::{Integer, Position};
-    let view = file_view::factory::new(storage.clone(), ryo_language::CellsService);
+    let view = file_view::factory::new(
+        storage.clone(),
+        ryo_language::testing::dictionaries::factory::new(storage.clone()),
+        ryo_language::CellsService,
+    );
     let syntax = crate::factory::build_syntax(storage.clone(), view.clone());
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(storage));
     let mut writer = ryo_language::writer(&mut tree, Count::from(32_usize));
@@ -184,7 +197,11 @@ where
 
 #[test]
 fn succeeds() {
-    let view = file_view::factory::new(QuietKit, ryo_language::CellsService);
+    let view = file_view::factory::new(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_language::CellsService,
+    );
     check(
         &super::factory::new(
             QuietKit,
@@ -197,7 +214,11 @@ fn succeeds() {
     );
     let point =
         ryo_replay::PointProbe::new("ryo_toml::domain::walked_documents::service::FileViews.build");
-    let measured_view = file_view::factory::new(point.worker(), ryo_language::CellsService);
+    let measured_view = file_view::factory::new(
+        point.worker(),
+        ryo_language::testing::dictionaries::factory::new(point.worker()),
+        ryo_language::CellsService,
+    );
     point
         .verify_once(|| {
             check(

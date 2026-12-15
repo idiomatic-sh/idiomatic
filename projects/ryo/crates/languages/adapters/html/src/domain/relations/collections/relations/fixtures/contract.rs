@@ -4,9 +4,9 @@ use crate::fixtures::contract::{Cell, Point};
 use crate::fixtures::reading::SHOWN;
 use crate::inbound::use_cases::walk::fixtures::FillSummary;
 use ryo_language::{
-    CatalogMembership, CellKind, CellWord, Cells as _, CellsService, FactAnswer, FillExtent, Flag,
-    FrozenDictionary, Lookup as _, NO_FILE, NO_SYMBOL, Offset, RelationsItem, Symbol, Terms as _,
-    TermsService, TextId, Value,
+    CatalogMembership, CellKind, CellWord, Cells as _, CellsService, Dictionary, FactAnswer,
+    FillExtent, Flag, NO_FILE, NO_SYMBOL, Offset, RelationsItem, Symbol, Terms as _, TermsService,
+    TextId, Value,
 };
 
 /// The selected item must fully answer the requested columns of its sample.
@@ -64,13 +64,7 @@ impl Source {
     }
 
     /// Decode one cell from the worker's real dictionary and the file's source bytes.
-    fn cell(
-        &self,
-        kind: CellKind,
-        word: CellWord,
-        lookup: &FrozenDictionary,
-        preorder: &[u32],
-    ) -> Cell {
+    fn cell(&self, kind: CellKind, word: CellWord, lookup: &Dictionary, preorder: &[u32]) -> Cell {
         match CellsService.decode(kind, word) {
             Value::Node(id) => {
                 let position = u32::from(CellsService.node_position(id));
@@ -114,7 +108,7 @@ impl Source {
 }
 
 /// Resolve both catalog terms and file-specific dictionary entries.
-fn symbol_cell(symbol: Symbol, lookup: &FrozenDictionary) -> Cell {
+fn symbol_cell(symbol: Symbol, lookup: &Dictionary) -> Cell {
     if symbol == NO_SYMBOL {
         return Cell::Name(String::new());
     }
@@ -124,7 +118,9 @@ fn symbol_cell(symbol: Symbol, lookup: &FrozenDictionary) -> Cell {
     {
         return Cell::Name(<&str>::from(term.text).to_owned());
     }
-    let bytes = <&[u8]>::from(lookup.text(TextId::from(u32::from(symbol))));
+    let bytes = <&[u8]>::from(ryo_language::TextBytes::from(
+        &lookup[TextId::from(u32::from(symbol))],
+    ));
     Cell::Name(
         std::str::from_utf8(bytes)
             .expect("invalid dictionary text")

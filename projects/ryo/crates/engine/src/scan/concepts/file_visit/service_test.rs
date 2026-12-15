@@ -22,7 +22,7 @@ use ryo_operators::{HostedNumber, OperatorFault, PreparedProgram, RuleOrdinal};
 use ryo_plan::lower::types::{BindingNumber, BindingSlice};
 use ryo_programs::{Bind, BindEntry, BindRequest, BoundPrograms, Programs, RuleRefusal};
 use ryo_relations::{CatalogService, TermsService};
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern, Lookup as _, TextBytes};
+use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as Intern}, lookup::{types::{FrozenDictionary, TextBytes}, interface::LookupServicePort as _}};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowNumber, Shape, ShapeColumn,
     StoredRead as _, TableFill, Tables as _, WorkerShare,
@@ -40,7 +40,7 @@ impl HostTables for NoopHost {
     fn fill<W, K>(
         &self,
         _relation: HostedNumber,
-        _words: &mut Dictionary<K>,
+        _words: &mut Dictionary,
         _fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
@@ -231,8 +231,8 @@ fn assert_interned_demand_borrows_without_cloning<S, L, H, I>(
 
 #[test]
 fn prepare_open_common_vs_individual_demand_and_close_point() {
-    let mut seed_dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+    let mut seed_dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     let absent = seed_dict.reserve(TextBytes::from(&b""[..]));
@@ -280,7 +280,7 @@ fn prepare_open_common_vs_individual_demand_and_close_point() {
         LocateService::new(Off),
         CatalogService,
         TermsService,
-        ryo_symbols::DictionaryFactory::new(recorder.clone()),
+        ryo_symbols::factory::new(recorder.clone()),
         ryo_tree::FileTreeFactory::new(recorder.clone()),
         recorder.clone(),
     );
@@ -331,8 +331,8 @@ fn prepare_open_common_vs_individual_demand_and_close_point() {
 )]
 #[test]
 fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
-    let mut dict_a = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+    let mut dict_a = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     let absent_a = dict_a.reserve(TextBytes::from(&b""[..]));
@@ -344,8 +344,8 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
         Vec::new(),
     );
 
-    let mut dict_b = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+    let mut dict_b = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     let absent_b = dict_b.reserve(TextBytes::from(&b""[..]));
@@ -415,7 +415,7 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
         LocateService::new(Off),
         CatalogService,
         TermsService,
-        ryo_symbols::DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         ryo_tree::FileTreeFactory::new(Off),
         Off,
     );
@@ -482,7 +482,7 @@ impl HostTables for CountingHost {
     fn fill<W, K>(
         &self,
         _relation: HostedNumber,
-        words: &mut Dictionary<K>,
+        words: &mut Dictionary,
         fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
@@ -499,8 +499,8 @@ impl HostTables for CountingHost {
 }
 
 fn empty_test_programs() -> Programs {
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     let absent = dict.reserve(TextBytes::from(&b""[..]));
@@ -545,7 +545,7 @@ fn counting_host_visit_service() -> TestVisitService {
         LocateService::new(Off),
         CatalogService,
         TermsService,
-        ryo_symbols::DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         ryo_tree::FileTreeFactory::new(Off),
         Off,
     )
@@ -630,7 +630,7 @@ fn share_with_hosts_materializes_host_tables_once_per_group_across_workers() {
             assert_eq!(usize::from(reader.rows()), 1_usize);
             let cell = reader.cell(RowNumber::from(0_u32), ColumnNumber::from(0_u32));
             let text_id =
-                ryo_symbols::TextId::from(u32::try_from(u64::from(cell)).expect("u32 text id"));
+                ryo_symbols::lookup::types::TextId::from(u32::try_from(u64::from(cell)).expect("u32 text id"));
             let wg = core.groups.get(&key).expect("worker group");
             assert_eq!(
                 wg.dictionary.text(text_id),
@@ -692,7 +692,7 @@ fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
         LocateService::new(Off),
         CatalogService,
         TermsService,
-        ryo_symbols::DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         ryo_tree::FileTreeFactory::new(Off),
         Off,
     );

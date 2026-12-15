@@ -4,13 +4,12 @@ use crate::{
     SortDirection, test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::Intern as _;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 /// Assert original input order as well as every added rank and step.
 fn check_order(
-    dictionary: ryo_symbols::Dictionary<Off>,
+    dictionary: ryo_symbols::intern::types::Dictionary,
     value_kind: CellKind,
     by: impl IntoIterator<Item = (OrderKind, SortDirection)>,
     rows: &[[u64; 3]],
@@ -48,6 +47,7 @@ fn check_order(
         step: "step".to_owned().into(),
     });
     let mut work = test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
         &[(&order, &[PlanInput::Relation(0.into())])],
         &[shape],
         vec![table],
@@ -77,14 +77,16 @@ fn ranks_stably_by_signed_value_and_measures_change_in_position_order() -> Resul
         [1, 1, (-2_i64).cast_unsigned()],
     ];
     check_order(
-        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default()),
+        ryo_symbols::factory::new(Off)
+            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
         CellKind::Number,
         [(OrderKind::Number, SortDirection::Ascending)],
         &rows,
         &[[2, 2], [1, 2], [1, 2], [0, 0], [0, 0]],
     )?;
     check_order(
-        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default()),
+        ryo_symbols::factory::new(Off)
+            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
         CellKind::Number,
         [],
         &rows,
@@ -95,6 +97,8 @@ fn ranks_stably_by_signed_value_and_measures_change_in_position_order() -> Resul
 #[test]
 fn text_natural_and_folded_comparisons_retain_distinct_tie_rules() -> Result<(), OperatorFault> {
     use SortDirection::{Ascending, Descending};
+
+    let fixture_words = ryo_symbols::factory::new(Off);
     for (mode, direction, expected) in [
         (OrderKind::Text, Ascending, [[2, 2], [0, 0], [3, 2], [1, 0]]),
         (
@@ -114,7 +118,7 @@ fn text_natural_and_folded_comparisons_retain_distinct_tie_rules() -> Result<(),
         ),
     ] {
         let mut dictionary =
-            DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
+            fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
         let rows = ["a10", "A2", "a2", "a02"]
             .into_iter()
             .zip(0_u64..)
@@ -122,7 +126,9 @@ fn text_natural_and_folded_comparisons_retain_distinct_tie_rules() -> Result<(),
                 [
                     0,
                     pos,
-                    u64::from(u32::from(dictionary.intern(word.as_bytes().into()))),
+                    u64::from(u32::from(
+                        fixture_words.intern(&mut dictionary, word.as_bytes().into()),
+                    )),
                 ]
             })
             .collect::<Vec<_>>();

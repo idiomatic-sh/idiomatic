@@ -1,5 +1,5 @@
 //! Check a historical operator observation before emitting its ledger receipt.
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use std::fmt::Debug;
 
 /// A value or refusal emitted by the destination operator for the original named input.
@@ -175,16 +175,32 @@ pub(crate) fn check_operator<'a, T>(
     }
     assert_eq!(subject.shape(&shapes).as_ref(), Ok(&output));
     assert_eq!(catalog.shape(call, &shapes), Ok(output));
-    let mut symbols =
-        DictionaryFactory::new(kit.clone()).layer(&ryo_symbols::FrozenDictionary::default());
-    let bound = subject
-        .prepare(&shapes, &mut symbols)
-        .expect("valid operator binding");
-    check_recipe(recipe, bound, &symbols);
+    let mut symbols = ryo_symbols::factory::new(kit.clone())
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let selection = subject.prepare(&shapes).expect("selected operator");
+    let bound = match selection {
+        crate::operator_catalog::types::SelectedRecipe::Ready(step) => step,
+        crate::operator_catalog::types::SelectedRecipe::Rows(_) => {
+            crate::operator_catalog::collections::operators::interface::OperatorRecipe::bind_item(
+                &crate::test_worker::kernels(ryo_symbols::factory::new(kit.clone()), kit.clone()),
+                call,
+                &shapes,
+                &mut symbols,
+            )
+            .expect("valid operator binding")
+        }
+    };
+    check_recipe(recipe, &bound.as_ref().data, &symbols);
     if expected == OperatorName::Rows {
-        let malformed = sample(&calls.invalid).expect("literal rows");
+        assert!(sample(&calls.invalid).is_some());
         assert_eq!(
-            malformed.prepare(&[], &mut symbols).expect_err("short row"),
+            crate::operator_catalog::collections::operators::interface::OperatorRecipe::bind_item(
+                &crate::test_worker::kernels(ryo_symbols::factory::new(kit.clone()), kit.clone()),
+                &calls.invalid,
+                &[],
+                &mut symbols
+            )
+            .expect_err("short row"),
             OperatorFault::LiteralRowWidth
         );
     } else {
@@ -202,7 +218,11 @@ pub(crate) fn check_operator<'a, T>(
 }
 
 /// Inspect prepared values independently of catalog dispatch and execution.
-fn check_recipe(expected: Recipe, bound: BoundOperation, symbols: &impl ryo_symbols::Lookup) {
+fn check_recipe(
+    expected: Recipe,
+    bound: &BoundOperation,
+    symbols: &ryo_symbols::intern::types::Dictionary,
+) {
     match (expected, bound) {
         (Recipe::Read, BoundOperation::Read) => {}
         (Recipe::Columns(indices), BoundOperation::Columns(actual)) => {
@@ -226,7 +246,7 @@ fn check_recipe(expected: Recipe, bound: BoundOperation, symbols: &impl ryo_symb
         (Recipe::Rows, BoundOperation::Rows(rows)) => {
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].len(), 1);
-            assert_eq!(<&[u8]>::from(symbols.text(rows[0][0])), b"key");
+            assert_eq!(&symbols[rows[0][0]], b"key");
         }
         (_, other) => panic!("unexpected prepared recipe {other:?}"),
     }

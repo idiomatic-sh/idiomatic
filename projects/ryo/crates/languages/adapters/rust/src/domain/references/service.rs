@@ -230,7 +230,7 @@ impl<
     fn reference_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
     ) -> impl Iterator<Item = ReferenceRow> {
         let scope = self.instruments.span(ryo_language::PointName::from(concat!(
             module_path!(),
@@ -266,7 +266,7 @@ impl<
     fn static_call_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
     ) -> impl Iterator<Item = StaticCallRow> {
         let scope = self.instruments.span(ryo_language::PointName::from(concat!(
             module_path!(),
@@ -302,7 +302,7 @@ impl<
     fn call_argument_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
     ) -> impl Iterator<Item = CallArgumentRow> {
         let scope = self.instruments.span(ryo_language::PointName::from(concat!(
             module_path!(),
@@ -367,7 +367,7 @@ impl<
     fn decorates_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
     ) -> impl Iterator<Item = DecoratesRow> {
         let scope = self.instruments.span(ryo_language::PointName::from(concat!(
             module_path!(),

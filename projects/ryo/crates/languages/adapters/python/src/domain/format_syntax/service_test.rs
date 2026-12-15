@@ -167,6 +167,7 @@ fn succeeds() {
         )],
     );
     check(&super::factory::new(
+        crate::fixtures::contracts::spelling(),
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,
     ));

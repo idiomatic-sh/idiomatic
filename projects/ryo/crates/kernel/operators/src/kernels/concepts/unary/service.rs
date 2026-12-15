@@ -217,9 +217,7 @@ impl<Owner: OperationInstruments> UnaryKernels for Owner {
     {
         let resources = &mut *ctx.resources;
         match operation {
-            Call::Extend(arguments) => {
-                self.extend(arguments, source.rows(), resources.symbols(), out)
-            }
+            Call::Extend(arguments) => self.extend(arguments, source.rows(), resources, out),
             Call::Order(arguments) => self.order(arguments, source, shape, resources, out),
             Call::SpanBetween(arguments) => self.span_between(
                 arguments,

@@ -34,7 +34,14 @@ fn succeeds() {
         if has_reader {
             calls.push((project(&["node"]), vec![node(0)]));
         }
-        let mut worker = file(&calls, &["a"], [("a", 0), ("a", 0)], Off).unwrap();
+        let mut worker = file(
+            ryo_symbols::factory::new(Off),
+            &calls,
+            &["a"],
+            [("a", 0), ("a", 0)],
+            Off,
+        )
+        .unwrap();
         let mut readers = Vec::new();
         for &action in sequence {
             match action {

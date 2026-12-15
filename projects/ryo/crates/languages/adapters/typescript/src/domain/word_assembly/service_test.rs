@@ -6,7 +6,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::WordBuffer;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{ByteSlice, Intern as _, Lookup as _, NameText, Symbol, TextBytes, TextId};
+use ryo_language::{ByteSlice, NameText, Symbol, TextBytes, TextId};
 
 /// A name prefix or a special input to the word buffer.
 #[derive(Clone, Copy, Debug)]
@@ -60,15 +60,32 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(QuietKit), QuietKit);
+    check(
+        &super::factory::new(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ),
+        QuietKit,
+    );
     let point = ryo_replay::PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::word_assembly::service::WordAssemblyService.selection"
     ));
     point
-        .verify_once(|| check(&super::factory::new(point.worker()), point.storage()))
+        .verify_once(|| {
+            check(
+                &super::factory::new(
+                    point.worker(),
+                    ryo_language::testing::dictionaries::factory::new(point.worker()),
+                ),
+                point.storage(),
+            );
+        })
         .expect("one dotted target recorded by the selected worker");
-    let service = super::factory::new(QuietKit);
+    let service = super::factory::new(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+    );
     run(CASES, Word::Succeeds, |prefix| {
         Ok(subject(&service, prefix))
     });
@@ -91,7 +108,7 @@ fn subject(service: &impl WordAssemblyServicePort, input: Input) -> Value {
                 5_u32.into(),
             );
             let symbol = service.end_name(&mut sink, mark);
-            let got = sink.words.text(TextId::from(u32::from(symbol)));
+            let got = TextBytes::from(&sink.words[TextId::from(u32::from(symbol))]);
             assert_eq!(
                 <&[u8]>::from(got),
                 b"pre:alpha",
@@ -107,15 +124,21 @@ fn subject(service: &impl WordAssemblyServicePort, input: Input) -> Value {
             let mut sink = crate::fixtures::contracts::sink(&mut words, &mut buffer);
             let selected = service.selection(&mut sink, Symbol::from(0_u32), Symbol::from(1_u32));
             assert_eq!(sink.built.0, "keep:");
-            let next = sink.words.intern(TextBytes::from(b"next".as_slice()));
+            let next = ryo_language::Dictionaries::intern(
+                &ryo_language::testing::dictionaries::factory::new(QuietKit),
+                sink.words,
+                TextBytes::from(b"next".as_slice()),
+            );
             assert_eq!(u32::from(next), 4);
             return u32::from(selected);
         }
         Scenario::InvalidName => {
             let mut words = crate::fixtures::contracts::dictionary(QuietKit, &[]);
-            let bad = Symbol::from(u32::from(
-                words.intern(TextBytes::from(b"part\xff".as_slice())),
-            ));
+            let bad = Symbol::from(u32::from(ryo_language::Dictionaries::intern(
+                &ryo_language::testing::dictionaries::factory::new(QuietKit),
+                &mut words,
+                TextBytes::from(b"part\xff".as_slice()),
+            )));
             let mut buf = WordBuffer::default();
             let mut sink = crate::fixtures::contracts::sink(&mut words, &mut buf);
             service.push_text(&mut sink, NameText::from("known"));
@@ -191,7 +214,7 @@ where
         service.selection(&mut joined, Symbol::from(0_u32), Symbol::from(1_u32)),
         Symbol::from(2_u32)
     );
-    let selected = joined.words.text(TextId::from(2_u32));
+    let selected = TextBytes::from(&joined.words[TextId::from(2_u32)]);
     assert_eq!(<&[u8]>::from(selected), b"a.b");
     assert_eq!(joined.built.0, "keep:");
 }
@@ -200,7 +223,7 @@ where
 #[derive(Debug)]
 struct Assembled(&'static str);
 
-impl<I> PartialEq<Assembled> for WordSink<'_, I> {
+impl PartialEq<Assembled> for WordSink<'_> {
     fn eq(&self, other: &Assembled) -> bool {
         self.built.0 == other.0
     }

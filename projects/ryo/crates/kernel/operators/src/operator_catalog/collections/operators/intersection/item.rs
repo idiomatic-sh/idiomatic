@@ -1,5 +1,5 @@
 //! Operations for intersection calls.
-use super::super::interface::OperatorsItem as _;
+
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::types::SetArguments;
 
@@ -16,15 +16,12 @@ fn shape(arguments: &SetArguments, shapes: &[&Shape]) -> Result<Shape, OperatorF
     Ok(by_step(&arguments.written_inputs, shapes, arguments.left)?.clone())
 }
 
-/// Both set operations use the same column mapping.
-fn bind_recipe(
-    arguments: &SetArguments,
-    inputs: &[&Shape],
-    symbols: &mut impl ryo_symbols::Intern,
-) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault> {
-    super::super::difference::factory::new(arguments).prepare(inputs, symbols)
-}
-item!(IntersectionItem, Intersection, SetArguments, bind_recipe);
+item!(
+    IntersectionItem,
+    Intersection,
+    SetArguments,
+    crate::operator_catalog::concepts::columns::service::bind_set_columns
+);
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
     super::super::interface::IntersectionKernel for Owner

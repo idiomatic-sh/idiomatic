@@ -26,7 +26,7 @@ pub(crate) trait NameFactsServicePort: Clone + Send + Sync + 'static {
     fn written(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol;
     /// Unknown symbol for dynamic or anonymous names.
@@ -35,14 +35,14 @@ pub(crate) trait NameFactsServicePort: Clone + Send + Sync + 'static {
     fn identifier(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol;
     /// Decoded string literal or static template literal symbol for `at`.
     fn string(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Option<Symbol>;
     /// Comment body with leading/trailing delimiters stripped.
@@ -65,7 +65,7 @@ pub(crate) trait NameFactsServicePort: Clone + Send + Sync + 'static {
     fn target(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol;
     /// Parameter AST nodes of a callable node `at`.
@@ -78,7 +78,7 @@ pub(crate) trait NameFactsServicePort: Clone + Send + Sync + 'static {
     fn parameter_name(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol;
     /// Binding identifier positions within pattern `at`.
@@ -122,21 +122,21 @@ pub(crate) trait NameFactsServicePort: Clone + Send + Sync + 'static {
     fn parameter_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::ParameterRow>,
     );
     /// Write the annotates rows of one TypeScript file.
     fn annotates_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::AnnotatesRow>,
     );
     /// Write the inherits rows of one TypeScript file.
     fn inherits_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::InheritsRow>,
     );
 }
