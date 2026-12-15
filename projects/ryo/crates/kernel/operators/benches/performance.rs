@@ -18,7 +18,6 @@ mod ordered_current;
 mod ordered_study;
 /// Isolated benchmark and replay suites per concept.
 mod suites;
-use ryo_operators::worker::interface::WorkerServicePort as _;
 use std::io;
 use suites::{compare, kernels, operator_catalog, prepare, run, stops};
 
@@ -81,22 +80,7 @@ fn selection_replays(
     let bind_scan = |kit| fixtures::bind_scan(builder::empty_tree(), kit, builder::prefix);
     let select = ryo_replay::Capture::manifest(&kernels_dir.join("select"));
     suite.run_with::<kernels::SelectReplay, _>(&select, fixtures::bind_worker)?;
-    let with_snapshots = |kit| {
-        (bind_scan(kit), |observer| {
-            ryo_operators::factory::new(observer, {
-                use ryo_table::table::interface::TableServicePort as _;
-                use ryo_tree::trees::interface::TreesServicePort as _;
-                let tables = ryo_table::factory::new(
-                    instrumentation::Off,
-                    ryo_table::row_lookup::types::IndexSpare::default(),
-                );
-                ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
-                    .lookup()
-                    .clone()
-            })
-            .snapshots()
-        })
-    };
+    let with_snapshots = |kit| (bind_scan(kit), |observer| plan_snapshots(observer));
     suite.run_with::<prepare::SelectionPlanReplay<prepare::StopMetadata>, _>(
         &select,
         with_snapshots,
@@ -293,12 +277,7 @@ use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget, SnapshotReplay};
 macro_rules! syntax_case {
     ($suite:ident; SnapshotReplay, $case:ident, $manifest:ident, $op:literal, $point:literal) => {
         syntax_case!($suite; SnapshotReplay, $case, $manifest, $op, $point, |kit: ryo_replay::RecordingKit| {
-            (crate::fixtures::bind_scan(crate::builder::empty_tree(),kit,crate::builder::prefix), |observer| ryo_operators::factory::new(observer,{
-    use ryo_table::table::interface::TableServicePort as _;
-    use ryo_tree::trees::interface::TreesServicePort as _;
-    let tables=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default());
-    ryo_tree::factory::new(instrumentation::Off,tables.row_lookup()).lookup().clone()
-}).snapshots())
+            (crate::fixtures::bind_scan(crate::builder::empty_tree(),kit,crate::builder::prefix), |observer| plan_snapshots(observer))
         });
     };
     ($suite:ident; $replay:ident, $case:ident, $manifest:ident, $op:literal, $point:literal) => {
@@ -473,4 +452,19 @@ fn edge_replays(
         "ryo_operators::prepare::concepts::prefix_joins::service::compile_select_pair"
     );
     Ok(())
+}
+
+/// Use the same worker configuration for the graph and both codec directions.
+fn plan_snapshots(
+    kit: impl instrumentation::Instruments,
+) -> impl ryo_operators::SnapshotServicePort + Clone + Send + Sync {
+    use ryo_operators::worker::interface::WorkerServicePort as _;
+    use ryo_table::table::interface::TableServicePort as _;
+    use ryo_tree::trees::interface::TreesServicePort as _;
+    let tables = ryo_table::factory::new(
+        kit.clone(),
+        ryo_table::row_lookup::types::IndexSpare::default(),
+    );
+    let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
+    ryo_operators::factory::new(kit, trees.lookup().clone()).snapshots()
 }

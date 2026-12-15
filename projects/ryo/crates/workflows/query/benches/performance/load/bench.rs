@@ -2,7 +2,6 @@
 
 use crate::outbound::corpus::memory::InnerOff;
 use ryo_operators::RuleOrdinal;
-use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_plan::lower::types::{RuleId, RuleRole, WrittenText};
 use ryo_programs::{LoadRequest, LoadedRules, load::interface::LoadServicePort};
 use ryo_query::outbound::load::factory::{programs, programs_with_blake3_cache};
@@ -82,18 +81,7 @@ fn load_group(bencher: divan::Bencher<'_, '_>, variant: Variant) {
                 EmptyLoader,
                 ryo_relations::CatalogService,
                 ryo_programs::ProgramSnapshotService::new(
-                    ryo_operators::factory::new(InnerOff, {
-                        use ryo_table::table::interface::TableServicePort as _;
-                        use ryo_tree::trees::interface::TreesServicePort as _;
-                        let tables = ryo_table::factory::new(
-                            instrumentation::Off,
-                            ryo_table::row_lookup::types::IndexSpare::default(),
-                        );
-                        ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
-                            .lookup()
-                            .clone()
-                    })
-                    .snapshots(),
+                    crate::fixtures::plan_snapshots(InnerOff),
                     ryo_symbols::factory::new(InnerOff),
                     InnerOff,
                 ),

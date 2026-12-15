@@ -41,7 +41,6 @@ use crate::prepare::types::{
     StepScope, StepSummary, SubjectScope, TreeForm, TreeInput,
 };
 use crate::steps::types::{RelationInput, StepNumber};
-use crate::worker::interface::WorkerServicePort as _;
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -201,18 +200,7 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
         .expect("prepare succeeds");
     let kit = instrumentation::recording::Recorder::default();
     let initial_words = ryo_symbols::lookup::types::TextCount::from(&dict);
-    let snapshots = crate::factory::new(kit.clone(), {
-        use ryo_table::table::interface::TableServicePort as _;
-        use ryo_tree::trees::interface::TreesServicePort as _;
-        let tables = ryo_table::factory::new(
-            instrumentation::Off,
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        );
-        ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
-            .lookup()
-            .clone()
-    })
-    .snapshots();
+    let snapshots = plan_snapshots(kit.clone());
     let snap = snapshots.snapshot_prepared(&prepared);
     assert_eq!(snap.regexes.len(), 1_usize, "regex deduplicated in pool");
     let restored = snapshots
@@ -511,18 +499,7 @@ fn nan_finite_bound_node() -> BoundNodeSnapshot {
 #[test]
 fn restore_prepared_rejects_corrupted_indices_patterns_and_cycles() {
     let recorder = instrumentation::recording::Recorder::default();
-    let selected = crate::factory::new(recorder.clone(), {
-        use ryo_table::table::interface::TableServicePort as _;
-        use ryo_tree::trees::interface::TreesServicePort as _;
-        let tables = ryo_table::factory::new(
-            instrumentation::Off,
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        );
-        ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
-            .lookup()
-            .clone()
-    })
-    .snapshots();
+    let selected = plan_snapshots(recorder.clone());
     let restore_point = "ryo_operators::prepare::concepts::snapshot::service::restore_prepared";
     let mut bad_regex_pool = empty_snapshot();
     bad_regex_pool.prefix.byte_predicates = vec![BytePredicateSnapshot::Regex(RegexPoolId(9_u32))];
@@ -625,18 +602,7 @@ fn restore_prepared_rejects_cycles_arity_mismatches_and_duplicates() {
     use crate::prepare::types::BoundSource;
     use crate::steps::types::PlanNodeId;
 
-    let selected = crate::factory::new(Off, {
-        use ryo_table::table::interface::TableServicePort as _;
-        use ryo_tree::trees::interface::TreesServicePort as _;
-        let tables = ryo_table::factory::new(
-            instrumentation::Off,
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        );
-        ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
-            .lookup()
-            .clone()
-    })
-    .snapshots();
+    let selected = plan_snapshots(Off);
     let mut self_cycle = empty_snapshot();
     self_cycle.calls = vec![OperatorCall::Base(RelationInput::from(0_u32))];
     self_cycle.shapes = vec![Shape::from(Vec::new())];
@@ -745,4 +711,19 @@ fn check(service: &impl SnapshotServicePort) {
             .map(|program| program.as_ref().emission),
         Err(PreparedRestoreFault::InvalidPatternCompilation)
     );
+}
+
+/// Use the same worker configuration for the graph and both codec directions.
+fn plan_snapshots(
+    kit: impl instrumentation::Instruments,
+) -> impl SnapshotServicePort + Clone + Send + Sync {
+    use crate::worker::interface::WorkerServicePort as _;
+    use ryo_table::table::interface::TableServicePort as _;
+    use ryo_tree::trees::interface::TreesServicePort as _;
+    let tables = ryo_table::factory::new(
+        kit.clone(),
+        ryo_table::row_lookup::types::IndexSpare::default(),
+    );
+    let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
+    crate::factory::new(kit, trees.lookup().clone()).snapshots()
 }

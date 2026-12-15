@@ -1248,8 +1248,7 @@ impl<K: Instruments> RunComposer<K> {
     {
         let dictionaries = &workers.dictionaries;
         let prefix =
-            ryo_operators::factory::new(self.kit.clone(), workers.trees.lookup().clone())
-                .prefix();
+            ryo_operators::factory::new(self.kit.clone(), workers.trees.lookup().clone()).prefix();
         let syntax = SharedSyntax(Arc::new(build_syntax(self.kit.clone())));
         let operator_items = ryo_operators::OperatorItems::all();
         let function_items = ryo_operators::FunctionItems::all();

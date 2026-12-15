@@ -12,7 +12,6 @@ use crate::load::service::{
 use crate::load::types::{LoadRequest, PackSource, RuleSource};
 use crate::{ProgramSnapshotService, ProgramSnapshots as _};
 use instrumentation::Off;
-use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
 };
@@ -152,18 +151,7 @@ fn snapshot_and_restore_round_trips_shared_plan_and_hits_try_reuse_shared_plan()
     let kit = instrumentation::recording::Recorder::default();
     let plan_kit = instrumentation::recording::Recorder::default();
     let selected = ProgramSnapshotService::new(
-        ryo_operators::factory::new(plan_kit.clone(), {
-            use ryo_table::table::interface::TableServicePort as _;
-            use ryo_tree::trees::interface::TreesServicePort as _;
-            let tables = ryo_table::factory::new(
-                instrumentation::Off,
-                ryo_table::row_lookup::types::IndexSpare::default(),
-            );
-            ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
-                .lookup()
-                .clone()
-        })
-        .snapshots(),
+        plan_snapshots(plan_kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
         kit.clone(),
     );
@@ -293,18 +281,7 @@ fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
     let kit = instrumentation::recording::Recorder::default();
     assert_eq!(
         ProgramSnapshotService::new(
-            ryo_operators::factory::new(kit.clone(), {
-                use ryo_table::table::interface::TableServicePort as _;
-                use ryo_tree::trees::interface::TreesServicePort as _;
-                let tables = ryo_table::factory::new(
-                    instrumentation::Off,
-                    ryo_table::row_lookup::types::IndexSpare::default(),
-                );
-                ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
-                    .lookup()
-                    .clone()
-            })
-            .snapshots(),
+            plan_snapshots(kit.clone()),
             ryo_symbols::factory::new(kit.clone()),
             kit.clone()
         )
@@ -344,22 +321,8 @@ fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
         hosted: &[],
         languages: &languages,
     });
-    let codec = ProgramSnapshotService::new(
-        ryo_operators::factory::new(Off, {
-            use ryo_table::table::interface::TableServicePort as _;
-            use ryo_tree::trees::interface::TreesServicePort as _;
-            let tables = ryo_table::factory::new(
-                instrumentation::Off,
-                ryo_table::row_lookup::types::IndexSpare::default(),
-            );
-            ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
-                .lookup()
-                .clone()
-        })
-        .snapshots(),
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+    let codec =
+        ProgramSnapshotService::new(plan_snapshots(Off), ryo_symbols::factory::new(Off), Off);
     let valid = codec
         .snapshot_programs(&ok_load.programs)
         .expect("valid snapshot");
@@ -388,4 +351,19 @@ fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
         codec.restore_programs(bad_loc).unwrap_err(),
         ProgramsRestoreFault::InvalidIndexTable
     );
+}
+
+/// Use the same worker configuration for the graph and both codec directions.
+fn plan_snapshots(
+    kit: impl instrumentation::Instruments,
+) -> impl ryo_operators::SnapshotServicePort + Clone + Send + Sync {
+    use ryo_operators::worker::interface::WorkerServicePort as _;
+    use ryo_table::table::interface::TableServicePort as _;
+    use ryo_tree::trees::interface::TreesServicePort as _;
+    let tables = ryo_table::factory::new(
+        kit.clone(),
+        ryo_table::row_lookup::types::IndexSpare::default(),
+    );
+    let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
+    ryo_operators::factory::new(kit, trees.lookup().clone()).snapshots()
 }

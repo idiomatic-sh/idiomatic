@@ -6,7 +6,6 @@ use crate::fixtures::{
 };
 use instrumentation::Off;
 use ryo_operators::RuleOrdinal;
-use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_plan::lower::types::BindingSlice;
 use ryo_programs::{HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadedRules};
 use ryo_programs::{
@@ -351,36 +350,29 @@ pub(crate) fn snapshots(
     let kit = kit.at_point("ryo_programs::load::concepts::snapshot::service::snapshot_programs");
     (
         ryo_programs::ProgramSnapshotService::new(
-            ryo_operators::factory::new(kit.clone(), {
-                use ryo_table::table::interface::TableServicePort as _;
-                use ryo_tree::trees::interface::TreesServicePort as _;
-                let tables = ryo_table::factory::new(
-                    instrumentation::Off,
-                    ryo_table::row_lookup::types::IndexSpare::default(),
-                );
-                ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
-                    .lookup()
-                    .clone()
-            })
-            .snapshots(),
+            plan_snapshots(kit.clone()),
             ryo_symbols::factory::new(kit.clone()),
             kit,
         ),
         ryo_programs::ProgramSnapshotService::new(
-            ryo_operators::factory::new(Off, {
-                use ryo_table::table::interface::TableServicePort as _;
-                use ryo_tree::trees::interface::TreesServicePort as _;
-                let tables = ryo_table::factory::new(
-                    instrumentation::Off,
-                    ryo_table::row_lookup::types::IndexSpare::default(),
-                );
-                ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
-                    .lookup()
-                    .clone()
-            })
-            .snapshots(),
+            plan_snapshots(Off),
             ryo_symbols::factory::new(Off),
             Off,
         ),
     )
+}
+
+/// Use the same worker configuration for the graph and both codec directions.
+fn plan_snapshots(
+    kit: impl instrumentation::Instruments,
+) -> impl ryo_operators::SnapshotServicePort + Clone + Send + Sync {
+    use ryo_operators::worker::interface::WorkerServicePort as _;
+    use ryo_table::table::interface::TableServicePort as _;
+    use ryo_tree::trees::interface::TreesServicePort as _;
+    let tables = ryo_table::factory::new(
+        kit.clone(),
+        ryo_table::row_lookup::types::IndexSpare::default(),
+    );
+    let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
+    ryo_operators::factory::new(kit, trees.lookup().clone()).snapshots()
 }

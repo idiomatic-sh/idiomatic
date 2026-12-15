@@ -14,7 +14,7 @@ use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 /// let _ = ryo_operators::factory::new(instrumentation::Off);
 /// ```
 #[must_use = "select the worker operation"]
-pub fn new<I, L>(kit: I, lookup: L) -> impl WorkerServicePort
+pub fn new<I, L>(recorder: I, lookup: L) -> impl WorkerServicePort
 where
     I: Instruments,
     L: TreeLookupServicePort,
@@ -35,5 +35,5 @@ where
         let unions = prefix_union::factory::new(kit.clone(), patterns.clone(), tables.clone());
         crate::prefix::factory::new(kit, scan, patterns, tables, unions)
     };
-    crate::worker::factory::new(kit, codec, prefix)
+    crate::worker::factory::new(recorder, codec, prefix)
 }

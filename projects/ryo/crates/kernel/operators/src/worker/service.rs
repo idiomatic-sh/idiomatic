@@ -1,6 +1,7 @@
 //! Consume the recorder and the selected component constructor once.
 use super::interface::WorkerServicePort;
-use crate::{SnapshotServicePort, prefix::interface::PrefixServicePort};
+use crate::prefix::interface::PrefixServicePort;
+use crate::prepare::concepts::snapshot::interface::SnapshotServicePort;
 use instrumentation::Instruments;
 /// Only the selected worker component is built.
 pub(super) struct WorkerService<I, C, P> {
@@ -29,9 +30,15 @@ where
     F: PrefixServicePort,
 {
     fn snapshots(self) -> impl SnapshotServicePort + Clone + Send + Sync {
-        (self.codec)(self.kit)
+        self.kit.clone().measure(
+            concat!(module_path!(), "::", stringify!(snapshots)).into(),
+            || (self.codec)(self.kit),
+        )
     }
     fn prefix(self) -> impl PrefixServicePort {
-        (self.prefix)(self.kit)
+        self.kit.clone().measure(
+            concat!(module_path!(), "::", stringify!(prefix)).into(),
+            || (self.prefix)(self.kit),
+        )
     }
 }

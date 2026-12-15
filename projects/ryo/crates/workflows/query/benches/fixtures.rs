@@ -150,3 +150,18 @@ pub(crate) fn real_loader() -> impl ryo_programs::load::interface::LoadServicePo
         InnerOff,
     )
 }
+
+/// Use the same worker configuration for the graph and both codec directions.
+pub(crate) fn plan_snapshots(
+    kit: impl instrumentation::Instruments,
+) -> impl ryo_operators::SnapshotServicePort + Clone + Send + Sync {
+    use ryo_operators::worker::interface::WorkerServicePort as _;
+    use ryo_table::table::interface::TableServicePort as _;
+    use ryo_tree::trees::interface::TreesServicePort as _;
+    let tables = ryo_table::factory::new(
+        kit.clone(),
+        ryo_table::row_lookup::types::IndexSpare::default(),
+    );
+    let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
+    ryo_operators::factory::new(kit, trees.lookup().clone()).snapshots()
+}
