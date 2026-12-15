@@ -1,8 +1,8 @@
-## 0.3.13
+# idiomatic-rust 0.3.13
 
 Require canonical Rust imports while preserving lexical macro scope and opaque, allocation-preserving path transfer.
 
-# idiomatic-rust 0.3.12
+## 0.3.12
 
 Check the placement of Rust imports, direct type names and module-qualified calls to imported functions.
 

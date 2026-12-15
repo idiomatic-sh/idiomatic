@@ -1,0 +1,67 @@
+description = "The Cargo runner for one kind of domain proof."
+why = "The allocation profiler needs its own process, separate from the ordinary contract tests."
+content = '''
+{% if not (scaffold | default(false)) or concept is defined or captures.concept | default([]) -%}
+//! Public domain {{ target }}.
+{% if scaffold | default(false) and target == "allocations" -%}
+use dhat::Alloc;
+use std::io::{Error as IoError, Result as IoResult, Write};
+use std::process::Command;
+
+#[global_allocator]
+static ALLOCATOR: Alloc = Alloc;
+
+/// Give the process-wide profiler a single workload.
+fn isolated(qualified: &str) -> IoResult<bool> {
+    let (_, name) = qualified
+        .split_once("::")
+        .ok_or_else(|| IoError::other("missing libtest module name"))?;
+    let exact = ["--exact", name, "--test-threads=1", "--nocapture"];
+    if std::env::args().skip(1).eq(exact) {
+        return Ok(true);
+    }
+    let output = Command::new(std::env::current_exe()?)
+        .args(exact)
+        .output()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success()
+            && stdout
+                .lines()
+                .any(|line| line.starts_with("test result: ok. 1 passed;")),
+        "{}\n{}",
+        stdout,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    if std::env::args().any(|arg| arg == "--nocapture") {
+        Write::write_all(&mut std::io::stdout().lock(), &output.stdout)?;
+    }
+    Ok(false)
+}
+
+{% endif -%}
+#[path = "suites/{{ target }}.rs"]
+mod suites;
+{% endif -%}
+'''
+
+[params]
+target = { type = "string", description = "The Cargo test target, contracts or allocations." }
+
+[given]
+file = "tests/example.rs"
+params = { target = "contracts" }
+
+[[scenarios]]
+id = "present"
+scenario = "A contract placement accepts product-owned details."
+given.files.'tests/example.rs' = '''
+//! Public contracts.
+#[path = "suites/contracts.rs"]
+mod suites;
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "A required file cannot disappear."
+then.findings = [{ rule = "#count", path = "." }]

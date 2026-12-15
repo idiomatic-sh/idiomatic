@@ -1,0 +1,49 @@
+description = "A production provider cannot depend on the replay probe or fixture-only helpers."
+why = "A direct type import must preserve the provider boundary. The provider receives instruments from the caller. Only test support can select a replay probe."
+query = '''
+let imports = select file,span,target from "static-import" where glob_any(target,"{std::io::Result,std::sync::OnceLock,ryo_replay::PointProbe}");
+let invalid = select file,span from imports where not glob_any(file,"{**/fixtures/**,**/*_test.rs}");
+let io-errors = select file,span from "static-import" where target="std::io::ErrorKind";
+let non-adapters = select file,span from io-errors where not glob_any(file,"**/outbound/*/adapters/*/adapter.rs");
+let denied = union(left=invalid,right=non-adapters);
+emit denied subject file key(span);
+'''
+[diagnostic]
+primary = "span"
+message = "this import is outside the permitted provider layer"
+help = "Use the selected provider contracts in production code."
+
+[[scenarios]]
+id = "fixture"
+scenario = "A test fixture can create a probe."
+given.files.'src/domain/rows/fixtures/contract.rs' = 'use ryo_replay::PointProbe;'
+given.files.'src/domain/rows/service_test.rs' = 'use ryo_replay::PointProbe;'
+
+[[scenarios]]
+id = "production"
+scenario = "Renaming a replay probe does not make it a production dependency."
+given.files.'src/domain/rows/service.rs' = 'use ryo_replay::PointProbe as Recorder;'
+then.findings = [{ path = 'src/domain/rows/service.rs', line = 1 }]
+
+[[scenarios]]
+id = "production-fixture-imports"
+scenario = "Production code cannot import fixture IO results or shared fixture state."
+given.files.'src/domain/rows/service.rs' = '''
+use std::io::Result;
+use std::sync::OnceLock;
+'''
+then.findings = [
+  { path = 'src/domain/rows/service.rs', line = 1 },
+  { path = 'src/domain/rows/service.rs', line = 2 },
+]
+
+[[scenarios]]
+id = "io-adapter"
+scenario = "An adapter may translate host IO errors."
+given.files.'src/outbound/files/adapters/disk/adapter.rs' = 'use std::io::ErrorKind;'
+
+[[scenarios]]
+id = "io-domain"
+scenario = "The domain does not import host IO errors."
+given.files.'src/domain/files/service.rs' = 'use std::io::ErrorKind;'
+then.findings = [{ path = 'src/domain/files/service.rs', line = 1 }]

@@ -1,0 +1,596 @@
+description = "Exercise both outcomes through the shared inbound checker."
+why = "The use case owns the expectations. A direct unit call can leave the shared table or its generic checker unused."
+params = { implements = { type = "list<table>", description = "Externally owned inbound traits." } }
+query = '''
+param implements: list<table>;
+let nodes = select id, kind, file from "syntax-tree" where text = "";
+let roots = select id, file from nodes where kind = "source-file";
+let contracts = select file from roots where glob_any(file, "**/fixtures/contract.rs");
+let tests = select file from roots where glob_any(file, "**/use_case_test.rs");
+let edges = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let top = select r.id as id, l.file as file from roots as l join edges as r on l.id = r.parent;
+let guards = select declaration as id, occurrence from "decorates" where glob_any(target, "{ignore,cfg,cfg_attr,should_panic}");
+let enabled = select occurrence from "decorates" where target = "cfg" and matches(arguments, "\A\s*test\s*\z");
+let ignored = antijoin(left=guards, right=enabled, left-on=["occurrence"], right-on=["occurrence"]);
+let active = antijoin(left=top, right=ignored, left-on=["id"], right-on=["id"]);
+let items = select l.file as file, l.id as id, r.name as name, r.kind as kind from active as l join "defines" as r on l.id = r.id;
+
+let constants = select id, file from items where kind = "constant" and name = "CASES";
+let arrays-borrowed = select l.file as file, r.id as id from constants as l join edges as r on l.id = r.parent where r.kind = "ref-expr";
+let tables = select l.file as file, r.id as related from arrays-borrowed as l join edges as r on l.id = r.parent where r.kind = "array-expr";
+let rows = select l.file as file, r.id as id from tables as l join edges as r on l.related = r.parent where r.kind = "record-expr";
+let conditional = select parent as id from edges where kind = "attr";
+let cases = antijoin(left=rows, right=conditional, left-on=["id"], right-on=["id"]);
+let lists = select l.file as file, l.id as row, r.id as id from cases as l join edges as r on l.id = r.parent where r.kind = "record-expr-field-list";
+let fields = select l.file as file, l.row as row, r.id as id from lists as l join edges as r on l.id = r.parent where r.kind = "record-expr-field";
+let names = select l.id as field, r.id as id from fields as l join edges as r on l.id = r.parent where r.kind = "name-ref";
+let parts = select l.field as field, r.child as token from names as l join "syntax-child" as r on l.id = r.parent;
+let keys = select l.field as field, r.text as key from parts as l join "syntax-tree" as r on l.token = r.id;
+let cells = select l.file as file, l.row as row, l.id as id, r.key as key from fields as l join keys as r on l.id = r.field;
+let paths = select occurrence as id, target from "reference";
+let records = select l.file as file, l.row as row, r.id as id, l.key as key from cells as l join edges as r on l.id = r.parent where l.key = "expect" and r.kind = "call-expr";
+let expressions = union(left=cells, right=records);
+let direct-paths = select l.file as file, l.row as row, l.key as key, r.id as id from expressions as l join edges as r on l.id = r.parent where r.kind = "path-expr";
+let contents = select l.file as file, l.row as row, l.key as key, r.id as related from direct-paths as l join edges as r on l.id = r.parent where r.kind = "path";
+let inputs-present = select row from cells where key = "input";
+let choices-present = select l.file as file, l.row as row, l.key as key, r.target as target from contents as l join paths as r on l.related = r.id;
+let choices = select l.file as file, l.row as row, l.key as key, l.target as target from choices-present as l join inputs-present as r on l.row = r.row;
+let accepted = select file, row from choices where key = "word" and target = "Word::Succeeds";
+let refused = select file, row from choices where key = "word" and target = "Word::Refuses";
+let reports = select row from choices where key = "expect" and target = "Expect::Value";
+let errors = select row from choices where key = "expect" and target = "Expect::Error";
+let success = select l.file as file from accepted as l join reports as r on l.row = r.row;
+let refusal = select l.file as file from refused as l join errors as r on l.row = r.row;
+let populated = select l.file as file from success as l join refusal as r on l.file = r.file;
+
+let candidates = select id, file, name from items where kind = "function";
+let returns = select id from nodes where kind = "return-expr";
+let exits = axis(from=candidates, relation="syntax-child", direction=descendant, domain=returns);
+let functions = antijoin(left=candidates, right=exits, left-on=["id"], right-on=["id"]);
+let bodies = select l.id as owner, l.file as file, r.id as id from functions as l join edges as r on l.id = r.parent where r.kind = "block-expr";
+let statements = select l.owner as owner, l.file as file, r.id as id from bodies as l join edges as r on l.id = r.parent where r.kind = "stmt-list";
+let tails = select l.owner as owner, l.file as file, r.id as id, r.kind as kind from statements as l join edges as r on l.id = r.parent;
+let checkers = select id, file from functions where name = "check";
+let parameters = select l.id as owner, r.id as id from checkers as l join edges as r on l.id = r.parent where r.kind = "param-list";
+let inputs = select l.owner as owner, r.id as id from parameters as l join edges as r on l.id = r.parent where r.kind = "param";
+let generic = select id from nodes where kind = "impl-trait-type";
+let declared = rows(from=$implements, columns=["use_case", "crate", "interface"]);
+let owners = capture(from=contracts, path="file", pattern="{*prefix}/{use_case}/fixtures/contract.rs", captures=["prefix", "use_case"]);
+let local = antijoin(left=owners, right=declared, left-on=["use_case"], right-on=["use_case"]);
+let identifiers = select id, text from "syntax-tree" where kind = "ident";
+let param-names = select l.id as input, l.owner as owner, r.id as id from inputs as l join edges as r on l.id = r.parent where r.kind = "ident-pat";
+let param-tokens = axis(from=param-names, relation="syntax-child", direction=descendant, domain=identifiers);
+let param-text = select l.input as id, l.owner as owner, r.text as name from param-tokens as l join identifiers as r on l.related = r.id;
+let subjects-typed = select l.id as id, l.owner as owner from param-text as l join "parameter" as r on l.owner = r.owner and l.name = r.name where r.ordinal = 0;
+let arguments-generic = axis(from=subjects-typed, relation="syntax-child", direction=descendant, domain=generic);
+let bounds = select l.owner as owner, l.related as id, r.file as file from arguments-generic as l join checkers as r on l.owner = r.id;
+let trait-refs = axis(from=bounds, relation="syntax-child", direction=descendant, domain=paths);
+let declared-bounds = select l.owner as owner, l.file as file, r.target as target from trait-refs as l join paths as r on l.related = r.id;
+let local-bounds = select l.owner as owner from declared-bounds as l join local as r on l.file = r.file where l.target = concat(pascal(r.use_case),"UseCase");
+let nonlocal = select l.owner as owner, l.target as target, r.use_case as part from declared-bounds as l join owners as r on l.file = r.file;
+let foreign-bounds = select l.owner as owner from nonlocal as l join declared as r on l.part = r.use_case where l.target = concat(r.crate,"::",r.interface);
+let bounded = union(left=local-bounds, right=foreign-bounds);
+let extra-statements = select owner from tails where kind != "method-call-expr";
+let forwarding-only = antijoin(left=bounded, right=extra-statements, left-on=["owner"], right-on=["owner"]);
+let dispatch = select l.owner as owner, l.id as id, l.file as file from tails as l join forwarding-only as r on l.owner = r.owner where l.kind = "method-call-expr";
+let receivers = select l.owner as owner, l.file as file, l.id as method, r.id as id from dispatch as l join edges as r on l.id = r.parent where r.kind = "path-expr";
+let receiver-paths = select l.owner as owner, l.file as file, l.method as method, r.id as id from receivers as l join edges as r on l.id = r.parent where r.kind = "path";
+let targets = select l.owner as owner, l.file as file, l.method as method, r.target as name from receiver-paths as l join paths as r on l.id = r.id;
+let subjects = select l.owner as owner, l.file as file, l.method as method from targets as l join "parameter" as r on l.owner = r.owner and l.name = r.name where r.ordinal = 0;
+let arguments = select l.owner as owner, l.file as file, r.id as id from subjects as l join edges as r on l.method = r.parent where r.kind = "arg-list";
+let passed = select l.owner as owner, l.file as file, r.id as id from arguments as l join edges as r on l.id = r.parent where r.kind = "path-expr";
+let forwarded = select l.owner as owner, l.file as file, r.id as related from passed as l join edges as r on l.id = r.parent where r.kind = "path";
+let actual = select l.owner as owner, l.file as file, r.target as name from forwarded as l join paths as r on l.related = r.id;
+let invokes = select l.file as file from actual as l join "parameter" as r on l.owner = r.owner and l.name = r.name where r.ordinal = 1;
+let checked = select l.file as file from populated as l join invokes as r on l.file = r.file;
+
+let marks = select declaration as id from "decorates" where target = "test";
+let runners = select l.id as id, l.file as file, l.name as name from functions as l join marks as r on l.id = r.id;
+let imports = select file, target, binding from "static-import";
+let canonical = select l.id as owner, l.file as file, l.name as name from runners as l join imports as r on l.file = r.file where r.target = "crate::cases" and r.binding = "cases";
+let calls = select id from nodes where kind = "call-expr";
+let invokes-run = select l.owner as owner, l.file as file, l.name as name, r.occurrence as id from canonical as l join "static-call" as r on l.owner = r.owner where r.target = "cases::run";
+let sites-run = axis(from=invokes-run, relation="syntax-child", direction=nearest-ancestor, domain=calls);
+let statements-run = select l.owner as owner, r.id as id from tails as l join edges as r on l.id = r.parent where l.kind = "expr-stmt" and r.kind = "call-expr";
+let tail-run = select owner, id from tails where kind = "call-expr";
+let direct = union(left=statements-run, right=tail-run);
+let runs = select l.file as file, l.name as name, l.id as id from sites-run as l join direct as r on l.related = r.id and l.owner = r.owner;
+let tables-run = select l.file as file, l.name as name, l.id as id from runs as l join "call-argument" as r on l.id = r.call where r.passes = "CASES" and r.position = 0;
+let word-args = select l.file as file, l.name as name, l.id as call, r.expression as id from tables-run as l join "call-argument" as r on l.id = r.call where r.position = 1;
+let word-paths = select l.file as file, l.name as name, l.call as call, r.id as related from word-args as l join edges as r on l.id = r.parent where r.kind = "path";
+let words = select l.file as file, l.name as name, l.call as id from word-paths as l join paths as r on l.related = r.id where r.target = concat("Word::",pascal(l.name));
+let driven = select l.file as file, l.name as name from words as l join "call-argument" as r on l.id = r.call where r.passes = "subject" and r.position = 2;
+let succeeds = select file from driven where name = "succeeds";
+let refuses = select file from driven where name = "refuses";
+let both = select l.file as file from succeeds as l join refuses as r on l.file = r.file;
+let imported = select file from "static-import" where target = "super::fixtures::contract::CASES" and binding = "CASES";
+let shared = select l.file as file from both as l join imported as r on l.file = r.file;
+let units = select l.id as id, l.file as file from functions as l join imports as r on l.file = r.file where l.name = "subject" and r.target = "super::fixtures::contract" and r.binding = "contract";
+let checks = select l.file as file, l.id as owner, r.occurrence as id from units as l join "static-call" as r on l.id = r.owner where r.target = "contract::check";
+let sites = axis(from=checks, relation="syntax-child", direction=nearest-ancestor, domain=calls);
+let returned = select l.file as file, l.owner as owner, l.id as id from sites as l join tails as r on l.related = r.id and l.owner = r.owner;
+let requests = select l.file as file, l.owner as owner, r.passes as name from returned as l join "call-argument" as r on l.id = r.call where r.position = 1;
+let forwarded-input = select l.owner as owner from requests as l join "parameter" as r on l.owner = r.owner and l.name = r.name where r.ordinal = 0;
+let factories = select l.id as owner, r.occurrence as id from units as l join "static-call" as r on l.id = r.owner where glob_any(r.target, "{super,crate}::factory::new");
+let created = axis(from=factories, relation="syntax-child", direction=nearest-ancestor, domain=calls);
+let assigned = select l.owner as owner, r.parent as id from created as l join edges as r on l.related = r.id;
+let bindings = select l.owner as owner, r.id as id from assigned as l join edges as r on l.id = r.parent where r.kind = "ident-pat";
+let tokens = axis(from=bindings, relation="syntax-child", direction=descendant, domain=identifiers);
+let built = select l.owner as owner, r.text as name from tokens as l join identifiers as r on l.related = r.id;
+let supplied = select l.owner as owner, l.file as file, r.expression as id from returned as l join "call-argument" as r on l.id = r.call where r.position = 0;
+let borrowed = select l.owner as owner, l.file as file, l.id as id from supplied as l join nodes as r on l.id = r.id where r.kind = "ref-expr";
+let references = select l.owner as owner, l.file as file, r.id as id from borrowed as l join edges as r on l.id = r.parent where r.kind = "path-expr";
+let sources = select l.owner as owner, l.file as file, r.id as related from references as l join edges as r on l.id = r.parent where r.kind = "path";
+let submitted = select l.owner as owner, l.file as file, r.target as name from sources as l join paths as r on l.related = r.id;
+let constructed = select l.file as file, l.owner as owner from submitted as l join built as r on l.owner = r.owner and l.name = r.name;
+let connected = select l.file as file from constructed as l join forwarded-input as r on l.owner = r.owner;
+let exercised = select l.file as file from shared as l join connected as r on l.file = r.file;
+
+let missing = antijoin(left=contracts, right=checked, left-on=["file"], right-on=["file"]);
+let disconnected = antijoin(left=tests, right=exercised, left-on=["file"], right-on=["file"]);
+let found = union(left=missing, right=disconnected);
+emit found subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "The inbound contract must exercise success and refusal through the supplied implementation."
+help = "Give fixtures/contract.rs both case words and return the operation on the supplied subject in check. Run its CASES from active succeeds and refuses tests through subject and contract::check."
+
+[given]
+params = { implements = [] }
+include = ["**/*.rs"]
+files.'src/inbound/use_cases/read/fixtures/contract.rs' = '''
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { name: CaseName("known"), word: Word::Succeeds, input: || ReadRequest(1), expect: Expect::Value(ReadReport(7)) },
+    Case { name: CaseName("unknown"), word: Word::Refuses, input: || ReadRequest(0), expect: Expect::Error(ReadError::Unknown) },
+];
+pub(crate) fn check(subject: &impl ReadUseCase, request: Input) -> Result<Value, Failure> {
+    subject.read(request)
+}
+'''
+files.'src/inbound/use_cases/read/use_case_test.rs' = '''
+use super::fixtures::contract::{self, CASES};
+use crate::cases;
+use crate::cases::Word;
+fn subject(request: Input) -> Result<Value, Failure> {
+    let operation = super::factory::new(store(), Off);
+    contract::check(&operation, request)
+}
+#[test]
+fn succeeds() { cases::run(CASES, Word::Succeeds, subject); }
+#[test]
+fn refuses() { cases::run(CASES, Word::Refuses, subject); }
+'''
+
+[[scenarios]]
+id = "populated"
+scenario = "The shared cases exercise the configured use case through its inbound trait."
+
+[[scenarios]]
+id = "empty"
+scenario = "A checker with no cases gives no evidence."
+given.files.'src/inbound/use_cases/read/fixtures/contract.rs' = '''
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[];
+pub(crate) fn check(subject: &impl ReadUseCase, request: Input) -> Result<Value, Failure> {
+    subject.read(request)
+}
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/fixtures/contract.rs" }]
+
+[[scenarios]]
+id = "external"
+given.params = { implements = [{ use_case = "read", crate = "example_api", interface = "reading::Reader" }] }
+scenario = "Another crate may own the inbound trait."
+given.files.'src/inbound/use_cases/read/fixtures/contract.rs' = '''
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { name: CaseName("known"), word: Word::Succeeds, input: || ReadRequest(1), expect: Expect::Value(ReadReport(7)) },
+    Case { name: CaseName("unknown"), word: Word::Refuses, input: || ReadRequest(0), expect: Expect::Error(ReadError::Unknown) },
+];
+pub(crate) fn check(subject: &impl example_api::reading::Reader, request: Input) -> Result<Value, Failure> {
+    subject.read(request)
+}
+'''
+
+[[scenarios]]
+id = "inert"
+scenario = "A generic declaration alone exercises nothing."
+given.files.'src/inbound/use_cases/read/fixtures/contract.rs' = '''
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { name: CaseName("known"), word: Word::Succeeds, input: || ReadRequest(1), expect: Expect::Value(ReadReport(7)) },
+    Case { name: CaseName("unknown"), word: Word::Refuses, input: || ReadRequest(0), expect: Expect::Error(ReadError::Unknown) },
+];
+pub(crate) fn check(subject: &impl ReadUseCase) {}
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/fixtures/contract.rs" }]
+
+[[scenarios]]
+id = "discarded"
+scenario = "Returning a canned answer discards the operation result."
+given.files.'src/inbound/use_cases/read/fixtures/contract.rs' = '''
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { name: CaseName("known"), word: Word::Succeeds, input: || ReadRequest(1), expect: Expect::Value(ReadReport(7)) },
+    Case { name: CaseName("unknown"), word: Word::Refuses, input: || ReadRequest(0), expect: Expect::Error(ReadError::Unknown) },
+];
+pub(crate) fn check(subject: &impl ReadUseCase, request: Input) -> Result<Value, Failure> {
+    let _ = subject.read(request); Ok(ReadReport(7))
+}
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/fixtures/contract.rs" }]
+
+[[scenarios]]
+id = "wrong-subject"
+scenario = "The checker exercises its supplied implementation."
+given.files.'src/inbound/use_cases/read/fixtures/contract.rs' = '''
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { name: CaseName("known"), word: Word::Succeeds, input: || ReadRequest(1), expect: Expect::Value(ReadReport(7)) },
+    Case { name: CaseName("unknown"), word: Word::Refuses, input: || ReadRequest(0), expect: Expect::Error(ReadError::Unknown) },
+];
+pub(crate) fn check(subject: &impl ReadUseCase, request: Input) -> Result<Value, Failure> {
+    fallback.read(request)
+}
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/fixtures/contract.rs" }]
+
+[[scenarios]]
+id = "wrong-input"
+scenario = "The checker forwards the supplied case input."
+given.files.'src/inbound/use_cases/read/fixtures/contract.rs' = '''
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { name: CaseName("known"), word: Word::Succeeds, input: || ReadRequest(1), expect: Expect::Value(ReadReport(7)) },
+    Case { name: CaseName("unknown"), word: Word::Refuses, input: || ReadRequest(0), expect: Expect::Error(ReadError::Unknown) },
+];
+pub(crate) fn check(subject: &impl ReadUseCase, request: Input) -> Result<Value, Failure> {
+    subject.read(ReadRequest(7))
+}
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/fixtures/contract.rs" }]
+
+[[scenarios]]
+id = "concrete"
+scenario = "The checker accepts any implementation of the trait."
+given.files.'src/inbound/use_cases/read/fixtures/contract.rs' = '''
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { name: CaseName("known"), word: Word::Succeeds, input: || ReadRequest(1), expect: Expect::Value(ReadReport(7)) },
+    Case { name: CaseName("unknown"), word: Word::Refuses, input: || ReadRequest(0), expect: Expect::Error(ReadError::Unknown) },
+];
+pub(crate) fn check(subject: &ReadWorker, request: Input) -> Result<Value, Failure> {
+    subject.read(request)
+}
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/fixtures/contract.rs" }]
+
+[[scenarios]]
+id = "refusal-missing"
+scenario = "A success alone leaves the refusal untested."
+given.files.'src/inbound/use_cases/read/fixtures/contract.rs' = '''
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { name: CaseName("known"), word: Word::Succeeds, input: || ReadRequest(1), expect: Expect::Value(ReadReport(7)) },
+];
+pub(crate) fn check(subject: &impl ReadUseCase, request: Input) -> Result<Value, Failure> {
+    subject.read(request)
+}
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/fixtures/contract.rs" }]
+
+[[scenarios]]
+id = "refusal-with-value"
+scenario = "Refusal must expect an error."
+given.files.'src/inbound/use_cases/read/fixtures/contract.rs' = '''
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { name: CaseName("known"), word: Word::Succeeds, input: || ReadRequest(1), expect: Expect::Value(ReadReport(7)) },
+    Case { name: CaseName("unknown"), word: Word::Refuses, input: || ReadRequest(0), expect: Expect::Value(ReadError::Unknown) },
+];
+pub(crate) fn check(subject: &impl ReadUseCase, request: Input) -> Result<Value, Failure> {
+    subject.read(request)
+}
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/fixtures/contract.rs" }]
+
+[[scenarios]]
+id = "ignored"
+scenario = "An ignored test does not exercise refusal."
+given.files.'src/inbound/use_cases/read/use_case_test.rs' = '''
+use super::fixtures::contract::{self, CASES};
+use crate::cases;
+use crate::cases::Word;
+fn subject(request: Input) -> Result<Value, Failure> {
+    let operation = super::factory::new(store(), Off);
+    contract::check(&operation, request)
+}
+#[test]
+fn succeeds() { cases::run(CASES, Word::Succeeds, subject); }
+#[test]
+#[ignore]
+fn refuses() { cases::run(CASES, Word::Refuses, subject); }
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/use_case_test.rs" }]
+
+[[scenarios]]
+id = "wrong-word"
+scenario = "Two executions of the successful cases omit refusals."
+given.files.'src/inbound/use_cases/read/use_case_test.rs' = '''
+use super::fixtures::contract::{self, CASES};
+use crate::cases;
+use crate::cases::Word;
+fn subject(request: Input) -> Result<Value, Failure> {
+    let operation = super::factory::new(store(), Off);
+    contract::check(&operation, request)
+}
+#[test]
+fn succeeds() { cases::run(CASES, Word::Succeeds, subject); }
+#[test]
+fn refuses() { cases::run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/use_case_test.rs" }]
+
+[[scenarios]]
+id = "unreachable"
+scenario = "A hidden call in a dead branch gives no evidence."
+given.files.'src/inbound/use_cases/read/use_case_test.rs' = '''
+use super::fixtures::contract::{self, CASES};
+use crate::cases;
+use crate::cases::Word;
+fn subject(request: Input) -> Result<Value, Failure> {
+    let operation = super::factory::new(store(), Off);
+    contract::check(&operation, request)
+}
+#[test]
+fn succeeds() { cases::run(CASES, Word::Succeeds, subject); }
+#[test]
+fn refuses() { if false { cases::run(CASES, Word::Refuses, subject); } }
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/use_case_test.rs" }]
+
+[[scenarios]]
+id = "foreign-table"
+scenario = "The test runs its own shared cases."
+given.files.'src/inbound/use_cases/read/use_case_test.rs' = '''
+use super::fixtures::contract;
+use elsewhere::CASES;
+use crate::cases;
+use crate::cases::Word;
+fn subject(request: Input) -> Result<Value, Failure> {
+    let operation = super::factory::new(store(), Off);
+    contract::check(&operation, request)
+}
+#[test]
+fn succeeds() { cases::run(CASES, Word::Succeeds, subject); }
+#[test]
+fn refuses() { cases::run(CASES, Word::Refuses, subject); }
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/use_case_test.rs" }]
+
+[[scenarios]]
+id = "direct"
+scenario = "A direct call leaves the checker unused."
+given.files.'src/inbound/use_cases/read/use_case_test.rs' = '''
+use super::fixtures::contract::{self, CASES};
+use crate::cases;
+use crate::cases::Word;
+fn subject(request: Input) -> Result<Value, Failure> {
+    let operation = super::factory::new(store(), Off);
+    operation.read(request)
+}
+#[test]
+fn succeeds() { cases::run(CASES, Word::Succeeds, subject); }
+#[test]
+fn refuses() { cases::run(CASES, Word::Refuses, subject); }
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/use_case_test.rs" }]
+
+[[scenarios]]
+id = "different-implementation"
+scenario = "The checker must exercise the implementation the factory made."
+given.files.'src/inbound/use_cases/read/use_case_test.rs' = '''
+use super::fixtures::contract::{self, CASES};
+use crate::cases;
+use crate::cases::Word;
+fn subject(request: Input) -> Result<Value, Failure> {
+    let operation = super::factory::new(store(), Off);
+    contract::check(&other, request)
+}
+#[test]
+fn succeeds() { cases::run(CASES, Word::Succeeds, subject); }
+#[test]
+fn refuses() { cases::run(CASES, Word::Refuses, subject); }
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/use_case_test.rs" }]
+
+[[scenarios]]
+id = "disconnected"
+scenario = "A dead adapter leaves the shared proof unused."
+given.files.'src/inbound/use_cases/read/use_case_test.rs' = '''
+use super::fixtures::contract::{self, CASES};
+use crate::cases;
+use crate::cases::Word;
+fn subject(request: Input) -> Result<Value, Failure> {
+    let operation = super::factory::new(store(), Off);
+    contract::check(&operation, request)
+}
+#[test]
+fn succeeds() { cases::run(CASES, Word::Succeeds, unrelated); }
+#[test]
+fn refuses() { cases::run(CASES, Word::Refuses, unrelated); }
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/use_case_test.rs" }]
+
+[[scenarios]]
+id = "early-return"
+scenario = "A return before the apparent operation leaves a dead checker."
+given.files.'src/inbound/use_cases/read/fixtures/contract.rs' = '''
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { name: CaseName("known"), word: Word::Succeeds, input: || ReadRequest(1), expect: Expect::Value(ReadReport(7)) },
+    Case { name: CaseName("unknown"), word: Word::Refuses, input: || ReadRequest(0), expect: Expect::Error(ReadError::Unknown) },
+];
+pub(crate) fn check(subject: &impl ReadUseCase, request: Input) -> Result<Value, Failure> {
+    return Ok(ReadReport(7)); subject.read(request)
+}
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/fixtures/contract.rs" }]
+
+[[scenarios]]
+id = "wrong-bound"
+scenario = "A different trait with a similar operation is not the inbound contract."
+given.files.'src/inbound/use_cases/read/fixtures/contract.rs' = '''
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { name: CaseName("known"), word: Word::Succeeds, input: || ReadRequest(1), expect: Expect::Value(ReadReport(7)) },
+    Case { name: CaseName("unknown"), word: Word::Refuses, input: || ReadRequest(0), expect: Expect::Error(ReadError::Unknown) },
+];
+pub(crate) fn check(subject: &impl SomethingElse, request: Input) -> Result<Value, Failure> {
+    subject.read(request)
+}
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/fixtures/contract.rs" }]
+
+[[scenarios]]
+id = "inactive-row"
+scenario = "A disabled refusal row does not count."
+given.files.'src/inbound/use_cases/read/fixtures/contract.rs' = '''
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { name: CaseName("known"), word: Word::Succeeds, input: || ReadRequest(1), expect: Expect::Value(ReadReport(7)) },
+    #[cfg(any())]
+    Case { name: CaseName("unknown"), word: Word::Refuses, input: || ReadRequest(0), expect: Expect::Error(ReadError::Unknown) },
+];
+pub(crate) fn check(subject: &impl ReadUseCase, request: Input) -> Result<Value, Failure> {
+    subject.read(request)
+}
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/fixtures/contract.rs" }]
+
+[[scenarios]]
+id = "hidden-word"
+scenario = "Only the word actually passed to run selects the case."
+given.files.'src/inbound/use_cases/read/use_case_test.rs' = '''
+use super::fixtures::contract::{self, CASES};
+use crate::cases;
+use crate::cases::Word;
+fn subject(request: Input) -> Result<Value, Failure> {
+    let operation = super::factory::new(store(), Off);
+    contract::check(&operation, request)
+}
+#[test]
+fn succeeds() { cases::run(CASES, Word::Succeeds, subject); }
+#[test]
+fn refuses() { cases::run(CASES, if false { Word::Refuses } else { Word::Succeeds }, subject); }
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/use_case_test.rs" }]
+
+[[scenarios]]
+id = "inactive-implementation"
+scenario = "Mentioning the implementation in a discarded expression does not pass it to check."
+given.files.'src/inbound/use_cases/read/use_case_test.rs' = '''
+use super::fixtures::contract::{self, CASES};
+use crate::cases;
+use crate::cases::Word;
+fn subject(request: Input) -> Result<Value, Failure> {
+    let operation = super::factory::new(store(), Off);
+    contract::check(&{ let _ = operation; other }, request)
+}
+#[test]
+fn succeeds() { cases::run(CASES, Word::Succeeds, subject); }
+#[test]
+fn refuses() { cases::run(CASES, Word::Refuses, subject); }
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/use_case_test.rs" }]
+
+[[scenarios]]
+id = "misplaced-bound"
+scenario = "The implementation parameter must carry the inbound trait bound."
+given.files.'src/inbound/use_cases/read/fixtures/contract.rs' = '''
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { name: CaseName("known"), word: Word::Succeeds, input: || ReadRequest(1), expect: Expect::Value(ReadReport(7)) },
+    Case { name: CaseName("unknown"), word: Word::Refuses, input: || ReadRequest(0), expect: Expect::Error(ReadError::Unknown) },
+];
+pub(crate) fn check(subject: &ReadWorker, request: impl ReadUseCase) -> Result<Value, Failure> {
+    subject.read(request)
+}
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/fixtures/contract.rs" }]
+
+[[scenarios]]
+id = "panic-is-not-success"
+scenario = "An expected panic would invert the test outcome."
+given.files.'src/inbound/use_cases/read/use_case_test.rs' = '''
+use super::fixtures::contract::{self, CASES};
+use crate::cases;
+use crate::cases::Word;
+fn subject(request: Input) -> Result<Value, Failure> {
+    let operation = super::factory::new(store(), Off);
+    contract::check(&operation, request)
+}
+#[test]
+#[should_panic]
+fn succeeds() { cases::run(CASES, Word::Succeeds, subject); }
+#[test]
+fn refuses() { cases::run(CASES, Word::Refuses, subject); }
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/use_case_test.rs" }]
+
+[[scenarios]]
+id = "shadowed-subject"
+scenario = "A local binding cannot replace the implementation passed to the checker."
+given.files.'src/inbound/use_cases/read/fixtures/contract.rs' = '''
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case { name: CaseName("known"), word: Word::Succeeds, input: || ReadRequest(1), expect: Expect::Value(ReadReport(7)) },
+    Case { name: CaseName("unknown"), word: Word::Refuses, input: || ReadRequest(0), expect: Expect::Error(ReadError::Unknown) },
+];
+pub(crate) fn check(subject: &impl ReadUseCase, request: Input) -> Result<Value, Failure> {
+    let subject = other(); subject.read(request)
+}
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/fixtures/contract.rs" }]
+
+[[scenarios]]
+id = "unqualified"
+scenario = "A directly imported runner does not establish the cases module call."
+given.files.'src/inbound/use_cases/read/use_case_test.rs' = '''
+use super::fixtures::contract::{self, CASES};
+use crate::cases::run;
+use crate::cases::Word;
+fn subject(request: Input) -> Result<Value, Failure> {
+    let operation = super::factory::new(store(), Off);
+    contract::check(&operation, request)
+}
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+#[test]
+fn refuses() { run(CASES, Word::Refuses, subject); }
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/use_case_test.rs" }]
+
+[[scenarios]]
+id = "other-module"
+scenario = "A different module named cases does not own the crate runner."
+given.files.'src/inbound/use_cases/read/use_case_test.rs' = '''
+use super::fixtures::contract::{self, CASES};
+use crate::other::cases;
+use crate::cases::Word;
+fn subject(request: Input) -> Result<Value, Failure> {
+    let operation = super::factory::new(store(), Off);
+    contract::check(&operation, request)
+}
+#[test]
+fn succeeds() { cases::run(CASES, Word::Succeeds, subject); }
+#[test]
+fn refuses() { cases::run(CASES, Word::Refuses, subject); }
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/use_case_test.rs" }]
+
+[[scenarios]]
+id = "other-runner"
+scenario = "Calling an unrelated runner while importing cases proves no behavior."
+given.files.'src/inbound/use_cases/read/use_case_test.rs' = '''
+use super::fixtures::contract::{self, CASES};
+use crate::cases;
+use crate::cases::Word;
+fn subject(request: Input) -> Result<Value, Failure> {
+    let operation = super::factory::new(store(), Off);
+    contract::check(&operation, request)
+}
+#[test]
+fn succeeds() { other::run(CASES, Word::Succeeds, subject); }
+#[test]
+fn refuses() { other::run(CASES, Word::Refuses, subject); }
+'''
+then.findings = [{ path = "src/inbound/use_cases/read/use_case_test.rs" }]

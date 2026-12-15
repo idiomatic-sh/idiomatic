@@ -119,9 +119,9 @@ let reference-nodes = select l.id as source, l.related as id from owner-referenc
 let names-by-impl = axis(from=reference-nodes, relation="syntax-child", direction=descendant, domain=idents);
 let reference-words = select l.source as site, r.text as name from names-by-impl as l join idents as r on l.related = r.id;
 let owner-files = select file from owner-impls;
-let renamed-inputs = select f.file as file,i.occurrence as id,i.binding as binding,i.target as target from owner-files as f join "static-import" as i on f.file=i.file where i.binding!="_" and starts_with(i.target,"super::types::");
+let renamed-inputs = select f.file as file,i.occurrence as id,i.binding as binding,i.target as target from owner-files as f join "static-import" as i on f.file=i.file where i.binding!="_" and glob_any(i.target,"{super,self,crate}::*");
 let canonical-inputs = replace(from=renamed-inputs,text="target",pattern="^.*::",replacement="",output="name");
-let declared-aliases = select n.id as id,n.file as file,d.name as binding from top-items as n join "defines" as d on n.id=d.id where n.kind="type-alias";
+let declared-aliases = select n.id as id,n.file as file,d.name as binding from tree-nodes as n join "defines" as d on n.id=d.id where n.kind="type-alias";
 let alias-declarations = select a.id as id,a.file as file,a.binding as binding from declared-aliases as a join owner-files as f on a.file=f.file;
 let alias-paths = axis(from=alias-declarations,relation="syntax-child",direction=descendant,domain=path-types);
 let alias-names = select a.related as id,a.id as declaration,a.file as file,a.binding as binding from alias-paths as a;
@@ -660,6 +660,52 @@ pub fn retain(path: Arc<Path>) -> Saved { Saved::from(Store(path)) }
 type Hidden = Saved;
 type Exposed = Hidden;
 impl std::ops::Deref for Exposed { type Target = Arc<Path>; fn deref(&self) -> &Self::Target { &self.as_ref().0 } }
+'''
+given.files.'src/holder/types.rs' = '''
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub struct Saved(Store);
+pub(super) struct Store(pub Arc<Path>);
+impl From<Store> for Saved { fn from(value: Store) -> Self { Self(value) } }
+impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
+'''
+then.findings = [{ path = "src/holder/service.rs", line = 4 }]
+
+[[scenarios]]
+id = 'imported-absolute-deref'
+scenario = 'A second name for the returned type cannot hide a Deref implementation.'
+given.files.'src/lib.rs' = 'pub mod holder;'
+given.files.'src/holder.rs' = 'pub mod service; mod types;'
+given.files.'src/holder/service.rs' = '''
+use super::types::{Saved, Store};
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub fn retain(path: Arc<Path>) -> Saved { Saved::from(Store(path)) }
+use crate::holder::types::Saved as Exposed;
+impl std::ops::Deref for Exposed { type Target = Arc<Path>; fn deref(&self) -> &Self::Target { &self.as_ref().0 } }
+'''
+given.files.'src/holder/types.rs' = '''
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub struct Saved(Store);
+pub(super) struct Store(pub Arc<Path>);
+impl From<Store> for Saved { fn from(value: Store) -> Self { Self(value) } }
+impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
+'''
+then.findings = [{ path = "src/holder/service.rs", line = 4 }]
+
+[[scenarios]]
+id = 'imported-inline-deref'
+scenario = 'A second name for the returned type cannot hide a Deref implementation.'
+given.files.'src/lib.rs' = 'pub mod holder;'
+given.files.'src/holder.rs' = 'pub mod service; mod types;'
+given.files.'src/holder/service.rs' = '''
+use super::types::{Saved, Store};
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub fn retain(path: Arc<Path>) -> Saved { Saved::from(Store(path)) }
+mod m { pub type Exposed = super::Saved; }
+impl std::ops::Deref for m::Exposed { type Target = Arc<Path>; fn deref(&self) -> &Self::Target { &self.as_ref().0 } }
 '''
 given.files.'src/holder/types.rs' = '''
 use ::std::path::Path;

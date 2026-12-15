@@ -1,0 +1,46 @@
+description = "Build the CLI sources and Cargo targets with the same names."
+why = "The binary contract and the command entry point must link to the targets declared by Cargo."
+params.product = { type = "identifier", description = "Executable name." }
+params.library = { type = "identifier", description = "Library name." }
+specs = [
+  { spec = "idiomatic.arch/rust-crate@0.2.8", include = ["."], description = "Zero-mirror Cargo manifest, README, lib root, and standard test/bench layout." },
+  { spec = "idiomatic.arch/cli@0.15.15", include = ["."], params = { library = { param = "library" }, markdown = "offered", product = { param = "product" }, writes = [], probe = "`query run` of a comment query over one `smoke.rs`", languages = "linked" }, description = "Ryo CLI command tree, outcome, output, and smoke/contract tests." },
+]
+
+[given]
+at = "console"
+params = { product = "track", library = "track_cli" }
+
+[[scenarios]]
+id = "distinct-targets"
+scenario = "An author can publish the package under a name different from the executable and its supporting library."
+given.files."console/Cargo.toml" = '''
+[package]
+name = "route-tools"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobenches = false
+
+[lib]
+name = "track_cli"
+
+[[bin]]
+name = "track"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+'''
+given.files."console/README.md" = "# route-tools"
+given.files."console/src/main.rs" = "fn main() {}"
+then.only = ["idiomatic.arch/rust-crate/cargo-manifest-shape", "idiomatic.arch/rust-crate/cargo-package#count", "idiomatic.arch/cli/cli-main#count"]
+
+[[scenarios]]
+id = "missing-binary-root"
+scenario = "A crate with a CLI needs its binary entry point."
+given.files."console/src/lib.rs" = "pub mod resources;"
+then.only = ["idiomatic.arch/cli/cli-main#count"]
+then.findings = [{ rule = "idiomatic.arch/cli/cli-main#count", path = "console" }]

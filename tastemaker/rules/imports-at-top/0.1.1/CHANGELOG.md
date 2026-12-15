@@ -1,3 +1,3 @@
 ## 0.1.1
 
-Respect the textual scope of a named local macro re-export. Grouped, aliased, private, nested and foreign imports still belong in the header.
+Require each module to start with its own imports. Only an adjacent outward re-export of a local macro can follow its definition. Block imports remain forbidden.
