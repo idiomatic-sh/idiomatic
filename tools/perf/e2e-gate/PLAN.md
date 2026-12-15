@@ -27,6 +27,8 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Column ownership.** The worker loan test now makes its Option operation explicit. A focused comparison went from two false reports to zero. The same rule now rejects qualified fill calls that previously escaped it. All 395 definitions and five file lending tests passed locally, along with formatting and strict engine Clippy. Opus review prompted additional import and argument cases. General method receiver resolution remains open. Await the integrated TM scan and remote checks.
+
 **[Integrated enforcement scan](https://github.com/idiomatic-sh/idiomatic/commit/189388f3ea869cc1d9290243e015aec70c5090ec).** TM found **9,547 active and 30 suppressed** across 20 crates. Relative to #1051 the scan cleared 32 private reader reports, five query fixture placements, three fixture column reports and two store contract tests. No reports were added. Since the 9,627 baseline the two scans cleared 80 reports. The remaining two cell ownership findings are the optional loan case in the [asset ledger](TASTEMAKER.md#asset-bugs).
 
 **Published and local evidence.** [#1054](https://github.com/idiomatic-sh/idiomatic/pull/1054) tightened the service rule after this snapshot. Its 328 native scenarios and all 395 definitions passed. The scoped store result remained 18 to 16. The Rust source at the integration revision matches the combined head. Asymptote passed repository checks, formatting, all-target Clippy and the full workspace nextest suite locally. A new workspace scan including the tighter rule is due with the next batch.
