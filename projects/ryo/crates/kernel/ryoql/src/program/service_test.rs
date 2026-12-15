@@ -1,4 +1,5 @@
 //! Preserve the distinction between written names and linked identities.
+use crate::query_tokens::types::StepIdentity;
 use crate::{Expression, SourceReference, Syntax as _};
 #[test]
 fn source_names_keep_written_spelling_separate_from_definition_identity() {
@@ -12,10 +13,10 @@ fn source_names_keep_written_spelling_separate_from_definition_identity() {
             "let rows = select * from \"function\"; let copy = select * from rows; emit copy subject file key(span);",
         ))
         .expect("the query parses");
-    let first = crate::program::service::identity_of(parsed.steps[0].name.1)
-        .expect("definition has identity");
-    let second = crate::program::service::identity_of(parsed.steps[1].name.1)
-        .expect("definition has identity");
+    let first =
+        Option::<StepIdentity>::from(parsed.steps[0].name.1).expect("definition has identity");
+    let second =
+        Option::<StepIdentity>::from(parsed.steps[1].name.1).expect("definition has identity");
     let snapshot = kit.snapshot().expect("balanced assignment");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points["ryo_ryoql::program::service::assign_root"].calls, 1);
@@ -32,12 +33,9 @@ fn source_names_keep_written_spelling_separate_from_definition_identity() {
         panic!("the second step reads the first step");
     };
     assert_eq!(crate::program::service::spelling(&reference.0), "rows");
+    assert_eq!(Option::<StepIdentity>::from(reference.1), Some(first));
     assert_eq!(
-        crate::program::service::identity_of(reference.1),
-        Some(first)
-    );
-    assert_eq!(
-        crate::program::service::identity_of(parsed.emit.step.1),
+        Option::<StepIdentity>::from(parsed.emit.step.1),
         Some(second)
     );
 }
@@ -89,10 +87,7 @@ fn module_index_uses_o1_digest_equality_and_preserves_ordering() {
         ),
     ]);
     let cloned = original.clone();
-    assert!(Arc::ptr_eq(
-        &original.as_ref().modules,
-        &cloned.as_ref().modules
-    ));
+    assert!(Arc::ptr_eq(&original.index.modules, &cloned.index.modules));
     assert_eq!(original, cloned);
     assert_eq!(original.cmp(&cloned), std::cmp::Ordering::Equal);
     assert_eq!(hash_of(&original), hash_of(&cloned));
@@ -112,8 +107,8 @@ fn module_index_uses_o1_digest_equality_and_preserves_ordering() {
         ),
     ]);
     assert!(!Arc::ptr_eq(
-        &original.as_ref().modules,
-        &rebuilt.as_ref().modules
+        &original.index.modules,
+        &rebuilt.index.modules
     ));
     assert_eq!(original, rebuilt);
     assert_eq!(original.cmp(&rebuilt), std::cmp::Ordering::Equal);

@@ -5,24 +5,11 @@ use super::types::{QueryModuleCatalog, QueryModuleSource, QueryText, QueryView};
 
 /// A nonblank root and its validated, shared module catalog.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RyoQlQuery(QueryDocuments);
-/// Private field storage of `RyoQlQuery`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct QueryDocuments {
+pub struct RyoQlQuery {
     /// The root document.
-    pub root: QueryModuleSource,
+    pub(crate) root: QueryModuleSource,
     /// Immutable imported documents.
-    pub modules: QueryModuleCatalog,
-}
-impl AsRef<QueryDocuments> for RyoQlQuery {
-    fn as_ref(&self) -> &QueryDocuments {
-        &self.0
-    }
-}
-impl From<QueryDocuments> for RyoQlQuery {
-    fn from(value: QueryDocuments) -> Self {
-        Self(value)
-    }
+    pub(crate) modules: QueryModuleCatalog,
 }
 
 impl TryFrom<QueryView<'_>> for RyoQlQuery {

@@ -3,8 +3,8 @@
 use crate::binding::types::Bindings;
 use crate::linking::errors::LinkingError;
 use crate::linking::service::located;
-use crate::program::service::shared_trace;
 use crate::program::types::{FragmentContract, FragmentContractInput, FragmentProgram, LetStep};
+use crate::query_tokens::types::QueryTrace;
 use crate::query_tokens::types::{
     QueryOrigin, QuerySourceId, QuerySpan, QueryTraceSite, StepIdentity, StepName,
 };
@@ -122,9 +122,7 @@ impl<'i, I: Instruments> RootLink<'i, I> {
             let next = StepIdentity::from(
                 root.steps
                     .iter()
-                    .filter_map(|step| {
-                        crate::program::service::identity_of(step.name.1).map(u64::from)
-                    })
+                    .filter_map(|step| Option::<StepIdentity>::from(step.name.1).map(u64::from))
                     .max()
                     .unwrap_or(0)
                     .saturating_add(1),
@@ -147,18 +145,18 @@ pub(crate) fn identities(
     next: &mut StepIdentity,
     call_span: QuerySpan,
 ) -> Result<BTreeMap<StepIdentity, StepIdentity>, LinkingError> {
-    use crate::program::service::identity_of;
-    let result_identity = identity_of(fragment.result.step.1).ok_or_else(|| {
-        located(
-            source,
-            fragment.result.span,
-            trace,
-            crate::linking::errors::LinkFault::UndeclaredReturnedStep,
-        )
-    })?;
+    let result_identity =
+        Option::<StepIdentity>::from(fragment.result.step.1).ok_or_else(|| {
+            located(
+                source,
+                fragment.result.span,
+                trace,
+                crate::linking::errors::LinkFault::UndeclaredReturnedStep,
+            )
+        })?;
     let mut identities = BTreeMap::new();
     for step in &fragment.steps {
-        let identity = identity_of(step.name.1).ok_or_else(|| {
+        let identity = Option::<StepIdentity>::from(step.name.1).ok_or_else(|| {
             located(
                 source,
                 step.span,
@@ -167,7 +165,7 @@ pub(crate) fn identities(
             )
         })?;
         let replacement = if identity == result_identity {
-            identity_of(result_name.1).ok_or_else(|| {
+            Option::<StepIdentity>::from(result_name.1).ok_or_else(|| {
                 located(
                     source,
                     call_span,
@@ -197,7 +195,7 @@ pub(crate) fn contract(
 ) -> Result<FragmentContract, LinkingError> {
     let first = expanded
         .first()
-        .and_then(|step| crate::program::service::identity_of(step.name.1))
+        .and_then(|step| Option::<StepIdentity>::from(step.name.1))
         .ok_or_else(|| {
             located(
                 source,
@@ -206,7 +204,7 @@ pub(crate) fn contract(
                 crate::linking::errors::LinkFault::EmptyFragment,
             )
         })?;
-    let result = crate::program::service::identity_of(result_name.1).ok_or_else(|| {
+    let result = Option::<StepIdentity>::from(result_name.1).ok_or_else(|| {
         located(
             source,
             fragment.result.span,
@@ -250,7 +248,9 @@ pub(crate) fn contract(
         origin: QueryOrigin {
             source_id: source.clone(),
             span: fragment.output_span,
-            trace: shared_trace(Arc::clone(trace)),
+            trace: QueryTrace {
+                sites: Arc::clone(trace),
+            },
         },
     })
 }

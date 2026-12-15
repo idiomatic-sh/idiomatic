@@ -1,5 +1,6 @@
 //! Whole-document refusals and fragment source ranges.
 use super::interface::ProgramGrammar as _;
+use crate::query_tokens::types::StepIdentity;
 use crate::{Syntax as _, SyntaxError, cases::parser};
 use winnow::Parser as _;
 const FRAGMENT_DOCUMENT: &str = "import nested from \"shared/predicate\";\ninput candidates: relation<id: node, file: file, span: span, line: number>;\nparam inline-pattern: string;\nparam range-pattern: string;\noutput relation<id: node, file: file, span: span>;\nlet violations = select id, file, span from candidates;\nreturn violations;";
@@ -347,16 +348,16 @@ fn syntax_path_supports_text_relation_from_self_shadowing_and_import_shadowing()
         panic!("first edge step must be a select");
     };
     assert_eq!(
-        crate::program::service::identity_of(parsed_shadow.steps[0].name.1),
+        Option::<StepIdentity>::from(parsed_shadow.steps[0].name.1),
         match &first_edge.from.reference {
-            SourceReference::Step(step) => crate::program::service::identity_of(step.1),
+            SourceReference::Step(step) => Option::<StepIdentity>::from(step.1),
             SourceReference::Relation(_) => None,
         },
         "first hop must bind to the prior `x`, not the new output `x`"
     );
     assert_eq!(
-        crate::program::service::identity_of(parsed_shadow.emit.step.1),
-        crate::program::service::identity_of(parsed_shadow.steps.last().expect("last step").name.1),
+        Option::<StepIdentity>::from(parsed_shadow.emit.step.1),
+        Option::<StepIdentity>::from(parsed_shadow.steps.last().expect("last step").name.1),
         "emit must bind to the shadowed output `x`"
     );
 

@@ -7,12 +7,12 @@ use crate::linking::service::source_id;
 use crate::linking::service::trace_site;
 use crate::operation_shapes::constants::fragment_scalar_kind_named;
 use crate::operation_shapes::constants::relation_cell_kind_named;
-use crate::program::service::{identity_of, indexed};
 use crate::program::types::FragmentProgram;
 use crate::program::types::ImportDeclaration;
 use crate::program::types::LetStep;
 use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QueryTraceSite;
+use crate::query_tokens::types::StepIdentified;
 use crate::ryo_ql_syntax::types::RyoQlQuery;
 use instrumentation::Instruments;
 use std::collections::BTreeMap;
@@ -155,7 +155,7 @@ pub(crate) fn validate_import_targets(
     for (source, aliases) in imports {
         for import in aliases.0.values() {
             let target = source_id(source, import)?;
-            if !indexed(crate::ryo_ql_syntax::service::modules(bundle)).contains_key(&target) {
+            if !bundle.modules.index.modules.contains_key(&target) {
                 return Err(located(
                     source,
                     import.span,
@@ -311,7 +311,7 @@ pub(crate) fn validate_identities(
     if program.linked == crate::query_tokens::types::Linking::Linked {
         let mut identities = BTreeSet::new();
         for step in &program.steps {
-            let Some(identity) = identity_of(step.name.1) else {
+            let StepIdentified::Assigned(identity) = step.name.1 else {
                 return Err(crate::validation::errors::ValidationError::UnknownStep {
                     name: step.name.0.clone(),
                     span: step.span,

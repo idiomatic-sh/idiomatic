@@ -298,39 +298,29 @@ pub struct QuerySpan {
     pub end: ByteOffset,
 }
 /// Shared import/call sites in source order.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct QueryTrace(TraceSites);
-/// Private field storage of `QueryTrace`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct TraceSites(pub Arc<[QueryTraceSite]>);
-impl AsRef<TraceSites> for QueryTrace {
-    fn as_ref(&self) -> &TraceSites {
-        &self.0
-    }
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct QueryTrace {
+    /// One shared allocation for all origins carrying this trace.
+    pub(crate) sites: Arc<[QueryTraceSite]>,
 }
-impl From<TraceSites> for QueryTrace {
-    fn from(value: TraceSites) -> Self {
-        Self(value)
+impl AsRef<[QueryTraceSite]> for QueryTrace {
+    fn as_ref(&self) -> &[QueryTraceSite] {
+        &self.sites
     }
 }
 
 /// Stable identifier of a query document.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct QuerySourceId(SourceBytes);
-/// Private field storage of `QuerySourceId`.
+pub struct QuerySourceId(pub(crate) Arc<str>);
+
+/// Exact source bytes retained for a module.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct SourceBytes(pub Arc<str>);
-impl AsRef<SourceBytes> for QuerySourceId {
-    fn as_ref(&self) -> &SourceBytes {
-        &self.0
+impl<'a> From<&'a QuerySourceId> for QueryView<'a> {
+    fn from(value: &'a QuerySourceId) -> Self {
+        Self(&value.0)
     }
 }
-impl From<SourceBytes> for QuerySourceId {
-    fn from(value: SourceBytes) -> Self {
-        Self(value)
-    }
-}
-
 /// Owned refusal message.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RefusalMessage(OwnedSpelling);

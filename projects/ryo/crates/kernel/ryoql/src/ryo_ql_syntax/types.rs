@@ -20,33 +20,22 @@ pub use crate::query_tokens::types::{
 use std::{collections::BTreeMap, sync::Arc};
 /// Named source bytes of a checked module.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct QueryModuleSource(SourceDocument);
-/// Private field storage of `QueryModuleSource`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct SourceDocument {
+pub struct QueryModuleSource {
     /// Name used in query diagnostics.
-    pub id: QuerySourceId,
+    pub(crate) id: QuerySourceId,
     /// Complete unmodified UTF-8 source bytes.
-    pub text: crate::query_tokens::types::SourceBytes,
+    pub(crate) text: crate::query_tokens::types::SourceBytes,
 }
-impl AsRef<SourceDocument> for QueryModuleSource {
-    fn as_ref(&self) -> &SourceDocument {
-        &self.0
-    }
-}
-impl From<SourceDocument> for QueryModuleSource {
-    fn from(value: SourceDocument) -> Self {
-        Self(value)
-    }
-}
-
 /// Deterministic 256-bit SHA-256 content digest computed once when a catalog is built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CatalogDigest(pub [u64; 4]);
 
 /// Immutable module set shared across roots.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct QueryModuleCatalog(ModuleIndex);
+pub struct QueryModuleCatalog {
+    /// Ordered module set with precomputed content digest.
+    pub(crate) index: ModuleIndex,
+}
 /// Private field storage of `QueryModuleCatalog`.
 #[derive(Clone, Debug)]
 pub(crate) struct ModuleIndex {
@@ -55,33 +44,9 @@ pub(crate) struct ModuleIndex {
     /// Precomputed deterministic content digest for O(1) hashing and fast-path inequality.
     pub digest: CatalogDigest,
 }
-impl AsRef<ModuleIndex> for QueryModuleCatalog {
-    fn as_ref(&self) -> &ModuleIndex {
-        &self.0
-    }
-}
-impl From<ModuleIndex> for QueryModuleCatalog {
-    fn from(value: ModuleIndex) -> Self {
-        Self(value)
-    }
-}
-
 /// Shared identity used to group rules against exactly the same immutable catalog.
-#[derive(Clone, Debug)]
-pub struct CatalogIdentity(IdentityIndex);
-/// Private field storage of `CatalogIdentity`.
-#[derive(Clone, Debug)]
-pub(crate) struct IdentityIndex(pub QueryModuleCatalog);
-impl AsRef<IdentityIndex> for CatalogIdentity {
-    fn as_ref(&self) -> &IdentityIndex {
-        &self.0
-    }
-}
-impl From<IdentityIndex> for CatalogIdentity {
-    fn from(value: IdentityIndex) -> Self {
-        Self(value)
-    }
-}
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CatalogIdentity(pub(crate) QueryModuleCatalog);
 
 /// Whether a catalog supplies any module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +66,6 @@ pub struct CatalogSource<'a> {
     /// Source identifier.
     pub name: &'a QuerySourceId,
 }
-pub(crate) use super::schema::QueryDocuments;
 pub use super::schema::RyoQlQuery;
 
 /// What a parameter holds.

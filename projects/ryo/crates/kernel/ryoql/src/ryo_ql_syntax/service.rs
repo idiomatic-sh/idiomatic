@@ -43,37 +43,37 @@ impl<E: RyoQlSyntaxEnv> RyoQlSyntaxService<E> {
 /// Borrow the import trace.
 #[must_use = "use the returned source information in the calling operation"]
 pub fn sites(trace: &QueryTrace) -> &[QueryTraceSite] {
-    crate::program::service::trace_sites(trace)
+    trace.as_ref()
 }
 /// Borrow the source id.
 #[must_use = "use the returned source information in the calling operation"]
 pub fn root_id(query: &RyoQlQuery) -> &QuerySourceId {
-    crate::program::service::document_id(crate::program::service::root_document(query))
+    &query.root.id
 }
 /// Borrow the exact document identifier.
 #[must_use = "inspect the borrowed spelling before dropping its owner"]
 pub fn query_source_id_text(id: &QuerySourceId) -> QueryView<'_> {
-    crate::program::service::source_text(id)
+    id.into()
 }
 /// Read the root source.
 #[must_use = "use the returned source information in the calling operation"]
 pub fn root(query: &RyoQlQuery) -> QueryView<'_> {
-    crate::program::service::document_text(crate::program::service::root_document(query))
+    (&query.root).into()
 }
 /// Read the module catalog.
 #[must_use = "use the returned source information in the calling operation"]
 pub fn modules(query: &RyoQlQuery) -> &QueryModuleCatalog {
-    crate::program::service::bundle_modules(query)
+    &query.modules
 }
 /// Identify the shared catalog deterministically by its ordered module contents.
 #[must_use = "use the resolved catalog identity when grouping documents"]
 pub fn identity(catalog: &QueryModuleCatalog) -> CatalogIdentity {
-    crate::program::service::catalog_identity(catalog.clone())
+    CatalogIdentity(catalog.clone())
 }
 /// Determine whether this catalog contains documents.
 #[must_use = "use the returned source information in the calling operation"]
 pub fn content(catalog: &QueryModuleCatalog) -> CatalogContent {
-    if crate::program::service::indexed(catalog).is_empty() {
+    if catalog.index.modules.is_empty() {
         CatalogContent::Empty
     } else {
         CatalogContent::Modules
@@ -81,12 +81,14 @@ pub fn content(catalog: &QueryModuleCatalog) -> CatalogContent {
 }
 /// Visit every module in source-id order.
 pub fn sources(catalog: &QueryModuleCatalog) -> impl Iterator<Item = CatalogSource<'_>> {
-    crate::program::service::indexed(catalog)
+    catalog
+        .index
+        .modules
         .iter()
         .map(|(id, source)| CatalogSource {
             id,
-            name: crate::program::service::document_id(source),
-            text: crate::program::service::document_text(source),
+            name: &source.id,
+            text: source.into(),
         })
 }
 /// Construct a source module without changing any bytes.
@@ -101,7 +103,10 @@ pub fn query_module_source_try_new(
     if <&str>::from(id).trim().is_empty() {
         return Err(QueryBundleError::BlankSourceId);
     }
-    Ok(crate::program::service::document(id.into(), text))
+    Ok(QueryModuleSource {
+        id: id.into(),
+        text: crate::query_tokens::types::SourceBytes(<&str>::from(text).into()),
+    })
 }
 /// Index each module exactly once, rejecting duplicate identities.
 ///
@@ -113,12 +118,14 @@ pub fn query_module_catalog_try_new(
 ) -> Result<QueryModuleCatalog, QueryBundleError> {
     let mut indexed = BTreeMap::new();
     for source in sources {
-        let id = crate::program::service::document_id(&source).clone();
+        let id = source.id.clone();
         if indexed.insert(id.clone(), source).is_some() {
             return Err(QueryBundleError::DuplicateSourceId { id });
         }
     }
-    Ok(crate::program::service::pack_catalog(indexed))
+    Ok(QueryModuleCatalog {
+        index: indexed.into(),
+    })
 }
 /// Bind a nonblank root to a validated catalog.
 ///
@@ -134,14 +141,13 @@ pub fn with_modules(
         return Err(QueryBundleError::BlankRootText);
     }
     let root = query_module_source_try_new(id, text)?;
-    if crate::program::service::indexed(catalog)
-        .contains_key(crate::program::service::document_id(&root))
-    {
-        return Err(QueryBundleError::DuplicateSourceId {
-            id: crate::program::service::document_id(&root).clone(),
-        });
+    if catalog.index.modules.contains_key(&root.id) {
+        return Err(QueryBundleError::DuplicateSourceId { id: root.id });
     }
-    Ok(crate::program::service::bundle(root, catalog.clone()))
+    Ok(RyoQlQuery {
+        root,
+        modules: catalog.clone(),
+    })
 }
 /// Validate a standalone source and assign its canonical root id.
 pub(super) fn standalone(text: QueryView<'_>) -> Result<RyoQlQuery, QueryBundleError> {

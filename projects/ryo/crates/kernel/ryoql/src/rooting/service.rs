@@ -4,29 +4,29 @@ use crate::check::types::ObservationBindingName;
 use crate::linking::errors::LinkingError;
 use crate::linking::service::located;
 use crate::operation_shapes::types::OperationShape;
-use crate::program::service::shared_trace;
 use crate::program::types::FragmentProgram;
 use crate::program::types::WrittenProgram;
 use crate::query_syntax::types::{ArgumentValue, Call, Expression, Select, SourceReference};
 use crate::query_tokens::types::QueryOrigin;
 use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QueryTrace;
+use crate::query_tokens::types::StepIdentified;
 use crate::query_tokens::types::StepIdentity;
 use instrumentation::Instruments;
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 /// Completes source-local identities for syntax ports that return named, unlinked programs.
 pub(crate) fn assign_root_identities(program: &mut WrittenProgram) {
     let mut next = program
         .steps
         .iter()
-        .filter_map(|step| crate::program::service::identity_of(step.name.1).map(u64::from))
+        .filter_map(|step| Option::<StepIdentity>::from(step.name.1).map(u64::from))
         .max()
         .unwrap_or(0)
         .saturating_add(1);
     for step in &mut program.steps {
-        if crate::program::service::identity_of(step.name.1).is_none() {
-            step.name.1 = crate::program::service::identified(Some(StepIdentity::from(next)));
+        if step.name.1 == StepIdentified::Unassigned {
+            step.name.1 = StepIdentified::Assigned(StepIdentity::from(next));
             next = next.saturating_add(1);
         }
     }
@@ -41,42 +41,34 @@ pub(crate) fn assign_root_identities(program: &mut WrittenProgram) {
             });
             for source in sources {
                 if let SourceReference::Step(reference) = &mut source.reference
-                    && crate::program::service::identity_of(reference.1).is_none()
+                    && reference.1 == StepIdentified::Unassigned
                 {
-                    reference.1 = crate::program::service::identified(
-                        preceding
-                            .iter()
-                            .rev()
-                            .find(|candidate| candidate.name.0 == reference.0)
-                            .and_then(|candidate| {
-                                crate::program::service::identity_of(candidate.name.1)
-                            }),
-                    );
+                    reference.1 = preceding
+                        .iter()
+                        .rev()
+                        .find(|candidate| candidate.name.0 == reference.0)
+                        .map_or(StepIdentified::Unassigned, |candidate| candidate.name.1);
                 }
             }
         }
     }
     for output in &mut program.observations {
-        if crate::program::service::identity_of(output.step.1).is_none() {
-            output.step.1 = crate::program::service::identified(
-                program
-                    .steps
-                    .iter()
-                    .rev()
-                    .find(|step| step.name.0 == output.step.0)
-                    .and_then(|step| crate::program::service::identity_of(step.name.1)),
-            );
-        }
-    }
-    if crate::program::service::identity_of(program.emit.step.1).is_none() {
-        program.emit.step.1 = crate::program::service::identified(
-            program
+        if output.step.1 == StepIdentified::Unassigned {
+            output.step.1 = program
                 .steps
                 .iter()
                 .rev()
-                .find(|step| step.name.0 == program.emit.step.0)
-                .and_then(|step| crate::program::service::identity_of(step.name.1)),
-        );
+                .find(|step| step.name.0 == output.step.0)
+                .map_or(StepIdentified::Unassigned, |step| step.name.1);
+        }
+    }
+    if program.emit.step.1 == StepIdentified::Unassigned {
+        program.emit.step.1 = program
+            .steps
+            .iter()
+            .rev()
+            .find(|step| step.name.0 == program.emit.step.0)
+            .map_or(StepIdentified::Unassigned, |step| step.name.1);
     }
 }
 
@@ -99,11 +91,11 @@ impl<'i, I: Instruments> RootAttribution<'i, I> {
                 program.origins.push(QueryOrigin {
                     source_id: root.clone(),
                     span: import.span,
-                    trace: shared_trace(Arc::default()),
+                    trace: QueryTrace::default(),
                 });
             }
             for step in &program.steps {
-                if let Some(identity) = crate::program::service::identity_of(step.name.1) {
+                if let StepIdentified::Assigned(identity) = step.name.1 {
                     let _root_step_origin =
                         program
                             .step_origins
@@ -111,32 +103,32 @@ impl<'i, I: Instruments> RootAttribution<'i, I> {
                             .or_insert_with(|| QueryOrigin {
                                 source_id: root.clone(),
                                 span: step.span,
-                                trace: shared_trace(Arc::default()),
+                                trace: QueryTrace::default(),
                             });
                 }
                 program.origins.push(QueryOrigin {
                     source_id: root.clone(),
                     span: step.span,
-                    trace: shared_trace(Arc::default()),
+                    trace: QueryTrace::default(),
                 });
                 if let Expression::Call(call) = &step.expression {
                     program.origins.push(QueryOrigin {
                         source_id: root.clone(),
                         span: call.span,
-                        trace: shared_trace(Arc::default()),
+                        trace: QueryTrace::default(),
                     });
                 }
             }
             program.origins.push(QueryOrigin {
                 source_id: root.clone(),
                 span: program.emit.span,
-                trace: shared_trace(Arc::default()),
+                trace: QueryTrace::default(),
             });
             for output in &mut program.observations {
                 let origin = QueryOrigin {
                     source_id: root.clone(),
                     span: output.span,
-                    trace: shared_trace(Arc::default()),
+                    trace: QueryTrace::default(),
                 };
                 output.origin = crate::query_tokens::types::Attribution::Located(origin.clone());
                 program.origins.push(origin);
@@ -144,7 +136,7 @@ impl<'i, I: Instruments> RootAttribution<'i, I> {
             program.emit_origin = crate::query_tokens::types::Attribution::Located(QueryOrigin {
                 source_id: root.clone(),
                 span: program.emit.span,
-                trace: shared_trace(Arc::default()),
+                trace: QueryTrace::default(),
             });
         });
     }
@@ -187,7 +179,7 @@ pub(crate) fn rewrite_select_declared_sources(
     };
     for input in std::iter::once(&mut select.from).chain(joined) {
         if let SourceReference::Step(name) = &input.reference
-            && crate::program::service::identity_of(name.1).is_none()
+            && name.1 == StepIdentified::Unassigned
             && names.iter().any(|declared| {
                 crate::program::service::spelling(declared)
                     == crate::program::service::spelling(&name.0)
@@ -232,7 +224,7 @@ pub(crate) fn rewrite_call_declared_arguments(
                 Some(crate::program::service::spelling(name).into())
             }
             ArgumentValue::Step(name)
-                if crate::program::service::identity_of(name.1).is_none()
+                if name.1 == StepIdentified::Unassigned
                     && names.iter().any(|declared| {
                         crate::program::service::spelling(declared)
                             == crate::program::service::spelling(&name.0)

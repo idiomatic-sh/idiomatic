@@ -18,6 +18,7 @@ use crate::query_syntax::types::WrittenOperand;
 use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QuerySpan;
 use crate::query_tokens::types::QueryTraceSite;
+use crate::query_tokens::types::StepIdentified;
 use crate::query_tokens::types::StepIdentity;
 use crate::query_tokens::types::StepName;
 use instrumentation::Instruments;
@@ -127,13 +128,11 @@ impl<'i, I: Instruments> SelectRemap<'i, I> {
                 let SourceReference::Step(reference) = &query_source.reference else {
                     continue;
                 };
-                let replacement = if let Some(identity) =
-                    crate::program::service::identity_of(reference.1)
-                {
+                let replacement = if let StepIdentified::Assigned(identity) = reference.1 {
                     identities.get(&identity).copied().map(|identity| {
                         SourceReference::Step(StepName(
                             reference.0.clone(),
-                            crate::query_tokens::types::StepIdentified::Assigned(identity),
+                            StepIdentified::Assigned(identity),
                         ))
                     })
                 } else {
@@ -158,7 +157,7 @@ impl<'i, I: Instruments> SelectRemap<'i, I> {
                                 >(
                                     crate::program::service::spelling(word).into()
                                 ),
-                                crate::query_tokens::types::StepIdentified::Unassigned,
+                                StepIdentified::Unassigned,
                             ))),
                             ArgumentValue::Number(_)
                             | ArgumentValue::Parameter(_)

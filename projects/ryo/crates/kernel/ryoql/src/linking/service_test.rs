@@ -58,7 +58,11 @@ fn an_import_reads_the_module_it_names() {
 #[test]
 fn an_import_of_a_blank_module_id_is_refused_at_the_import() {
     let error = &subject(Scenario::BlankModule).expect_err("original case is refused");
-    assert!(matches!(error, LinkingError::Located { origin, .. } if origin.span == fixture_span()));
+    assert!(matches!(error, LinkingError::Located { origin, message }
+        if origin.span == fixture_span()
+        && origin.trace.as_ref().is_empty()
+        && crate::program::service::spelling(message) == "invalid module id: query source id is blank"
+    ));
 }
 
 #[test]
@@ -91,6 +95,16 @@ fn nested_calls_append_both_sites_and_balance_failed_resolution() {
     assert_eq!(child.trace[3].span, crate::cases::span(24, 27));
     assert_eq!(child.trace[3].source_id, parent.target);
     assert_eq!(child.trace[3].target_id, child.target);
+    let refusal = located(
+        &child.target,
+        fixture_span(),
+        &child.trace,
+        "nested refusal",
+    );
+    let LinkingError::Located { origin, .. } = refusal;
+    let copy = origin.clone();
+    assert_eq!(origin.trace.as_ref(), child.trace.as_ref());
+    assert!(std::ptr::eq(origin.trace.as_ref(), copy.trace.as_ref()));
     assert!(matches!(
         links.link_call(&root, &import(" "), fixture_span(), &[]),
         Err(LinkingError::Located { .. })

@@ -1,9 +1,10 @@
 //! Locate the unique comparison between a kind column and the requested spelling.
 use super::interface::Conditions;
 use crate::parse::types::RyoqlPoint;
-use crate::program::service::{identity_of, spelling};
+use crate::program::service::spelling;
 use crate::program::types::{LetStep, WrittenProgram};
 use crate::query_syntax::types::{Condition, Expression, WrittenOperand};
+use crate::query_tokens::types::StepIdentity;
 use crate::query_tokens::types::{Attribution, QuerySpan, QueryView};
 use instrumentation::{Instruments, PointName};
 use std::ops::ControlFlow;
@@ -71,7 +72,9 @@ impl<I: Instruments> Conditions for ConditionSitesService<I> {
                 let Some((LetStep { name, .. }, span)) = selected else {
                     return Attribution::Unlocated;
                 };
-                match identity_of(name.1).and_then(|identity| program.step_origins.get(&identity)) {
+                match Option::<StepIdentity>::from(name.1)
+                    .and_then(|identity| program.step_origins.get(&identity))
+                {
                     Some(origin) => {
                         let mut origin = origin.clone();
                         origin.span = span;

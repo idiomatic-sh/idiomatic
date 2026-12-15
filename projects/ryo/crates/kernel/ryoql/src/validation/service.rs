@@ -10,12 +10,13 @@ use crate::operation_shapes::{
     types::{ArgumentRole, OperationShape},
 };
 use crate::parse::types::RyoqlPoint;
-use crate::program::service::{identity_of, spelling};
+use crate::program::service::spelling;
 use crate::program::types::{ParameterDeclaration, WrittenProgram};
 use crate::query_syntax::types::{
     ArgumentValue, Call, Columns, Condition, Expression, Filter, Joining, QuerySource, Select,
     SourceReference, WrittenOperand,
 };
+use crate::query_tokens::types::StepIdentity;
 use crate::query_tokens::types::{Attribution, Linking, QuerySpan, QueryView, StepName};
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCatalog, OperatorLookup};
@@ -111,7 +112,7 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> ValidationService<C, O, I> 
                 }
                 attributed(
                     error,
-                    identity_of(step.name.1)
+                    Option::<StepIdentity>::from(step.name.1)
                         .and_then(|identity| program.step_origins.get(&identity)),
                 )
             })?;
@@ -305,11 +306,11 @@ fn check_step_reference(
     span: QuerySpan,
     known: &Known<'_>,
 ) -> Result<(), ValidationError> {
-    let exists = match identity_of(text.1) {
+    let exists = match Option::<StepIdentity>::from(text.1) {
         Some(identity) => known
             .steps
             .iter()
-            .any(|step| identity_of(step.1) == Some(identity)),
+            .any(|step| Option::<StepIdentity>::from(step.1) == Some(identity)),
         None if known
             .observations
             .iter()
@@ -385,11 +386,11 @@ fn check_call_step_argument(
             span,
         }),
         ArgumentValue::Step(step) => {
-            let visible = match identity_of(step.1) {
+            let visible = match Option::<StepIdentity>::from(step.1) {
                 Some(identity) => known
                     .steps
                     .iter()
-                    .any(|existing| identity_of(existing.1) == Some(identity)),
+                    .any(|existing| Option::<StepIdentity>::from(existing.1) == Some(identity)),
                 None => known
                     .observations
                     .iter()

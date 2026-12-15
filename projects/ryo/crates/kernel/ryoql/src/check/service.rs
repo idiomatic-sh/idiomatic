@@ -23,9 +23,11 @@ use crate::observation_inputs::interface::ObservationInputs;
 use crate::operation_shapes::service::{OperatorUses, is_input, record_unique_relation, shape_for};
 use crate::operation_shapes::types::{ArgumentRole, OperationShape};
 use crate::parse::types::{ParsedModules, RyoqlOutcome, RyoqlPoint};
-use crate::program::service::{identified, identity_of, shared_trace, spelling};
+use crate::program::service::spelling;
 use crate::program::types::{FragmentProgram, LetStep, WrittenProgram};
 use crate::query_syntax::types::{ArgumentValue, Call, Expression, Joining, SourceReference};
+use crate::query_tokens::types::QueryTrace;
+use crate::query_tokens::types::StepIdentified;
 use crate::query_tokens::types::{
     Attribution, Linking, OperationName, QueryOrigin, QuerySourceId, QueryTraceSite, QueryView,
     StepName,
@@ -242,8 +244,12 @@ impl<E: CheckEnv> CheckService<E> {
         context: &RemapContext<'_>,
     ) -> Result<(), LinkingError> {
         let BoundArguments { inputs, parameters } = context.bindings;
-        if let Some(identity) = identity_of(step.name.1) {
-            step.name.1 = identified(context.identities.get(&identity).copied());
+        if let StepIdentified::Assigned(identity) = step.name.1 {
+            step.name.1 = context
+                .identities
+                .get(&identity)
+                .copied()
+                .map_or(StepIdentified::Unassigned, StepIdentified::Assigned);
         }
         match &mut step.expression {
             Expression::Select(select) => {
@@ -420,19 +426,21 @@ impl<E: CheckEnv> CheckService<E> {
                 trace,
             };
             self.remap_step(&mut step, &context)?;
-            if identity_of(step.name.1) == identity_of(result_name.1) {
+            if step.name.1 == result_name.1 {
                 step.name.0 = result_name.0.clone();
             }
             let step_origin = QueryOrigin {
                 source_id: source.clone(),
                 span: step.span,
-                trace: shared_trace(Arc::clone(trace)),
+                trace: QueryTrace {
+                    sites: Arc::clone(trace),
+                },
             };
             state.origins.push(step_origin.clone());
-            if let Some(identity) = identity_of(step.name.1) {
+            if let StepIdentified::Assigned(identity) = step.name.1 {
                 let _previous_step_origin = state.step_origins.insert(identity, step_origin);
             }
-            let seen = identified(identity_of(step.name.1));
+            let seen = step.name.1;
             if let Expression::Call(inner) = &step.expression
                 && let Some(import) = state
                     .imports

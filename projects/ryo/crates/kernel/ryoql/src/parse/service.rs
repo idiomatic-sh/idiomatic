@@ -6,10 +6,7 @@ use super::{
         ParsedModules, RuleProgram, RuleText, RyoqlCount, RyoqlOutcome, RyoqlPoint, UnreadFragment,
     },
 };
-use crate::program::{
-    service::indexed,
-    types::{FragmentProgram, WrittenProgram},
-};
+use crate::program::types::{FragmentProgram, WrittenProgram};
 use crate::query_tokens::types::QuerySourceId;
 use crate::ryo_ql_syntax::interface::Syntax;
 use crate::ryo_ql_syntax::service::{query_text_text, sources};
@@ -133,7 +130,7 @@ impl<S: Syntax, I: Instruments> ParseServicePort for ParseService<S, I> {
         self.instruments.leave(
             start,
             &counts(
-                u64::try_from(indexed(catalog).len())
+                u64::try_from(catalog.index.modules.len())
                     .unwrap_or(u64::MAX)
                     .into(),
                 u64::try_from(result.as_ref().map_or(0, BTreeMap::len))

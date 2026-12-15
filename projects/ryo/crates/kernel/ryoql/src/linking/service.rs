@@ -1,11 +1,11 @@
 //! Resolve imported calls and retain their source trace in linked programs and diagnostics.
 
 use super::errors::LinkingError;
-use crate::program::service::shared_trace;
 use crate::program::types::ImportDeclaration;
 use crate::query_tokens::types::QueryOrigin;
 use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::QueryTrace;
 use crate::query_tokens::types::QueryTraceSite;
 use instrumentation::Instruments;
 use std::sync::Arc;
@@ -15,17 +15,19 @@ pub(crate) fn source_id(
     source: &QuerySourceId,
     import: &ImportDeclaration,
 ) -> Result<QuerySourceId, LinkingError> {
-    crate::program::service::source_id(crate::ryo_ql_syntax::types::QueryView::from(
-        crate::program::service::spelling(&import.module),
-    ))
-    .map_err(|error| {
-        located(
+    let module = crate::program::service::spelling(&import.module);
+    if module.trim().is_empty() {
+        let error = crate::ryo_ql_syntax::errors::QueryBundleError::BlankSourceId;
+        return Err(located(
             source,
             import.span,
             &[],
             format!("invalid module id: {error}"),
-        )
-    })
+        ));
+    }
+    Ok(QuerySourceId::from(
+        crate::query_tokens::types::QueryView::from(module),
+    ))
 }
 
 /// Records one source-to-target import location in a diagnostic trace.
@@ -52,7 +54,9 @@ pub(crate) fn located(
         origin: QueryOrigin {
             source_id: source_id.clone(),
             span,
-            trace: shared_trace(trace.into()),
+            trace: QueryTrace {
+                sites: trace.into(),
+            },
         },
         message: message.to_string().into(),
     }

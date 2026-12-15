@@ -9,45 +9,15 @@ use crate::program::types::{
 };
 use crate::program::types::{LetStep, WrittenObservation};
 use crate::query_syntax::types::{Expression, Joining, QuerySource, SourceReference};
-use crate::query_tokens::types::QueryTraceSite;
 use crate::query_tokens::types::{Attribution, OwnedSpelling, QuerySpan};
-use crate::query_tokens::types::{QuerySourceId, QueryView, StepIdentity};
-use crate::query_tokens::types::{QueryTrace, SourceBytes, TraceSites};
-use crate::query_tokens::types::{StepIdentified, StepName};
-use crate::ryo_ql_syntax::errors::QueryBundleError;
-use crate::ryo_ql_syntax::types::{
-    CatalogDigest, CatalogIdentity, IdentityIndex, ModuleIndex, QueryDocuments, QueryModuleCatalog,
-    QueryModuleSource, RyoQlQuery, SourceDocument,
+use crate::query_tokens::types::{
+    QuerySourceId, QueryTrace, QueryTraceSite, QueryView, StepIdentity,
 };
+use crate::query_tokens::types::{StepIdentified, StepName};
+use crate::ryo_ql_syntax::types::{CatalogDigest, ModuleIndex, QueryModuleSource, RyoQlQuery};
 use instrumentation::Instruments;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-
-/// The identity linking assigned to a step name, when it has one.
-#[must_use = "use the returned source information in the calling operation"]
-pub(crate) fn identity_of(identified: StepIdentified) -> Option<StepIdentity> {
-    match identified {
-        StepIdentified::Assigned(identity) => Some(identity),
-        StepIdentified::Unassigned => None,
-    }
-}
-
-/// The step-name state for an identity that may not be assigned yet.
-#[must_use = "use the returned source information in the calling operation"]
-pub(crate) fn identified(identity: Option<StepIdentity>) -> StepIdentified {
-    match identity {
-        Some(identity) => StepIdentified::Assigned(identity),
-        None => StepIdentified::Unassigned,
-    }
-}
-/// Retain a nonblank source identifier for diagnostic attribution.
-pub(crate) fn source_id(id: QueryView<'_>) -> Result<QuerySourceId, QueryBundleError> {
-    if <&str>::from(id).trim().is_empty() {
-        Err(QueryBundleError::BlankSourceId)
-    } else {
-        Ok(id.into())
-    }
-}
 
 /// Exact borrowed UTF-8 slice lent from the private lexeme storage.
 type BorrowedSpelling<'a> = &'a str;
@@ -67,19 +37,36 @@ where
 
 impl From<Vec<QueryTraceSite>> for QueryTrace {
     fn from(sites: Vec<QueryTraceSite>) -> Self {
-        TraceSites(sites.into()).into()
+        Self {
+            sites: sites.into(),
+        }
     }
 }
 impl From<QueryView<'_>> for QuerySourceId {
     fn from(view: QueryView<'_>) -> Self {
-        SourceBytes(<&str>::from(view).into()).into()
+        Self(<&str>::from(view).into())
     }
 }
 impl std::fmt::Display for QuerySourceId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.as_ref().0)
+        f.write_str(&self.0)
     }
 }
+
+impl From<StepIdentified> for Option<StepIdentity> {
+    fn from(value: StepIdentified) -> Self {
+        match value {
+            StepIdentified::Assigned(identity) => Some(identity),
+            StepIdentified::Unassigned => None,
+        }
+    }
+}
+impl<'a> From<&'a QueryModuleSource> for QueryView<'a> {
+    fn from(source: &'a QueryModuleSource) -> Self {
+        source.text.0.as_ref().into()
+    }
+}
+
 impl PartialEq for ModuleIndex {
     fn eq(&self, other: &Self) -> bool {
         self.digest == other.digest
@@ -108,23 +95,9 @@ impl std::hash::Hash for ModuleIndex {
         state.write_u64(self.digest.0[0]);
     }
 }
-impl PartialEq for CatalogIdentity {
-    fn eq(&self, other: &Self) -> bool {
-        self.as_ref().0 == other.as_ref().0
-    }
-}
-impl Eq for CatalogIdentity {}
-impl std::hash::Hash for CatalogIdentity {
-    fn hash<H>(&self, state: &mut H)
-    where
-        H: std::hash::Hasher,
-    {
-        state.write_u64(self.as_ref().0.as_ref().digest.0[0]);
-    }
-}
 impl std::fmt::Display for RyoQlQuery {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.as_ref().root.as_ref().text.0)
+        f.write_str(&self.root.text.0)
     }
 }
 /// FIPS 180-4 SHA-256 initial hash values.
@@ -380,10 +353,7 @@ fn catalog_digest(modules: &BTreeMap<QuerySourceId, QueryModuleSource>) -> Catal
         DigestLength(u64::try_from(modules.len()).unwrap_or(u64::MAX)),
     );
     for (id, source) in modules {
-        for piece in [
-            QueryView::from(id.as_ref().0.as_ref()),
-            QueryView::from(source.as_ref().text.0.as_ref()),
-        ] {
+        for piece in [QueryView::from(id), QueryView::from(source)] {
             let piece_len = u64::try_from(<&str>::from(piece).len()).unwrap_or(u64::MAX);
             sha256_update_length(&mut state, DigestLength(piece_len));
             sha256_update_view(&mut state, piece);
@@ -391,64 +361,14 @@ fn catalog_digest(modules: &BTreeMap<QuerySourceId, QueryModuleSource>) -> Catal
     }
     sha256_finalize(state)
 }
-/// Preserve the shared trace allocation across linked origin records.
-pub(crate) fn shared_trace(value: Arc<[QueryTraceSite]>) -> QueryTrace {
-    TraceSites(value).into()
-}
-/// Lend the original import sites.
-pub(crate) fn trace_sites(value: &QueryTrace) -> &[QueryTraceSite] {
-    &value.as_ref().0
-}
-/// Lend source identity bytes without allocating.
-pub(crate) fn source_text(value: &QuerySourceId) -> QueryView<'_> {
-    value.as_ref().0.as_ref().into()
-}
-/// Create the shared index after validating document identities.
-pub(crate) fn pack_catalog(
-    value: BTreeMap<QuerySourceId, QueryModuleSource>,
-) -> QueryModuleCatalog {
-    let digest = catalog_digest(&value);
-    ModuleIndex {
-        modules: Arc::new(value),
-        digest,
+impl From<BTreeMap<QuerySourceId, QueryModuleSource>> for ModuleIndex {
+    fn from(modules: BTreeMap<QuerySourceId, QueryModuleSource>) -> Self {
+        let digest = catalog_digest(&modules);
+        Self {
+            modules: Arc::new(modules),
+            digest,
+        }
     }
-    .into()
-}
-/// Lend indexed source documents.
-pub(crate) fn indexed(value: &QueryModuleCatalog) -> &BTreeMap<QuerySourceId, QueryModuleSource> {
-    &value.as_ref().modules
-}
-/// Construct the identity of this catalog allocation.
-pub(crate) fn catalog_identity(value: QueryModuleCatalog) -> CatalogIdentity {
-    IdentityIndex(value).into()
-}
-/// Assemble validated source identity and original bytes.
-pub(crate) fn document(id: QuerySourceId, text: QueryView<'_>) -> QueryModuleSource {
-    SourceDocument {
-        id,
-        text: SourceBytes(<&str>::from(text).into()),
-    }
-    .into()
-}
-/// Lend a document's identity.
-pub(crate) fn document_id(source: &QueryModuleSource) -> &QuerySourceId {
-    &source.as_ref().id
-}
-/// Lend a document's original bytes.
-pub(crate) fn document_text(source: &QueryModuleSource) -> QueryView<'_> {
-    source.as_ref().text.0.as_ref().into()
-}
-/// Assemble a validated root and catalog.
-pub(crate) fn bundle(root: QueryModuleSource, modules: QueryModuleCatalog) -> RyoQlQuery {
-    QueryDocuments { root, modules }.into()
-}
-/// Lend the named root.
-pub(crate) fn root_document(value: &RyoQlQuery) -> &QueryModuleSource {
-    &value.as_ref().root
-}
-/// Lend the existing shared catalog.
-pub(crate) fn bundle_modules(value: &RyoQlQuery) -> &QueryModuleCatalog {
-    &value.as_ref().modules
 }
 
 impl std::fmt::Display for RefusalMessage {
@@ -536,9 +456,8 @@ impl std::fmt::Display for RefusedQuery {
 /// identity. Unknown and forward references remain unresolved for validation.
 fn assign_step_identities(steps: &mut [LetStep], result: &mut StepName) {
     for (place, step) in steps.iter_mut().enumerate() {
-        step.name.1 = identified(Some(StepIdentity::from(
-            u64::try_from(place).unwrap_or(u64::MAX),
-        )));
+        step.name.1 =
+            StepIdentified::Assigned(StepIdentity::from(u64::try_from(place).unwrap_or(u64::MAX)));
     }
     for place in 0..steps.len() {
         let (preceding, current) = steps.split_at_mut(place);
@@ -554,25 +473,21 @@ fn assign_step_identities(steps: &mut [LetStep], result: &mut StepName) {
             }
         }
     }
-    result.1 = identified(
-        steps
-            .iter()
-            .rev()
-            .find(|candidate| candidate.name.0 == result.0)
-            .and_then(|candidate| identity_of(candidate.name.1)),
-    );
+    result.1 = steps
+        .iter()
+        .rev()
+        .find(|candidate| candidate.name.0 == result.0)
+        .map_or(StepIdentified::Unassigned, |candidate| candidate.name.1);
 }
 
 /// Resolves a step source only when an earlier definition with that name exists.
 fn resolve_source_step(source: &mut QuerySource, preceding: &[LetStep]) {
     if let SourceReference::Step(reference) = &mut source.reference {
-        reference.1 = identified(
-            preceding
-                .iter()
-                .rev()
-                .find(|candidate| candidate.name.0 == reference.0)
-                .and_then(|candidate| identity_of(candidate.name.1)),
-        );
+        reference.1 = preceding
+            .iter()
+            .rev()
+            .find(|candidate| candidate.name.0 == reference.0)
+            .map_or(StepIdentified::Unassigned, |candidate| candidate.name.1);
     }
 }
 
@@ -600,13 +515,11 @@ impl<I: Instruments> StepIdentities for ProgramIdentityService<I> {
         self.instruments.measure(point, || {
             assign_step_identities(steps, emit);
             for output in observations {
-                output.step.1 = identified(
-                    steps
-                        .iter()
-                        .rev()
-                        .find(|step| step.name.0 == output.step.0)
-                        .and_then(|step| identity_of(step.name.1)),
-                );
+                output.step.1 = steps
+                    .iter()
+                    .rev()
+                    .find(|step| step.name.0 == output.step.0)
+                    .map_or(StepIdentified::Unassigned, |step| step.name.1);
             }
         });
     }
