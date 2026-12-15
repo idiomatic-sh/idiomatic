@@ -126,6 +126,7 @@ const fn subject(extra: Input) -> Value {
 }
 
 #[test]
+/// Verify the classification that selects each extra kind sample.
 fn extra_classification_succeeds() {
     cases::run(CASES, Word::Succeeds, |extra| {
         Ok::<Value, Failure>(subject(extra))

@@ -2,8 +2,8 @@
 use crate::domain::model_view::types::{Analysed, Built, FillBuffers, SemanticModel};
 use crate::domain::node::types::{SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::standard_library::types::TargetVersion;
+use core::cell::OnceCell;
 use ryo_language::{FileColumns, FileId, NameText};
-use std::cell::OnceCell;
 
 /// One walked file as the fillers read it: its syntax in place, the language version it is read under, and its semantic model,
 /// built by the first fill that needs it.

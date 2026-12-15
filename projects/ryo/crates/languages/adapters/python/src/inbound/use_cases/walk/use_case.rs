@@ -46,6 +46,7 @@ use crate::settings::Settings;
 use crate::types::{
     FixedCatalog, IndexedFile, PythonPoint, PythonSemantics, PythonWalk, SemanticProvider,
 };
+use core::cell::OnceCell;
 use ryo_language::walk::interface::{
     LanguageServicePort, SyntaxReadServicePort as _, SyntaxServicePort, WalkProviderServicePort,
     WalkScratch, WalkUseCase,
@@ -61,7 +62,6 @@ use ryo_language::{
     SyntaxCompleteness, SyntaxRenderer, SyntaxWriter, TableFill, TextCarriage, TreeRead,
     UnknownName, WalkError, WalkRequest, WalkVocabulary, WordForm,
 };
-use std::cell::OnceCell;
 use std::ops::{Deref, DerefMut};
 use strum::EnumCount as _;
 
