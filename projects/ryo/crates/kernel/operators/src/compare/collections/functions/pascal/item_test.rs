@@ -1,9 +1,18 @@
 //! Original query spelling examples through the destination implementation.
+use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem as _};
+
 #[test]
 fn domain_functions_service_test_succeeds() {
     let item = super::factory::new(instrumentation::recording::Recorder::default());
     let mut buffer = crate::compare::types::MadeText(b"left over".to_vec());
-    let single_word = crate::cases::render_spelling(&item, &["todos"], &mut buffer);
+    assert!(matches!(
+        item.apply(FunctionInput::Write(
+            &["todos".as_bytes().into()],
+            &mut buffer
+        )),
+        Ok(FunctionResult::Written)
+    ));
+    let single_word = std::str::from_utf8(&buffer.0).expect("valid spelling");
     for source in [
         "crates/ryo/crates/operators/src/domain/functions/service_test.rs",
         "crates/ryo/crates/values/src/domain/functions/service_test.rs",
@@ -15,7 +24,14 @@ fn domain_functions_service_test_succeeds() {
             &single_word,
         );
     }
-    let snake_case = crate::cases::render_spelling(&item, &["todo_lists"], &mut buffer);
+    assert!(matches!(
+        item.apply(FunctionInput::Write(
+            &["todo_lists".as_bytes().into()],
+            &mut buffer
+        )),
+        Ok(FunctionResult::Written)
+    ));
+    let snake_case = std::str::from_utf8(&buffer.0).expect("valid spelling");
     for source in [
         "crates/ryo/crates/operators/src/domain/functions/service_test.rs",
         "crates/ryo/crates/values/src/domain/functions/service_test.rs",
@@ -27,7 +43,14 @@ fn domain_functions_service_test_succeeds() {
             &snake_case,
         );
     }
-    let pascal_case = crate::cases::render_spelling(&item, &["TodoLists"], &mut buffer);
+    assert!(matches!(
+        item.apply(FunctionInput::Write(
+            &["TodoLists".as_bytes().into()],
+            &mut buffer
+        )),
+        Ok(FunctionResult::Written)
+    ));
+    let pascal_case = std::str::from_utf8(&buffer.0).expect("valid spelling");
     for source in [
         "crates/ryo/crates/operators/src/domain/functions/service_test.rs",
         "crates/ryo/crates/values/src/domain/functions/service_test.rs",
@@ -39,7 +62,11 @@ fn domain_functions_service_test_succeeds() {
             &pascal_case,
         );
     }
-    let empty = crate::cases::render_spelling(&item, &[""], &mut buffer);
+    assert!(matches!(
+        item.apply(FunctionInput::Write(&["".as_bytes().into()], &mut buffer)),
+        Ok(FunctionResult::Written)
+    ));
+    let empty = std::str::from_utf8(&buffer.0).expect("valid spelling");
     for source in [
         "crates/ryo/crates/operators/src/domain/functions/service_test.rs",
         "crates/ryo/crates/values/src/domain/functions/service_test.rs",

@@ -410,24 +410,6 @@ fn check_scalar_registration(name: Function, case: &ScalarCase<'_>, module: &str
     }
 }
 
-/// Run the historical spelling cases through the configured member, retaining
-/// the same destination between calls so stale bytes are observable.
-pub(crate) fn render_spelling<'a>(
-    item: &impl FunctionsItem,
-    inputs: &[&str],
-    output: &'a mut MadeText,
-) -> &'a str {
-    let operands = inputs
-        .iter()
-        .map(|input| input.as_bytes().into())
-        .collect::<Vec<_>>();
-    let result = item
-        .apply(FunctionInput::Write(&operands, output))
-        .expect("valid scalar inputs");
-    assert!(matches!(result, FunctionResult::Written));
-    std::str::from_utf8(&output.0).expect("valid spelling")
-}
-
 /// Exercise the member directly and via the production scalar dispatch table.
 pub(crate) fn check_function<T>(
     subject: &T,
