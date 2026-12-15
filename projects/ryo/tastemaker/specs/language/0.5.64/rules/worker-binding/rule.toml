@@ -76,7 +76,15 @@ let domain = select owner, target from constructors where matches(target, "^crat
 let recognized = union(left=services, right=domain);
 let adapters = select owner, target from constructors where matches(target, "^crate::outbound::[A-Za-z_][A-Za-z_0-9]*::adapters::[A-Za-z_][A-Za-z_0-9]*::factory::new$");
 let permitted = union(left=recognized, right=adapters);
-let roles = replace(from=permitted, text="target", pattern="::adapters::.*$", replacement="", output="role");
+let members = select t.owner as owner, t.id as slot, e.id as id, e.kind as kind from elements as t join edges as e on t.id = e.parent where t.kind = "tuple-expr";
+let widths = group-count(from=members, keys=["slot"], count="total", distinct="id");
+let member-paths = select m.owner as owner, m.slot as slot, e.id as id from members as m join edges as e on m.id = e.parent where m.kind = "path-expr" and e.kind = "path";
+let paths-by-slot = select p.owner as owner, p.slot as slot, r.target as target from member-paths as p join "reference" as r on p.id = r.occurrence where matches(r.target, "^crate::outbound::[A-Za-z_][A-Za-z_0-9]*::adapters::[A-Za-z_][A-Za-z_0-9]*::factory::new$");
+let member-roles = replace(from=paths-by-slot, text="target", pattern="::adapters::.*$", replacement="", output="role");
+let counts-by-role = group-count(from=member-roles, keys=["owner", "slot", "role"], count="total", distinct="target");
+let grouped = select c.owner as owner, c.role as target from counts-by-role as c join widths as w on c.slot = w.slot where c.total = w.total and w.total > 1 and c.role != "crate::outbound::syntax";
+let all-constructors = union(left=permitted, right=grouped);
+let roles = replace(from=all-constructors, text="target", pattern="::adapters::.*$", replacement="", output="role");
 let unique = group-count(from=roles, keys=["owner"], count="total", distinct="role");
 let checked = select s.owner as owner from sizes as s join unique as u on s.owner = u.owner where s.total = u.total;
 let parser-count = group-count(from=parsers, keys=["owner"], count="total", distinct="target");
@@ -106,7 +114,7 @@ emit failures subject "file" key("span");
 [diagnostic]
 primary = "span"
 message = "Bind the walk constructor directly to the caller's instruments and worker dependencies."
-help = "Construct D::Bound once from the caller input and the four required factories and build_readers. Return the local Readers record directly. Additional inputs must be distinct local domain or outbound adapter factory paths. Bind each outbound port at most once and require one syntax parser. Use selected.parts() and instruments.clone() in the worker closure."
+help = "Construct D::Bound once from the caller input and the four required factories and build_readers. Return the local Readers record directly. Additional inputs must be distinct local domain or outbound adapter factory paths. Use one slot per outbound port. Group multiple distinct implementations of the same port in a tuple. Require exactly one syntax parser. Use selected.parts() and instruments.clone() in the worker closure."
 
 [given]
 include = ["src/factory.rs"]
@@ -805,3 +813,244 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
 }
 fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
+
+[[scenarios]]
+id = "adapter-set"
+scenario = "Allow several distinct adapters behind one port in one slot."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            (crate::outbound::encoding::adapters::compact::factory::new, crate::outbound::encoding::adapters::wide::factory::new),
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
+'''
+
+[[scenarios]]
+id = "mixed-set"
+scenario = "Two ports cannot share one slot."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            (crate::outbound::encoding::adapters::compact::factory::new, crate::outbound::storage::adapters::wide::factory::new),
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "repeated-member"
+scenario = "Repeated adapter paths do not form a collection."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            (crate::outbound::encoding::adapters::compact::factory::new, crate::outbound::encoding::adapters::compact::factory::new),
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "split-set"
+scenario = "A collection occupies its entire role."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            (crate::outbound::encoding::adapters::compact::factory::new, crate::outbound::encoding::adapters::wide::factory::new), crate::outbound::encoding::adapters::other::factory::new,
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "parser-set"
+scenario = "Exactly one syntax parser is required."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            (crate::outbound::syntax::adapters::separate::factory::new, crate::outbound::syntax::adapters::alternate::factory::new),
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "computed-member"
+scenario = "Do not build members in the constructor list."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            (crate::outbound::encoding::adapters::compact::factory::new, crate::outbound::encoding::adapters::wide::factory::new(kit)),
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "single-member"
+scenario = "A single constructor goes directly in its own slot."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            (crate::outbound::encoding::adapters::compact::factory::new,),
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "nested-member"
+scenario = "A group occupies one direct slot and cannot be nested."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            ((crate::outbound::encoding::adapters::compact::factory::new, crate::outbound::encoding::adapters::wide::factory::new),),
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "stray-group"
+scenario = "An unrelated tuple cannot satisfy a malformed slot."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let unrelated = (crate::outbound::encoding::adapters::compact::factory::new, crate::outbound::encoding::adapters::wide::factory::new); let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            invalid,
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "same-role-twice"
+scenario = "A port cannot claim two disjoint groups."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            (crate::outbound::encoding::adapters::compact::factory::new, crate::outbound::encoding::adapters::wide::factory::new), (crate::outbound::encoding::adapters::tiny::factory::new, crate::outbound::encoding::adapters::large::factory::new),
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "only-parser-group"
+scenario = "Grouped parsers cannot replace the one required parser."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            (crate::outbound::syntax::adapters::compact::factory::new, crate::outbound::syntax::adapters::wide::factory::new),
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
