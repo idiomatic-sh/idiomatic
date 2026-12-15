@@ -1,89 +1,89 @@
 //! Acceptance runner for `ryo_query` (`query` and `rows`) Cucumber features.
 
-#![expect(
-    clippy::shadow_unrelated,
-    reason = "bdd-runner template fixes the exact function tokens"
-)]
-
+use cargo_metadata::{Error as MetadataError, MetadataCommand};
+use core::marker::PhantomData;
+use cucumber::World;
+use cucumber::feature::Ext;
+use cucumber::gherkin::{Feature, GherkinEnv};
+use cucumber::writer::Stats;
+use fake_store::{Store as BddStore, TestTable as BddAnswers};
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    AnswerWords, ClosedPopulations, CrossFileAnswers, CrossFileEnv, CrossFileError, CrossFileParts,
-    CrossFileRun, CrossFileServicePort, CrossFileSink, FileAnswers, FileRead, Handover, Handovers,
-    JobRules, MissingContribution, OpenCounters, PartialCause, PartialRead, PartialRelation,
-    ProjectInputs, ProjectPopulation, RuleAnswer, RuleOutcome, ScanCounters, ScanFile, ScanInputs,
-    ScanResult, ScanServicePort, ScanWorkers, SerialSpread, WorkerState,
+    AbsentWord, AnswerWords, ClosedPopulations, CrossFileAnswers, CrossFileEnv, CrossFileError,
+    CrossFileParts, CrossFileRun, CrossFileServicePort, CrossFileSink, CrossFileSource,
+    FileAnswers, FileRead, Handover, Handovers, JobRules, MissingContribution, OpenCounters,
+    PartialCause, PartialRead, PartialRelation, PopulationParts, ProjectInputs, ProjectPopulation,
+    ProjectSourceParts, RuleAnswer, RuleOutcome, ScanCounters, ScanFile, ScanInputs, ScanResult,
+    ScanServicePort, ScanWorkers, SerialSpread, TransferVocabulary, WorkerState,
 };
 use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError, LanguagePort,
     LinkedNames, ManifestReading, ObservedEntryState, ProjectAnswer, ProjectEntries,
-    ProjectSearchScope, ProjectToRead, RootPath, SymbolTableService, ToolMessage, UnknownReasons,
+    ProjectFileRows, ProjectSearchScope, ProjectToRead, RootPath, SymbolTableService, Symbols,
+    ToolMessage, UnknownReasons,
 };
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCall, OperatorCatalogService, PrepareService,
-    RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+    CompareService, FunctionItems, KernelsService, OperatorCall, OperatorCatalogService,
+    OperatorItems, Prepare, PrepareService, PreparedProgram, RelationInput, RuleOrdinal,
+    RunService, StepNumber, StepScope, StopsService,
 };
-use ryo_operators::{
-    prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
+use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, EmitSubject, LowerParts, Plan, PlanEmit, PlanRelation,
+    PlannedRule, RelationSource, RuleEmit, RuleId, WorkerRule, WrittenText,
 };
-use ryo_plan::PassesService;
-use ryo_plan::lower::types::LowerParts;
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
+use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_plan::{
-    lower::types::{
-        BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
-        RelationSource, RuleEmit, RuleId, WorkerRule, WrittenText,
-    },
-    partition::types::{RuleCut, RuleSlice},
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    PassesService, TextOpsService,
 };
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
-    LoadedRules, RefusedRule, RuleCoverage, RuleRefusal, programs,
+    LoadedRules, Programs, RefusedRule, RuleCoverage, RuleRefusal,
 };
-use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
-use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
-use ryo_query::inbound::use_cases::query::types::PipelineEnv;
-use ryo_query::inbound::use_cases::query::types::PipelineParts;
+use ryo_query::inbound::use_cases::query::interface::{
+    QueryFactoryServicePort as _, QueryUseCase as _,
+};
+use ryo_query::inbound::use_cases::query::types::{PipelineEnv, PipelineParts};
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
-use ryo_query::inbound::use_cases::rows::types::RowsEnv;
-use ryo_query::inbound::use_cases::rows::types::RowsPorts;
-use ryo_query::outbound::cache::types::{Kept, KeptEntry, KeptKey, KeptScope};
+use ryo_query::inbound::use_cases::rows::types::{RowsEnv, RowsPorts};
+use ryo_query::outbound::cache::types::{CachePersistence, Kept, KeptEntry, KeptKey, KeptScope};
 use ryo_query::outbound::corpus::types::{
     CorpusEntry, CorpusInput, CorpusInventory, FileOrigin, FileSize, FileStat, FileVersion,
     OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes, RootState, Stamp, StampedEntry,
 };
-use ryo_query::outbound::load::types::LoadGroups;
+use ryo_query::outbound::load::types::{LoadGroup, LoadGroups};
+use ryo_query::outbound::path_globs::types::SortedPaths;
 use ryo_query::{
     CacheError, CacheOutboundPort, CaseSource, ClosedInventory, Corpus, CorpusError, CorpusFile,
-    CorpusListing, CorpusOutboundPort, ExecutablePermission, Glob, GlobPathOrdinal, Heading,
-    JobNumber, LoadOutboundPort, MemoryBytes, MemoryError, MemoryOutboundPort, NamedQuery,
-    PathGlobsError, PathGlobsOutboundPort, ProjectAuthorityInputs, QueryApplicability, QueryError,
-    QueryHeadingsError, QueryHeadingsOutboundPort, QueryReport, QueryRequest, ReadFailure, Refusal,
-    RefusalOutboundPort, RepositorySource, RequestHosts, RoundTally, RowLimit, RowsError,
-    RunReport, RunRequest, SchedulerError, SchedulerOutboundPort, SessionReportOutboundPort,
-    SourceLanguage, SourceText, Spread,
+    CorpusListing, CorpusOutboundPort, EmittedRow, ExecutablePermission, Glob, GlobPathOrdinal,
+    Heading, JobCount, JobNumber, LoadOutboundPort, MemoryBytes, MemoryError, MemoryOutboundPort,
+    NamedQuery, PathGlobsError, PathGlobsOutboundPort, ProjectAuthorityInputs, QueryApplicability,
+    QueryError, QueryHeadingsError, QueryHeadingsOutboundPort, QueryReport, QueryRequest,
+    ReadFailure, Refusal, RefusalOutboundPort, RepositorySource, RequestHosts, RoundTally,
+    RowLimit, RowsError, RunReport, RunRequest, SchedulerError, SchedulerOutboundPort,
+    SessionReportOutboundPort, SourceLanguage, SourceText, Spread,
 };
-use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_relations::{FormService, RowEncoder, RowWriterService};
+use ryo_symbols::intern::interface::InternServicePort;
+use std::path::{Path, PathBuf};
 
 use ryo_language::FileTrees;
-use ryo_relations::{
-    CatalogService, DescriptionService,
-    catalog::types::Relation,
-    description::types::{HostedRelation, KindVocabularies, RelationName},
-    row_writer::types::Missing,
-};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::{HostedRelation, KindVocabularies, RelationName};
+use ryo_relations::row_writer::types::Missing;
+use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
-use ryo_table::{
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellKind, CellWord, ColumnName, Count, ShapeColumn},
-    },
-    tables::types::WorkerShare,
-};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, ShapeColumn};
+use ryo_table::tables::types::WorkerShare;
 use std::collections::{BTreeMap, VecDeque};
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -104,14 +104,14 @@ enum BddScanMode {
 }
 
 /// Cucumber world shared across `query` and `rows` acceptance steps.
-#[derive(Debug, Default, cucumber::World)]
+#[derive(Debug, Default, World)]
 struct Behavior {
     /// Input requests for `query` scenarios.
     query_requests: Vec<QueryRequest>,
     /// Observed results from the last `query` run.
     query_results: Vec<Result<QueryReport, QueryError>>,
     /// Cold-run emitted rows captured for exact warm-hit equality checks.
-    cold_rows: Vec<ryo_query::EmittedRow>,
+    cold_rows: Vec<EmittedRow>,
     /// Shared in-memory kept scopes surviving across reruns in a scenario.
     kept_scopes: Arc<Mutex<BTreeMap<KeptKey, KeptScope>>>,
     /// Optional cache lookup error injected for degraded-miss scenarios.
@@ -149,8 +149,6 @@ struct Behavior {
 #[path = "support/tables/fake.rs"]
 mod fake_store;
 
-use fake_store::{Store as BddStore, TestTable as BddAnswers};
-
 /// Worker scratch for `BddScan`.
 #[derive(Debug)]
 struct BddScratch;
@@ -166,7 +164,7 @@ impl WorkerState for BddScratch {
 #[derive(Clone, Debug)]
 struct BddScan<D> {
     /// Match the dictionary type of the paired cross-file worker.
-    dictionaries: core::marker::PhantomData<fn() -> D>,
+    dictionaries: PhantomData<fn() -> D>,
     /// Scan call counter.
     scans: Arc<AtomicUsize>,
     /// Active scan mode.
@@ -176,12 +174,9 @@ struct BddScan<D> {
 }
 
 /// Relation projector shared by scan and cross-file workers.
-type FixtureProjector<I> =
-    ryo_relations::FormService<ryo_relations::RowEncoder<I>, ryo_relations::RowWriterService<I>, I>;
+type FixtureProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>> ScanWorkers
-    for BddScan<D>
-{
+impl<D: InternServicePort<Instruments = Recorder>> ScanWorkers for BddScan<D> {
     type Instruments = Recorder;
     type Store = BddStore;
     type Host = RequestHosts;
@@ -213,9 +208,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder
     }
 }
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>> ScanServicePort
-    for BddScan<D>
-{
+impl<D: InternServicePort<Instruments = Recorder>> ScanServicePort for BddScan<D> {
     fn scan<'s, X, O>(
         &'s self,
         file: ScanFile<'_, Self::Project, O>,
@@ -300,12 +293,12 @@ impl MissingContribution for BddMissing {
 struct BddCrossFile<Backend>(Backend);
 
 /// Worker types for the real population and handover services.
-struct BddCrossFileEnv<Prefix, B, Trees, D>(std::marker::PhantomData<(Prefix, B, Trees, D)>);
+struct BddCrossFileEnv<Prefix, B, Trees, D>(PhantomData<(Prefix, B, Trees, D)>);
 impl<
     Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>,
+    D: InternServicePort<Instruments = Recorder>,
 > CrossFileEnv for BddCrossFileEnv<Prefix, B, Trees, D>
 {
     type Dictionaries = D;
@@ -348,17 +341,17 @@ fn bdd_cross_file<B, Trees, D>(
 where
     B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>,
+    D: InternServicePort<Instruments = Recorder>,
 {
     let run = RunService::new(
         KernelsService::new(
-            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
-            CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+            &OperatorCatalogService::new(OperatorItems::all(), rec.clone()),
+            CompareService::new(FunctionItems::all(), rec.clone()),
             dictionaries.clone(),
             rec.clone(),
         ),
         StopsService::new(
-            ryo_operators::FunctionItems::all(),
+            FunctionItems::all(),
             ryo_operators::factory::new(rec.clone(), trees.lookup().clone()).prefix(),
             rec.clone(),
         ),
@@ -366,7 +359,7 @@ where
     );
     BddCrossFile(
         ryo_engine::factory::new({
-            let sources = ryo_engine::ProjectSourceParts {
+            let sources = ProjectSourceParts {
                 language: Arc::new(BddLanguage),
                 stores: Arc::new(BddStore),
                 catalog: Arc::new(CatalogService),
@@ -376,7 +369,7 @@ where
             };
             CrossFileParts::<BddCrossFileEnv<_, _, _, _>, _> {
                 operators: OperatorCatalogService::new(
-                    ryo_operators::OperatorItems::all(),
+                    OperatorItems::all(),
                     sources.instruments.clone(),
                 ),
                 run,
@@ -385,11 +378,11 @@ where
                 budget,
                 missing: BddMissing,
                 trees,
-                population: ryo_engine::factory::new(ryo_engine::PopulationParts {
+                population: ryo_engine::factory::new(PopulationParts {
                     description: DescriptionService,
-                    projector: ryo_relations::FormService::new(
-                        ryo_relations::RowEncoder::new(sources.instruments.clone()),
-                        ryo_relations::RowWriterService::new(sources.instruments.clone()),
+                    projector: FormService::new(
+                        RowEncoder::new(sources.instruments.clone()),
+                        RowWriterService::new(sources.instruments.clone()),
                         sources.instruments.clone(),
                     ),
                     sources,
@@ -403,7 +396,7 @@ where
 
 impl<D, Backend> CrossFileServicePort for BddCrossFile<Backend>
 where
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>,
+    D: InternServicePort<Instruments = Recorder>,
     Backend: CrossFileServicePort<
             Instruments = Recorder,
             Stores = BddStore,
@@ -424,7 +417,7 @@ where
 
     fn project_population<O>(
         &self,
-        _programs: &ryo_programs::Programs,
+        _programs: &Programs,
         _selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
     ) -> ProjectPopulation<
@@ -438,7 +431,7 @@ where
         O: FileProject,
     {
         let service = &self.0;
-        let empty = programs(
+        let empty = ryo_programs::programs(
             FrozenDictionary::default(),
             TextId::from(0_u32),
             Vec::new(),
@@ -450,8 +443,8 @@ where
     fn handover(
         &self,
         prefix: &FrozenDictionary,
-        absent: ryo_engine::AbsentWord,
-        vocabularies: &[ryo_engine::TransferVocabulary<'_>],
+        absent: AbsentWord,
+        vocabularies: &[TransferVocabulary<'_>],
     ) -> Handover<Self::Store> {
         self.0.handover(prefix, absent, vocabularies)
     }
@@ -472,7 +465,7 @@ where
         _retained: &mut ClosedPopulations<BddAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
-        O: FileProject + ryo_engine::CrossFileSource,
+        O: FileProject + CrossFileSource,
     {
         Ok(CrossFileAnswers {
             rules: Vec::new(),
@@ -500,8 +493,8 @@ impl LanguagePort for BddLanguage {
     fn project(
         &self,
         _project: &ProjectToRead<'_>,
-        _symbols: &mut ryo_language::Symbols,
-        _rows: &mut ryo_language::ProjectFileRows,
+        _symbols: &mut Symbols,
+        _rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer::default())
     }
@@ -526,8 +519,8 @@ struct BddLoadEnv {
     instruments: Recorder,
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for BddLoadEnv {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl MergeSessionsServicePort for BddLoadEnv {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -547,7 +540,7 @@ struct BddLoad {
 }
 
 /// Builds one admitted entry for BDD program preparation.
-fn bdd_admitted_entry(rule: RuleOrdinal, plan: ryo_operators::PreparedProgram) -> LoadEntry {
+fn bdd_admitted_entry(rule: RuleOrdinal, plan: PreparedProgram) -> LoadEntry {
     LoadEntry {
         rule,
         result: Ok(AdmittedRule {
@@ -576,11 +569,11 @@ fn bdd_admitted_entry(rule: RuleOrdinal, plan: ryo_operators::PreparedProgram) -
 
 /// Loads one BDD rule group into [`LoadedRules`].
 fn bdd_load_group(
-    group: &ryo_query::outbound::load::types::LoadGroup<'_>,
-    lower: &impl ryo_plan::lower::interface::LowerServicePort,
-    prepare: &impl ryo_operators::Prepare,
+    group: &LoadGroup<'_>,
+    lower: &impl LowerServicePort,
+    prepare: &impl Prepare,
 ) -> LoadedRules {
-    let dictionary_service = ryo_symbols::factory::new(instrumentation::Off);
+    let dictionary_service = ryo_symbols::factory::new(Off);
     let mut dictionary = dictionary_service.layer(&FrozenDictionary::default());
     let _empty = dictionary_service.intern(&mut dictionary, TextBytes::from(&[][..]));
     let absent = dictionary_service.reserve(&mut dictionary, TextBytes::from(&[][..]));
@@ -660,7 +653,7 @@ fn bdd_load_group(
 
     let frozen = dictionary_service.freeze(dictionary);
     LoadedRules {
-        programs: programs(frozen, absent, vec![plan], entries),
+        programs: ryo_programs::programs(frozen, absent, vec![plan], entries),
         refused,
     }
 }
@@ -672,10 +665,7 @@ impl LoadOutboundPort for BddLoad {
         let lower = ryo_plan::factory::new(LowerParts {
             sessions: BddLoadEnv {
                 catalog: CatalogService,
-                operators: OperatorCatalogService::new(
-                    ryo_operators::OperatorItems::all(),
-                    rec.clone(),
-                ),
+                operators: OperatorCatalogService::new(OperatorItems::all(), rec.clone()),
                 instruments: rec.clone(),
             },
             expand: {
@@ -683,17 +673,17 @@ impl LoadOutboundPort for BddLoad {
                 let parsers = ParsersService::new(arguments.clone(), rec.clone());
                 let text = TextOpsService::new(arguments.clone(), parsers.clone(), rec.clone());
                 let calls = OperatorsService::new(arguments.clone(), parsers, text, rec.clone());
-                ryo_plan::ExpansionService::new(
+                ExpansionService::new(
                     CatalogService,
-                    OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
+                    OperatorCatalogService::new(OperatorItems::all(), rec.clone()),
                     arguments,
                     calls,
                     rec.clone(),
                 )
             },
-            kind_check: ryo_plan::KindCheckService::new(
+            kind_check: KindCheckService::new(
                 CatalogService,
-                CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+                CompareService::new(FunctionItems::all(), rec.clone()),
                 rec.clone(),
             ),
             typing: ryo_plan::factory::new((
@@ -708,8 +698,8 @@ impl LoadOutboundPort for BddLoad {
         .lower();
         let prepare = PrepareService::new(
             KernelsService::new(
-                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
-                CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+                &OperatorCatalogService::new(OperatorItems::all(), rec.clone()),
+                CompareService::new(FunctionItems::all(), rec.clone()),
                 ryo_symbols::factory::new(rec.clone()),
                 rec.clone(),
             ),
@@ -835,7 +825,7 @@ impl PathGlobsOutboundPort for BddGlobs {
 
     fn select(
         &self,
-        paths: &ryo_query::outbound::path_globs::types::SortedPaths,
+        paths: &SortedPaths,
         includes: &[&Self::Compiled],
         exclude: &Self::Compiled,
         out: &mut Vec<GlobPathOrdinal>,
@@ -866,8 +856,8 @@ struct BddCache {
 }
 
 impl CacheOutboundPort for BddCache {
-    fn persistence(&self) -> ryo_query::outbound::cache::types::CachePersistence {
-        ryo_query::outbound::cache::types::CachePersistence::Active
+    fn persistence(&self) -> CachePersistence {
+        CachePersistence::Active
     }
 
     fn read(&self) -> Result<Kept, CacheError> {
@@ -952,17 +942,13 @@ impl SchedulerOutboundPort for BddScheduler {
         Ok(work())
     }
 
-    fn spread_workers<T, F>(
-        &self,
-        limit: ryo_query::JobCount,
-        work: F,
-    ) -> Result<Spread<T>, SchedulerError>
+    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
     where
         T: Send,
-        F: Fn(JobNumber, ryo_query::JobCount) -> T + Sync,
+        F: Fn(JobNumber, JobCount) -> T + Sync,
     {
         let active = u32::from(limit).min(1_u32);
-        let share = ryo_query::JobCount::from(active);
+        let share = JobCount::from(active);
         let slots = vec![share; usize::try_from(active).unwrap_or(0_usize)];
         self.spread(slots, work)
     }
@@ -1011,7 +997,7 @@ impl QueryHeadingsOutboundPort for BddHeadings {
 }
 
 /// BDD environment for `QueryUseCase`.
-struct BddQueryEnv<Coordinator, D>(core::marker::PhantomData<(Coordinator, D)>);
+struct BddQueryEnv<Coordinator, D>(PhantomData<(Coordinator, D)>);
 
 impl<
     Coordinator: CrossFileServicePort<
@@ -1023,7 +1009,7 @@ impl<
             Symbols = SymbolTableService,
             Projector = FixtureProjector<Recorder>,
         >,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>,
+    D: InternServicePort<Instruments = Recorder>,
 > PipelineEnv for BddQueryEnv<Coordinator, D>
 {
     type CrossFile = Coordinator;
@@ -1040,7 +1026,7 @@ impl<
 }
 
 /// BDD environment for `RowsUseCase`.
-struct BddRowsEnv<Coordinator, D>(core::marker::PhantomData<(Coordinator, D)>);
+struct BddRowsEnv<Coordinator, D>(PhantomData<(Coordinator, D)>);
 
 impl<
     Coordinator: CrossFileServicePort<
@@ -1052,7 +1038,7 @@ impl<
             Symbols = SymbolTableService,
             Projector = FixtureProjector<Recorder>,
         >,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>,
+    D: InternServicePort<Instruments = Recorder>,
 > RowsEnv for BddRowsEnv<Coordinator, D>
 {
     type CrossFile = Coordinator;
@@ -1137,7 +1123,7 @@ fn bdd_query_run(world: &mut Behavior) {
     let kit = Recorder::default();
     let uc = ryo_query::factory::new(PipelineParts::<BddQueryEnv<_, _>> {
         scan: BddScan {
-            dictionaries: core::marker::PhantomData,
+            dictionaries: PhantomData,
             scans: Arc::clone(&scans),
             mode: world.scan_mode,
             rows_per_file: 1_usize,
@@ -1195,7 +1181,7 @@ fn bdd_rows_run(world: &mut Behavior) {
     let uc = ryo_query::factory::new((
         RowsPorts::<BddRowsEnv<_, _>> {
             scan: BddScan {
-                dictionaries: core::marker::PhantomData,
+                dictionaries: PhantomData,
                 scans: Arc::new(AtomicUsize::new(0_usize)),
                 mode: BddScanMode::EmitRows,
                 rows_per_file: world.rows_per_file,
@@ -1246,27 +1232,23 @@ fn bdd_rows_run(world: &mut Behavior) {
 }
 
 /// The colocated acceptance features of this crate, sorted.
-fn features()
--> ::std::result::Result<::std::vec::Vec<::std::path::PathBuf>, ::cargo_metadata::Error> {
-    let tests = ::cargo_metadata::MetadataCommand::new()
-        .manifest_path(::std::concat!(
-            ::std::env!("CARGO_MANIFEST_DIR"),
-            "/Cargo.toml"
-        ))
+fn features() -> Result<Vec<PathBuf>, MetadataError> {
+    let tests = MetadataCommand::new()
+        .manifest_path(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
         .no_deps()
-        .other_options(::std::vec!["--offline".into(), "--locked".into()])
+        .other_options(vec!["--offline".into(), "--locked".into()])
         .exec()?
         .workspace_root
-        .join(::std::file!())
+        .join(file!())
         .with_file_name("");
     let inbound = tests.with_file_name("src").join("inbound");
-    let mut features = ::std::vec::Vec::new();
+    let mut features = Vec::new();
     for namespace in ["use_cases", "contracts"] {
         let owners = inbound.join(namespace);
         if !owners.is_dir() {
             continue;
         }
-        for owner in ::std::fs::read_dir(owners)? {
+        for owner in std::fs::read_dir(owners)? {
             let owner = owner?.path();
             if owner.is_dir() {
                 features.push(owner.join("acceptance.feature"));
@@ -1283,19 +1265,13 @@ fn features()
 
 /// Fails unless every feature parses, every scenario and outline carries exactly one case word,
 /// and the features state a success and a refusal.
-fn check(features: &[::std::path::PathBuf]) -> ::std::vec::Vec<usize> {
-    ::std::assert!(!features.is_empty(), "no acceptance features discovered");
+fn check(features: &[PathBuf]) -> Vec<usize> {
+    assert!(!features.is_empty(), "no acceptance features discovered");
     let parsed = features
         .iter()
-        .map(|feature| {
-            ::cucumber::gherkin::Feature::parse_path(
-                feature,
-                ::cucumber::gherkin::GherkinEnv::default(),
-            )
-            .map_err(::std::boxed::Box::new)
-        })
-        .collect::<::std::result::Result<::std::vec::Vec<_>, _>>();
-    ::std::assert!(parsed.is_ok(), "every feature parses");
+        .map(|feature| Feature::parse_path(feature, GherkinEnv::default()).map_err(Box::new))
+        .collect::<Result<Vec<_>, _>>();
+    assert!(parsed.is_ok(), "every feature parses");
     let scenarios = parsed
         .iter()
         .flatten()
@@ -1305,12 +1281,12 @@ fn check(features: &[::std::path::PathBuf]) -> ::std::vec::Vec<usize> {
                 .iter()
                 .chain(feature.rules.iter().flat_map(|rule| rule.scenarios.iter()))
         })
-        .collect::<::std::vec::Vec<_>>();
-    ::std::assert!(
+        .collect::<Vec<_>>();
+    assert!(
         scenarios.iter().all(|scenario| !scenario.steps.is_empty()),
         "every scenario has executable steps"
     );
-    ::std::assert!(
+    assert!(
         scenarios.iter().all(|scenario| {
             (!matches!(
                 scenario.keyword.as_str(),
@@ -1334,7 +1310,7 @@ fn check(features: &[::std::path::PathBuf]) -> ::std::vec::Vec<usize> {
             .count()
             == 1
     });
-    ::std::assert!(
+    assert!(
         one_word_each,
         "every scenario and outline carries exactly one of @succeeds, @refuses, @fails, @rejects"
     );
@@ -1342,21 +1318,21 @@ fn check(features: &[::std::path::PathBuf]) -> ::std::vec::Vec<usize> {
         let stated = scenarios
             .iter()
             .any(|scenario| scenario.tags.iter().any(|tag| tag == word));
-        ::std::assert!(stated, "the features have a @{word} scenario");
+        assert!(stated, "the features have a @{word} scenario");
     }
     parsed
         .iter()
         .flatten()
-        .map(|feature| {
-            let expanded = ::cucumber::feature::Ext::expand_examples(feature.clone());
-            ::std::assert!(expanded.is_ok(), "every outline expands");
+        .map(|source| {
+            let expanded = Ext::expand_examples(source.clone());
+            assert!(expanded.is_ok(), "every outline expands");
             expanded
                 .iter()
                 .map(|feature| {
                     let background = feature
                         .background
                         .as_ref()
-                        .map_or(0, |background| background.steps.len());
+                        .map_or(0, |setup| setup.steps.len());
                     let direct: usize = feature
                         .scenarios
                         .iter()
@@ -1366,18 +1342,18 @@ fn check(features: &[::std::path::PathBuf]) -> ::std::vec::Vec<usize> {
                         .rules
                         .iter()
                         .map(|rule| {
-                            let background = background
+                            let rule_background = background
                                 + rule
                                     .background
                                     .as_ref()
-                                    .map_or(0, |background| background.steps.len());
+                                    .map_or(0, |setup| setup.steps.len());
                             rule.scenarios
                                 .iter()
-                                .map(|scenario| scenario.steps.len() + background)
+                                .map(|scenario| scenario.steps.len() + rule_background)
                                 .sum::<usize>()
                         })
                         .sum();
-                    ::std::assert!(direct + rules > 0, "every feature has executable scenarios");
+                    assert!(direct + rules > 0, "every feature has executable scenarios");
                     direct + rules
                 })
                 .sum()
@@ -1386,25 +1362,25 @@ fn check(features: &[::std::path::PathBuf]) -> ::std::vec::Vec<usize> {
 }
 
 /// Runs one feature, failing on a skipped step, on a failed step and when no step passed.
-async fn run(feature: ::std::path::PathBuf, expected_steps: usize) {
-    let result = <Behavior as ::cucumber::World>::cucumber()
+async fn run(feature: PathBuf, expected_steps: usize) {
+    let result = <Behavior as World>::cucumber()
         .with_default_cli()
         .fail_on_skipped()
         .run(feature)
         .await;
-    let failed = ::cucumber::writer::Stats::<Behavior>::execution_has_failed(&result);
-    let some_passed = ::cucumber::writer::Stats::<Behavior>::passed_steps(&result) != 0;
-    ::std::assert!(!failed, "a step failed or was skipped");
-    ::std::assert!(some_passed, "no step passed");
-    ::std::assert_eq!(
-        ::cucumber::writer::Stats::<Behavior>::passed_steps(&result),
+    let failed = Stats::<Behavior>::execution_has_failed(&result);
+    let some_passed = Stats::<Behavior>::passed_steps(&result) != 0;
+    assert!(!failed, "a step failed or was skipped");
+    assert!(some_passed, "no step passed");
+    assert_eq!(
+        Stats::<Behavior>::passed_steps(&result),
         expected_steps,
         "every discovered scenario and example must execute"
     );
 }
 
 #[::tokio::main(flavor = "current_thread")]
-async fn main() -> ::std::result::Result<(), ::cargo_metadata::Error> {
+async fn main() -> Result<(), MetadataError> {
     let features = features()?;
     let expected = check(&features);
     for (feature, expected_steps) in features.into_iter().zip(expected) {

@@ -1,0 +1,31 @@
+## 0.1.8
+
+Place the BDD runner imports in the file header and keep feature and background counts distinct.
+
+## 0.1.7
+
+Apply crate-visible command contracts to the CLI targets.
+
+## 0.1.6
+
+Check each command through the production build and shared composition.
+
+## 0.1.5
+
+Use the updated Rust crate layout for shared unit helper proofs.
+
+## 0.1.4
+
+Refresh pins for the CLI runner boundary. Other crate roles retain their current contracts.
+
+## 0.1.3
+
+Use the Rust crate release with a crate-visible test runner. Preserve the flat domain test layout.
+
+## 0.1.2
+
+Require each edge operation to implement its own service port. Keep the public factory as the only route to constructing the operation.
+
+## 0.1.1
+
+Check the generated factory constructor name and visibility while leaving its typed inputs and return contract to the role.

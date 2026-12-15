@@ -1,12 +1,33 @@
 //! Execute the original plan and worker feature files against the rebuilt services.
+use cucumber::event::ScenarioFinished;
+use cucumber::feature::Ext;
+use cucumber::gherkin::{Feature, GherkinEnv};
+use cucumber::writer::Stats;
+use cucumber::{World, given, then, when};
+use instrumentation::Off;
+use ryo_operators::prepare::service;
+use ryo_operators::prepare::service::PrepareService;
+use ryo_operators::{
+    Comparator, CountMark, ExpressionColumn, LogicalNode, NodeTable, OperatorCall, PlanExpression,
+    PlanInput, PlanInputList, PlanNumber, Prepare as _, ProbeMark, ProjectArguments, RowComparison,
+    RowCondition, RowsArguments, SelectArguments, SelectSource, SelectedColumns, SourceAlias,
+    StepScope,
+};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use std::io::{Result as IoResult, Write as _};
+use std::path::{Path, PathBuf};
+use tables::TestTable;
 #[path = "support/run/builder.rs"]
 mod builder;
 #[path = "support/tables/fake.rs"]
 mod tables;
-use cucumber::{given, then, when};
-use ryo_symbols::intern::interface::InternServicePort as _;
+
 /// Inputs and results shared by the steps of one scenario.
-#[derive(Debug, Default, cucumber::World)]
+#[derive(Debug, Default, World)]
 struct Behavior {
     /// Authored program or worker input.
     input: String,
@@ -41,8 +62,8 @@ fn answers(world: &mut Behavior, expected: String) {
     );
 }
 /// Discover every feature under the package's tests directory without following directory symlinks.
-fn features() -> std::io::Result<Vec<std::path::PathBuf>> {
-    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+fn features() -> IoResult<Vec<PathBuf>> {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let mut directories = vec![tests];
     let mut features = Vec::new();
     while let Some(directory) = directories.pop() {
@@ -64,19 +85,13 @@ fn features() -> std::io::Result<Vec<std::path::PathBuf>> {
 
 /// Fails unless every feature parses, every scenario and outline carries exactly one case word,
 /// and the features state a success and a refusal.
-fn check(features: &[::std::path::PathBuf]) -> ::std::vec::Vec<usize> {
-    ::std::assert!(!features.is_empty(), "no acceptance features discovered");
+fn check(features: &[PathBuf]) -> Vec<usize> {
+    assert!(!features.is_empty(), "no acceptance features discovered");
     let parsed = features
         .iter()
-        .map(|feature| {
-            ::cucumber::gherkin::Feature::parse_path(
-                feature,
-                ::cucumber::gherkin::GherkinEnv::default(),
-            )
-            .map_err(::std::boxed::Box::new)
-        })
-        .collect::<::std::result::Result<::std::vec::Vec<_>, _>>();
-    ::std::assert!(parsed.is_ok(), "every feature parses");
+        .map(|feature| Feature::parse_path(feature, GherkinEnv::default()).map_err(Box::new))
+        .collect::<Result<Vec<_>, _>>();
+    assert!(parsed.is_ok(), "every feature parses");
     let scenarios = parsed
         .iter()
         .flatten()
@@ -86,12 +101,12 @@ fn check(features: &[::std::path::PathBuf]) -> ::std::vec::Vec<usize> {
                 .iter()
                 .chain(feature.rules.iter().flat_map(|rule| rule.scenarios.iter()))
         })
-        .collect::<::std::vec::Vec<_>>();
-    ::std::assert!(
+        .collect::<Vec<_>>();
+    assert!(
         scenarios.iter().all(|scenario| !scenario.steps.is_empty()),
         "every scenario has executable steps"
     );
-    ::std::assert!(
+    assert!(
         scenarios.iter().all(|scenario| {
             (!matches!(
                 scenario.keyword.as_str(),
@@ -115,7 +130,7 @@ fn check(features: &[::std::path::PathBuf]) -> ::std::vec::Vec<usize> {
             .count()
             == 1
     });
-    ::std::assert!(
+    assert!(
         one_word_each,
         "every scenario and outline carries exactly one of @succeeds, @refuses, @fails, @rejects"
     );
@@ -123,14 +138,14 @@ fn check(features: &[::std::path::PathBuf]) -> ::std::vec::Vec<usize> {
         let stated = scenarios
             .iter()
             .any(|scenario| scenario.tags.iter().any(|tag| tag == word));
-        ::std::assert!(stated, "the features have a @{word} scenario");
+        assert!(stated, "the features have a @{word} scenario");
     }
     parsed
         .iter()
         .flatten()
         .map(|source| {
-            let expanded = ::cucumber::feature::Ext::expand_examples(source.clone());
-            ::std::assert!(expanded.is_ok(), "every outline expands");
+            let expanded = Ext::expand_examples(source.clone());
+            assert!(expanded.is_ok(), "every outline expands");
             expanded
                 .iter()
                 .map(|feature| {
@@ -158,7 +173,7 @@ fn check(features: &[::std::path::PathBuf]) -> ::std::vec::Vec<usize> {
                                 .sum::<usize>()
                         })
                         .sum();
-                    ::std::assert!(direct + rules > 0, "every feature has executable scenarios");
+                    assert!(direct + rules > 0, "every feature has executable scenarios");
                     direct + rules
                 })
                 .sum()
@@ -167,13 +182,12 @@ fn check(features: &[::std::path::PathBuf]) -> ::std::vec::Vec<usize> {
 }
 
 /// Runs one feature, failing on a skipped step, on a failed step and when no step passed.
-async fn run(feature: ::std::path::PathBuf, expected_steps: usize) {
-    let result = <Behavior as ::cucumber::World>::cucumber()
+async fn run(feature: PathBuf, expected_steps: usize) {
+    let result = <Behavior as World>::cucumber()
         .with_default_cli()
         .after(|_, _, scenario, finished, _| {
             Box::pin(async move {
-                if matches!(finished, ::cucumber::event::ScenarioFinished::StepPassed) {
-                    use std::io::Write as _;
+                if matches!(finished, ScenarioFinished::StepPassed) {
                     let recorded =
                         writeln!(std::io::stdout().lock(), "OP_SCENARIO\t{}", scenario.name);
                     assert!(recorded.is_ok(), "write complete scenario receipt");
@@ -183,19 +197,19 @@ async fn run(feature: ::std::path::PathBuf, expected_steps: usize) {
         .fail_on_skipped()
         .run(feature)
         .await;
-    let failed = ::cucumber::writer::Stats::<Behavior>::execution_has_failed(&result);
-    let some_passed = ::cucumber::writer::Stats::<Behavior>::passed_steps(&result) != 0;
-    ::std::assert!(!failed, "a step failed or was skipped");
-    ::std::assert!(some_passed, "no step passed");
-    ::std::assert_eq!(
-        ::cucumber::writer::Stats::<Behavior>::passed_steps(&result),
+    let failed = Stats::<Behavior>::execution_has_failed(&result);
+    let some_passed = Stats::<Behavior>::passed_steps(&result) != 0;
+    assert!(!failed, "a step failed or was skipped");
+    assert!(some_passed, "no step passed");
+    assert_eq!(
+        Stats::<Behavior>::passed_steps(&result),
         expected_steps,
         "every discovered scenario and example must execute"
     );
 }
 
 #[::tokio::main(flavor = "current_thread")]
-async fn main() -> std::io::Result<()> {
+async fn main() -> IoResult<()> {
     let features = features()?;
     let expected = check(&features);
     for (feature, expected_steps) in features.into_iter().zip(expected) {
@@ -204,55 +218,42 @@ async fn main() -> std::io::Result<()> {
     Ok(())
 }
 
-use builder::{execute, kernels, restore};
-use instrumentation::Off;
-use ryo_operators::{self as ops, Prepare as _};
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::Shape,
-        types::{CellKind, ShapeColumn},
-    },
-};
-use tables::TestTable;
 /// Prepare a two-step program against its declared dependency.
 fn plan(input: &str) -> String {
-    use ops::prepare::service;
-    let rows = ops::OperatorCall::Rows(
-        ops::RowsArguments {
+    let rows = OperatorCall::Rows(
+        RowsArguments {
             columns: vec!["id".to_owned().into()],
             rows: Vec::new(),
         }
         .into(),
     );
-    let project = ops::OperatorCall::Project(ops::ProjectArguments {
+    let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec!["id".to_owned().into()],
     });
     let mut graph = service::logical_program();
     let _node = service::node(
         &mut graph,
-        ops::LogicalNode {
+        LogicalNode {
             call: &rows,
-            inputs: ops::PlanInputList(&[]),
-            scope: ops::StepScope::PerFile,
+            inputs: PlanInputList(&[]),
+            scope: StepScope::PerFile,
         },
     );
-    let refs = [ops::PlanInput::Node(
+    let refs = [PlanInput::Node(
         if input == "reads earlier" { 0 } else { 2 }.into(),
     )];
     let _project = service::node(
         &mut graph,
-        ops::LogicalNode {
+        LogicalNode {
             call: &project,
-            inputs: ops::PlanInputList(&refs),
-            scope: ops::StepScope::PerFile,
+            inputs: PlanInputList(&refs),
+            scope: StepScope::PerFile,
         },
     );
-    let mut symbols = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
-    match service::PrepareService::new(
-        kernels(ryo_symbols::factory::new(Off), Off),
+    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    match PrepareService::new(
+        builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         Off,
     )
@@ -268,46 +269,44 @@ fn observe(input: &str) -> String {
         name: "id".to_owned().into(),
         kind: CellKind::Number,
     }]);
-    let column = ops::PlanExpression::Column(ops::ExpressionColumn {
-        alias: ops::SourceAlias::Unwritten,
+    let column = PlanExpression::Column(ExpressionColumn {
+        alias: SourceAlias::Unwritten,
         column: "id".to_owned().into(),
     });
-    let select = ops::OperatorCall::Select(ops::SelectArguments {
-        sources: vec![ops::SelectSource {
+    let select = OperatorCall::Select(SelectArguments {
+        sources: vec![SelectSource {
             step: 0.into(),
-            alias: ops::SourceAlias::Unwritten,
+            alias: SourceAlias::Unwritten,
         }],
-        columns: ops::SelectedColumns::All,
-        condition: ops::RowCondition::Tested(
-            ops::PlanExpression::Compare(ops::RowComparison {
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(
+            PlanExpression::Compare(RowComparison {
                 left: Box::new(column),
-                comparator: ops::Comparator::Equal,
-                right: Box::new(ops::PlanExpression::Number(ops::PlanNumber::Whole(
-                    2.into(),
-                ))),
+                comparator: Comparator::Equal,
+                right: Box::new(PlanExpression::Number(PlanNumber::Whole(2.into()))),
             })
             .into(),
         ),
-        probe: ops::ProbeMark::Unmarked,
-        count: ops::CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
     });
     let tables = if input == "held" {
         vec![TestTable::from_rows(&shape, &[&[1], &[2]])]
     } else {
         Vec::new()
     };
-    match restore(
+    match builder::restore(
         builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &select,
-        [ops::PlanInput::Relation(0.into())],
+        [PlanInput::Relation(0.into())],
         &[shape],
         tables,
         Off,
     )
-    .and_then(|mut work| execute(&mut work))
+    .and_then(|mut work| builder::execute(&mut work))
     {
-        Ok(ops::NodeTable::Materialized(table)) => {
+        Ok(NodeTable::Materialized(table)) => {
             assert!(
                 table.names().eq(["id"]),
                 "filter must preserve its input schema"
