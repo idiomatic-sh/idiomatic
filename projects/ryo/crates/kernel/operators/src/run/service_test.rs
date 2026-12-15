@@ -299,6 +299,27 @@ mod text_map;
 mod tree_rows;
 
 #[test]
+fn packed_reader_exposes_the_packers_rewritten_cells() {
+    use ryo_table::{
+        pack_tables::interface::PackTablesServicePort as _, table::types::PackedColumn,
+    };
+    let mut work = projections(&[]);
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "name".to_owned().into(),
+        kind: CellKind::Symbol,
+    }]);
+    let original = TestTable::from_rows(&shape, &[&[2], &[5]]);
+    let packed = work
+        .worker
+        .pack(&original, 0.into(), [PackedColumn::Constant(23.into())])
+        .expect("one column");
+    let reader = work.worker.packed(&packed);
+    assert_eq!(reader.rows(), 2.into());
+    assert_eq!(reader.cell(1.into(), 0.into()), 23.into());
+    assert_eq!(original.cell(1.into(), 0.into()), 5.into());
+}
+
+#[test]
 fn worker_storage_retains_column_order_and_bind_identity() {
     use crate::run::service as worker;
     use ryo_table::{
