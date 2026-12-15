@@ -15,7 +15,6 @@ use crate::compare::types::{
     ExpressionColumn, ExpressionPair, FunctionCall, LiteralText, LiteralWord, PlanConstant,
     PlanExpression, PlanNumber, Scalar, SourceAlias, SymbolSet, WholeNumber,
 };
-use crate::kernels::service::KernelsService;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::interface::Prepare as _;
@@ -217,7 +216,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
         glob_calls: Arc::clone(&glob_calls),
     };
     let prepare = PrepareService::new(
-        KernelsService::new(
+        crate::kernels::factory::new(
             &OperatorCatalogService::new(OperatorItems::all(), Off),
             counting,
             ryo_symbols::factory::new(Off),

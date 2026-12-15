@@ -9,7 +9,6 @@ use crate::compare::types::{
 };
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::kernels::service::KernelsService;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
@@ -73,7 +72,7 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
     assert_eq!(shape.as_ref().len(), 3);
 
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let kernels = KernelsService::new(
+    let kernels = crate::kernels::factory::new(
         &OperatorCatalogService::new(OperatorItems::all(), Off),
         CompareService::new(FunctionItems::all(), Off),
         ryo_symbols::factory::new(Off),

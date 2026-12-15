@@ -8,8 +8,11 @@ use op::Prepare as _;
 use op::prepare::service as plan;
 use ryo_operators as op;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::kernels::concepts::active_kernel::interface::{
+    ActiveKernelFactory, ActiveKernelServicePort,
+};
 use ryo_operators::kernels::interface::KernelsServicePort;
-use ryo_operators::kernels::types::{KernelRun, PreparedStep};
+use ryo_operators::kernels::types::PreparedStep;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::run::concepts::run_driver::interface::RunDriverServicePort;
 use ryo_operators::run::interface::RunServicePort;
@@ -833,17 +836,24 @@ impl<K: KernelPrepareServicePort> KernelPrepareServicePort for DirectKernel<K> {
 impl<S: WorkerTablesServicePort, K: KernelsServicePort<S>> KernelsServicePort<S>
     for DirectKernel<K>
 {
-    fn kernel<D, P, R>(
-        &self,
-        step: &PreparedStep,
-        run: &mut KernelRun<'_, D, S, P, R>,
-    ) -> Result<(), OperatorFault>
+}
+
+impl<S: WorkerTablesServicePort, K: KernelsServicePort<S>> ActiveKernelFactory<S>
+    for DirectKernel<K>
+{
+    fn new<'a, D, P, R>(
+        kernels: &'a Self,
+        driver: &'a D,
+        inputs: &'a mut P,
+        resources: &'a mut R,
+    ) -> impl ActiveKernelServicePort<'a, S> + 'a
     where
+        S: 'a,
         D: RunDriverServicePort<S>,
         P: PlanInputs<S>,
         R: Resources,
     {
-        self.0.kernel(step, run)
+        K::new(&kernels.0, driver, inputs, resources)
     }
 }
 

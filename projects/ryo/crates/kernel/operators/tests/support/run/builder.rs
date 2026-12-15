@@ -49,7 +49,7 @@ where
     I: Instruments,
     Words: InternServicePort,
 {
-    KernelsService::new(
+    ryo_operators::kernels::factory::new(
         &OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
         CompareService::new(FunctionItems::all(), kit.clone()),
         dictionaries,
@@ -378,7 +378,7 @@ where
     Words: InternServicePort,
 {
     let compare = CompareService::new(items.clone(), kit.clone());
-    let kernels = KernelsService::new(
+    let kernels = ryo_operators::kernels::factory::new(
         &OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
         compare,
         dictionaries.clone(),

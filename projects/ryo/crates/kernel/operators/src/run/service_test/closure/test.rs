@@ -6,7 +6,6 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::select::service as select;
 use crate::kernels::concepts::traversal::service::graph_fault;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
-use crate::kernels::service::KernelsService;
 use crate::operator_catalog::concepts::select_execution::service as seed;
 use crate::run::service_test::graphs::test;
 use crate::test_tables::{PORTS, PortCall, Store};
@@ -69,7 +68,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
         panic!("expected select");
     };
     let shapes = node.source_shapes.iter().collect::<Vec<_>>();
-    let kernels = KernelsService::new(
+    let kernels = crate::kernels::factory::new(
         &OperatorCatalogService::new(OperatorItems::all(), Off),
         CompareService::new(FunctionItems::all(), Off),
         ryo_symbols::factory::new(Off),

@@ -13,7 +13,7 @@ use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     AntijoinArguments, Comparator, CompareService, CountMark, EdgeArguments, EdgeKeys,
-    ExpressionColumn, FunctionCall, FunctionItems, KernelsService, LogicalNode, NodeTable,
+    ExpressionColumn, FunctionCall, FunctionItems, LogicalNode, NodeTable,
     OperatorBindings, OperatorCall, OperatorCatalogService, OperatorFault, OperatorItems,
     OperatorName, PlanConstant, PlanExpression, PlanInput, PlanInputList, PrepareService,
     ProbeMark, RenderSyntaxArguments, RowComparison, RowCondition, RowsArguments,
@@ -370,7 +370,7 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
     let prepare = |substitute| {
         let catalog = OperatorCatalogService::new(ReplacementOperators(Some(substitute)), Off);
         let compare = CompareService::new(FunctionItems::all(), Off);
-        KernelsService::new(
+        ryo_operators::kernels::factory::new(
             &catalog,
             compare,
             ryo_symbols::factory::new(Off),
@@ -452,7 +452,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     let mut work = crate::operations::workload(OperatorName::Rows, 1, Off).unwrap();
     let functions = FunctionItems::all();
     let compare = CompareService::new(functions.clone(), Off);
-    let kernels = KernelsService::new(
+    let kernels = ryo_operators::kernels::factory::new(
         &catalog,
         compare,
         ryo_symbols::factory::new(Off),
@@ -735,7 +735,7 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
     let items = WrongKind(FunctionItems::all());
     let mut work = scalar_work(column(), literal("Z"), items.clone());
     let compare = CompareService::new(items.clone(), Off);
-    let kernels = KernelsService::new(
+    let kernels = ryo_operators::kernels::factory::new(
         &OperatorCatalogService::new(OperatorItems::all(), Off),
         compare,
         ryo_symbols::factory::new(Off),

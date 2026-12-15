@@ -12,7 +12,7 @@ use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    CompareService, Demand, FunctionItems, KernelsService, LogicalNode, NodeTable, OperatorCall,
+    CompareService, Demand, FunctionItems, LogicalNode, NodeTable, OperatorCall,
     OperatorCatalogService, OperatorFault, OperatorItems, OperatorName, PartitionSubgraphSnapshot,
     PlanInput, PlanInputList, PlanNodeId, Prepare, PrepareService, PreparedProgram,
     PreparedSnapshot, ProjectArguments, SnapshotServicePort, StepScope,
@@ -54,7 +54,7 @@ pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
     let uniqueness = ops::kernels::concepts::select_uniqueness::factory::new(Off);
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
-            KernelsService::new(
+            ryo_operators::kernels::factory::new(
                 &OperatorCatalogService::new(OperatorItems::all(), Off),
                 hint::black_box(compare.clone()),
                 dictionaries.clone(),
