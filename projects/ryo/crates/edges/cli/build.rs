@@ -1,6 +1,6 @@
 //! Writes `src/languages.rs`, the one file that links the nine language crates, from the directories
 //! of `../../languages/adapters`: every language crate is always linked and verified against
-//! `Cargo.toml` so no language is listed by hand and none is forgotten. The file is kept in the
+//! `Cargo.toml` so every discovered language must have an explicit worker selection. The file is kept in the
 //! repository as it is written, and rewritten only when it changes.
 
 use std::fmt::Write as _;
@@ -13,7 +13,7 @@ const LANGUAGES: &str = "../../languages/adapters";
 /// The head of the generated file, matching the `languages` template of the command line spec.
 const HEAD: &str = "// this file is the command line's one registry of languages, generated from the directories of `../../languages/adapters`: it is the edge's composition of them.
 //! The language providers this build links, one per adapter directory: each is linked for its
-//! registration, which discovery finds, and is named nowhere else.
+//! registration with the policies selected by this edge.
 
 use instrumentation::Instruments;
 use ryo_language::LanguageConnection;
@@ -111,19 +111,9 @@ const TAIL: &str = "        ]);
     }
 ";
 
-/// The public settings module signals a provider with typed configuration.
-/// This edge chooses the defaults. Other callers may supply their own values.
-fn settings(provider: &Path, name: &str) -> String {
-    if provider.join("src/settings.rs").is_file() {
-        format!("\n            ryo_{name}::settings::Settings::default(),")
-    } else {
-        String::new()
-    }
-}
-
 /// Select the relation policies here, keeping discovery and the worker lifetime
 /// identical for standalone and production registrations.
-fn registration(text: &mut String, provider: &Path, name: &str) -> std::fmt::Result {
+fn registration(text: &mut String, name: &str) -> Result<(), String> {
     let relations = match name {
         "css" => "ryo_language::TargetRoles {
                     targets: ryo_language::TargetsService,
@@ -134,6 +124,7 @@ fn registration(text: &mut String, provider: &Path, name: &str) -> std::fmt::Res
         "go" => "ryo_language::TermsService",
         "json" => "ryo_language::DecodedService",
         "markdown" => "ryo_language::TargetsService",
+        "python" => "ryo_python::settings::Settings::default()",
         "rust" => "ryo_language::ExpansionRoles {
                     elements: ryo_language::ElementReadsService,
                     decoded: ryo_language::DecodedService,
@@ -153,7 +144,16 @@ fn registration(text: &mut String, provider: &Path, name: &str) -> std::fmt::Res
                     links: ryo_language::TargetsService,
                     base: ryo_language::author::concepts::targets::service::TargetResolutionService::owned(observer),
                 }",
-        _ => "",
+        _ => return Err(format!("choose worker policies for the discovered {name} provider in edges/cli/build.rs")),
+    };
+    let source = match name {
+        "python" | "rust" => "()",
+        _ => "ryo_language::SourceTextService::owned(observer.clone())",
+    };
+    let diagnostics = match name {
+        "rust" => "()",
+        "html" => "ryo_language::DiagnosticRowsService::new(observer.clone(), words.clone())",
+        _ => "ryo_language::DiagnosticRowsService::new(observer, words.clone())",
     };
     writeln!(
         text,
@@ -170,23 +170,8 @@ fn registration(text: &mut String, provider: &Path, name: &str) -> std::fmt::Res
         let project = || ryo_language::ProjectDependencies {{
             files: (self.files)(self.kit.clone()),
             context: (self.context)(self.kit.clone()),
-        }};"
-    )?;
-    let input = if relations.is_empty() {
-        "project()"
-    } else {
-        let source = match name {
-            "rust" => "()",
-            _ => "ryo_language::SourceTextService::owned(observer.clone())",
-        };
-        let diagnostics = match name {
-            "rust" => "()",
-            "html" => "ryo_language::DiagnosticRowsService::new(observer.clone(), words.clone())",
-            _ => "ryo_language::DiagnosticRowsService::new(observer, words.clone())",
-        };
-        writeln!(
-            text,
-            "        let words = dictionaries.clone();
+        }};
+        let words = dictionaries.clone();
         let trees = ryo_language::LanguageRegistration::<I>::trees(registrar);
         let lookup = ryo_language::FileTrees::lookup(trees).clone();
         let selected = ryo_language::factory::new(ryo_language::WalkSelection {{
@@ -201,28 +186,11 @@ fn registration(text: &mut String, provider: &Path, name: &str) -> std::fmt::Res
                 relations: {relations},
             }},
         }})
-        .registration();"
-        )?;
-        "selected"
-    };
-    let config = settings(provider, name);
-    if config.is_empty() {
-        writeln!(
-            text,
-            "        ryo_{name}::factory::new(self.kit.clone(), {input}, dictionaries, registrar)"
-        )?;
-    } else {
-        writeln!(
-            text,
-            "        ryo_{name}::factory::new(
-            self.kit.clone(),
-            {input},
-            dictionaries,
-            registrar,{config}
-        )"
-        )?;
-    }
-    writeln!(text, "    }}")
+        .registration();
+        ryo_{name}::factory::new(self.kit.clone(), selected, dictionaries, registrar)
+    }}"
+    )
+    .map_err(|error| error.to_string())
 }
 
 /// Discovers every language adapter crate and regenerates `src/languages.rs` when needed.
@@ -269,8 +237,7 @@ fn main() -> Result<(), String> {
     }
     text.push_str(TAIL);
     for name in &names {
-        registration(&mut text, &crate_dir.join(LANGUAGES).join(name), name)
-            .map_err(|error| error.to_string())?;
+        registration(&mut text, name)?;
     }
     text.push_str("}\n");
     text.push_str(

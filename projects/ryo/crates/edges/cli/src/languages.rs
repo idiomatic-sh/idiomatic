@@ -1,6 +1,6 @@
 // this file is the command line's one registry of languages, generated from the directories of `../../languages/adapters`: it is the edge's composition of them.
 //! The language providers this build links, one per adapter directory: each is linked for its
-//! registration, which discovery finds, and is named nowhere else.
+//! registration with the policies selected by this edge.
 
 use instrumentation::Instruments;
 use ryo_language::LanguageConnection;
@@ -284,13 +284,23 @@ where
             files: (self.files)(self.kit.clone()),
             context: (self.context)(self.kit.clone()),
         };
-        ryo_python::factory::new(
-            self.kit.clone(),
-            project(),
-            dictionaries,
-            registrar,
-            ryo_python::settings::Settings::default(),
-        )
+        let words = dictionaries.clone();
+        let trees = ryo_language::LanguageRegistration::<I>::trees(registrar);
+        let lookup = ryo_language::FileTrees::lookup(trees).clone();
+        let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+            instruments: self.kit.clone(),
+            project,
+            worker: move |observer: I| ryo_language::TextRoles {
+                dictionaries: words.clone(),
+                lookup: lookup.clone(),
+                cells: ryo_language::CellsService,
+                source: (),
+                diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+                relations: ryo_python::settings::Settings::default(),
+            },
+        })
+        .registration();
+        ryo_python::factory::new(self.kit.clone(), selected, dictionaries, registrar)
     }
 
     /// Bind the rust provider to this registry's selected policies.
