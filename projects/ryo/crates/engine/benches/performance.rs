@@ -71,8 +71,8 @@ where
     I: instrumentation::Instruments,
 {
     Workers {
-        trees: crate::fake_store::trees(kit.clone()),
-        table: crate::fake_store::table(kit.clone()),
+        trees: fake_store::trees(kit.clone()),
+        table: fake_store::table(kit.clone()),
         dictionaries: ryo_symbols::factory::new(kit.clone()),
         unmeasured: ryo_symbols::factory::new(instrumentation::Off),
         kit,

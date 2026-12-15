@@ -69,9 +69,12 @@ impl<I: Instruments, D: Words<Instruments = I>> ryo_language::WalkFactoryService
     }
 }
 
+/// Numbered walk over the immutable corpus.
+type CorpusWalk<I, D, T> = NumberedWalk<ScanWalkFactory<I, D>, I, D, SymbolTableService, T>;
+
 /// The replay fixtures include the cost of opening a fresh typed walk per captured file.
 struct FreshReaderPerFile<'s, I: Instruments, D: Words<Instruments = I>, T: TreesServicePort>(
-    &'s NumberedWalk<ScanWalkFactory<I, D>, I, D, SymbolTableService, T>,
+    &'s CorpusWalk<I, D, T>,
 );
 impl<I: Instruments, D: Words<Instruments = I>, T: TreesServicePort> ryo_language::TypedReader
     for FreshReaderPerFile<'_, I, D, T>
@@ -79,7 +82,6 @@ impl<I: Instruments, D: Words<Instruments = I>, T: TreesServicePort> ryo_languag
     fn visit(
         &mut self,
         visit: ryo_language::VisitRequest<'_>,
-
         symbols: &mut ryo_language::Symbols,
         consume: &mut impl ryo_language::NumberedConsumer,
     ) -> Result<(), ryo_language::WalkError> {
@@ -88,7 +90,7 @@ impl<I: Instruments, D: Words<Instruments = I>, T: TreesServicePort> ryo_languag
 }
 /// Opener creating a [`FreshReaderPerFile`] backed by [`NumberedWalk`].
 struct ScanOpeners<I: Instruments, D: Words<Instruments = I>, T: TreesServicePort>(
-    Arc<NumberedWalk<ScanWalkFactory<I, D>, I, D, SymbolTableService, T>>,
+    Arc<CorpusWalk<I, D, T>>,
 );
 impl<I: Instruments, D: Words<Instruments = I>, T: TreesServicePort> WholeFileOpeners
     for ScanOpeners<I, D, T>
@@ -225,12 +227,14 @@ where
     I: Instruments;
 
 /// Builds a [`ScanPrepared`] harness from decoded corpus files and measuring kit `kit`.
-fn build_scan_state<I, D, O, T: TreesServicePort, A: TableServicePort + 'static>(
+fn build_scan_state<I, D, O, T, A>(
     programs: Programs,
     raw: Vec<FixtureFile>,
     kit: Workers<I, D, O, T, A>,
 ) -> Result<ScanPrepared<I, D, O, T, A>, ReplayError>
 where
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
     I: Instruments,
@@ -303,7 +307,7 @@ where
 }
 
 /// Opens a shared scan session and executes `body` with `(service, scratch)`.
-fn with_session<I, D, O, T: TreesServicePort, A: TableServicePort + 'static, Out>(
+fn with_session<I, D, O, T, A, Out>(
     state: &ScanPrepared<I, D, O, T, A>,
     programs: &Programs,
     rule_ords: &[u32],
@@ -313,6 +317,8 @@ fn with_session<I, D, O, T: TreesServicePort, A: TableServicePort + 'static, Out
     ) -> Out,
 ) -> Out
 where
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
     I: Instruments,
@@ -373,13 +379,7 @@ where
 }
 
 /// Runs `ScanService` over two worker shards for split Rule 2 into two authentic [`Handover`]s.
-pub(crate) fn carry_files_into_handovers<
-    I,
-    D,
-    O,
-    T: TreesServicePort,
-    A: TableServicePort + 'static,
->(
+pub(crate) fn carry_files_into_handovers<I, D, O, T, A>(
     kit: Workers<I, D, O, T, A>,
     present: &str,
     raw: &[FixtureFile],
@@ -387,6 +387,8 @@ pub(crate) fn carry_files_into_handovers<
     cross_file: &impl CrossFile<Store = BenchStore, Instruments = I>,
 ) -> Result<Vec<Handover<BenchStore>>, ReplayError>
 where
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
     I: Instruments,
@@ -438,11 +440,13 @@ where
 }
 
 /// Runs one `share` + `open` + `scan` batch over all 3 rules, optionally inside `bencher`.
-fn run_scan_all<I, D, O, T: TreesServicePort, A: TableServicePort + 'static, const N: usize>(
+fn run_scan_all<I, D, O, T, A, const N: usize>(
     state: &ScanPrepared<I, D, O, T, A>,
     bencher: Option<Bencher<'_, '_>>,
 ) -> ScanObserved
 where
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
     I: Instruments,
@@ -601,16 +605,21 @@ pub(crate) fn visit_and_publish(bencher: Bencher<'_, '_>, count: u32) {
 /// The pinned batch totals and per-file projection from the original syntax events.
 type ScanExpected = ProjectionAnswers<PublishedRows, 7>;
 
+/// Prepared component replay for a single selected scan branch.
+type BranchPreparation<D, O, T, A> = Result<
+    Preparation<ScanPrepared<ryo_replay::ComponentKit, D, O, T, A>, ScanExpected>,
+    ReplayError,
+>;
+
 /// One file with both local projections certified or the filtered projection skipped.
-pub(crate) fn branch_case<D, O, T: TreesServicePort, A: TableServicePort + 'static>(
+pub(crate) fn branch_case<D, O, T, A>(
     capture: &Capture,
     kit: Workers<ryo_replay::ComponentKit, D, O, T, A>,
     branch: Branch,
-) -> Result<
-    Preparation<ScanPrepared<ryo_replay::ComponentKit, D, O, T, A>, ScanExpected>,
-    ReplayError,
->
+) -> BranchPreparation<D, O, T, A>
 where
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
     D: Words<Instruments = ryo_replay::ComponentKit>,
     O: Words<Instruments = Off>,
 {
@@ -636,14 +645,13 @@ where
 }
 
 /// Replay the non-certifiable lower(name) expression, including real row location.
-pub(crate) fn folded_case<D, O, T: TreesServicePort, A: TableServicePort + 'static>(
+pub(crate) fn folded_case<D, O, T, A>(
     capture: &Capture,
     kit: Workers<ryo_replay::ComponentKit, D, O, T, A>,
-) -> Result<
-    Preparation<ScanPrepared<ryo_replay::ComponentKit, D, O, T, A>, ScanExpected>,
-    ReplayError,
->
+) -> BranchPreparation<D, O, T, A>
 where
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
     D: Words<Instruments = ryo_replay::ComponentKit>,
     O: Words<Instruments = Off>,
 {

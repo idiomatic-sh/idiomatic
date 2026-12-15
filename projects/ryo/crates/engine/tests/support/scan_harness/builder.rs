@@ -35,6 +35,9 @@ pub(crate) struct ScanHarnessSpec<'a> {
     pub paths: &'a [SourcePath<'a>],
 }
 
+/// Shared scan service underlying the borrowed worker scratch.
+type SessionService<D, O, T, A> = ScanService<DemoScanEnv<PointLog, D, O, T, A>>;
+
 /// Active worker handle yielded by `with_scan_worker`.
 pub(crate) struct ScanSession<
     's,
@@ -44,8 +47,8 @@ pub(crate) struct ScanSession<
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = PointLog>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
 > {
-    pub service: &'s ScanService<DemoScanEnv<PointLog, D, O, T, A>>,
-    pub scratch: <ScanService<DemoScanEnv<PointLog, D, O, T, A>> as ScanWorkers>::Scratch<'s>,
+    pub service: &'s SessionService<D, O, T, A>,
+    pub scratch: <SessionService<D, O, T, A> as ScanWorkers>::Scratch<'s>,
     pub places: &'a [BindingPlace],
     pub sink: &'a mut RecordingSink,
     pub paths: &'a [SourcePath<'a>],
@@ -138,12 +141,14 @@ pub(crate) fn enabled_rule(
 }
 
 /// Runs `body` inside an opened `ScanService` worker for `spec`, closing the worker on exit.
-pub(crate) fn with_scan_worker<F, D, O, T: TreesServicePort, A: TableServicePort + 'static>(
-    service: &ScanService<DemoScanEnv<PointLog, D, O, T, A>>,
+pub(crate) fn with_scan_worker<F, D, O, T, A>(
+    service: &SessionService<D, O, T, A>,
     log: &PointLog,
     spec: &ScanHarnessSpec<'_>,
     body: F,
 ) where
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = PointLog>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
     F: FnOnce(&mut ScanSession<'_, '_, T, A, D, O>),
@@ -245,20 +250,21 @@ impl crate::subject::HostTables for LargeTextHost {
     }
 }
 
+/// Numbered language reader used by the large-host fixture.
+type HostWalk<D, T> = ryo_language::NumberedWalk<
+    crate::walk_fixture::DemoWalkFactory<instrumentation::Off, D>,
+    instrumentation::Off,
+    D,
+    ryo_language::SymbolTableService,
+    T,
+>;
+
 /// Opener for large text scans.
 pub(crate) struct HostOpeners<
     T: TreesServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
 > {
-    walk: std::sync::Arc<
-        ryo_language::NumberedWalk<
-            crate::walk_fixture::DemoWalkFactory<instrumentation::Off, D>,
-            instrumentation::Off,
-            D,
-            ryo_language::SymbolTableService,
-            T,
-        >,
-    >,
+    walk: std::sync::Arc<HostWalk<D, T>>,
 }
 
 impl<
@@ -282,7 +288,7 @@ impl<
 }
 
 /// `ScanEnv` wired to [`LargeTextHost`].
-pub(crate) struct HostScanEnv<D, T, A>(std::marker::PhantomData<fn() -> (D, T, A)>);
+pub(crate) struct HostScanEnv<D, T, A>(std::marker::PhantomData<(D, T, A)>);
 impl<
     T: TreesServicePort,
     A: TableServicePort + 'static,

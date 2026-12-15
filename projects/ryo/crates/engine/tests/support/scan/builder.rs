@@ -91,13 +91,16 @@ impl<K: Instruments> ProjectTables<K> for DemoProjectTables {
     }
 }
 
+/// Numbered walk selected by the fixture's composition root.
+type DemoNumberedWalk<I, D, T> = NumberedWalk<DemoWalkFactory<I, D>, I, D, SymbolTableService, T>;
+
 /// Open the demo walk once for each scan worker.
 pub(crate) struct DemoOpeners<
     T: TreesServicePort,
     I: Instruments,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
 > {
-    walk: Arc<NumberedWalk<DemoWalkFactory<I, D>, I, D, SymbolTableService, T>>,
+    walk: Arc<DemoNumberedWalk<I, D, T>>,
 }
 
 impl<
