@@ -188,12 +188,15 @@ impl super::super::interface::OperatorsItem for ChangedSpelling<'_> {
     fn inputs(&self) -> crate::StepInputs {
         super::factory::new(self.0).inputs()
     }
-    fn shape(&self, inputs: &[&ryo_table::Shape]) -> Result<ryo_table::Shape, OperatorFault> {
+    fn shape(
+        &self,
+        inputs: &[&ryo_table::table::schema::Shape],
+    ) -> Result<ryo_table::table::schema::Shape, OperatorFault> {
         super::factory::new(self.0).shape(inputs)
     }
     fn prepare(
         &self,
-        inputs: &[&ryo_table::Shape],
+        inputs: &[&ryo_table::table::schema::Shape],
     ) -> Result<crate::operator_catalog::types::SelectedRecipe, OperatorFault> {
         let changed = literals(&["name"], &[&["substituted"]]);
         super::factory::new(&changed).prepare(inputs)
@@ -208,7 +211,7 @@ fn item_contract_rejects_an_altered_selected_spelling() {
             crate::cases::sample!(Rows, ChangedSpelling),
             crate::OperatorName::Rows,
             &[],
-            crate::cases::projected(&[("name", ryo_table::CellKind::Symbol)]),
+            crate::cases::projected(&[("name", ryo_table::table::types::CellKind::Symbol)]),
             crate::cases::Recipe::Rows,
         );
     })
