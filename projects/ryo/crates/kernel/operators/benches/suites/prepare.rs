@@ -383,11 +383,12 @@ target!(
 /// Measure one preparation service and execute the resulting graph to check the recipe.
 pub(crate) struct BindingReplay<T>(std::marker::PhantomData<T>);
 impl<
+    Bind: FnOnce(ryo_replay::ComponentKit, &Tree) -> Prefix,
     Prefix: ryo_operators::prefix::interface::PrefixServicePort + 'static,
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     Words: ryo_symbols::intern::interface::InternServicePort,
     T: BindingTarget,
-> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, (Tree, Prefix))>
+> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, (Tree, Bind))>
     for BindingReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
@@ -403,11 +404,13 @@ impl<
     type Output<'a> = Result<ops::NodeTable<crate::tables::TestTable>, ops::OperatorFault>;
     fn prepare(
         capture: &Capture,
-        kit: (ryo_replay::RecordingKit, Words, (Tree, Prefix)),
+        kit: (ryo_replay::RecordingKit, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, file_tree) = kit;
+        let (kit, dictionaries, (file, bind)) = kit;
         let data = T::invocation(capture)?;
         let observer = kit.at_point(T::POINT);
+        let prefix = bind(observer.clone(), &file);
+        let file_tree = (file, prefix);
         Ok(Preparation {
             prepared: (
                 data.call,
@@ -498,13 +501,14 @@ impl SelectionPlanTarget for Partitions {
 /// Check the prepared graph and its returned rows after measuring the selected planner entry.
 pub(crate) struct SelectionPlanReplay<T>(std::marker::PhantomData<T>);
 impl<
+    Bind: FnOnce(ryo_replay::ComponentKit, &Tree) -> Prefix,
     S: ops::SnapshotServicePort + 'static,
     F: FnOnce(ryo_replay::ComponentKit) -> S,
     Prefix: ryo_operators::prefix::interface::PrefixServicePort + 'static,
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     Words: ryo_symbols::intern::interface::InternServicePort,
     T: SelectionPlanTarget,
-> ReplayCase<ryo_replay::RecordingKit, ((ryo_replay::RecordingKit, Words, (Tree, Prefix)), F)>
+> ReplayCase<ryo_replay::RecordingKit, ((ryo_replay::RecordingKit, Words, (Tree, Bind)), F)>
     for SelectionPlanReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
@@ -525,17 +529,19 @@ impl<
     >;
     fn prepare(
         capture: &Capture,
-        kit: ((ryo_replay::RecordingKit, Words, (Tree, Prefix)), F),
+        kit: ((ryo_replay::RecordingKit, Words, (Tree, Bind)), F),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let ((kit, dictionaries, file_tree), snapshots) = kit;
+        let ((kit, dictionaries, (file, bind)), snapshots) = kit;
         let (graph, expected) = super::kernels::SelectGraph::decode(
             capture,
             <Self as ReplayCase<
                 ryo_replay::RecordingKit,
-                ((ryo_replay::RecordingKit, Words, (Tree, Prefix)), F),
+                ((ryo_replay::RecordingKit, Words, (Tree, Bind)), F),
             >>::OPERATION,
         )?;
         let observer = kit.at_point(T::POINT);
+        let prefix = bind(observer.clone(), &file);
+        let file_tree = (file, prefix);
         Ok(Preparation {
             prepared: (
                 graph,

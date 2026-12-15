@@ -185,7 +185,7 @@ fn swapped_kernel_answers_its_operator() {
         swapped,
         crate::StopsService::new(
             crate::FunctionItems::all(),
-            crate::builder::prefix(Off, &crate::builder::empty_tree()),
+            crate::builder::prefix(Off, &work.input.tree),
             Off,
         ),
         Off,

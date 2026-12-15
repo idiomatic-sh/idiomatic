@@ -23,7 +23,7 @@ fn reads_lent_relation_inputs_for_union() {
         kernels,
         crate::StopsService::new(
             crate::FunctionItems::all(),
-            crate::builder::prefix(Off, &crate::builder::empty_tree()),
+            crate::builder::prefix(Off, &work.input.tree),
             Off,
         ),
         Off,

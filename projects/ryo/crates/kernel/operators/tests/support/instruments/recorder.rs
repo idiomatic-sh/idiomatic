@@ -234,7 +234,7 @@ pub(crate) fn empty_observed() {
     ));
     let service = ops::StopsService::new(
         ryo_operators::FunctionItems::all(),
-        builder::prefix(kit.clone(), &builder::empty_tree()),
+        builder::prefix(kit.clone(), &worker.input.tree),
         kit.clone(),
     );
     let answer = service.stopped(

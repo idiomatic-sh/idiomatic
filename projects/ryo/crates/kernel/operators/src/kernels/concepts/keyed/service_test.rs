@@ -167,12 +167,13 @@ fn open_probed_work(
     impl ryo_operators::prefix::interface::PrefixServicePort,
 > {
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let tree = crate::builder::empty_tree();
     crate::test_worker::Work {
         driver: crate::run::service::RunService::new(
             kernels,
             crate::stops::service::StopsService::new(
                 crate::FunctionItems::all(),
-                crate::builder::prefix(Off, &crate::builder::empty_tree()),
+                crate::builder::prefix(Off, &tree),
                 Off,
             ),
             Off,
@@ -185,7 +186,7 @@ fn open_probed_work(
             closed: false,
             file: 0.into(),
             fail_next_fill: false,
-            tree: crate::builder::empty_tree(),
+            tree,
             grammar_kinds: crate::test_tables::TestTable::vocabulary([]),
             grammar_fields: crate::test_tables::TestTable::vocabulary([]),
             text_policy: Vec::new(),

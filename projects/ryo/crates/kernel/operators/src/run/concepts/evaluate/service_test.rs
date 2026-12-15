@@ -109,11 +109,12 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
     let plan = crate::PrepareService::new(kernels.clone(), ryo_symbols::factory::new(Off), Off)
         .prepare(&logical, &[], context.symbols())
         .expect("chain prepares");
+    let tree = crate::builder::empty_tree();
     let driver = crate::RunService::new(
         kernels,
         crate::StopsService::new(
             crate::FunctionItems::all(),
-            crate::builder::prefix(Off, &crate::builder::empty_tree()),
+            crate::builder::prefix(Off, &tree),
             Off,
         ),
         Off,
@@ -125,7 +126,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
         closed: false,
         file: 0.into(),
         fail_next_fill: false,
-        tree: crate::builder::empty_tree(),
+        tree,
         grammar_kinds: TestTable::vocabulary([]),
         grammar_fields: TestTable::vocabulary([]),
         text_policy: Vec::new(),
@@ -236,11 +237,12 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     };
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let (plan, [n0, n1, n2]) = prepare_cross_file_chain(&shape, kernels.clone(), &mut context);
+    let tree = crate::builder::empty_tree();
     let driver = crate::RunService::new(
         kernels,
         crate::StopsService::new(
             crate::FunctionItems::all(),
-            crate::builder::prefix(Off, &crate::builder::empty_tree()),
+            crate::builder::prefix(Off, &tree),
             Off,
         ),
         Off,
@@ -252,7 +254,7 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
         closed: true,
         file: 0.into(),
         fail_next_fill: false,
-        tree: crate::builder::empty_tree(),
+        tree,
         grammar_kinds: TestTable::vocabulary([]),
         grammar_fields: TestTable::vocabulary([]),
         text_policy: Vec::new(),

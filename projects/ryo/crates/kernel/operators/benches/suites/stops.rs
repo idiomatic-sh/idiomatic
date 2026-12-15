@@ -2,15 +2,22 @@
 /// Construct the stop service with its observer.
 pub(crate) fn stops_new(bencher: divan::Bencher<'_, '_>, size: u32) {
     let prefix = crate::builder::prefix(instrumentation::Off, &crate::builder::empty_tree());
-    bencher.bench_local(|| {
-        crate::fixtures::repeat(size, || {
-            ryo_operators::StopsService::new(
-                ryo_operators::FunctionItems::all(),
-                prefix.clone(),
-                std::hint::black_box(instrumentation::Off),
-            )
+    bencher
+        .with_inputs(|| {
+            vec![
+                prefix.clone();
+                crate::fixtures::checked(usize::try_from(size), "bounded growth fixture")
+            ]
+        })
+        .bench_local_refs(|prefixes| {
+            for scan in prefixes.drain(..) {
+                drop(std::hint::black_box(ryo_operators::StopsService::new(
+                    ryo_operators::FunctionItems::all(),
+                    scan,
+                    std::hint::black_box(instrumentation::Off),
+                )));
+            }
         });
-    });
 }
 
 /// Observe known-empty and present producers through the same public stop service.

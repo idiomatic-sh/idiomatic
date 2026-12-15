@@ -491,7 +491,11 @@ fn assert_multihop_parity_with_instruments(
     let prefix = builder::prefix(instruments.clone(), run.tree);
     let runner = RunService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
-        StopsService::new(crate::FunctionItems::all(), prefix.clone(), Off),
+        StopsService::new(
+            crate::FunctionItems::all(),
+            prefix.clone(),
+            instruments.clone(),
+        ),
         instruments,
     );
     let shape = preparing::shape(run.program, run.root);
@@ -552,7 +556,11 @@ fn assert_multihop_parity_with_instruments(
     };
     let fallback = RunService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
-        StopsService::new(crate::FunctionItems::all(), prefix.clone(), Off),
+        StopsService::new(
+            crate::FunctionItems::all(),
+            builder::prefix(Off, run.tree),
+            Off,
+        ),
         Off,
     );
     let out_off = fallback

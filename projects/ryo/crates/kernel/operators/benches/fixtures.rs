@@ -768,27 +768,23 @@ pub(crate) fn bind_worker(
         impl ryo_operators::prefix::interface::PrefixServicePort,
     ),
 ) {
-    bind_scan(kit.clone(), kit)
+    let tree = builder::empty_tree();
+    let prefix = builder::prefix(kit.clone(), &tree);
+    let (kit, dictionaries) = bind_words(kit);
+    (kit, dictionaries, (tree, prefix))
 }
-/// Select the syntax recorder while preparing the worker, outside the measured operation.
-pub(crate) fn bind_scan(
+/// Defer binding until the case selects its component recorder and populates its file.
+pub(crate) fn bind_scan<Tree, Bind>(
+    tree: Tree,
     kit: ryo_replay::RecordingKit,
-    observer: impl Instruments,
+    bind: Bind,
 ) -> (
     ryo_replay::RecordingKit,
     impl ryo_symbols::intern::interface::InternServicePort,
-    (
-        impl ryo_tree::tree_read::interface::TreeReadServicePort,
-        impl ryo_operators::prefix::interface::PrefixServicePort,
-    ),
+    (Tree, Bind),
 ) {
-    let tree = builder::empty_tree();
-    let prefix = builder::prefix(observer, &tree);
-    (
-        kit,
-        ryo_symbols::factory::new(instrumentation::Off),
-        (tree, prefix),
-    )
+    let (kit, dictionaries) = bind_words(kit);
+    (kit, dictionaries, (tree, bind))
 }
 
 /// Prepare just the symbol service for programs without a file.

@@ -349,7 +349,7 @@ fn kind_name_checks_observe_only_supported_native_columns() {
         recognized.push(matches!(
             StopsService::new(
                 crate::FunctionItems::all(),
-                crate::builder::prefix(Off, &crate::builder::empty_tree()),
+                crate::builder::prefix(Off, &work.input.tree),
                 Off
             )
             .stopped(

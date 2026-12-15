@@ -64,8 +64,7 @@ where
     let kernels = builder::kernels(dictionaries.clone(), kit.clone());
     let plan = ops::PrepareService::new(kernels.clone(), dictionaries.clone(), kit.clone())
         .prepare(&logical, grammar_kinds.vocabulary_words(), &mut dictionary)?;
-    let (mut tree, prefix) = file_tree;
-    input.populate(&mut tree);
+    let (tree, prefix) = file_tree;
     let worker = ops::FileBuffers::from(Store::<false>::default());
     let text_policy = input.text_policy();
     Ok(builder::Work {
@@ -169,11 +168,12 @@ fn prefix_fixture(
 /// Price compilation while verifying all resulting prefix hits.
 pub(crate) struct PrefixReplay<T>(std::marker::PhantomData<T>);
 impl<
+    Bind: FnOnce(ryo_replay::ComponentKit, &Tree) -> Prefix,
     Prefix: ryo_operators::prefix::interface::PrefixServicePort + 'static,
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     Words: ryo_symbols::intern::interface::InternServicePort,
     T: PrefixTarget,
-> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, (Tree, Prefix))>
+> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, (Tree, Bind))>
     for PrefixReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
@@ -187,18 +187,23 @@ impl<
     type Output<'a> = Result<ops::NodeTable<crate::tables::TestTable>, ops::OperatorFault>;
     fn prepare(
         capture: &Capture,
-        kit: (ryo_replay::RecordingKit, Words, (Tree, Prefix)),
+        kit: (ryo_replay::RecordingKit, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, file_tree) = kit;
+        let (kit, dictionaries, (file, bind)) = kit;
         let (input, expected) = prefix_fixture(
             capture,
             <Self as ReplayCase<
                 ryo_replay::RecordingKit,
-                (ryo_replay::RecordingKit, Words, (Tree, Prefix)),
+                (ryo_replay::RecordingKit, Words, (Tree, Bind)),
             >>::OPERATION,
         )?;
+        let mut file = file;
+        input.populate(&mut file);
+        let observer = kit.at_point(T::POINT);
+        let prefix = bind(observer.clone(), &file);
+        let file_tree = (file, prefix);
         Ok(Preparation {
-            prepared: (input, kit.at_point(T::POINT), dictionaries, Some(file_tree)),
+            prepared: (input, observer, dictionaries, Some(file_tree)),
             expected,
         })
     }
@@ -230,11 +235,12 @@ pub(crate) trait PrefixTarget {
 /// Time hit materialization after compiling and activating the prefix.
 pub(crate) struct HitReplay<T>(std::marker::PhantomData<T>);
 impl<
+    Bind: FnOnce(ryo_replay::ComponentKit, &Tree) -> Prefix,
     Prefix: ryo_operators::prefix::interface::PrefixServicePort + 'static,
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     Words: ryo_symbols::intern::interface::InternServicePort,
     T: PrefixTarget,
-> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, (Tree, Prefix))>
+> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, (Tree, Bind))>
     for HitReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
@@ -243,17 +249,22 @@ impl<
     type Output<'a> = Result<ops::NodeTable<crate::tables::TestTable>, ops::OperatorFault>;
     fn prepare(
         capture: &Capture,
-        kit: (ryo_replay::RecordingKit, Words, (Tree, Prefix)),
+        kit: (ryo_replay::RecordingKit, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, file_tree) = kit;
+        let (kit, dictionaries, (file, bind)) = kit;
         let (input, expected) = prefix_fixture(
             capture,
             <Self as ReplayCase<
                 ryo_replay::RecordingKit,
-                (ryo_replay::RecordingKit, Words, (Tree, Prefix)),
+                (ryo_replay::RecordingKit, Words, (Tree, Bind)),
             >>::OPERATION,
         )?;
-        let mut work = compile_prefix(file_tree, dictionaries, &input, kit.at_point(T::POINT))
+        let mut file = file;
+        input.populate(&mut file);
+        let observer = kit.at_point(T::POINT);
+        let prefix = bind(observer.clone(), &file);
+        let file_tree = (file, prefix);
+        let mut work = compile_prefix(file_tree, dictionaries, &input, observer)
             .map_err(crate::fixtures::err)?;
         let scan = <_ as ops::Run<crate::tables::Store>>::prefix(&work.driver);
         if matches!(input.query, SyntaxQuery::Single { .. }) {
@@ -320,13 +331,14 @@ impl<
 /// Extract a compiled graph, reconstruct it and check the restored graph's actual rows.
 pub(crate) struct SnapshotReplay<T>(std::marker::PhantomData<T>);
 impl<
+    Bind: FnOnce(ryo_replay::ComponentKit, &Tree) -> Prefix,
     S: ops::SnapshotServicePort + 'static,
     F: FnOnce(ryo_replay::ComponentKit) -> S,
     Prefix: ryo_operators::prefix::interface::PrefixServicePort + 'static,
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     Words: ryo_symbols::intern::interface::InternServicePort,
     T: PrefixTarget,
-> ReplayCase<ryo_replay::RecordingKit, ((ryo_replay::RecordingKit, Words, (Tree, Prefix)), F)>
+> ReplayCase<ryo_replay::RecordingKit, ((ryo_replay::RecordingKit, Words, (Tree, Bind)), F)>
     for SnapshotReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
@@ -341,17 +353,21 @@ impl<
     >;
     fn prepare(
         capture: &Capture,
-        kit: ((ryo_replay::RecordingKit, Words, (Tree, Prefix)), F),
+        kit: ((ryo_replay::RecordingKit, Words, (Tree, Bind)), F),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let ((kit, dictionaries, file_tree), snapshots) = kit;
+        let ((kit, dictionaries, (file, bind)), snapshots) = kit;
         let (input, expected) = prefix_fixture(
             capture,
             <Self as ReplayCase<
                 ryo_replay::RecordingKit,
-                ((ryo_replay::RecordingKit, Words, (Tree, Prefix)), F),
+                ((ryo_replay::RecordingKit, Words, (Tree, Bind)), F),
             >>::OPERATION,
         )?;
+        let mut file = file;
+        input.populate(&mut file);
         let observer = kit.at_point(T::POINT);
+        let prefix = bind(observer.clone(), &file);
+        let file_tree = (file, prefix);
         let work = compile_prefix(file_tree, dictionaries.clone(), &input, observer.clone())
             .map_err(crate::fixtures::err)?;
         Ok(Preparation {

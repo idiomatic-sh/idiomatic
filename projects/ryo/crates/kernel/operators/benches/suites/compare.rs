@@ -270,11 +270,12 @@ use crate::projection::ProjectionKit;
 /// Restore one real select projection on materialized symbol columns so the kernel calls its text writer.
 struct TextReplay<T>(PhantomData<T>);
 impl<
+    Bind: FnOnce(ProjectionKit, &Tree) -> Prefix,
     Prefix: ryo_operators::prefix::interface::PrefixServicePort + 'static,
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     Words: ryo_symbols::intern::interface::InternServicePort,
     T: ScalarCase,
-> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Prefix))> for TextReplay<T>
+> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for TextReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
     type Prepared = (
@@ -294,9 +295,9 @@ impl<
     );
     fn prepare(
         capture: &Capture,
-        kit: (RecordingKit, Words, (Tree, Prefix)),
+        kit: (RecordingKit, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, file_tree) = kit;
+        let (kit, dictionaries, (file, bind)) = kit;
         let operands: Vec<String> =
             serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
         let expected: String =
@@ -342,6 +343,8 @@ impl<
             count: op::CountMark::Unmarked,
         });
         let observer = ProjectionKit::new(&kit);
+        let prefix = bind(observer.clone(), &file);
+        let file_tree = (file, prefix);
         let prepared = builder::using_dictionary_bound(
             file_tree,
             dictionaries.clone(),
@@ -408,7 +411,9 @@ impl<
 /// Select the fixture storage for projections and keep pure predicates independent.
 macro_rules! scalar_case {
     ($suite:ident,TextReplay,$case:ident,$manifest:expr) => {
-        $suite.run_with::<TextReplay<$case>, _>($manifest, crate::fixtures::bind_worker)
+        $suite.run_with::<TextReplay<$case>, _>($manifest, |kit| {
+            crate::fixtures::bind_scan(crate::builder::empty_tree(), kit, crate::builder::prefix)
+        })
     };
     ($suite:ident,PredicateReplay,$case:ident,$manifest:expr) => {
         $suite.run::<PredicateReplay<$case>>($manifest)

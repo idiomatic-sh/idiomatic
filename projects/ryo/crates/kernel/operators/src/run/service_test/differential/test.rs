@@ -1282,10 +1282,11 @@ fn prepare_real_plan(
 }
 
 /// Convert `RefTable` fixtures into `builder::Inputs` for one file round.
-fn make_file_inputs(
+fn make_file_inputs<Tree>(
+    tree: Tree,
     tables: &[RefTable],
     empty_vocab: &TestTable,
-) -> builder::Inputs<impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>> {
+) -> builder::Inputs<Tree> {
     let test_tables = tables
         .iter()
         .map(|tbl| {
@@ -1299,7 +1300,7 @@ fn make_file_inputs(
         closed: false,
         file: 0_u64.into(),
         fail_next_fill: false,
-        tree: builder::empty_tree(),
+        tree,
         grammar_kinds: empty_vocab.clone(),
         grammar_fields: empty_vocab.clone(),
         text_policy: Vec::new(),
@@ -1319,11 +1320,12 @@ fn run_real_plan(
 ) -> (Shape, Vec<Vec<u64>>, ryo_symbols::intern::types::Dictionary) {
     let (plan, last_id) =
         prepare_real_plan(steps, base_tables, &mut dict, is_targeted_heavy, coverage);
+    let mut tree = builder::empty_tree();
     let driver = RunService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(
             crate::FunctionItems::all(),
-            builder::prefix(Off, &builder::empty_tree()),
+            builder::prefix(Off, &tree),
             Off,
         ),
         Off,
@@ -1338,14 +1340,15 @@ fn run_real_plan(
     let empty_vocab = TestTable::from_rows(&make_shape(&[("w", CellKind::Node)]), &[]);
 
     if let Some(warm) = warmup_tables {
-        let mut warm_inputs = make_file_inputs(warm, &empty_vocab);
+        let mut warm_inputs = make_file_inputs(tree, warm, &empty_vocab);
         driver
             .run(&plan, last_id, &mut worker, &mut warm_inputs, &mut context)
             .expect("warmup file round succeeds");
         running::ended(&mut worker);
+        tree = warm_inputs.tree;
     }
 
-    let mut target_inputs = make_file_inputs(base_tables, &empty_vocab);
+    let mut target_inputs = make_file_inputs(tree, base_tables, &empty_vocab);
     driver
         .run(
             &plan,

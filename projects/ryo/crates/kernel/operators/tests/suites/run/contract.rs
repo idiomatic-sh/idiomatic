@@ -659,7 +659,7 @@ fn selected_writer_and_predicate_drive_stop_evaluation() {
     assert_eq!(
         ops::StopsService::new(
             ops::FunctionItems::all(),
-            builder::prefix(Off, &builder::empty_tree()),
+            builder::prefix(Off, &control.input.tree),
             Off
         )
         .stopped(
@@ -673,11 +673,7 @@ fn selected_writer_and_predicate_drive_stop_evaluation() {
     );
     let items = replacement();
     let mut work = scalar_work(literal("aZ"), lower("z"), items.clone());
-    let stops = ops::StopsService::new(
-        items.clone(),
-        builder::prefix(Off, &builder::empty_tree()),
-        Off,
-    );
+    let stops = ops::StopsService::new(items.clone(), builder::prefix(Off, &work.input.tree), Off);
     let before = items.selections.load(Ordering::Relaxed);
     assert_eq!(
         stops.stopped(
@@ -799,7 +795,7 @@ fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
     let requests = Arc::clone(&items.1);
     let before = requests.load(Ordering::Relaxed);
     assert_eq!(
-        ops::StopsService::new(items, builder::prefix(Off, &builder::empty_tree()), Off).stopped(
+        ops::StopsService::new(items, builder::prefix(Off, &file.input.tree), Off).stopped(
             &file.plan,
             file.node,
             &mut file.worker,

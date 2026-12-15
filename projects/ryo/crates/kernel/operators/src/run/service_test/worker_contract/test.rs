@@ -23,11 +23,6 @@ fn published(table: NodeTable<TestTable>) -> Result<Vec<Vec<u64>>, OperatorFault
 #[test]
 fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
     let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
-    let driver = RunService::new(
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        Proceed(crate::builder::prefix(Off, &crate::builder::empty_tree())),
-        Off,
-    );
     let mut checked = std::collections::HashSet::new();
     for call in test_operations::calls() {
         let name = catalog.name(&call);
@@ -36,6 +31,11 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
             let mut normal = test_operations::workload(name, count, Off)?;
             let mut other = test_operations::workload(name, count, Off)?;
             let expected = published(test_worker::execute(&mut normal)?)?;
+            let driver = RunService::new(
+                test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+                Proceed(crate::builder::prefix(Off, &other.input.tree)),
+                Off,
+            );
             driver.run(
                 &other.plan,
                 other.node,
@@ -55,11 +55,6 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
 #[test]
 fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
     let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
-    let driver = RunService::new(
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        Proceed(crate::builder::prefix(Off, &crate::builder::empty_tree())),
-        Off,
-    );
     let mut seen = std::collections::HashSet::new();
     for call in test_operations::calls() {
         let name = catalog.name(&call);
@@ -85,6 +80,11 @@ fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
             for index in &inputs {
                 work.input.tables[*index] = TestTable::from_rows(&test_operations::schema(), &[]);
             }
+            let driver = RunService::new(
+                test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+                Proceed(crate::builder::prefix(Off, &work.input.tree)),
+                Off,
+            );
             driver.run(
                 &work.plan,
                 work.node,

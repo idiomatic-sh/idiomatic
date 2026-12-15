@@ -91,7 +91,7 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
     let kit = instrumentation::recording::Recorder::default();
     let stops = crate::StopsService::new(
         crate::FunctionItems::all(),
-        crate::builder::prefix(kit.clone(), &crate::builder::empty_tree()),
+        crate::builder::prefix(kit.clone(), &work.input.tree),
         kit.clone(),
     );
     let node = crate::prepare::service::bound_node(&work.plan, work.node);

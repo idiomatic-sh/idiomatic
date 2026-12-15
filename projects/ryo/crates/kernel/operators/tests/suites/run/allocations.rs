@@ -312,12 +312,13 @@ fn build_declared_work<'plan>(
     let plan = preparing::PrepareService::new(kernels.clone(), ryo_symbols::factory::new(Off), Off)
         .prepare(&logical, &[], ops::Resources::symbols(&mut context))
         .expect("declared allocation graph prepares cleanly");
+    let tree = builder::empty_tree();
     builder::Work {
         driver: running::RunService::new(
             kernels,
             ops::StopsService::new(
                 ryo_operators::FunctionItems::all(),
-                builder::prefix(Off, &builder::empty_tree()),
+                builder::prefix(Off, &tree),
                 Off,
             ),
             Off,
@@ -330,7 +331,7 @@ fn build_declared_work<'plan>(
             closed: false,
             file: 0_u64.into(),
             fail_next_fill: false,
-            tree: builder::empty_tree(),
+            tree,
             grammar_kinds: TestTable::vocabulary([]),
             grammar_fields: TestTable::vocabulary([]),
             text_policy: Vec::new(),
