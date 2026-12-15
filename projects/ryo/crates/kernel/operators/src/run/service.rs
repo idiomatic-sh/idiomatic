@@ -1,7 +1,5 @@
 //! Lifetime and access of a worker's table handles.
-use super::concepts::frame_access::interface::FrameAccessServicePort;
 use super::interface::RunServicePort;
-use super::types::Materialization::{Counted, Unseen};
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
 use super::types::{NativeExtent, PrefixPassInput};
 use crate::compare::types::AnswerBank;
@@ -15,7 +13,6 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::evaluate::interface::FrameStorageServicePort as _;
-use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort;
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::inputs::service::absent_slot_entry;
 use crate::run::concepts::row_groups::schema::DistinctRows;
@@ -25,7 +22,7 @@ use crate::run::constants::{
 };
 use crate::run::types::{
     EmptyRelationMask as RunEmptyRelationMask, FileBuffers, FrameColoring, NodeRows, NodeTable,
-    OverflowEpoch as RunOverflowEpoch, RunCounts, StopEpoch as RunStopEpoch, TableHandle,
+    OverflowEpoch as RunOverflowEpoch, RunCounts, TableHandle,
 };
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
@@ -42,6 +39,7 @@ use ryo_table::table::types::{CellWord, Count, PackedColumn, RowCount, WordBindi
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::Presence;
+use std::borrow::{Borrow, BorrowMut};
 use std::collections::BTreeMap;
 use std::panic::AssertUnwindSafe;
 
@@ -125,23 +123,23 @@ impl<'loan, S: Tables> WorkerWriteServicePort for &'loan mut S {
     }
 }
 
-impl<S: Tables, F: FrameAccessServicePort<S>> WorkerFrameServicePort<S> for F {
+impl<S: Tables, F: BorrowMut<FileBuffers<S>>> WorkerFrameServicePort<S> for F {
     fn writes<'loan>(&'loan mut self) -> impl WorkerWriteServicePort<Store = S> + 'loan
     where
         S: 'loan,
     {
-        let frame = self.active_mut();
+        let frame = self.borrow_mut();
         &mut frame.store
     }
     fn counts(&self) -> RunCounts {
-        let frame = self.active();
+        let frame = self.borrow();
         RunCounts {
             nodes_made: frame.scratch.counts.nodes_made,
             step_runs: frame.scratch.counts.step_runs,
         }
     }
     fn rows(&self, node: PlanNodeId) -> NodeRows<'_, S> {
-        let frame = self.active();
+        let frame = self.borrow();
         match inputs::stored(&frame.scratch, node) {
             NodeTable::Absent => NodeRows::Absent,
             NodeTable::Empty => NodeRows::Empty,
@@ -151,7 +149,7 @@ impl<S: Tables, F: FrameAccessServicePort<S>> WorkerFrameServicePort<S> for F {
         }
     }
     fn table(&self, node: PlanNodeId) -> NodeTable<S::Table> {
-        let frame = self.active();
+        let frame = self.borrow();
         match inputs::stored(&frame.scratch, node) {
             NodeTable::Absent => NodeTable::Absent,
             NodeTable::Empty => NodeTable::Empty,
@@ -159,7 +157,7 @@ impl<S: Tables, F: FrameAccessServicePort<S>> WorkerFrameServicePort<S> for F {
         }
     }
     fn seed(&mut self, node: PlanNodeId, value: S::Table) {
-        let frame = self.active_mut();
+        let frame = self.borrow_mut();
         let state = &mut frame.scratch;
         inputs::clear_known(&mut state.known, &mut state.known_epoch);
         let _replaced = frame.store.replace_constant(
@@ -169,7 +167,7 @@ impl<S: Tables, F: FrameAccessServicePort<S>> WorkerFrameServicePort<S> for F {
         );
     }
     fn set_coloring(&mut self, coloring: FrameColoring) {
-        let frame = self.active_mut();
+        let frame = self.borrow_mut();
         let state = &mut frame.scratch;
         let unchanged = match (&state.coloring, &coloring) {
             (FrameColoring::Identity, FrameColoring::Identity) => true,
@@ -200,7 +198,7 @@ impl<S: Tables, F: FrameAccessServicePort<S>> WorkerFrameServicePort<S> for F {
         state.coloring = coloring;
     }
     fn ended(&mut self) {
-        let frame = self.active_mut();
+        let frame = self.borrow_mut();
         let state = &mut frame.scratch;
         frame.store.clear_dirty(state);
         #[cfg(debug_assertions)]
@@ -232,7 +230,7 @@ impl<S: Tables, F: FrameAccessServicePort<S>> WorkerFrameServicePort<S> for F {
         };
     }
     fn clear_file_memo(&mut self) {
-        let frame = self.active_mut();
+        let frame = self.borrow_mut();
         let state = &mut frame.scratch;
         frame.store.clear_dirty(state);
         #[cfg(debug_assertions)]
@@ -246,7 +244,7 @@ impl<S: Tables, F: FrameAccessServicePort<S>> WorkerFrameServicePort<S> for F {
         }
     }
     fn request_ended(&mut self) {
-        let frame = self.active_mut();
+        let frame = self.borrow_mut();
         let state = &mut frame.scratch;
         frame.store.clear_constants(state);
         state.protected.clear();
@@ -258,7 +256,7 @@ impl<S: Tables, F: FrameAccessServicePort<S>> WorkerFrameServicePort<S> for F {
         crate::compare::service::clear_local(&mut state.answers);
     }
     fn protect(&mut self, nodes: &[PlanNodeId]) {
-        let frame = self.active_mut();
+        let frame = self.borrow_mut();
         let state = &mut frame.scratch;
         for &node in nodes {
             let old_slot = inputs::frame_slot_of(&state.coloring, &state.protected, node);
@@ -280,25 +278,13 @@ impl<S: Tables, F: FrameAccessServicePort<S>> WorkerFrameServicePort<S> for F {
         }
     }
     fn release_frame_nodes(&mut self, nodes: &[PlanNodeId]) {
-        let frame = self.active_mut();
+        let frame = self.borrow_mut();
         let state = &mut frame.scratch;
         for &node in nodes {
             if state.protected.contains(&node) {
                 continue;
             }
-            let slot_idx =
-                usize::try_from(inputs::frame_slot_of(&state.coloring, &state.protected, node).0)
-                    .unwrap_or(usize::MAX);
-            if let Some(entry) = state.frame.get_mut(slot_idx)
-                && entry.owner == node
-            {
-                entry.owner = PlanNodeId::from(u32::MAX);
-                if let NodeTable::Materialized(TableHandle::Owned(table)) =
-                    std::mem::replace(&mut entry.value, NodeTable::Absent)
-                {
-                    frame.store.release(table);
-                }
-            }
+            frame.store.release_frame_slot(state, node);
             #[cfg(debug_assertions)]
             {
                 let _inserted = state.released_nodes.insert(node);
@@ -306,7 +292,7 @@ impl<S: Tables, F: FrameAccessServicePort<S>> WorkerFrameServicePort<S> for F {
         }
     }
     fn with_restricted_frame<R>(&mut self, visit: impl FnOnce(&mut Self) -> R) -> R {
-        let frame = self.active_mut();
+        let frame = self.borrow_mut();
         let state = &mut frame.scratch;
         let original = std::mem::take(&mut state.frame);
         let original_dirty = std::mem::take(&mut state.frame_dirty);
@@ -318,7 +304,7 @@ impl<S: Tables, F: FrameAccessServicePort<S>> WorkerFrameServicePort<S> for F {
         let prefix = state.prefix_mut();
         prefix.suspended_depth.0 = prefix.suspended_depth.0.saturating_add(1);
         let result = std::panic::catch_unwind(AssertUnwindSafe(|| visit(self)));
-        let active = self.active_mut();
+        let active = self.borrow_mut();
         let restored = &mut active.scratch;
         if let Some(restored_prefix) = restored.prefix.as_deref_mut() {
             restored_prefix.suspended_depth.0 = restored_prefix.suspended_depth.0.saturating_sub(1);
@@ -338,51 +324,9 @@ impl<S: Tables, F: FrameAccessServicePort<S>> WorkerFrameServicePort<S> for F {
         }
     }
     fn bind_words(&mut self, slot: &S::Validated, make: impl FnOnce() -> WordMap) {
-        let frame = self.active_mut();
+        let frame = self.borrow_mut();
         if frame.store.words_bound(slot) == WordBinding::Unbound {
             frame.store.bind_words(slot, make());
-        }
-    }
-}
-
-impl<S: Tables> FrameAccountingServicePort for FileBuffers<S> {
-    fn counted(&mut self, node: PlanNodeId) {
-        let state = &mut self.scratch;
-        let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
-        let first_run = if let Some(made) = state.made.get_mut(ordinal) {
-            std::mem::replace(made, Counted) == Unseen
-        } else {
-            state.made.resize(ordinal, Unseen);
-            state.made.push(Counted);
-            true
-        };
-        if first_run {
-            state.counts.nodes_made = (u64::from(state.counts.nodes_made) + 1).into();
-        }
-        state.counts.step_runs = (u64::from(state.counts.step_runs) + 1).into();
-    }
-    fn clear_temporary_subgraph(&mut self, nodes: &[PlanNodeId]) {
-        let state = &mut self.scratch;
-        for &node in nodes {
-            let slot_idx =
-                usize::try_from(inputs::frame_slot_of(&state.coloring, &state.protected, node).0)
-                    .unwrap_or(usize::MAX);
-            if let Some(entry) = state.frame.get_mut(slot_idx)
-                && entry.owner == node
-            {
-                entry.owner = PlanNodeId::from(u32::MAX);
-                if let NodeTable::Materialized(TableHandle::Owned(table)) =
-                    std::mem::replace(&mut entry.value, NodeTable::Absent)
-                {
-                    self.store.release(table);
-                }
-            }
-            if let Some(known) = state
-                .known
-                .get_mut(crate::prepare::concepts::demands::service::plan_index(node).0)
-            {
-                known.epoch = RunStopEpoch(0);
-            }
         }
     }
 }
@@ -467,15 +411,6 @@ fn shrink_worklist(queue: &mut WorkQueue, cap: Count) {
     }
 }
 
-impl<S: Tables> FrameAccessServicePort<S> for FileBuffers<S> {
-    fn active(&self) -> &FileBuffers<S> {
-        self
-    }
-    fn active_mut(&mut self) -> &mut FileBuffers<S> {
-        self
-    }
-}
-
 /// One worker owns the store, its frame state and the immutable producer policy.
 pub(super) struct RunService<D, S: Tables, I> {
     /// Shared producer evaluation logic.
@@ -500,11 +435,13 @@ impl<D, S: Tables, I> AsRef<S> for RunService<D, S, I> {
         self.frame.as_ref()
     }
 }
-impl<D, S: Tables, I> FrameAccessServicePort<S> for RunService<D, S, I> {
-    fn active(&self) -> &FileBuffers<S> {
+impl<D, S: Tables, I> Borrow<FileBuffers<S>> for RunService<D, S, I> {
+    fn borrow(&self) -> &FileBuffers<S> {
         &self.frame
     }
-    fn active_mut(&mut self) -> &mut FileBuffers<S> {
+}
+impl<D, S: Tables, I> BorrowMut<FileBuffers<S>> for RunService<D, S, I> {
+    fn borrow_mut(&mut self) -> &mut FileBuffers<S> {
         &mut self.frame
     }
 }

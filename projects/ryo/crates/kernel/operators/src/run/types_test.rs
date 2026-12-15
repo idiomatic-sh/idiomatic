@@ -1,5 +1,5 @@
 //! Step counts distinguish a new worker materialization from a repeat in another file.
-use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
+use crate::run::concepts::evaluate::service::count_run;
 use crate::run::types::FileBuffers;
 use crate::test_tables::Store;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -17,7 +17,7 @@ fn per_file_counters_retain_the_workers_prior_made_marks() {
         crate::run::types::NodeRows::Absent
     ));
     for ordinal in [5, 5] {
-        worker.counted(ordinal.into());
+        count_run(&mut worker.scratch, ordinal.into());
     }
     let first = worker.counts();
     assert_eq!(
@@ -25,8 +25,8 @@ fn per_file_counters_retain_the_workers_prior_made_marks() {
         (1, 2)
     );
     worker.ended();
-    worker.counted(5.into());
-    worker.counted(1.into());
+    count_run(&mut worker.scratch, 5.into());
+    count_run(&mut worker.scratch, 1.into());
     let second = worker.counts();
     assert_eq!(
         (u64::from(second.nodes_made), u64::from(second.step_runs)),

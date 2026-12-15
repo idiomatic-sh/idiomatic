@@ -55,6 +55,12 @@ pub(crate) trait WorkerRecipeServicePort: Tables + Sized {
 
 /// Replace frame slots and release owned tables through this worker's selected store.
 pub(in crate::run) trait FrameStorageServicePort: Tables + Sized {
+    /// Evict a node only if it still owns its slot, returning owned tables to this worker.
+    fn release_frame_slot(
+        &mut self,
+        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
+        node: PlanNodeId,
+    );
     /// Sparsely release only the physical file-local frame slots written during the current file,
     /// keeping the `frame` buffer intact to avoid per-file full-length clears and resizes.
     fn clear_dirty(&mut self, state: &mut WorkerStorage<Self::Table, Self::Prepared>);

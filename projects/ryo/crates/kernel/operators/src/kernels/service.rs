@@ -90,7 +90,7 @@ use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::{BoundNode, Producer, StepScope};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::evaluate::service as evaluate;
-use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
+use crate::run::concepts::evaluate::service::count_run;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::inputs::types::ResolvedInput;
@@ -1004,7 +1004,7 @@ where
         )?;
         let filtered_rows = self.run.buffers.store.read(&filtered_left).rows();
         if usize::from(filtered_rows) == 0 {
-            self.run.buffers.counted(target_id);
+            count_run(&mut self.run.buffers.scratch, target_id);
             probe.phase = Some(PairProbePhase::Unwind {
                 current: Some(filtered_left),
             });
@@ -1107,7 +1107,7 @@ where
         let filtered_rows = self.run.buffers.store.read(&filtered_source).rows();
         if usize::from(filtered_rows) == 0 {
             self.run.buffers.store.release(filtered_source);
-            self.run.buffers.counted(target_id);
+            count_run(&mut self.run.buffers.scratch, target_id);
             let empty = keyed::empty_table_of(self.run.buffers, target_id, &target_node.shape)?;
             probe.phase = Some(PairProbePhase::Unwind {
                 current: Some(empty),
@@ -1232,7 +1232,7 @@ where
         };
         self.run.buffers.store.release(filtered_left);
         let table = next?;
-        self.run.buffers.counted(id);
+        count_run(&mut self.run.buffers.scratch, id);
         Ok(table)
     }
 
@@ -1298,7 +1298,7 @@ where
         }
         self.run.buffers.store.release(filtered_source);
         let table = result?;
-        self.run.buffers.counted(frame.id);
+        count_run(&mut self.run.buffers.scratch, frame.id);
         Ok(table)
     }
 
@@ -1514,7 +1514,7 @@ where
                     Publication(NodeTable::Empty),
                     StepScope::PerFile,
                 );
-                self.run.buffers.counted(entry.entry_id);
+                count_run(&mut self.run.buffers.scratch, entry.entry_id);
                 probe.phase = Some(PairProbePhase::RunSubgraph {
                     target_id,
                     subgraph_nodes: entry.subgraph_nodes,
@@ -1541,7 +1541,7 @@ where
             Publication(installed),
             StepScope::PerFile,
         );
-        self.run.buffers.counted(entry.entry_id);
+        count_run(&mut self.run.buffers.scratch, entry.entry_id);
         probe.phase = Some(PairProbePhase::RunSubgraph {
             target_id,
             subgraph_nodes: entry.subgraph_nodes,
@@ -1643,7 +1643,7 @@ where
                         }
                         NodeTable::Absent => None,
                     };
-                    self.run.buffers.clear_temporary_subgraph(subgraph_nodes);
+                    evaluate::clear_temporary_subgraph(self.run.buffers, subgraph_nodes);
                     probe.phase = Some(PairProbePhase::Unwind { current: owned });
                 }
                 Some(PairProbePhase::Unwind { current }) => {
@@ -2080,7 +2080,7 @@ where
                 };
                 let ans = self.finish_restricted_select(probe, &readers, &handles)?;
                 if ans.is_some() {
-                    self.run.buffers.counted(id);
+                    count_run(&mut self.run.buffers.scratch, id);
                 }
                 AntiPhase::Unwind { current: ans }
             }
@@ -2398,7 +2398,7 @@ where
                     self.run.buffers.store.release(owned);
                 }
                 Some(PairProbePhase::RunSubgraph { subgraph_nodes, .. }) => {
-                    self.run.buffers.clear_temporary_subgraph(subgraph_nodes);
+                    evaluate::clear_temporary_subgraph(self.run.buffers, subgraph_nodes);
                 }
                 Some(PairProbePhase::Descend { .. } | PairProbePhase::Unwind { current: None })
                 | None => {}

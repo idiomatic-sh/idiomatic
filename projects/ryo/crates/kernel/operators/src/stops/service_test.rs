@@ -22,7 +22,7 @@ use crate::prepare::types::StepScope;
 use crate::prepare::types::TreeInput;
 use crate::prepare::types::{StopDeps, StopFlags, TreeForm};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
-use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
+use crate::run::concepts::evaluate::service::clear_temporary_subgraph;
 use crate::run::interface::RunServicePort;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
@@ -570,9 +570,7 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
         StopAnswer::Proceed
     );
     // Re-checking node 0 after clearing its stored slot still sees relation 0's empty fill bit.
-    work.worker
-        .frame_mut()
-        .clear_temporary_subgraph(&[0.into()]);
+    clear_temporary_subgraph(work.worker.frame_mut(), &[0.into()]);
     assert_eq!(
         work.worker
             .stopped(&work.plan, 0.into(), &mut work.input, &mut work.context,),

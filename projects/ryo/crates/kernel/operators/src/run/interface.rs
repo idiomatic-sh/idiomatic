@@ -29,6 +29,19 @@ use ryo_tree::tree_read::types::Presence;
 /// }
 /// ```
 ///
+/// The internal frame loan is private to the worker implementation.
+///
+/// ```compile_fail,E0277
+/// use ryo_operators::run::{factory, types::FileBuffers};
+/// use ryo_operators::run_driver::interface::RunDriverServicePort;
+/// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+/// use std::borrow::BorrowMut;
+/// fn replace<S: WorkerTablesServicePort>(store: S, driver: impl RunDriverServicePort<S>) {
+///     let mut worker = factory::new(driver, store, instrumentation::Off);
+///     let _: &mut FileBuffers<S> = BorrowMut::borrow_mut(&mut worker);
+/// }
+/// ```
+///
 /// The catalog and evaluator own the concrete kernel operations. Implementors provide the public call.
 ///
 /// ```compile_fail,E0603

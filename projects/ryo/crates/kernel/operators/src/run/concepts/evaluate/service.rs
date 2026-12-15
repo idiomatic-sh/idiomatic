@@ -10,7 +10,9 @@ use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::schema::SlotReplacement;
 use crate::run::types::FrameSlotEntry;
+use crate::run::types::Materialization::{Counted, Unseen};
 use crate::run::types::Publication;
+use crate::run::types::StopEpoch;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{FileBuffers, FrameColoring, NodeTable, RunPhase, TableHandle, WriterSlot};
 use crate::run::types::{FrameSlot, OperatorsPoint, SlotDirty};
@@ -159,7 +161,59 @@ impl<S: Tables> WorkerRecipeServicePort for S {
     }
 }
 
+/// Count a completed or gated-empty evaluation, recording the node only on its first run.
+pub(crate) fn count_run<T, P>(state: &mut WorkerStorage<T, P>, node: PlanNodeId) {
+    let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
+    let first_run = if let Some(made) = state.made.get_mut(ordinal) {
+        std::mem::replace(made, Counted) == Unseen
+    } else {
+        state.made.resize(ordinal, Unseen);
+        state.made.push(Counted);
+        true
+    };
+    if first_run {
+        state.counts.nodes_made = (u64::from(state.counts.nodes_made) + 1).into();
+    }
+    state.counts.step_runs = (u64::from(state.counts.step_runs) + 1).into();
+}
+
+/// Invalidate restricted results and their stops without marking static last use.
+pub(crate) fn clear_temporary_subgraph<S>(buffers: &mut FileBuffers<S>, nodes: &[PlanNodeId])
+where
+    S: Tables,
+{
+    let state = &mut buffers.scratch;
+    for &node in nodes {
+        buffers.store.release_frame_slot(state, node);
+        if let Some(known) = state
+            .known
+            .get_mut(crate::prepare::concepts::demands::service::plan_index(node).0)
+        {
+            known.epoch = StopEpoch(0);
+        }
+    }
+}
+
 impl<S: Tables> FrameStorageServicePort for S {
+    fn release_frame_slot(
+        &mut self,
+        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
+        node: PlanNodeId,
+    ) {
+        let slot_idx =
+            usize::try_from(inputs::frame_slot_of(&state.coloring, &state.protected, node).0)
+                .unwrap_or(usize::MAX);
+        if let Some(entry) = state.frame.get_mut(slot_idx)
+            && entry.owner == node
+        {
+            entry.owner = PlanNodeId::from(u32::MAX);
+            if let NodeTable::Materialized(TableHandle::Owned(table)) =
+                std::mem::replace(&mut entry.value, NodeTable::Absent)
+            {
+                self.release(table);
+            }
+        }
+    }
     fn clear_dirty(&mut self, state: &mut WorkerStorage<Self::Table, Self::Prepared>) {
         for slot_id in state.frame_dirty.drain(..) {
             let Ok(slot_idx) = usize::try_from(slot_id.0) else {
