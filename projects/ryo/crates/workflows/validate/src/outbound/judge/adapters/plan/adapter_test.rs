@@ -1,6 +1,6 @@
 //! Contract and forwarding proofs for the bound adapter.
 use crate::outbound::check::fixtures::fake::NoopInstruments;
-use crate::outbound::judge::fixtures::{contract, fake};
+use crate::outbound::judge::fixtures::fake;
 use crate::outbound::judge::interface::JudgeOutboundPort as _;
 use ryo_operators::{OperatorFault, StepCount, StepNumber};
 use ryo_plan::lower::errors::PlanError;
@@ -18,10 +18,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 #[test]
 fn passes_contract() {
     let adapter = super::factory::new(fake::real_judge(), NoopInstruments);
-    contract::check(&adapter);
+    crate::outbound::judge::fixtures::contract::check(&adapter);
     let built =
         crate::outbound::judge::adapters::plan::factory::new(fake::real_judge(), NoopInstruments);
-    contract::check(&built);
+    crate::outbound::judge::fixtures::contract::check(&built);
 }
 
 fn demo_kinds() -> KindVocabularies {

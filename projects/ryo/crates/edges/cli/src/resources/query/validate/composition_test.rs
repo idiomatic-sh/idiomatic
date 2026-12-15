@@ -1,6 +1,5 @@
 //! Replacing the validator changes the outcome of the same command line.
 use super::interface::{ValidateArguments, ValidateCommandServicePort as _};
-use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::outcome::Outcome;
 use crate::output::progress::ProgressSlot;
@@ -109,5 +108,5 @@ fn subject(input: Input) -> Result<Value, Failure> {
 /// Both substitution cases return the selected outcome.
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, subject);
+    crate::cases::run(CASES, Word::Succeeds, subject);
 }

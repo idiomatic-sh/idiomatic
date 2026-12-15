@@ -1,6 +1,5 @@
 //! Verify that the selected rows workflow receives the checked request.
 use super::interface::RunEntryServicePort as _;
-use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use instrumentation::recording::Recorder;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
@@ -76,5 +75,5 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, subject);
+    crate::cases::run(CASES, Word::Succeeds, subject);
 }
