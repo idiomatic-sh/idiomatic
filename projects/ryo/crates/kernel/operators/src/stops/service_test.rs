@@ -4,17 +4,17 @@ use crate::prepare::constants::{STOP_FLAG_FILE, STOP_FLAG_KIND};
 use crate::prepare::types::{StopDeps, StopFlags, TreeForm};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::interface::FrameAccountingServicePort as _;
-use crate::run::interface::RunServicePort;
 use crate::run::interface::WorkerFrameServicePort as _;
+use crate::run::interface::{FrameAccess as _, RunServicePort};
 use crate::run::types::TableHandle;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
-    Comparator, CountMark, ExpressionColumn, ExpressionPair, FunctionItems, NativeExtent,
-    NodeTable, OperatorCall, PlanConstant, PlanExpression, PlanInput, ProbeMark, ProjectArguments,
-    Resources, RowComparison, RowCondition, SelectArguments, SelectSource, SelectedColumns,
-    SourceAlias, StepScope, StopAnswer, Stops as _, StopsService, TreeInput, test_worker as worker,
+    Comparator, CountMark, ExpressionColumn, ExpressionPair, NativeExtent, NodeTable, OperatorCall,
+    PlanConstant, PlanExpression, PlanInput, ProbeMark, ProjectArguments, Resources, RowComparison,
+    RowCondition, SelectArguments, SelectSource, SelectedColumns, SourceAlias, StepScope,
+    StopAnswer, TreeInput, test_worker as worker,
 };
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
@@ -65,24 +65,10 @@ fn shape(names: &[(&str, CellKind)]) -> Shape {
 }
 
 fn stop(
-    work: &mut Work<
-        impl TreeReadServicePort,
-        impl InternServicePort,
-        impl RunServicePort<Store> + RunServicePort<Store<true>>,
-    >,
+    work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
 ) -> StopAnswer {
-    StopsService::new(
-        FunctionItems::all(),
-        crate::builder::prefix(Off, &work.input.tree),
-        Off,
-    )
-    .stopped(
-        &work.plan,
-        work.node,
-        &mut work.worker,
-        &mut work.input,
-        &mut work.context,
-    )
+    work.worker
+        .stopped(&work.plan, work.node, &mut work.input, &mut work.context)
 }
 
 #[test]
@@ -476,7 +462,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
 
     // Install an empty table into producer node 0 (simulating an empty first worklist seed).
     crate::run::concepts::evaluate::factory::new(Off).install(
-        &mut work.worker,
+        work.worker.frame_mut(),
         0.into(),
         NodeTable::Materialized(TableHandle::Owned(empty_seed)),
         StepScope::PerFile,
@@ -489,7 +475,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
 
     // Overwrite producer node 0 with a non-empty table without clearing `known` manually.
     crate::run::concepts::evaluate::factory::new(Off).install(
-        &mut work.worker,
+        work.worker.frame_mut(),
         0.into(),
         NodeTable::Materialized(TableHandle::Owned(populated_seed)),
         StepScope::PerFile,
@@ -526,36 +512,16 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
     .unwrap();
     // Both relations start unfilled, so both nodes cache `Proceed`.
     assert_eq!(
-        StopsService::new(
-            FunctionItems::all(),
-            crate::builder::prefix(Off, &work.input.tree),
-            Off
-        )
-        .stopped(
-            &work.plan,
-            0.into(),
-            &mut work.worker,
-            &mut work.input,
-            &mut work.context,
-        ),
+        work.worker
+            .stopped(&work.plan, 0.into(), &mut work.input, &mut work.context,),
         StopAnswer::Proceed
     );
     assert_eq!(
-        StopsService::new(
-            FunctionItems::all(),
-            crate::builder::prefix(Off, &work.input.tree),
-            Off
-        )
-        .stopped(
-            &work.plan,
-            1.into(),
-            &mut work.worker,
-            &mut work.input,
-            &mut work.context,
-        ),
+        work.worker
+            .stopped(&work.plan, 1.into(), &mut work.input, &mut work.context,),
         StopAnswer::Proceed
     );
-    let epoch_before = work.worker.scratch.known_epoch;
+    let epoch_before = work.worker.frame().scratch.known_epoch;
     // Execute node 0, which fills relation 0 with 0 rows.
     work.node = 0.into();
     assert!(matches!(
@@ -564,45 +530,28 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
     ));
     // Relation 0 filling empty must NOT wipe `known_epoch` for unrelated node 1.
     assert_eq!(
-        work.worker.scratch.known_epoch, epoch_before,
+        work.worker.frame().scratch.known_epoch,
+        epoch_before,
         "0-row relation fill must not wipe global known_epoch"
     );
     assert_ne!(
-        work.worker.scratch.empty_fills_mask.0 & 1_u64,
+        work.worker.frame().scratch.empty_fills_mask.0 & 1_u64,
         0,
         "0-row fill must mark relation 0 bit in empty_fills_mask"
     );
     // Node 1 still hits its cached `Proceed`; a dependent consumer of relation 0 transitions to Empty.
     assert_eq!(
-        StopsService::new(
-            FunctionItems::all(),
-            crate::builder::prefix(Off, &work.input.tree),
-            Off
-        )
-        .stopped(
-            &work.plan,
-            1.into(),
-            &mut work.worker,
-            &mut work.input,
-            &mut work.context,
-        ),
+        work.worker
+            .stopped(&work.plan, 1.into(), &mut work.input, &mut work.context,),
         StopAnswer::Proceed
     );
     // Re-checking node 0 after clearing its stored slot still sees relation 0's empty fill bit.
-    work.worker.clear_temporary_subgraph(&[0.into()]);
+    work.worker
+        .frame_mut()
+        .clear_temporary_subgraph(&[0.into()]);
     assert_eq!(
-        StopsService::new(
-            FunctionItems::all(),
-            crate::builder::prefix(Off, &work.input.tree),
-            Off
-        )
-        .stopped(
-            &work.plan,
-            0.into(),
-            &mut work.worker,
-            &mut work.input,
-            &mut work.context,
-        ),
+        work.worker
+            .stopped(&work.plan, 0.into(), &mut work.input, &mut work.context,),
         StopAnswer::Empty
     );
 }

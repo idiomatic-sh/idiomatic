@@ -11,7 +11,7 @@ use crate::prepare::service as prepare;
 use crate::run::concepts::writers::service as writers;
 use crate::run::interface::FrameAccess as _;
 use crate::run::interface::WorkerFrameServicePort as _;
-use crate::run::interface::{RunDriverServicePort, RunServicePort};
+use crate::run::interface::{RunDriverServicePort, RunServicePort as _};
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::test_tables::{Store, TestTable};
 use crate::{

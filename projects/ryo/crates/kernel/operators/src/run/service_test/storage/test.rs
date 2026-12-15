@@ -252,8 +252,8 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), Operator
     let shape = test_dispatch::numeric_shape(1);
     for probe_before_frame in [false, true] {
         for rows in [vec![], vec![&[3_u64][..], &[7][..], &[3][..]]] {
-            let table = TestTable::from_rows(&shape, &rows);
-            let address = Arc::as_ptr(table.as_ref()).addr();
+            let source = TestTable::from_rows(&shape, &rows);
+            let address = Arc::as_ptr(source.as_ref()).addr();
             let mut work = test_worker::restore_graph(
                 builder::empty_tree(),
                 ryo_symbols::factory::new(Off),
@@ -265,7 +265,7 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), Operator
                     (&test_streams::project(&["0"]), &[PlanInput::Node(0.into())]),
                 ],
                 std::slice::from_ref(&shape),
-                vec![table],
+                vec![source],
                 Off,
             )?;
             let mut inputs = Inputs::<_, true>::from(work.input);

@@ -3,12 +3,13 @@ use crate::tables::TestTable;
 use crate::{builder, operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ops::{Function, Stops as _};
+use ops::Function;
+use ops::run::interface::RunServicePort as _;
 use ryo_operators as ops;
 use ryo_operators::{
     CompareService, CompareServicePort as _, FunctionItems, NodeTable, OperatorCall,
     OperatorCatalog as _, OperatorCatalogService, OperatorFault, OperatorItems, PlanInput,
-    ProjectArguments, StopsService,
+    ProjectArguments,
 };
 use ryo_replay::{Capture, Suite};
 use std::collections::{BTreeMap, BTreeSet};
@@ -235,29 +236,28 @@ pub(crate) fn empty_observed() {
         ],
         std::slice::from_ref(&shape),
         vec![TestTable::from_rows(&shape, &[])],
-        Off,
+        kit.clone(),
     )
     .expect("both projections bind");
     assert!(matches!(
         builder::at(&mut worker, 0.into()).unwrap(),
         NodeTable::Empty
     ));
-    let service = StopsService::new(
-        FunctionItems::all(),
-        builder::prefix(kit.clone(), &worker.input.tree),
-        kit.clone(),
-    );
-    let answer = service.stopped(
+    let first = kit.snapshot().expect("producer span closed");
+    let producer = &first.threads[&std::thread::current().id()].points["operators.stop"];
+    assert_eq!(producer.calls, 1);
+    assert_eq!(producer.outcomes.get("Proceed"), Some(&1));
+    assert!(!producer.outcomes.contains_key("Empty"));
+    let answer = worker.worker.stopped(
         &worker.plan,
         worker.node,
-        &mut worker.worker,
         &mut worker.input,
         &mut worker.context,
     );
     assert_eq!(answer, ops::StopAnswer::Empty);
     let capture = kit.snapshot().expect("stop span closed");
     let stop = &capture.threads[&std::thread::current().id()].points["operators.stop"];
-    assert_eq!(stop.calls, 1);
+    assert_eq!(stop.calls, 2);
     assert_eq!(stop.outcomes.get("Empty"), Some(&1));
-    assert!(!stop.outcomes.contains_key("Proceed"));
+    assert_eq!(stop.outcomes.get("Proceed"), Some(&1));
 }

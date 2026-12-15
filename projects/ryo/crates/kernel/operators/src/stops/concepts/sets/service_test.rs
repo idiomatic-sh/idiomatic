@@ -2,6 +2,7 @@
 use super::interface::SetsServicePort as _;
 use super::service::{physical_column, symbol_set_contains};
 use crate::compare::types::{BitMask, BlockIndex, LiteralWord, Scalar, SymbolSet, SymbolSetBlock};
+use crate::run::interface::FrameAccess as _;
 use crate::test_tables::TestTable;
 use crate::test_worker::Inputs;
 use crate::{
@@ -107,7 +108,7 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
         ))
     };
     let evaluate = |test: &Scalar, inputs: &Inputs<_>| {
-        stops.excludes_kinds(&work.plan, &work.worker, node, inputs, test)
+        stops.excludes_kinds(&work.plan, work.worker.frame(), node, inputs, test)
     };
     assert_eq!(
         evaluate(&Scalar::Or(kind(8), kind(7)), &work.input),

@@ -9,6 +9,7 @@ use crate::prepare::concepts::prefix::types::{
     PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
 use crate::prepare::types::PreparedProgram;
+use crate::run::interface::{FrameAccess as _, RunServicePort};
 use crate::test_tables::Store;
 use crate::test_worker::Work;
 use crate::{
@@ -58,7 +59,7 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         )],
         &[crate::test_dispatch::numeric_shape(1)],
         Vec::new(),
-        Off,
+        kit.clone(),
     )
     .unwrap();
     work.input.extent = NativeExtent::Own;
@@ -71,7 +72,7 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         writer.leave_node(1.into());
         let _root = writer.finished();
     }
-    let scratch = work.worker.scratch.prefix_mut();
+    let scratch = work.worker.frame_mut().scratch.prefix_mut();
     scratch.hit_positions.push(1.into());
     scratch.states.push(MatcherFileState {
         epoch: scratch.file_epoch,
@@ -79,12 +80,11 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         hit_end: PrefixHitOffset(1),
         ..Default::default()
     });
-    let owner = crate::builder::prefix(kit.clone(), &work.input.tree);
     let attempt = |state: &mut Work<_, _, _>| {
-        owner.try_materialize(
+        RunServicePort::try_materialize(
+            &mut state.worker,
             &state.plan,
             state.node,
-            &mut state.worker,
             &state.input,
             &mut state.context,
         )
@@ -111,11 +111,11 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
     }]);
     // This binding and epoch are live. Suspension alone must prevent dispatch
     // and leave the same matcher usable once the enclosing scan resumes.
-    work.worker.scratch.prefix_mut().suspended_depth = PrefixSuspendDepth(1);
+    work.worker.frame_mut().scratch.prefix_mut().suspended_depth = PrefixSuspendDepth(1);
     assert!(matches!(attempt(&mut work), Ok(None)));
-    work.worker.scratch.prefix_mut().suspended_depth = PrefixSuspendDepth(0);
+    work.worker.frame_mut().scratch.prefix_mut().suspended_depth = PrefixSuspendDepth(0);
     assert!(matches!(attempt(&mut work), Ok(Some(NodeTable::Empty))));
-    work.worker.scratch.prefix_mut().states[0].status = MatcherEvalStatus::HitsOwn;
+    work.worker.frame_mut().scratch.prefix_mut().states[0].status = MatcherEvalStatus::HitsOwn;
     assert!(matches!(
         attempt(&mut work),
         Err(OperatorFault::InvalidSpan)
