@@ -1,8 +1,8 @@
 //! Operations for worker writer.
 use super::types::ValidatedFill;
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
+use crate::tables::concepts::worker_table::interface::WorkerTable;
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
-use crate::tables::concepts::worker_table::types::WorkerTable;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;

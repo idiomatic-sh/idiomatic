@@ -50,7 +50,11 @@ fn empty_packed_and_piece_block_share_canonical_allocations() {
     let mut scratch = Vec::with_capacity(8);
     scratch.push(CellWord::from(1_u64));
     let ptr = scratch.as_ptr();
-    room.return_key_scratch(scratch);
+    drop(crate::tables::concepts::distinct::types::SharedKeyVec {
+        room: Rc::clone(&room),
+        len: Count::from(scratch.len()),
+        words: std::cell::RefCell::new(scratch),
+    });
     let reused = rooms.take_key_scratch();
     assert_eq!(reused.as_ptr(), ptr);
     assert_eq!(reused.len(), 0);

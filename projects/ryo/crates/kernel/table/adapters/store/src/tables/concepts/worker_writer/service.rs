@@ -1,14 +1,15 @@
-//! `WriterService`, `TableWriteServicePort`, `TableFillServicePort`, and validated-fill construction for `WorkerWriter` and `WorkerFiller`.
+//! `WriterService`, `TableWriteServicePort`, `TableFillServicePort`, and validated-fill construction for `WorkerWriter` and `FillWriter`.
 
 use super::types::{
-    FillerParts, RetentionMode, ValidatedFill, WorkerFiller, WorkerWriter, WriteState,
+    FillWriter, FillerParts, RetentionMode, ValidatedFill, WorkerWriter, WriteState,
 };
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
 use crate::tables::concepts::worker_column::types::ColumnCache;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
+use crate::tables::concepts::worker_table::interface::WorkerTable;
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
-use crate::tables::concepts::worker_table::types::{FilledInner, WorkerTable};
+use crate::tables::concepts::worker_table::types::FilledInner;
 use crate::tables::types::{StoreOutcome, StorePoint};
 use instrumentation::Instruments;
 use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
@@ -189,8 +190,8 @@ impl<C: WorkerTableServicePort> WorkerWriter<C> {
     }
 }
 
-impl<C: WorkerTableServicePort> WorkerFiller<C> {
-    /// Creates a `WorkerFiller` backed by pooled `available` columns from the worker's `ColumnPoolServicePort`.
+impl<C: WorkerTableServicePort> FillWriter<C> {
+    /// Creates a `FillWriter` backed by pooled `available` columns from the worker's `ColumnPoolServicePort`.
     #[must_use = "discarding the filler drops its reusable fill columns"]
     pub(crate) fn from_parts(
         shape: Shape,
@@ -277,7 +278,7 @@ where
     I: Instruments,
 {
     type Writer = WorkerWriter<C>;
-    type Filler = WorkerFiller<C>;
+    type Filler = FillWriter<C>;
     /// Opens a pooled `WorkerWriter` for the full width of `prepared`.
     fn open_pooled(&self, prepared: &PreparedShape, room: RowCount) -> Self::Writer {
         let start = self.instruments.enter(StorePoint::TablesWrite.into());
@@ -338,7 +339,7 @@ where
         )
     }
 
-    /// Opens a `WorkerFiller` backed by the worker's bounded `ColumnPoolServicePort`.
+    /// Opens a `FillWriter` backed by the worker's bounded `ColumnPoolServicePort`.
     fn open_filler(&self, prepared: &PreparedShape) -> Self::Filler {
         let width = Count::from(prepared.shape.as_ref().len());
         let mut available = self.context.take_fill_columns(width);
@@ -492,7 +493,7 @@ impl<C: WorkerTableServicePort> TableFillServicePort for WorkerWriter<C> {
     }
 }
 
-impl<C: WorkerTableServicePort> TableFillServicePort for WorkerFiller<C> {
+impl<C: WorkerTableServicePort> TableFillServicePort for FillWriter<C> {
     fn take(&mut self) -> Vec<CellWord> {
         let start = self.instruments().enter(StorePoint::FillTake.into());
         let buffer = self.pop_available();
@@ -507,7 +508,7 @@ impl<C: WorkerTableServicePort> TableFillServicePort for WorkerFiller<C> {
     }
 }
 
-impl<C: WorkerTableServicePort> FillWriterServicePort for WorkerFiller<C> {
+impl<C: WorkerTableServicePort> FillWriterServicePort for FillWriter<C> {
     type Validated = ValidatedFill<C>;
     fn filled(self) -> Result<Self::Validated, TableError> {
         let context = Rc::clone(&self.context);

@@ -1,5 +1,5 @@
 //! Bind store before opening the worker.
-use super::interface::StoreServicePort;
+use super::interface::{Operations, StoreServicePort, Transport};
 use super::service::StoreService;
 use crate::tables::concepts::answer_rows::interface::AnswerRowsServicePort;
 use crate::tables::concepts::distinct::interface::DistinctServicePort;
@@ -12,15 +12,15 @@ use crate::tables::concepts::worker_writer::interface::WorkerWriterServicePort;
 use instrumentation::Instruments;
 use ryo_table::table::interface::TableServicePort;
 
-use crate::tables::concepts::worker_table::types::WorkerTable;
+use crate::tables::concepts::worker_table::interface::WorkerTable;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::rc::Rc;
 /// Bind dependencies to pack selected columns of a worker table.
 pub(crate) fn new<C, I, D, W, E, T, B, S, A, R, H>(
     context: Rc<C>,
     instruments: I,
-    operations: (D, S, R, W, A),
-    packing: (E, B, T),
+    operations: Operations<D, S, R, W, A>,
+    packing: Transport<E, B, T>,
     share: H,
 ) -> impl StoreServicePort
 + WorkerTablesServicePort<

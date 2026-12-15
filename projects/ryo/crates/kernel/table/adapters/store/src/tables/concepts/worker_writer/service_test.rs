@@ -1,4 +1,4 @@
-//! Unit tests for `WorkerFiller` spare reclamation across failed and successful fills.
+//! Unit tests for `FillWriter` spare reclamation across failed and successful fills.
 
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::types_test::test_shape;

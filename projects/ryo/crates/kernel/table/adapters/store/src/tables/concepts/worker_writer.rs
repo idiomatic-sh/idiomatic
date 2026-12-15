@@ -1,4 +1,4 @@
-//! Table writers (`WorkerWriter`), language fillers (`WorkerFiller`), and validated fills (`ValidatedFill`).
+//! Table writers (`WorkerWriter`), language fillers (`FillWriter`), and validated fills (`ValidatedFill`).
 
 pub(crate) mod factory;
 pub(crate) mod interface;

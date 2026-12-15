@@ -25,10 +25,6 @@ use std::cell::{OnceCell, RefMut};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Maximum number of sorted key scratch vectors kept per worker room.
-const MAX_KEY_SCRATCH: usize = 16;
-/// Maximum retained capacity of a single recycled key scratch vector (64K cells = 512 KiB).
-const MAX_KEY_SCRATCH_CAP: usize = 65_536;
 /// Threshold above which dead weak `PieceBlock` entries are pruned before growing the cache map.
 const PIECE_BLOCK_PRUNE_THRESHOLD: usize = 1024;
 
@@ -333,21 +329,6 @@ where
         }
     }
 }
-impl WorkerRoom {
-    /// Returns a key scratch vector to this room when the final `DistinctKeys` handle drops,
-    /// discarding oversized outlier buffers so heavy queries do not pin multi-megabyte scratch.
-    pub(crate) fn return_key_scratch(&self, mut vector: Vec<CellWord>) {
-        if vector.capacity() == 0 || vector.capacity() > MAX_KEY_SCRATCH_CAP {
-            return;
-        }
-        vector.clear();
-        let mut cache = self.key_scratch.borrow_mut();
-        if cache.len() < MAX_KEY_SCRATCH {
-            cache.push(vector);
-        }
-    }
-}
-
 /// Materializes an empty `PackedTable` handle sharing an `EmptyPackEntry`'s canonical schema, ID, and columns.
 fn entry_to_packed(entry: &EmptyPackEntry) -> PackedTable {
     PackedTable::from_parts_with_id(

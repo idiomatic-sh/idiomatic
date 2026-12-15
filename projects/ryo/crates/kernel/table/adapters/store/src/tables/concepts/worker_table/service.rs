@@ -1,6 +1,6 @@
 //! `TableService` constructors, indexed row lookups, and metadata accessors for `WorkerTable`.
 
-use super::types::{FilledInner, OwnedInner, TableId, TableStorage, WorkerTable, WorkerTableInner};
+use super::types::{FilledInner, OwnedInner, TableId, TableStorage, WorkerTableInner};
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort;
 use crate::tables::concepts::population::interface::PopulationServicePort;
 use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort;
@@ -19,7 +19,7 @@ use ryo_table::table::types::Count;
 use ryo_table::table::types::RowCount;
 use std::rc::Rc;
 
-use super::interface::WorkerTableServicePort;
+use super::interface::{WorkerTable, WorkerTableServicePort};
 
 /// Manage table lifetimes and their worker-local resources.
 pub(super) struct WorkerTableService<P, I, R, X, L, A>
@@ -223,6 +223,55 @@ impl<C: WorkerTableServicePort> AsRef<Shape> for WorkerTableInner<C> {
             TableStorage::Owned(owned) => &owned.shape,
             TableStorage::Filled(filled) => &filled.shape,
             TableStorage::Population(pop) => &pop.shape,
+        }
+    }
+}
+
+impl<C: WorkerTableServicePort> Clone for WorkerTable<C> {
+    fn clone(&self) -> WorkerTable<C> {
+        Self {
+            inner: self.inner.as_ref().map(Rc::clone),
+        }
+    }
+}
+
+impl<C: WorkerTableServicePort> Drop for WorkerTable<C> {
+    fn drop(&mut self) {
+        let Some(rc) = self.inner.take() else {
+            return;
+        };
+        if let Ok(inner) = Rc::try_unwrap(rc) {
+            let WorkerTableInner {
+                storage, context, ..
+            } = inner;
+            match storage {
+                TableStorage::Owned(mut owned) => {
+                    context.indexes().recycle(&mut owned.indexes);
+                    let columns = core::mem::take(&mut owned.columns);
+                    let retained = owned.retained_cells;
+                    if usize::from(retained) > 0 {
+                        context.pool().give_retained(retained, PoolColumns(columns));
+                    } else if !columns.is_empty() || columns.capacity() > 0 {
+                        context.pool().give(PoolColumns(columns));
+                    } else {
+                        // Empty unretained column vector needs no pool return.
+                    }
+                }
+                TableStorage::Filled(filled_rc) => {
+                    if let Ok(mut filled) = Rc::try_unwrap(filled_rc) {
+                        context.indexes().recycle(&mut filled.indexes);
+                        let columns = core::mem::take(&mut filled.columns);
+                        if !columns.is_empty() {
+                            context.return_fill_columns(columns);
+                        }
+                    }
+                }
+                TableStorage::Population(mut population) => {
+                    if let Some(full) = population.materialized.get_mut() {
+                        context.indexes().recycle(&mut full.indexes);
+                    }
+                }
+            }
         }
     }
 }

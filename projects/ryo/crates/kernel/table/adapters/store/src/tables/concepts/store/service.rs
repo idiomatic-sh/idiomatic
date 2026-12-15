@@ -10,7 +10,7 @@ use crate::tables::concepts::packed_table::types::PackedTable;
 use crate::tables::concepts::packed_words::interface::PackedWordsServicePort;
 use crate::tables::concepts::packed_words::types::{StoredWords, Words};
 use crate::tables::concepts::population::interface::PopulationServicePort as _;
-use crate::tables::concepts::population::{reach as population_reach, same_population};
+
 use crate::tables::concepts::prepared_shape::interface::PreparedShapeServicePort;
 use crate::tables::concepts::worker_column::types::NodeWord;
 use crate::tables::concepts::worker_reader::interface::WorkerReaderServicePort;
@@ -27,7 +27,8 @@ use std::sync::Arc;
 
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
 
-use crate::tables::concepts::worker_table::types::{TableStorage, WorkerTable};
+use crate::tables::concepts::worker_table::interface::WorkerTable;
+use crate::tables::concepts::worker_table::types::TableStorage;
 use crate::tables::concepts::worker_writer::types::ValidatedFill;
 use crate::tables::types::{StoreOutcome, StorePoint};
 use instrumentation::Instruments;
@@ -49,15 +50,8 @@ use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::rc::Rc;
 
-use super::interface::StoreServicePort;
+use super::interface::{Operations, StoreServicePort, Transport};
 
-/// Restore the share after the store has released its worker-owned resources.
-struct ShareGuard<H>(Option<H>);
-impl<H> Drop for ShareGuard<H> {
-    fn drop(&mut self) {
-        drop(self.0.take());
-    }
-}
 /// Pack selected columns of a worker table.
 pub(super) struct StoreService<C, I, D, W, E, T, B, S, A, R, H>
 where
@@ -93,7 +87,24 @@ where
     /// Injected readers.
     readers: R,
     /// Injected share.
-    _share: ShareGuard<H>,
+    share: Option<H>,
+}
+impl<C, I, D, W, E, T, B, S, A, R, H> Drop for StoreService<C, I, D, W, E, T, B, S, A, R, H>
+where
+    C: WorkerTableServicePort<Kit = I>,
+    I: Instruments,
+    D: DistinctServicePort<C, Table = WorkerTable<C>>,
+    W: WorkerWriterServicePort<C>,
+    E: PackedWordsServicePort,
+    T: TableServicePort,
+    B: PackedTableServicePort,
+    S: PreparedShapeServicePort,
+    A: AnswerRowsServicePort,
+    R: WorkerReaderServicePort<C, Table = WorkerTable<C>>,
+{
+    fn drop(&mut self) {
+        drop(self.share.take());
+    }
 }
 impl<C, I, D, W, E, T, B, S, A, R, H> StoreService<C, I, D, W, E, T, B, S, A, R, H>
 where
@@ -112,8 +123,18 @@ where
     pub(super) fn new(
         context: Rc<C>,
         instruments: I,
-        (distinct, shapes, readers, writers, answers): (D, S, R, W, A),
-        (encoder, receiver, translator): (E, B, T),
+        Operations {
+            distinct,
+            shapes,
+            readers,
+            writers,
+            answers,
+        }: Operations<D, S, R, W, A>,
+        Transport {
+            encoder,
+            receiver,
+            translator,
+        }: Transport<E, B, T>,
         share: H,
     ) -> Self {
         Self {
@@ -127,7 +148,7 @@ where
             shapes,
             answers,
             readers,
-            _share: ShareGuard(Some(share)),
+            share: Some(share),
         }
     }
     /// Wraps newly encoded `words` in an `Arc<StoredWords>` carrying a fresh `WordsId`.
@@ -510,7 +531,10 @@ where
         if let (TableStorage::Population(left_pop), TableStorage::Population(right_pop)) =
             (&left_inner.storage, &right_inner.storage)
         {
-            return same_population(left_pop, right_pop);
+            return self
+                .context
+                .population()
+                .same_population(left_pop, right_pop);
         }
         if left_inner.as_ref() != right_inner.as_ref() {
             return PopulationEquality::Different;
@@ -615,6 +639,6 @@ where
         let TableStorage::Population(pop) = &inner.storage else {
             return KeyReach::EveryPiece;
         };
-        population_reach(pop, column)
+        self.context.population().reach(pop, column)
     }
 }

@@ -181,11 +181,28 @@ where
             }
         })
     }
+    fn reach(&self, pop: &Population, column: ColumnNumber) -> KeyReach {
+        reach(pop, column)
+    }
+    fn matching_piece_indices<'a>(
+        &self,
+        pop: &'a Population,
+        column: ColumnNumber,
+        key: CellWord,
+    ) -> PieceSelection<'a> {
+        matching_piece_indices(pop, column, key)
+    }
+    fn same_population(&self, left: &Population, right: &Population) -> PopulationEquality {
+        same_population(left, right)
+    }
+    fn piece_offsets<'a>(&self, pop: &'a Population) -> &'a [RowNumber] {
+        piece_offsets(pop)
+    }
 }
 
 /// Checks whether a key of `column` addresses only its own file's pieces (`FilePieces`) or all pieces.
 #[must_use = "discarding the reach decision loses piece-pruning eligibility"]
-pub(crate) fn reach(pop: &Population, column: ColumnNumber) -> KeyReach {
+fn reach(pop: &Population, column: ColumnNumber) -> KeyReach {
     let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
     let declared = pop.shape.as_ref();
     let Some(col_decl) = declared.get(col_idx) else {
@@ -236,7 +253,7 @@ pub(crate) fn reach(pop: &Population, column: ColumnNumber) -> KeyReach {
 
 /// Returns the indices of pieces in `pop.pieces` that could contain `key` in `column`.
 #[must_use = "discarding piece selection drops the keyed routing result"]
-pub(crate) fn matching_piece_indices(
+fn matching_piece_indices(
     pop: &Population,
     column: ColumnNumber,
     key: CellWord,
@@ -282,7 +299,7 @@ pub(crate) fn matching_piece_indices(
 
 /// Compares two populations by stable ID, schema presence/content, row count, ordered nonempty pieces and cell values.
 #[must_use = "discarding the equality check ignores whether populations match"]
-pub(crate) fn same_population(left: &Population, right: &Population) -> PopulationEquality {
+fn same_population(left: &Population, right: &Population) -> PopulationEquality {
     if left.id == right.id {
         return PopulationEquality::Same;
     }
@@ -346,7 +363,7 @@ fn same_piece(left: &PieceBlock, right: &PieceBlock) -> PieceMatch {
 }
 
 /// Computes or returns cached starting global row offsets for each piece.
-pub(crate) fn piece_offsets(pop: &Population) -> &[RowNumber] {
+fn piece_offsets(pop: &Population) -> &[RowNumber] {
     pop.offsets.get_or_init(|| {
         let mut cursor = 0_u32;
         pop.pieces

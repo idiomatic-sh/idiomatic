@@ -1,6 +1,6 @@
-//! Unit tests for `WorkerWriter`, `WorkerFiller` and `ValidatedFill` type state.
+//! Unit tests for `WorkerWriter`, `FillWriter` and `ValidatedFill` type state.
 
-use super::types::{ValidatedFill, WorkerFiller, WorkerWriter};
+use super::types::{FillWriter, ValidatedFill, WorkerWriter};
 use crate::tables::concepts::worker_column::types::ColumnCache;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::concepts::worker_table::types::FilledInner;
@@ -30,7 +30,7 @@ fn writer_filler_and_validated_fill_accessors_hold_state() {
     assert_eq!(writer.filled_columns, Count::from(1));
     writer.state = super::types::WriteState::Finished;
 
-    let mut filler = WorkerFiller::from_parts(
+    let mut filler = FillWriter::from_parts(
         shape.clone(),
         Vec::new(),
         Count::from(1),

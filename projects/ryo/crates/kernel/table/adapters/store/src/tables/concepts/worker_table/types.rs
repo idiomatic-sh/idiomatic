@@ -1,10 +1,6 @@
 //! `WorkerTable` handle and its internal computed, filled, and population storage forms.
 
-use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
 use crate::tables::concepts::kept_indexes::types::KeptIndexes;
-use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
-use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
-use ryo_table::column_pool::types::PoolColumns;
 
 use crate::tables::concepts::population::types::Population;
 
@@ -68,69 +64,11 @@ pub(crate) enum TableStorage {
 
 /// Shared inner handle behind `WorkerTable`.
 #[derive(Debug)]
-pub(crate) struct WorkerTableInner<C: WorkerTableServicePort> {
+pub(crate) struct WorkerTableInner<C> {
     /// Stable domain identifier for fast same-table equality checks.
     pub id: TableId,
     /// Storage representation backing this table.
     pub storage: TableStorage,
     /// Shared worker context holding pool, room, index, column, and population services.
     pub context: Rc<C>,
-}
-
-/// A table on its worker (`!Send`). Cloning shares storage without copying cells; dropping
-/// the last handle gives columns back through `P::give` (or to its `PreparedShape` spare).
-///
-#[derive(Debug)]
-pub(crate) struct WorkerTable<C: WorkerTableServicePort> {
-    /// Shared inner table state (`None` only during `Drop`).
-    pub(crate) inner: Option<Rc<WorkerTableInner<C>>>,
-}
-
-impl<C: WorkerTableServicePort> Clone for WorkerTable<C> {
-    fn clone(&self) -> WorkerTable<C> {
-        Self {
-            inner: self.inner.as_ref().map(Rc::clone),
-        }
-    }
-}
-
-impl<C: WorkerTableServicePort> Drop for WorkerTable<C> {
-    fn drop(&mut self) {
-        let Some(rc) = self.inner.take() else {
-            return;
-        };
-        if let Ok(inner) = Rc::try_unwrap(rc) {
-            let WorkerTableInner {
-                storage, context, ..
-            } = inner;
-            match storage {
-                TableStorage::Owned(mut owned) => {
-                    context.indexes().recycle(&mut owned.indexes);
-                    let columns = core::mem::take(&mut owned.columns);
-                    let retained = owned.retained_cells;
-                    if usize::from(retained) > 0 {
-                        context.pool().give_retained(retained, PoolColumns(columns));
-                    } else if !columns.is_empty() || columns.capacity() > 0 {
-                        context.pool().give(PoolColumns(columns));
-                    } else {
-                        // Empty unretained column vector needs no pool return.
-                    }
-                }
-                TableStorage::Filled(filled_rc) => {
-                    if let Ok(mut filled) = Rc::try_unwrap(filled_rc) {
-                        context.indexes().recycle(&mut filled.indexes);
-                        let columns = core::mem::take(&mut filled.columns);
-                        if !columns.is_empty() {
-                            context.return_fill_columns(columns);
-                        }
-                    }
-                }
-                TableStorage::Population(mut population) => {
-                    if let Some(full) = population.materialized.get_mut() {
-                        context.indexes().recycle(&mut full.indexes);
-                    }
-                }
-            }
-        }
-    }
 }

@@ -11,7 +11,7 @@ pub(crate) fn new<C, G, I>(
     context: Rc<C>,
     grouping: G,
     instruments: I,
-) -> impl DistinctServicePort<C, Table = crate::tables::concepts::worker_table::types::WorkerTable<C>>
+) -> impl DistinctServicePort<C, Table = crate::tables::concepts::worker_table::interface::WorkerTable<C>>
 where
     C: WorkerTableServicePort<Kit = I>,
     I: Instruments,

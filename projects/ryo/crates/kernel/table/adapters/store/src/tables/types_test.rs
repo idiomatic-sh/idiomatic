@@ -69,7 +69,7 @@ pub(crate) fn stores(
     Store: ryo_table::worker_tables::interface::WorkerTablesServicePort<
         Packed = crate::tables::concepts::packed_table::types::PackedTable,
         Prepared = crate::tables::concepts::prepared_shape::types::PreparedShape,
-        Table = worker_table::types::WorkerTable<
+        Table = worker_table::interface::WorkerTable<
             impl worker_table::interface::WorkerTableServicePort,
         >,
     >,

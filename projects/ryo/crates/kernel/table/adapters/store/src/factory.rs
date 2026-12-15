@@ -182,7 +182,7 @@ pub(crate) fn bind(
     Store: ryo_table::worker_tables::interface::WorkerTablesServicePort<
         Packed = packed_table::types::PackedTable,
         Prepared = prepared_shape::types::PreparedShape,
-        Table = worker_table::types::WorkerTable<
+        Table = worker_table::interface::WorkerTable<
             impl worker_table::interface::WorkerTableServicePort,
         >,
     >,
@@ -225,8 +225,18 @@ pub(crate) fn bind(
             store::factory::new(
                 context,
                 kit.clone(),
-                (distinct, shapes, readers, writers, answers),
-                (encoder, receiver, table.clone()),
+                store::interface::Operations {
+                    distinct,
+                    shapes,
+                    readers,
+                    writers,
+                    answers,
+                },
+                store::interface::Transport {
+                    encoder,
+                    receiver,
+                    translator: table.clone(),
+                },
                 guard,
             )
         },

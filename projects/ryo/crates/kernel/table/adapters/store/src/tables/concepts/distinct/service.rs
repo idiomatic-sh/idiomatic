@@ -9,7 +9,8 @@ use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
 
-use crate::tables::concepts::worker_table::types::{FilledInner, TableStorage, WorkerTable};
+use crate::tables::concepts::worker_table::interface::WorkerTable;
+use crate::tables::concepts::worker_table::types::{FilledInner, TableStorage};
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types::StorePoint;
 use instrumentation::Instruments;

@@ -1,6 +1,5 @@
 //! Behavioral proofs of `population::service` assembly, routing, equality, and materialization.
 
-use super::service::{reach, same_population};
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::packed_words::types::{StoredWords, Words};
 use crate::tables::concepts::worker_room::types::WorkerRoom;
@@ -59,7 +58,10 @@ fn assemble_routes_local_file_pieces_and_compares_equality() {
         Err(error) => panic!("assemble failed: {error:?}"),
     };
     assert_eq!(pop.rows, RowCount::from(3));
-    assert_eq!(reach(&pop, ColumnNumber::from(0_u32)), KeyReach::FilePieces);
+    assert_eq!(
+        service.reach(&pop, ColumnNumber::from(0_u32)),
+        KeyReach::FilePieces
+    );
     let mut rows = Vec::new();
     service.matching_rows(
         &pop,
@@ -74,7 +76,10 @@ fn assemble_routes_local_file_pieces_and_compares_equality() {
         Ok(assembled) => assembled,
         Err(error) => panic!("assemble 2 failed: {error:?}"),
     };
-    assert_eq!(same_population(&pop, &pop2), PopulationEquality::Same);
+    assert_eq!(
+        service.same_population(&pop, &pop2),
+        PopulationEquality::Same
+    );
 
     // Two empty populations with different prepared shapes compare as Same.
     let other_decl = test_shape(&[("other", CellKind::Number)]);
@@ -87,7 +92,7 @@ fn assemble_routes_local_file_pieces_and_compares_equality() {
         Err(error) => panic!("empty_b failed: {error:?}"),
     };
     assert_eq!(
-        same_population(&empty_a, &empty_b),
+        service.same_population(&empty_a, &empty_b),
         PopulationEquality::Same
     );
 }

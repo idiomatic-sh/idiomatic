@@ -1,4 +1,4 @@
-//! `WorkerWriter`, `WorkerFiller` and `ValidatedFill` types.
+//! `WorkerWriter`, `FillWriter` and `ValidatedFill` types.
 
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
@@ -78,7 +78,7 @@ impl<C: WorkerTableServicePort> Drop for WorkerWriter<C> {
     }
 }
 
-/// Consumed parts extracted from a `WorkerFiller` during validation.
+/// Consumed parts extracted from a `FillWriter` during validation.
 #[derive(Debug)]
 pub(crate) struct FillerParts {
     /// Declared shape of the fill.
@@ -89,7 +89,7 @@ pub(crate) struct FillerParts {
 
 /// A language's fill being written column by column using columns from the worker's bounded `ColumnPoolServicePort`.
 #[derive(Debug)]
-pub(crate) struct WorkerFiller<C: WorkerTableServicePort> {
+pub(crate) struct FillWriter<C: WorkerTableServicePort> {
     /// Declared shape being filled.
     pub(super) shape: Shape,
     /// Reusable columns popped and ready for `TableFillServicePort::take` (reversed for O(1) pop).
@@ -100,7 +100,7 @@ pub(crate) struct WorkerFiller<C: WorkerTableServicePort> {
     pub(crate) context: Rc<C>,
 }
 
-impl<C: WorkerTableServicePort> Drop for WorkerFiller<C> {
+impl<C: WorkerTableServicePort> Drop for FillWriter<C> {
     fn drop(&mut self) {
         let mut unused = core::mem::take(&mut self.available);
         if !unused.is_empty() {

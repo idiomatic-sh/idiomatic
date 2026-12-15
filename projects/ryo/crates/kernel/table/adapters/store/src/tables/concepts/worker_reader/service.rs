@@ -2,7 +2,7 @@
 use std::cell::OnceCell;
 
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
-use crate::tables::concepts::population::{piece_offsets, types::Population};
+use crate::tables::concepts::population::types::Population;
 use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort;
 use crate::tables::concepts::worker_table::types::{FilledInner, OwnedInner, WorkerTableInner};
 use ryo_table::row_lookup::types::IndexKey;
@@ -14,10 +14,11 @@ use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 
 use crate::tables::concepts::population::types::PieceSelection;
-use crate::tables::concepts::population::{matching_piece_indices, reach};
+
 use crate::tables::concepts::worker_column::types::ColumnCursor;
 use crate::tables::concepts::worker_column::types::NodeWord;
-use crate::tables::concepts::worker_table::types::{TableStorage, WorkerTable};
+use crate::tables::concepts::worker_table::interface::WorkerTable;
+use crate::tables::concepts::worker_table::types::TableStorage;
 use crate::tables::constants::NULL_WORD;
 use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -76,7 +77,10 @@ impl<'t, C: WorkerTableServicePort> WorkerPieces<'t, C> {
         };
         match &inner.storage {
             TableStorage::Population(pop) => {
-                let selection = matching_piece_indices(pop, column, key);
+                let selection = inner
+                    .context
+                    .population()
+                    .matching_piece_indices(pop, column, key);
                 Self::from_cursor(PiecesCursor::Population {
                     population: pop,
                     selection,
@@ -224,7 +228,10 @@ impl<C: WorkerTableServicePort> TableReadServicePort for WorkerReader<'_, C> {
                     .rooms()
                     .enter(crate::tables::types::StorePoint::ReaderMatching);
                 match &inner.storage {
-                    TableStorage::Population(pop) if reach(pop, column) == KeyReach::FilePieces => {
+                    TableStorage::Population(pop)
+                        if inner.context.population().reach(pop, column)
+                            == KeyReach::FilePieces =>
+                    {
                         inner
                             .context
                             .population()
@@ -260,7 +267,9 @@ impl<C: WorkerTableServicePort> TableReadServicePort for WorkerReader<'_, C> {
     fn find(&self, column: ColumnNumber, key: CellWord) -> impl Iterator<Item = RowNumber> + '_ {
         let selected = match self.source() {
             ReaderSource::Table(inner) => match &inner.storage {
-                TableStorage::Population(pop) if reach(pop, column) == KeyReach::FilePieces => {
+                TableStorage::Population(pop)
+                    if inner.context.population().reach(pop, column) == KeyReach::FilePieces =>
+                {
                     Some(
                         inner
                             .context
@@ -446,7 +455,7 @@ impl<C: WorkerTableServicePort> WorkerTableInner<C> {
                     pieces => <C::Columns as WorkerColumnServicePort>::Cursor::from(
                         ColumnCursor::Population {
                             pieces,
-                            offsets: piece_offsets(pop),
+                            offsets: self.context.population().piece_offsets(pop),
                             column,
                         },
                     )
@@ -521,7 +530,7 @@ impl<C: WorkerTableServicePort> WorkerTableInner<C> {
                     pieces => <C::Columns as WorkerColumnServicePort>::Cursor::from(
                         ColumnCursor::Population {
                             pieces,
-                            offsets: piece_offsets(pop),
+                            offsets: self.context.population().piece_offsets(pop),
                             column,
                         },
                     ),

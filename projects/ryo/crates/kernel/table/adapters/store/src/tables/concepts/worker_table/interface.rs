@@ -1,5 +1,5 @@
 //! Operations for worker table.
-use super::types::{FilledInner, WorkerTable};
+use super::types::{FilledInner, WorkerTableInner};
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort;
 use crate::tables::concepts::population::interface::PopulationServicePort;
 use crate::tables::concepts::population::types::Population;
@@ -64,4 +64,13 @@ pub(crate) trait WorkerTableServicePort: Sized {
     fn columns(&self) -> &Self::Columns;
     /// Borrow the worker’s population reader.
     fn population(&self) -> &Self::Population;
+}
+
+/// A table on its worker (`!Send`). Cloning shares storage without copying cells; dropping
+/// the last handle gives columns back through `P::give` (or to its `PreparedShape` spare).
+///
+#[derive(Debug)]
+pub(crate) struct WorkerTable<C: WorkerTableServicePort> {
+    /// Shared inner table state (`None` only during `Drop`).
+    pub(crate) inner: Option<Rc<WorkerTableInner<C>>>,
 }
