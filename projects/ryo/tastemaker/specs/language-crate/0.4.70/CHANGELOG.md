@@ -1,6 +1,6 @@
 ## 0.4.70
 
-Use language 0.5.66 to require contracts and service tests for vocabulary operations.
+Use language 0.5.66 to require contracts and service tests for vocabulary operations. Keep their generic checker in service_test.rs, leaving vocabulary_test.rs responsible for the standard names.
 
 ## 0.4.69
 
