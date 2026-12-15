@@ -3,9 +3,13 @@ use super::types::{ResolvedUnion, UnionMaterialize};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PrefixScratch;
-use crate::prepare::concepts::prefix::types::{PrefixMatcherId, SyntaxPrefixProgram};
+use crate::prepare::concepts::prefix::types::{
+    PrefixMatcher, PrefixMatcherId, SyntaxPrefixProgram,
+};
 use crate::run::concepts::prefix_materialize::types::HitColumns;
-use crate::run::types::{FileBuffers, NodeTable, PrefixPassInput};
+use crate::run::concepts::prefix_materialize::types::PrefixResolution;
+use crate::run::types::{FileBuffers, NativeExtent, NodeTable, PrefixPassInput};
+use crate::steps::types::RelationInput;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -13,6 +17,16 @@ use ryo_tree::tree_read::types::Presence;
 
 /// Materialize bound union branches from syntax matches.
 pub trait PrefixUnionServicePort {
+    /// Require a common native extent across every element and edge relation.
+    fn resolve_matcher_extent(
+        &self,
+        prefix: &SyntaxPrefixProgram,
+        matcher: &PrefixMatcher,
+        resolve: impl FnMut(RelationInput) -> NativeExtent,
+    ) -> PrefixResolution<NativeExtent>;
+    /// Propagate settled branch outcomes to their active unions.
+    fn prescreen_union_matchers(&self, program: &SyntaxPrefixProgram, scratch: &mut PrefixScratch);
+
     /// Resolve all pending branch matchers of a union node, returning `None` if any branch falls back.
     fn resolve_union_branches<S>(
         &self,
@@ -58,7 +72,7 @@ pub trait PrefixUnionServicePort {
         program: &SyntaxPrefixProgram,
         mid: PrefixMatcherId,
         input: &PrefixPassInput<'_>,
-        budget: Option<Count>,
+        budget: Count,
         scratch: &mut PrefixScratch,
     );
 }

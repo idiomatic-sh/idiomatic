@@ -16,7 +16,9 @@ use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::service as prefix_match;
 use crate::run::concepts::prefix_match::service::SpanBytes;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
+use crate::run::concepts::prefix_materialize::types::PrefixResolution;
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
+use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort;
 use crate::run::types::{NativeExtent, PrefixPassInput, TextCarriage};
 use crate::steps::types::RelationInput;
 use MatcherEvalStatus::{EmptyOwn, HitsOwn, MultiOwn};
@@ -218,75 +220,6 @@ fn cached_extent(
     ext
 }
 
-/// Initialize per-matcher states for `scratch.active_list`, partitioning single-node and pattern matchers.
-fn seed_active_states(
-    program: &SyntaxPrefixProgram,
-    file_epoch: PrefixEpoch,
-    mut resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
-    scratch: &mut PrefixScratch,
-) -> SeededCounts {
-    if scratch.states.len() < program.matchers.len() {
-        scratch
-            .states
-            .resize(program.matchers.len(), MatcherFileState::default());
-    }
-    scratch.pattern_active.clear();
-    scratch.union_active.clear();
-    let mut rel_cache: [Option<CachedRelationExtent>; 4] = [None; 4];
-    let mut cached_len = Count::from(0_usize);
-    let mut single_nodes = 0_usize;
-    let mut patterns = 0_usize;
-    let mut unions = 0_usize;
-    for &mid in &scratch.active_list {
-        let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
-        let Some(matcher) = program.matchers.get(idx) else {
-            continue;
-        };
-        let agreed_extent = crate::run::concepts::prefix_union::service::resolve_matcher_extent(
-            program,
-            matcher,
-            &mut |rel| cached_extent(rel, &mut rel_cache, &mut cached_len, &mut resolve_extent),
-        );
-        let Some(extent) = agreed_extent else {
-            if let Some(mark) = scratch.active_marks.get_mut(idx) {
-                *mark = PrefixEpoch(0);
-            }
-            continue;
-        };
-        let init_status = match (&matcher.plan, extent) {
-            (MatcherPlan::SingleNode { .. }, NativeExtent::Own) => EmptyOwn,
-            (MatcherPlan::SingleNode { .. }, NativeExtent::Whole) => MatcherEvalStatus::EmptyWhole,
-            (_, NativeExtent::Own) => MatcherEvalStatus::PendingOwn,
-            (_, NativeExtent::Whole) => MatcherEvalStatus::PendingWhole,
-            (_, NativeExtent::Filled) => continue,
-        };
-        if let Some(slot) = scratch.states.get_mut(idx) {
-            *slot = MatcherFileState {
-                epoch: file_epoch,
-                status: init_status,
-                hit_start: PrefixHitOffset(0),
-                hit_end: PrefixHitOffset(0),
-            };
-            match &matcher.plan {
-                MatcherPlan::SingleNode { .. } => single_nodes += 1,
-                MatcherPlan::TreePattern(_) => {
-                    scratch.pattern_active.push(mid);
-                    patterns += 1;
-                }
-                MatcherPlan::Union(_) => {
-                    scratch.union_active.push(mid);
-                    unions += 1;
-                }
-            }
-        }
-    }
-    SeededCounts {
-        single_nodes: Count::from(single_nodes),
-        patterns: Count::from(patterns),
-        unions: Count::from(unions),
-    }
-}
-
 /// Filter active matchers on one kind bucket, settling pure kind-only matchers in O(1).
 fn collect_kind_active(
     program: &SyntaxPrefixProgram,
@@ -330,30 +263,37 @@ fn collect_kind_active(
 
 /// Scans active syntax matchers in a single pass.
 #[derive(Clone)]
-pub(super) struct PrefixEvalService<I, M, P> {
+pub(super) struct PrefixEvalService<I, M, P, U> {
     /// Worker recorder.
     instruments: I,
     /// Syntax operations for this worker.
     pass: M,
     /// Evaluation of deferred patterns.
     patterns: P,
+    /// Branch agreement and post-scan settlement for the selected union policy.
+    unions: U,
 }
-impl<I, M, P> PrefixEvalService<I, M, P>
+impl<I, M, P, U> PrefixEvalService<I, M, P, U>
 where
     I: Instruments,
 {
     /// Install the recorder and collaborators before any file is scanned.
-    pub(super) const fn new(instruments: I, pass: M, patterns: P) -> Self {
+    pub(super) const fn new(instruments: I, pass: M, patterns: P, unions: U) -> Self {
         Self {
             instruments,
             pass,
             patterns,
+            unions,
         }
     }
 }
 
-impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
-    PrefixEvalServicePort for PrefixEvalService<I, M, P>
+impl<
+    I: Instruments,
+    M: PrefixMatchServicePort,
+    P: PrefixPatternEvalServicePort,
+    U: PrefixUnionServicePort,
+> PrefixEvalServicePort for PrefixEvalService<I, M, P, U>
 {
     fn run_active_pass(
         &self,
@@ -383,7 +323,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
                 {
                     return;
                 }
-                let seeded = seed_active_states(program, file_epoch, resolve_extent, scratch);
+                let seeded = self.seed_active_states(program, file_epoch, resolve_extent, scratch);
                 if usize::from(seeded.single_nodes)
                     + usize::from(seeded.patterns)
                     + usize::from(seeded.unions)
@@ -413,17 +353,89 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
                     );
                 }
                 if usize::from(seeded.unions) > 0 {
-                    crate::run::concepts::prefix_union::service::prescreen_union_matchers(
-                        program, scratch,
-                    );
+                    self.unions.prescreen_union_matchers(program, scratch);
                 }
             },
         );
     }
 }
-impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
-    PrefixEvalService<I, M, P>
+impl<
+    I: Instruments,
+    M: PrefixMatchServicePort,
+    P: PrefixPatternEvalServicePort,
+    U: PrefixUnionServicePort,
+> PrefixEvalService<I, M, P, U>
 {
+    /// Initialize per-matcher states for `scratch.active_list`, partitioning single-node and pattern matchers.
+    fn seed_active_states(
+        &self,
+        program: &SyntaxPrefixProgram,
+        file_epoch: PrefixEpoch,
+        mut resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
+        scratch: &mut PrefixScratch,
+    ) -> SeededCounts {
+        if scratch.states.len() < program.matchers.len() {
+            scratch
+                .states
+                .resize(program.matchers.len(), MatcherFileState::default());
+        }
+        scratch.pattern_active.clear();
+        scratch.union_active.clear();
+        let mut rel_cache: [Option<CachedRelationExtent>; 4] = [None; 4];
+        let mut cached_len = Count::from(0_usize);
+        let mut single_nodes = 0_usize;
+        let mut patterns = 0_usize;
+        let mut unions = 0_usize;
+        for &mid in &scratch.active_list {
+            let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
+            let Some(matcher) = program.matchers.get(idx) else {
+                continue;
+            };
+            let agreed_extent = self.unions.resolve_matcher_extent(program, matcher, |rel| {
+                cached_extent(rel, &mut rel_cache, &mut cached_len, &mut resolve_extent)
+            });
+            let PrefixResolution::Ready(extent) = agreed_extent else {
+                if let Some(mark) = scratch.active_marks.get_mut(idx) {
+                    *mark = PrefixEpoch(0);
+                }
+                continue;
+            };
+            let init_status = match (&matcher.plan, extent) {
+                (MatcherPlan::SingleNode { .. }, NativeExtent::Own) => EmptyOwn,
+                (MatcherPlan::SingleNode { .. }, NativeExtent::Whole) => {
+                    MatcherEvalStatus::EmptyWhole
+                }
+                (_, NativeExtent::Own) => MatcherEvalStatus::PendingOwn,
+                (_, NativeExtent::Whole) => MatcherEvalStatus::PendingWhole,
+                (_, NativeExtent::Filled) => continue,
+            };
+            if let Some(slot) = scratch.states.get_mut(idx) {
+                *slot = MatcherFileState {
+                    epoch: file_epoch,
+                    status: init_status,
+                    hit_start: PrefixHitOffset(0),
+                    hit_end: PrefixHitOffset(0),
+                };
+                match &matcher.plan {
+                    MatcherPlan::SingleNode { .. } => single_nodes += 1,
+                    MatcherPlan::TreePattern(_) => {
+                        scratch.pattern_active.push(mid);
+                        patterns += 1;
+                    }
+                    MatcherPlan::Union(_) => {
+                        scratch.union_active.push(mid);
+                        unions += 1;
+                    }
+                }
+            }
+        }
+        SeededCounts {
+            single_nodes: Count::from(single_nodes),
+            patterns: Count::from(patterns),
+            unions: Count::from(unions),
+        }
+    }
+
     /// Scan all present kind buckets with the active single-node matchers.
     fn scan_kind_buckets(
         &self,

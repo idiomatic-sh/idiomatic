@@ -11,7 +11,7 @@ use crate::prepare::concepts::prefix::types::{
 use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort;
 use crate::run::concepts::prefix_materialize::service as prefix_materialize;
 use crate::run::concepts::prefix_materialize::types::{
-    HitColumns, PendingMatcher, ProjectedWord, WriteSpec,
+    HitColumns, PendingMatcher, PrefixResolution, ProjectedWord, WriteSpec,
 };
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort;
@@ -26,121 +26,6 @@ use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::{FileSummary, KindBits, Presence};
 use std::ops::Index;
-
-/// Resolve the agreed native extent (`Own` or `Whole`) for one `(elements, edges)` pair.
-fn pair_extent(
-    rel: RelationInput,
-    edges: Option<RelationInput>,
-    resolve: &mut impl FnMut(RelationInput) -> NativeExtent,
-) -> Option<NativeExtent> {
-    match (resolve(rel), edges.map(resolve)) {
-        (NativeExtent::Own, None | Some(NativeExtent::Own)) => Some(NativeExtent::Own),
-        (NativeExtent::Whole, None | Some(NativeExtent::Whole)) => Some(NativeExtent::Whole),
-        (
-            NativeExtent::Filled | NativeExtent::Own | NativeExtent::Whole,
-            None | Some(NativeExtent::Filled | NativeExtent::Own | NativeExtent::Whole),
-        ) => None,
-    }
-}
-
-/// Resolve the agreed [`NativeExtent`] (`Own` or `Whole`) across one matcher (including `Union` branches).
-pub(crate) fn resolve_matcher_extent(
-    prefix: &SyntaxPrefixProgram,
-    matcher: &PrefixMatcher,
-    resolve: &mut impl FnMut(RelationInput) -> NativeExtent,
-) -> Option<NativeExtent> {
-    match &matcher.plan {
-        MatcherPlan::SingleNode { .. } | MatcherPlan::TreePattern(_) => {
-            pair_extent(matcher.relation, matcher.edges_relation, resolve)
-        }
-        MatcherPlan::Union(branches) => {
-            let mut agreed: Option<NativeExtent> = None;
-            for branch in branches {
-                let sub = prefix
-                    .matchers
-                    .get(usize::try_from(branch.matcher.0).unwrap_or(usize::MAX))?;
-                let ext = pair_extent(sub.relation, sub.edges_relation, resolve)?;
-                if let Some(prev) = agreed {
-                    let same = matches!(
-                        (prev, ext),
-                        (NativeExtent::Own, NativeExtent::Own)
-                            | (NativeExtent::Whole, NativeExtent::Whole)
-                    );
-                    if !same {
-                        return None;
-                    }
-                } else {
-                    agreed = Some(ext);
-                }
-            }
-            agreed
-        }
-    }
-}
-
-/// Settle active `Union` matchers after single-node and pattern prescreening.
-pub(crate) fn prescreen_union_matchers(program: &SyntaxPrefixProgram, scratch: &mut PrefixScratch) {
-    if scratch.union_active.is_empty() {
-        return;
-    }
-    let active = std::mem::take(&mut scratch.union_active);
-    for &mid in &active {
-        let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
-        let (Some(matcher), Some(&state)) = (program.matchers.get(idx), scratch.states.get(idx))
-        else {
-            continue;
-        };
-        let MatcherPlan::Union(branches) = &matcher.plan else {
-            continue;
-        };
-        let empty_status = match state.status {
-            MatcherEvalStatus::PendingOwn => MatcherEvalStatus::EmptyOwn,
-            MatcherEvalStatus::PendingWhole => MatcherEvalStatus::EmptyWhole,
-            MatcherEvalStatus::Unevaluated
-            | MatcherEvalStatus::Fallback
-            | MatcherEvalStatus::EmptyOwn
-            | MatcherEvalStatus::EmptyWhole
-            | MatcherEvalStatus::HitsOwn
-            | MatcherEvalStatus::HitsWhole
-            | MatcherEvalStatus::MultiOwn
-            | MatcherEvalStatus::MultiWhole
-            | MatcherEvalStatus::AllKindsOwn
-            | MatcherEvalStatus::AllKindsWhole => continue,
-        };
-        let mut any_fallback = false;
-        let mut all_empty = true;
-        for branch in branches {
-            let b_idx = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
-            let Some(&b_state) = scratch.states.get(b_idx) else {
-                any_fallback = true;
-                break;
-            };
-            if b_state.epoch != scratch.file_epoch
-                || matches!(
-                    b_state.status,
-                    MatcherEvalStatus::Unevaluated | MatcherEvalStatus::Fallback
-                )
-            {
-                any_fallback = true;
-                break;
-            }
-            if b_state.status != empty_status {
-                all_empty = false;
-            }
-        }
-        if let Some(slot) = scratch.states.get_mut(idx) {
-            if any_fallback {
-                slot.status = MatcherEvalStatus::Fallback;
-            } else if all_empty {
-                slot.status = empty_status;
-            } else {
-                // Keep Pending* until demanded or resolved by lazy stop check.
-            }
-        }
-    }
-    scratch.union_active = active;
-    scratch.union_active.clear();
-}
 
 /// Collect visible positions matching any kind in `required_kinds` for an `AllKinds*` union branch.
 fn collect_kind_positions(
@@ -289,6 +174,119 @@ where
 impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServicePort>
     PrefixUnionServicePort for PrefixUnionService<I, P, U>
 {
+    fn resolve_matcher_extent(
+        &self,
+        prefix: &SyntaxPrefixProgram,
+        matcher: &PrefixMatcher,
+        mut resolve: impl FnMut(RelationInput) -> NativeExtent,
+    ) -> PrefixResolution<NativeExtent> {
+        let mut pair_extent = |source: &PrefixMatcher| {
+            let extent = resolve(source.relation);
+            let edges = source.edges_relation.map(&mut resolve);
+            match (extent, edges) {
+                (NativeExtent::Own, None | Some(NativeExtent::Own)) => {
+                    PrefixResolution::Ready(NativeExtent::Own)
+                }
+                (NativeExtent::Whole, None | Some(NativeExtent::Whole)) => {
+                    PrefixResolution::Ready(NativeExtent::Whole)
+                }
+                _ => PrefixResolution::Fallback,
+            }
+        };
+        match &matcher.plan {
+            MatcherPlan::SingleNode { .. } | MatcherPlan::TreePattern(_) => pair_extent(matcher),
+            MatcherPlan::Union(branches) => {
+                let mut agreed = PrefixResolution::Fallback;
+                for branch in branches {
+                    let Some(sub) = prefix
+                        .matchers
+                        .get(usize::try_from(branch.matcher.0).unwrap_or(usize::MAX))
+                    else {
+                        return PrefixResolution::Fallback;
+                    };
+                    let PrefixResolution::Ready(extent) = pair_extent(sub) else {
+                        return PrefixResolution::Fallback;
+                    };
+                    if let PrefixResolution::Ready(previous) = agreed
+                        && !matches!(
+                            (previous, extent),
+                            (NativeExtent::Own, NativeExtent::Own)
+                                | (NativeExtent::Whole, NativeExtent::Whole)
+                        )
+                    {
+                        return PrefixResolution::Fallback;
+                    }
+                    agreed = PrefixResolution::Ready(extent);
+                }
+                agreed
+            }
+        }
+    }
+    /// Settle active `Union` matchers after single-node and pattern prescreening.
+    fn prescreen_union_matchers(&self, program: &SyntaxPrefixProgram, scratch: &mut PrefixScratch) {
+        if scratch.union_active.is_empty() {
+            return;
+        }
+        let active = std::mem::take(&mut scratch.union_active);
+        for &mid in &active {
+            let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
+            let (Some(matcher), Some(&state)) =
+                (program.matchers.get(idx), scratch.states.get(idx))
+            else {
+                continue;
+            };
+            let MatcherPlan::Union(branches) = &matcher.plan else {
+                continue;
+            };
+            let empty_status = match state.status {
+                MatcherEvalStatus::PendingOwn => MatcherEvalStatus::EmptyOwn,
+                MatcherEvalStatus::PendingWhole => MatcherEvalStatus::EmptyWhole,
+                MatcherEvalStatus::Unevaluated
+                | MatcherEvalStatus::Fallback
+                | MatcherEvalStatus::EmptyOwn
+                | MatcherEvalStatus::EmptyWhole
+                | MatcherEvalStatus::HitsOwn
+                | MatcherEvalStatus::HitsWhole
+                | MatcherEvalStatus::MultiOwn
+                | MatcherEvalStatus::MultiWhole
+                | MatcherEvalStatus::AllKindsOwn
+                | MatcherEvalStatus::AllKindsWhole => continue,
+            };
+            let mut any_fallback = false;
+            let mut all_empty = true;
+            for branch in branches {
+                let b_idx = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
+                let Some(&b_state) = scratch.states.get(b_idx) else {
+                    any_fallback = true;
+                    break;
+                };
+                if b_state.epoch != scratch.file_epoch
+                    || matches!(
+                        b_state.status,
+                        MatcherEvalStatus::Unevaluated | MatcherEvalStatus::Fallback
+                    )
+                {
+                    any_fallback = true;
+                    break;
+                }
+                if b_state.status != empty_status {
+                    all_empty = false;
+                }
+            }
+            if let Some(slot) = scratch.states.get_mut(idx) {
+                if any_fallback {
+                    slot.status = MatcherEvalStatus::Fallback;
+                } else if all_empty {
+                    slot.status = empty_status;
+                } else {
+                    // Keep Pending* until demanded or resolved by lazy stop check.
+                }
+            }
+        }
+        scratch.union_active = active;
+        scratch.union_active.clear();
+    }
+
     /// Resolve all pending branch matchers of a union node, returning `None` if any branch falls back.
     fn resolve_union_branches<S>(
         &self,
@@ -525,7 +523,7 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
         program: &SyntaxPrefixProgram,
         mid: PrefixMatcherId,
         input: &PrefixPassInput<'_>,
-        budget: Option<Count>,
+        budget: Count,
         scratch: &mut PrefixScratch,
     ) {
         let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
@@ -584,8 +582,13 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
         for branch in branches {
             let b_idx = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
             if scratch.states.get(b_idx).map(|st| st.status) == Some(pending_status) {
-                self.patterns
-                    .eval_pending_matcher(program, branch.matcher, input, budget, scratch);
+                self.patterns.eval_pending_matcher(
+                    program,
+                    branch.matcher,
+                    input,
+                    Some(budget),
+                    scratch,
+                );
             }
             let Some(&b_state) = scratch.states.get(b_idx) else {
                 if let Some(slot) = scratch.states.get_mut(idx) {

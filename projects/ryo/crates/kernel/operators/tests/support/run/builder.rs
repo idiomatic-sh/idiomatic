@@ -680,9 +680,9 @@ where
         let pass = prefix_match::factory::new(kit.clone(), lookup);
         let walk = prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
         let patterns = prefix_pattern_eval::factory::new(kit.clone(), pass.clone(), walk);
-        let scan = prefix_eval::factory::new(kit.clone(), pass.clone(), patterns.clone());
-        let tables = prefix_materialize::factory::new(kit.clone(), pass, patterns.clone());
+        let tables = prefix_materialize::factory::new(kit.clone(), pass.clone(), patterns.clone());
         let unions = prefix_union::factory::new(kit.clone(), patterns.clone(), tables.clone());
+        let scan = prefix_eval::factory::new(kit.clone(), pass, patterns.clone(), unions.clone());
         ops::prefix::factory::new(kit, scan, patterns, tables, unions)
     };
     ops::factory::new(recorder, codec, prefix)

@@ -1,8 +1,8 @@
 //! Unit tests for `run::concepts::prefix_union::service` prescreening and short-circuiting.
-use super::interface::PrefixUnionServicePort as _;
-use super::service;
+use super::interface::PrefixUnionServicePort;
 use super::types::UnionMaterialize;
 use crate::compare::types::LiteralWord;
+use crate::file_resources::types::OpenFileBytes;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort as _;
@@ -15,62 +15,50 @@ use crate::prepare::concepts::prefix::types::{
     SyntaxPrefixProgram, UnionBranch,
 };
 use crate::prepare::types::PlanInput;
-use crate::run::concepts::prefix_materialize::types::HitColumns;
+use crate::run::concepts::prefix_materialize::types::{HitColumns, PrefixResolution};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::FieldWords;
 use crate::run::types::FileBuffers;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
+use crate::run::types::PrefixPassInput;
 use crate::test_tables::Store;
 use crate::test_worker::Context;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn prescreen_union_settles_empty_and_propagates_fallback() {
-    let single = |kind: u64| PrefixMatcher {
-        relation: 0.into(),
-        edges_relation: None,
-        plan: MatcherPlan::SingleNode {
-            required_kinds: Box::from([LiteralWord(kind)]),
-            condition: PrefixCondition::Always,
-            reads_base_text: Presence::Absent,
-            needs_text: Presence::Absent,
-            needs_span: Presence::Absent,
-        },
+    let tree = crate::builder::empty_tree();
+    let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
+    let walk = crate::run::concepts::prefix_pattern_walk::factory::new(Off, pass.clone());
+    let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
+    let tables =
+        crate::run::concepts::prefix_materialize::factory::new(Off, pass, patterns.clone());
+    check(&super::factory::new(Off, patterns, tables));
+}
+
+fn check(service: &impl PrefixUnionServicePort) {
+    let program = alternatives();
+    let tree = crate::builder::empty_tree();
+    let input = PrefixPassInput {
+        tree: tree.as_ref(),
+        source: OpenFileBytes::from([].as_slice()),
+        kind_words: &[],
+        field_words: &[],
+        text_kinds: &[],
     };
-    let program = SyntaxPrefixProgram {
-        fingerprint: PrefixFingerprint(1),
-        kind_words_snapshot: Box::new([]),
-        kind_offsets: Box::new([]),
-        kind_entries: Box::new([]),
-        pattern_dispatch: PatternKindDispatch::default(),
-        predicates: Box::new([]),
-        texts: Box::new([]),
-        matchers: Box::from([
-            single(10),
-            single(20),
-            PrefixMatcher {
-                relation: 0.into(),
-                edges_relation: None,
-                plan: MatcherPlan::Union(Box::from([
-                    UnionBranch {
-                        matcher: PrefixMatcherId(0),
-                        output: Box::new([]),
-                        dedup: PrefixDedup::None,
-                    },
-                    UnionBranch {
-                        matcher: PrefixMatcherId(1),
-                        output: Box::new([]),
-                        dedup: PrefixDedup::None,
-                    },
-                ])),
-            },
-        ]),
-        node_to_binding: Box::new([]),
-        node_to_matcher: Box::new([]),
-    };
+    let union = &program.matchers[2];
+    assert!(matches!(
+        service.resolve_matcher_extent(&program, union, |_| NativeExtent::Whole),
+        PrefixResolution::Ready(NativeExtent::Whole)
+    ));
+    assert!(matches!(
+        service.resolve_matcher_extent(&program, union, |_| NativeExtent::Filled),
+        PrefixResolution::Fallback
+    ));
     let mk = |status: MatcherEvalStatus| MatcherFileState {
         epoch: PrefixEpoch(1),
         status,
@@ -87,13 +75,16 @@ fn prescreen_union_settles_empty_and_propagates_fallback() {
         union_active: vec![PrefixMatcherId(2)],
         ..PrefixScratch::default()
     };
-    service::prescreen_union_matchers(&program, &mut scratch);
+    service.prescreen_union_matchers(&program, &mut scratch);
     assert_eq!(scratch.states[2].status, MatcherEvalStatus::EmptyOwn);
 
+    scratch.states[2].status = MatcherEvalStatus::PendingOwn;
+    service.eval_pending_union(&program, PrefixMatcherId(2), &input, 1.into(), &mut scratch);
+    assert_eq!(scratch.states[2].status, MatcherEvalStatus::EmptyOwn);
     scratch.states[1].status = MatcherEvalStatus::Fallback;
     scratch.states[2].status = MatcherEvalStatus::PendingOwn;
     scratch.union_active.push(PrefixMatcherId(2));
-    service::prescreen_union_matchers(&program, &mut scratch);
+    service.prescreen_union_matchers(&program, &mut scratch);
     assert_eq!(scratch.states[2].status, MatcherEvalStatus::Fallback);
 }
 
@@ -196,4 +187,49 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
     assert_eq!(point.calls, 2);
     assert_eq!(point.outcomes["Failed"], 1);
     assert_eq!(point.outcomes["Succeeded"], 1);
+}
+
+fn alternatives() -> SyntaxPrefixProgram {
+    let single = |kind: u64| PrefixMatcher {
+        relation: 0.into(),
+        edges_relation: None,
+        plan: MatcherPlan::SingleNode {
+            required_kinds: Box::from([LiteralWord(kind)]),
+            condition: PrefixCondition::Always,
+            reads_base_text: Presence::Absent,
+            needs_text: Presence::Absent,
+            needs_span: Presence::Absent,
+        },
+    };
+    SyntaxPrefixProgram {
+        fingerprint: PrefixFingerprint(1),
+        kind_words_snapshot: Box::new([]),
+        kind_offsets: Box::new([]),
+        kind_entries: Box::new([]),
+        pattern_dispatch: PatternKindDispatch::default(),
+        predicates: Box::new([]),
+        texts: Box::new([]),
+        matchers: Box::from([
+            single(10),
+            single(20),
+            PrefixMatcher {
+                relation: 0.into(),
+                edges_relation: None,
+                plan: MatcherPlan::Union(Box::from([
+                    UnionBranch {
+                        matcher: PrefixMatcherId(0),
+                        output: Box::new([]),
+                        dedup: PrefixDedup::None,
+                    },
+                    UnionBranch {
+                        matcher: PrefixMatcherId(1),
+                        output: Box::new([]),
+                        dedup: PrefixDedup::None,
+                    },
+                ])),
+            },
+        ]),
+        node_to_binding: Box::new([]),
+        node_to_matcher: Box::new([]),
+    }
 }

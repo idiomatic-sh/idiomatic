@@ -78,3 +78,21 @@ pub struct MatchSource<'a> {
     /// Data borrowed from the same input that supplied the syntax reader.
     pub columns: HitColumns<'a>,
 }
+
+/// A direct prefix result or a request to run the ordinary kernel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrefixResolution<T> {
+    /// The current pass answered the request.
+    Ready(T),
+    /// The ordinary kernel must evaluate this request.
+    Fallback,
+}
+
+impl<T> From<PrefixResolution<T>> for Option<T> {
+    fn from(value: PrefixResolution<T>) -> Self {
+        match value {
+            PrefixResolution::Ready(answer) => Some(answer),
+            PrefixResolution::Fallback => None,
+        }
+    }
+}

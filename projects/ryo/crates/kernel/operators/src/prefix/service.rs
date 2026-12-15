@@ -12,11 +12,11 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::types::{Gate, PreparedProgram, Producer};
 use crate::run::concepts::prefix_eval::interface::PrefixEvalServicePort;
 use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort;
-use crate::run::concepts::prefix_materialize::types::{HitColumns, MatchSource};
+use crate::run::concepts::prefix_materialize::types::{HitColumns, MatchSource, PrefixResolution};
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort;
 use crate::run::concepts::prefix_union::types::UnionMaterialize;
-use crate::run::concepts::{prefix_eval, prefix_pattern_eval, prefix_union};
+use crate::run::concepts::{prefix_eval, prefix_pattern_eval};
 use crate::run::types::{
     FieldWords, FileBuffers, NativeExtent, NodeTable, PrefixPassInput, RunPhase, WorkerStorage,
 };
@@ -395,10 +395,9 @@ impl<
         let Some(matcher) = prefix.matchers.get(idx) else {
             return Presence::Absent;
         };
-        let Some(extent) =
-            prefix_union::service::resolve_matcher_extent(prefix, matcher, &mut |rel| {
-                inputs.native_extent(rel)
-            })
+        let PrefixResolution::Ready(extent) =
+            self.unions
+                .resolve_matcher_extent(prefix, matcher, |rel| inputs.native_extent(rel))
         else {
             return Presence::Absent;
         };
@@ -421,9 +420,7 @@ impl<
                     field_words,
                     text_kinds: inputs.text_kinds(),
                 };
-                let budget = Some(Count::from(
-                    prefix_pattern_eval::service::LAZY_STOP_ANCHOR_LIMIT,
-                ));
+                let budget = Count::from(prefix_pattern_eval::service::LAZY_STOP_ANCHOR_LIMIT);
 
                 match &matcher.plan {
                     MatcherPlan::Union(_) => {
@@ -440,7 +437,7 @@ impl<
                             prefix,
                             mid,
                             &pass_in,
-                            budget,
+                            Some(budget),
                             buffers.prefix_mut(),
                         );
                     }
@@ -513,10 +510,9 @@ impl<
             {
                 return Ok(None);
             }
-            let Some(extent) =
-                prefix_union::service::resolve_matcher_extent(prefix, matcher, &mut |rel| {
-                    inputs.native_extent(rel)
-                })
+            let PrefixResolution::Ready(extent) =
+                self.unions
+                    .resolve_matcher_extent(prefix, matcher, |rel| inputs.native_extent(rel))
             else {
                 return Ok(None);
             };

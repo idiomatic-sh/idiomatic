@@ -76,7 +76,14 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
     let patterns =
         crate::run::concepts::prefix_pattern_eval::factory::new(kit.clone(), pass.clone(), walk);
-    let service = super::factory::new(kit.clone(), pass, patterns.clone());
+    let tables = crate::run::concepts::prefix_materialize::factory::new(
+        kit.clone(),
+        pass.clone(),
+        patterns.clone(),
+    );
+    let unions =
+        crate::run::concepts::prefix_union::factory::new(kit.clone(), patterns.clone(), tables);
+    let service = super::factory::new(kit.clone(), pass, patterns, unions);
     service.run_active_pass(
         &program,
         &PrefixPassInput {
