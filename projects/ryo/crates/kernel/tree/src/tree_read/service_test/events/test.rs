@@ -60,10 +60,10 @@ fn check(
     assert_eq!(service.span_of(unlocated), absent);
     service.leave_node(0.into());
     verify_count(service, 3.into());
-    let decoded = Some(expected_token(4.into(), 0.into(), 2.into()));
-    assert_ne!(staged.last(), decoded);
+    let decoded = [expected_token(4.into(), 0.into(), 2.into())];
+    assert_ne!(staged.tokens(), decoded);
     service.decoded_token(4.into(), 0.into(), 0.into(), 1.into(), "a".into());
-    assert_eq!(staged.last(), decoded);
+    assert_eq!(staged.tokens(), decoded);
     service.leave_node(1.into());
     verify_count(service, 4.into());
     assert_eq!(
@@ -87,10 +87,10 @@ fn check(
     service.leave_node(1.into());
     assert_eq!(service.span_of(embedded_child), span);
     verify_count(service, 6.into());
-    let pending = Some(expected_token(2.into(), 4.into(), 1.into()));
-    assert_ne!(staged.last(), pending);
+    let pending = [decoded[0], expected_token(2.into(), 4.into(), 1.into())];
+    assert_ne!(staged.tokens(), pending);
     service.token(2.into(), 0.into(), 0.into(), 1.into());
-    assert_eq!(staged.last(), pending);
+    assert_eq!(staged.tokens(), pending);
     service.leave_node(1.into());
     verify_count(service, 7.into());
     let _read = service.finished();
@@ -160,11 +160,11 @@ struct TokenObservation {
 }
 
 #[derive(Clone, Default)]
-struct TokenLog(Arc<Mutex<Option<TokenObservation>>>);
+struct TokenLog(Arc<Mutex<Vec<TokenObservation>>>);
 
 impl TokenLog {
-    fn last(&self) -> Option<TokenObservation> {
-        *self.0.lock().expect("read staged token")
+    fn tokens(&self) -> Vec<TokenObservation> {
+        self.0.lock().expect("read staged tokens").clone()
     }
 }
 
@@ -199,13 +199,17 @@ impl<N: NumberingServicePort> NumberingServicePort for RecordingNumbering<N> {
         if let StagedToken::Pending(slot) = outcome {
             let entry =
                 &stage.pending[usize::try_from(u32::from(slot)).expect("pending token index")];
-            *self.log.0.lock().expect("record staged token") = Some(TokenObservation {
-                kind: entry.kind,
-                field: entry.field,
-                parent: entry.parent,
-                ordinal: entry.ordinal,
-                span: entry.span,
-            });
+            self.log
+                .0
+                .lock()
+                .expect("record staged token")
+                .push(TokenObservation {
+                    kind: entry.kind,
+                    field: entry.field,
+                    parent: entry.parent,
+                    ordinal: entry.ordinal,
+                    span: entry.span,
+                });
         }
         outcome
     }
