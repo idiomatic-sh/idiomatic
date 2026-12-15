@@ -80,7 +80,7 @@ pub enum TreeForm {
 
 /// One node of a logical program: the operation it is, borrowed from its rule's plan, what it reads,
 /// the bindings it reads and the scope it runs in.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct LogicalNode<'p> {
     /// Operation borrowed from the caller’s plan.
     pub call: &'p OperatorCall,
@@ -284,7 +284,7 @@ pub enum Demand {
 pub struct ColumnSet(pub Box<[ColumnNumber]>);
 
 /// Borrowed graph compiled for the rules and relations of one language.
-#[derive(Default, Debug)]
+#[derive(Default, Debug, PartialEq, Eq)]
 pub struct LogicalProgram<'p>(LogicalGraph<'p>);
 
 /// Owned input descriptor mirroring [`PlanInput`] so a logical program can outlive its source `Plan`.
@@ -338,7 +338,7 @@ pub struct LogicalCapacity {
 }
 
 /// Owned declared input and schema pair inside [`OwnedLogicalGraph`].
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct OwnedDeclaredSource {
     /// Owned external input descriptor.
     pub input: OwnedPlanInput,
@@ -347,7 +347,7 @@ pub(crate) struct OwnedDeclaredSource {
 }
 
 /// Owned backing storage for [`OwnedLogicalProgram`].
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct OwnedLogicalGraph {
     /// Owned operator calls in dense node order.
     pub calls: Vec<OperatorCall>,
@@ -365,16 +365,16 @@ pub(crate) struct OwnedLogicalGraph {
 
 /// Borrowed per-node input slices backing a temporary [`LogicalProgram`] assembled from an
 /// [`OwnedLogicalProgram`].
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct BorrowedPlanLists<'p>(pub(crate) Vec<Vec<PlanInput<'p>>>);
 
 /// Owned snapshot of a [`LogicalProgram`] allowing callers to compact or drop the source `Plan`
 /// before invoking [`crate::prepare::interface::PrepareServicePort::prepare`].
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct OwnedLogicalProgram(pub(crate) OwnedLogicalGraph);
 
 /// Input and shape declared together by the plan author.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct DeclaredInput<'p> {
     /// Provider or plan step supplying this input.
     pub source: PlanInput<'p>,
@@ -394,7 +394,7 @@ pub(crate) struct RuleOutput {
 }
 
 /// Mutable node declarations accumulated by the plan builder.
-#[derive(Default, Debug)]
+#[derive(Default, Debug, PartialEq, Eq)]
 pub(crate) struct LogicalGraph<'p> {
     /// Registered operator nodes in their numeric order.
     pub nodes: Vec<LogicalNode<'p>>,
