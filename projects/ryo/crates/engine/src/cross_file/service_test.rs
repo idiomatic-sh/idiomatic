@@ -1,7 +1,6 @@
 //! Integration unit tests for `CrossFileService` across `project_population`, `receive`, and
 //! `cross_file`.
 
-use super::concepts::carry::types::Handover;
 use super::concepts::missing::interface::MissingContribution;
 use super::concepts::population::types::ClosedPopulations;
 use super::concepts::spread::interface::CrossFileSpread;
@@ -414,30 +413,6 @@ fn make_programs(rule_count: u32) -> Programs {
     )
 }
 
-fn handover_with_empty_frontier(
-    svc: &impl CrossFileServicePort<Store = TestStore, Instruments = Off>,
-) -> Handover<TestStore> {
-    let mut handover = Handover::<TestStore>::new(
-        &FrozenDictionary::default(),
-        AbsentWord::Missing,
-        &[],
-        &ryo_symbols::factory::new(Off),
-    );
-    {
-        let mut sink = svc.file(&mut handover);
-        sink.frontier(
-            FileId::from(0_u32),
-            BindingPlace(Count::from(0_usize)),
-            RequestPlace::from(5_u32),
-            CutFrontier::Rows {
-                inputs: &[CarriedInput::Empty],
-                partial: &[],
-            },
-        );
-    }
-    handover
-}
-
 #[test]
 fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budget() {
     let populations = std::sync::Arc::new(std::sync::atomic::AtomicUsize::default());
@@ -446,26 +421,29 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
         crate::factory::new(Off).budget(),
         std::sync::Arc::clone(&populations),
     );
+    assert_eq!(
+        populations.load(std::sync::atomic::Ordering::Relaxed),
+        0_usize
+    );
+    check(&svc, &populations);
+}
+fn check(
+    svc: &impl CrossFileServicePort<
+        Store = TestStore,
+        Stores = TestStores,
+        Host = TestHost,
+        Instruments = Off,
+    >,
+    populations: &std::sync::atomic::AtomicUsize,
+) {
+    use super::concepts::carry::types::FinalizeState;
     let progs = make_programs(2_u32);
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
     let given = GivenProjectInventory::default();
     let obs = TestObs(scope.clone());
     let inv = [FilePath::from("a.txt".to_owned())];
-
-    let mk_inputs = |root_check| ProjectInputs {
-        root: &root,
-        authority: ProjectAuthority::Given,
-        root_check,
-        inventory: &inv,
-        scope: &scope,
-        given_inventory: &given,
-        observe: &obs,
-    };
-    assert_eq!(
-        populations.load(std::sync::atomic::Ordering::Relaxed),
-        0_usize
-    );
+    let mk_inputs = |root_check| test_inputs(&root, &inv, &scope, &given, &obs, root_check);
     let pop = svc.project_population(
         &progs,
         &[RuleOrdinal::from(0_u32)],
@@ -482,8 +460,22 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
         ProjectReach::WholeProject
     );
 
-    let mut handover = handover_with_empty_frontier(&svc);
+    let mut handover = svc.handover(&FrozenDictionary::default(), AbsentWord::Missing, &[]);
+    assert_eq!(handover.record_count(), Count::from(0_usize));
+    assert_eq!(handover.dispatched_requests.len(), 0_usize);
+    svc.file(&mut handover).frontier(
+        FileId::from(0_u32),
+        BindingPlace(Count::from(0_usize)),
+        RequestPlace::from(5_u32),
+        CutFrontier::Rows {
+            inputs: &[CarriedInput::Empty],
+            partial: &[],
+        },
+    );
+    assert_eq!(handover.dispatched_requests.len(), 1_usize);
+    assert_eq!(handover.finalized, FinalizeState::Open);
     svc.receive(&mut handover);
+    assert_eq!(handover.finalized, FinalizeState::Finalized);
 
     let bindings = [make_binding(0_u32), make_binding(1_u32)];
     let rules = [make_rule(0_usize, 0_u32), make_rule(1_usize, 1_u32)];
@@ -639,7 +631,7 @@ impl<
     type Trees = T;
 }
 
-fn make_programs_with_bases(base_names: &[&str]) -> Programs {
+pub(super) fn make_programs_with_bases(base_names: &[&str]) -> Programs {
     let mut planned_rules = Vec::new();
     let mut indices = HashMap::new();
     let mut entries = Vec::new();
@@ -829,4 +821,88 @@ fn coalesced_closed_population_runs_once_and_falls_back_on_refusal() {
     );
     assert_eq!(ans_ref.unread.len(), 1_usize);
     assert_eq!(ans_ref.unread[0].request, RequestPlace::from(1_u32));
+}
+
+/// A demanded ordered step whose scope is unsafe if its sole input is incomplete.
+pub(super) fn ordered_plan() -> (PreparedProgram, PlanNodeId, PlanNodeId) {
+    use ryo_operators::{
+        LogicalNode, OperatorCall, OrderArguments, OrderComparison, OrderKind, PlanInput,
+        PlanInputList, Prepare as _, SortDirection, prepare::service as preparing,
+    };
+    use ryo_symbols::intern::interface::InternServicePort as _;
+    use ryo_table::table::{
+        types::ShapeColumn,
+        types::{CellKind, ColumnName},
+    };
+    let column = |name: &str| ColumnName::from(name.to_owned());
+    let source = RelationInput::from(0_u32);
+    let mut logical = preparing::logical_program();
+    preparing::input(
+        &mut logical,
+        PlanInput::Relation(source),
+        Shape::from(vec![
+            ShapeColumn {
+                name: column("group"),
+                kind: CellKind::Node,
+            },
+            ShapeColumn {
+                name: column("value"),
+                kind: CellKind::Number,
+            },
+        ]),
+    );
+    let base = OperatorCall::Base(source);
+    let input = preparing::node(
+        &mut logical,
+        LogicalNode {
+            call: &base,
+            inputs: PlanInputList(&[]),
+            scope: StepScope::CrossFile,
+        },
+    );
+    let order = OperatorCall::Order(OrderArguments {
+        from: StepNumber::from(0_usize),
+        keys: vec![column("group")],
+        by: vec![OrderComparison {
+            column: column("value"),
+            kind: OrderKind::Number,
+            direction: SortDirection::Ascending,
+        }],
+        position: column("position"),
+        rank: column("rank"),
+        step: column("step"),
+    });
+    let nodes = [PlanInput::Node(input)];
+    let root = preparing::node(
+        &mut logical,
+        LogicalNode {
+            call: &order,
+            inputs: PlanInputList(&nodes),
+            scope: StepScope::CrossFile,
+        },
+    );
+    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let plan = crate::scan::service_test::test_prepare()
+        .prepare(&logical, &[], &mut words)
+        .expect("valid ordered plan");
+    (plan, input, root)
+}
+
+fn test_inputs<'a>(
+    root: &'a RootPath,
+    inventory: &'a [FilePath],
+    scope: &'a ProjectSearchScope,
+    given_inventory: &'a GivenProjectInventory,
+    observe: &'a TestObs,
+    root_check: ProjectRoot,
+) -> ProjectInputs<'a, TestObs> {
+    ProjectInputs {
+        root,
+        authority: ProjectAuthority::Given,
+        root_check,
+        inventory,
+        scope,
+        given_inventory,
+        observe,
+    }
 }

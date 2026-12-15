@@ -1,6 +1,6 @@
 //! Unit tests for `ReadinessService`, path admission checks, and Decision 22 span placement.
 
-use super::interface::ReadinessServicePort as _;
+use super::interface::ReadinessServicePort;
 use super::service::resolve_admitted_paths;
 use super::types::{CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict};
 use crate::cross_file::concepts::framing::types::FileSource;
@@ -293,6 +293,29 @@ fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
         Arc::new(CatalogService),
         Arc::new(crate::scan::service_test::test_catalog()),
     );
+    check(&svc);
+}
+fn check(svc: &impl ReadinessServicePort) {
+    use crate::scan::concepts::completeness::types::{IncompleteRead, IncompleteScope};
+    use crate::scan::errors::ProjectRefusal;
+    let (plan, input, root) = crate::cross_file::service_test::ordered_plan();
+    let mut carried = rustc_hash::FxHashSet::default();
+    let missing = [IncompleteRead {
+        input,
+        scope: IncompleteScope::Repository,
+    }];
+    assert_eq!(svc.validate_closed_plan(&plan, root, &carried, &[]), Ok(()));
+    assert_eq!(
+        svc.validate_closed_plan(&plan, root, &carried, &missing),
+        Err(FileRefusal::Project(ProjectRefusal::from(
+            "project scope is unverified for order".to_owned()
+        )))
+    );
+    assert!(carried.insert(root));
+    assert_eq!(
+        svc.validate_closed_plan(&plan, root, &carried, &missing),
+        Ok(())
+    );
     let rule = RuleOrdinal::from(0_u32);
     let progs = dummy_programs(rule);
     let fs_name: &str = CatalogService.name(FilesystemFile::relation()).into();
@@ -307,33 +330,28 @@ fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
         FilePath::from("a.txt".to_owned()),
         FilePath::from("b.txt".to_owned()),
     ];
-    let mut joined = empty_joined();
+    let no_frontiers = empty_joined();
 
+    let request = |cut_presence, files, joined| ReadinessRequest {
+        programs: &progs,
+        rule,
+        coverage: &cov,
+        binding: BindingPlace(Count::from(0_usize)),
+        request: RequestPlace::from(0_u32),
+        files,
+        inventory: &inv,
+        cut_presence,
+        population: None,
+        joined,
+    };
     // 1. Empty listed files over nonempty inventory with frontier -> Withheld, empty skipped, 2 partials.
     let v1 = svc
-        .prepare_request_readiness(&ReadinessRequest {
-            programs: &progs,
-            rule,
-            coverage: &cov,
-            binding: BindingPlace(Count::from(0_usize)),
-            request: RequestPlace::from(0_u32),
-            files: &[],
-            inventory: &inv,
-            cut_presence: CutPresence::Split,
-            population: None,
-            joined: &joined,
-        })
+        .prepare_request_readiness(&request(CutPresence::Split, &[], &no_frontiers))
         .expect("ok");
-    match v1 {
-        ReadinessVerdict::Withheld { partial, skipped } => {
-            assert_eq!(skipped.len(), 0_usize);
-            assert_eq!(partial.len(), 2_usize);
-            assert_eq!(partial[0].read.cause.as_ref(), MSG_WITHHELD_SKIPPED);
-        }
-        ReadinessVerdict::Ready { .. } => panic!("expected Withheld"),
-    }
+    assert_withheld(v1, &[], 2_usize);
 
     // 2. All listed files syntax-rejected -> Withheld with sorted skipped + diagnostics.
+    let mut joined = empty_joined();
     joined.insert_frontier(
         FrontierSlotKey {
             file: FileId::from(0_u32),
@@ -347,42 +365,13 @@ fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
         path: SourcePath::from("a.txt"),
     }];
     let v2 = svc
-        .prepare_request_readiness(&ReadinessRequest {
-            programs: &progs,
-            rule,
-            coverage: &cov,
-            binding: BindingPlace(Count::from(0_usize)),
-            request: RequestPlace::from(0_u32),
-            files: &files,
-            inventory: &inv,
-            cut_presence: CutPresence::Split,
-            population: None,
-            joined: &joined,
-        })
+        .prepare_request_readiness(&request(CutPresence::Split, &files, &joined))
         .expect("ok");
-    match v2 {
-        ReadinessVerdict::Withheld { partial, skipped } => {
-            assert_eq!(skipped, vec![FilePath::from("a.txt".to_owned())]);
-            assert_eq!(partial.len(), 1_usize);
-            assert_eq!(partial[0].read.cause.as_ref(), MSG_WITHHELD_SKIPPED);
-        }
-        ReadinessVerdict::Ready { .. } => panic!("expected Withheld"),
-    }
+    assert_withheld(v2, &[FilePath::from("a.txt".to_owned())], 1_usize);
 
     // 3. Uncut rule reading filesystem.file adds absent-file partial once.
     let v3 = svc
-        .prepare_request_readiness(&ReadinessRequest {
-            programs: &progs,
-            rule,
-            coverage: &cov,
-            binding: BindingPlace(Count::from(0_usize)),
-            request: RequestPlace::from(0_u32),
-            files: &files,
-            inventory: &inv,
-            cut_presence: CutPresence::Uncut,
-            population: None,
-            joined: &joined,
-        })
+        .prepare_request_readiness(&request(CutPresence::Uncut, &files, &joined))
         .expect("ok");
     match v3 {
         ReadinessVerdict::Ready { partial, .. } => {
@@ -395,6 +384,20 @@ fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
         }
         ReadinessVerdict::Withheld { .. } => panic!("expected Ready"),
     }
+    let mut refused = empty_joined();
+    refused.insert_frontier(
+        FrontierSlotKey {
+            file: FileId::from(0_u32),
+            binding: BindingPlace(Count::from(0_usize)),
+            request: RequestPlace::from(0_u32),
+        },
+        OwnedCutFrontier::Refused(FileRefusal::OverBudget),
+    );
+    assert_eq!(
+        svc.prepare_request_readiness(&request(CutPresence::Split, &files, &refused))
+            .unwrap_err(),
+        FileRefusal::OverBudget
+    );
 }
 
 #[test]
@@ -465,4 +468,13 @@ fn locate_cache_negatively_caches_unavailable_and_evicts_over_byte_budget() {
     assert!(cache.on_disk_bytes.contains_key(&FileId::from(3_u32)));
     assert!(cache.on_disk_bytes.contains_key(&FileId::from(1_u32)));
     assert_eq!(usize::from(cache.on_disk_bytes_total), 5_usize);
+}
+
+fn assert_withheld(verdict: ReadinessVerdict, expected: &[FilePath], partial_count: usize) {
+    let ReadinessVerdict::Withheld { partial, skipped } = verdict else {
+        panic!("expected withheld")
+    };
+    assert_eq!(skipped, expected);
+    assert_eq!(partial.len(), partial_count);
+    assert_eq!(partial[0].read.cause.as_ref(), MSG_WITHHELD_SKIPPED);
 }

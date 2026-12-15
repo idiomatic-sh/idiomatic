@@ -1,6 +1,6 @@
 //! Unit tests proving carried tables live until their last reader and release immediately after.
 
-use super::interface::LastReaderServicePort as _;
+use super::interface::LastReaderServicePort;
 use super::types::{ReaderItem, RepeatEligibility};
 use crate::cross_file::concepts::joined::types::{
     BlockKey, BlockPresence, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
@@ -48,16 +48,11 @@ fn dummy_packed() -> <TestStore as ryo_table::pack_tables::interface::PackTables
 
 #[test]
 fn a_shared_frontier_lives_until_its_last_closed_reader() {
-    let mut joined = JoinedHandovers::<TestStore> {
-        words: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
-        paths: Vec::new(),
-        path_ids: FxHashMap::default(),
-        blocks: RwLock::new(FxHashMap::default()),
-        frontiers: RwLock::new(FxHashMap::default()),
-        dispatched_requests: Vec::new(),
-        notes: FxHashMap::default(),
-        manifests: FxHashMap::default(),
-    };
+    let service = super::factory::new(Off);
+    check(&service);
+}
+fn check(svc: &impl LastReaderServicePort) {
+    let mut joined = empty_joined();
     let b0 = BindingPlace(Count::from(0_usize));
     let req0 = RequestPlace::from(0_u32);
     let req1 = RequestPlace::from(1_u32);
@@ -131,7 +126,6 @@ fn a_shared_frontier_lives_until_its_last_closed_reader() {
         },
     ];
 
-    let svc = super::factory::new(Off);
     let tracker = svc.count_readers(&items, &joined);
     assert_eq!(tracker.live_block_count(), Count::from(2_usize));
     assert_eq!(
@@ -153,6 +147,24 @@ fn a_shared_frontier_lives_until_its_last_closed_reader() {
     assert_eq!(joined.live_frontier_count(), Count::from(0_usize));
     assert_eq!(tracker.live_block_count(), Count::from(0_usize));
 
+    // Final cleanup must free blocks with no scheduled reader, even after a partial run.
+    joined.insert_block(key1, dummy_packed());
+    assert_eq!(joined.live_block_count(), Count::from(1_usize));
+    svc.release_all(&tracker, &joined);
+    assert_eq!(joined.live_block_count(), Count::from(0_usize));
     // Releasing all when empty is a clean no-op.
     svc.release_all(&tracker, &joined);
+    assert_eq!(joined.live_block_count(), Count::from(0_usize));
+}
+fn empty_joined() -> JoinedHandovers<TestStore> {
+    JoinedHandovers::<TestStore> {
+        words: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        paths: Vec::new(),
+        path_ids: FxHashMap::default(),
+        blocks: RwLock::new(FxHashMap::default()),
+        frontiers: RwLock::new(FxHashMap::default()),
+        dispatched_requests: Vec::new(),
+        notes: FxHashMap::default(),
+        manifests: FxHashMap::default(),
+    }
 }

@@ -1,5 +1,6 @@
 //! Unit tests for cell-budget saturation, entry/session/row caps, and `same_rows` matching.
 
+use super::interface::RepeatsServicePort;
 use super::service::{cell_charge, find_evaluated, reuse_get, reuse_remember, try_remember};
 use super::types::{
     CarriedMemoTable, EvaluatedMemo, HostedMemoTable, MemoAdmission, MemoCandidate,
@@ -68,6 +69,36 @@ fn retention_charge_saturates() {
 
 #[test]
 fn evaluated_memo_enforces_entry_session_and_row_caps_and_matches_same_rows() {
+    let service = super::factory::new(
+        std::sync::Arc::new(ryo_relations::CatalogService),
+        instrumentation::Off,
+    );
+    check(&service);
+}
+fn check(service: &impl RepeatsServicePort) {
+    use ryo_relations::{
+        catalog::interface::Catalog as _, catalog::interface::RelationsItem as _,
+        catalog::types::FilesystemFile,
+    };
+    let (plan, input, root) = crate::cross_file::service_test::ordered_plan();
+    let file_name: &str = ryo_relations::CatalogService
+        .name(FilesystemFile::relation())
+        .into();
+    let programs = crate::cross_file::service_test::make_programs_with_bases(&[file_name]);
+    let rule = ryo_operators::RuleOrdinal::from(0_u32);
+    let mut restored = rustc_hash::FxHashSet::default();
+    assert_eq!(
+        service.compute_reusable_nodes(&programs, rule, &plan, root, &restored),
+        vec![NodeReuseCandidate {
+            node: input,
+            deps: ReuseDeps::INVENTORY
+        }]
+    );
+    assert!(restored.insert(input));
+    assert_eq!(
+        service.compute_reusable_nodes(&programs, rule, &plan, root, &restored),
+        Vec::<NodeReuseCandidate>::new()
+    );
     let factory = Store::default();
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
@@ -85,7 +116,7 @@ fn evaluated_memo_enforces_entry_session_and_row_caps_and_matches_same_rows() {
         table: cap_in.clone(),
     }];
     assert_eq!(
-        try_remember(
+        service.admit_evaluation(
             &mut memo,
             &mut buffers,
             &MemoCandidate {
@@ -102,7 +133,7 @@ fn evaluated_memo_enforces_entry_session_and_row_caps_and_matches_same_rows() {
     assert_eq!(memo.cells, Count::from(4_096_usize));
 
     assert_eq!(
-        try_remember(
+        service.admit_evaluation(
             &mut memo,
             &mut buffers,
             &MemoCandidate {
@@ -120,7 +151,7 @@ fn evaluated_memo_enforces_entry_session_and_row_caps_and_matches_same_rows() {
 
     let over_in = make_table(&mut buffers, 1_usize, 4_097_usize, 2_u64);
     assert_eq!(
-        try_remember(
+        service.admit_evaluation(
             &mut memo,
             &mut buffers,
             &MemoCandidate {

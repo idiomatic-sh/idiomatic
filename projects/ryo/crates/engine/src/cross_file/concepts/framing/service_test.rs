@@ -1,6 +1,6 @@
 //! Unit tests for `FramingService` work-group planning, host binding, and inventory numbering.
 
-use super::interface::FramingServicePort as _;
+use super::interface::FramingServicePort;
 use super::service::number_inventory;
 use super::types::{FactBindInput, HostBindRequest, RequestIndex, ShardTableCache, WorkEntry};
 use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
@@ -80,6 +80,28 @@ impl HostTables for MockHost {
 #[test]
 fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
     let svc = framing();
+    check(&svc);
+}
+
+fn check(svc: &impl FramingServicePort<Off>) {
+    use ryo_relations::catalog::types::Relation;
+    let programs = crate::cross_file::service_test::make_programs_with_bases(&[
+        "file-package",
+        "package-dependency",
+    ]);
+    assert_eq!(
+        svc.project_relations_for_rule(&programs, RuleOrdinal::from(0_u32)),
+        vec![Relation::FilePackage]
+    );
+    assert_eq!(
+        svc.project_relations_for_rule(&programs, RuleOrdinal::from(1_u32)),
+        vec![Relation::PackageDependency]
+    );
+    assert_eq!(
+        svc.project_relations_for_rule(&single_rule_programs(), RuleOrdinal::from(0_u32)),
+        Vec::<Relation>::new()
+    );
+
     let factory = Store::default();
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
@@ -539,7 +561,7 @@ fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
     );
 }
 
-fn framing() -> impl super::interface::FramingServicePort<Off> {
+fn framing() -> impl FramingServicePort<Off> {
     use crate::cross_file::concepts::{joined, last_reader, readiness};
     let catalog = Arc::new(CatalogService);
     let dictionaries = ryo_symbols::factory::new(Off);

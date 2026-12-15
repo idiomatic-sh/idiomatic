@@ -190,3 +190,84 @@ fn out_of_range_cells_map_to_null_and_file_count_overflow_is_refused() {
         Err(TableError::TooManyRows)
     );
 }
+
+#[test]
+fn materialization_maps_inventory_paths_to_the_workers_file_numbers() {
+    let service = super::factory::new(
+        std::sync::Arc::new(ryo_relations::CatalogService),
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
+    check(&service);
+}
+
+fn check(service: &impl super::interface::JoinedServicePort) {
+    use crate::cross_file::concepts::population::types::CollectedPopulation;
+    use ryo_relations::catalog::types::Relation;
+    use ryo_table::{
+        pack_tables::interface::PackTablesServicePort as _,
+        table::{
+            schema::{ColumnNumber, Shape},
+            types::{ColumnName, PackedColumn, RowCount, ShapeColumn},
+        },
+        table_write::interface::TableWriteServicePort as _,
+    };
+    let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
+    let shape = Shape::from(vec![ShapeColumn {
+        name: ColumnName::from("path".to_owned()),
+        kind: CellKind::File,
+    }]);
+    let prep = store.prepare(&shape);
+    let mut writer = store.write(&prep, RowCount::from(3_usize));
+    for number in [0_u64, 1_u64, 99_u64] {
+        writer.row(&[CellWord::from(number)]);
+    }
+    let table = writer.finish();
+    let packed = store
+        .pack(&table, CellWord::from(0_u64), [PackedColumn::Original])
+        .expect("pack inventory");
+    store.release(table);
+    let mut buffers = ryo_operators::FileBuffers::from(store);
+    let existing = FilePath::from("existing".to_owned());
+    let extra = FilePath::from("additional".to_owned());
+    let collected = CollectedPopulation {
+        tables: std::collections::BTreeMap::new(),
+        paths: vec![extra.clone(), existing.clone()],
+        words: FrozenDictionary::default(),
+        partials: Vec::new(),
+        refused: Vec::new(),
+        consulted: Vec::new(),
+        observed: Vec::new(),
+    };
+    let mut inverse = FxHashMap::default();
+    let _previous = inverse.insert(existing.clone(), FileId::from(0_u32));
+    let base = [existing];
+    let mut paths = super::types::ShardPaths::borrowing(&base, &inverse);
+    let mut words =
+        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let result = service
+        .materialize_project_table(
+            Relation::FilesystemFile,
+            &collected,
+            &packed,
+            &mut paths,
+            &mut words,
+            &mut buffers,
+        )
+        .expect("map existing and unlisted files");
+    let reader = buffers.as_ref().read(&result);
+    assert_eq!(reader.rows(), RowCount::from(3_usize));
+    assert_eq!(
+        reader.cell(RowNumber::from(0_u32), ColumnNumber::from(0_u32)),
+        CellWord::from(1_u64)
+    );
+    assert_eq!(
+        reader.cell(RowNumber::from(1_u32), ColumnNumber::from(0_u32)),
+        CellWord::from(0_u64)
+    );
+    assert_eq!(
+        reader.cell(RowNumber::from(2_u32), ColumnNumber::from(0_u32)),
+        CellWord::from(NULL_WORD)
+    );
+    assert_eq!(paths.iter().collect::<Vec<_>>(), vec![&base[0], &extra]);
+}

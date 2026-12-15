@@ -1,7 +1,7 @@
 //! Unit tests for `EvaluateService` (`run_shard`, `publish_emit_answer`, budget checks, and
 //! early last-reader table release).
 
-use super::interface::EvaluateServicePort as _;
+use super::interface::EvaluateServicePort;
 use super::types::{MemoAdmissionGate, PublishRequest};
 use crate::cross_file::concepts::framing::types::{RequestIndex, ShardData, WorkEntry};
 use crate::cross_file::concepts::joined::types::{
@@ -306,16 +306,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         ryo_symbols::factory::new(Off),
         trees.clone(),
     );
-    let ans = svc_exceeds
-        .run_shard(&data, ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
-        .expect("exceeds is rule refusal")
-        .into_ordered();
-    assert_eq!(ans.len(), 1_usize);
-    assert!(matches!(
-        ans[0].answer,
-        RuleAnswer::Refused(FileRefusal::OverBudget)
-    ));
-
+    check(&svc_exceeds, &data, ExpectedFailure::OverBudget);
     // Budget Err -> CrossFileError::MemoryRead(original message)
     let svc_err = super::factory::new(
         services(stores),
@@ -329,15 +320,44 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         ryo_symbols::factory::new(Off),
         trees,
     );
-    let err = svc_err
-        .run_shard(&data, ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
-        .err();
-    assert_eq!(
-        err,
-        Some(CrossFileError::MemoryRead(ToolMessage::from(
-            "procfs unreadable".to_owned()
-        )))
+    check(
+        &svc_err,
+        &data,
+        ExpectedFailure::Unreadable(ToolMessage::from("procfs unreadable".to_owned())),
     );
+}
+
+enum ExpectedFailure {
+    OverBudget,
+    Unreadable(ToolMessage),
+}
+fn check<L>(
+    service: &impl EvaluateServicePort<Store, L, Off>,
+    data: &ShardData<'_, TestStore, NoHost, StubObs>,
+    budget: ExpectedFailure,
+) {
+    match budget {
+        ExpectedFailure::OverBudget => {
+            let ans = service
+                .run_shard(data, ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
+                .expect("exceeds is rule refusal")
+                .into_ordered();
+            assert_eq!(ans.len(), 1_usize);
+            assert_eq!(ans[0].rule, RuleOrdinal::from(0_u32));
+            assert!(matches!(
+                ans[0].answer,
+                RuleAnswer::Refused(FileRefusal::OverBudget)
+            ));
+        }
+        ExpectedFailure::Unreadable(message) => {
+            assert_eq!(
+                service
+                    .run_shard(data, ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
+                    .err(),
+                Some(CrossFileError::MemoryRead(message))
+            );
+        }
+    }
 }
 
 struct ObserveReleaseBudget<'a> {

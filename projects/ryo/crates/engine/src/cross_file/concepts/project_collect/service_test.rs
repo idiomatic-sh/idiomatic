@@ -374,6 +374,22 @@ fn mismatched_observation_receipt_refuses_and_is_not_cached() {
         Off,
         ryo_symbols::factory::new(Off),
     );
+    check(&svc, ReceiptCheck::Mismatched);
+    let valid = super::factory::new(
+        Arc::new(MockLang {
+            calls: AtomicUsize::new(0_usize),
+            bad_receipt: false,
+        }),
+        Arc::new(CatalogService),
+        Arc::new(SymbolTableService),
+        StubMissing(Arc::new(AtomicUsize::new(0_usize))),
+        Off,
+        ryo_symbols::factory::new(Off),
+    );
+    check(&valid, ReceiptCheck::Matches);
+}
+
+fn check(service: &impl ProjectCollectServicePort, receipt: ReceiptCheck) {
     let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let root = RootPath::from("/repo".to_owned());
     let inventory = [FilePath::from("a.txt".to_owned())];
@@ -399,13 +415,26 @@ fn mismatched_observation_receipt_refuses_and_is_not_cached() {
         wanted: &wanted,
     };
 
-    let err = svc
-        .ensure_closed_population(&mut store, &req, &mut retained)
-        .expect_err("must refuse");
-    assert!(
-        matches!(err, FileRefusal::Project(msg) if msg.as_ref() == "project observation receipt differs from its input")
-    );
-    assert_eq!(retained.len(), Count::from(0_usize));
+    match receipt {
+        ReceiptCheck::Matches => {
+            let population = service
+                .ensure_closed_population(&mut store, &req, &mut retained)
+                .expect("matching receipt");
+            assert_eq!(population.observed.len(), 1_usize);
+            assert_eq!(retained.len(), Count::from(1_usize));
+        }
+        ReceiptCheck::Mismatched => {
+            assert_eq!(
+                service
+                    .ensure_closed_population(&mut store, &req, &mut retained)
+                    .expect_err("must refuse"),
+                FileRefusal::Project(crate::scan::errors::ProjectRefusal::from(
+                    "project observation receipt differs from its input".to_owned()
+                ))
+            );
+            assert_eq!(retained.len(), Count::from(0_usize));
+        }
+    }
 }
 
 fn collect_once<O>(

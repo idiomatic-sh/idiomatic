@@ -1,7 +1,7 @@
 //! Unit tests for `WorkerTransfer`, `CrossFileSink` on `FileHandover`, and `CarryService`.
 
 use super::interface::CarryNumbers;
-use super::interface::CarryServicePort as _;
+use super::interface::CarryServicePort;
 
 use super::types::{CarryBlock, Handover, TransferVocabulary, WorkerTransfer};
 use crate::cross_file::concepts::joined::types::{BlockKey, FrontierSlotKey, OwnedCutFrontier};
@@ -882,4 +882,59 @@ fn worker_handover(
         vocabulary,
         &ryo_symbols::factory::new(Off),
     )
+}
+
+#[test]
+fn finalization_seals_the_file_intake_and_preserves_the_open_file() {
+    let service = super::factory::new(Off, ryo_symbols::factory::new(Off));
+    check(&service);
+}
+fn check<D>(service: &impl CarryServicePort<D>)
+where
+    D: ryo_symbols::intern::interface::InternServicePort,
+{
+    use super::types::{FinalizeState, IntakeState};
+    let mut worker = Handover::<TestStore>::new(
+        &FrozenDictionary::default(),
+        AbsentWord::Missing,
+        &[],
+        &ryo_symbols::factory::new(Off),
+    );
+    let binding = BindingPlace(Count::from(0_usize));
+    let request = RequestPlace::from(0_u32);
+    let first = FileId::from(0_u32);
+    assert_eq!(service.file(&mut worker).intake, IntakeState::Open);
+    service
+        .file(&mut worker)
+        .frontier(first, binding, request, CutFrontier::SyntaxRejected);
+    assert_eq!(worker.record_count(), Count::from(1_usize));
+    assert_eq!(worker.finalized, FinalizeState::Open);
+    service.finalize_handover(&mut worker);
+    assert_eq!(worker.finalized, FinalizeState::Finalized);
+    assert_eq!(service.file(&mut worker).intake, IntakeState::Finalized);
+    service.file(&mut worker).frontier(
+        FileId::from(1_u32),
+        binding,
+        request,
+        CutFrontier::SyntaxRejected,
+    );
+    assert_eq!(worker.record_count(), Count::from(1_usize));
+    let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
+    let joined = service
+        .join_handovers(Handovers(vec![worker]), None, &mut store)
+        .expect("sealed worker");
+    assert_eq!(joined.live_frontier_count(), Count::from(1_usize));
+    assert!(matches!(
+        joined
+            .frontiers
+            .read()
+            .expect("read")
+            .get(&FrontierSlotKey {
+                file: first,
+                binding,
+                request
+            })
+            .map(std::sync::Arc::as_ref),
+        Some(OwnedCutFrontier::SyntaxRejected)
+    ));
 }
