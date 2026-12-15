@@ -230,7 +230,10 @@ fn build_proved_sliceable_programs() -> ryo_programs::Programs {
         description::types::RelationName,
     };
     use ryo_symbols::lookup::types::TextId;
-    use ryo_table::table::{types::{ColumnName, Count, ShapeColumn}, schema::{ColumnNumber, Shape}};
+    use ryo_table::table::{
+        schema::{ColumnNumber, Shape},
+        types::{ColumnName, Count, ShapeColumn},
+    };
     use std::collections::HashMap;
 
     let shape = Shape::from(

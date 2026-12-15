@@ -39,15 +39,16 @@ use ryo_relations::{
 };
 use ryo_ryoql::syntax::service::{modules as query_modules, root as query_root};
 use ryo_ryoql::{QueryText, RuleText};
-use ryo_table::table::{types::{ColumnName, Count}, schema::Shape};
+use ryo_table::table::{
+    schema::Shape,
+    types::{ColumnName, Count},
+};
 use ryo_tree::tree_read::types::Presence;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Builds prepared language metadata from linked [`LanguageConnection`]s.
 #[must_use = "pass prepared languages into key derivation and scan setup"]
-pub fn prepare_languages(
-    connections: &[LanguageConnection],
-) -> Vec<PreparedLanguage> {
+pub fn prepare_languages(connections: &[LanguageConnection]) -> Vec<PreparedLanguage> {
     let mut prepared = Vec::with_capacity(connections.len());
     for connection in connections {
         let walk = connection.walk();

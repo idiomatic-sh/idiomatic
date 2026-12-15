@@ -14,7 +14,10 @@ use ryo_operators::{
     SourceAlias, StepNumber, UnsupportedRenderFault, WholeNumber, WithheldInput,
 };
 use ryo_relations::{catalog::interface::Catalog, catalog::types::Relation};
-use ryo_table::table::{types::{CellKind, ColumnName, Count, ShapeColumn}, schema::{ColumnNumber, Shape}};
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{CellKind, ColumnName, Count, ShapeColumn},
+};
 use ryo_tree::tree_read::types::Presence;
 
 use super::super::pack_wire::service::PackWire;

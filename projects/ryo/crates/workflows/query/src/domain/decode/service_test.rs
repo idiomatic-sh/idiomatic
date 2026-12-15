@@ -10,7 +10,16 @@ use ryo_engine::AnswerWords;
 use ryo_operators::StepNumber;
 use ryo_plan::lower::types::{EmitSubject, PlanEmit, RuleId, WrittenText};
 use ryo_relations::cells::types::NodeId;
-use ryo_table::{table::{types::{ByteSpan, CellKind, CellWord, ColumnName, Count, Offset, RowCount, RowNumber, ShapeColumn}, schema::{ColumnNumber, Shape}}, stored_read::interface::StoredReadServicePort as StoredRead};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{
+            ByteSpan, CellKind, CellWord, ColumnName, Count, Offset, RowCount, RowNumber,
+            ShapeColumn,
+        },
+    },
+};
 use ryo_tree::locate::types::{Line, LineColumn, Place};
 
 /// Minimal in-memory `StoredRead` table for testing answer decoding directly.

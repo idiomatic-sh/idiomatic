@@ -9,7 +9,10 @@ use ryo_plan::lower::types::{ContextObservation, ContextTable, RuleRole};
 use ryo_programs::{LinkedLanguage, Parameter, Supply};
 use ryo_relations::description::types::{HostKind, HostedRelation};
 use ryo_ryoql::RuleText;
-use ryo_table::table::{types::{CellKind, Count}, schema::Shape};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, Count},
+};
 
 /// Derive the address a persisted group must match on both reads and writes.
 pub(in crate::outbound::load) trait PackKey: Send + Sync {

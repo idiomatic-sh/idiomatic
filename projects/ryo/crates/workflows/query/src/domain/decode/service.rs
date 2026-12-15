@@ -14,7 +14,13 @@ use ryo_engine::{
 use ryo_language::FilePath;
 use ryo_plan::lower::types::{PlanEmit, RuleId};
 use ryo_relations::{NO_FILE, NO_SYMBOL, cells::types::NodeId};
-use ryo_table::{table::{types::{ByteSpan, CellKind, CellWord, ColumnName, Offset, RowCount, RowNumber}, schema::{ColumnNumber, Shape}}, stored_read::interface::StoredReadServicePort as StoredRead};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{ByteSpan, CellKind, CellWord, ColumnName, Offset, RowCount, RowNumber},
+    },
+};
 use ryo_tree::locate::types::{Line, LineColumn, Place};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,8 +32,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[must_use = "store or inspect the decoded cell slot"]
 fn decode_cell(kind: CellKind, word: CellWord, words: &AnswerWordsRead<'_>) -> Slot {
     let raw = u64::from(word);
-    let no_span_word =
-        (u64::from(u32::from(ByteSpan::NO_SPAN.start)) << 32_u32) | u64::from(u32::from(ByteSpan::NO_SPAN.end));
+    let no_span_word = (u64::from(u32::from(ByteSpan::NO_SPAN.start)) << 32_u32)
+        | u64::from(u32::from(ByteSpan::NO_SPAN.end));
     match kind {
         CellKind::File => {
             if raw == NULL_CELL_WORD || raw == u64::from(u32::from(NO_FILE)) {
