@@ -12,17 +12,17 @@ use ryo_ryoql::CheckedQuery;
 /// The `validate.validate.judge` measuring point is emitted by the validator
 /// so every injected `JudgeOutboundPort` implementation records it once.
 #[derive(Debug)]
-pub(super) struct JudgePlanAdapter<L, I> {
+pub(super) struct JudgePlanAdapter<J, I> {
     /// Worker's bound judgment operation.
-    judge: L,
-    /// Worker measurements for calls into the concrete service.
+    judge: J,
+    /// Worker measurements for calls into the bound operation.
     instruments: I,
 }
 
-impl<L, I> JudgePlanAdapter<L, I> {
+impl<J, I> JudgePlanAdapter<J, I> {
     /// Bind one judgment operation to the adapter's recorder.
     #[must_use = "use the constructed judge adapter as a JudgeOutboundPort"]
-    pub(super) const fn new(judge: L, kit: I) -> Self {
+    pub(super) const fn new(judge: J, kit: I) -> Self {
         Self {
             judge,
             instruments: kit,
@@ -31,9 +31,9 @@ impl<L, I> JudgePlanAdapter<L, I> {
 }
 
 impl<
-    L: Fn(&CheckedQuery, &KindVocabularies) -> Result<JudgedQuery, PlanError> + Send + Sync,
+    J: Fn(&CheckedQuery, &KindVocabularies) -> Result<JudgedQuery, PlanError> + Send + Sync,
     I: Instruments,
-> JudgeOutboundPort for JudgePlanAdapter<L, I>
+> JudgeOutboundPort for JudgePlanAdapter<J, I>
 {
     fn judge(
         &self,
