@@ -163,7 +163,7 @@ impl<T> Default for NamedReadResult<T> {
     }
 }
 
-/// Mutable worker handles borrowed during [`super::service::read_named_tables`].
+/// Mutable worker handles borrowed during [`super::service::RelationWords::read_named_tables`].
 pub(crate) struct NamedReadBuffers<'a, S>
 where
     S: Tables,
